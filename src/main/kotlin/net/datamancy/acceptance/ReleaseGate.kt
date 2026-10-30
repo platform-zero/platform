@@ -17,6 +17,7 @@ object ReleaseGate {
     fun problems(attempts: List<InstallAttempt>, inventory: Set<String>, requiredRepos: Set<String>): List<String> {
         val problems = mutableListOf<String>()
         if (inventory.isEmpty()) problems += "empty service inventory"
+        if (requiredRepos.isEmpty()) problems += "empty unit-coverage repository set"
         if (attempts.size != 2) problems += "expected exactly two consecutive attempts; received ${attempts.size}"
         if (attempts.map { it.installId }.toSet().size != attempts.size ||
             attempts.any { it.installId.isBlank() }) problems += "install identifiers must be nonempty and distinct"

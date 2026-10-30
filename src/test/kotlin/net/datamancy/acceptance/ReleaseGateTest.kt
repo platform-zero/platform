@@ -19,6 +19,8 @@ class ReleaseGateTest {
 
     @Test fun `zero or one attempt is never two of two`() {
         assertTrue(ReleaseGate.problems(emptyList(), inventory, repos).isNotEmpty())
+        assertTrue(ReleaseGate.problems(listOf(attempt(1), attempt(2)), inventory, emptySet())
+            .any { it.contains("empty unit-coverage") })
         assertTrue(ReleaseGate.problems(listOf(attempt(1)), inventory, repos).isNotEmpty())
     }
 
