@@ -1,0 +1,11 @@
+# Operator inputs still needed before full-stack installation
+
+These inputs are not optional evidence gaps to waive. **Do not paste tokens, vault keys, personal passwords or recovery shares into chat or Git.** Store approved encrypted deployment inputs in a host-local, mode-0700 v3 location and give the integration owner the path and access procedure.
+
+1. **Inventory authority:** confirm whether the 89 supplied IDs in `../platform/src/main/resources/services.json` under 46 named modules are complete. An earlier 57-module count conflicts with the names supplied; provide the 11 missing module identifiers/assignments if that count is authoritative. For each ID, provide the selected workload's official product/version or build source, component/job semantics, required state and user-facing behavior; old P0 implementation code is not design authority.
+2. **Real-domain routes:** approve the hostnames and Cloudflare origin/certificate approach for `datamancy.net`. Currently Cloudflare returns 521 because nothing listens on origin 443. DNS/API credentials and TLS private keys must remain host-local and encrypted; provide a controlled way to install them, not plaintext in the repository.
+3. **SSO and accounts:** human/agent subject registry, agent identity issuance rules, approved host Linux usernames for human lanes, protected legacy accounts, and how person-to-lane onboarding should be authorized. Distinct agents retain the same application capabilities and sharing policy as humans.
+4. **Service data and restoration:** identify authoritative mutable volumes, database backup consistency hooks, encryption/recovery-key custody and permissible disposable v3 resources. Reserve a dedicated `/mnt/media/p0-v3` backup destination; existing media directories and the running `software_lab` lane are protected.
+5. **Android tooling:** the official Android SDK requires accepting Google's SDK License Agreement. The current `gerald` session cannot access `/dev/kvm` (`kvm` group absent). Explicit authorization is needed before SDK-license acceptance or modifying host group membership. Android journeys must use real emulator-booted clients, not HTTP stand-ins.
+
+Until these are settled, local unit tests, an offline Quadlet plan, and an isolated Keykeeper/OpenBao browser sandbox cannot certify either of the required two full-stack reinstalls.
