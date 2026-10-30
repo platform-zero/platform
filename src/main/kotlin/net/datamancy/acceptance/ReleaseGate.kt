@@ -13,11 +13,16 @@ data class InstallAttempt(
 )
 
 object ReleaseGate {
+    /** New v3 infrastructure is mandatory even though it is not part of the owner's 89 service IDs. */
+    val requiredInfrastructure = setOf("keykeeper", "worklane", "human-agent-authorization")
+    val requiredRepositories = setOf("platform", "keykeeper", "acceptance", "worklane")
+
     /** A pass requires fresh installs AND fresh, isolated restores with the complete inventory each time. */
     fun problems(attempts: List<InstallAttempt>, inventory: Set<String>, requiredRepos: Set<String>): List<String> {
         val problems = mutableListOf<String>()
         if (inventory.isEmpty()) problems += "empty service inventory"
         if (requiredRepos.isEmpty()) problems += "empty unit-coverage repository set"
+        if (!requiredRepos.containsAll(requiredRepositories)) problems += "missing v3 unit-coverage repositories"
         if (attempts.size != 2) problems += "expected exactly two consecutive attempts; received ${attempts.size}"
         if (attempts.map { it.installId }.toSet().size != attempts.size ||
             attempts.any { it.installId.isBlank() }) problems += "install identifiers must be nonempty and distinct"
@@ -30,9 +35,9 @@ object ReleaseGate {
         for ((index, attempt) in attempts.withIndex()) {
             if (attempt.sequence != index + 1) problems += "attempt ${index + 1}: sequence mismatch"
             if (!attempt.cleanV3ScopeVerified) problems += "attempt ${index + 1}: clean v3-only scope unverified"
-            val missingFunctional = inventory - attempt.functionalIds
+            val missingFunctional = (inventory + requiredInfrastructure) - attempt.functionalIds
             if (missingFunctional.isNotEmpty()) problems += "attempt ${index + 1}: ${missingFunctional.size} functional IDs missing"
-            val missingRestored = inventory - attempt.restoredFunctionalIds
+            val missingRestored = (inventory + requiredInfrastructure) - attempt.restoredFunctionalIds
             if (missingRestored.isNotEmpty()) problems += "attempt ${index + 1}: ${missingRestored.size} restored IDs missing"
             val lowCoverage = requiredRepos.filter { (attempt.unitCoverageByRepo[it] ?: 0.0) !in 90.0..100.0 }
             if (lowCoverage.isNotEmpty()) problems += "attempt ${index + 1}: unit coverage below 90% or missing: ${lowCoverage.sorted().joinToString()}"

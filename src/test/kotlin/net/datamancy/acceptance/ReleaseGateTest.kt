@@ -5,15 +5,15 @@ import kotlin.test.assertTrue
 
 class ReleaseGateTest {
     private val inventory = setOf("web", "job")
-    private val repos = setOf("platform", "keykeeper")
+    private val repos = ReleaseGate.requiredRepositories
     private fun attempt(n: Int) = InstallAttempt(
         sequence = n,
         installId = "install-$n",
         cleanV3ScopeVerified = true,
-        functionalIds = inventory,
+        functionalIds = inventory + ReleaseGate.requiredInfrastructure,
         backupId = "backup-$n",
         restoreTargetId = "restore-$n",
-        restoredFunctionalIds = inventory,
+        restoredFunctionalIds = inventory + ReleaseGate.requiredInfrastructure,
         unitCoverageByRepo = repos.associateWith { 90.0 },
     )
 
@@ -26,6 +26,17 @@ class ReleaseGateTest {
 
     @Test fun `distinct complete synthetic receipts satisfy the invariant only`() {
         assertTrue(ReleaseGate.problems(listOf(attempt(1), attempt(2)), inventory, repos).isEmpty())
+    }
+
+    @Test fun `v3 infrastructure and every repository are mandatory for both phases`() {
+        val withoutInfrastructure = attempt(1).copy(functionalIds = inventory, restoredFunctionalIds = inventory)
+        val withoutAcceptance = attempt(2).copy(unitCoverageByRepo = repos.minus("acceptance").associateWith { 90.0 })
+        val problems = ReleaseGate.problems(listOf(withoutInfrastructure, withoutAcceptance), inventory,
+            repos.minus("worklane"))
+        assertTrue(problems.any { it.contains("missing v3 unit-coverage repositories") })
+        assertTrue(problems.any { it.contains("functional IDs missing") })
+        assertTrue(problems.any { it.contains("restored IDs missing") })
+        assertTrue(problems.any { it.contains("coverage below 90% or missing") })
     }
 
     @Test fun `reused install or backup and incomplete restore fail closed`() {
