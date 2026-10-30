@@ -1,0 +1,7 @@
+# Android acceptance prerequisites (not yet satisfied)
+
+Selected catalog entries include `android-test-runner-api34` and `android-test-runner-api36`. These are helpers, not evidence that an emulator is running or that any selected Android-capable service has passed its client journey. The acceptance suite currently has no Android tests or APK source/provenance manifest.
+
+The official Android SDK command-line tools page is https://developer.android.com/studio ("Command line tools only"). Android SDK downloads are subject to Google's SDK License Agreement; **do not automatically accept that agreement for the user**. Prepare an SDK and AVD home isolated under `/mnt/media/p0-v3` only after the user accepts the license. The present host has `/dev/kvm`, but `gerald` is not a member of its `kvm` group and cannot yet run a KVM-accelerated emulator. Do not change user groups or host virtualization permissions without explicit authorization.
+
+Before claiming Android acceptance: verify SDK license approval, command-line tools checksum and provenance, API 34 and API 36 emulator images, successful AVD boot, official APK provenance and SHA-256, actual UI automation on each relevant app against a real `datamancy.net` service, and the same journeys after each isolated restore during both clean reinstalls. Do not replace Android journeys with HTTP checks or assertions that the emulator merely booted.
