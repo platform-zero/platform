@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "status": "apk-provenance-only-no-client-journeys",
+  "apps": [
+    {
+      "serviceIds": ["ntfy"], "repository": "binwiederhier/ntfy-android", "tag": "v1.25.2", "asset": "ntfy-1.25.2-fdroid-release.apk", "sha256": "8a1075c0963caa1e0dc404996531bc641cb2b982f92a4bc692d4999f9eb53f39", "signerSha256": "6e145d7ae685eff75468e5067e03a6c3645453343e4e181dac8b6b17ff67489d", "packageName": "io.heckel.ntfy", "minApi": 26
+    },
+    {
+      "serviceIds": ["mastodon-web"], "repository": "mastodon/mastodon-android", "tag": "v2.13.5", "asset": "mastodon-githubRelease.apk", "sha256": "8105d55ed5710b56b8ffb8cabbb7530806656be13ee65e28f4dee14126989b95", "signerSha256": "a3f19b26da3fe12b0285685f6ecc41515e6a9adcc5530b47c95d847cdae4a7e8", "packageName": "org.joinmastodon.android", "minApi": 23
+    },
+    {
+      "serviceIds": ["jellyfin"], "repository": "jellyfin/jellyfin-android", "tag": "v2.7.3", "asset": "jellyfin-android-v2.7.3-libre-release.apk", "sha256": "f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f", "signerSha256": "d881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131", "packageName": "org.jellyfin.mobile", "minApi": 21
+    },
+    {
+      "serviceIds": ["homeassistant"], "repository": "home-assistant/android", "tag": "2026.10.1", "asset": "app-minimal-release.apk", "sha256": "0e8b7adc7430d3ff414b711d5ad25881c94df442fbce5952b70e580c7f208783", "signerSha256": "11194ba809b42ddf0e1a7dec6842a59c7ff1119c5482e95febffd5c6014daa5a", "packageName": "io.homeassistant.companion.android.minimal", "minApi": 23
+    },
+    {
+      "serviceIds": ["seafile"], "repository": "haiwen/seadroid", "tag": "v4.0.14", "asset": "seafile_4.0.14.apk", "sha256": "fe3964b19ea4b5539bb82af04f3d763a971c5c6f1f3eeb676d11aecb9999d63c", "signerSha256": "6e89bba340fc15a65e63ed5e03d9f1dc8b0c8bf46b4ee38495964d1012642d28", "packageName": "com.seafile.seadroid2", "minApi": 28
+    },
+    {
+      "serviceIds": ["element", "synapse"], "repository": "element-hq/element-x-android", "tag": "v26.10.0", "asset": "app-fdroid-x86_64-release-signed.apk", "sha256": "c974bf384c98926765746b1324cd43f75c54bc3ba542957132c887698eacf9a6", "signerSha256": "6a2fdc3148049ce0d5c6e85010723b83fb207d20c7477f5c22ac53c877e92d47", "packageName": "io.element.android.x", "minApi": 24
+    }
+  ]
+}
