@@ -1,6 +1,6 @@
 # Platform Zero v3 — independent acceptance
 
-Owned by the integration agent, **not** by the implementation agents. The only executable code today checks structural coverage; `cases/manifest.json` is empty, so it correctly **fails** against all 89 inventory IDs. There are no Playwright, Android, restore or real-domain functional tests yet. Never treat structural completeness as a functional pass.
+Owned by the integration agent, **not** by the implementation agents. The only executable code today checks structural coverage; `cases/manifest.json` is empty, so it correctly **fails** against all 89 inventory IDs. There is one diagnostic Playwright ingress test, but no service-specific Playwright, Android, restore or real-domain functional journeys yet. Never treat structural completeness or the diagnostic as a functional pass. The [release procedure](RELEASE.md) requires **two consecutive clean full-stack installs with functional restores**; verified count remains **0/2**. `ReleaseGate` checks only invariants of supplied records and cannot attest that an install, browser journey or restore actually happened.
 
 Use Java 21 and `./gradlew test` for checker unit tests. `./gradlew installChromium` (with `PLAYWRIGHT_BROWSERS_PATH=/mnt/media/p0-v3/cache/ms-playwright`) prepares an independent browser; `./gradlew realWeb` runs a **diagnostic-only** real-domain ingress test. It currently fails on Cloudflare HTTP 521 because no v3 origin is installed. This diagnostic does not count for any of the 89 service journeys. To see the deliberately failing gate:
 
