@@ -74,7 +74,9 @@ object Coverage {
             if (case.surface != Surface.HEADLESS) {
                 val url = runCatching { java.net.URI(case.url) }.getOrNull()
                 val host = url?.host.orEmpty()
-                if (url?.scheme != "https" || !(host == "datamancy.net" || host.endsWith(".datamancy.net"))) {
+                if (url?.scheme != "https" || !(host == "datamancy.net" || host.endsWith(".datamancy.net")) ||
+                    url.rawUserInfo != null || url.rawQuery != null || url.rawFragment != null ||
+                    url.port !in setOf(-1, 443)) {
                     problems += "not a real datamancy.net HTTPS route: ${case.serviceId}"
                 }
             }

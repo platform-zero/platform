@@ -22,6 +22,16 @@ class CoverageTest {
         assertTrue(gaps.any { it.contains("not a real datamancy.net HTTPS route") })
     }
 
+    @Test fun `real route declarations refuse embedded credentials query fragments and alternate ports`() {
+        val targets = listOf(Target("service-0", setOf(Surface.WEB)))
+        for (url in listOf("https://token@datamancy.net/", "https://datamancy.net/?token=private",
+            "https://datamancy.net/#private", "https://datamancy.net:8443/", "https://notdatamancy.net/")) {
+            val cases = listOf(FunctionalCase("service-0", Surface.WEB, "fixture", "missing-test.kt", url))
+            assertTrue(Coverage.gaps(inventory, CoverageManifest(1, targets, cases), root)
+                .any { it == "not a real datamancy.net HTTPS route: service-0" }, url)
+        }
+    }
+
     @Test fun `known official Android clients cannot be misclassified as headless`() {
         val selected = Coverage.inventory(Path.of("../platform/src/main/resources/services.json"))
         val targets = selected.ids.map { Target(it, setOf(Surface.HEADLESS)) }
