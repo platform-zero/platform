@@ -1,0 +1,35 @@
+plugins {
+    kotlin("jvm") version "2.2.20"
+    kotlin("plugin.serialization") version "2.2.20"
+    application
+}
+
+repositories { mavenCentral() }
+kotlin { jvmToolchain(21) }
+dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    testImplementation(kotlin("test"))
+    testImplementation("com.microsoft.playwright:playwright:1.55.0")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
+}
+application { mainClass.set("net.datamancy.acceptance.MainKt") }
+tasks.test {
+    useJUnitPlatform { excludeTags("real-domain") }
+}
+
+tasks.register<JavaExec>("installChromium") {
+    description = "Download Playwright Chromium into PLAYWRIGHT_BROWSERS_PATH"
+    group = "verification"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("com.microsoft.playwright.CLI")
+    args("install", "chromium")
+}
+
+tasks.register<Test>("realWeb") {
+    description = "Diagnostic Playwright checks against real datamancy.net (not a service acceptance run)"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("real-domain") }
+    shouldRunAfter(tasks.test)
+}
