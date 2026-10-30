@@ -12,7 +12,8 @@ object CaseExecutor {
     private val privatePermissions = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
         PosixFilePermission.OWNER_EXECUTE)
 
-    fun execute(inventoryPath: Path, manifestPath: Path, artifactRoot: Path, timeoutSeconds: Long = 300): List<CaseResult> {
+    fun execute(inventoryPath: Path, manifestPath: Path, artifactRoot: Path, timeoutSeconds: Long = 300,
+                ambientEnvironment: Map<String, String> = System.getenv()): List<CaseResult> {
         require(timeoutSeconds in 1..1800) { "Unbounded case timeout" }
         val suiteRoot = manifestPath.toAbsolutePath().normalize().parent.parent
         val inventory = Coverage.inventory(inventoryPath)
@@ -31,9 +32,10 @@ object CaseExecutor {
             val log = artifactRoot.resolve("${case.serviceId}-${case.surface.name.lowercase()}.log")
             val process = ProcessBuilder(runner.toString()).directory(suiteRoot.toFile())
                 .redirectErrorStream(true).redirectOutput(log.toFile())
-            // No inherited ambient tokens. Approved, host-local P0V3_* inputs must be explicitly supplied.
-            val permitted = process.environment().filterKeys { it in setOf("PATH", "HOME", "JAVA_HOME", "PLAYWRIGHT_BROWSERS_PATH",
-                "ANDROID_HOME", "ANDROID_AVD_HOME", "XDG_RUNTIME_DIR") || it.startsWith("P0V3_") }
+            // Never pass ambient credentials (including P0V3_* tokens) to every runner. A future
+            // per-case secret-path contract must explicitly scope any credential to its one case.
+            val permitted = ambientEnvironment.filterKeys { it in setOf("PATH", "HOME", "JAVA_HOME",
+                "PLAYWRIGHT_BROWSERS_PATH", "ANDROID_HOME", "ANDROID_AVD_HOME", "XDG_RUNTIME_DIR") }
             process.environment().clear()
             process.environment().putAll(permitted)
             process.environment()["P0V3_CASE_ID"] = case.serviceId
@@ -41,7 +43,14 @@ object CaseExecutor {
             if (case.url != null) process.environment()["P0V3_CASE_URL"] = case.url
             val child = process.start()
             val finished = child.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-            if (!finished) child.destroyForcibly().waitFor()
+            if (!finished) {
+                // A runner may leave child browsers/emulators behind. Terminate its current process
+                // tree, never an unrelated process or an external protected service.
+                child.toHandle().descendants().use { descendants ->
+                    descendants.toList().asReversed().forEach { it.destroyForcibly() }
+                }
+                child.destroyForcibly().waitFor()
+            }
             val passed = finished && child.exitValue() == 0
             results += CaseResult(case.serviceId, case.surface, passed)
         }

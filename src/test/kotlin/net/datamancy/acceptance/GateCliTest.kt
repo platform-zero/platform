@@ -28,7 +28,12 @@ class GateCliTest {
         try {
             val cases = Files.createDirectory(root.resolve("cases"))
             val runner = cases.resolve("web-runner.sh")
-            Files.writeString(runner, "#!/bin/sh\nexit 0\n")
+            Files.writeString(runner, """#!/bin/sh
+                [ -z "${'$'}{P0V3_HOST_SECRET:-}" ] || exit 31
+                [ -z "${'$'}{OPENAI_API_KEY:-}" ] || exit 32
+                [ "${'$'}{P0V3_CASE_URL:-}" = 'https://datamancy.net/' ] || exit 33
+                exit 0
+            """.trimIndent() + "\n")
             assertTrue(runner.toFile().setExecutable(true))
             val inventory = Inventory(1, listOf(ModuleInventory("fixture", List(89) { "fixture-$it" })))
             val targetList = inventory.ids.map { Target(it, setOf(Surface.WEB)) }
@@ -42,7 +47,9 @@ class GateCliTest {
             val output = mutableListOf<String>()
             assertEquals(0, runGate(arrayOf(inventoryPath.toString(), manifestPath.toString()), {}, output::add))
             assertTrue(output.single().contains("execute every real runner"))
-            val results = CaseExecutor.execute(inventoryPath, manifestPath, root.resolve("artifacts"), 10)
+            val results = CaseExecutor.execute(inventoryPath, manifestPath, root.resolve("artifacts"), 10,
+                mapOf("PATH" to System.getenv("PATH").orEmpty(), "P0V3_HOST_SECRET" to "private-fixture",
+                    "OPENAI_API_KEY" to "private-fixture"))
             assertEquals(89, results.size)
             assertTrue(results.all(CaseResult::passed))
             assertEquals(0, runExecutionGate(listOf(inventoryPath.toString(), manifestPath.toString(),
@@ -52,6 +59,13 @@ class GateCliTest {
             assertEquals(1, runExecutionGate(listOf(inventoryPath.toString(), manifestPath.toString(),
                 root.resolve("failed-artifacts").toString()), errors::add, {}))
             assertTrue(errors.any { it.contains("NOT ACCEPTED") })
+            Files.writeString(runner, """#!/bin/sh
+                if [ "${'$'}P0V3_CASE_ID" = fixture-0 ]; then sleep 30 & wait; fi
+                exit 0
+            """.trimIndent() + "\n")
+            val timed = CaseExecutor.execute(inventoryPath, manifestPath, root.resolve("timed-artifacts"), 1)
+            assertEquals(1, timed.count { !it.passed })
+            assertEquals("fixture-0", timed.single { !it.passed }.serviceId)
 
             val external = Files.createTempFile("p0v3-external-", ".kt")
             try {
