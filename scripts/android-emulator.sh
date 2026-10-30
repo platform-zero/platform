@@ -28,14 +28,15 @@ if [[ -n $(ss -lnt '( sport = :5037 )' | tail -n +2) ]]; then had_adb_server=tru
 if "$adb" devices | grep -q "$serial"; then echo 'v3 AVD already in use; refusing to reuse it' >&2; exit 1; fi
 run_id=$(date -u +%Y%m%dT%H%M%SZ)-$api-$$
 artifacts=/mnt/media/p0-v3/test-artifacts/android-$run_id
-mkdir -m 700 -p "$artifacts"
+mkdir -p "$(dirname "$artifacts")"
+mkdir -m 700 "$artifacts"
 launcher=()
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then
   launcher=(env)
 else
-  command -v sudo >/dev/null && sudo -n -u "$(id -un)" -g "$(id -gn)" test -w /dev/kvm || {
-    echo 'No current /dev/kvm access; re-login after joining kvm group' >&2; exit 1;
-  }
+  if ! command -v sudo >/dev/null || ! sudo -n -u "$(id -un)" -g "$(id -gn)" test -w /dev/kvm; then
+    echo 'No current /dev/kvm access; re-login after joining kvm group' >&2; exit 1
+  fi
   launcher=(sudo -n -u "$(id -un)" -g "$(id -gn)" env)
 fi
 setsid "${launcher[@]}" ANDROID_HOME="$ANDROID_HOME" ANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
