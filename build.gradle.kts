@@ -33,7 +33,7 @@ tasks.jacocoTestCoverageVerification {
 }
 tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }
 tasks.test {
-    useJUnitPlatform { excludeTags("real-domain") }
+    useJUnitPlatform { excludeTags("real-domain", "sandbox-web") }
 }
 
 tasks.register<JavaExec>("installChromium") {
@@ -42,6 +42,14 @@ tasks.register<JavaExec>("installChromium") {
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("com.microsoft.playwright.CLI")
     args("install", "chromium")
+}
+
+tasks.register<Test>("sandboxWeb") {
+    description = "Independent Playwright human/agent share-revoke journey against a local Keykeeper test instance"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("sandbox-web") }
 }
 
 tasks.register<Test>("realWeb") {
