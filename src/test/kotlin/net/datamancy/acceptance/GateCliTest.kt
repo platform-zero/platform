@@ -27,11 +27,13 @@ class GateCliTest {
         val root = Files.createTempDirectory("p0v3-checker-")
         try {
             val cases = Files.createDirectory(root.resolve("cases"))
-            Files.writeString(cases.resolve("web.kt"), "// Test-only structural fixture, never executed.")
+            val runner = cases.resolve("web-runner.sh")
+            Files.writeString(runner, "#!/bin/sh\nexit 0\n")
+            assertTrue(runner.toFile().setExecutable(true))
             val inventory = Inventory(1, listOf(ModuleInventory("fixture", List(89) { "fixture-$it" })))
             val targetList = inventory.ids.map { Target(it, setOf(Surface.WEB)) }
             val caseList = inventory.ids.map {
-                FunctionalCase(it, Surface.WEB, "synthetic fixture", "cases/web.kt", "https://datamancy.net/")
+                FunctionalCase(it, Surface.WEB, "synthetic fixture", "cases/web-runner.sh", "https://datamancy.net/")
             }
             val inventoryPath = root.resolve("inventory.json")
             val manifestPath = cases.resolve("manifest.json")
@@ -40,6 +42,16 @@ class GateCliTest {
             val output = mutableListOf<String>()
             assertEquals(0, runGate(arrayOf(inventoryPath.toString(), manifestPath.toString()), {}, output::add))
             assertTrue(output.single().contains("execute every real runner"))
+            val results = CaseExecutor.execute(inventoryPath, manifestPath, root.resolve("artifacts"), 10)
+            assertEquals(89, results.size)
+            assertTrue(results.all(CaseResult::passed))
+            assertEquals(0, runExecutionGate(listOf(inventoryPath.toString(), manifestPath.toString(),
+                root.resolve("artifacts2").toString()), {}, {}))
+            Files.writeString(runner, "#!/bin/sh\nexit 3\n")
+            val errors = mutableListOf<String>()
+            assertEquals(1, runExecutionGate(listOf(inventoryPath.toString(), manifestPath.toString(),
+                root.resolve("failed-artifacts").toString()), errors::add, {}))
+            assertTrue(errors.any { it.contains("NOT ACCEPTED") })
 
             val external = Files.createTempFile("p0v3-external-", ".kt")
             try {
