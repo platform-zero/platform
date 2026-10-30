@@ -32,6 +32,8 @@ data class CoverageManifest(
 
 object Coverage {
     private val json = Json { ignoreUnknownKeys = false }
+    // Upstream-maintained APKs pinned in cases/android-apps.json; this is a known subset, not a complete classification.
+    private val knownAndroidIds = setOf("ntfy", "mastodon-web", "jellyfin", "homeassistant", "seafile", "element", "synapse")
 
     fun inventory(path: Path): Inventory = json.decodeFromString(Files.readString(path))
     fun manifest(path: Path): CoverageManifest = json.decodeFromString(Files.readString(path))
@@ -46,6 +48,11 @@ object Coverage {
         if (declared.size != declared.toSet().size) problems += "duplicate target"
         problems += (inventory.ids - declared.toSet()).sorted().map { "unclassified: $it" }
         problems += (declared.toSet() - inventory.ids).sorted().map { "unknown target: $it" }
+        for (id in (knownAndroidIds intersect inventory.ids).sorted()) {
+            if (manifest.targets.singleOrNull { it.serviceId == id }?.surfaces?.contains(Surface.ANDROID) != true) {
+                problems += "Android app journey required: $id"
+            }
+        }
         val expected = manifest.targets.flatMap { target ->
             if (target.surfaces.isEmpty()) problems += "no surfaces: ${target.serviceId}"
             target.surfaces.map { target.serviceId to it }
