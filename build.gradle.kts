@@ -15,6 +15,10 @@ dependencies {
 }
 application { mainClass.set("net.datamancy.acceptance.MainKt") }
 jacoco { toolVersion = "0.8.13" }
+tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
 tasks.jacocoTestReport {
     dependsOn(tasks.test)
     reports { xml.required.set(true) }

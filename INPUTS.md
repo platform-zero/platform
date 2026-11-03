@@ -1,4 +1,6 @@
-# Operator inputs still needed before full-stack installation
+# Site data and integration prerequisites — historical inventory
+
+**Current policy supersedes human approval requirements in this historical list:** the [completion contract](../platform/docs/completion-plan.md) uses AI-led implementation/repair and automated self-qualification, with no human approval gates or subagents. Acquire/generate v3-owned configuration and protected synthetic credentials directly within the established boundary. Real DNS/listener readiness, correct credentials, complete state ownership and meaningful client tests remain technical requirements, not evidence gaps to waive. Do not alter unrelated routes/accounts or request secrets in chat. The list below records earlier prerequisites and evidence; it is not a direction to stop engineering pending operator-authored locks or approvals.
 
 These inputs are not optional evidence gaps to waive. **Do not paste tokens, vault keys, personal passwords or recovery shares into chat or Git.** Store approved encrypted deployment inputs in a host-local, mode-0700 v3 location and give the integration owner the path and access procedure.
 

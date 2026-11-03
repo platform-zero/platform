@@ -17,6 +17,12 @@ class ReleaseGateTest {
         unitCoverageByRepo = repos.associateWith { 90.0 },
     )
 
+    @Test fun `vault infrastructure cannot disappear behind a successful keykeeper case`() {
+        assertTrue("openbao" in ReleaseGate.requiredInfrastructure)
+        val missing = attempt(1).copy(functionalIds = attempt(1).functionalIds - "openbao")
+        assertTrue(ReleaseGate.problems(listOf(missing, attempt(2)), inventory, repos).any { it.contains("functional IDs missing") })
+    }
+
     @Test fun `zero or one attempt is never two of two`() {
         assertTrue(ReleaseGate.problems(emptyList(), inventory, repos).isNotEmpty())
         assertTrue(ReleaseGate.problems(listOf(attempt(1), attempt(2)), inventory, emptySet())

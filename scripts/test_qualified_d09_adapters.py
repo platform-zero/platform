@@ -1,0 +1,154 @@
+"""Offline unit tests: no sockets, service requests, containers or native clients."""
+import importlib.util
+import email
+from email import policy
+from email.message import EmailMessage
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+spec = importlib.util.spec_from_file_location('mail_native', Path(__file__).resolve().parents[1] / 'runners/mailserver-native.py')
+mail = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mail)
+
+
+class MailNativeTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.out = Path(self.temp.name)
+        self.users = {'sender': {'address': 'alice@p0v3.example.org', 'password': 'a' * 64},
+                      'recipient': {'address': 'bob@p0v3.example.org', 'password': 'b' * 64}}
+        self.request = {'schemaVersion': 1, 'invocation': {'invocationId': 'case-unit', 'serviceId': 'mailserver',
+            'surface': 'HEADLESS', 'variant': 'NATIVE', 'journey': 'workflow', 'binding': {'phase': 'INSTALL'},
+            'requiredAssertions': sorted(mail.ASSERTIONS)}, 'context': {}, 'artifactDirectory': str(self.out), 'sourceOracle': None}
+        self.clients = MagicMock()
+        self.smtp = self.clients.smtp.return_value.__enter__.return_value
+        self.smtp.sendmail.return_value = {}
+
+    def test_current_invocation_records_real_submission_and_fresh_readback(self):
+        with patch.object(mail, 'denials') as denied, patch.object(mail, 'read_message', return_value=('7', '55', b'synthetic readback')) as read:
+            result = mail.execute(self.request, self.clients, self.users)
+        denied.assert_called_once_with(self.clients, self.users)
+        self.smtp.sendmail.assert_called_once()
+        wire = self.smtp.sendmail.call_args.args[2]
+        parsed = email.message_from_bytes(wire, policy=policy.default)
+        self.assertEqual(result['oracle']['messageId'], parsed['Message-ID'])
+        self.assertEqual(result['oracle']['attachmentSha256'], mail.digest(next(parsed.iter_attachments()).get_payload(decode=True)))
+        self.assertEqual(result['oracle']['bodySha256'], mail.digest(parsed.get_body(preferencelist=('plain',)).get_content().replace('\r\n', '\n').encode()))
+        self.assertEqual(mail.ASSERTIONS, set(result['assertions']))
+        for name, digest in result['artifacts'].items():
+            path = self.out / name
+            self.assertEqual(digest, mail.digest(path.read_bytes()))
+            self.assertEqual(0o600, path.stat().st_mode & 0o777)
+        self.assertEqual('7', result['oracle']['uid'])
+        read.assert_called_once()
+
+    def test_lost_data_ack_retains_intent_and_retry_never_sends_again(self):
+        self.smtp.sendmail.side_effect = TimeoutError('unknown DATA result')
+        with patch.object(mail, 'denials'), patch.object(mail, 'read_message') as read:
+            with self.assertRaises(TimeoutError): mail.execute(self.request, self.clients, self.users)
+            self.assertTrue((self.out / 'mail-send-intent.json').is_file())
+            self.assertFalse((self.out / 'mail-send-outcome.json').exists())
+            with self.assertRaises(FileExistsError): mail.execute(self.request, self.clients, self.users)
+            self.smtp.sendmail.assert_called_once()
+            read.assert_not_called()
+
+    def test_restore_unknown_assertions_and_nonprivate_directory_fail_before_clients(self):
+        self.request['invocation']['binding']['phase'] = 'RESTORE'
+        with self.assertRaisesRegex(ValueError, 'isolation'): mail.execute(self.request, self.clients, self.users)
+        self.clients.smtp.assert_not_called()
+        self.request['invocation']['binding']['phase'] = 'INSTALL'
+        self.request['invocation']['requiredAssertions'].append('fake-assertion')
+        with self.assertRaises(ValueError): mail.execute(self.request, self.clients, self.users)
+        self.request['invocation']['requiredAssertions'] = sorted(mail.ASSERTIONS)
+        self.out.chmod(0o755)
+        with self.assertRaises(ValueError): mail.execute(self.request, self.clients, self.users)
+
+    def test_private_credential_files_are_not_links_or_world_readable(self):
+        path = self.out / 'users.json'
+        mail.save(path, self.users)
+        self.assertEqual(self.users, mail.credentials({'credentialsFile': str(path)}))
+        path.chmod(0o644)
+        with self.assertRaises(ValueError): mail.private_json(path)
+        path.chmod(0o600)
+        linked = self.out / 'linked.json'
+        linked.symlink_to(path)
+        with self.assertRaises(ValueError): mail.private_json(linked)
+        self.users['recipient'] = self.users['sender'].copy()
+        path.write_text(json.dumps(self.users))
+        with self.assertRaises(ValueError): mail.credentials({'credentialsFile': str(path)})
+
+    def read_fixture(self, duplicate=False):
+        message = EmailMessage(policy=policy.SMTP)
+        message['Message-ID'] = '<fixture@p0v3.example.org>'
+        message['Subject'] = 'Synthetic fixture'
+        message.set_content('body\n')
+        message.add_attachment(b'bytes', maintype='application', subtype='octet-stream', filename='synthetic.bin')
+        raw = message.as_bytes()
+        expected = {'messageId': message['Message-ID'], 'subject': message['Subject'],
+                    'bodySha256': mail.digest(b'body\n'), 'attachmentSha256': mail.digest(b'bytes')}
+        imap = self.clients.imap.return_value.__enter__.return_value
+        imap.login.return_value = ('OK', [])
+        imap.select.return_value = ('OK', [b'1'])
+        imap.response.return_value = ('UIDVALIDITY', [b'10'])
+        def uid(operation, *args):
+            if operation == 'search': return 'OK', [b'7 8' if duplicate else b'7']
+            return 'OK', [(b'7 (BODY[] {100})', raw), b')']
+        imap.uid.side_effect = uid
+        return expected, raw
+
+    def test_native_readback_binds_uid_validity_body_attachment_and_exact_identity(self):
+        expected, raw = self.read_fixture()
+        self.assertEqual(('7', '10', raw), mail.read_message(self.clients, self.users['recipient'], expected, attempts=1))
+        expected['attachmentSha256'] = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'Attachment bytes'): mail.read_message(self.clients, self.users['recipient'], expected, attempts=1)
+        expected, _ = self.read_fixture(duplicate=True)
+        with self.assertRaisesRegex(ValueError, 'Duplicate delivered'): mail.read_message(self.clients, self.users['recipient'], expected, attempts=1)
+
+    def test_empty_search_retries_only_reads_then_fails(self):
+        expected, _ = self.read_fixture()
+        imap = self.clients.imap.return_value.__enter__.return_value
+        imap.uid.side_effect = lambda *args: ('OK', [b''])
+        pause = MagicMock()
+        with self.assertRaises(TimeoutError): mail.read_message(self.clients, self.users['recipient'], expected, attempts=2, pause=pause)
+        pause.assert_called_once_with(1)
+        self.clients.smtp.assert_not_called()
+
+    def test_native_endpoint_must_belong_to_the_invocation_generation(self):
+        context = {'containerId': 'a' * 64, 'deploymentName': 'q-unit-mail', 'runtimeFingerprint': 'b' * 64, 'address': '10.89.1.5'}
+        row = {'Id': context['containerId'], 'Config': {'Labels': {'io.p0v3.private-deployment': context['deploymentName'],
+            'io.p0v3.runtime-fingerprint': context['runtimeFingerprint']}}, 'State': {'Running': True},
+            'HostConfig': {'NetworkMode': 'private', 'PortBindings': {}}, 'NetworkSettings': {'Networks': {'q-unit-net': {'IPAddress': context['address']}}}}
+        run = MagicMock(return_value=MagicMock(stdout=json.dumps([row]).encode()))
+        result = mail.verify_endpoint(context, 'q-unit', run)
+        self.assertEqual(context['containerId'], result['containerId'])
+        self.assertEqual(['/usr/bin/podman', 'inspect', context['containerId']], run.call_args.args[0])
+        with self.assertRaises(ValueError): mail.verify_endpoint(context, 'q-foreign', run)
+        row['HostConfig']['NetworkMode'] = 'host'
+        run.return_value.stdout = json.dumps([row]).encode()
+        with self.assertRaises(ValueError): mail.verify_endpoint(context, 'q-unit', run)
+        row['HostConfig']['NetworkMode'] = 'private'
+        row['Config']['Labels']['io.p0v3.runtime-fingerprint'] = 'c' * 64
+        run.return_value.stdout = json.dumps([row]).encode()
+        with self.assertRaises(ValueError): mail.verify_endpoint(context, 'q-unit', run)
+
+    def test_all_denials_are_native_protocol_failures_and_never_data(self):
+        smtp = [MagicMock() for _ in range(4)]
+        self.clients.smtp.side_effect = [MagicMock(__enter__=MagicMock(return_value=x)) for x in smtp]
+        smtp[0].mail.return_value = (530, b'auth required')
+        smtp[1].login.side_effect = mail.smtplib.SMTPAuthenticationError(535, b'denied')
+        smtp[2].mail.return_value = (553, b'forged')
+        smtp[3].mail.return_value = (250, b'ok')
+        smtp[3].rcpt.return_value = (550, b'no relay')
+        imap = self.clients.imap.return_value.__enter__.return_value
+        imap.login.side_effect = mail.imaplib.IMAP4.error('[AUTHENTICATIONFAILED] denied')
+        mail.denials(self.clients, self.users)
+        for client in smtp: client.sendmail.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()

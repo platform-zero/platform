@@ -16,10 +16,11 @@ class GateCliTest {
         assertTrue(errors.any { it.startsWith("Usage:") })
         errors.clear()
         val output = mutableListOf<String>()
-        val inventory = Path.of("../platform/src/main/resources/services.json").toAbsolutePath().normalize()
+        val inventory = Path.of("../platform/src/main/resources/products.json").toAbsolutePath().normalize()
         val manifest = Path.of("cases/manifest.json").toAbsolutePath().normalize()
         assertEquals(1, runGate(arrayOf(inventory.toString(), manifest.toString()), errors::add, output::add))
-        assertTrue(errors.any { it.contains("unclassified: ") })
+        assertTrue(errors.any { it.contains("adapter phase implementation incomplete:") })
+        assertTrue(errors.any { it.contains("official Android APK pin missing or ambiguous: donetick") })
         assertTrue(output.isEmpty())
     }
 
@@ -35,9 +36,10 @@ class GateCliTest {
                 exit 0
             """.trimIndent() + "\n")
             assertTrue(runner.toFile().setExecutable(true))
-            val inventory = Inventory(1, listOf(ModuleInventory("fixture", List(89) { "fixture-$it" })))
-            val targetList = inventory.ids.map { Target(it, setOf(Surface.WEB)) }
-            val caseList = inventory.ids.map {
+            val inventory = Inventory(1, "fixture", List(39) { "fixture-$it" })
+            val allIds = inventory.ids + ReleaseGate.requiredInfrastructure
+            val targetList = allIds.map { Target(it, setOf(Surface.WEB)) }
+            val caseList = allIds.map {
                 FunctionalCase(it, Surface.WEB, "synthetic fixture", "cases/web-runner.sh", "https://datamancy.net/")
             }
             val inventoryPath = root.resolve("inventory.json")
@@ -50,7 +52,7 @@ class GateCliTest {
             val results = CaseExecutor.execute(inventoryPath, manifestPath, root.resolve("artifacts"), 10,
                 mapOf("PATH" to System.getenv("PATH").orEmpty(), "P0V3_HOST_SECRET" to "private-fixture",
                     "OPENAI_API_KEY" to "private-fixture"))
-            assertEquals(89, results.size)
+            assertEquals(39 + ReleaseGate.requiredInfrastructure.size, results.size)
             assertTrue(results.all(CaseResult::passed))
             assertEquals(0, runExecutionGate(listOf(inventoryPath.toString(), manifestPath.toString(),
                 root.resolve("artifacts2").toString()), {}, {}))

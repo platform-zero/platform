@@ -13,8 +13,11 @@ data class InstallAttempt(
 )
 
 object ReleaseGate {
-    /** New v3 infrastructure is mandatory even though it is not part of the owner's 89 service IDs. */
-    val requiredInfrastructure = setOf("keykeeper", "worklane", "human-agent-authorization")
+    /** New v3 infrastructure is mandatory even though it is not part of the selected logical products. */
+    val rssPacks = setOf("analysis", "aus", "aus-state", "china", "china-state", "tas", "us", "us-state", "world")
+        .mapTo(mutableSetOf()) { "rss-pack-$it" }
+    val requiredInfrastructure = setOf("openbao", "keykeeper", "worklane", "tuios", "pi", "human-agent-authorization", "identity-onboarding",
+        "rss-jobs", "backup-restore") + rssPacks
     val requiredRepositories = setOf("platform", "keykeeper", "acceptance", "worklane")
 
     /** A pass requires fresh installs AND fresh, isolated restores with the complete inventory each time. */

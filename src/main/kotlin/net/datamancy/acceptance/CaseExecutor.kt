@@ -18,6 +18,7 @@ object CaseExecutor {
         val suiteRoot = manifestPath.toAbsolutePath().normalize().parent.parent
         val inventory = Coverage.inventory(inventoryPath)
         val manifest = Coverage.manifest(manifestPath)
+        require(manifest.schemaVersion == 1) { "Version 2 requires invocation-bound qualified execution" }
         val gaps = Coverage.gaps(inventory, manifest, suiteRoot)
         require(gaps.isEmpty()) { "Incomplete case declarations: ${gaps.size} gaps" }
         require(manifest.cases.isNotEmpty()) { "No executable cases" }

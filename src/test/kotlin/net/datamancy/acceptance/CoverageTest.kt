@@ -6,12 +6,16 @@ import kotlin.test.assertTrue
 
 class CoverageTest {
     private val root = Path.of(".").toAbsolutePath().normalize()
-    private val inventory = Inventory(1, listOf(ModuleInventory("service", List(89) { "service-$it" })))
+    private val inventory = Inventory(1, "fixture", List(39) { "service-$it" })
 
     @Test fun `an empty manifest does not pass the inventory`() {
         val gaps = Coverage.gaps(inventory, CoverageManifest(1, emptyList(), emptyList()), root)
         assertTrue(gaps.any { it == "unclassified: service-0" })
-        assertTrue(gaps.size >= 89)
+        assertTrue(gaps.size >= 39 + ReleaseGate.requiredInfrastructure.size)
+        assertTrue(gaps.any { it == "unclassified: keykeeper" })
+        assertTrue(gaps.any { it == "unclassified: rss-jobs" })
+        assertTrue(gaps.any { it == "unclassified: rss-pack-china-state" })
+        assertTrue(gaps.any { it == "unclassified: rss-pack-analysis" })
     }
 
     @Test fun `declared tests without real runners and real routes do not pass`() {
@@ -33,10 +37,10 @@ class CoverageTest {
     }
 
     @Test fun `known official Android clients cannot be misclassified as headless`() {
-        val selected = Coverage.inventory(Path.of("../platform/src/main/resources/services.json"))
+        val selected = Coverage.inventory(Path.of("../platform/src/main/resources/products.json"))
         val targets = selected.ids.map { Target(it, setOf(Surface.HEADLESS)) }
         val problems = Coverage.gaps(selected, CoverageManifest(1, targets, emptyList()), root)
-        for (id in setOf("ntfy", "mastodon-web", "jellyfin", "homeassistant", "seafile", "element", "synapse")) {
+        for (id in setOf("ntfy", "mastodon", "jellyfin", "homeassistant", "seafile", "element", "synapse")) {
             assertTrue("Android app journey required: $id" in problems)
         }
     }

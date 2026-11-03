@@ -1,26 +1,47 @@
-# V3 release gate: two clean reinstalls, each with restore proof
+# V3 release gate: two automated full-stack qualification cycles
 
-**Status: 0/2 verified.** This is a procedure, not evidence. A green unit test, static manifest, HTTP smoke test, or synthetic receipt must never be described as a completed reinstall.
+**Status: 0/2.** This is the current user-selected contract, superseding the earlier independent/human-review requirement. No subagents or human approval gates. The implementation assistant evaluates real recorded evidence. Call the result **automated self-qualification**, never independent acceptance.
+
+A green unit test, a complete manifest, an HTTP smoke test or fabricated receipts cannot count as a completed cycle.
+
+## Failures are repairable
+
+**A failure blocks that candidate from passing, not further engineering.** The AI diagnoses, changes code/configuration, fixes genuinely defective tests, rebuilds and reruns without human approval. Keep failures and corrections as separate linked records. Do not weaken requirements, conceal a failed test or rewrite its result.
+
+A later successful run is a new result. Read-only/safely repeatable checks may be rerun. Potentially accepted mail, posts, transactions, callbacks or initialization require authoritative reconciliation before any retry, or new isolated fixtures. Never remove intents/fences to force replay.
+
+Any final-cycle failure or relevant implementation/artifact/configuration/test-definition change resets the consecutive count to zero. Correct it and run two fresh complete cycles. Editorial-only changes outside qualification inputs do not reset it.
 
 ## Safety boundary
 
-The only disposable resources are newly created v3 namespaced containers, volumes, dedicated host-local site inputs, and `/mnt/media/p0-v3` paths explicitly marked for this release. Existing `/mnt/media` content, active `software_lab` Worklane lanes and Podman store, other accounts, unrelated containers, and production routes are never part of cleanup. Before either install, enumerate resources to be removed and abort if the scope is ambiguous. Preserve encrypted backup snapshots outside the cleanup target.
+Use this host, dedicated v3 stores and fresh explicitly owned generations. Existing component fixtures, failure fences, protected backups, unrelated services/accounts/public routes, other media and `software_lab` are outside cleanup scope. Enumerate and audit disposable resources before any removal; ambiguity fails closed.
 
-## Qualification before the 2/2 attempts
+Do not reboot/power-cycle this shared host or change shared sysctl, trust, sudoers or unrelated network policy. Do not evict protected fixtures to make room. Admit work using measured resource reservations, serializing disposable phases as necessary.
 
-1. Reconstruct the metadata and acceptance action of every selected inventory ID. Helpers and jobs need outcome tests; installed web UIs need meaningful Playwright user journeys through real `datamancy.net` routes; selected Android-capable services need journeys on actual emulators. Include new v3 components (Keykeeper, SSO, lanes) in the relevant checks even if not among the 89 old catalog IDs.
-2. Capture per-repository unit coverage from executed tests. Each completed implementation must meet at least 90% unit coverage, independently of browser, Android, restore and end-to-end checks.
-3. Demonstrate the automated backup written to a dedicated `/mnt/media/p0-v3` location; identify encrypted secrets, databases, mutable volumes, users/permissions, configuration, and key material needed for a functioning restore. A listing of archives is not restore proof.
-4. Prepare a disposable restore target that cannot overwrite the running installation. Verify that the restored state is functional, including SSO login, vault grant/read/revoke, Element sharing, lane access and application data, not merely that processes started.
+No off-host durability or Internet mail delivery/MX/reputation qualification is claimed by this release. Native private SMTP/IMAP and mail-client workflows remain required.
 
-## Attempt 1, then attempt 2
+## Qualification before the final cycles
 
-Execute **the entire sequence twice back-to-back**, without changing the acceptance definition between attempts:
+1. Resolve every selected family's process, state, credential, route and acceptance contract. Keep the 39-family inventory; include OpenBao/Keykeeper, Worklane/TUIOS/Pi, identity/onboarding, human/agent authorization, all nine RSS packs and helper/job outcomes.
+2. Supply meaningful real-domain browser workflows and native protocol/helper checks. Run applicable Android workflows on APIs 34 and 36; package installation/launch alone is not a journey.
+3. Keep at least 90% unit-line coverage per repository, excluding integration/browser/Android/restore execution from those coverage figures.
+4. Verify daily automated local encrypted backup and weekly isolated functional restore, including the necessary databases, mutable state, identities/permissions, configuration and key material. Archive listings do not establish recovery.
+5. Exercise update, migration, interrupted operation, certificate lifecycle and pre-write rollback. After possible external writes, isolate/reconcile rather than overwriting state with an older snapshot.
+6. Freeze the candidate's implementation/artifact/configuration/site-policy and acceptance-definition hashes. Test-definition identity must include runner bytes, not just unchanged filenames.
 
-1. Record installed v3 resource inventory, backup snapshot ID, version/commit hashes, test inputs, host boundary and time. Tear down **only** enumerated disposable v3 resources; verify the new install starts clean. Do not delete the protected backups.
-2. Install every selected module's required deployment components and the new v3 infrastructure. Missing catalog IDs must be classified and accounted for rather than silently skipped. Record fresh deployment identifiers and command output.
-3. Run all real-domain Playwright journeys, Android emulator journeys, headless/helper outcome tests, human and agent authorization cases, and backup tests. Require every selected ID's applicable checks to pass. Run coverage verification. Retain test logs, browser traces and emulator artifacts, with secret redaction.
-4. Take a fresh automatic backup, then restore **that attempt's** snapshot into an isolated target. Re-run the functional checks against the restored target via its real-domain test route, including persisted state and permission/revocation. A backup file that cannot be retested does not pass.
-5. Save the install and restore evidence with the snapshot ID and attempt number. Attempt 2 must start from another verified clean install, not reuse attempt 1's running containers or its restore target. A failure resets the consecutive success count to zero; correct it and restart the two-attempt sequence.
+## Each of the two cycles
 
-Release is **2/2** only after an integration reviewer has independently checked both attempt logs and the actual functional and restore results. Unit tests or exit-code-only shell receipts cannot substitute for this evidence. Until then, report the exact count as 0/2 (or 1/2 if the first real attempt passes). No off-host backup durability is claimed for this release.
+1. Record fresh install/restore identifiers, exact disposable resource scope, versions/digests, test inputs, candidate binding and protected backup destination. Verify empty initial state and no shared mutable application volumes with fixtures or another cycle.
+2. Install the complete stack through the actual release CLI. Every selected family and required helper must be accounted for; no silent skips.
+3. Run all required real-domain browser, Android, protocol/helper, identity and authorization checks plus unit gates. Keep redacted logs, traces, native observations and artifacts bound to invocation/generation/runner hashes.
+4. Exercise that installation's backup schedule and restore its resulting snapshot into a distinct isolated target. Keep restored outbound jobs fenced.
+5. Rerun all functional cases against the restored target and its policy-listed test routes. Verify actual persisted data, cryptographic identity, permissions/revocations, lane access and RSS deduplication; prove source/target isolation.
+6. Retain evidence and the AI evaluation. A failure remains failed while the implementation is corrected. An unfinished/uncertain trial requires reconciliation; it cannot be blindly replayed.
+
+Cycle two must use fresh installation, snapshot and restoration identities. It cannot reuse the first running installation or its restored state. Relevant changes or failures restart the sequence at zero.
+
+## Release decision
+
+Only a complete pair of consecutive, candidate-bound cycles supports **2/2 automated qualification**. The AI may approve evidence that passes every requirement; it cannot turn failures into passes by assertion. Then activate through the same gated release transaction, retaining previous-good artifacts and recovery points.
+
+`ReleaseGate` and `QualificationPolicy` validate supplied invariants; neither proves execution. The new [qualified runner/journal contract](docs/automated-qualification.md) adds actual subprocess, native-observation and artifact checks, but real full-stack runners and the live controller still require integration. Existing unit fixtures do not count toward either cycle.
