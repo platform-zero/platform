@@ -44,13 +44,22 @@ def reject_overlaps(observed):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source'); parser.add_argument('bundle')
+    parser.add_argument('--portable-plan', metavar='SITE', help='Emit exact portable module/ready bytes and paths; no Podman or writes')
+    parser.add_argument('source', nargs='?'); parser.add_argument('bundle', nargs='?')
     parser.add_argument('--reconcile', help='Expected original prepare.intent.json SHA; only an unready store without application objects may continue')
     args = parser.parse_args()
-    assert re.fullmatch(r'q-[a-f0-9]{12}', args.source) and re.fullmatch(r'[a-f0-9]{64}', args.bundle)
-    os.umask(0o077)
-    spec = importlib.util.spec_from_file_location('boot_helpers', PLATFORM / 'scripts/install-private-boot-units.py')
+    spec = importlib.util.spec_from_file_location('boot_helpers', Path(__file__).with_name('install-private-boot-units.py'))
     helpers = importlib.util.module_from_spec(spec); spec.loader.exec_module(helpers)
+    if args.portable_plan is not None:
+        helpers.portable_require(args.source is None and args.bundle is None and args.reconcile is None,
+                                 'Portable store projection and historical effects are disjoint')
+        plan = helpers.portable_host_plan(args.portable_plan)
+        helpers.portable_require((os.getuid(), os.getgid()) == (plan['ownerUid'], plan['ownerGid']), 'Wrong portable runtime owner')
+        print(helpers.portable_canonical({field: plan[field] for field in
+            ('siteId', 'graph', 'run', 'network', 'module', 'configuration', 'readyPath', 'ready')}).decode())
+        return
+    assert args.source is not None and args.bundle is not None and re.fullmatch(r'q-[a-f0-9]{12}', args.source) and re.fullmatch(r'[a-f0-9]{64}', args.bundle)
+    os.umask(0o077)
     controller, _, _ = helpers.distribution(helpers.DIST)
     env = {'PATH': '/usr/bin:/bin', 'HOME': os.environ['HOME'], 'LANG': 'C.UTF-8', 'JAVA_HOME': '/usr/lib/jvm/java-21-openjdk-amd64'}
     policy = json.loads(subprocess.check_output([str(helpers.DIST / 'bin/p0-v3-platform'), 'release', 'runtime-store-v2-policy'], env=env))

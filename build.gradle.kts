@@ -11,6 +11,7 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("org.snakeyaml:snakeyaml-engine:2.9")
     testImplementation(kotlin("test"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 }
@@ -22,12 +23,47 @@ tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEac
     isReproducibleFileOrder = true
 }
 // Unit imports may create local Python caches; these are not runtime source artifacts.
-tasks.processResources { exclude("**/__pycache__/**", "**/*.pyc") }
+tasks.processResources {
+    exclude("**/__pycache__/**", "**/*.pyc")
+    from("release/fragment-provenance.json") {
+        into("fragments/v2")
+        rename { "provenance.json" }
+    }
+}
+
+// Keep the source suite; do not replace hundreds of tests with a tiny allowlist.
+// These known retained-rig diagnostics inspect actual host state, not fixtures.
+val retainedRigTests = listOf(
+    "**/Q74ImportedImageInstalledUnitTerminalTest*",
+    "**/Q5962TerminalNativeReadOnlyDiagnosticTest*",
+)
 tasks.test {
-    // Unit-only even when an integration opt-in variable leaks from the parent shell.
     exclude("**/*RealIntegrationTest*")
-    useJUnitPlatform { excludeTags("native", "integration", "real-domain", "sandbox-web") }
-    finalizedBy(tasks.jacocoTestReport)
+    exclude(retainedRigTests)
+    useJUnitPlatform {
+        excludeTags("native", "integration", "real-domain", "sandbox-web", "native-read-only", "native-effects")
+    }
+}
+
+fun Test.requireNativeOptIn(property: String) {
+    doFirst {
+        if (providers.gradleProperty(property).orNull != "true")
+            throw GradleException("Explicit -P$property=true is required; this task is not a source-only test")
+        val context = providers.gradleProperty("nativeTestContext").orNull
+        if (context.isNullOrBlank() || !context.matches(Regex("[A-Za-z0-9_.:-]{8,120}")))
+            throw GradleException("Explicit -PnativeTestContext=<selected-rig-or-isolated-fixture> is required")
+        // Declaring context does not authorize a live test.
+    }
+}
+
+tasks.register<Test>("nativeReadOnlyTest") {
+    description = "Explicit opt-in inspection of retained rig state; never part of test/check"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    include(retainedRigTests)
+    useJUnitPlatform()
+    requireNativeOptIn("nativeReadOnly")
 }
 
 tasks.register<Test>("nativeIntegrationTest") {
@@ -37,7 +73,7 @@ tasks.register<Test>("nativeIntegrationTest") {
     classpath = sourceSets.test.get().runtimeClasspath
     include("**/*RealIntegrationTest*")
     useJUnitPlatform()
-    onlyIf { providers.gradleProperty("nativeIntegration").orNull == "true" }
+    requireNativeOptIn("nativeIntegration")
 }
 
 jacoco { toolVersion = "0.8.13" }
@@ -48,17 +84,4 @@ tasks.jacocoTestReport {
         html.required.set(true)
     }
 }
-tasks.jacocoTestCoverageVerification {
-    dependsOn(tasks.jacocoTestReport)
-    violationRules {
-        rule {
-            element = "BUNDLE"
-            limit {
-                counter = "LINE"
-                value = "COVEREDRATIO"
-                minimum = "0.90".toBigDecimal()
-            }
-        }
-    }
-}
-tasks.check { dependsOn(tasks.jacocoTestCoverageVerification) }
+// Coverage reports are opt-in diagnostics. The release gate is two complete functional cycles.

@@ -7,9 +7,75 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class MainTest {
+    @Test fun `read only acquisition q07 CLI takes no caller pin or override`() {
+        for(extra in listOf("/tmp/foreign", "a".repeat(64))) {
+            val output=mutableListOf<String>()
+            val errors=mutableListOf<String>()
+            assertEquals(2,runCommand(arrayOf("release","qualification-acquisition-readonly-q07",extra),
+                output::add,errors::add))
+            assertTrue(output.isEmpty() && errors.single().startsWith("Usage:"))
+        }
+    }
+    @Test fun `systemd template instance CLI rejects every malformed identity before owner fixture`() {
+        for(operation in listOf("backup-schedule-fault-guard-instance",
+                "backup-schedule-fault-alert-instance")) {
+            for(value in listOf("/tmp/foreign", "b".repeat(24),
+                    "b".repeat(24)+"-"+"a".repeat(63),
+                    "B".repeat(24)+"-"+"a".repeat(64),
+                    "b".repeat(24)+"-"+"a".repeat(64)+"-extra")) {
+                val output=mutableListOf<String>()
+                val errors=mutableListOf<String>()
+                assertEquals(1,runCommand(arrayOf("release",operation,value),output::add,errors::add))
+                assertTrue(output.isEmpty())
+                assertEquals(listOf("Isolated schedule fault instance refused (IllegalArgumentException); retain original intent"),
+                    errors)
+            }
+        }
+    }
+    @Test fun `isolated backup fault CLI never accepts paths or emits a fabricated OnFailure alert`() {
+        for(operation in listOf("backup-schedule-fault-guard","backup-schedule-fault-alert")) {
+            for(foreign in listOf("/tmp/foreign", "q-0123456789ab", "bad-id")) {
+                val output=mutableListOf<String>()
+                val errors=mutableListOf<String>()
+                assertEquals(1,runCommand(arrayOf("release",operation,foreign,"a".repeat(64)),
+                    output::add,errors::add))
+                assertTrue(output.isEmpty())
+                assertEquals(listOf("Isolated schedule fault refused (IllegalArgumentException); no backup or synthetic alert"),errors)
+            }
+        }
+    }
+    @Test fun `office observer cannot borrow ambient authority or accept an arbitrary callback key`(): Unit {
+        assertFailsWith<IllegalArgumentException> {
+            qualifiedOfficeCallbackReadback("q-0123456789ab", "office-callback-v2:" + "a".repeat(64), emptyMap())
+        }
+        assertFailsWith<IllegalArgumentException> {
+            qualifiedOfficeCallbackReadback("q-0123456789ab", "office-callback-v2:" + "a".repeat(64),
+                mapOf("P0V3_NATIVE_CASE_CLAIM_SHA256" to "not-a-claim", "P0V3_CASE_ARTIFACT_DIR" to "/tmp/must-not-read"))
+        }
+        val errors = mutableListOf<String>()
+        assertEquals(1, runCommand(arrayOf("office-callback-readonly", "q-0123456789ab", "arbitrary-sql-or-path"),
+            { error("No observation authorized") }, errors::add))
+        assertEquals(listOf("Office read-only observation rejected (IllegalArgumentException); no callback resend authorized"), errors)
+    }
+
+    @Test fun `native qualification CLI rejects foreign paths before opening files or invoking products`(): Unit {
+        val base = "/mnt/media/p0-v3/release-generations/q-0123456789ab"
+        for (path in listOf("/tmp/unit-secret-not-to-read.json",
+            "$base/bundle.json", "$base/native-qualification/../bundle.json",
+            "$base/native-qualification/case-unit/not-a-native-request.json")) {
+            val errors = mutableListOf<String>()
+            val output = mutableListOf<String>()
+            assertEquals(1, runCommand(arrayOf("qualification", "native-request", path), output::add, errors::add))
+            assertTrue(output.isEmpty())
+            assertEquals(listOf("Native qualification rejected (IllegalArgumentException); retain intents and do not replay"), errors)
+            assertFalse(errors.single().contains(path))
+        }
+    }
+
     @Test fun `integrated entrypoints reject absent input before any runtime effect`() {
         val root = Files.createTempDirectory("integrated-cli-unit-")
         try {

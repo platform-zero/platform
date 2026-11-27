@@ -36,13 +36,19 @@ internal object GenerationRecovery {
             verified.manifestSha256, verified.files, verified.plaintextBytes, verified.archiveSha256))
     }
     /** Caller must first perform native read-only Kopia verification/restoration with this exact receipt. */
-    fun validateKopia(root: Path, verified: KopiaSnapshotReceipt): RecoveredGeneration {
+    fun validateKopia(root: Path, verified: KopiaSnapshotReceipt, portable: PortableInstallContext? = null): RecoveredGeneration {
         KopiaGenerationStore.validate(verified)
+        if (portable != null) {
+            val verification = root.parent
+            require(portable.generation == verified.generation && root == verification.resolve("recovered") &&
+                verification.parent == portable.generationRoot.resolve("kopia-verifications") &&
+                verification.fileName.toString().matches(Regex("ver-[a-f0-9]{12}"))) { "Foreign portable Kopia extraction" }
+        }
         return validatePayload(root, PayloadSeal(verified.id, verified.generation, verified.bundleSha256,
             verified.manifestSha256, verified.files, verified.plaintextBytes, kopiaSnapshotId = verified.snapshotId,
-            kopiaReceiptSha256 = KopiaGenerationStore.receiptHash(verified)))
+            kopiaReceiptSha256 = KopiaGenerationStore.receiptHash(verified)),portable)
     }
-    private fun validatePayload(root: Path, verified: PayloadSeal): RecoveredGeneration {
+    private fun validatePayload(root: Path, verified: PayloadSeal, portable: PortableInstallContext? = null): RecoveredGeneration {
         directory(root)
         fun bytes(relative: String): ByteArray {
             val path = root.resolve(relative)
@@ -57,16 +63,27 @@ internal object GenerationRecovery {
             manifest.files.sumOf { it.bytes } == verified.plaintextBytes) { "Foreign recovery observation" }
         RecoverySegments.validate(manifest)
         RecoveryControllerPayloads.validate(manifest)
+        GenerationManagedComponents.validate(manifest)
+        RecoveryCredentialFiles.validate(manifest)
+        QuadletColdEvidence.validate(manifest)
         val reconstructed = manifest.volumes.associateBy { it.name }
         val files = manifest.files.associateBy { it.name }
         require(files.size == manifest.files.size && files.size in 1..4096 &&
             manifest.files.all { it.bytes in 1..RecoveryCapsule.MAX_FILE && it.sha256.matches(Regex("[a-f0-9]{64}")) } &&
             manifest.files.sumOf { it.bytes } <= RecoveryCapsule.MAX_TOTAL)
         val actual = mutableSetOf<String>()
+        val segmentNames = reconstructed.values.flatMap { it.segments }.toSet()
+        var visited = 0
         Files.walk(root).use { paths -> paths.forEach { path ->
+            // A hostile extracted tree cannot turn verification into an unbounded directory
+            // census before the exact manifest comparison is reached. Segment files and
+            // their ancestors are counted separately from manifest logical files.
+            require(++visited <= (files.size + segmentNames.size + 512) &&
+                root.relativize(path).nameCount <= 8) { "Recovered payload tree exceeds bounded cohort" }
             if (Files.isDirectory(path, NOFOLLOW_LINKS)) directory(path)
             else {
                 val name = root.relativize(path).toString()
+                require(name in files || name == "manifest.json" || name in segmentNames) { "Unexpected recovered payload" }
                 RecoveryCapsule.guard(path, if (name in reconstructed) RecoveryCapsule.MAX_TOTAL else RecoveryCapsule.MAX_FILE)
                 actual += name
             }
@@ -81,22 +98,40 @@ internal object GenerationRecovery {
         val bundleBytes = bytes("source/bundle.json")
         require(ReleaseLocks.sha256(bundleBytes) == verified.bundleSha256) { "Recovered bundle does not match expected source" }
         val bundle = json.decodeFromString<GenerationBundle>(bundleBytes.decodeToString(throwOnInvalidSequence = true))
+        PortablePrivateRoutes.requireContext(bundle,portable)
         require(bundle.members.all { it.spec.store == bundle.request.store }) { "Mixed recovered runtime stores" }
-        require(bundle.request.id == verified.generation && bundle.members.map { it.member } == GenerationRuntime.validateScope(bundle.request))
-        SiteOwnerships.checkSealed(bundle)
+        require(bundle.request.id == verified.generation && bundle.members.map { it.member } == GenerationRuntime.validateScope(bundle.request,portable))
+        SiteOwnerships.checkSealed(bundle,portable)
+        if (portable != null) require(manifest.quadletSources.single().portableEpisode != null && bundle.recoverySourceKopia == null)
         val memory = bundle.members.sumOf { p -> p.spec.processes.filterNot { it.oneShot }.sumOf { it.memoryMiB.toLong() } +
             (p.spec.processes.filter { it.oneShot }.maxOfOrNull { it.memoryMiB } ?: 0) }
-        require(memory == bundle.memoryReservationMiB && bundle.request.diskReservationMiB >= bundle.members.sumOf { it.spec.volumes.size.toLong() * 1024 })
+        GenerationManagedComponents.validate(bundle.request,portable)
+        require(Math.addExact(memory, GenerationManagedComponents.memoryReservationMiB(bundle.request)) == bundle.memoryReservationMiB &&
+            bundle.request.diskReservationMiB >= Math.addExact(bundle.members.sumOf { it.spec.volumes.size.toLong() * 1024 },
+                GenerationManagedComponents.diskReservationMiB(bundle.request)))
         require(manifest.members.map { it.name } == bundle.members.map { it.member.name }) { "Recovery member cohort mismatch" }
-        val expectedFiles = mutableSetOf("source/bundle.json").apply { addAll(manifest.controllerFiles) }
+        // The source plan, authenticated index/oracle, four materialized logical tar archives
+        // and original manifest must agree before ANY imported member can be admitted.
+        GenerationManagedComponents.validateRecovered(bundle, manifest, root)
+        if (bundle.request.forgejoCi != null || bundle.request.recoveredForgejoCiTarget != null) {
+            val file = "controller/ci-original/cold-custody.json"
+            require(file in manifest.controllerFiles)
+            val original = json.decodeFromString<ForgejoCiOriginalCustody>(bytes(file).decodeToString())
+            require(original.sourceGeneration == bundle.request.id &&
+                original.sourceBundleSha256 == ReleaseLocks.sha256(bytes("source/bundle.json")) &&
+                original.stopResultSha256.keys == setOf("runner", "guard", "transport", "egress", "internal")) {
+                "Recovered CI original effects lack source custody"
+            }
+        }
+        val expectedFiles = mutableSetOf("source/bundle.json").apply { addAll(manifest.controllerFiles); addAll(manifest.managedFiles) }
         val checked = bundle.members.map { pin ->
             val name = pin.member.name
             require(pin.spec.name == name)
-            PrivateDeployment.validate(pin.spec)
+            PrivateDeployment.validate(pin.spec,portable)
             val specBytes = bytes("$name/spec.json"); expectedFiles += "$name/spec.json"
             require(ReleaseLocks.sha256(specBytes) == pin.manifestSha256 &&
                 json.decodeFromString<PrivateDeploymentSpec>(specBytes.decodeToString()) == pin.spec) { "Foreign recovered process definition" }
-            require(PrivateDeployment.expectedFingerprint(pin.spec, pin.inputHashes) == pin.runtimeFingerprint)
+            require(PrivateDeployment.expectedFingerprint(pin.spec, pin.inputHashes,portable) == pin.runtimeFingerprint)
             for ((file, digest) in pin.inputHashes) {
                 val relative = "$name/inputs/$file"; expectedFiles += relative
                 require(ReleaseLocks.sha256(bytes(relative)) == digest) { "Recovered credential or configuration mismatch" }
@@ -107,10 +142,15 @@ internal object GenerationRecovery {
                 observation.completedInitializers == initialized && observation.statuses.map { it.id }.toSet() == pin.spec.processes.map { it.id }.toSet() &&
                 observation.statuses.size == pin.spec.processes.size && observation.statuses.all {
                     if (it.id in initialized) it.state in setOf("completed", "exited") && it.exitCode == 0
-                    else it.state == "exited" && it.exitCode in setOf(0, 143)
+                    else it.state == "exited" && it.exitCode in setOf(0, 143) ||
+                        portable != null && it.id in setOf("alice","bob") && it.state == "retired" && it.exitCode == null
                 }) { "Unfinished initialization or unclean source state" }
             val jobsPath = "$name/jobs.json"
-            if (jobsPath in files) {
+            val quadlet = manifest.quadletSources.singleOrNull { it.member == name }
+            require(quadlet == null || jobsPath !in files) { "Quadlet initializer proof cannot impersonate native runtime.jobs" }
+            if (quadlet != null) {
+                expectedFiles += QuadletColdEvidence.verifyRecovered(quadlet, pin, observation, manifest, ::bytes)
+            } else if (jobsPath in files) {
                 expectedFiles += jobsPath
                 val data = bytes(jobsPath)
                 val jobs = json.decodeFromString<RuntimeJobs>(data.decodeToString())
@@ -124,13 +164,16 @@ internal object GenerationRecovery {
             val volumes = pin.spec.volumes.associate { volume ->
                 val relative = "$name/volumes/${volume.id}.tar"
                 expectedFiles += reconstructed[relative]?.segments ?: listOf(relative)
-                volume.id to VolumeTar.inspect(root.resolve(relative), volume.userId).size
+                volume.id to VolumeTar.inspect(root.resolve(relative), volume.userId,
+                    volume.mappedOwners.map { it.userId to it.groupId }.toSet()).size
             }
             RecoveryMemberCheck(name, pin.runtimeFingerprint, initialized, volumes)
         }
-        require(files.keys == expectedFiles && reconstructed.keys.all { name -> bundle.members.any { pin ->
-            pin.spec.volumes.any { name == "${pin.member.name}/volumes/${it.id}.tar" }
-        } }) { "Recovery payload set is not the exact declared cohort" }
+        require(files.keys == expectedFiles && reconstructed.keys.all { name ->
+            name.matches(Regex("managed/(home|workspace|manifests|transcripts)/tree\\.tar")) || bundle.members.any { pin ->
+                pin.spec.volumes.any { name == "${pin.member.name}/volumes/${it.id}.tar" }
+            }
+        }) { "Recovery payload set is not the exact declared cohort" }
         return RecoveredGeneration(bundle, manifest, root, GenerationRecoveryCheck(verified.generation, verified.id,
             verified.bundleSha256, verified.archiveSha256, checked, kopiaSnapshotId = verified.kopiaSnapshotId,
             kopiaReceiptSha256 = verified.kopiaReceiptSha256))

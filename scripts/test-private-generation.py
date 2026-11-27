@@ -10,8 +10,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import subprocess
+import sys
 import uuid
+
+from canonical_disposable_client import CanonicalDisposableClient, image_id
+from disposable_test_run import CleanupBlocked, Workspace
+from legacy_disposable_maintenance import LegacyMaintenanceClient
 
 PLATFORM = Path(__file__).resolve().parents[1]
 CLI = PLATFORM / 'build/install/p0-v3-platform/bin/p0-v3-platform'
@@ -40,7 +46,14 @@ def write(path, value):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--inventory', type=Path, default=PLATFORM / 'release/downloaded-candidate-inventory.json')
+    default_inventory = PLATFORM / 'release/downloaded-candidate-inventory.json'
+    parser.add_argument('--inventory', type=Path, default=default_inventory)
+    parser.add_argument('--lifecycle-smoke', action='store_true',
+                        help='Only the canonical disposable network lifecycle, not the five/seven-service workflows')
+    parser.add_argument('--smoke-fail', action='store_true', help='Fail after the canonical smoke open ACK, then retire')
+    parser.add_argument('--borrowed-image', help='Optionally include one stopped container from an exact already-local image ID')
+    parser.add_argument('--hold-after-open', action='store_true',
+                        help='With smoke only, emit the fsynced open boundary and wait at most 60s for continue on stdin')
     parser.add_argument('--simulate-interrupted-isolation', action='store_true',
                         help='Inject only an isolation intent in this fresh generation, then reconcile it; no process kill')
     parser.add_argument('--ownership-bound', action='store_true', help='Validate and seal site ownership before fresh credential preparation')
@@ -50,6 +63,22 @@ def main():
     parser.add_argument('--backup-kill', action='store_true', help='Kill only this fresh backup controller after quiescence, then reconcile stop-only')
     parser.add_argument('--scheduled-backup', action='store_true', help='Install and observe a pinned daily timer, deduplication and a scoped inventory-failure alert')
     args = parser.parse_args()
+    if args.lifecycle_smoke:
+        if (args.inventory != default_inventory or args.simulate_interrupted_isolation or args.ownership_bound or
+                args.applications or args.canonical_core or args.routine_backup or args.backup_kill or args.scheduled_backup):
+            parser.error('Lifecycle smoke cannot stand in for service workflows, recovery or backup tests')
+        if args.borrowed_image is not None and not image_id(args.borrowed_image):
+            parser.error('Borrowed image must be an exact local sha256 image ID')
+        os.umask(0o077)
+        try:
+            canonical_smoke(args)
+        except CleanupBlocked as error:
+            raise SystemExit(f'Canonical lifecycle smoke blocked: {error}') from None
+        return
+    if args.smoke_fail or args.borrowed_image is not None or args.hold_after_open:
+        parser.error('The smoke-only options require explicit --lifecycle-smoke')
+    if args.simulate_interrupted_isolation:
+        parser.error('Disposable retirement requires the original isolation result; simulated isolation is not supported in this mode')
     assert not ((args.routine_backup or args.scheduled_backup) and args.backup_kill)
     if args.scheduled_backup:
         args.routine_backup = True
@@ -59,12 +88,67 @@ def main():
         args.applications = True
         args.ownership_bound = True
     os.umask(0o077)
+    try:
+        with Workspace.held(RECEIPTS / 'private-generation-test-workspace', LegacyMaintenanceClient(CLI)) as workspace:
+            if args.routine_backup or args.backup_kill or args.scheduled_backup:
+                raise CleanupBlocked('backup-and-timer-retirement-coverage-missing')
+            exercise(args, workspace)
+    except CleanupBlocked as error:
+        raise SystemExit(f'Disposable admission or cleanup blocked: {error}') from None
+
+
+def canonical_smoke(args):
+    client = CanonicalDisposableClient(CLI)
+    with Workspace.held(RECEIPTS / 'private-generation-canonical-test-workspace', client, store='CANONICAL_V2') as workspace:
+        nonce = uuid.uuid4().hex[:12]
+        generation = 'q-' + nonce
+        definition = {'scope': 'canonical-network-lifecycle-smoke/v1', 'operation': 'fail-after-open' if args.smoke_fail else 'open-reuse',
+                      'borrowedImageId': args.borrowed_image}
+        definition_sha256 = digest(json.dumps(definition, sort_keys=True, indent=2).encode())
+        e = workspace.enroll(generation, RECEIPTS / ('p0v3-generation-' + nonce), definition_sha256)
+        # The smoke has no package, credential, runtime or artifact tree to remove.
+        # Its append-only workspace and controller journal are retained evidence.
+        outcome = 'FAIL'
+        original = None
+        reused = False
+        try:
+            write(e.directory / 'smoke-definition.json', definition)
+            original = client.open(e, args.borrowed_image)
+            open_report = e.directory / 'open-report.json'
+            write(open_report, original)
+            if args.hold_after_open:
+                print(json.dumps({'event': 'canonical-smoke-open-acknowledged', 'generation': generation,
+                                  'report': str(open_report)}, sort_keys=True), flush=True)
+                readable, _, _ = select.select([sys.stdin], [], [], 60)
+                if not readable or os.read(sys.stdin.fileno(), 32) != b'continue\n':
+                    raise CleanupBlocked('canonical-open-handoff-not-continued')
+            if not args.smoke_fail:
+                repeated = client.reuse(e, original)
+                write(e.directory / 'reuse-report.json', repeated)
+                reused = True
+                outcome = 'PASS'
+        except KeyboardInterrupt:
+            outcome = 'CANCEL'
+            raise
+        finally:
+            clearance = workspace.request_retirement(e, outcome, None)
+            reclaimed = client.last_reclaim
+            if original is not None and (reclaimed['networkId'], reclaimed['containerId']) != (
+                    original['networkId'], original['containerId']):
+                raise CleanupBlocked('canonical-cleanup-identity-changed')
+            write(e.directory / 'reclaim-report.json', reclaimed)
+        print(json.dumps({'scope': definition['scope'], 'generation': generation, 'store': 'CANONICAL_V2',
+                          'networkId': original['networkId'], 'containerId': original['containerId'],
+                          'sameIdReused': reused, 'cleanupClearanceSha256': clearance,
+                          'passed': outcome == 'PASS', 'fullStackQualification': False}, sort_keys=True))
+        if outcome != 'PASS':
+            raise SystemExit('Canonical lifecycle smoke failed as injected; exact cleanup verified')
+
+
+def exercise(args, workspace):
     nonce = uuid.uuid4().hex[:12]
     generation = 'q-' + nonce
     out = RECEIPTS / ('p0v3-generation-' + nonce)
-    out.mkdir(mode=0o700)
-    (out / 'home').mkdir(mode=0o700)
-    (out / 'tmp').mkdir(mode=0o700)
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(out / 'home'), 'TMPDIR': str(out / 'tmp'),
            'JAVA_HOME': '/usr/lib/jvm/java-21-openjdk-amd64', 'LANG': 'C.UTF-8'}
     receipt = {'id': out.name, 'generation': generation, 'passed': False,
@@ -73,6 +157,8 @@ def main():
     bundle_hash = None
     before = None
     failure = None
+    enrollment = None
+    artifact_ready = False
 
     def run(label, argv, expected_code=0):
         write(out / (label + '.intent.json'), {'argvSha256': digest(json.dumps([str(x) for x in argv]).encode()),
@@ -98,7 +184,8 @@ def main():
     def definitions():
         files = [file for file in CLI.parents[1].rglob('*') if file.is_file()]
         files += [PLATFORM / 'scripts' / name for name in
-                  ('test-private-generation.py', 'test-persistent-foundation.py', 'test-persistent-sql-cache.py',
+                  ('test-private-generation.py', 'disposable_test_run.py', 'legacy_disposable_maintenance.py',
+                   'test-persistent-foundation.py', 'test-persistent-sql-cache.py',
                    'test-persistent-forgejo.py', 'test-persistent-planka.py',
                    'inspect-private-fleet.py', 'probe_receipt.py', 'canonical_provider_readback.py', 'application_restore_readback.py',
                    'routine_backup_fault.py', 'test-import-interruption.py', 'generation_schedule_probe.py',
@@ -106,13 +193,11 @@ def main():
         return {str(file.relative_to(PLATFORM)): digest(file.read_bytes()) for file in sorted(files)}
 
     try:
-        before = census('fleet-before')
         original_definitions = definitions()
         descriptor = {'scope': receipt['scope'], 'inventorySha256': digest(args.inventory.read_bytes()),
                       'implementationFiles': original_definitions,
                       'testConfiguration': {'simulateInterruptedIsolation': args.simulate_interrupted_isolation, 'ownershipBound': args.ownership_bound, 'applications': args.applications, 'canonicalCore': args.canonical_core, 'routineBackup': args.routine_backup, 'backupKill': args.backup_kill, 'scheduledBackup': args.scheduled_backup}}
-        write(out / 'candidate.json', descriptor)
-        candidate = digest((out / 'candidate.json').read_bytes())
+        candidate = digest(json.dumps(descriptor, sort_keys=True, indent=2).encode())
         foundation_kind = 'canonical-core' if args.canonical_core else 'foundation'
         foundation, sql_cache = generation + '-' + foundation_kind, generation + '-sql-cache'
         request = {'schemaVersion': 1, 'id': generation, 'candidateSha256': candidate,
@@ -125,12 +210,20 @@ def main():
                 request['selections'] += [{'recipe': 'planka', 'dependencies': ['foundation']}]
         names = [generation + '-' + selection['recipe'] for selection in request['selections']]
         expected_daemons = 7 if args.canonical_core else (8 if args.applications else 5)
+        enrollment = workspace.enroll(generation, out, digest(json.dumps(request, sort_keys=True, indent=2).encode()))
+        receipt['disposableEnrollmentSha256'] = enrollment.sha256
+        workspace.allocate_artifact(enrollment, out)
+        artifact_ready = True
+        write(out / 'candidate.json', descriptor)
         write(out / 'request.json', request)
+        before = census('fleet-before')
         assembly = json.loads(run('assembly-plan', [CLI, 'release', 'generation-assembly-plan', args.inventory, out / 'request.json']))
         assert {m['recipe'] for m in assembly['members']} == {s['recipe'] for s in request['selections']}
         assert not assembly['globalIntegrationValidated'] and not assembly['fullStackQualification']
         assert {'worklane', 'mastodon-rss-publisher', 'caddy'} <= set(assembly['missingCapabilities'])
         prepare_command = [CLI, 'release', 'generation-prepare', args.inventory, out / 'request.json']
+        workspace.prepare_intent(enrollment, GENERATIONS / generation,
+                                 [(RUNTIMES / name, RUNTIMES / (name + '.json')) for name in names])
         if args.ownership_bound:
             graph = json.loads(run('ownership-inventory', [CLI, 'release', 'site-ownership-inventory', args.inventory, out / 'request.json']))
             owners = {p['process']: p['compiledProduct'] for p in graph['processes']}
@@ -154,6 +247,7 @@ def main():
         assert sealed[0] == generation and len(sealed) == 2
         bundle_hash = sealed[1]
         receipt['bundleSha256'] = bundle_hash
+        workspace.acknowledge_prepare(enrollment, bundle_hash)
         if args.ownership_bound:
             source_bundle = json.loads((GENERATIONS / generation / 'bundle.json').read_text())
             binding = source_bundle['ownership']
@@ -166,7 +260,8 @@ def main():
             receipt.update(ownershipBoundPreparation=True, invalidOwnershipDeniedBeforeCredentials=True, ownedPreparationReplayDenied=True)
         audit = json.loads(run('pristine-audit', [CLI, 'release', 'generation-audit', generation, bundle_hash]).splitlines()[0])
         assert all(member['existingResources'] == 0 and member['maintenanceId'] is None for member in audit['members'])
-        staged = json.loads(run('stage', [CLI, 'release', 'generation-stage', generation, bundle_hash]).splitlines()[0])
+        staged = json.loads(run('stage', [CLI, 'release', 'generation-test-stage', generation, bundle_hash,
+                                          enrollment.sha256]).splitlines()[0])
         assert staged['passed']
         ledgers = {name: digest((RUNTIMES / name / 'runtime.jobs').read_bytes()) for name in names}
         containers = ['p0v3-live-' + name + '-' + p['id'] for name in names
@@ -256,8 +351,8 @@ def main():
                 assert all(m['maintenanceId'] == outcome['fences'][m['name']] and
                            all(p['state'] in ('exited', 'completed', 'absent') for p in m['statuses']) for m in stopped['members'])
                 receipt['retainedStoppedFences'] = outcome['fences']
-            after = census('fleet-after')
-            if before:
+            if artifact_ready and before:
+                after = census('fleet-after')
                 assert before['deployments'] == after['deployments'], 'Protected fleet identities/start times changed'
                 assert all(after['retainedFenceHashes'].get(k) == v for k, v in before['retainedFenceHashes'].items())
                 receipt.update(protectedFleetUnchanged=True, retainedOriginalFencesUnchanged=True)
@@ -265,7 +360,19 @@ def main():
         except BaseException as error:
             receipt['cleanupFailureType'] = type(error).__name__
             failure = failure or error
-        write(out / 'receipt.json', receipt)
+        if enrollment is not None:
+            outcome = ('CANCEL' if isinstance(failure, (KeyboardInterrupt, SystemExit)) else
+                       'FAIL' if failure is not None or not receipt['passed'] else 'PASS')
+            try:
+                receipt['retirementClearanceSha256'] = workspace.request_retirement(enrollment, outcome, bundle_hash)
+                receipt['disposableCleanupComplete'] = True
+            except BaseException as error:
+                receipt['disposableCleanupComplete'] = False
+                receipt['cleanupBlocker'] = str(error) if isinstance(error, CleanupBlocked) else type(error).__name__
+                receipt['passed'] = False
+                failure = failure or error
+        if artifact_ready:
+            write(out / 'receipt.json', receipt)
     print(json.dumps(receipt, indent=2))
     if failure:
         raise SystemExit('Generation exercise failed; preserve all intents and reconcile the fresh namespace')

@@ -25,6 +25,18 @@ The [foundation-generation restore adapter](foundation-generation-restore.md) no
 
 All members and pinned images are audited before the first allocation/start. Existing resources, prior owner/job metadata or maintenance fences disqualify a pristine stage. There is no automatic image acquisition/build, volume deletion, public port publication, boot enrollment, route modification, outbound activation or maintenance release.
 
+## Network and test-run lifetimes
+
+**Stop, restart, and retire are different operations.** Stopping a retained installation leaves its networks and data in place. Its restart path must join the installation, logical network role, store, original Podman ID and configuration; a matching network name is not a reason to adopt it. A fresh allocation checks space for the whole set of missing networks **before the first create**. Do not call a fresh stage to implement restart.
+
+A disposable test has a different owner: its **run**, not the installation under test or the shared Podman store. The test runner enrolls that run before creating resources and distinguishes its own disposable objects from borrowed images, persistent data and evidence. Cleanup works in dependency order: release owned consumers first, then their networks. An uncertain create is not retried on the assumption that nothing happened. Unresolved cleanup must be visible before the next run allocates.
+
+`platform/scripts/disposable_test_run.py` holds the workspace and records the test disposition and outcome. It does **not** delete by name, authorize its own clearance, or send legacy records to a canonical store. Re-entry, including from another thread of the same process or via an inherited child-process handle, cannot become a second owner. Once retirement begins, the run cannot allocate more artifacts, even when cleanup reports a blocker. A maintenance implementation is required for any mode that claims automatic cleanup: historical stop-only receipts are not evidence of that behavior. A lifecycle smoke test does not qualify the five-/seven-service workload or an encrypted restore.
+
+On a host selected for effectful tests with the matching controller installed, the explicit diagnostic is `python3 platform/scripts/test-private-generation.py --lifecycle-smoke`. It uses the canonical test workspace, opens an internal network, reopens the run through a separate controller call to verify the same ID, then requests retirement. `--borrowed-image sha256:<local-image-ID>` includes a stopped test container; the image is not a cleanup target. `--smoke-fail` exercises the failure path. `--hold-after-open` exposes the post-ACK boundary for a supervised process-loss test; it is not necessary for an ordinary run. These options do not change the normal workflow assertions. The two canonical recovery drivers require an explicit `--retain-deployment` when producing a retained restore target.
+
+The canonical **network-only** smoke was exercised on 27 November 2026 with sealed controller JAR `e66d1849644e4e8137d0e15dc57a26191347fd38175c6b22d7736fd8502ec37c`. A second controller call reused the original Podman ID without another create; ordinary exit removed it. In a separate run, the test owner was killed with `SIGKILL` after the durable create ACK. The next producer reclaimed that exact network before enrolling a successor. The final network IDs and config hashes matched the baseline (212 free `/24`s). A separate checked run with an already-local Memcached image created one stopped consumer and one internal network. A second controller call returned both original IDs. Retirement removed the consumer before the network; final readback found both absent and the borrowed image and non-test resources unchanged. Neither proof started a service or exercised the full application workflow.
+
 ## Capacity
 
 Memory reservation is the sum of each member's daemon limits plus its largest serial initializer limit. Admission preserves at least **16 GiB currently available memory** and **10 GiB free disk**, in addition to candidate reservations. Disk requests must reserve at least 1 GiB per declared volume. Active/inconclusive generation reservations are included; arithmetic is overflow-checked. Declared policy can increase these floors, not lower them.
@@ -54,7 +66,7 @@ Source changes require a fresh staging candidate; do not edit or remove old inte
 
 ## Executed native engineering evidence
 
-`platform/scripts/test-private-generation.py` creates fresh synthetic foundation and SQL/cache members, seals them, stages them through Kotlin, executes native workflows and retires them behind retained fences. Its subprocess environment excludes ambient provider credentials. Optimized Python is rejected before imports/effects.
+`platform/scripts/test-private-generation.py` historically created fresh synthetic foundation and SQL/cache members, sealed them, staged them through Kotlin, executed native workflows and **stopped them behind retained fences**. Those runs did not retire their networks. Its subprocess environment excludes ambient provider credentials. Optimized Python is rejected before imports/effects.
 
 1. **`p0v3-generation-2bbd1065a3fc`** — normal stage/workflows/isolation. Bundle `a871c10d571eef48460e64653e14f6ca35de19fbf6d7a35dfe2588d8e796350c`.
 2. **`p0v3-generation-1ee876af9999`** — updated implementation plus simulated isolation-intent interruption and native linked reconciliation. Bundle `c07073ec2089178b7a6ec8b4322e59d124099d06c39b08c6c1e55e054a5a4877`.

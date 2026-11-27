@@ -56,7 +56,11 @@ def main():
     parser.add_argument('--canonical-core', action='store_true')
     parser.add_argument('--kopia', action='store_true')
     parser.add_argument('--isolated-store', action='store_true')
+    parser.add_argument('--retain-deployment', action='store_true',
+                        help='Explicitly retain the interrupted target and original evidence for reconciliation')
     args = parser.parse_args()
+    if not args.retain_deployment:
+        parser.error('Disposable interrupted restore targets are unsupported; use --retain-deployment for a retained recovery oracle')
     assert not args.isolated_store or args.kopia
     if args.kopia:
         args.canonical_core = True
@@ -78,6 +82,7 @@ def main():
     member = target + '-' + foundation_kind
     runtime = BASE / 'runtime-deployments' / member
     receipt = {'id': out.name, 'source': args.generation, 'target': target, 'passed': False, 'fault': args.fault,
+               'targetDisposition': 'RETAINED_RECOVERY_ORACLE',
                'actualControllerProcessKill': False, 'hostPowerLossTest': False, 'functionalRestoreVerified': False,
                'sourceStarted': False, 'sourceUnfenced': False, 'fullStackCycles': 0, 'isolatedStore': args.isolated_store}
 

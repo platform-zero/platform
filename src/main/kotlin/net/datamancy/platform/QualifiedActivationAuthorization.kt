@@ -67,7 +67,8 @@ internal class QualifiedActivationAuthorization(private val evidence: Activation
     private val transactionJournal: Path, private val consumptionRoot: Path,
     private val controllerRoot: Path, private val verifyController: () -> Unit,
     private val observeLive: (ReleaseDeploymentBinding, JsonObject) -> Unit,
-    private val process: AcceptanceControllerProcess) : ReleaseActivationAuthorization {
+    private val process: AcceptanceControllerProcess,
+    private val activeSite: ActiveSiteRegistry? = null) : ReleaseActiveSiteAuthorization {
     companion object {
         private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
         private val hash = Regex("[a-f0-9]{64}")
@@ -78,13 +79,65 @@ internal class QualifiedActivationAuthorization(private val evidence: Activation
                 require(it.schemaVersion == 1 && it.controllers.keys == setOf("platform", "acceptance") &&
                     it.controllers.values.all(hash::matches) && it.images.size in 1..256 && it.assets.size <= 1024 &&
                     (it.images.keys + it.assets.keys).all { name -> name.matches(Regex("[a-z][a-z0-9-]{0,95}")) } &&
-                    it.assets.values.all(hash::matches) && it.images.values.all { image ->
-                        image.reference.matches(Regex("[a-z0-9][a-z0-9./_:-]*@sha256:[a-f0-9]{64}")) && hash.matches(image.imageId)
+                    it.assets.values.all(hash::matches) && it.images.entries.all { (product,image) ->
+                        hash.matches(image.imageId) &&
+                            (image.reference.matches(Regex("[a-z0-9][a-z0-9./_:-]*@sha256:[a-f0-9]{64}")) ||
+                                product=="qualification-client" && image.reference=="sha256:${image.imageId}")
                     }) { "Incomplete or malformed activation artifact closure" }
+                if(it.images["qualification-client"]?.reference?.startsWith("sha256:")==true)
+                    qualifiedLocalClient(it)
             }
         }
+        /** A local config ID is not a RepoDigest. Admit it only for the ACTUAL
+         * qualified-client build whose signed original envelope, final inventory,
+         * OCI manifest and config are all bound to this frozen closure. */
+        private fun qualifiedLocalClient(closure: ActivationArtifactClosure): AcquiredImage {
+            val pin=requireNotNull(closure.images["qualification-client"])
+            require(pin.reference=="sha256:${pin.imageId}" && hash.matches(pin.imageId))
+            fun rootFile(path:Path,limit:Int,sha:String):ByteArray {
+                require(path.isAbsolute && path.normalize()==path && path.toRealPath()==path &&
+                    Files.isRegularFile(path,NOFOLLOW_LINKS) && Files.size(path) in 1..limit &&
+                    (Files.getAttribute(path,"unix:uid",NOFOLLOW_LINKS) as Number).toLong()==0L &&
+                    (Files.getAttribute(path,"unix:nlink",NOFOLLOW_LINKS) as Number).toLong()==1L &&
+                    Files.getPosixFilePermissions(path,NOFOLLOW_LINKS)==
+                        PosixFilePermissions.fromString("rw-r--r--"))
+                return Files.readAllBytes(path).also { require(ReleaseLocks.sha256(it)==sha) }
+            }
+            val platform=requireNotNull(closure.controllers["platform"])
+            val envelope=rootFile(Path.of("/mnt/media/p0-v3/runtime-supervision/releases/$platform/lib/qualification-inputs-v2.json"),
+                4*1024*1024,requireNotNull(closure.assets["qualification-inputs-v2"]))
+            val key=rootFile(Path.of("/mnt/media/p0-v3/release-trust/qualification-producer-ed25519.pub"),
+                4096,requireNotNull(closure.assets["qualification-producer-key"]))
+            val (body,_)=QualificationPrerequisites.verifySigned(envelope,key)
+            val image=body.qualificationClient.images.single()
+            val buildPin=requireNotNull(body.officialImageBuildResult)
+            val acquisitionPin=requireNotNull(body.officialAcquisitionResult)
+            require(buildPin.sha256==closure.assets["qualification-official-final-build-result"] &&
+                acquisitionPin.sha256==closure.assets["qualification-official-acquisition-result"] &&
+                image.product=="qualification-client" && image.source=="FIRST_PARTY_LOCAL_QCLIENT_IMAGE" &&
+                image.pinnedImage==pin.reference && image.imageId==pin.imageId &&
+                image.repoDigests.isEmpty() && image.architecture=="amd64" && image.os=="linux")
+            val resultPath=Path.of(buildPin.path)
+            val operation=resultPath.parent
+            require(operation.parent==GenerationRuntime.BASE.resolve("qualification-client-builds") &&
+                operation.fileName.toString().matches(Regex("qcb-[a-f0-9]{12}")) &&
+                resultPath==operation.resolve("verification.result.json"))
+            val resultBytes=ReleasePrivateFiles.read(resultPath,65536)
+            require(ReleaseLocks.sha256(resultBytes)==buildPin.sha256)
+            val result=json.decodeFromString<QualificationClientBuildResult>(
+                resultBytes.decodeToString(throwOnInvalidSequence=true))
+            require(result.phase=="IMAGE" && result.buildId==operation.fileName.toString() &&
+                result.imageId==image.imageId && result.manifestDigest==image.selectedManifestDigest &&
+                result.localImage==image.pinnedImage && result.tag==image.reference &&
+                (result.pinnedImage==null || result.pinnedImage==
+                    "localhost/p0v3-qualified-client@${result.manifestDigest}"))
+            val inventory=ReleasePrivateFiles.read(operation.resolve("final-inventory.json"),65536)
+            require(inventory.contentEquals(json.encodeToString(body.qualificationClient).encodeToByteArray()))
+            ImageStaging.verifiedLocalQualificationImage(image)
+            return image
+        }
         fun real(evidence: ActivationEvidenceBinding, transactionJournal: Path, consumptionRoot: Path,
-            caddy: TransactionalCaddy): QualifiedActivationAuthorization {
+            caddy: TransactionalCaddy, activeSite: ActiveSiteRegistry? = null): QualifiedActivationAuthorization {
             require(hash.matches(evidence.acceptanceControllerSha256) &&
                 consumptionRoot == Path.of("/mnt/media/p0-v3/release-activation-consumptions")) { "Canonical activation consumption namespace required" }
             val controller = Path.of("/mnt/media/p0-v3/runtime-supervision/acceptance-releases/${evidence.acceptanceControllerSha256}")
@@ -94,10 +147,19 @@ internal class QualifiedActivationAuthorization(private val evidence: Activation
                     PinnedBackupController.verifyDistribution(controller, evidence.acceptanceControllerSha256, "p0-v3-acceptance")
                 },
                 { deployment, candidate ->
-                    val images = closure(evidence.artifacts).images.values.map { it.reference to it.imageId }.toSet()
+                    val selected=closure(evidence.artifacts)
+                    val local=selected.images["qualification-client"]?.takeIf {
+                        it.reference=="sha256:${it.imageId}" }?.let { qualifiedLocalClient(selected) }
+                    if(local!=null) {
+                        val readback=PrivateRootfulCommands(35,RuntimeStore.CANONICAL_V2)
+                            .run(listOf("image","inspect",local.pinnedImage))
+                        require(readback.exitCode==0)
+                        ImageStaging.localNativeIdentity(local,readback.output)
+                    }
+                    val images = selected.images.values.map { it.reference to it.imageId }.toSet()
                     val upstreams = GenerationRuntime.real().checkActivationSource(deployment, candidate, images)
                     require(caddy.observeRestrictedSlotSha256(deployment.generationId, upstreams) == deployment.restrictedConfigurationSha256) { "Restricted Caddy binding changed before activation" }
-                }, LocalAcceptanceControllerProcess())
+                }, LocalAcceptanceControllerProcess(), activeSite)
         }
     }
     private fun candidate(): JsonObject {
@@ -105,11 +167,13 @@ internal class QualifiedActivationAuthorization(private val evidence: Activation
             require(hash.matches(pin.sha256) && ReleaseLocks.sha256(ReleasePrivateFiles.read(Path.of(pin.path))) == pin.sha256) { "Activation definition input changed" }
         }
         require(hash.matches(evidence.qualificationHead) && hash.matches(evidence.acceptanceControllerSha256))
-        return json.parseToJsonElement(ReleasePrivateFiles.read(Path.of(evidence.candidate.path)).decodeToString()).jsonObject.also {
-            require(it.keys == setOf("implementationSha256", "artifactsSha256", "configurationSha256", "acceptanceSha256", "sitePolicySha256") &&
-                it.values.all { value -> value.jsonPrimitive.isString && hash.matches(value.jsonPrimitive.content) }) { "Complete candidate identity required" }
-            require(it.getValue("artifactsSha256") == JsonPrimitive(evidence.artifacts.sha256) &&
-                closure(evidence.artifacts).controllers.getValue("acceptance") == evidence.acceptanceControllerSha256) { "Verifier or artifact closure is not part of the frozen candidate" }
+        val raw=ReleasePrivateFiles.read(Path.of(evidence.candidate.path))
+        return json.parseToJsonElement(raw.decodeToString(throwOnInvalidSequence=true)).jsonObject.also {
+            require(raw.contentEquals(GenerationRuntime.canonicalLocalCandidate(it)) &&
+                it.getValue("artifactsSha256") == JsonPrimitive(evidence.artifacts.sha256) &&
+                closure(evidence.artifacts).controllers.getValue("acceptance") == evidence.acceptanceControllerSha256) {
+                "Nine-field canonical candidate or verifier/artifact closure is not frozen"
+            }
         }
     }
     private fun bindingJson(binding: ReleaseActivationBinding) = buildJsonObject {
@@ -124,9 +188,9 @@ internal class QualifiedActivationAuthorization(private val evidence: Activation
         require(last.transactionId == binding.transactionId && last.lockDigest == binding.lockDigest && last.deployment == binding.deployment &&
             if (claim == null) last.phase == Phase.ACCEPTED && last.hash == binding.acceptedJournalHead
             else last.phase == Phase.ACTIVATION_STARTED && last.hash == claim && last.prevHash == binding.acceptedJournalHead) { "Activation journal binding changed" }
-        verifyController()
         val candidate = candidate()
         require(candidate.getValue("sitePolicySha256").jsonPrimitive.content == binding.deployment.sitePolicySha256)
+        verifyController()
         observeLive(binding.deployment, candidate)
     }
     private fun call(operation: String, binding: ReleaseActivationBinding, extra: List<String> = emptyList()): JsonObject {
@@ -157,6 +221,12 @@ internal class QualifiedActivationAuthorization(private val evidence: Activation
     }
     override fun verify(binding: ReleaseActivationBinding): String {
         admission(binding)
+        if (TransactionJournal.verify(transactionJournal).last().update != null)
+            requireNotNull(activeSite) { "Owned activation requires global active-site authority" }.admitOriginal(binding.deployment)
+        else activeSite?.admitFresh(binding.deployment)
+        // The pure permit verifier remains usable without a registry for historical source
+        // fixtures; ReleaseTransaction.activate always requires the typed site selector and
+        // production ReleaseDispatch always supplies realFresh or an original site actor.
         return verifyPermit(call("activation-verify", binding), binding)
     }
     override fun consume(binding: ReleaseActivationBinding, permitSha256: String, activationJournalHead: String) {
@@ -176,4 +246,11 @@ internal class QualifiedActivationAuthorization(private val evidence: Activation
         require(retained.getValue("consumption") == expected && retained.getValue("claimJournal") == JsonPrimitive(claim.decodeToString()) &&
             verifyPermit(retained.getValue("permit").jsonObject, binding) == permitSha256) { "Activation consumption was not durably retained" }
     }
+    override fun select(binding: ReleaseActivationBinding, permitSha256: String,
+        activationJournalHead: String, qualificationSnapshotId: String): String =
+        requireNotNull(activeSite) { "Original site registry not independently bootstrapped" }
+            .select(binding, permitSha256, activationJournalHead, qualificationSnapshotId)
+    override fun finalize(binding: ReleaseActivationBinding, committed: JournalRecord, selectionSha256: String) =
+        requireNotNull(activeSite) { "Owned active site selection is missing" }
+            .finalize(binding, committed, selectionSha256)
 }

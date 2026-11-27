@@ -5,7 +5,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -94,6 +94,152 @@ class GenerationRuntimeTest {
         RuntimePreparation.prepare(spec, base) { mapOf("fixture.env" to "VALUE=synthetic-unit-only\n") }
     }
 
+    @Test fun `selected fixture exact exit ACK accepts empty stdout but never uncertainty with ACK`() {
+        val root=Files.createTempDirectory("fault-exit-ack-unit-")
+        Files.setPosixFilePermissions(root,PosixFilePermissions.fromString("rwx------"))
+        try {
+            val start=QualificationBackupFaultStartIntent(fixtureId="a".repeat(24),
+                bindingSha256=h,generation=generation,bundleSha256=h,
+                invocationId="case-"+"a".repeat(36),controllerSha256=h,
+                guardUnit="p0v3-backup-fault-$h@${"a".repeat(24)}-$h.service",
+                alertUnit="p0v3-backup-fault-alert-$h@${"a".repeat(24)}-$h.service",
+                guardTemplateSha256=h,alertTemplateSha256=h,beforeSha256=h,afterSha256=h)
+            val intent=Json.encodeToString(start).encodeToByteArray()
+            Files.createFile(root.resolve("start.stdout"),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+            fun ack(code:Int,sha:String)=buildJsonObject {
+                put("schemaVersion",1);put("startIntentSha256",sha)
+                put("actualExit",code);put("guardUnit",start.guardUnit)
+                put("stdoutSha256",ReleaseLocks.sha256(byteArrayOf()))
+            }.toString().encodeToByteArray()
+            ReleasePrivateFiles.save(root.resolve("start.ack.json"),ack(1,ReleaseLocks.sha256(intent)))
+            GenerationRuntime.requireAcknowledgedBackupFaultStart(root,intent,start)
+            assertFails { GenerationRuntime.requireAcknowledgedBackupFaultStart(root,intent+byteArrayOf(10),start) }
+            ReleasePrivateFiles.save(root.resolve("start.uncertain.json"),"{\"status\":\"UNKNOWN\"}".encodeToByteArray())
+            assertFails { GenerationRuntime.requireAcknowledgedBackupFaultStart(root,intent,start) }
+        } finally { Files.walk(root).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) } }
+        val wrong=Files.createTempDirectory("fault-wrong-exit-unit-")
+        Files.setPosixFilePermissions(wrong,PosixFilePermissions.fromString("rwx------"))
+        try {
+            val intent="unit-intent".encodeToByteArray()
+            val start=QualificationBackupFaultStartIntent(fixtureId="a".repeat(24),bindingSha256=h,
+                generation=generation,bundleSha256=h,invocationId="case-"+"a".repeat(36),
+                controllerSha256=h,guardUnit="guard-unit",alertUnit="alert-unit",
+                guardTemplateSha256=h,alertTemplateSha256=h,beforeSha256=h,afterSha256=h)
+            Files.createFile(wrong.resolve("start.stdout"),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+            ReleasePrivateFiles.save(wrong.resolve("start.ack.json"),buildJsonObject {
+                put("schemaVersion",1);put("startIntentSha256",ReleaseLocks.sha256(intent))
+                put("actualExit",0);put("guardUnit",start.guardUnit)
+                put("stdoutSha256",ReleaseLocks.sha256(byteArrayOf()))
+            }.toString().encodeToByteArray())
+            assertFails { GenerationRuntime.requireAcknowledgedBackupFaultStart(wrong,intent,start) }
+        } finally { Files.walk(wrong).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) } }
+    }
+    @Test fun `selected fixture fault intent without durable native ACK fences issuer and capture`() {
+        val root=Files.createTempDirectory("fault-fence-pure-")
+        Files.setPosixFilePermissions(root,PosixFilePermissions.fromString("rwx------"))
+        try {
+            val invocation="case-"+"a".repeat(36)
+            val bundle="b".repeat(64)
+            val fixtureId=QualificationBackupScheduleFault.fixtureId(generation,invocation,bundle)
+            val entry=Files.createDirectory(root.resolve(fixtureId),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+            val binding=QualificationBackupFaultBinding(fixtureId=fixtureId,invocationId=invocation,
+                generation=generation,bundleSha256=bundle,candidateSha256=h,
+                controllerSha256=h,inventorySha256=h,selectedDailyBindingSha256=h,
+                userId=com.sun.security.auth.module.UnixSystem().uid.toInt())
+            ReleasePrivateFiles.save(entry.resolve("binding.json"),Json.encodeToString(binding).encodeToByteArray())
+            GenerationRuntime.requireNoPendingBackupFaultEffectsIn(root,generation)
+            ReleasePrivateFiles.save(entry.resolve("intent.json"),"{\"status\":\"intent-only\"}".encodeToByteArray())
+            assertFails { GenerationRuntime.requireNoPendingBackupFaultEffectsIn(root,generation) }
+            ReleasePrivateFiles.save(entry.resolve("start.intent.json"),"{\"status\":\"unacknowledged\"}".encodeToByteArray())
+            assertFails { GenerationRuntime.requireNoPendingBackupFaultEffectsIn(root,generation) }
+            ReleasePrivateFiles.save(entry.resolve("owner-result.json"),"{\"status\":\"not-native\"}".encodeToByteArray())
+            assertFails { GenerationRuntime.requireNoPendingBackupFaultEffectsIn(root,generation) }
+        } finally { Files.walk(root).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) } }
+    }
+    @Test fun `read only acquisition q07 gate rejects synthetic root and foreign pin before native`() : Unit = fixture { f ->
+        assertFails { f.engine.verifyPersistedQ07CurrentBeforeAcquisition(
+            ActivationInput(f.root.resolve("foreign.json").toString(),h)) }
+        assertTrue(f.fake.calls.isEmpty())
+    }
+    @Test fun `installed Quadlet audit refuses a direct-backend sealed member before inspecting host units`(): Unit = fixture { f ->
+        val hash = f.engine.seal(f.request)
+        assertFails { f.engine.auditInstalledQuadlet(generation, hash, "$generation-first", "app") }
+        assertTrue(f.fake.calls.isEmpty())
+        assertFails { f.engine.auditInstalledQuadlet(generation, hash, "$generation-foreign", "app") }
+        assertFalse(Files.exists(f.runtime.resolve("$generation-foreign")))
+    }
+    @Test fun `install qualification scope refuses synthetic runtime before a child can launch`(): Unit = fixture { f ->
+        assertFails { f.engine.withInstallQualificationScope(generation, h) {
+            error("Unexpected qualification child")
+        } }
+        assertTrue(f.fake.calls.isEmpty())
+    }
+    @Test fun `restore orchestration refuses unowned test harness before nested native effects`(): Unit = fixture { f ->
+        assertFails { f.engine.withRestoredIsolationLocks(ReleaseGeneration(generation, h),
+            ReleaseGeneration("q-222222222222", h)) { error("Unexpected target invocation") } }
+        assertTrue(f.fake.calls.isEmpty())
+    }
+    @Test fun `public TURN adopter refuses synthetic native actor before any Podman effect`(): Unit = fixture { f ->
+        assertFails { f.engine.adoptEffectiveTurn("turn-111111111111", generation, h,
+            ActivationInput(f.root.resolve("revision.json").toString(), h),
+            setOf("rtc.datamancy.net"), ActivationInput(f.root.resolve("trust.pem").toString(), h)) }
+        assertTrue(f.fake.calls.isEmpty())
+    }
+    @Test fun `public credential publisher refuses injected nonproduction source before native read`(): Unit = fixture { f ->
+        assertFails { f.engine.publishEffectivePublicCertificate("r-111111111111", generation, h,
+            "boards.datamancy.net", setOf("boards.datamancy.net"),
+            ActivationInput(f.root.resolve("trust.pem").toString(), h)) }
+        assertTrue(f.fake.calls.isEmpty())
+    }
+    @Test fun `owned reference retirement cannot infer missing terminal claims from successful callbacks`(): Unit = fixture { f ->
+        assertFails { f.engine.retireOwnedReferences(emptyList()) }
+        assertTrue(f.fake.calls.isEmpty())
+    }
+    @Test fun `owned import rejects raw inventory substitution before repository or target effects`(): Unit = fixture { f ->
+        val sourceSha = f.engine.seal(f.request)
+        val original = f.control.resolve("$generation/bundle.json")
+        val oldInventory = f.root.resolve("old-inventory.json")
+        val candidateInventory = f.root.resolve("candidate-inventory.json")
+        val site = f.root.resolve("approved-site.json")
+        ReleasePrivateFiles.save(oldInventory, "{\"images\":[]}".toByteArray())
+        ReleasePrivateFiles.save(candidateInventory, "{\"images\":[]}".toByteArray())
+        ReleasePrivateFiles.save(site, "{\"site\":\"unit\"}".toByteArray())
+        val rawSha = ReleaseLocks.sha256(ReleasePrivateFiles.read(oldInventory))
+        val intent = ReleaseUpdateIntent(ReleaseGeneration(generation, sourceSha), "q-222222222222",
+            h, ReleaseLocks.sha256(ReleasePrivateFiles.read(site)), rawSha, "b".repeat(64),
+            PlankaVersionTransition("2.2.0", "2.2.1"))
+        val preparation = ReleaseUpdatePreparation(intent = intent,
+            previousInventory = ActivationInput(oldInventory.toString(), rawSha),
+            candidateInventory = ActivationInput(candidateInventory.toString(), "b".repeat(64)),
+            sourceBundle = ActivationInput(original.toString(), sourceSha),
+            sitePolicy = ActivationInput(site.toString(), intent.sitePolicySha256),
+            migrationOperation = "r-111111111111")
+        assertFails { f.engine.importOwnedUpdate(preparation, "cap-111111111111", "unit") }
+        assertFalse(Files.exists(f.control.resolve(intent.targetGeneration)))
+        assertTrue(f.fake.calls.isEmpty(), "Raw SHA mismatch cannot be normalized by JSON reserialization")
+    }
+    @Test fun `nine-field local identity has strict canonical order and distinct controller digest`() {
+        val names=listOf("implementationSha256","artifactsSha256","configurationSha256",
+            "acceptanceSha256","sitePolicySha256")
+        val identity=kotlinx.serialization.json.buildJsonObject {
+            names.forEach { put(it,kotlinx.serialization.json.JsonPrimitive(h)) }
+            put("qualificationScope",kotlinx.serialization.json.JsonPrimitive("LOCAL_ENCRYPTED_BACKUP_ISOLATED_RESTORE"))
+            put("temporaryCredentialPolicy",kotlinx.serialization.json.JsonPrimitive("AUTHORIZED_HOST_BROKER_SUBSCRIPTION_INHERITED"))
+            put("independentOffsiteCustodyVerified",kotlinx.serialization.json.JsonPrimitive(false))
+            put("offsiteCustodyStatus",kotlinx.serialization.json.JsonPrimitive("DEFERRED_UNVERIFIED"))
+        }
+        val canonical=GenerationRuntime.canonicalLocalCandidate(identity)
+        assertEquals(identity.toString(),canonical.decodeToString())
+        assertFails { GenerationRuntime.canonicalLocalCandidate(kotlinx.serialization.json.JsonObject(identity-
+            "offsiteCustodyStatus")) }
+        assertFails { GenerationRuntime.canonicalLocalCandidate(kotlinx.serialization.json.JsonObject(identity+
+            ("independentOffsiteCustodyVerified" to kotlinx.serialization.json.JsonPrimitive(true)))) }
+        assertFails { GenerationRuntime.canonicalLocalCandidate(kotlinx.serialization.json.JsonObject(identity+
+            ("unexpected" to kotlinx.serialization.json.JsonPrimitive(h)))) }
+    }
     @Test fun `legacy private fixture cannot gain activation authority from a matching candidate digest`() = fixture { f ->
         val candidate = kotlinx.serialization.json.JsonObject(listOf("implementationSha256", "artifactsSha256", "configurationSha256",
             "acceptanceSha256", "sitePolicySha256").associateWith { kotlinx.serialization.json.JsonPrimitive(h) })
@@ -278,54 +424,46 @@ class GenerationRuntimeTest {
         assertTrue(f.fake.running.isEmpty())
     }
 
-    @Test fun `cold generation capture authenticates every input and volume without restoring or restarting`() = fixture { f ->
+    @Test fun `new production capsule capture is refused in every generation lifecycle state`() = fixture { f ->
         val hash = f.engine.seal(f.request)
         val custody = f.root.resolve("custody")
-        val captureId = "cap-123456789abc"
-        assertFails { f.engine.capture(generation, hash, captureId, custody) }
+        fun refused() {
+            val before = f.fake.calls.toList()
+            val failure = assertFailsWith<IllegalStateException> {
+                f.engine.capture(generation, hash, "cap-123456789abc", custody)
+            }
+            assertTrue(failure.message!!.contains("New production backups require Kopia"))
+            assertEquals(before, f.fake.calls)
+            assertFalse(Files.exists(f.control.resolve("$generation/captures")))
+            assertFalse(Files.exists(custody))
+        }
+        refused()
         assertTrue(f.engine.stage(generation, hash).passed)
-        assertFails { f.engine.capture(generation, hash, captureId, custody) }
+        refused()
         f.engine.isolate(generation, hash)
-        val calls = f.fake.calls.size
-        val result = f.engine.capture(generation, hash, captureId, custody)
-        assertTrue(result.passed)
-        val verified = assertNotNull(result.verification)
-        assertEquals(7, verified.files) // bundle, two manifests, two inputs, two opaque volume exports
-        assertTrue(verified.authenticated)
-        assertFalse(verified.functionalRestoreVerified)
-        assertEquals(verified, f.engine.verifyCapture(generation, hash, captureId, custody))
+        refused()
         assertEquals(0, f.fake.frozenDepth)
-        assertTrue(f.fake.calls.drop(calls).none { it.startsWith("apply:") || it.startsWith("isolate:") })
-        val root = f.control.resolve("$generation/captures/$captureId")
-        assertEquals(0L, Files.list(root).use { it.filter { p -> p.toString().endsWith(".tar") }.count() })
-        assertFails { f.engine.capture(generation, hash, captureId, custody) }
-        val bytes = Files.readAllBytes(root.resolve("state.cap")); bytes[100] = (bytes[100].toInt() xor 1).toByte()
-        Files.write(root.resolve("state.cap"), bytes)
-        assertFails { f.engine.verifyCapture(generation, hash, captureId, custody) }
     }
 
-    @Test fun `capture admission reserves simultaneous scratch and encrypted bytes plus headroom`() = fixture { f ->
+    @Test fun `low disk cannot route new backups through the retired capsule engine`() = fixture { f ->
         val hash = f.engine.seal(f.request)
         f.engine.stage(generation, hash); f.engine.isolate(generation, hash)
         val constrained = GenerationRuntime(f.control, f.runtime, { f.fake.bindings = it; f.fake }, { GenerationCapacity(65536, 20000) })
-        assertFailsWith<IllegalArgumentException> { constrained.capture(generation, hash, "cap-bbbbbbbbbbbb", f.root.resolve("custody")) }
+        assertFailsWith<IllegalStateException> { constrained.capture(generation, hash, "cap-bbbbbbbbbbbb", f.root.resolve("custody")) }
         assertFalse(Files.exists(f.control.resolve("$generation/captures")))
     }
 
-    @Test fun `failed cold export retains intent and failure without qualifying a capsule`() = fixture { f ->
+    @Test fun `retired capture never starts an export or manufactures historical verification`() = fixture { f ->
         val hash = f.engine.seal(f.request)
         f.engine.stage(generation, hash); f.engine.isolate(generation, hash)
         f.fake.failExport = true
+        val before = f.fake.calls.toList()
         val id = "cap-aaaaaaaaaaaa"
-        assertFails { f.engine.capture(generation, hash, id, f.root.resolve("custody")) }
-        val root = f.control.resolve("$generation/captures/$id")
-        assertTrue(Files.exists(root.resolve("capture.intent.json")))
-        val result = Json.decodeFromString<GenerationCaptureOutcome>(Files.readString(root.resolve("capture.result.json")))
-        assertFalse(result.passed)
-        assertNull(result.verification)
+        assertFailsWith<IllegalStateException> { f.engine.capture(generation, hash, id, f.root.resolve("custody")) }
+        assertFalse(Files.exists(f.control.resolve("$generation/captures/$id")))
+        assertEquals(before, f.fake.calls)
         assertEquals(0, f.fake.frozenDepth)
         assertFails { f.engine.verifyCapture(generation, hash, id, f.root.resolve("custody")) }
-        assertFails { f.engine.capture(generation, hash, id, f.root.resolve("custody")) }
     }
 
     @Test fun `foreign files and public control parents fail closed`() = fixture { f ->

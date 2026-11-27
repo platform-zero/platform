@@ -43,7 +43,11 @@ def main():
     parser.add_argument('--isolated-store', action='store_true', help='Explicitly restore into the initialized canonical-v2 file-lock store')
     parser.add_argument('--rebackup', action='store_true', help='After historical verification, run an installed backup timer on this fresh private restore and retain a new point')
     parser.add_argument('--recovered-source', action='store_true', help='Read the immediate source oracle from its retained restore/rebackup receipt, not a fabricated clean-install receipt')
+    parser.add_argument('--retain-deployment', action='store_true',
+                        help='Explicitly keep the isolated restore target and its evidence; disposable restore is unsupported')
     args = parser.parse_args()
+    if not args.retain_deployment:
+        parser.error('Disposable restore targets are unsupported; use --retain-deployment for a retained recovery oracle')
     assert not (args.rebackup or args.recovered_source or args.isolated_store) or args.kopia
     global POD
     if args.isolated_store:
@@ -105,6 +109,7 @@ def main():
     env = {'JAVA_HOME': '/usr/lib/jvm/java-21-openjdk-amd64', 'PATH': '/usr/bin:/bin', 'HOME': str(out / 'home'),
            'TMPDIR': str(out / 'tmp'), 'LANG': 'C.UTF-8'}
     receipt = {'id': out.name, 'target': target, 'source': args.generation, 'capsule': args.capture, 'passed': False,
+               'targetDisposition': 'RETAINED_RECOVERY_ORACLE',
                'fullStackQualification': False, 'fullStackCycles': 0, 'sourceStarted': False, 'sourceUnfenced': False,
                'initializerReplay': False, 'publicActivation': False, 'bootEnrollment': False,
                'oracleSourceGeneration': oracle_generation, 'oracleSourceReceiptSha256': oracle_hash,
