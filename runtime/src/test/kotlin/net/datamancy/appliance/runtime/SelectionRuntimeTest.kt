@@ -78,6 +78,24 @@ class SelectionRuntimeTest {
         }
     }
 
+    @Test fun openBaoRecipeRequiresExactArtifactAndAnIsolatedTlsListener() {
+        val process = ApplianceProcess("/usr/bin/bao", emptyList(), 512,
+            ServiceProbe(ProbeKind.OPENBAO_TLS, 8200), state = true, inheritImageEnvironment = false,
+            initializer = SiteInitializer.OPENBAO_RAFT_V1)
+        val spec = SelectedService("private-openbao", 1, emptyList(), process)
+        val image = SliceImage(ApplianceSelection.OPENBAO_MANIFEST, ApplianceSelection.OPENBAO_IMAGE, "a".repeat(64))
+        assertEquals(listOf("openbao"), ApplianceSelection.order(mapOf("openbao" to spec)))
+        ApplianceSelection.checkInitializerImage(spec, image)
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
+        for (changed in listOf(process.copy(network = "other"), process.copy(initializer = null),
+            process.copy(arguments = listOf("-dev")), process.copy(inheritImageEnvironment = true))) {
+            assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("openbao" to spec.copy(process = changed))) }
+        }
+        val unit = ApplianceSelection.generated("openbao", spec, image.id)
+        assertTrue("Network=none\n" in unit && "Exec=server -config=/bao/server.hcl\n" in unit)
+        assertTrue("PublishPort=" !in unit && "BAO_TOKEN" !in unit && "BAO_SKIP_VERIFY" !in unit)
+    }
+
     @Test fun measuredArchiveBytesAreExactBoundedAndAbiScoped() = fixture {
         val selected = release(1, mapOf("parent" to parent))
         val name = "parent"

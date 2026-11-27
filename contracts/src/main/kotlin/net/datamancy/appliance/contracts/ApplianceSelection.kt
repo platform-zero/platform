@@ -4,8 +4,8 @@ import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import net.datamancy.platform.DependencyOrder
 
-@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS }
-@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1 }
+@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS, OPENBAO_TLS }
+@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1, OPENBAO_RAFT_V1 }
 
 @Serializable data class ServiceProbe(val kind: ProbeKind, val port: Int, val path: String = "/") {
     fun checked() = apply {
@@ -14,6 +14,7 @@ import net.datamancy.platform.DependencyOrder
             ProbeKind.HTTP_200 -> path.matches(Regex("/[a-zA-Z0-9_./-]{0,100}")) && ".." !in path
             ProbeKind.MEMCACHED_VERSION -> path == "/"
             ProbeKind.MARIADB_TLS -> path == "/" && port == 3306
+            ProbeKind.OPENBAO_TLS -> path == "/" && port == 8200
         }) { "unsupported health probe" }
     }
 }
@@ -67,6 +68,12 @@ object ApplianceSelection {
         ServiceProbe(ProbeKind.HTTP_200, 8123, "/manifest.json"), state = true,
         inheritImageEnvironment = false, initializer = SiteInitializer.HOMEASSISTANT_LOCAL_V1)
 
+    const val OPENBAO_MANIFEST = "sha256:a78eb12a9fc7a3ebb4bec1724e2bdd6a28e33394820641d061166919a3f1866b"
+    const val OPENBAO_IMAGE = "9089bc6d4aac6d69317f2faf7935135a6b48f949565b03c08677a7f15ff2454f"
+    private val baoProcess = ApplianceProcess("/usr/bin/bao", emptyList(), 512,
+        ServiceProbe(ProbeKind.OPENBAO_TLS, 8200), state = true,
+        inheritImageEnvironment = false, initializer = SiteInitializer.OPENBAO_RAFT_V1)
+
     fun checkInitializerImage(spec: SelectedService, image: SliceImage) {
         when (spec.process?.initializer) {
             SiteInitializer.MARIADB_TLS_V1 -> require(image.id == MARIADB_IMAGE && image.manifest == MARIADB_MANIFEST) {
@@ -80,6 +87,9 @@ object ApplianceSelection {
             }
             SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> require(image.id == HOMEASSISTANT_IMAGE && image.manifest == HOMEASSISTANT_MANIFEST) {
                 "homeassistant initializer requires the reviewed artifact"
+            }
+            SiteInitializer.OPENBAO_RAFT_V1 -> require(image.id == OPENBAO_IMAGE && image.manifest == OPENBAO_MANIFEST) {
+                "openbao initializer requires the reviewed artifact"
             }
             null -> Unit
         }
@@ -137,7 +147,11 @@ object ApplianceSelection {
                     spec.graphId == "private-searxng" && spec.dependencies.isEmpty()) { "invalid searxng initializer contract" }
                 SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> require(p == homeProcess && id == "homeassistant" &&
                     spec.graphId == "private-homeassistant" && spec.dependencies.isEmpty()) { "invalid homeassistant initializer contract" }
-                null -> require(p.probe.kind != ProbeKind.MARIADB_TLS) { "mariadb probe requires guest custody" }
+                SiteInitializer.OPENBAO_RAFT_V1 -> require(p == baoProcess && id == "openbao" &&
+                    spec.graphId == "private-openbao" && spec.dependencies.isEmpty()) { "invalid openbao initializer contract" }
+                null -> require(p.probe.kind !in setOf(ProbeKind.MARIADB_TLS, ProbeKind.OPENBAO_TLS)) {
+                    "typed TLS probe requires guest custody"
+                }
             }
         }
         require(selected.values.sumOf { it.process?.memoryMiB ?: 256 } <= 12 * 1024) { "appliance memory envelope exceeded" }
@@ -189,6 +203,14 @@ object ApplianceSelection {
                 append("Environment=PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n")
                 append("Environment=HOME=/p0/state\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nEnvironment=LANG=C.UTF-8\n")
                 append("Entrypoint=/usr/local/bin/python3\nExec=-m homeassistant --config /p0/state --skip-pip\n")
+            }
+            SiteInitializer.OPENBAO_RAFT_V1 -> {
+                append("Volume=/var/lib/p0/state/openbao/data:/bao/data:rw\n")
+                append("Volume=/var/lib/p0/state/openbao/tls:/bao/tls:ro\n")
+                append("Volume=/var/lib/p0/state/openbao/server.hcl:/bao/server.hcl:ro\n")
+                append("Environment=HOME=/tmp\nEnvironment=BAO_ADDR=https://127.0.0.1:8200\n")
+                append("Environment=BAO_CACERT=/bao/tls/ca.pem\n")
+                append("Entrypoint=/usr/bin/bao\nExec=server -config=/bao/server.hcl\n")
             }
             null -> {
                 if (p.state) append("Volume=/var/lib/p0/state/$id:/p0/state:rw\n")

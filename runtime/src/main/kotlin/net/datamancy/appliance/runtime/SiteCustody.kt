@@ -35,13 +35,14 @@ internal object SiteCustody {
         }
     }
 
-    fun quietCommand(args: List<String>, seconds: Long, capture: Boolean = false): String? {
+    fun quietCommand(args: List<String>, seconds: Long, capture: Boolean = false, sealedStatus: Boolean = false): String? {
         val builder = ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.DISCARD)
         if (!capture) builder.redirectOutput(ProcessBuilder.Redirect.DISCARD)
         val process = builder.start()
         process.outputStream.close()
         try {
-            if (!process.waitFor(seconds, TimeUnit.SECONDS) || process.exitValue() != 0) return null
+            if (!process.waitFor(seconds, TimeUnit.SECONDS)) return null
+            if (process.exitValue() != 0 && !(sealedStatus && process.exitValue() == 2)) return null
             return if (capture) process.inputStream.readNBytes(513).takeIf { it.size <= 512 }?.decodeToString() else ""
         } finally {
             if (process.isAlive) process.destroyForcibly().waitFor()
