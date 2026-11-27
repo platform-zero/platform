@@ -2,8 +2,8 @@ package net.datamancy.platform
 
 import kotlinx.serialization.Serializable
 
-@Serializable internal enum class FragmentTemplateFormat { INI, LITERAL }
-@Serializable internal enum class FragmentValueKind { HEX64, BASE64_32, BASE64URL_32 }
+@Serializable internal enum class FragmentTemplateFormat { INI, LITERAL, QUADLET, CADDYFILE }
+@Serializable internal enum class FragmentValueKind { HEX64, BASE64_32, BASE64URL_32, RESPONSE_TEXT }
 @Serializable internal data class FragmentTemplateSpec(
     val output: String, val resource: String, val format: FragmentTemplateFormat,
     val parameters: Map<String, FragmentValueKind>, val constants: Map<String, String> = emptyMap())
@@ -17,9 +17,13 @@ internal object FragmentTemplates {
     private val atom = Regex("[a-z][a-z0-9_]{0,62}")
 
     fun validate(spec: FragmentTemplateSpec, text: String) {
-        require(text.length <= FragmentYaml.MAX_BYTES &&
-            (spec.format == FragmentTemplateFormat.INI ||
-                (spec.format == FragmentTemplateFormat.LITERAL && spec.parameters.isEmpty() && spec.constants.isEmpty())))
+        require(text.length <= FragmentYaml.MAX_BYTES)
+        when (spec.format) {
+            FragmentTemplateFormat.INI -> require(FragmentValueKind.RESPONSE_TEXT !in spec.parameters.values)
+            FragmentTemplateFormat.LITERAL -> require(spec.parameters.isEmpty() && spec.constants.isEmpty())
+            FragmentTemplateFormat.QUADLET -> require(spec.parameters == mapOf("IMAGE_ID" to FragmentValueKind.HEX64) && spec.constants.isEmpty())
+            FragmentTemplateFormat.CADDYFILE -> require(spec.parameters == mapOf("RESPONSE" to FragmentValueKind.RESPONSE_TEXT) && spec.constants.isEmpty())
+        }
         require(spec.parameters.keys.all(name::matches) && spec.constants.keys.all(name::matches))
         require(spec.constants.values.all(atom::matches) && spec.parameters.keys.intersect(spec.constants.keys).isEmpty())
         val found = placeholder.findAll(text).map { it.groupValues[1] }.toSet()
@@ -28,13 +32,12 @@ internal object FragmentTemplates {
         require("{{" !in literal && "}}" !in literal && '\u0000' !in literal) { "Invalid template placeholder" }
     }
 
-    fun render(fragment: PackagedGraphFragment, output: String, values: Map<String, String>): String {
-        val spec = fragment.definition.templates.single { it.output == output }
-        val text = fragment.template(spec.resource)
+    fun render(spec: FragmentTemplateSpec, text: String, values: Map<String, String>): String {
         validate(spec, text)
         require(values.keys == spec.parameters.keys) { "Template input closure mismatch" }
         spec.parameters.forEach { (key, kind) ->
             require(when (kind) {
+                FragmentValueKind.RESPONSE_TEXT -> values.getValue(key).matches(Regex("[a-zA-Z0-9 ._-]{1,100}"))
                 FragmentValueKind.HEX64 -> values.getValue(key).matches(Regex("[a-f0-9]{64}"))
                 FragmentValueKind.BASE64_32 -> runCatching {
                     val raw = java.util.Base64.getDecoder().decode(values.getValue(key))

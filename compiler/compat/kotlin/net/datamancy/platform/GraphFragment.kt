@@ -76,6 +76,7 @@ import kotlinx.serialization.Serializable
         }) { "Invalid fragment input ownership or bootstrap consumer" }
         require(templates.map { it.output }.distinct().size == templates.size && templates.all {
             file.matches(it.resource) && it.resource != "fragment.yaml" &&
+                it.format in setOf(FragmentTemplateFormat.INI, FragmentTemplateFormat.LITERAL) &&
                 inputsByName[it.output]?.owner == product
         }) { "Invalid template output or resource" }
         for (process in processes) {
@@ -109,14 +110,8 @@ import kotlinx.serialization.Serializable
                 deps.all { it in graph.processes || it in providers ||
                     providerProcesses.values.any { processes -> it in processes } } })
             require(graph.databaseAccess.all { it.consumer in graph.processes && it.provider in providers })
-            val visiting = mutableSetOf<String>(); val visited = mutableSetOf<String>()
-            fun visit(id: String) {
-                if (id in visited || id in providers || providerProcesses.values.any { id in it }) return
-                require(visiting.add(id)) { "Fragment dependency cycle" }
-                graph.dependencies.getValue(id).forEach(::visit)
-                visiting.remove(id); visited.add(id)
-            }
-            graph.processes.forEach(::visit)
+            val external = (providers + providerProcesses.values.flatten()).associateWith { emptyList<String>() }
+            DependencyOrder.resolve(external + graph.dependencies)
         }
         return this
     }

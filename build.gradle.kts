@@ -12,7 +12,7 @@ repositories { mavenCentral() }
 kotlin {
     jvmToolchain(21)
     sourceSets.named("main") {
-        kotlin.srcDirs("compiler/compat/kotlin", "runtime/compat/kotlin",
+        kotlin.srcDirs("compiler/compat/kotlin", "compiler/graph-core/kotlin", "runtime/compat/kotlin",
             "compiler/src/main/kotlin/net/datamancy/platform")
     }
 }
