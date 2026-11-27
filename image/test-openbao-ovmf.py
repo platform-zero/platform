@@ -14,6 +14,7 @@ import secrets
 import shutil
 import signal
 import socket
+import time
 from tempfile import TemporaryDirectory
 import uuid
 
@@ -55,6 +56,11 @@ def unseal(wire, shares):
     for i, key in enumerate(shares[:2]):
         reply = request(wire, 'PUT', 'sys/unseal', 200, {'key': key})
         need(reply['sealed'] == (i == 0), 'unseal threshold did not hold')
+    for _ in range(10):
+        if request(wire, 'GET', 'sys/leader', 200)['is_self']:
+            return
+        time.sleep(0.5)
+    raise RuntimeError('local Raft node did not become leader')
 
 
 def proof(work, root, bundle, public_key):
@@ -66,8 +72,7 @@ def proof(work, root, bundle, public_key):
     witness_hash = hashlib.sha256(witness.encode()).hexdigest()
     app_token = None
     shares = None
-    mount = 'p0fixture'
-    path = f'{mount}/data/witness'
+    path = 'cubbyhole/p0-witness'
 
     def operate(custody, origin):
         nonlocal app_token, shares
@@ -85,7 +90,6 @@ def proof(work, root, bundle, public_key):
                     root_token = init.pop('root_token')
                     need(len(shares) == 3 and len(set(shares)) == 3, 'did not receive three distinct shares')
                     unseal(wire, shares)
-                    request(wire, 'POST', f'sys/mounts/{mount}', 204, {'type': 'kv', 'options': {'version': '2'}}, root_token)
                     request(wire, 'PUT', 'sys/policies/acl/p0fixture', 204,
                             {'policy': 'path "' + path + '" { capabilities = ["create", "update", "read"] }'}, root_token)
                     app_token = request(wire, 'POST', 'auth/token/create', 200,
@@ -94,19 +98,19 @@ def proof(work, root, bundle, public_key):
                     request(wire, 'POST', 'auth/token/revoke-self', 204, {}, root_token)
                     request(wire, 'GET', 'sys/mounts', 403, token=root_token)
                     del root_token
-                    request(wire, 'POST', path, 200, {'data': {'witness': witness}}, app_token)
+                    request(wire, 'POST', path, 204, {'witness': witness}, app_token)
                 else:
                     request(wire, 'GET', path, 503, token=app_token)
                     unseal(wire, shares)
                 request(wire, 'GET', path, 403)
                 request(wire, 'GET', 'sys/mounts', 403, token=app_token)
                 result = request(wire, 'GET', path, 200, token=app_token)
-                need(result['data']['data']['witness'] == witness, 'unexpected scoped KV witness')
+                need(result['data']['witness'] == witness, 'unexpected scoped cubbyhole witness')
                 wire.write(b'DONE\n')
                 wire.flush()
                 need(wire.readline(16) == b'DONE\n', 'guest did not acknowledge custody session')
         print(f"OpenBao {'initialized' if origin else 'restored'}: TLS, sealed Raft, 2-of-3 threshold, "
-              f'scoped KV witness {witness_hash}, anonymous and administrative denials', flush=True)
+              f'scoped cubbyhole witness {witness_hash}, anonymous and administrative denials', flush=True)
 
     with TemporaryDirectory(dir=work, prefix='scratch.') as temp:
         scratch = Path(temp)
@@ -141,7 +145,7 @@ def proof(work, root, bundle, public_key):
         call(['e2fsck', '-fn', restored])
         need(digest(source) == source_hash and digest(root) == root_hash, 'source or root changed')
         print(f'unchanged cold source {source_hash}; unchanged release root {root_hash}', flush=True)
-    print('PASS: OpenBao native TLS/Raft, off-guest unseal, scoped KV and isolated encrypted restore (no OIDC)', flush=True)
+    print('PASS: OpenBao native TLS/Raft, off-guest unseal, scoped cubbyhole and isolated encrypted restore (no OIDC)', flush=True)
 
 
 def main():
