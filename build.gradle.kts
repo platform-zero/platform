@@ -12,14 +12,13 @@ repositories { mavenCentral() }
 kotlin {
     jvmToolchain(21)
     sourceSets.named("main") {
-        kotlin.srcDirs("compiler/compat/kotlin", "compiler/graph-core/kotlin", "runtime/compat/kotlin",
+        kotlin.srcDirs("compiler/compat/kotlin", "compiler/graph-core/kotlin", "graph/planning/kotlin", "runtime/compat/kotlin",
             "compiler/src/main/kotlin/net/datamancy/platform")
     }
 }
 sourceSets.main { resources.setSrcDirs(listOf("graph/resources")) }
 
 dependencies {
-    implementation(project(":contracts"))
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.snakeyaml:snakeyaml-engine:2.9")
     testImplementation(kotlin("test"))

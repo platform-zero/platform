@@ -26,6 +26,7 @@ import net.datamancy.platform.DependencyOrder
     val config: List<String> = emptyList(),
     val state: Boolean = false,
     val network: String? = null,
+    val inheritImageEnvironment: Boolean = true,
 )
 
 /** A null process denotes an exact legacy Caddy/Valkey unit, not a generic escape hatch. */
@@ -98,7 +99,9 @@ object ApplianceSelection {
         for (dep in spec.dependencies.sorted()) append("Requires=${service(dep)}\nAfter=${service(dep)}\n")
         append("\n[Container]\nContainerName=p0-slice-$id\nImage=$image\nPull=never\nUser=10000:10000\n")
         append("NoNewPrivileges=true\nDropCapability=all\nReadOnly=true\nPidsLimit=256\n")
-        append("PodmanArgs=--memory=${p.memoryMiB}m --memory-swap=${p.memoryMiB}m --image-volume=ignore\nWorkingDir=/\n")
+        append("PodmanArgs=--memory=${p.memoryMiB}m --memory-swap=${p.memoryMiB}m --image-volume=ignore")
+        if (!p.inheritImageEnvironment) append(" --unsetenv-all")
+        append("\nWorkingDir=/\n")
         append("Network=${p.network?.let(::network) ?: "none"}\n")
         if (p.network != null) append("NetworkAlias=$id\n")
         if (p.state) append("Volume=/var/lib/p0/state/$id:/p0/state:rw\n")

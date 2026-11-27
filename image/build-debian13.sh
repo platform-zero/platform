@@ -40,7 +40,7 @@ seed_info=$("$stage/opt/p0/bin/p0-runtime" stage-seed "$seed" "$stage/etc/p0/tru
 printf '%s\n' "$seed_info"
 case ${seed_info##* } in
     runtimeAbi=1) storage=storage.conf ;;
-    runtimeAbi=2) storage=storage-overlay.conf ;;
+    runtimeAbi=2) storage='storage-overlay.conf' ;;
     *) echo 'unsupported seed ABI' >&2; exit 1 ;;
 esac
 # Preserve owners, modes, device nodes and xattrs. POSIX ACLs are not part of the SquashFS root format.
