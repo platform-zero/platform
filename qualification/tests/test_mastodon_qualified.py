@@ -13,7 +13,7 @@ native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
 
 
-WRITER = Path(__file__).resolve().parents[2] / 'platform' / 'scripts' / 'mastodon_original_adoption.py'
+WRITER = Path(__file__).resolve().parents[2] / 'scripts' / 'mastodon_original_adoption.py'
 writer_spec = importlib.util.spec_from_file_location('mastodon_source_copy_export', WRITER)
 writer = importlib.util.module_from_spec(writer_spec)
 writer_spec.loader.exec_module(writer)

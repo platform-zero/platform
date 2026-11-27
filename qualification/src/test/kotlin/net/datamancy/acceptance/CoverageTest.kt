@@ -39,7 +39,7 @@ class CoverageTest {
     }
 
     @Test fun `only the v2 native Bao browser adapter can select the exact private Bao URL`() {
-        val selected = Coverage.inventory(Path.of("../platform/src/main/resources/products.json"))
+        val selected = Coverage.inventory(Path.of("../graph/resources/products.json"))
         val current = Coverage.manifest(root.resolve("cases/manifest.json"))
         val bao = current.cases.single { it.serviceId == "keykeeper" && it.surface == Surface.WEB }
         fun gaps(case: FunctionalCase) = Coverage.gaps(selected, current.copy(cases = listOf(case)), root)
@@ -53,7 +53,7 @@ class CoverageTest {
     }
 
     @Test fun `known official Android clients cannot be misclassified as headless`() {
-        val selected = Coverage.inventory(Path.of("../platform/src/main/resources/products.json"))
+        val selected = Coverage.inventory(Path.of("../graph/resources/products.json"))
         val targets = selected.ids.map { Target(it, setOf(Surface.HEADLESS)) }
         val problems = Coverage.gaps(selected, CoverageManifest(1, targets, emptyList()), root)
         for (id in setOf("ntfy", "mastodon", "jellyfin", "homeassistant", "seafile", "element", "synapse")) {

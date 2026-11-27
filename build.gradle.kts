@@ -7,7 +7,16 @@ plugins {
 
 repositories { mavenCentral() }
 
-kotlin { jvmToolchain(21) }
+// Compatibility distribution: keep v1's one-JAR graph/resource contract. Neither
+// the appliance runtime nor the image builder depends on this root project.
+kotlin {
+    jvmToolchain(21)
+    sourceSets.named("main") {
+        kotlin.srcDirs("compiler/compat/kotlin", "runtime/compat/kotlin",
+            "compiler/src/main/kotlin/net/datamancy/platform")
+    }
+}
+sourceSets.main { resources.setSrcDirs(listOf("graph/resources")) }
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
@@ -25,6 +34,7 @@ tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEac
 // Unit imports may create local Python caches; these are not runtime source artifacts.
 tasks.processResources {
     exclude("**/__pycache__/**", "**/*.pyc")
+    from("runtime/compat/resources") { into("runtime") }
     from("release/fragment-provenance.json") {
         into("fragments/v2")
         rename { "provenance.json" }

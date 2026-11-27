@@ -13,7 +13,7 @@ import kotlin.test.*
 class QualificationNativeBaoCaseInputsTest {
     @TempDir lateinit var temp: Path
     private val project = QualificationNativeBaoCaseInputs
-    private val acceptance = Path.of("../acceptance").toRealPath()
+    private val acceptance = Path.of("qualification").toRealPath()
     private val json = Json { encodeDefaults = true }
     private val dirMode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
     private val source = "q-000000000001"

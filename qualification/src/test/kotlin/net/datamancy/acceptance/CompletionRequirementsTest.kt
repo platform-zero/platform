@@ -25,7 +25,7 @@ class CompletionRequirementsTest {
 
     @Test fun `compiled policy matches selected inventory and explicitly names infrastructure and variants`() {
         val policy = CompletionRequirements.current()
-        assertEquals(Coverage.inventory(Path.of("../platform/src/main/resources/products.json")).ids, policy.products)
+        assertEquals(Coverage.inventory(Path.of("../graph/resources/products.json")).ids, policy.products)
         assertEquals(39, policy.products.size)
         assertEquals(57, policy.targets.size)
         assertEquals(policy.products + ReleaseGate.requiredInfrastructure, policy.targets)

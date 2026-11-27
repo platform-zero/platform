@@ -57,7 +57,7 @@ class RunnerInputsTest {
 
     @Test fun `registered manifest matches compiled requirements but absent official pins remain real gaps`() {
         val manifest = Coverage.manifest(Path.of("cases/manifest.json"))
-        val inventory = Coverage.inventory(Path.of("../platform/src/main/resources/products.json"))
+        val inventory = Coverage.inventory(Path.of("../graph/resources/products.json"))
         assertEquals(57, manifest.targets.size)
         assertEquals(107, manifest.cases.size)
         assertTrue(CompletionRequirements.gaps(inventory, manifest).isEmpty())

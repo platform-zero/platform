@@ -31,7 +31,7 @@ class GateCliTest {
         assertTrue(errors.any { it.startsWith("Usage:") })
         errors.clear()
         val output = mutableListOf<String>()
-        val inventory = Path.of("../platform/src/main/resources/products.json").toAbsolutePath().normalize()
+        val inventory = Path.of("../graph/resources/products.json").toAbsolutePath().normalize()
         val manifest = Path.of("cases/manifest.json").toAbsolutePath().normalize()
         assertEquals(1, runGate(arrayOf(inventory.toString(), manifest.toString()), errors::add, output::add))
         // A reviewed exact APK certificate pin removes only the catalog gap; real

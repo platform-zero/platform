@@ -14,7 +14,7 @@ ROOT = RUNNERS.parents[1]
 
 class SelectedIdentityRoutes(unittest.TestCase):
     def test_onboarding_is_a_real_selected_gateway_route_not_the_operator_callback(self):
-        caddy = (ROOT / 'platform/src/main/kotlin/net/datamancy/platform/CanonicalGraphCaddyfile.kt').read_text()
+        caddy = (ROOT / 'src/main/kotlin/net/datamancy/platform/CanonicalGraphCaddyfile.kt').read_text()
         browser = (RUNNERS / 'keycloak-browser.py').read_text()
         self.assertIn('onboarding.datamancy.net%2Fstatus', caddy)
         self.assertIn("url = 'https://auth.datamancy.net/' if target == 'keycloak' else 'https://onboarding.datamancy.net/'", browser)
@@ -116,7 +116,7 @@ class SelectedIdentityRoutes(unittest.TestCase):
 
     def test_planka_browser_journals_before_ui_and_uses_selected_only(self):
         browser = (RUNNERS / 'planka-browser.py').read_text()
-        runtime = (ROOT / 'platform/src/main/kotlin/net/datamancy/platform/PlankaRuntime.kt').read_text()
+        runtime = (ROOT / 'src/main/kotlin/net/datamancy/platform/PlankaRuntime.kt').read_text()
         self.assertIn('https://planka.datamancy.net', runtime)
         self.assertNotIn('boards.datamancy.net', runtime)
         self.assertNotIn('boards.datamancy.net', browser)

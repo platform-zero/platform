@@ -228,7 +228,7 @@ class QualificationNativeBaoCustodyProducerTest {
                 else: keeper.admission(request, 'HEADLESS')
             """.trimIndent()
             val process = ProcessBuilder("/usr/bin/python3", "-IB", "-c", script,
-                Path.of("../acceptance/runners").toRealPath().toString(),dir.toString())
+                Path.of("qualification/runners").toRealPath().toString(),dir.toString())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
             try {
                 assertTrue(process.waitFor(15, TimeUnit.SECONDS)); assertEquals(0, process.exitValue(),"Actual reader refused produced context")

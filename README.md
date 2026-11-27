@@ -6,11 +6,16 @@ Source implementation and historical component evidence are not full-stack quali
 
 ## Source and specifications
 
-- `src/main/kotlin/net/datamancy/platform/`: platform implementation.
-- `src/main/resources/fragments/`: versioned graph inputs and runtime resources.
+- `graph/`: authoritative resources, component OCI recipes and native OpenBao examples.
+- `compiler/`: off-guest compiler. Its first entry point renders the existing signed full-selection lock to a unit bundle. It does not yet compile the small appliance profile.
+- `contracts/`: versioned unit-bundle format shared by compiler and reader.
+- `runtime/`: guest-side inspect-only reader; no graph or qualifier dependency.
+- `image/`: Debian image boundary, not yet a generator.
+- `qualification/`: external Acceptance build with its own release criteria.
+- The root build still assembles the legacy controller from `src/` and `*/compat/`; it is not the appliance guest runtime.
 - `release/`: selected source inventories and provenance; not proof of native readiness.
-- [OpenBao secrets UI and CLI](docs/openbao-principals.md): native access model, policy examples and offline checks. No standalone Keykeeper checkout is required.
-- [Qualification interface documentation](../acceptance/docs/automated-qualification.md).
+- [OpenBao secrets UI and CLI](graph/components/openbao/README.md): native access model, policy examples and offline checks. No standalone Keykeeper checkout is required.
+- [Qualification interface documentation](qualification/docs/automated-qualification.md).
 - [Historical completion navigation](docs/rapid-completion.md).
 - [Historical blocker navigation](docs/operator-blockers.md).
 

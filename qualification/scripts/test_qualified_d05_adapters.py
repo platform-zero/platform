@@ -251,7 +251,7 @@ class QualifiedIdentityAdaptersTest(unittest.TestCase):
                 adapter.restore_admission(context, request["invocation"], oracle)
 
     def test_current_identity_secrets_source_is_pinned_and_modified_bytes_are_rejected(self):
-        source = Path(__file__).resolve().parents[2] / "platform/scripts/identity_secrets.py"
+        source = Path(__file__).resolve().parents[2] / "scripts/identity_secrets.py"
         original = source.read_bytes()
         self.assertEqual(adapter.SECRETS_SHA256, adapter.sha(original))
         changed = self.root / "changed-identity-secrets.py"
