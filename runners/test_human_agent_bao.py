@@ -272,7 +272,7 @@ class AuthorizationTests(unittest.TestCase):
                        {'iss': 'https://other.invalid'}, {'azp': auth.CLIENT}):
             with self.subTest(defect=defect), self.assertRaises(RuntimeError):
                 auth.candidate_claims(jwt(auth.MACHINE_CLIENT, JWT_SUB, **defect), auth.MACHINE_CLIENT, NOW)
-        examples = Path(__file__).resolve().parents[2] / 'keykeeper/examples'
+        examples = Path(__file__).resolve().parents[2] / 'platform/examples/openbao/principals-v2'
         for name, expected in (('application-role', auth.APP_RULES), ('session', auth.SESSION_RULES)):
             self.assertEqual(auth.exact_policy((examples / (name + '.hcl')).read_text(), expected), expected)
         with self.assertRaises(RuntimeError):

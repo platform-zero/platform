@@ -3,6 +3,8 @@
 # This does not run SSO, datamancy.net, backup/restore, or the 2/2 release gate.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# Historical app probe only: do not allocate artifacts or start Bao for a missing app.
+[[ -x "$root/keykeeper/gradlew" ]] || { printf 'Retired Keykeeper checkout unavailable; use the native OpenBao journeys\n' >&2; exit 1; }
 bao=${BAO_BIN:-/mnt/media/p0-v3/cache/openbao/v2.7.2/bin/bao}
 [[ -x "$bao" ]] || { printf 'Verified OpenBao binary missing: %s\n' "$bao" >&2; exit 1; }
 # Derived from the signed v2.7.2 release checksums archive; an override requires its own explicit digest.

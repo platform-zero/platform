@@ -1,6 +1,6 @@
-# Native Keykeeper UI and CLI — shared Bao principal role
+# Native OpenBao UI and CLI — shared Bao principal role
 
-Current source reader: `runners/keykeeper-native.py` → `runners/keykeeper_bao.py`. Both surfaces require the distinct, unadmitted `private-native-bao-principals-v2` sealed recipe. See [Application principals](../../platform/docs/application-principals.md) and the [native setup contract](../../keykeeper/docs/native-setup.md). Neither source-only v1's asymmetric policies nor legacy retired Keykeeper is a fallback. This source change is not a live run, an admission, or a transport/credential migration.
+Current source reader: `runners/keykeeper-native.py` → `runners/keykeeper_bao.py`. Both surfaces require the distinct, unadmitted `private-native-bao-principals-v2` sealed recipe. See [Application principals](../../platform/docs/application-principals.md) and the [native setup contract](../../platform/docs/openbao-principals.md). Neither source-only v1's asymmetric policies nor legacy retired Keykeeper is a fallback. This source change is not a live run, an admission, or a transport/credential migration.
 
 ## INSTALL and RESTORE evidence
 

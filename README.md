@@ -11,7 +11,7 @@ adapter files, APK pins and zero exit codes are not functional success. The qual
 runner binds actual invocation/assertion artifacts, original restore oracles, selected
 client provenance and scoped credentials. See [qualification interfaces](docs/automated-qualification.md)
 and [release criteria](RELEASE.md). Determine current gaps from source-bound evidence, not old README checklists. The logical Keykeeper case now selects the
-[private native OpenBao UI and CLI](docs/native-bao-acceptance.md), not the legacy server.
+[private native OpenBao UI and CLI](docs/native-bao-acceptance.md), not the legacy server. The `keykeeper` case ID is retained for evidence compatibility; its [native policy examples](../platform/examples/openbao/principals-v2/) live in Platform. Running the current reference tests does not require the archived repository.
 
 ## Test categories
 
