@@ -84,14 +84,15 @@ TimeoutStartSec=45
     return args
 
 
-def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None):
+def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048):
+    need(memory_mib in (2048, 3072, 4096), "unsupported disposable guest memory budget")
     qmp = w / (name + ".sock")
     need(len(os.fsencode(qmp)) < 108, "run path too long for QMP socket")
     variables = w / (name + ".vars.fd")
     shutil.copyfile(FIRMWARE / "OVMF_VARS_4M.fd", variables)
     serial = w / (name + ".serial.log")
     args = ["qemu-system-x86_64", "-name", f"p0-cold-{name}", "-nodefaults", "-machine", "q35,accel=kvm",
-            "-cpu", "host", "-m", "2048", "-smp", "2", "-display", "none", "-monitor", "none", "-nic", "none",
+            "-cpu", "host", "-m", str(memory_mib), "-smp", "2", "-display", "none", "-monitor", "none", "-nic", "none",
             "-qmp", f"unix:{qmp},server=on,wait=off", "-serial", f"file:{serial}",
             "-drive", f"if=pflash,format=raw,readonly=on,file={FIRMWARE / 'OVMF_CODE_4M.fd'}",
             "-drive", f"if=pflash,format=raw,file={variables}",
@@ -103,10 +104,21 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
     print(f"boot: {name} ({'diagnostic' if phase else 'release only'}), command in {name}.command.json", flush=True)
     with (w / (name + ".qemu.log")).open("wb") as errors:
         p = subprocess.Popen(args, stdout=errors, stderr=errors)
+        peak_kib = 0
+        def sample_rss():
+            nonlocal peak_kib
+            try:
+                status = Path(f"/proc/{p.pid}/status").read_text()
+            except FileNotFoundError:
+                return
+            match = re.search(r"(?m)^VmHWM:\s+(\d+) kB$", status)
+            if match:
+                peak_kib = max(peak_kib, int(match[1]))
         try:
             deadline = time.monotonic() + 135
             while time.monotonic() < deadline:
                 need(p.poll() is None, f"guest {name} exited before observation")
+                sample_rss()
                 if serial.exists():
                     need(serial.stat().st_size <= 1024**2, f"guest {name} exceeded serial log bound")
                     # Require the complete line; a marker alone can arrive before its fields.
@@ -121,6 +133,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
                 raise RuntimeError(f"guest {name} timed out; see {serial}")
             if while_running:
                 while_running()
+            sample_rss()
             powerdown(qmp)
             need(p.wait(timeout=35) == 0, f"guest {name} did not stop cleanly")
             log = serial.read_text(errors="replace")
@@ -139,6 +152,9 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
                         p.kill()
                         p.wait(timeout=5)
             qmp.unlink(missing_ok=True)
+            (w / (name + ".resources.json")).write_text(json.dumps({
+                "guestMemoryMiB": memory_mib, "observedQemuPeakRssKiB": peak_kib,
+            }) + "\n")
     print(evidence, flush=True)
     return evidence
 
