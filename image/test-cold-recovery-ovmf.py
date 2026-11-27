@@ -30,10 +30,10 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def call(args, *, failure=None, capture=False):
+def call(args, *, failure=None, capture=False, timeout=120):
     args = list(map(str, args))
     print("+", shlex.join(args), flush=True)
-    result = subprocess.run(args, check=False, capture_output=capture or failure is not None, text=True, timeout=120)
+    result = subprocess.run(args, check=False, capture_output=capture or failure is not None, text=True, timeout=timeout)
     if failure is not None:
         need(result.returncode != 0 and failure in result.stderr, "command did not fail for expected reason")
         print(result.stderr.strip(), flush=True)
@@ -59,7 +59,7 @@ def powerdown(path):
                         break
 
 
-def diagnostics(phase, observer):
+def diagnostics(phase, observer, seconds=45):
     unit = f"""[Unit]
 Description=Test-only encrypted recovery observer
 ConditionPathExists=!/etc/initrd-release
@@ -71,7 +71,7 @@ LoadCredential=p0-cold-script
 ExecStart=/bin/bash %d/p0-cold-script {phase}
 StandardOutput=journal+console
 StandardError=journal+console
-TimeoutStartSec=45
+TimeoutStartSec={seconds}
 """
     credentials = {
         "systemd.extra-unit.p0-cold-observe.service": unit.encode(),
@@ -84,8 +84,10 @@ TimeoutStartSec=45
     return args
 
 
-def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048):
+def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
+         boot_seconds=135, custody=None):
     need(memory_mib in (2048, 3072, 4096), "unsupported disposable guest memory budget")
+    need(0 < boot_seconds <= 300, "unsupported disposable guest boot deadline")
     qmp = w / (name + ".sock")
     need(len(os.fsencode(qmp)) < 108, "run path too long for QMP socket")
     variables = w / (name + ".vars.fd")
@@ -99,7 +101,13 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
             "-drive", f"if=virtio,format=qcow2,readonly=on,file={root}",
             "-drive", f"if=virtio,format=raw,file={disk}"]
     if phase:
-        args += diagnostics(phase, observer or HERE / "tests/cold-site-probe.sh")
+        args += diagnostics(phase, observer or HERE / "tests/cold-site-probe.sh", 180 if custody else 45)
+    if custody is not None:
+        need(phase is not None and while_running is not None and custody.parent == w
+             and len(os.fsencode(custody)) < 108 and not custody.exists(), 'invalid disposable custody socket')
+        args += ['-device', 'virtio-serial-pci', '-chardev',
+                 f'socket,id=custody,path={custody},server=on,wait=off',
+                 '-device', 'virtserialport,chardev=custody,name=p0.test.custody']
     (w / (name + ".command.json")).write_text(json.dumps(args, indent=2) + "\n")
     print(f"boot: {name} ({'diagnostic' if phase else 'release only'}), command in {name}.command.json", flush=True)
     with (w / (name + ".qemu.log")).open("wb") as errors:
@@ -115,7 +123,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
             if match:
                 peak_kib = max(peak_kib, int(match[1]))
         try:
-            deadline = time.monotonic() + 135
+            deadline = time.monotonic() + boot_seconds
             while time.monotonic() < deadline:
                 need(p.poll() is None, f"guest {name} exited before observation")
                 sample_rss()

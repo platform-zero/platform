@@ -23,12 +23,17 @@ RESERVE_GIB = 80
 PROOF_GIB = 3 * SITE_GIB + 2
 
 
-def preflight(parent):
+def require_space(parent, additional_gib):
     free = shutil.disk_usage(parent).free
+    required = (RESERVE_GIB + additional_gib) * GIB
+    need(free >= required, f'need {required} available bytes; deficit={max(0, required-free)} bytes')
+    return free
+
+
+def preflight(parent):
+    free = require_space(parent, PROOF_GIB)
     print(f'host available={free} bytes; disk reserve={RESERVE_GIB} GiB; '
           f'concurrent proof budget={PROOF_GIB} GiB', flush=True)
-    required = (RESERVE_GIB + PROOF_GIB) * GIB
-    need(free >= required, f'need {required} available bytes before provisioning; deficit={max(0, required-free)} bytes')
     mem = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
     def kib(field):
         return int(mem[field].split()[0])
@@ -99,9 +104,11 @@ def proof(work, root, bundle, key):
         source_hash = digest(source)
         call(['age-keygen', '-o', identity], capture=True)
         recipient = call(['age-keygen', '-y', identity], capture=True).strip()
-        call([HERE / 'cold-site.py', 'backup', source, recipient, archive])
+        require_space(work, 2 * SITE_GIB + 1)
+        call([HERE / 'cold-site.py', 'backup', source, recipient, archive], timeout=600)
         print(f'archive SHA-256 {digest(archive)}', flush=True)
-        call([HERE / 'cold-site.py', 'restore', archive, identity, restored])
+        require_space(work, SITE_GIB + 1)
+        call([HERE / 'cold-site.py', 'restore', archive, identity, restored], timeout=600)
         need(not source.samefile(restored) and digest(restored) == source_hash, 'restore differs from source')
         boot(work, root, restored, 'restore-release', admission, memory_mib=4096)
         need(observe(restored, 'restore') == witness, 'restored witness changed')
