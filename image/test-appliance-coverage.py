@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Check the reviewed inventory, projection IDs and appliance coverage (not qualification)."""
+import hashlib
+import json
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(path):
+    return yaml.safe_load((ROOT / path).read_text())
+
+
+ledger = load("release/appliance-coverage.json")
+review = load(ledger["reviewedManifest"])
+index = load(Path(ledger["reviewedManifest"]).with_name("index.yaml"))
+indexed = {entry["id"]: entry for entry in index["entries"]}
+reviewed_graph = {row["id"]: row["revision"] for row in review["fragments"]}
+modules = {module["id"]: {s["id"] for s in module["services"]} for module in review["integratedReference"]["modules"]}
+rows = ledger["entries"]
+products = {row["product"] for row in rows}
+assert len(products) == len(rows)
+assert set(load("graph/resources/products.json")["products"]) <= products
+assert {row["graphId"]: row["revision"] for row in rows if "graphId" in row} == reviewed_graph
+assert set(ledger["excluded"]) == {"worklane"} and "worklane" not in products
+assert {row["product"] for row in rows if row.get("excluded")} == {"keykeeper"}
+assert ledger["compatibilityIdentity"] == {"keykeeper": "private-openbao"}
+sequence = ["selected", "compiled", "booted", "functional", "recoveryTested"]
+for row in rows:
+    if "graphId" in row:
+        graph_id = row["graphId"]
+        declaration = load(row["source"])
+        assert (declaration["id"], declaration["revision"], declaration["product"]) == (graph_id, row["revision"], row["product"])
+        if graph_id in indexed:
+            pin = indexed[graph_id]
+            expected = ROOT / "graph/resources/fragments/v3" / pin["resource"]
+            assert expected == ROOT / row["source"]
+            assert hashlib.sha256(expected.read_bytes()).hexdigest() == pin["sha256"]
+    else:
+        assert set(row["referenceProcesses"]) == modules[row["product"]]
+    evidence = row.get("evidence", {})
+    assert set(evidence) == set(sequence[:len(evidence)]) and all(evidence.values())
+    if evidence:
+        assert row["applianceId"] in load(evidence["selected"])["services"]
+        assert not row.get("excluded")
+    else:
+        assert row["blocker"]
+print(f"Reviewed appliance census: {len(products)} rows, {len(reviewed_graph)} graph revisions (no qualification claims)")
