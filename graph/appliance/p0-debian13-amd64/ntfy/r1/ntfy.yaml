@@ -1,0 +1,5 @@
+listen-http: ':8080'
+cache-file: /p0/state/cache.db
+cache-duration: 12h
+enable-login: false
+enable-signup: false
