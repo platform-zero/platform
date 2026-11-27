@@ -1,5 +1,7 @@
 # Cumulative native custody (wave 8)
 
+See [wave 9](appliance-wave9.md) for the later closed qBittorrent addition and separate Notebook fixture. The encrypted custody proof below remains specific to wave 8.
+
 Wave 8 preserves all wave-7 pins and adds `private-openbao` and `reference-kopia`. It has **14 daemons and one operator task**, not 15 continuously running services. A repository task is a signed selection, not the historical Kopia generation scheduler. No Timescale input or pin changes, no Worklane or archived Keykeeper, and no OIDC claim.
 
 ## Operator actions, not boot-time secrets
