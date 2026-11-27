@@ -44,6 +44,19 @@ class SelectionRuntimeTest {
         assertFailsWith<IllegalArgumentException> { SliceBundle.decode(duplicate.encodeToByteArray()) }
     }
 
+    @Test fun imageEnvironmentOptOutIsAClosedRendererEffect() {
+        val process = requireNotNull(parent.process)
+        val selected = mapOf("parent" to parent.copy(process = process.copy(inheritImageEnvironment = false)))
+        val bundle = release(1, selected).checked()
+        val unit = ApplianceSelection.unit("parent")
+        val text = bundle.files.getValue(unit)
+        assertTrue(text.lineSequence().any { it.startsWith("PodmanArgs=") && it.endsWith(" --unsetenv-all") })
+        assertFalse("--unsetenv-all" in release(1, mapOf("parent" to parent)).files.getValue(unit))
+        assertFailsWith<IllegalArgumentException> {
+            bundle.copy(files = bundle.files + (unit to text.replace(" --unsetenv-all", ""))).checked()
+        }
+    }
+
     @Test fun readinessOrdersActivationAndRollsBackSelectedArtifacts() = fixture {
         val seed = build("seed", release(1, mapOf("parent" to parent)))
         val runtime = runtime(seed)
