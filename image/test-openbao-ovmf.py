@@ -63,11 +63,8 @@ def unseal(wire, shares):
     raise RuntimeError('local Raft node did not become leader')
 
 
-def proof(work, root, bundle, public_key):
-    manifest = digest(bundle / 'bundle.json')
-    root_hash = digest(root)
-    call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, public_key])
-    marker = f'active sequence=1 manifest={manifest}'
+def custody_session():
+    """Returns a single disposable custodian shared by origin and restore boots."""
     witness = secrets.token_hex(32)
     witness_hash = hashlib.sha256(witness.encode()).hexdigest()
     app_token = None
@@ -112,6 +109,15 @@ def proof(work, root, bundle, public_key):
         print(f"OpenBao {'initialized' if origin else 'restored'}: TLS, sealed Raft, 2-of-3 threshold, "
               f'scoped cubbyhole witness {witness_hash}, anonymous and administrative denials', flush=True)
 
+    return operate
+
+
+def proof(work, root, bundle, public_key):
+    manifest = digest(bundle / 'bundle.json')
+    root_hash = digest(root)
+    call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, public_key])
+    marker = f'active sequence=1 manifest={manifest}'
+    operate = custody_session()
     with TemporaryDirectory(dir=work, prefix='scratch.') as temp:
         scratch = Path(temp)
         provision = scratch / 'provision'

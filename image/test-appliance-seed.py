@@ -30,7 +30,7 @@ def require_space(parent, additional_gib):
     return free
 
 
-def preflight(parent):
+def preflight(parent, idle_swap_mib=16):
     free = require_space(parent, PROOF_GIB)
     print(f'host available={free} bytes; disk reserve={RESERVE_GIB} GiB; '
           f'concurrent proof budget={PROOF_GIB} GiB', flush=True)
@@ -43,10 +43,14 @@ def preflight(parent):
                      if line.startswith(('pswpin ', 'pswpout ')))
 
     before = swap_io()
-    time.sleep(1)
-    need(kib('MemAvailable') >= 8 * 1024**2 and kib('SwapTotal') - kib('SwapFree') <= 16 * 1024
-         and len(before) == 2 and swap_io() == before,
-         'need at least 8 GiB available memory, no active swapping, and at most 16 MiB idle swap')
+    time.sleep(2)
+    idle = kib('SwapTotal') - kib('SwapFree')
+    pressure = Path('/proc/pressure/memory').read_text().splitlines()
+    need(kib('MemAvailable') >= 8 * 1024**2 and idle <= idle_swap_mib * 1024
+         and len(before) == 2 and swap_io() == before
+         and len(pressure) == 2 and all('avg10=0.00 ' in line for line in pressure),
+         f'need 8 GiB available memory, no active swapping or memory pressure, and idle swap <= {idle_swap_mib} MiB')
+    print(f'host MemAvailable={kib("MemAvailable")} KiB; idle swap={idle} KiB; no observed swap I/O', flush=True)
 
 
 def proof(work, root, bundle, key):
