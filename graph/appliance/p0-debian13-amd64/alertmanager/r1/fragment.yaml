@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "id": "alertmanager",
+  "revision": 1,
+  "graphId": "private-alertmanager",
+  "dependencies": [],
+  "files": {
+    "alertmanager.yml": "b56bf399bc6327ebdcb7cd6e3685359cc628214ba469c17cfbd91a21d2fe538b"
+  },
+  "process": {
+    "entrypoint": "/bin/alertmanager",
+    "arguments": [
+      "--config.file=/etc/p0/alertmanager.yml",
+      "--storage.path=/p0/state",
+      "--cluster.listen-address="
+    ],
+    "memoryMiB": 128,
+    "probe": {
+      "kind": "HTTP_200",
+      "port": 9093,
+      "path": "/-/ready"
+    },
+    "config": [
+      "alertmanager.yml"
+    ],
+    "state": true,
+    "network": "observe"
+  }
+}

@@ -1,0 +1,5 @@
+# Isolated appliance: exercise the routing/silence state without external delivery.
+route:
+  receiver: local-only
+receivers:
+  - name: local-only
