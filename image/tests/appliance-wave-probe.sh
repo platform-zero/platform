@@ -43,7 +43,7 @@ valkey() { podman exec p0-slice-valkey valkey-cli --raw "$@"; }
 [[ $(podman inspect --format '{{.State.Health.Status}}' p0-slice-caddy) == healthy ]]
 [[ $(podman inspect --format '{{.State.Health.Status}}' p0-slice-valkey) == healthy && $(valkey PING) == PONG ]]
 response=$(http caddy 8080 /)
-if [[ $phase == w1 ]]; then
+if [[ $phase == w1 || $phase == seed ]]; then
     [[ $(valkey EXISTS p0-wave-value) == 0 ]]
     witness=$(od -An -N32 -v -tx1 /dev/urandom | tr -d '[:space:]')
     [[ $(printf %s "$witness" | podman exec -i p0-slice-valkey valkey-cli --raw -x SET p0-wave-value) == OK ]]
@@ -65,7 +65,7 @@ printf '%s\n' 'FUNCTION memcached SET/GET passed; empty before first write on ev
 if [[ $sequence -ge 2 ]]; then
     [[ $(http node-exporter 9100 /metrics) == *node_uname_info* ]]
     query() { http prometheus 9090 "/api/v1/query?query=up${1:-}"; }
-    if [[ $phase == w2 ]]; then
+    if [[ $phase == w2 || $phase == seed ]]; then
         stamp=
         sample_pattern='"value":\[([0-9]+(\.[0-9]+)?),"1"\]'
         for _ in {1..15}; do
@@ -100,7 +100,7 @@ fi
 
 # Wave 3: actual Alloy-to-Loki ingestion and ntfy notification cache.
 if [[ $sequence -ge 3 ]]; then
-    if [[ $phase == w3 ]]; then
+    if [[ $phase == w3 || $phase == seed ]]; then
         stamp_ns=$(date +%s%N)
         [[ $stamp_ns =~ ^[0-9]{19}$ ]]
         payload='{"streams":[{"stream":{"job":"p0-wave"},"values":[["'"$stamp_ns"'","restorable-alloy-log"]]}]}'
