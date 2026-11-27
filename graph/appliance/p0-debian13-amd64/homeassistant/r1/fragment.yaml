@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "id": "homeassistant",
+  "revision": 1,
+  "graphId": "private-homeassistant",
+  "dependencies": [],
+  "files": {},
+  "process": {
+    "entrypoint": "/usr/local/bin/python3",
+    "arguments": [],
+    "memoryMiB": 768,
+    "probe": {"kind": "HTTP_200", "port": 8123},
+    "state": true,
+    "inheritImageEnvironment": false,
+    "initializer": "HOMEASSISTANT_LOCAL_V1"
+  }
+}

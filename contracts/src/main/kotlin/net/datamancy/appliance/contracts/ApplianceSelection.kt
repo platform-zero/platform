@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 import net.datamancy.platform.DependencyOrder
 
 @Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS }
-@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1 }
+@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1 }
 
 @Serializable data class ServiceProbe(val kind: ProbeKind, val port: Int, val path: String = "/") {
     fun checked() = apply {
@@ -61,6 +61,12 @@ object ApplianceSelection {
         ServiceProbe(ProbeKind.HTTP_200, 8080, "/healthz"), state = true,
         inheritImageEnvironment = false, initializer = SiteInitializer.SEARXNG_CORPUS_V1)
 
+    const val HOMEASSISTANT_MANIFEST = "sha256:21935614df6d9f24f680a1ef749f0570d2d6b7936c606c0a44253ae875865c04"
+    const val HOMEASSISTANT_IMAGE = "8e7d93e48bed8980ec6924f8620928efa3bf981e3d33aa3be047944f37c6cd3a"
+    private val homeProcess = ApplianceProcess("/usr/local/bin/python3", emptyList(), 768,
+        ServiceProbe(ProbeKind.HTTP_200, 8123), state = true,
+        inheritImageEnvironment = false, initializer = SiteInitializer.HOMEASSISTANT_LOCAL_V1)
+
     fun checkInitializerImage(spec: SelectedService, image: SliceImage) {
         when (spec.process?.initializer) {
             SiteInitializer.MARIADB_TLS_V1 -> require(image.id == MARIADB_IMAGE && image.manifest == MARIADB_MANIFEST) {
@@ -71,6 +77,9 @@ object ApplianceSelection {
             }
             SiteInitializer.SEARXNG_CORPUS_V1 -> require(image.id == SEARXNG_IMAGE && image.manifest == SEARXNG_MANIFEST) {
                 "searxng initializer requires the reviewed artifact"
+            }
+            SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> require(image.id == HOMEASSISTANT_IMAGE && image.manifest == HOMEASSISTANT_MANIFEST) {
+                "homeassistant initializer requires the reviewed artifact"
             }
             null -> Unit
         }
@@ -108,7 +117,8 @@ object ApplianceSelection {
                 continue
             }
             require(id !in legacy && spec.graphId !in legacy.values)
-            require((executable.matches(p.entrypoint) || p == donetickProcess || p == searxngProcess) && p.entrypoint.substringAfterLast('/') !in interpreters &&
+            require(((executable.matches(p.entrypoint) && p.entrypoint.substringAfterLast('/') !in interpreters) ||
+                p in listOf(donetickProcess, searxngProcess, homeProcess)) &&
                 p.arguments.size <= 48 && p.arguments.all { argv.matches(it) && ".." !in it } && p.memoryMiB in 32..4096) {
                 "$id: invalid executable, arguments or memory limit"
             }
@@ -125,6 +135,8 @@ object ApplianceSelection {
                     spec.graphId == "private-donetick" && spec.dependencies.isEmpty()) { "invalid donetick initializer contract" }
                 SiteInitializer.SEARXNG_CORPUS_V1 -> require(p == searxngProcess && id == "searxng" &&
                     spec.graphId == "private-searxng" && spec.dependencies.isEmpty()) { "invalid searxng initializer contract" }
+                SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> require(p == homeProcess && id == "homeassistant" &&
+                    spec.graphId == "private-homeassistant" && spec.dependencies.isEmpty()) { "invalid homeassistant initializer contract" }
                 null -> require(p.probe.kind != ProbeKind.MARIADB_TLS) { "mariadb probe requires guest custody" }
             }
         }
@@ -167,8 +179,16 @@ object ApplianceSelection {
                 append("Volume=/var/lib/p0/state/searxng/search:/p0/search:ro\n")
                 append("Environment=SEARXNG_SETTINGS_PATH=/p0/search/settings.yml\nEnvironment=__SEARXNG_SETTINGS_PATH=/p0/search/settings.yml\n")
                 append("Environment=SEARXNG_DATA_PATH=/tmp\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nEnvironment=PYTHONPATH=/p0/search:/usr/local/searxng\n")
+                append("Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n")
                 append("Environment=GRANIAN_INTERFACE=wsgi\nEnvironment=GRANIAN_HOST=127.0.0.1\nEnvironment=GRANIAN_PORT=8080\nEnvironment=GRANIAN_WORKERS=1\n")
                 append("Entrypoint=/usr/local/searxng/.venv/bin/granian\nExec=p0_search:app\n")
+            }
+            SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> {
+                append("Volume=/var/lib/p0/state/homeassistant/data:/p0/state:rw\n")
+                append("Volume=/var/lib/p0/state/homeassistant/configuration.yaml:/p0/state/configuration.yaml:ro\n")
+                append("Environment=PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n")
+                append("Environment=HOME=/p0/state\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nEnvironment=LANG=C.UTF-8\n")
+                append("Entrypoint=/usr/local/bin/python3\nExec=-m homeassistant --config /p0/state --skip-pip\n")
             }
             null -> {
                 if (p.state) append("Volume=/var/lib/p0/state/$id:/p0/state:rw\n")

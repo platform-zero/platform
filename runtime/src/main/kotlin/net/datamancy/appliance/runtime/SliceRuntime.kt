@@ -371,6 +371,7 @@ private object GuestHost : SliceHost {
         SiteInitializer.MARIADB_TLS_V1 -> MariaSite.prepare(state)
         SiteInitializer.DONETICK_LOCAL_V1 -> DonetickSite.prepare(state)
         SiteInitializer.SEARXNG_CORPUS_V1 -> SearchSite.prepare(state)
+        SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> HomeSite.prepare(state)
     }
 
     override fun readyInitialized(kind: SiteInitializer, state: Path) = when (kind) {
@@ -380,6 +381,7 @@ private object GuestHost : SliceHost {
             DonetickSite.admit(state)
         }
         SiteInitializer.SEARXNG_CORPUS_V1 -> ready("searxng", ServiceProbe(ProbeKind.HTTP_200, 8080, "/healthz"))
+        SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> ready("homeassistant", ServiceProbe(ProbeKind.HTTP_200, 8123))
     }
 
     override fun run(vararg args: String) {
