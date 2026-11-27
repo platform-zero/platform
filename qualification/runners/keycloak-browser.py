@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Official Chromium Keycloak login, required password/TOTP actions, original subject recovery."""
+if not __debug__:
+    raise SystemExit('Optimized Python is prohibited before imports/effects')
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+BROWSER_HELPER_SHA256 = '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045'
+
+
+def helper(path):
+    path = Path(path)
+    if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != BROWSER_HELPER_SHA256:
+        raise RuntimeError('Browser identity helper bytes changed')
+    spec = importlib.util.spec_from_file_location('keeper_browser_helper', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def operator_authorize(context, authorization_url, browser_factory=None):
+    """Protected controller fixture: real owner password+TOTP UI completes the staged
+    identity-controller S256 PKCE authorization; returns only a one-use fixed callback URL
+    for identity_secrets.OperatorPkce.redeem. Never publishes it as acceptance evidence.
+    """
+    h = helper(Path(__file__).resolve().with_name('keykeeper-browser.py'))
+    url = urlsplit(authorization_url)
+    parameters = parse_qs(url.query, strict_parsing=True)
+    h.need(url.scheme == 'https' and url.netloc == 'auth.datamancy.net' and
+           url.path == '/realms/p0v3/protocol/openid-connect/auth' and not url.fragment and
+           set(parameters) == {'client_id', 'redirect_uri', 'response_type', 'scope', 'state',
+                               'code_challenge', 'code_challenge_method'} and
+           all(len(values) == 1 for values in parameters.values()) and
+           parameters['client_id'] == ['identity-controller'] and
+           parameters['redirect_uri'] == ['https://start.datamancy.net/identity/operator/callback'] and
+           parameters['response_type'] == ['code'] and parameters['scope'] == ['openid'] and
+           parameters['code_challenge_method'] == ['S256'] and
+           re.fullmatch(r'[A-Za-z0-9_-]{32,128}', parameters['state'][0]) and
+           re.fullmatch(r'[A-Za-z0-9_-]{43}', parameters['code_challenge'][0]),
+           'Fixed operator PKCE issuer, challenge, callback and state required')
+    binary = Path(context['browserExecutable'])
+    h.need(binary.is_absolute() and binary.resolve() == binary and binary.is_file() and
+           h.sha(binary.read_bytes()) == context['browserSha256'])
+    owner = json.loads(h.private(context['originalOwnerCustodyFile']))
+    h.need(re.fullmatch(r'[a-f0-9-]{36}', owner.get('subject', '')) and owner.get('username') == 'owner')
+    h.need(context.get('originalOwnerFirstUse') is None and
+           set(owner) == {'subject', 'username'},
+           'Operator authorization may use only the completed inherited owner')
+    password = h.private(context['operatorPasswordFile']).decode().strip()
+    otp = json.loads(h.private(context['operatorTotpFile']))
+    h.need(otp.get('algorithm') == 'sha256' and
+           re.fullmatch(r'[A-Z2-7]{16,128}', otp.get('seed', '')),
+           'Completed original owner MFA custody required')
+    h.need(16 <= len(password) <= 256 and '\n' not in password,
+           'Original owner password absent')
+    # Record the one-use authorization attempt BEFORE the selected issuer can
+    # issue a code. Lost callback/ACK cannot silently authorize a second login.
+    attempt = Path(context.get('operatorCustodyDirectory',
+                               str(Path(context['originalOwnerCustodyFile']).parent)))
+    h.need(attempt.is_absolute() and attempt.resolve() == attempt and
+           attempt.stat().st_uid == os.getuid() and (attempt.stat().st_mode & 0o777) == 0o700)
+    h.save(attempt / 'identity-operator-attempted.json',
+           {'ownerSubject': owner['subject'], 'issuer': 'https://auth.datamancy.net/realms/p0v3',
+            'authorizationUrlSha256': h.sha(authorization_url.encode())})
+    sync = os.open(attempt, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try: os.fsync(sync)
+    finally: os.close(sync)
+    if browser_factory is None:
+        from playwright.sync_api import sync_playwright
+        playwright = sync_playwright().start()
+        browser_factory = lambda: playwright.chromium.launch(executable_path=str(binary), headless=True)
+    else:
+        playwright = None
+    instance = None
+    try:
+        instance = browser_factory()
+        browser_context = instance.new_context(ignore_https_errors=False, service_workers='block', accept_downloads=False)
+        page = browser_context.new_page()
+        page.route('**/*', lambda route: route.continue_() if
+                   urlsplit(route.request.url).scheme == 'https' and
+                   urlsplit(route.request.url).hostname in {'auth.datamancy.net', 'start.datamancy.net'} and
+                   urlsplit(route.request.url).port is None else route.abort())
+        page.goto(authorization_url, wait_until='domcontentloaded')
+        page.locator('input[name=username]').fill('owner')
+        page.locator('input[name=password]').fill(password)
+        page.locator('#kc-login').click()
+        page.locator('input[name=otp]').wait_for(timeout=20000)
+        page.locator('input[name=otp]').fill(h.totp(otp['seed'], otp['algorithm']))
+        page.locator('input[type=submit]').first.click()
+        # The separate operator exchange never replays owner required actions.
+        page.wait_for_url(re.compile(r'^https://start\.datamancy\.net/identity/operator/callback\?'), timeout=30000)
+        callback = urlsplit(page.url)
+        code = parse_qs(callback.query, strict_parsing=True)
+        h.need(callback.scheme == 'https' and callback.netloc == 'start.datamancy.net' and
+               callback.path == '/identity/operator/callback' and not callback.fragment and
+               set(code) == {'code', 'state'} and len(code['code']) == len(code['state']) == 1 and
+               code['state'][0] == parameters['state'][0] and 16 <= len(code['code'][0]) <= 4096,
+               'Unsolicited or foreign owner authorization callback')
+        return page.url
+    finally:
+        if instance is not None: instance.close()
+        if playwright is not None: playwright.stop()
+
+
+def owner_browser_credentials(context, target, phase, root, h):
+    """C1's phase-explicit original owner projection, checked before any browser effect.
+
+    Only Keycloak WEB INSTALL can see the original temporary credential. All
+    other browsers use protected copies of the completed Keycloak WEB password
+    and TOTP; none can update either original credential.
+    """
+    flag = context.get('originalSubjectFirstUse')
+    h.need(type(flag) is bool and flag == (target == 'keycloak' and phase == 'INSTALL'),
+           'Only Keycloak WEB INSTALL may perform the sealed owner first use')
+    proofs = root / 'owner-proofs'
+    h.need(Path(context['originalOnboardingCustodyFile']) == proofs / 'identity-original-owner.json' and
+           Path(context['newPasswordFile']) == proofs / 'identity-operator-password.txt' and
+           re.fullmatch(r'[a-f0-9]{64}', context['originalOnboardingCustodySha256']),
+           'Selected owner source and case-local password path required')
+    raw = h.private(context['originalOnboardingCustodyFile'])
+    h.need(h.sha(raw) == context['originalOnboardingCustodySha256'],
+           'Original owner input differs from C1 sealed source')
+    custody = json.loads(raw)
+    h.need(set(custody) == ({'subject', 'username', 'temporaryPassword'} if flag else
+                            {'subject', 'username'}) and
+           re.fullmatch(r'[a-f0-9-]{36}', custody['subject']) and custody['username'] == 'owner',
+           'Inherited owner cannot receive original temporary password')
+    if flag:
+        h.need(Path(context['custodyDirectory']) == proofs and
+               'originalTotpFile' not in context and
+               re.fullmatch(r'[a-f0-9]{64}', custody['temporaryPassword']) and
+               not Path(context['newPasswordFile']).exists() and
+               not (proofs / 'identity-browser-totp.json').exists(),
+               'Original first-use custody must be unspent and case-local')
+        return custody, custody['temporaryPassword'], True
+    h.need('custodyDirectory' not in context and
+           Path(context['originalTotpFile']) == proofs / 'identity-browser-totp.json',
+           'Inherited owner custody must come from completed predecessor')
+    password = h.private(context['newPasswordFile']).decode().strip()
+    otp = json.loads(h.private(context['originalTotpFile']))
+    h.need(re.fullmatch(r'[a-f0-9]{64}', password) and
+           set(otp) == {'seed', 'algorithm'} and otp['algorithm'] == 'sha256' and
+           re.fullmatch(r'[A-Z2-7]{16,128}', otp['seed']),
+           'Original completed password/TOTP predecessor is absent')
+    return custody, password, False
+
+
+def execute(request, browser_factory=None, restore_check=None):
+    source = Path(__file__).resolve().with_name('keykeeper-browser.py')
+    h = helper(source)
+    target = request['invocation']['serviceId']
+    invocation, context = request['invocation'], request['context']
+    phase = invocation['binding']['phase']
+    h.need(target in {'keycloak', 'identity-onboarding'} and phase in {'INSTALL', 'RESTORE'} and
+           invocation['surface'] == 'WEB' and invocation['variant'] == 'BROWSER' and
+           invocation['journey'] == 'workflow')
+    assertions = {'browser-workflow', 'browser-authorization-denial'}
+    if phase == 'RESTORE':
+        assertions |= {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}
+    h.need(set(invocation['requiredAssertions']) == assertions)
+    url = 'https://auth.datamancy.net/' if target == 'keycloak' else 'https://onboarding.datamancy.net/'
+    h.need(request['url'] == url and context['identityOrigin'] == 'https://auth.datamancy.net/')
+    browser = Path(context['browserExecutable'])
+    h.need(browser.is_absolute() and browser.resolve() == browser and browser.is_file() and
+           h.sha(browser.read_bytes()) == context['browserSha256'])
+    root = Path(request['artifactDirectory'])
+    h.need(root.is_absolute() and root.resolve() == root and root.stat().st_uid == os.getuid() and
+           (root.stat().st_mode & 0o777) == 0o700)
+    custody, password, first_use = owner_browser_credentials(context, target, phase, root, h)
+    oracle = request.get('sourceOracle')
+    if phase == 'INSTALL':
+        h.need(oracle is None)
+        raw = h.private(context['sourceBundleFile'])
+        h.need(h.sha(raw) == context['sourceBundleSha256'] and
+               json.loads(raw)['request']['id'] == invocation['binding']['generationId'])
+        oracle = {'schemaVersion': 1, 'generationId': invocation['binding']['generationId'],
+                  'sourceBundleSha256': h.sha(raw), 'subject': custody['subject'], 'username': custody['username']}
+        # owner_browser_credentials selected the real temporary or inherited secret.
+    else:
+        h.need(isinstance(oracle, dict) and oracle.get('schemaVersion') == 1 and
+               oracle.get('subject') == custody['subject'] and oracle.get('username') == custody['username'] and
+               oracle.get('sourceBundleSha256') == context['originalSourceBundleSha256'] and
+               oracle.get('generationId') != invocation['binding']['generationId'])
+        h.need(restore_check is not None and restore_check(context, invocation, oracle) ==
+               {'restore-isolation': True, 'bootstrap-not-replayed': True})
+    h.need(12 <= len(password) <= 256 and '\n' not in password)
+    if browser_factory is None:
+        from playwright.sync_api import sync_playwright
+        playwright = sync_playwright().start()
+        browser_factory = lambda: playwright.chromium.launch(executable_path=str(browser), headless=True)
+    else:
+        playwright = None
+    instance = None
+    try:
+        instance = browser_factory()
+        browser_context = instance.new_context(ignore_https_errors=False, service_workers='block', accept_downloads=False)
+        page = browser_context.new_page()
+        allowed = {'auth.datamancy.net', 'onboarding.datamancy.net',
+                   'keycloak-auth.datamancy.net'} if target == 'identity-onboarding' else {'auth.datamancy.net'}
+        page.route('**/*', lambda route: route.continue_() if
+                   urlsplit(route.request.url).scheme == 'https' and
+                   urlsplit(route.request.url).hostname in allowed and
+                   urlsplit(route.request.url).port is None else route.abort())
+        if target == 'identity-onboarding':
+            # Selected Caddy / redirects to gateway /oauth2/start, then Keycloak;
+            # /status is authenticated JSON, NOT an invented landing-page link.
+            page.goto(url, wait_until='domcontentloaded')
+            page.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/'), timeout=30000)
+        else:
+            page.goto('https://auth.datamancy.net/realms/p0v3/account/', wait_until='domcontentloaded')
+        page.locator('input[name=username]').fill(custody['username'])
+        page.locator('input[name=password]').fill(password)
+        page.locator('#kc-login').click()
+        if first_use:
+            # The original owner UI, not the future native test user, issues these
+            # actual first-use credentials. Persist the proposed new secret before
+            # sending UPDATE_PASSWORD; the case intent was already fsynced by main.
+            secret = Path(context['newPasswordFile'])
+            directory = Path(context['custodyDirectory'])
+            h.need(secret.parent == directory and secret.name == (
+                   'identity-operator-password.txt' if target == 'keycloak' else 'identity-onboarding-password.txt') and
+                   directory.is_absolute() and directory.resolve() == directory and
+                   directory.stat().st_uid == os.getuid() and
+                   (directory.stat().st_mode & 0o777) == 0o700 and not secret.exists())
+            new_password = secrets.token_hex(32)
+            fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                os.write(fd, new_password.encode()); os.fsync(fd)
+            finally: os.close(fd)
+            sync = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try: os.fsync(sync)
+            finally: os.close(sync)
+            page.locator('input[name=password-new]').wait_for(timeout=20000)
+            page.locator('input[name=password-new]').fill(new_password)
+            page.locator('input[name=password-confirm]').fill(new_password)
+            page.locator('input[type=submit]').first.click()
+            page.locator('input[name=totpSecret]').wait_for(timeout=20000)
+            seed = page.locator('input[name=totpSecret]').input_value().upper()
+            h.need(page.locator('#kc-totp-secret-qr-code').is_visible())
+            h.save_custody(directory, 'identity-browser-totp.json',
+                           {'seed': seed, 'algorithm': 'sha256'})
+            sync = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try: os.fsync(sync)
+            finally: os.close(sync)
+            page.locator('input[name=totp]').fill(h.totp(seed, 'sha256'))
+            page.locator('input[type=submit]').first.click()
+        else:
+            enrolled = json.loads(h.private(context['originalTotpFile']))
+            page.locator('input[name=otp]').wait_for(timeout=20000)
+            page.locator('input[name=otp]').fill(h.totp(enrolled['seed'], enrolled['algorithm']))
+            page.locator('input[type=submit]').first.click()
+        if target == 'identity-onboarding':
+            page.wait_for_url(re.compile(r'^https://onboarding\.datamancy\.net/status$'), timeout=30000)
+            h.need('"identity":"authenticated"' in page.locator('body').inner_text().replace(' ', ''),
+                   'Selected onboarding route did not complete authenticated gateway entry')
+            page.goto('https://auth.datamancy.net/realms/p0v3/account/', wait_until='domcontentloaded')
+        page.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/account/'), timeout=30000)
+        h.need(custody['username'].lower() in page.locator('body').inner_text().lower(),
+               'Account UI does not show original identity')
+        # Browser-only denial: a fresh context never inherits the OIDC session or original user data.
+        other = instance.new_context(ignore_https_errors=False, service_workers='block')
+        denied = other.new_page()
+        denied.goto('https://auth.datamancy.net/realms/p0v3/account/')
+        denied.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/protocol/openid-connect/auth'))
+        h.need(custody['username'].lower() not in denied.locator('body').inner_text().lower(),
+               'Anonymous context exposed recovered account')
+        # Do not screenshot TOTP seed, secret values or bearer tokens.
+        image = page.screenshot(full_page=False)
+        h.need(len(image) <= 4 * 1024 * 1024)
+        screenshot = root / 'identity-browser.png'
+        fd = os.open(screenshot, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        try:
+            h.need(os.write(fd, image) == len(image)); os.fsync(fd)
+        finally:
+            os.close(fd)
+        return {key: True for key in assertions}, oracle, screenshot
+    finally:
+        if instance is not None:
+            instance.close()
+        if playwright is not None:
+            playwright.stop()
+
+
+def main(target):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--request', required=True)
+    parser.add_argument('--result')
+    parser.add_argument('--operator-authorize', action='store_true')
+    args = parser.parse_args()
+    try:
+        h = helper(Path(__file__).resolve().with_name('keykeeper-browser.py'))
+        request = json.loads(h.private(args.request))
+        if args.operator_authorize:
+            h.need(target == 'keycloak' and args.result is None and
+                   set(request) == {'schemaVersion', 'context', 'authorizationUrl'} and
+                   request['schemaVersion'] == 1, 'Only fixed private controller operator UI is permitted')
+            callback = operator_authorize(request['context'], request['authorizationUrl'])
+            h.save_custody(request['context']['operatorCustodyDirectory'], 'identity-operator-callback.json',
+                           {'redirectUrl': callback})
+            return
+        h.need(args.result is not None and request['invocation']['serviceId'] == target)
+        root = Path(request['artifactDirectory'])
+        h.need(Path(args.result).parent == root and not Path(args.result).exists())
+        h.save(root / 'identity-browser-intent.json', {'invocationId': request['invocation']['invocationId'],
+                                                       'requestSha256': h.sha(h.private(args.request))})
+        sync = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try: os.fsync(sync)
+        finally: os.close(sync)
+        restore_check = None
+        if request['invocation']['binding']['phase'] == 'RESTORE':
+            from d05_identity_common import restore_admission
+            restore_check = restore_admission
+        assertions, oracle, screenshot = execute(request, restore_check=restore_check)
+        artifacts = {'identity-browser-intent.json': h.sha(h.private(root / 'identity-browser-intent.json')),
+                     screenshot.name: h.sha(screenshot.read_bytes())}
+        h.save(args.result, {'schemaVersion': 1, 'invocationId': request['invocation']['invocationId'],
+                             'assertions': assertions, 'oracle': oracle, 'artifacts': artifacts})
+    except (Exception, KeyboardInterrupt):
+        print('Keycloak browser journey failed; retain original identity custody and no replay', file=sys.stderr)
+        raise SystemExit(1) from None
+
+
+if __name__ == '__main__':
+    main('keycloak')

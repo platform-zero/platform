@@ -1,0 +1,3593 @@
+{
+  "schemaVersion": 2,
+  "targets": [
+    {
+      "serviceId": "alertmanager",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "alloy",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "backup-restore",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "bookstack",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "caddy",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "crowdsec",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "donetick",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "element",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "erpnext",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "firefly-iii",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "forgejo",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "grafana",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "homeassistant",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "huly",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "human-agent-authorization",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "identity-onboarding",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "jellyfin",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "jupyter-notebook",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "jupyterhub",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "keycloak",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "keykeeper",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "kopia",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "livekit",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "loki",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "mailserver",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "mariadb",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "mastodon",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "mastodon-rss-publisher",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "matrix-authentication-service",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "memcached",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "node-exporter",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "ntfy",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "onlyoffice",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "openbao",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "opensearch",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "pi",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "planka",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "postgres",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "prometheus",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "qbittorrent",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "rss-jobs",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-analysis",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-aus",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-aus-state",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-china",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-china-state",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-tas",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-us",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-us-state",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-world",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "seafile",
+      "surfaces": [
+        "HEADLESS",
+        "WEB",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "searxng",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "sogo",
+      "surfaces": [
+        "HEADLESS",
+        "WEB"
+      ]
+    },
+    {
+      "serviceId": "synapse",
+      "surfaces": [
+        "HEADLESS",
+        "ANDROID"
+      ]
+    },
+    {
+      "serviceId": "tuios",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "valkey",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    },
+    {
+      "serviceId": "worklane",
+      "surfaces": [
+        "HEADLESS"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "serviceId": "alertmanager",
+      "surface": "HEADLESS",
+      "action": "INSTALL delivers and resolves one original transient alert with protected intent/readback; creates and reads back an API-issued durable silence on selected state. RESTORE carries only the completed original INSTALL delivery/resolution proofs, reads the SAME silence ID/config under source isolation, and never claims a fresh target alert or replays the expired alert",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/alertmanager-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "alert-delivery",
+        "alert-resolution",
+        "durable-silence-readback",
+        "authorization-denial"
+      ],
+      "restoreAssertions": [
+        "original-alert-delivery-proof",
+        "original-alert-resolution-proof",
+        "alert-delivery",
+        "alert-resolution",
+        "durable-silence-readback",
+        "authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "alertmanager",
+      "surface": "WEB",
+      "action": "Read the original API-issued durable silence in the official browser UI after native delivery/resolution; cold restore displays the SAME silence, not a resurrected transient alert",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/alertmanager-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/prometheus-browser.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://alerts.datamancy.net/"
+    },
+    {
+      "serviceId": "alloy",
+      "surface": "HEADLESS",
+      "action": "Execute original alloy workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/alloy-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "foreign-source-denial",
+        "owned-log-forwarding"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "foreign-source-denial",
+        "owned-log-forwarding",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "backup-restore",
+      "surface": "HEADLESS",
+      "action": "Execute original backup-restore workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/backup-restore-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "failure-alert",
+        "retention-protection",
+        "scheduled-capture",
+        "scheduled-functional-restore",
+        "source-resume"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "failure-alert",
+        "retention-protection",
+        "scheduled-capture",
+        "scheduled-functional-restore",
+        "source-resume",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "bookstack",
+      "surface": "HEADLESS",
+      "action": "Execute original bookstack workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/bookstack-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "attachment-readback",
+        "authorization-denial",
+        "page-history",
+        "search"
+      ],
+      "restoreAssertions": [
+        "attachment-readback",
+        "authorization-denial",
+        "page-history",
+        "search",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "bookstack",
+      "surface": "WEB",
+      "action": "Execute original bookstack workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/bookstack-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://bookstack.datamancy.net/"
+    },
+    {
+      "serviceId": "caddy",
+      "surface": "HEADLESS",
+      "action": "Execute original caddy workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/caddy-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "foreign-host-denial",
+        "http01-per-host",
+        "renewal-per-host",
+        "trusted-https"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "foreign-host-denial",
+        "http01-per-host",
+        "renewal-per-host",
+        "trusted-https",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "crowdsec",
+      "surface": "HEADLESS",
+      "action": "Execute original crowdsec workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/crowdsec-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "decision-expiry",
+        "decision-revocation",
+        "synthetic-detection"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "decision-expiry",
+        "decision-revocation",
+        "synthetic-detection",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "donetick",
+      "surface": "HEADLESS",
+      "action": "Execute original donetick workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/donetick-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "chore-history",
+        "membership-denial"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "chore-history",
+        "membership-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "donetick",
+      "surface": "WEB",
+      "action": "Execute original donetick workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/donetick-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://donetick.datamancy.net/"
+    },
+    {
+      "serviceId": "donetick",
+      "surface": "ANDROID",
+      "action": "Execute original donetick workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/donetick-android.py",
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "cases/android-apps.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://donetick.datamancy.net/"
+    },
+    {
+      "serviceId": "donetick",
+      "surface": "ANDROID",
+      "action": "Execute original donetick workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/donetick-android.py",
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "cases/android-apps.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://donetick.datamancy.net/"
+    },
+    {
+      "serviceId": "element",
+      "surface": "HEADLESS",
+      "action": "Execute original element workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/element-native.py",
+      "url": "https://chat.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "attachment-readback",
+        "authorization-denial",
+        "encrypted-message",
+        "recovered-device-keys"
+      ],
+      "restoreAssertions": [
+        "attachment-readback",
+        "authorization-denial",
+        "encrypted-message",
+        "recovered-device-keys",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "element",
+      "surface": "WEB",
+      "action": "Execute original element workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/element-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://chat.datamancy.net/"
+    },
+    {
+      "serviceId": "element",
+      "surface": "ANDROID",
+      "action": "Execute original element workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/element-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://chat.datamancy.net/"
+    },
+    {
+      "serviceId": "element",
+      "surface": "ANDROID",
+      "action": "Execute original element workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/element-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://chat.datamancy.net/"
+    },
+    {
+      "serviceId": "erpnext",
+      "surface": "HEADLESS",
+      "action": "Execute original erpnext workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/erpnext-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "business-records",
+        "posted-synthetic-accounting",
+        "role-denial",
+        "scoped-jobs"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "business-records",
+        "posted-synthetic-accounting",
+        "role-denial",
+        "scoped-jobs",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "erpnext",
+      "surface": "WEB",
+      "action": "Execute original erpnext workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/erpnext-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://erp.datamancy.net/"
+    },
+    {
+      "serviceId": "firefly-iii",
+      "surface": "HEADLESS",
+      "action": "Execute original firefly-iii workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/firefly-iii-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "calculated-balances",
+        "financial-records",
+        "synthetic-import"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "calculated-balances",
+        "financial-records",
+        "synthetic-import",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "firefly-iii",
+      "surface": "WEB",
+      "action": "Execute original firefly-iii workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/firefly-iii-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://firefly.datamancy.net/"
+    },
+    {
+      "serviceId": "forgejo",
+      "surface": "HEADLESS",
+      "action": "Execute original forgejo workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/forgejo-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "git-commit-readback",
+        "isolated-ci-job",
+        "issue-comment-readback"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "git-commit-readback",
+        "isolated-ci-job",
+        "issue-comment-readback",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "forgejo",
+      "surface": "WEB",
+      "action": "Execute original forgejo workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/forgejo-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://forgejo.datamancy.net/"
+    },
+    {
+      "serviceId": "grafana",
+      "surface": "HEADLESS",
+      "action": "Execute original grafana workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/grafana-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "dashboard-query",
+        "role-denial"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "dashboard-query",
+        "role-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "grafana",
+      "surface": "WEB",
+      "action": "Execute original grafana workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/grafana-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://grafana.datamancy.net/"
+    },
+    {
+      "serviceId": "homeassistant",
+      "surface": "HEADLESS",
+      "action": "Execute original homeassistant workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/homeassistant-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "notification-delivery",
+        "virtual-automation"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "notification-delivery",
+        "virtual-automation",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "homeassistant",
+      "surface": "WEB",
+      "action": "Execute original homeassistant workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/homeassistant-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://home.datamancy.net/"
+    },
+    {
+      "serviceId": "homeassistant",
+      "surface": "ANDROID",
+      "action": "Execute original homeassistant workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/homeassistant-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/home_phase_android_witness.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "runners/home_android_input.py",
+        "runners/portable_site.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://home.datamancy.net/"
+    },
+    {
+      "serviceId": "homeassistant",
+      "surface": "ANDROID",
+      "action": "Execute original homeassistant workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/homeassistant-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/home_phase_android_witness.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "runners/home_android_input.py",
+        "runners/portable_site.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://home.datamancy.net/"
+    },
+    {
+      "serviceId": "huly",
+      "surface": "HEADLESS",
+      "action": "Execute original huly workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/huly-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/huly-browser.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "collaboration",
+        "fulltext-readback",
+        "membership-denial"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "collaboration",
+        "fulltext-readback",
+        "membership-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "huly",
+      "surface": "WEB",
+      "action": "Execute original huly workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/huly-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://work.datamancy.net/"
+    },
+    {
+      "serviceId": "human-agent-authorization",
+      "surface": "HEADLESS",
+      "action": "Withdrawn legacy Keykeeper human/agent parity; native Bao does not implement per-item sharing or revocation",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/human-agent-authorization-native.py",
+      "implementedPhases": [],
+      "runnerFiles": [
+        "runners/human_agent_bao.py",
+        "runners/keykeeper_bao.py",
+        "runners/portable_site.py",
+        "runners/d05_identity_common.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "capability-parity",
+        "distinct-principals",
+        "sharing-revocation"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "capability-parity",
+        "distinct-principals",
+        "sharing-revocation",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "identity-onboarding",
+      "surface": "HEADLESS",
+      "action": "Execute original identity-onboarding workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/identity-onboarding-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/keycloak-native.py",
+        "runners/d05_identity_common.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "closed-enrollment",
+        "required-actions",
+        "retirement"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "closed-enrollment",
+        "required-actions",
+        "retirement",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "identity-onboarding",
+      "surface": "WEB",
+      "action": "Execute original identity-onboarding workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/identity-onboarding-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/keycloak-browser.py",
+        "runners/keykeeper-browser.py",
+        "runners/d05_identity_common.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://start.datamancy.net/"
+    },
+    {
+      "serviceId": "jellyfin",
+      "surface": "HEADLESS",
+      "action": "Execute original jellyfin workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/jellyfin-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "media-authorization",
+        "synthetic-stream"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "media-authorization",
+        "synthetic-stream",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "jellyfin",
+      "surface": "WEB",
+      "action": "Execute original jellyfin workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/jellyfin-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://media.datamancy.net/"
+    },
+    {
+      "serviceId": "jellyfin",
+      "surface": "ANDROID",
+      "action": "Execute original jellyfin workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/jellyfin-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/home_phase_android_witness.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "runners/home_android_input.py",
+        "runners/portable_site.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://media.datamancy.net/"
+    },
+    {
+      "serviceId": "jellyfin",
+      "surface": "ANDROID",
+      "action": "Execute original jellyfin workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/jellyfin-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/home_phase_android_witness.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "runners/home_android_input.py",
+        "runners/portable_site.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://media.datamancy.net/"
+    },
+    {
+      "serviceId": "jupyter-notebook",
+      "surface": "HEADLESS",
+      "action": "Execute original jupyter-notebook workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/jupyter-notebook-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/jupyterhub-browser.py",
+        "runners/jupyterhub-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "kernel-execution",
+        "saved-notebook"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "kernel-execution",
+        "saved-notebook",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "jupyter-notebook",
+      "surface": "WEB",
+      "action": "Execute original jupyter-notebook workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/jupyter-notebook-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/jupyterhub-browser.py",
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://notebooks.datamancy.net/"
+    },
+    {
+      "serviceId": "jupyterhub",
+      "surface": "HEADLESS",
+      "action": "Execute original jupyterhub workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/jupyterhub-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/jupyterhub-browser.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "isolated-homes",
+        "principal-provisioning",
+        "quota-denial",
+        "retirement"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "isolated-homes",
+        "principal-provisioning",
+        "quota-denial",
+        "retirement",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "jupyterhub",
+      "surface": "WEB",
+      "action": "Execute original jupyterhub workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/jupyterhub-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://notebooks.datamancy.net/"
+    },
+    {
+      "serviceId": "keycloak",
+      "surface": "HEADLESS",
+      "action": "Execute original keycloak workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/keycloak-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/d05_identity_common.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "onboarding",
+        "session-revocation",
+        "totp-pkce"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "onboarding",
+        "session-revocation",
+        "totp-pkce",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "keycloak",
+      "surface": "WEB",
+      "action": "Execute original keycloak workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/keycloak-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/d05_identity_common.py",
+        "runners/keykeeper-browser.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://auth.datamancy.net/"
+    },
+    {
+      "serviceId": "keykeeper",
+      "surface": "HEADLESS",
+      "action": "Native bao CLI loopback OIDC/MFA and CAS KV-v2 workflow; isolated restore reads the exact original secret and effective grant",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/keykeeper-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/keykeeper_bao.py",
+        "runners/d05_identity_common.py",
+        "runners/portable_site.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial", "native-cli-workflow", "native-oidc-mfa", "distinct-callers",
+        "scoped-kv-read", "cas-conflict", "kv-create-update"
+      ],
+      "restoreAssertions": [
+        "authorization-denial", "native-cli-workflow", "native-oidc-mfa", "distinct-callers",
+        "scoped-kv-read", "source-oracle-readback", "original-grant-readback", "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://bao:8200"
+    },
+    {
+      "serviceId": "keykeeper",
+      "surface": "WEB",
+      "action": "Native Bao browser OIDC/MFA, create, reveal and edit with CAS; isolated restore reads the exact original secret and effective grant",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/keykeeper-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/keykeeper_bao.py",
+        "runners/d05_identity_common.py",
+        "runners/portable_site.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow", "browser-authorization-denial", "native-oidc-mfa", "distinct-callers",
+        "scoped-kv-read", "cas-conflict", "kv-create-update"
+      ],
+      "restoreAssertions": [
+        "browser-workflow", "browser-authorization-denial", "native-oidc-mfa", "distinct-callers",
+        "scoped-kv-read", "source-oracle-readback", "original-grant-readback", "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://bao:8200/ui/"
+    },
+    {
+      "serviceId": "kopia",
+      "surface": "HEADLESS",
+      "action": "Execute original kopia workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/kopia-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "encrypted-snapshot",
+        "full-file-verification",
+        "wrong-key-denial"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "encrypted-snapshot",
+        "full-file-verification",
+        "wrong-key-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "kopia",
+      "surface": "WEB",
+      "action": "Execute original kopia workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/kopia-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/kopia-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://backup.datamancy.net/"
+    },
+    {
+      "serviceId": "livekit",
+      "surface": "HEADLESS",
+      "action": "Execute original livekit workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/livekit-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "scripts/LiveKitBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "encrypted-media",
+        "matrixrtc-call",
+        "turn-relay",
+        "wrong-key-denial"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "encrypted-media",
+        "matrixrtc-call",
+        "turn-relay",
+        "wrong-key-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "livekit",
+      "surface": "WEB",
+      "action": "Execute original livekit workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/livekit-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "scripts/LiveKitBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://matrix-rtc.datamancy.net/"
+    },
+    {
+      "serviceId": "livekit",
+      "surface": "ANDROID",
+      "action": "Execute original livekit workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/livekit-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://matrix-rtc.datamancy.net/"
+    },
+    {
+      "serviceId": "livekit",
+      "surface": "ANDROID",
+      "action": "Execute original livekit workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/livekit-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://matrix-rtc.datamancy.net/"
+    },
+    {
+      "serviceId": "loki",
+      "surface": "HEADLESS",
+      "action": "Execute original loki workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/loki-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "historical-log-readback",
+        "owned-log-query"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "historical-log-readback",
+        "owned-log-query",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "mailserver",
+      "surface": "HEADLESS",
+      "action": "Execute original mailserver workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/mailserver-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "attachment-bytes",
+        "authorization-denial",
+        "sender-relay-denial",
+        "smtp-imap-readback"
+      ],
+      "restoreAssertions": [
+        "attachment-bytes",
+        "authorization-denial",
+        "sender-relay-denial",
+        "smtp-imap-readback",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "mariadb",
+      "surface": "HEADLESS",
+      "action": "Execute original mariadb workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/mariadb-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/provider_native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "cross-schema-denial",
+        "transaction-commit",
+        "transaction-rollback"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "cross-schema-denial",
+        "transaction-commit",
+        "transaction-rollback",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "mastodon",
+      "surface": "HEADLESS",
+      "action": "Execute original mastodon workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/mastodon-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/social_phase_client.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "media-readback",
+        "oauth-streaming",
+        "scoped-access"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "media-readback",
+        "oauth-streaming",
+        "scoped-access",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "mastodon",
+      "surface": "WEB",
+      "action": "Execute original mastodon workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/mastodon-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/social_phase_client.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "runners/mastodon-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://social.datamancy.net/"
+    },
+    {
+      "serviceId": "mastodon",
+      "surface": "ANDROID",
+      "action": "Execute original mastodon workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/mastodon-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/social_phase_client.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "runners/mastodon-native.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://social.datamancy.net/"
+    },
+    {
+      "serviceId": "mastodon",
+      "surface": "ANDROID",
+      "action": "Execute original mastodon workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/mastodon-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/social_phase_client.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "runners/mastodon-native.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://social.datamancy.net/"
+    },
+    {
+      "serviceId": "mastodon-rss-publisher",
+      "surface": "HEADLESS",
+      "action": "Execute original mastodon-rss-publisher workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/mastodon-rss-publisher-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "attribution",
+        "authorization-denial",
+        "deduplication",
+        "first-poll-silence",
+        "publication-gate",
+        "uncertain-send-reconciliation"
+      ],
+      "restoreAssertions": [
+        "attribution",
+        "authorization-denial",
+        "deduplication",
+        "first-poll-silence",
+        "publication-gate",
+        "uncertain-send-reconciliation",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "matrix-authentication-service",
+      "surface": "HEADLESS",
+      "action": "Execute original matrix-authentication-service workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/matrix-authentication-service-native.py",
+      "url": "https://matrix-auth.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "oidc-delegation",
+        "subject-binding",
+        "token-denial"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "oidc-delegation",
+        "subject-binding",
+        "token-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "matrix-authentication-service",
+      "surface": "WEB",
+      "action": "Execute original matrix-authentication-service workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/matrix-authentication-service-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://login.datamancy.net/"
+    },
+    {
+      "serviceId": "matrix-authentication-service",
+      "surface": "ANDROID",
+      "action": "Execute original matrix-authentication-service workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/matrix-authentication-service-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://login.datamancy.net/"
+    },
+    {
+      "serviceId": "matrix-authentication-service",
+      "surface": "ANDROID",
+      "action": "Execute original matrix-authentication-service workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/matrix-authentication-service-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://login.datamancy.net/"
+    },
+    {
+      "serviceId": "memcached",
+      "surface": "HEADLESS",
+      "action": "Execute original memcached workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/memcached-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/provider_native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "ephemeral-restart-contract",
+        "native-cache"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "ephemeral-restart-contract",
+        "native-cache",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "node-exporter",
+      "surface": "HEADLESS",
+      "action": "Execute original node-exporter workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/node-exporter-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authenticated-scrape",
+        "authorization-denial",
+        "host-collector-denial",
+        "synthetic-metrics"
+      ],
+      "restoreAssertions": [
+        "authenticated-scrape",
+        "authorization-denial",
+        "host-collector-denial",
+        "synthetic-metrics",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "ntfy",
+      "surface": "HEADLESS",
+      "action": "Execute original ntfy workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/ntfy-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "url": "https://ntfy-native.datamancy.net/",
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authenticated-delivery",
+        "authorization-denial",
+        "expiry-semantics",
+        "historical-message"
+      ],
+      "restoreAssertions": [
+        "authenticated-delivery",
+        "authorization-denial",
+        "expiry-semantics",
+        "historical-message",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "ntfy",
+      "surface": "WEB",
+      "action": "After completed original Keycloak owner first use, log in through selected OIDC issuer and GROUP gateway in this same confined browser case; bind actual issuer, authenticated GROUP response and secure HttpOnly session before original ntfy UI readback. RESTORE establishes a distinct target GROUP session from protected original owner custody and reads held original event without republishing it",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/ntfy-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/ntfy-native.py",
+        "runners/keykeeper-browser.py",
+        "runners/d05_identity_common.py",
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://ntfy.datamancy.net/"
+    },
+    {
+      "serviceId": "ntfy",
+      "surface": "ANDROID",
+      "action": "Execute original ntfy workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/ntfy-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/ntfy-native.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34", 
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://ntfy-native.datamancy.net/"
+    },
+    {
+      "serviceId": "ntfy",
+      "surface": "ANDROID",
+      "action": "Execute original ntfy workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/ntfy-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/ntfy-native.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://ntfy-native.datamancy.net/"
+    },
+    {
+      "serviceId": "onlyoffice",
+      "surface": "HEADLESS",
+      "action": "Execute original onlyoffice workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/onlyoffice-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "runners/a08_collaboration.py",
+        "runners/onlyoffice-browser.py",
+        "runners/seafile-native.py",
+        "runners/native_control.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "callback-authentication",
+        "callback-replay-denial",
+        "two-user-editing"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "callback-authentication",
+        "callback-replay-denial",
+        "two-user-editing",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "onlyoffice",
+      "surface": "WEB",
+      "action": "Execute original onlyoffice workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/onlyoffice-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/seafile-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://office.datamancy.net/"
+    },
+    {
+      "serviceId": "onlyoffice",
+      "surface": "ANDROID",
+      "action": "Execute original onlyoffice workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/onlyoffice-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/onlyoffice-browser.py",
+        "runners/seafile-android.py",
+        "runners/seafile-native.py",
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://office.datamancy.net/"
+    },
+    {
+      "serviceId": "onlyoffice",
+      "surface": "ANDROID",
+      "action": "Execute original onlyoffice workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/onlyoffice-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/onlyoffice-browser.py",
+        "runners/seafile-android.py",
+        "runners/seafile-native.py",
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://office.datamancy.net/"
+    },
+    {
+      "serviceId": "openbao",
+      "surface": "HEADLESS",
+      "action": "Withdrawn legacy issuer-dependent infrastructure probe; native sealed-boot, threshold and root-retirement evidence still required",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/openbao-native.py",
+      "implementedPhases": [],
+      "runnerFiles": [
+        "runners/openbao_infra.py",
+        "runners/portable_site.py",
+        "runners/d05_identity_common.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "ordinary-boot-sealed",
+        "recovery-unseal-binding",
+        "root-retirement",
+        "scoped-access",
+        "threshold-unseal"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "ordinary-boot-sealed",
+        "recovery-unseal-binding",
+        "root-retirement",
+        "scoped-access",
+        "threshold-unseal",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "opensearch",
+      "surface": "HEADLESS",
+      "action": "Execute original opensearch workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/opensearch-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "cases/official-clients.json",
+        "runners/a12_private.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "historical-results",
+        "index-authorization",
+        "index-query"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "historical-results",
+        "index-authorization",
+        "index-query",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "pi",
+      "surface": "HEADLESS",
+      "action": "Execute original pi workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/pi-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/worklane-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authenticated-model-request",
+        "authorization-denial",
+        "provider-model-binding",
+        "uncertain-tool-no-replay",
+        "working-settled-hooks"
+      ],
+      "restoreAssertions": [
+        "authenticated-model-request",
+        "authorization-denial",
+        "provider-model-binding",
+        "uncertain-tool-no-replay",
+        "working-settled-hooks",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "planka",
+      "surface": "HEADLESS",
+      "action": "Execute original planka workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/planka-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "board-card-history",
+        "comment-readback",
+        "moved-list"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "board-card-history",
+        "comment-readback",
+        "moved-list",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "planka",
+      "surface": "WEB",
+      "action": "Execute original planka workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/planka-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/planka-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://planka.datamancy.net/"
+    },
+    {
+      "serviceId": "postgres",
+      "surface": "HEADLESS",
+      "action": "Execute original postgres workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/postgres-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/provider_native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "cross-database-denial",
+        "transaction-commit",
+        "transaction-rollback"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "cross-database-denial",
+        "transaction-commit",
+        "transaction-rollback",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "prometheus",
+      "surface": "HEADLESS",
+      "action": "Execute original prometheus workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/prometheus-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "historical-samples",
+        "rule-evaluation"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "historical-samples",
+        "rule-evaluation",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "prometheus",
+      "surface": "WEB",
+      "action": "Execute original prometheus workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/prometheus-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://metrics.datamancy.net/"
+    },
+    {
+      "serviceId": "qbittorrent",
+      "surface": "HEADLESS",
+      "action": "Execute original qbittorrent workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/qbittorrent-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "private-torrent-transfer",
+        "public-swarm-disabled",
+        "session-history"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "private-torrent-transfer",
+        "public-swarm-disabled",
+        "session-history",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "qbittorrent",
+      "surface": "WEB",
+      "action": "Execute original qbittorrent workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/qbittorrent-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://torrents.datamancy.net/"
+    },
+    {
+      "serviceId": "rss-jobs",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-jobs workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-jobs-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "first-poll-silence",
+        "publication-gate",
+        "scheduled-poll",
+        "uncertain-send-reconciliation"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "first-poll-silence",
+        "publication-gate",
+        "scheduled-poll",
+        "uncertain-send-reconciliation",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-analysis",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-analysis workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-analysis-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-aus",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-aus workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-aus-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-aus-state",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-aus-state workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-aus-state-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-china",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-china workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-china-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-china-state",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-china-state workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-china-state-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-tas",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-tas workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-tas-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-us",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-us workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-us-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-us-state",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-us-state workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-us-state-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "rss-pack-world",
+      "surface": "HEADLESS",
+      "action": "Execute original rss-pack-world workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/rss-pack-world-native.py",
+      "url": "https://social.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership"
+      ],
+      "restoreAssertions": [
+        "account-binding",
+        "attribution",
+        "authorization-denial",
+        "checkpoint-preservation",
+        "first-poll-silence",
+        "pack-membership",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "seafile",
+      "surface": "HEADLESS",
+      "action": "Execute original seafile workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/seafile-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "file-bytes",
+        "sharing-revocation",
+        "sync-conflict"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "file-bytes",
+        "sharing-revocation",
+        "sync-conflict",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "seafile",
+      "surface": "WEB",
+      "action": "Execute original seafile workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/seafile-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/seafile-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://files.datamancy.net/"
+    },
+    {
+      "serviceId": "seafile",
+      "surface": "ANDROID",
+      "action": "Execute original seafile workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/seafile-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/seafile-native.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://files.datamancy.net/"
+    },
+    {
+      "serviceId": "seafile",
+      "surface": "ANDROID",
+      "action": "Execute original seafile workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/seafile-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/seafile-native.py",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://files.datamancy.net/"
+    },
+    {
+      "serviceId": "searxng",
+      "surface": "HEADLESS",
+      "action": "Execute original searxng workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/searxng-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "public-engines-disabled",
+        "synthetic-search"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "public-engines-disabled",
+        "synthetic-search",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "searxng",
+      "surface": "WEB",
+      "action": "Execute original searxng workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/searxng-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://search.datamancy.net/"
+    },
+    {
+      "serviceId": "sogo",
+      "surface": "HEADLESS",
+      "action": "Execute original sogo workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/sogo-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/sogo_qualified.py",
+        "runners/mail_social_qualified.py",
+        "scripts/SogoBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "attachment-download",
+        "authorization-denial",
+        "calendar-contact",
+        "draft-readback",
+        "keyboard-compose"
+      ],
+      "restoreAssertions": [
+        "attachment-download",
+        "authorization-denial",
+        "calendar-contact",
+        "draft-readback",
+        "keyboard-compose",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "sogo",
+      "surface": "WEB",
+      "action": "Execute original sogo workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/sogo-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/mail_social_qualified.py",
+        "runners/sogo-native.py",
+        "runners/sogo_qualified.py",
+        "scripts/SogoBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": [
+        "browser-workflow",
+        "browser-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "browser-workflow",
+        "browser-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://groupware.datamancy.net/"
+    },
+    {
+      "serviceId": "synapse",
+      "surface": "HEADLESS",
+      "action": "Execute original synapse workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/synapse-native.py",
+      "url": "https://matrix.datamancy.net/",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "encrypted-room-history",
+        "media-authorization",
+        "recovered-device-keys"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "encrypted-room-history",
+        "media-authorization",
+        "recovered-device-keys",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "synapse",
+      "surface": "ANDROID",
+      "action": "Execute original synapse workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/synapse-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API34",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://matrix.datamancy.net/"
+    },
+    {
+      "serviceId": "synapse",
+      "surface": "ANDROID",
+      "action": "Execute original synapse workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/synapse-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "cases/official-clients.json",
+        "cases/android-apps.json"
+      ],
+      "journey": "workflow",
+      "variant": "API36",
+      "assertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial"
+      ],
+      "restoreAssertions": [
+        "client-login",
+        "client-workflow",
+        "client-authorization-denial",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ],
+      "url": "https://matrix.datamancy.net/"
+    },
+    {
+      "serviceId": "tuios",
+      "surface": "HEADLESS",
+      "action": "Execute original tuios workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/tuios-native.py",
+      "implementedPhases": ["INSTALL"],
+      "runnerFiles": [
+        "runners/worklane-native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "explicit-session-target",
+        "graceful-detach",
+        "managed-agent-uniqueness",
+        "stale-pane-reconciliation"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "explicit-session-target",
+        "graceful-detach",
+        "managed-agent-uniqueness",
+        "stale-pane-reconciliation",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "valkey",
+      "surface": "HEADLESS",
+      "action": "Execute original valkey workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/valkey-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": [
+        "runners/provider_native.py",
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "acl-denial",
+        "authorization-denial",
+        "durable-data",
+        "queue-lifecycle"
+      ],
+      "restoreAssertions": [
+        "acl-denial",
+        "authorization-denial",
+        "durable-data",
+        "queue-lifecycle",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    },
+    {
+      "serviceId": "worklane",
+      "surface": "HEADLESS",
+      "action": "Execute original worklane workflow and authorization denial; restore reads original oracle without bootstrap",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/worklane-native.py",
+      "implementedPhases": ["INSTALL"],
+      "runnerFiles": [
+        "cases/official-clients.json"
+      ],
+      "journey": "workflow",
+      "variant": "NATIVE",
+      "assertions": [
+        "authorization-denial",
+        "isolated-workspace",
+        "lane-lifecycle",
+        "retirement",
+        "rootless-store-binding"
+      ],
+      "restoreAssertions": [
+        "authorization-denial",
+        "isolated-workspace",
+        "lane-lifecycle",
+        "retirement",
+        "rootless-store-binding",
+        "source-oracle-readback",
+        "restore-isolation",
+        "bootstrap-not-replayed"
+      ]
+    }
+  ]
+}

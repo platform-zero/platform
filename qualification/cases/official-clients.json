@@ -1,0 +1,584 @@
+{
+  "schemaVersion": 1,
+  "scope": "Selected 39 product families and 18 project/infrastructure workflows; official supported Android clients, not all third-party clients",
+  "reviewDate": "2026-11-03",
+  "classificationComplete": true,
+  "artifactAvailabilityVerified": false,
+  "notes": [
+    "Classification is not APK provenance, runner readiness, origin approval or native evidence.",
+    "Donetick exact GitHub-release-hash APK was reacquired and independently reviewed with official Google build-tools: its catalog certificate is an observation of those exact bytes, not independently published vendor signer identity or any guest journey. ONLYOFFICE retains separate candidate/guest prerequisites.",
+    "Manifest HTTPS names are requested contract routes, not permission to provision a hostname. The release site policy must independently approve exact hosts."
+  ],
+  "targets": [
+    {
+      "target": "alertmanager",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://prometheus.io/docs/alerting/latest/alertmanager/"
+      ]
+    },
+    {
+      "target": "alloy",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://grafana.com/docs/alloy/latest/"
+      ]
+    },
+    {
+      "target": "backup-restore",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "bookstack",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://www.bookstackapp.com/"
+      ]
+    },
+    {
+      "target": "caddy",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "../platform/docs/catalog-proposal/MATRIX.md"
+      ]
+    },
+    {
+      "target": "crowdsec",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://docs.crowdsec.net/"
+      ]
+    },
+    {
+      "target": "donetick",
+      "classification": "official-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Official end-user Android client; independent API34 and API36 workflow/denial evidence required.",
+      "references": [
+        "https://github.com/donetick/donetick/discussions/368"
+      ]
+    },
+    {
+      "target": "element",
+      "classification": "official-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Official end-user Android client; independent API34 and API36 workflow/denial evidence required.",
+      "references": [
+        "https://github.com/element-hq/element-x-android"
+      ]
+    },
+    {
+      "target": "erpnext",
+      "classification": "browser-deprecated-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Frappe deprecated the ERPNext mobile apps; supported mobile web access is browser coverage, not an official APK journey.",
+      "references": [
+        "https://discuss.frappe.io/t/deprecating-erpnext-mobile-apps/84121"
+      ]
+    },
+    {
+      "target": "firefly-iii",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://docs.firefly-iii.org/references/firefly-iii/third-party-software/"
+      ]
+    },
+    {
+      "target": "forgejo",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://forgejo.org/"
+      ]
+    },
+    {
+      "target": "grafana",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://grafana.com/docs/grafana/latest/"
+      ]
+    },
+    {
+      "target": "homeassistant",
+      "classification": "official-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Official end-user Android client; independent API34 and API36 workflow/denial evidence required.",
+      "references": [
+        "https://companion.home-assistant.io/"
+      ]
+    },
+    {
+      "target": "huly",
+      "classification": "browser-no-supported-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected upstream mobile-access documentation explicitly describes unreleased native app and browser access. An unrelated/unverified store publisher is not an approved official client.",
+      "references": [
+        "https://docs.huly.io/getting-started/mobile-access/"
+      ]
+    },
+    {
+      "target": "human-agent-authorization",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "identity-onboarding",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "jellyfin",
+      "classification": "official-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Official end-user Android client; independent API34 and API36 workflow/denial evidence required.",
+      "references": [
+        "https://jellyfin.org/downloads/clients/"
+      ]
+    },
+    {
+      "target": "jupyter-notebook",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://docs.jupyter.org/en/latest/"
+      ]
+    },
+    {
+      "target": "jupyterhub",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://jupyterhub.readthedocs.io/"
+      ]
+    },
+    {
+      "target": "keycloak",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://www.keycloak.org/documentation"
+      ]
+    },
+    {
+      "target": "keykeeper",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Logical credential workflow on the private native OpenBao UI and bao CLI; no standalone Keykeeper server or Android application.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "kopia",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://kopia.io/docs/"
+      ]
+    },
+    {
+      "target": "livekit",
+      "classification": "official-composite-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Element X is the supported composite client; its separate per-target workflow must prove this backend, not reuse another target observation.",
+      "references": [
+        "https://github.com/element-hq/element-call"
+      ]
+    },
+    {
+      "target": "loki",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://grafana.com/docs/loki/latest/"
+      ]
+    },
+    {
+      "target": "mailserver",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://docker-mailserver.github.io/docker-mailserver/latest/"
+      ]
+    },
+    {
+      "target": "mariadb",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://mariadb.com/docs/"
+      ]
+    },
+    {
+      "target": "mastodon",
+      "classification": "official-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Official end-user Android client; independent API34 and API36 workflow/denial evidence required.",
+      "references": [
+        "https://docs.joinmastodon.org/user/official-ios-android-app-user-guide/"
+      ]
+    },
+    {
+      "target": "mastodon-rss-publisher",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "../platform/docs/catalog-proposal/MATRIX.md"
+      ]
+    },
+    {
+      "target": "matrix-authentication-service",
+      "classification": "official-composite-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Element X is the supported composite client; its separate per-target workflow must prove this backend, not reuse another target observation.",
+      "references": [
+        "https://docs.element.io/latest/element-server-suite-classic/administration/migration-to-matrix-authentication-service/"
+      ]
+    },
+    {
+      "target": "memcached",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://memcached.org/"
+      ]
+    },
+    {
+      "target": "node-exporter",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://github.com/prometheus/node_exporter"
+      ]
+    },
+    {
+      "target": "ntfy",
+      "classification": "official-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Official end-user Android client; independent API34 and API36 workflow/denial evidence required.",
+      "references": [
+        "https://docs.ntfy.sh/subscribe/phone/"
+      ]
+    },
+    {
+      "target": "onlyoffice",
+      "classification": "official-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Official ONLYOFFICE Documents integrates with Seafile shared files. Mobile edits are not proof of server callback semantics; native/browser cases remain separately required.",
+      "references": [
+        "https://www.onlyoffice.com/blog/2022/06/onlyoffice-seafile-mobile-integration"
+      ]
+    },
+    {
+      "target": "openbao",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://openbao.org/docs/"
+      ]
+    },
+    {
+      "target": "opensearch",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://docs.opensearch.org/"
+      ]
+    },
+    {
+      "target": "pi",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "planka",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://docs.planka.cloud/docs/about-planka/"
+      ]
+    },
+    {
+      "target": "postgres",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://www.postgresql.org/docs/"
+      ]
+    },
+    {
+      "target": "prometheus",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://prometheus.io/docs/introduction/overview/"
+      ]
+    },
+    {
+      "target": "qbittorrent",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://www.qbittorrent.org/"
+      ]
+    },
+    {
+      "target": "rss-jobs",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-analysis",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-aus",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-aus-state",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-china",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-china-state",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-tas",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-us",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-us-state",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "rss-pack-world",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "seafile",
+      "classification": "official-android",
+      "androidRequired": true,
+      "browserRequired": true,
+      "rationale": "Official end-user Android client; independent API34 and API36 workflow/denial evidence required.",
+      "references": [
+        "https://www.seafile.com/en/download/"
+      ]
+    },
+    {
+      "target": "searxng",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://docs.searxng.org/"
+      ]
+    },
+    {
+      "target": "sogo",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": true,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://www.sogo.nu/"
+      ]
+    },
+    {
+      "target": "synapse",
+      "classification": "official-composite-android",
+      "androidRequired": true,
+      "browserRequired": false,
+      "rationale": "Element X is the supported composite client; its separate per-target workflow must prove this backend, not reuse another target observation.",
+      "references": [
+        "https://github.com/element-hq/element-x-android"
+      ]
+    },
+    {
+      "target": "tuios",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    },
+    {
+      "target": "valkey",
+      "classification": "browser-or-protocol-no-official-android",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Selected product uses its browser UI and/or documented native protocol. Third-party remotes, DAV/mail clients, SDK samples and generic authenticators are not represented as official product Android apps.",
+      "references": [
+        "https://valkey.io/"
+      ]
+    },
+    {
+      "target": "worklane",
+      "classification": "project-workflow-no-android-app",
+      "androidRequired": false,
+      "browserRequired": false,
+      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "references": [
+        "../platform/docs/completion-plan.md"
+      ]
+    }
+  ]
+}
