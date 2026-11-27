@@ -30,10 +30,10 @@ def require_space(parent, additional_gib):
     return free
 
 
-def preflight(parent, idle_swap_mib=16):
-    free = require_space(parent, PROOF_GIB)
+def preflight(parent, idle_swap_mib=16, proof_gib=PROOF_GIB):
+    free = require_space(parent, proof_gib)
     print(f'host available={free} bytes; disk reserve={RESERVE_GIB} GiB; '
-          f'concurrent proof budget={PROOF_GIB} GiB', flush=True)
+          f'concurrent proof budget={proof_gib} GiB', flush=True)
     mem = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
     def kib(field):
         return int(mem[field].split()[0])

@@ -116,6 +116,26 @@ class SelectionRuntimeTest {
         assertFalse("PublishPort=" in unit || "operator-password" in unit)
     }
 
+    @Test fun notebookRecipeKeepsTokenOutOfUnitAndHasNoNetworking() {
+        val process = ApplianceProcess("/opt/conda/bin/jupyter-lab", emptyList(), 768, ApplianceSelection.notebookProbe,
+            state = true, inheritImageEnvironment = false, initializer = SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1)
+        val spec = SelectedService("private-jupyter-notebook", 1, emptyList(), process)
+        val image = SliceImage(ApplianceSelection.NOTEBOOK_MANIFEST, ApplianceSelection.NOTEBOOK_IMAGE, "a".repeat(64))
+        assertEquals(listOf("jupyter-notebook"), ApplianceSelection.order(mapOf("jupyter-notebook" to spec)))
+        ApplianceSelection.checkInitializerImage(spec, image)
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
+        for (changed in listOf(process.copy(network = "other"), process.copy(initializer = null),
+            process.copy(inheritImageEnvironment = true), process.copy(arguments = listOf("--ServerApp.ip=0.0.0.0")))) {
+            assertFailsWith<IllegalArgumentException> {
+                ApplianceSelection.order(mapOf("jupyter-notebook" to spec.copy(process = changed)))
+            }
+        }
+        val unit = ApplianceSelection.generated("jupyter-notebook", spec, image.id)
+        assertTrue("Network=none\n" in unit && "/p0/token:ro\n" in unit && "JUPYTER_TOKEN_FILE=/p0/token" in unit)
+        assertFalse("PublishPort=" in unit || "JUPYTER_TOKEN=" in unit)
+    }
+
     @Test fun kopiaIsSignedStatefulOperatorTaskAndNeverADaemon() = fixture {
         val p = ApplianceProcess("/bin/kopia", emptyList(), 384, ServiceProbe(ProbeKind.OPERATOR_TASK, 0),
             state = true, inheritImageEnvironment = false, initializer = SiteInitializer.KOPIA_REPOSITORY_V1)

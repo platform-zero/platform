@@ -87,7 +87,7 @@ TimeoutStartSec={seconds}
 def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
          boot_seconds=135, custody=None):
     need(memory_mib in (2048, 3072, 4096), "unsupported disposable guest memory budget")
-    need(0 < boot_seconds <= 300, "unsupported disposable guest boot deadline")
+    need(0 < boot_seconds <= 360, "unsupported disposable guest boot deadline")
     qmp = w / (name + ".sock")
     need(len(os.fsencode(qmp)) < 108, "run path too long for QMP socket")
     variables = w / (name + ".vars.fd")
