@@ -4,17 +4,18 @@ import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import net.datamancy.platform.DependencyOrder
 
-@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS, OPENBAO_TLS }
-@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1, OPENBAO_RAFT_V1 }
+@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS, OPENBAO_TLS, OPERATOR_TASK }
+@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1, OPENBAO_RAFT_V1, KOPIA_REPOSITORY_V1 }
 
 @Serializable data class ServiceProbe(val kind: ProbeKind, val port: Int, val path: String = "/") {
     fun checked() = apply {
-        require(port in 1024..65535)
+        require(kind == ProbeKind.OPERATOR_TASK || port in 1024..65535)
         require(when (kind) {
             ProbeKind.HTTP_200 -> path.matches(Regex("/[a-zA-Z0-9_./-]{0,100}")) && ".." !in path
             ProbeKind.MEMCACHED_VERSION -> path == "/"
             ProbeKind.MARIADB_TLS -> path == "/" && port == 3306
             ProbeKind.OPENBAO_TLS -> path == "/" && port == 8200
+            ProbeKind.OPERATOR_TASK -> path == "/" && port == 0
         }) { "unsupported health probe" }
     }
 }
@@ -74,7 +75,16 @@ object ApplianceSelection {
         ServiceProbe(ProbeKind.OPENBAO_TLS, 8200), state = true,
         inheritImageEnvironment = false, initializer = SiteInitializer.OPENBAO_RAFT_V1)
 
+    const val KOPIA_MANIFEST = "sha256:83d8bc7bce313dd8b2c17771b5f3f804e18e79ad7d7cc6bc994ff5872374794d"
+    const val KOPIA_IMAGE = "3033ab0726ec64ff091d7f584f52987390e59eb7d30ca16bd36fcdc34c58ad96"
+    private val kopiaProcess = ApplianceProcess("/bin/kopia", emptyList(), 384,
+        ServiceProbe(ProbeKind.OPERATOR_TASK, 0), state = true,
+        inheritImageEnvironment = false, initializer = SiteInitializer.KOPIA_REPOSITORY_V1)
+
     fun checkInitializerImage(spec: SelectedService, image: SliceImage) {
+        if (image.id == KOPIA_IMAGE || image.manifest == KOPIA_MANIFEST) {
+            require(operatorTask(spec)) { "reviewed Kopia artifact requires the operator task" }
+        }
         if (image.id == OPENBAO_IMAGE || image.manifest == OPENBAO_MANIFEST) {
             require(spec.process?.initializer == SiteInitializer.OPENBAO_RAFT_V1) { "reviewed OpenBao artifact requires the TLS/Raft recipe" }
         }
@@ -94,6 +104,9 @@ object ApplianceSelection {
             SiteInitializer.OPENBAO_RAFT_V1 -> require(image.id == OPENBAO_IMAGE && image.manifest == OPENBAO_MANIFEST) {
                 "openbao initializer requires the reviewed artifact"
             }
+            SiteInitializer.KOPIA_REPOSITORY_V1 -> require(image.id == KOPIA_IMAGE && image.manifest == KOPIA_MANIFEST) {
+                "Kopia task requires the reviewed artifact"
+            }
             null -> Unit
         }
     }
@@ -112,7 +125,9 @@ object ApplianceSelection {
     fun service(id: String) = "p0-slice-$id.service"
     fun config(id: String, name: String) = "$id-${name.replace('/', '.')}"
     fun network(id: String) = "p0-slice-$id.network"
-    fun files(id: String, spec: SelectedService): Set<String> = setOf(unit(id)) +
+    fun operatorTask(spec: SelectedService) = spec.process?.initializer == SiteInitializer.KOPIA_REPOSITORY_V1
+    fun member(id: String, spec: SelectedService) = if (operatorTask(spec)) "$id.task" else unit(id)
+    fun files(id: String, spec: SelectedService): Set<String> = setOf(member(id, spec)) +
         (spec.process?.config?.map { config(id, it) } ?: listOf(legacyConfigs.getValue(id)))
     fun ownsState(id: String, spec: SelectedService) = spec.process?.state ?: (id == "valkey")
 
@@ -128,6 +143,8 @@ object ApplianceSelection {
             if (id == "openbao" || spec.graphId == "private-openbao") {
                 require(p?.initializer == SiteInitializer.OPENBAO_RAFT_V1) { "OpenBao identity requires the TLS/Raft recipe" }
             }
+            if (id == "kopia" || spec.graphId == "reference-kopia") require(operatorTask(spec)) { "Kopia requires its operator task" }
+            require(spec.dependencies.none { operatorTask(selected.getValue(it)) }) { "cannot depend on an operator task" }
             if (p == null) {
                 require(legacy[id] == spec.graphId && spec.dependencies.isEmpty()) { "unsupported legacy descriptor" }
                 continue
@@ -155,7 +172,9 @@ object ApplianceSelection {
                     spec.graphId == "private-homeassistant" && spec.dependencies.isEmpty()) { "invalid homeassistant initializer contract" }
                 SiteInitializer.OPENBAO_RAFT_V1 -> require(p == baoProcess && id == "openbao" &&
                     spec.graphId == "private-openbao" && spec.dependencies.isEmpty()) { "invalid openbao initializer contract" }
-                null -> require(p.probe.kind !in setOf(ProbeKind.MARIADB_TLS, ProbeKind.OPENBAO_TLS)) {
+                SiteInitializer.KOPIA_REPOSITORY_V1 -> require(p == kopiaProcess && id == "kopia" &&
+                    spec.graphId == "reference-kopia" && spec.dependencies.isEmpty()) { "invalid Kopia task contract" }
+                null -> require(p.probe.kind !in setOf(ProbeKind.MARIADB_TLS, ProbeKind.OPENBAO_TLS, ProbeKind.OPERATOR_TASK)) {
                     "typed TLS probe requires guest custody"
                 }
             }
@@ -171,6 +190,10 @@ object ApplianceSelection {
     /** Deterministic unit rendering, shared by build and admission. All host effects are fixed here. */
     fun generated(id: String, spec: SelectedService, image: String): String = buildString {
         val p = requireNotNull(spec.process)
+        if (operatorTask(spec)) {
+            append("p0-kopia-repository-v1\nimage=$image\noperations=init,snapshot,restore\n")
+            return@buildString
+        }
         append("[Unit]\nDescription=P0 appliance $id\nRequiresMountsFor=/var/lib/p0\n")
         for (dep in spec.dependencies.sorted()) append("Requires=${service(dep)}\nAfter=${service(dep)}\n")
         append("\n[Container]\nContainerName=p0-slice-$id\nImage=$image\nPull=never\nUser=10000:10000\n")
@@ -218,6 +241,7 @@ object ApplianceSelection {
                 append("Environment=BAO_CACERT=/bao/tls/ca.pem\n")
                 append("Entrypoint=/usr/bin/bao\nExec=server -config=/bao/server.hcl\n")
             }
+            SiteInitializer.KOPIA_REPOSITORY_V1 -> error("operator task has no daemon")
             null -> {
                 if (p.state) append("Volume=/var/lib/p0/state/$id:/p0/state:rw\n")
                 p.config.sorted().forEach { append("Volume=/run/p0-slice/${config(id, it)}:/etc/p0/$it:ro\n") }

@@ -69,7 +69,7 @@ data class SliceBundle(
                 val spec = selected.getValue(id)
                 ApplianceSelection.checkInitializerImage(spec, images.getValue(id))
                 if (spec.process == null) ApplianceSelection.verifyLegacy(id, files, images.getValue(id).id)
-                else require(files[ApplianceSelection.unit(id)] == ApplianceSelection.generated(id, spec, images.getValue(id).id)) {
+                else require(files[ApplianceSelection.member(id, spec)] == ApplianceSelection.generated(id, spec, images.getValue(id).id)) {
                     "$id: signed unit differs from reviewed renderer"
                 }
             }

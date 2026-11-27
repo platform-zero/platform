@@ -98,6 +98,33 @@ class SelectionRuntimeTest {
         assertTrue("PublishPort=" !in unit && "BAO_TOKEN" !in unit && "BAO_SKIP_VERIFY" !in unit)
     }
 
+    @Test fun kopiaIsSignedStatefulOperatorTaskAndNeverADaemon() = fixture {
+        val p = ApplianceProcess("/bin/kopia", emptyList(), 384, ServiceProbe(ProbeKind.OPERATOR_TASK, 0),
+            state = true, inheritImageEnvironment = false, initializer = SiteInitializer.KOPIA_REPOSITORY_V1)
+        val spec = SelectedService("reference-kopia", 1, emptyList(), p)
+        val image = SliceImage(ApplianceSelection.KOPIA_MANIFEST, ApplianceSelection.KOPIA_IMAGE, "a".repeat(64))
+        val selected = mapOf("kopia" to spec, "parent" to parent)
+        val task = ApplianceSelection.member("kopia", spec)
+        val declaration = ApplianceSelection.generated("kopia", spec, image.id)
+        val standard = release(1, selected)
+        val valid = standard.copy(images = standard.images + ("kopia" to image), files =
+            standard.files - ApplianceSelection.unit("kopia") + (task to declaration)).checked()
+        assertEquals("kopia.task", task)
+        assertFailsWith<IllegalArgumentException> { valid.copy(files = valid.files + (task to "$declaration\nExec=server")).checked() }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("child" to child.copy(dependencies = listOf("kopia")))) }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("kopia" to spec.copy(process = p.copy(network = "db")))) }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
+        for ((action, result) in listOf("server" to null, "init" to "unexpected", "restore" to "../source", "restore" to null)) {
+            assertFailsWith<IllegalArgumentException> { KopiaSite.checkOperation(action, result) }
+        }
+        KopiaSite.checkOperation("restore", "d".repeat(64))
+        val runtime = runtime(build("kopia-seed", valid))
+        runtime.boot()
+        assertEquals(listOf("prepare:kopia", "start:parent", "ready:parent"), events)
+        assertFalse(Files.exists(units.resolve(ApplianceSelection.unit("kopia"))))
+        assertFailsWith<IllegalArgumentException> { runtime.update(build("drop-kopia", release(2, mapOf("parent" to parent)))) }
+    }
+
     @Test fun measuredArchiveBytesAreExactBoundedAndAbiScoped() = fixture {
         val selected = release(1, mapOf("parent" to parent))
         val name = "parent"
@@ -202,6 +229,10 @@ class SelectionRuntimeTest {
         }
         override fun checkSite(site: Path) = Unit
         override fun ownState(state: Path) = Unit
+        override fun prepareInitialized(kind: SiteInitializer, state: Path) {
+            check(kind == SiteInitializer.KOPIA_REPOSITORY_V1)
+            events += "prepare:${state.fileName}"
+        }
         override fun ready(id: String, probe: ServiceProbe) {
             events += "ready:$id"
             check(rejectReady != id)
@@ -218,7 +249,11 @@ class SelectionRuntimeTest {
         }
         override fun query(vararg args: String): String? = when (args[1]) {
             "list-units" -> running.joinToString("\n") { "p0-slice-$it.service loaded" }
-            "image" -> "sha256:${args.last()} ${args.last()} linux amd64"
+            "image" -> {
+                val id = args.last()
+                val manifest = if (id == ApplianceSelection.KOPIA_IMAGE) ApplianceSelection.KOPIA_MANIFEST else "sha256:$id"
+                "$manifest $id linux amd64"
+            }
             else -> error("unexpected query ${args.toList()}")
         }
     }

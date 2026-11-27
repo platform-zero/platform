@@ -13,6 +13,7 @@ fun main(args: Array<String>) {
         args.size == 4 && args[0] == "probe" -> return probeService(ServiceProbe(ProbeKind.valueOf(args[1]), args[2].toInt(), args[3]))
         args.size == 1 && args[0] == "boot" -> return sliceRuntime.boot()
         args.size == 2 && args[0] == "update" -> return sliceRuntime.update(Path.of(args[1]))
+        args.size in 2..3 && args[0] == "kopia" -> return sliceRuntime.kopia(args[1], args.getOrNull(2))
     }
     require(args.size == 2 && args[0] == "inspect") {
         "usage: p0-runtime inspect UNIT_BUNDLE | verify SLICE_DIR PUBLIC_KEY_DER | boot | update SLICE_DIR"

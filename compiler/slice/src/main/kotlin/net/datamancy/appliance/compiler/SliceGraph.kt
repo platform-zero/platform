@@ -119,7 +119,7 @@ internal object SliceGraph {
                     files[ApplianceSelection.config(service, file)] = readPinned(Path.of(service, "r${pin.revision}", file), expected)
                         .decodeToString(throwOnInvalidSequence = true)
                 }
-                files[ApplianceSelection.unit(service)] = ApplianceSelection.generated(service, selection.getValue(service), pin.id)
+                files[ApplianceSelection.member(service, selection.getValue(service))] = ApplianceSelection.generated(service, selection.getValue(service), pin.id)
                 continue
             }
             for ((file, expected) in fragment.files) {

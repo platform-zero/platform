@@ -168,6 +168,14 @@ internal class SliceRuntime(
         activateNew(stage(candidate), old)
     }
 
+    fun kopia(operation: String, objectId: String?) = locked {
+        val release = checkNotNull(active()) { "no admitted release" }
+        val task = release.bundle.descriptors["kopia"]
+        require(task != null && ApplianceSelection.operatorTask(task)) { "Kopia is not in the active signed release" }
+        importImages(release)
+        KopiaSite.execute(site.resolve("state/kopia"), operation, objectId, System.`in`, System.out)
+    }
+
     private fun locked(action: () -> Unit) {
         host.checkSite(site)
         val identity = readBounded(regular(site.resolve("site-id")), 64).decodeToString().trim()
@@ -247,7 +255,7 @@ internal class SliceRuntime(
                         importImages(old)
                         start(old, candidate)
                     } else {
-                        stop(candidate.bundle.order.asReversed())
+                        stop(daemons(candidate.bundle).asReversed())
                         clearGenerated()
                         host.run("/usr/bin/systemctl", "daemon-reload")
                     }
@@ -265,7 +273,10 @@ internal class SliceRuntime(
         }
     }
 
+    private fun daemons(bundle: SliceBundle) = bundle.order.filterNot { ApplianceSelection.operatorTask(bundle.descriptors.getValue(it)) }
+
     private fun stop(ids: List<String>) {
+        if (ids.isEmpty()) return
         val services = ids.distinct().map(ApplianceSelection::service)
         val listing = checkNotNull(host.query(
             "/usr/bin/systemctl", "list-units", "--all", "--no-legend", "--plain", "--no-pager", *services.toTypedArray(),
@@ -318,7 +329,8 @@ internal class SliceRuntime(
 
     private fun start(release: SignedBundle, previous: SignedBundle?) {
         val bundle = release.bundle
-        stop(previous?.bundle?.order.orEmpty().asReversed() + bundle.order.asReversed())
+        val runnable = daemons(bundle)
+        stop(previous?.bundle?.let(::daemons).orEmpty().asReversed() + runnable.asReversed())
         clearGenerated()
         for ((id, spec) in bundle.descriptors) {
             if (!ApplianceSelection.ownsState(id, spec)) continue
@@ -337,7 +349,7 @@ internal class SliceRuntime(
             Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
         }
         host.run("/usr/bin/systemctl", "daemon-reload")
-        for (id in bundle.order) {
+        for (id in runnable) {
             val service = ApplianceSelection.service(id)
             host.run("/usr/bin/systemctl", "start", service)
             bundle.descriptors.getValue(id).process?.let { process ->
@@ -347,7 +359,7 @@ internal class SliceRuntime(
             }
             host.run("/usr/bin/systemctl", "is-active", "--quiet", service)
         }
-        bundle.order.forEach { host.run("/usr/bin/systemctl", "is-active", "--quiet", ApplianceSelection.service(it)) }
+        runnable.forEach { host.run("/usr/bin/systemctl", "is-active", "--quiet", ApplianceSelection.service(it)) }
     }
 }
 
@@ -373,6 +385,7 @@ private object GuestHost : SliceHost {
         SiteInitializer.SEARXNG_CORPUS_V1 -> SearchSite.prepare(state)
         SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> HomeSite.prepare(state)
         SiteInitializer.OPENBAO_RAFT_V1 -> OpenBaoSite.prepare(state)
+        SiteInitializer.KOPIA_REPOSITORY_V1 -> KopiaSite.prepare(state)
     }
 
     override fun readyInitialized(kind: SiteInitializer, state: Path) = when (kind) {
@@ -384,6 +397,7 @@ private object GuestHost : SliceHost {
         SiteInitializer.SEARXNG_CORPUS_V1 -> ready("searxng", ServiceProbe(ProbeKind.HTTP_200, 8080, "/healthz"))
         SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> ready("homeassistant", ServiceProbe(ProbeKind.HTTP_200, 8123, "/manifest.json"))
         SiteInitializer.OPENBAO_RAFT_V1 -> OpenBaoSite.ready(state)
+        SiteInitializer.KOPIA_REPOSITORY_V1 -> error("operator task has no startup probe")
     }
 
     override fun run(vararg args: String) {
