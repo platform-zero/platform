@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove the measured large OCI Jellyfin projection with local synthetic media."""
+"""Boot, exercise and optionally restore a measured large OCI fixture."""
 import argparse
 import json
 import os
@@ -13,7 +13,7 @@ common = runpy.run_path(str(HERE / "test-cold-recovery-ovmf.py"))
 boot, call, digest, need = (common[key] for key in ("boot", "call", "digest", "need"))
 
 
-def proof(work, root, bundle, cold):
+def proof(work, root, bundle, cold, service):
     available = int(next(line for line in Path("/proc/meminfo").read_text().splitlines()
                          if line.startswith("MemAvailable:")).split()[1])
     need(available >= 7 * 1024**2, "require 7 GiB host available RAM for 3 GiB guest")
@@ -32,24 +32,25 @@ def proof(work, root, bundle, cold):
     shutil.rmtree(p)
     manifest = digest(bundle / "bundle.json")
     release = json.loads((bundle / "bundle.json").read_text())
-    image = release["images"]["jellyfin"]
-    need(image["archiveBytes"] == (bundle / "jellyfin.oci").stat().st_size > 512 * 1024**2, "not the large measured artifact")
-    print(f"host available={available} KiB; Jellyfin archive {image['archiveBytes']} bytes; expanded {image['expandedBytes']} bytes", flush=True)
+    image = release["images"][service]
+    need(image["archiveBytes"] == (bundle / f"{service}.oci").stat().st_size > 512 * 1024**2, "not the large measured artifact")
+    print(f"host available={available} KiB; {service} archive {image['archiveBytes']} bytes; expanded {image['expandedBytes']} bytes", flush=True)
     root_hash = digest(root)
     admission = f"active sequence={release['sequence']} manifest={manifest}"
     observer = work / "observer.sh"
-    shutil.copyfile(HERE / "tests/jellyfin-probe.sh", observer)
+    shutil.copyfile(HERE / f"tests/{service}-probe.sh", observer)
     boot(work, root, site, "initial", admission, memory_mib=3072)
 
     def observe(disk, phase):
-        marker = f"P0-JELLYFIN {phase} "
+        marker = f"P0-{service.upper()} {phase} "
         line = boot(work, root, disk, phase, marker, phase, observer=observer, memory_mib=3072)
         fields = line.split(marker, 1)[1].split()
-        need(len(fields) == 4 and fields[:2] == [site_id, manifest], "unexpected media site or release")
+        need(len(fields) == (4 if service == "jellyfin" else 3) and fields[:2] == [site_id, manifest],
+             "unexpected site or release")
         return fields[2:]
 
     item = observe(site, "origin")
-    need(observe(site, "retained") == item, "Jellyfin did not retain fixture media/favorite")
+    need(observe(site, "retained") == item, "fixture state not retained")
     if cold:
         call(["e2fsck", "-fn", site])
         source_hash = digest(site)
@@ -58,11 +59,11 @@ def proof(work, root, bundle, cold):
         recipient = call(["age-keygen", "-y", identity], capture=True).strip()
         call([HERE / "cold-site.py", "backup", site, recipient, archive])
         call([HERE / "cold-site.py", "restore", archive, identity, restored])
-        need(not site.samefile(restored) and digest(restored) == source_hash, "invalid cold-media restore")
-        need(observe(restored, "restore") == item and digest(site) == source_hash, "restored media or source changed")
+        need(not site.samefile(restored) and digest(restored) == source_hash, "invalid cold restore")
+        need(observe(restored, "restore") == item and digest(site) == source_hash, "restored fixture or source changed")
         print(f"source SHA-256 unchanged {source_hash}", flush=True)
     need(digest(root) == root_hash, "release root changed")
-    print("PASS: Jellyfin monitored isolated viewer playback, exact WAV bytes and persistent favorite", flush=True)
+    print(f"PASS: {service} authenticated fixture, anonymous denial, retained state and unchanged root", flush=True)
 
 
 def main():
@@ -70,10 +71,11 @@ def main():
     for name in ("root", "bundle", "work"):
         p.add_argument(name, type=Path)
     p.add_argument("--cold", action="store_true")
+    p.add_argument("--service", choices=("jellyfin", "homeassistant"), default="jellyfin")
     a = p.parse_args()
     os.umask(0o077)
     a.work.mkdir()
-    proof(a.work.absolute(), a.root.resolve(strict=True), a.bundle.resolve(strict=True), a.cold)
+    proof(a.work.absolute(), a.root.resolve(strict=True), a.bundle.resolve(strict=True), a.cold, a.service)
 
 
 if __name__ == "__main__":

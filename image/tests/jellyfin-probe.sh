@@ -18,9 +18,11 @@ request() {
     # No secret in process arguments or on the serial console; use curl config from stdin.
     {
         printf 'url = "http://127.0.0.1:8096%s"\nrequest = "%s"\n' "$uri" "$method"
-        printf 'header = "Authorization: MediaBrowser Client=\\\"P0 private fixture\\\", Device=\\\"Offline appliance\\\", DeviceId=\\\"p0-fixture\\\", Version=\\\"1\\\"'
-        [[ -z $token ]] || printf ', Token=\\\"%s\\\"' "$token"
-        printf '"\n'
+        if [[ $token != - ]]; then
+            printf 'header = "Authorization: MediaBrowser Client=\\\"P0 private fixture\\\", Device=\\\"Offline appliance\\\", DeviceId=\\\"p0-fixture\\\", Version=\\\"1\\\"'
+            [[ -z $token ]] || printf ', Token=\\\"%s\\\"' "$token"
+            printf '"\n'
+        fi
         if [[ -n $body ]]; then
             printf 'header = "Content-Type: application/json"\ndata-binary = "%s"\n' "${body//\"/\\\"}"
         fi
@@ -68,6 +70,13 @@ if [[ $phase == origin ]]; then
     timeout 15 podman exec p0-slice-jellyfin /usr/lib/jellyfin-ffmpeg/ffmpeg -loglevel error -nostdin \
         -f lavfi -i 'sine=frequency=439:sample_rate=44100:duration=3' -metadata title='P0 private fixture tone' \
         /p0/state/media/fixture.wav
+    # The public health endpoint can respond while the native wizard is still starting.
+    for _ in {1..12}; do
+        request GET /Startup/Configuration
+        [[ $status == 503 ]] || break
+        sleep 1
+    done
+    valid
     request POST /Startup/Configuration '{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}'
     valid
     request GET /Startup/User
@@ -105,8 +114,12 @@ request GET "/Audio/$item/stream?static=true" '' "$auth"
 [[ $status == 200 && $(head -c 4 "$work/body") == RIFF ]]
 audio=$(sha256sum "$work/body" | cut -d ' ' -f1)
 [[ $audio == "$(sha256sum "$state/media/fixture.wav" | cut -d ' ' -f1)" ]]
-request GET "/Audio/$item/stream?static=true"
-[[ $status =~ ^(401|403|404)$ ]]
+printf 'P0-JELLYFIN-PLAYBACK non-admin streamed fixture SHA-256 %s\n' "$audio"
+request GET "/Audio/$item/stream?static=true" '' -
+if [[ ! $status =~ ^(401|403|404)$ ]]; then
+    printf 'anonymous audio did not pass required denial: HTTP %s\n' "$status" >&2
+    false
+fi
 if [[ $phase == origin ]]; then
     request POST "/Users/$who/FavoriteItems/$item" '{}' "$auth"
     valid
