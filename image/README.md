@@ -55,6 +55,10 @@ With the VM off, stage only the four members of `next/bundle/` in `inbox/` on th
 
 The runtime checks the signature, ABI, archive checksums and imported image identifiers before switching. It rejects a lower or conflicting sequence and treats the same admitted bundle as a no-op. ABI 1 freezes Valkey's image, unit and data settings across an update. Both services are restarted; the runtime commits the active digest only after both report healthy via Quadlet. On activation failure it attempts to restart the previous bundle and does not revert Valkey data. An interrupted pre-commit switch uses the previous digest at the next boot. Disk writes are trusted local state; this is not protection against a root attacker, disk rollback or a compromised signing key. Keep the signing key offline: a valid signature authorizes system Quadlets. Automatic key rotation and bundle/cache pruning are out of scope.
 
+## Encrypted cold backup and restore
+
+See [Encrypted cold recovery](cold-recovery.md) for the off-guest `cold-site.py` operator path, failure behavior, and an opt-in isolated OVMF recovery test. This is a whole-site cold snapshot, not a live backup or full acceptance.
+
 ## Offline checks and VM handoff
 
 ```sh
