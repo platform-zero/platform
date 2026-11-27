@@ -51,6 +51,10 @@ tar --extract --file "$work/base.tar" --numeric-owner --same-permissions --xattr
 [[ ! -e $root/opt/p0 && ! -e $root/etc/p0 && ! -e $root/usr/share/p0 ]]
 # Stock Debian may leave mode-000 password database backups. They are not appliance inputs.
 rm -f -- "$root/etc/shadow-" "$root/etc/gshadow-"
+# The verified seed can be gigabytes. Stage and root are siblings on the same
+# filesystem: move the exact admitted bytes rather than copying them again.
+install -d -m 0755 "$root/usr/share/p0"
+mv -T -- "$stage/usr/share/p0/seed" "$root/usr/share/p0/seed"
 cp -a -- "$stage/." "$root/"
 install -d -m 0755 "$root/var/lib/p0" "$root/etc/containers" "$root/etc/systemd/system/multi-user.target.wants"
 install -m 0644 "$here/guest/$storage" "$root/etc/containers/storage.conf"
