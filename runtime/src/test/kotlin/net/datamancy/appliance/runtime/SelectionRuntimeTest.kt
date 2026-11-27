@@ -87,7 +87,9 @@ class SelectionRuntimeTest {
         assertEquals(listOf("openbao"), ApplianceSelection.order(mapOf("openbao" to spec)))
         ApplianceSelection.checkInitializerImage(spec, image)
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
-        for (changed in listOf(process.copy(network = "other"), process.copy(initializer = null),
+        val generic = process.copy(initializer = null, probe = ServiceProbe(ProbeKind.HTTP_200, 8200))
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec.copy(process = generic), image) }
+        for (changed in listOf(process.copy(network = "other"), generic,
             process.copy(arguments = listOf("-dev")), process.copy(inheritImageEnvironment = true))) {
             assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("openbao" to spec.copy(process = changed))) }
         }

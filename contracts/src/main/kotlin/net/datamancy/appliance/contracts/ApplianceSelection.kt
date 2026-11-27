@@ -75,6 +75,9 @@ object ApplianceSelection {
         inheritImageEnvironment = false, initializer = SiteInitializer.OPENBAO_RAFT_V1)
 
     fun checkInitializerImage(spec: SelectedService, image: SliceImage) {
+        if (image.id == OPENBAO_IMAGE || image.manifest == OPENBAO_MANIFEST) {
+            require(spec.process?.initializer == SiteInitializer.OPENBAO_RAFT_V1) { "reviewed OpenBao artifact requires the TLS/Raft recipe" }
+        }
         when (spec.process?.initializer) {
             SiteInitializer.MARIADB_TLS_V1 -> require(image.id == MARIADB_IMAGE && image.manifest == MARIADB_MANIFEST) {
                 "mariadb initializer requires the reviewed artifact"
@@ -122,6 +125,9 @@ object ApplianceSelection {
                 "$id: invalid graph identity or missing dependency"
             }
             val p = spec.process
+            if (id == "openbao" || spec.graphId == "private-openbao") {
+                require(p?.initializer == SiteInitializer.OPENBAO_RAFT_V1) { "OpenBao identity requires the TLS/Raft recipe" }
+            }
             if (p == null) {
                 require(legacy[id] == spec.graphId && spec.dependencies.isEmpty()) { "unsupported legacy descriptor" }
                 continue
