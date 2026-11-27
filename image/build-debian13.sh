@@ -65,7 +65,7 @@ env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$media/live/filesystem.squashfs" -n
     -mkfs-time "$epoch" -all-time "$epoch" -e boot
 
 if [[ $output == *.qcow2 ]]; then
-    "$here/make-bios-qcow2.sh" "$media/live" "$root/usr/lib/syslinux/mbr/mbr.bin" "$epoch" "$output"
+    "$here/make-uefi-qcow2.sh" "$media/live" "$epoch" "$output"
     exit
 fi
 

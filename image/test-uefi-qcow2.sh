@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Offline structure and reproducibility check only. The payload is deliberately not bootable Linux.
 set -euo pipefail
-[[ $# == 2 ]] || { echo 'usage: test-bios-qcow2.sh RUNTIME_DIST SYSLINUX_MBR_BIN' >&2; exit 2; }
-runtime=$1 mbr=$2
+[[ $# == 1 ]] || { echo 'usage: test-uefi-qcow2.sh RUNTIME_DIST' >&2; exit 2; }
+runtime=$1
 export LC_ALL=C TZ=UTC
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d)
@@ -15,7 +15,6 @@ printf 'synthetic kernel\n' > "$root/boot/vmlinuz-fixture"
 printf 'synthetic initrd\n' > "$root/boot/initrd.img-fixture"
 install -D -m 0755 /dev/null "$root/usr/bin/podman"
 install -D -m 0755 /dev/null "$root/usr/lib/systemd/system-generators/podman-system-generator"
-install -D -m 0644 "$mbr" "$root/usr/lib/syslinux/mbr/mbr.bin"
 # The inner shell expands its own positional parameters.
 # shellcheck disable=SC2016
 fakeroot -- bash -eu -c '
@@ -63,38 +62,18 @@ assemble "$work/second.qcow2"
 cmp "$work/first.qcow2" "$work/second.qcow2"
 qemu-img info --output=json -f qcow2 "$work/first.qcow2" > "$work/info.json"
 qemu-img convert -f qcow2 -O raw "$work/first.qcow2" "$work/root.raw"
-python3 - "$work" "$mbr" <<'PY'
-import json
-import pathlib
-import struct
-import sys
-
-work, loader = map(pathlib.Path, sys.argv[1:])
-info = json.loads((work / 'info.json').read_text())
-assert info['format'] == 'qcow2' and 'backing-filename' not in info
-with (work / 'root.raw').open('rb') as disk:
-    mbr = disk.read(512)
-    assert mbr[:440] == loader.read_bytes() and mbr[510:] == b'\x55\xaa'
-    assert mbr[446] == 0x80 and mbr[450] == 0x0c and mbr[462:510] == bytes(48)
-    start, count = struct.unpack_from('<II', mbr, 454)
-    assert start == 2048 and (start + count) * 512 == info['virtual-size']
-    disk.seek(start * 512)
-    vbr = disk.read(512)
-    assert vbr[3:11] == b'SYSLINUX' and vbr[510:] == b'\x55\xaa'
-    assert vbr[71:90] == b'P0ROOT     FAT32   '
-    assert struct.unpack_from('<II', vbr, 28) == (start, count)
-    backup = struct.unpack_from('<H', vbr, 50)[0]
-    disk.seek((start + backup) * 512)
-    assert backup == 6 and disk.read(512) == vbr
-PY
-dd if="$work/root.raw" of="$work/fat.img" bs=1M skip=1 status=none
+jq -e '.format == "qcow2" and (has("backing-filename") | not)' "$work/info.json"
+sfdisk --verify "$work/root.raw"
+sectors=$(sfdisk --json "$work/root.raw" | jq -er '.partitiontable | select(.label == "gpt" and .sectorsize == 512 and (.partitions|length) == 1) | .partitions[0] | select(.start == 2048 and (.type|ascii_upcase) == "C12A7328-F81F-11D2-BA4B-00A0C93EC93B") | .size')
+dd if="$work/root.raw" of="$work/fat.img" bs=512 skip=2048 count="$sectors" status=none
 fsck.fat -n "$work/fat.img"
 fat=$work/fat.img
 mkdir "$work/extracted"
-for name in ldlinux.sys ldlinux.c32 syslinux.cfg live/vmlinuz live/initrd.img live/filesystem.squashfs; do
+for name in EFI/BOOT/BOOTX64.EFI EFI/BOOT/grub.cfg live/vmlinuz live/initrd.img live/filesystem.squashfs; do
     mcopy -i "$fat" "::/$name" "$work/extracted/"
 done
-cmp "$here/guest/syslinux.cfg" "$work/extracted/syslinux.cfg"
+grub-file --is-x86_64-efi "$work/extracted/BOOTX64.EFI"
+cmp "$here/guest/grub.cfg" "$work/extracted/grub.cfg"
 cmp "$root/boot/vmlinuz-fixture" "$work/extracted/vmlinuz"
 cmp "$root/boot/initrd.img-fixture" "$work/extracted/initrd.img"
 squash=$work/extracted/filesystem.squashfs
@@ -113,4 +92,4 @@ fakeroot -- bash -euo pipefail -c '
     test "$(stat -c %u:%g "$2/usr/bin/podman")" = 123:456
     getcap "$2/usr/bin/podman" | grep "cap_net_bind_service=ep$"
 ' bash "$squash" "$work/squash-extracted"
-echo 'QCOW2 offline structure, payload and byte reproducibility checks passed (no BIOS execution).'
+echo 'QCOW2 offline structure, payload and byte reproducibility checks passed (no firmware execution).'
