@@ -1,7 +1,7 @@
 package net.datamancy.platform
 
 /** Deterministic offline ordering; every edge must resolve inside the supplied closure. */
-internal object DependencyOrder {
+object DependencyOrder {
     fun resolve(dependencies: Map<String, List<String>>): List<String> {
         val visiting = mutableSetOf<String>()
         val ordered = linkedSetOf<String>()

@@ -23,15 +23,37 @@ data class SliceBundle(
     val sequence: Long,
     val images: Map<String, SliceImage>,
     val files: Map<String, String>,
+    val selected: Map<String, SelectedService> = emptyMap(),
 ) {
+    val descriptors get() = if (runtimeAbi == 1) ApplianceSelection.legacy.mapValues { (_, id) ->
+        SelectedService(id, 1, emptyList())
+    } else selected
+    val order get() = if (runtimeAbi == 1) listOf("valkey", "caddy") else ApplianceSelection.order(selected)
+    val members get() = setOf(MANIFEST, SIGNATURE) + images.keys.map { "$it.oci" }
+
     fun checked(): SliceBundle = apply {
-        require(profile == PROFILE && runtimeAbi == 1 && stateAbi == 1 && sequence > 0) { "incompatible slice bundle" }
-        require(images.keys == SERVICES && images.values.all {
+        require(profile == PROFILE && runtimeAbi in 1..2 && stateAbi == 1 && sequence > 0) { "incompatible slice bundle" }
+        require(images.keys == descriptors.keys && images.values.all {
             it.manifest.startsWith("sha256:") && hash.matches(it.manifest.removePrefix("sha256:")) &&
                 hash.matches(it.id) && hash.matches(it.archiveSha256)
         }) { "unexpected image set or digest" }
-        require(files.keys == FILES && files.values.all { it.isNotEmpty() && it.length <= 8192 && '\u0000' !in it }) {
-            "unexpected slice file set"
+        require(files.values.all { it.isNotEmpty() && it.length <= 8192 && '\u0000' !in it }) { "invalid slice file" }
+        if (runtimeAbi == 1) {
+            require(selected.isEmpty() && files.keys == FILES) { "unexpected ABI 1 members" }
+        } else {
+            val order = order
+            val networks = ApplianceSelection.networks(selected)
+            require(files.keys == networks.keys + order.flatMap { ApplianceSelection.files(it, selected.getValue(it)) }) {
+                "signed file closure does not match selection"
+            }
+            require(networks.all { (name, content) -> files[name] == content }) { "unexpected generated network" }
+            for (id in order) {
+                val spec = selected.getValue(id)
+                if (spec.process == null) ApplianceSelection.verifyLegacy(id, files, images.getValue(id).id)
+                else require(files[ApplianceSelection.unit(id)] == ApplianceSelection.generated(id, spec, images.getValue(id).id)) {
+                    "$id: signed unit differs from reviewed renderer"
+                }
+            }
         }
     }
 
@@ -41,12 +63,19 @@ data class SliceBundle(
         const val PROFILE = "p0-debian13-amd64"
         const val MANIFEST = "bundle.json"
         const val SIGNATURE = "bundle.sig"
+        const val MAX_MANIFEST = 1024 * 1024
         const val MAX_OCI = 512L * 1024 * 1024
         val SERVICES = setOf("caddy", "valkey")
         val FILES = setOf("p0-slice-caddy.container", "p0-slice-valkey.container", "Caddyfile", "valkey.conf")
         val MEMBERS = setOf(MANIFEST, SIGNATURE) + SERVICES.map { "$it.oci" }
         private val hash = Regex("[0-9a-f]{64}")
-        fun decode(bytes: ByteArray): SliceBundle = Json.decodeFromString(serializer(), bytes.decodeToString(throwOnInvalidSequence = true)).checked()
+        fun decode(bytes: ByteArray): SliceBundle {
+            require(bytes.size in 1..MAX_MANIFEST) { "invalid manifest size" }
+            val bundle = Json.decodeFromString(serializer(), bytes.decodeToString(throwOnInvalidSequence = true)).checked()
+            // ABI 2 has one encoding, so duplicate fields, coercion and ambiguous encodings cannot slip through.
+            require(bundle.runtimeAbi == 1 || bytes.contentEquals(bundle.encode())) { "noncanonical ABI 2 manifest" }
+            return bundle
+        }
     }
 }
 

@@ -35,11 +35,8 @@ for pattern in runtime.jar contracts.jar 'annotations-*.jar' 'kotlin-stdlib-*.ja
     install -D -m 0644 "${jars[0]}" "$stage/opt/p0/lib/$(basename -- "${jars[0]}")"
 done
 install -D -m 0644 "$key" "$stage/etc/p0/trust.der"
-for name in bundle.json bundle.sig caddy.oci valkey.oci; do
-    [[ -f $seed/$name && ! -L $seed/$name ]]
-    install -D -m 0644 "$seed/$name" "$stage/usr/share/p0/seed/$name"
-done
-"$stage/opt/p0/bin/p0-runtime" verify "$stage/usr/share/p0/seed" "$stage/etc/p0/trust.der"
+install -d -m 0755 "$stage/usr/share/p0"
+"$stage/opt/p0/bin/p0-runtime" stage-seed "$seed" "$stage/etc/p0/trust.der" "$stage/usr/share/p0/seed"
 # Preserve owners, modes, device nodes and xattrs. POSIX ACLs are not part of the SquashFS root format.
 tar --extract --file "$work/base.tar" --numeric-owner --same-permissions --xattrs --xattrs-include='*' --directory "$root"
 # shellcheck disable=SC1091

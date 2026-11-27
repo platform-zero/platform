@@ -5,6 +5,9 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.MessageDigest
 import kotlinx.serialization.Serializable
+import net.datamancy.appliance.contracts.ApplianceProcess
+import net.datamancy.appliance.contracts.ApplianceSelection
+import net.datamancy.appliance.contracts.SelectedService
 import net.datamancy.appliance.contracts.SliceBundle
 import net.datamancy.appliance.contracts.readBounded
 import net.datamancy.platform.DependencyOrder
@@ -24,17 +27,20 @@ private data class SliceProfile(val schemaVersion: Int, val profile: String, val
 private data class SliceFragment(
     val schemaVersion: Int, val id: String, val revision: Int, val dependencies: List<String>,
     val files: Map<String, String>, val response: String? = null,
+    val graphId: String? = null, val process: ApplianceProcess? = null,
 )
 
 @Serializable
 internal data class SliceGraphReceipt(
     val schemaVersion: Int, val profile: String, val sequence: Long, val profileSha256: String,
     val resources: Map<String, String>, val pins: Map<String, SlicePin>, val bundleSha256: String,
+    val selected: Map<String, SelectedService> = emptyMap(),
 )
 
 internal data class SliceBuildPlan(
     val profileSha256: String, val resources: Map<String, String>, val pins: Map<String, SlicePin>,
     val files: Map<String, String>,
+    val selected: Map<String, SelectedService>,
 )
 
 internal fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
@@ -46,18 +52,17 @@ internal object SliceGraph {
     private val hash = Regex("[0-9a-f]{64}")
     private val repositories = mapOf("caddy" to "docker.io/library/caddy", "valkey" to "docker.io/valkey/valkey")
     private val configs = mapOf("caddy" to "Caddyfile", "valkey" to "valkey.conf")
-    private val abiTemplates = mapOf(
-        "p0-slice-caddy.container" to "1c8b144fe30f8b1c2718dc0e50d18c7026cf6a8d65b55588934bdc6e0825a13d",
-        "p0-slice-valkey.container" to "fdaac9d52d248f95181e26e331f30d92742decec4d2a1c5d8f4381d6e4fa8203",
-        "Caddyfile" to "526eca32a6e11ea3b5612fd45e9c9951ba335a725506e1f28d415585216dd758",
-        "valkey.conf" to "f62376021410ef5ef2d1db3329b287950420c7ae5c2657d7cb549c22b876b840",
-    )
+    private val abiTemplates = ApplianceSelection.legacyTemplates
+    private val pinnedSource = Regex("[a-z0-9.-]+(?:/[a-z0-9_.-]+)+@sha256:[a-f0-9]{64}")
 
     fun plan(profileFile: Path, root: Path): SliceBuildPlan {
-        val raw = readFile(profileFile)
+        val raw = readFile(profileFile, 64 * 1024)
         val profile = FragmentYaml.decode(raw, SliceProfile.serializer())
-        require(profile.schemaVersion == 1 && profile.profile == SliceBundle.PROFILE &&
-            profile.services.keys == SliceBundle.SERVICES) { "profile must select only Caddy and Valkey" }
+        require(profile.schemaVersion in 1..2 && profile.profile == SliceBundle.PROFILE)
+        val typed = profile.schemaVersion == 2
+        require(if (typed) profile.services.size in 1..64 && profile.services.keys.all {
+            it.length <= 48 && ApplianceSelection.slug.matches(it)
+        } else profile.services.keys == SliceBundle.SERVICES) { "invalid profile selection" }
         require(Files.isDirectory(root, NOFOLLOW_LINKS)) { "graph root must be a directory" }
         val resources = sortedMapOf<String, String>()
         fun readPinned(relative: Path, expected: String): ByteArray {
@@ -66,31 +71,46 @@ internal object SliceGraph {
             resources[relative.toString()] = expected
             return bytes
         }
-        val fragments = SliceBundle.SERVICES.associateWith { service ->
-            val pin = profile.services.getValue(service)
-            val repository = repositories.getValue(service)
-            require(pin.source.matches(Regex("${Regex.escape(repository)}@sha256:[0-9a-f]{64}")) &&
+        val fragments = profile.services.mapValues { (service, pin) ->
+            val repository = repositories[service]
+            require(pinnedSource.matches(pin.source) && (repository == null || pin.source.substringBefore('@') == repository) &&
                 hash.matches(pin.id) && hash.matches(pin.sha256) && pin.revision > 0) { "invalid pin: $service" }
             val revision = Path.of(service, "r${pin.revision}")
             require(Files.isDirectory(root.resolve(service), NOFOLLOW_LINKS) &&
                 Files.isDirectory(root.resolve(revision), NOFOLLOW_LINKS)) { "missing or linked graph revision: $revision" }
             val fragment = FragmentYaml.decode(readPinned(revision.resolve("fragment.yaml"), pin.sha256), SliceFragment.serializer())
-            require(fragment.schemaVersion == 1 && fragment.id == service && fragment.revision == pin.revision) {
+            val legacy = service in ApplianceSelection.legacy
+            require(fragment.schemaVersion == (if (legacy) 1 else 2) && fragment.id == service && fragment.revision == pin.revision) {
                 "graph revision identity mismatch: $revision"
             }
-            require(fragment.files.keys == setOf("p0-slice-$service.container", configs.getValue(service))) {
-                "wrong graph file closure: $service"
-            }
+            require(if (legacy) fragment.graphId == null && fragment.process == null &&
+                fragment.files.keys == setOf(ApplianceSelection.unit(service), configs.getValue(service))
+            else typed && fragment.graphId != null && fragment.process != null &&
+                fragment.files.keys == fragment.process.config.toSet()) { "wrong graph file or descriptor closure: $service" }
             require((service == "caddy") == (fragment.response != null)) { "unexpected response owner" }
             fragment
         }
+        val selection = fragments.mapValues { (id, f) ->
+            SelectedService(f.graphId ?: ApplianceSelection.legacy.getValue(id), f.revision, f.dependencies, f.process)
+        }
         val edges = fragments.mapValues { it.value.dependencies }
-        val order = DependencyOrder.resolve(edges)
-        require(edges.values.all { it.isEmpty() }) { "ABI 1 has no inter-service dependencies" }
+        val order = if (typed) ApplianceSelection.order(selection) else DependencyOrder.resolve(edges).also {
+            require(edges.values.all { it.isEmpty() }) { "ABI 1 has no inter-service dependencies" }
+        }
         val files = mutableMapOf<String, String>()
+        if (typed) files.putAll(ApplianceSelection.networks(selection))
         for (service in order) {
             val pin = profile.services.getValue(service)
             val fragment = fragments.getValue(service)
+            if (fragment.process != null) {
+                for ((file, expected) in fragment.files.toSortedMap()) {
+                    require(hash.matches(expected))
+                    files[ApplianceSelection.config(service, file)] = readPinned(Path.of(service, "r${pin.revision}", file), expected)
+                        .decodeToString(throwOnInvalidSequence = true)
+                }
+                files[ApplianceSelection.unit(service)] = ApplianceSelection.generated(service, selection.getValue(service), pin.id)
+                continue
+            }
             for ((file, expected) in fragment.files) {
                 require(expected == abiTemplates.getValue(file)) { "unapproved ABI 1 template: $file" }
                 val text = readPinned(Path.of(service, "r${pin.revision}", file), expected).decodeToString(throwOnInvalidSequence = true)
@@ -104,11 +124,12 @@ internal object SliceGraph {
             }
         }
         return SliceBuildPlan(digest(raw), resources, order.associateWith(profile.services::getValue),
-            SliceBundle.FILES.associateWith(files::getValue)) // Keep the ABI 1 encoder's historical key order.
+            if (typed) files.toSortedMap() else SliceBundle.FILES.associateWith(files::getValue),
+            if (typed) order.associateWith(selection::getValue) else emptyMap())
     }
 
-    private fun readFile(path: Path): ByteArray {
+    private fun readFile(path: Path, limit: Int = 8192): ByteArray {
         require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "missing or linked graph input: $path" }
-        return readBounded(path, 8192)
+        return readBounded(path, limit)
     }
 }

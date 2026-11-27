@@ -1,0 +1,130 @@
+package net.datamancy.appliance.runtime
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyPairGenerator
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import net.datamancy.appliance.contracts.ApplianceProcess
+import net.datamancy.appliance.contracts.ApplianceSelection
+import net.datamancy.appliance.contracts.ProbeKind
+import net.datamancy.appliance.contracts.SelectedService
+import net.datamancy.appliance.contracts.ServiceProbe
+import net.datamancy.appliance.contracts.SliceBundle
+import net.datamancy.appliance.contracts.SliceImage
+import net.datamancy.appliance.contracts.SliceSignature
+import net.datamancy.appliance.contracts.sha256
+
+class SelectionRuntimeTest {
+    private fun process(name: String, state: Boolean = false, deps: List<String> = emptyList()) = SelectedService(
+        "private-$name", 1, deps, ApplianceProcess("/bin/daemon", listOf("--serve"), 64,
+            ServiceProbe(ProbeKind.HTTP_200, 8080, "/"), state = state, network = "closed"))
+    private val parent = process("parent", state = true)
+    private val child = process("child", deps = listOf("parent"))
+
+    @Test fun graphClosureAndSignedGeneratedFilesAreFailClosed() {
+        val selected = mapOf("child" to child, "parent" to parent)
+        val bundle = release(1, selected)
+        assertEquals(listOf("parent", "child"), bundle.order)
+        assertEquals(setOf("bundle.json", "bundle.sig", "child.oci", "parent.oci"), bundle.members)
+        val unit = ApplianceSelection.unit("child")
+        assertFailsWith<IllegalArgumentException> { bundle.copy(files = bundle.files + (unit to (bundle.files.getValue(unit) + "ExecStart=/bin/sh\n"))).checked() }
+        assertFailsWith<IllegalArgumentException> { bundle.copy(files = bundle.files + ("outside.conf" to "bad")).checked() }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("child" to child)) }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("parent" to parent.copy(dependencies = listOf("child")))) }
+        val p = requireNotNull(child.process)
+        for (bad in listOf(p.copy(entrypoint = "/bin/sh"), p.copy(arguments = listOf("%n")), p.copy(config = listOf("../host.conf")), p.copy(network = "different"))) {
+            assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("child" to child.copy(process = bad))) }
+        }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("worklane" to parent)) }
+        val duplicate = bundle.encode().decodeToString().replace("\"sequence\":1", "\"sequence\":9,\"sequence\":1")
+        assertFailsWith<IllegalArgumentException> { SliceBundle.decode(duplicate.encodeToByteArray()) }
+    }
+
+    @Test fun readinessOrdersActivationAndRollsBackSelectedArtifacts() = fixture {
+        val seed = build("seed", release(1, mapOf("parent" to parent)))
+        val runtime = runtime(seed)
+        runtime.boot()
+        val original = active()
+        rejectReady = "child"
+        val candidate = build("candidate", release(2, mapOf("parent" to parent, "child" to child)))
+        assertFailsWith<IllegalStateException> { runtime.update(candidate) }
+        assertEquals(original, active())
+        assertEquals(setOf("parent"), running)
+        assertFalse(Files.exists(units.resolve(ApplianceSelection.unit("child"))))
+        events.clear()
+        rejectReady = null
+        runtime.update(candidate)
+        assertEquals(listOf("stop:parent", "start:parent", "ready:parent", "start:child", "ready:child"), events)
+        assertEquals(sha256(candidate.resolve("bundle.json")), active())
+        events.clear()
+        runtime.update(build("remove-stateless", release(3, mapOf("parent" to parent))))
+        assertTrue(events.take(2) == listOf("stop:child", "stop:parent"))
+        assertFalse(Files.exists(units.resolve(ApplianceSelection.unit("child"))))
+        events.clear()
+        assertFailsWith<IllegalArgumentException> { runtime.update(build("remove-state", release(4, mapOf("other" to process("other"))))) }
+        assertTrue(events.isEmpty())
+    }
+
+    private fun release(sequence: Long, selected: Map<String, SelectedService>): SliceBundle {
+        val hash = "a".repeat(64)
+        val images = selected.mapValues { SliceImage("sha256:$hash", hash, hash) }
+        val files = ApplianceSelection.networks(selected) + selected.map { (id, spec) ->
+            ApplianceSelection.unit(id) to ApplianceSelection.generated(id, spec, hash)
+        }
+        return SliceBundle(SliceBundle.PROFILE, 2, 1, sequence, images, files, selected)
+    }
+
+    private fun fixture(action: Fixture.() -> Unit) {
+        val dir = Files.createTempDirectory("p0-selected-test-")
+        try { Fixture(dir).action() } finally { dir.toFile().deleteRecursively() }
+    }
+
+    private class Fixture(val dir: Path) : SliceHost {
+        val site = Files.createDirectory(dir.resolve("site"))
+        val units = dir.resolve("units")
+        val events = mutableListOf<String>()
+        val running = mutableSetOf<String>()
+        var rejectReady: String? = null
+        private val key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        private val public = Files.write(dir.resolve("public"), key.public.encoded)
+        private val private = Files.write(dir.resolve("private"), key.private.encoded)
+        init { Files.writeString(site.resolve("site-id"), "daabc797-3cf3-40e6-b6c7-0227ddfa84c0\n") }
+        fun active() = Files.readString(site.resolve("active")).trim()
+        fun runtime(seed: Path) = SliceRuntime(site, public, seed, dir.resolve("config"), units, this)
+        fun build(name: String, bundle: SliceBundle): Path {
+            val target = Files.createDirectory(dir.resolve(name))
+            val images = bundle.images.mapValues { (id, image) ->
+                image.copy(archiveSha256 = sha256(Files.writeString(target.resolve("$id.oci"), id)))
+            }
+            val bytes = bundle.copy(images = images).encode()
+            Files.write(target.resolve("bundle.json"), bytes)
+            Files.write(target.resolve("bundle.sig"), SliceSignature.sign(bytes, private))
+            return target
+        }
+        override fun checkSite(site: Path) = Unit
+        override fun ownState(state: Path) = Unit
+        override fun ready(id: String, probe: ServiceProbe) {
+            events += "ready:$id"
+            check(rejectReady != id)
+        }
+        override fun run(vararg args: String) {
+            val id = args.last().removePrefix("p0-slice-").removeSuffix(".service")
+            when (args[1]) {
+                "start" -> { running.add(id); events += "start:$id" }
+                "stop" -> { running.remove(id); events += "stop:$id" }
+                "is-active" -> check(id in running)
+                "daemon-reload", "-f" -> Unit
+                else -> error("unexpected command ${args.toList()}")
+            }
+        }
+        override fun query(vararg args: String): String? = when (args[1]) {
+            "list-units" -> running.joinToString("\n") { "p0-slice-$it.service loaded" }
+            "image" -> "sha256:${args.last()} ${args.last()} linux amd64"
+            else -> error("unexpected query ${args.toList()}")
+        }
+    }
+}

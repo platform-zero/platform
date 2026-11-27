@@ -47,11 +47,13 @@ internal fun compileSlice(args: Array<String>, materialize: (Path, Path) -> Unit
             }
             SliceImage(manifestDigest, pin.id, sha256(archive))
         }
-        val bytes = SliceBundle(SliceBundle.PROFILE, 1, 1, sequence, images, plan.files).encode()
+        val bytes = SliceBundle(SliceBundle.PROFILE, if (plan.selected.isEmpty()) 1 else 2, 1, sequence, images,
+            plan.files, plan.selected).encode()
+        require(bytes.size <= SliceBundle.MAX_MANIFEST) { "manifest too large" }
         Files.write(destination.resolve(SliceBundle.MANIFEST), bytes)
         Files.write(destination.resolve(SliceBundle.SIGNATURE), SliceSignature.sign(bytes, signer))
         val receipt = Json.encodeToString(SliceGraphReceipt(1, SliceBundle.PROFILE, sequence, plan.profileSha256,
-            plan.resources, plan.pins, digest(bytes))).encodeToByteArray()
+            plan.resources, plan.pins, digest(bytes), plan.selected)).encodeToByteArray()
         Files.write(staged.resolve("graph-inputs.json"), receipt)
         Files.write(staged.resolve("graph-inputs.sig"), SliceSignature.sign(receipt, signer))
         Files.move(staged, output, ATOMIC_MOVE)

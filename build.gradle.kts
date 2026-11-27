@@ -19,6 +19,7 @@ kotlin {
 sourceSets.main { resources.setSrcDirs(listOf("graph/resources")) }
 
 dependencies {
+    implementation(project(":contracts"))
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.snakeyaml:snakeyaml-engine:2.9")
     testImplementation(kotlin("test"))
