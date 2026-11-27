@@ -64,7 +64,7 @@ object ApplianceSelection {
     const val HOMEASSISTANT_MANIFEST = "sha256:21935614df6d9f24f680a1ef749f0570d2d6b7936c606c0a44253ae875865c04"
     const val HOMEASSISTANT_IMAGE = "8e7d93e48bed8980ec6924f8620928efa3bf981e3d33aa3be047944f37c6cd3a"
     private val homeProcess = ApplianceProcess("/usr/local/bin/python3", emptyList(), 768,
-        ServiceProbe(ProbeKind.HTTP_200, 8123), state = true,
+        ServiceProbe(ProbeKind.HTTP_200, 8123, "/manifest.json"), state = true,
         inheritImageEnvironment = false, initializer = SiteInitializer.HOMEASSISTANT_LOCAL_V1)
 
     fun checkInitializerImage(spec: SelectedService, image: SliceImage) {

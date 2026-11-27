@@ -9,7 +9,7 @@
     "entrypoint": "/usr/local/bin/python3",
     "arguments": [],
     "memoryMiB": 768,
-    "probe": {"kind": "HTTP_200", "port": 8123},
+    "probe": {"kind": "HTTP_200", "port": 8123, "path": "/manifest.json"},
     "state": true,
     "inheritImageEnvironment": false,
     "initializer": "HOMEASSISTANT_LOCAL_V1"

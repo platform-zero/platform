@@ -381,7 +381,7 @@ private object GuestHost : SliceHost {
             DonetickSite.admit(state)
         }
         SiteInitializer.SEARXNG_CORPUS_V1 -> ready("searxng", ServiceProbe(ProbeKind.HTTP_200, 8080, "/healthz"))
-        SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> ready("homeassistant", ServiceProbe(ProbeKind.HTTP_200, 8123))
+        SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> ready("homeassistant", ServiceProbe(ProbeKind.HTTP_200, 8123, "/manifest.json"))
     }
 
     override fun run(vararg args: String) {
