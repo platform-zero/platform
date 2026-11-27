@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 TOOL = Path(__file__).with_name("cold-site.py")
@@ -93,6 +94,33 @@ class ColdSiteTest(unittest.TestCase):
             f.write(bytes([byte[0] | 4]))  # Needs journal replay.
         self.backup(error="not clean")
         self.assertFalse(self.archive.exists())
+
+    def test_concurrent_open_breaks_lease_and_aborts_copy(self):
+        # Deterministically block the copier mid-backup without relying on image size.
+        # The encryption and authentication tests above use real age.
+        ready = self.root / "copy-ready"
+        stub = self.root / "age"
+        stub.write_text(f"#!{sys.executable}\nimport pathlib, time\n"
+                        f"pathlib.Path({str(ready)!r}).touch()\ntime.sleep(15)\n")
+        stub.chmod(0o700)
+        env = os.environ | {"PATH": f"{self.root}:{os.environ['PATH']}"}
+        args = [sys.executable, str(TOOL), "backup", str(self.raw), self.recipient, str(self.archive)]
+        with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as backup:
+            try:
+                deadline = time.monotonic() + 5
+                while not ready.exists() and backup.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(ready.exists(), "copier did not start")
+                subprocess.run([sys.executable, "-c", "import sys; open(sys.argv[1], 'rb').close()", str(self.raw)],
+                               timeout=5, check=True)
+                _, error = backup.communicate(timeout=5)
+                self.assertNotEqual(0, backup.returncode)
+                self.assertIn("opened during backup", error)
+                self.assertFalse(self.archive.exists())
+            finally:
+                if backup.poll() is None:
+                    backup.kill()
+                    backup.wait(timeout=5)
 
     def test_authenticated_but_not_site_and_existing_link_rejected(self):
         with self.archive.open("wb") as out:
