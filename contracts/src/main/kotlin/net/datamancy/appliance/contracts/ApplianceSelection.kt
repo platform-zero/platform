@@ -166,7 +166,7 @@ object ApplianceSelection {
             SiteInitializer.SEARXNG_CORPUS_V1 -> {
                 append("Volume=/var/lib/p0/state/searxng/search:/p0/search:ro\n")
                 append("Environment=SEARXNG_SETTINGS_PATH=/p0/search/settings.yml\nEnvironment=__SEARXNG_SETTINGS_PATH=/p0/search/settings.yml\n")
-                append("Environment=SEARXNG_DATA_PATH=/tmp\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nEnvironment=PYTHONPATH=/p0/search\n")
+                append("Environment=SEARXNG_DATA_PATH=/tmp\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nEnvironment=PYTHONPATH=/p0/search:/usr/local/searxng\n")
                 append("Environment=GRANIAN_INTERFACE=wsgi\nEnvironment=GRANIAN_HOST=127.0.0.1\nEnvironment=GRANIAN_PORT=8080\nEnvironment=GRANIAN_WORKERS=1\n")
                 append("Entrypoint=/usr/local/searxng/.venv/bin/granian\nExec=p0_search:app\n")
             }
