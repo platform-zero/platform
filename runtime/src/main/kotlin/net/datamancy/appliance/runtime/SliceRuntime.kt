@@ -83,8 +83,10 @@ internal fun stageSeed(source: Path, key: Path, output: Path) {
     val temp = Files.createTempDirectory(output.toAbsolutePath().parent, ".p0-seed-")
     try {
         accepted.copyTo(temp)
-        verifySlice(temp, key)
+        val staged = SignedBundle(temp, key).verifyArchives()
+        check(staged.id == accepted.id)
         Files.move(temp, output, ATOMIC_MOVE)
+        println("${staged.bundle.profile} sequence=${staged.bundle.sequence} manifest=${staged.id} runtimeAbi=${staged.bundle.runtimeAbi}")
     } finally {
         temp.toFile().deleteRecursively()
     }

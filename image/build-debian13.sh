@@ -36,7 +36,13 @@ for pattern in runtime.jar contracts.jar 'annotations-*.jar' 'kotlin-stdlib-*.ja
 done
 install -D -m 0644 "$key" "$stage/etc/p0/trust.der"
 install -d -m 0755 "$stage/usr/share/p0"
-"$stage/opt/p0/bin/p0-runtime" stage-seed "$seed" "$stage/etc/p0/trust.der" "$stage/usr/share/p0/seed"
+seed_info=$("$stage/opt/p0/bin/p0-runtime" stage-seed "$seed" "$stage/etc/p0/trust.der" "$stage/usr/share/p0/seed")
+printf '%s\n' "$seed_info"
+case ${seed_info##* } in
+    runtimeAbi=1) storage=storage.conf ;;
+    runtimeAbi=2) storage=storage-overlay.conf ;;
+    *) echo 'unsupported seed ABI' >&2; exit 1 ;;
+esac
 # Preserve owners, modes, device nodes and xattrs. POSIX ACLs are not part of the SquashFS root format.
 tar --extract --file "$work/base.tar" --numeric-owner --same-permissions --xattrs --xattrs-include='*' --directory "$root"
 # shellcheck disable=SC1091
@@ -47,7 +53,7 @@ tar --extract --file "$work/base.tar" --numeric-owner --same-permissions --xattr
 rm -f -- "$root/etc/shadow-" "$root/etc/gshadow-"
 cp -a -- "$stage/." "$root/"
 install -d -m 0755 "$root/var/lib/p0" "$root/etc/containers" "$root/etc/systemd/system/multi-user.target.wants"
-install -m 0644 "$here/guest/storage.conf" "$root/etc/containers/storage.conf"
+install -m 0644 "$here/guest/$storage" "$root/etc/containers/storage.conf"
 ln -sfn /dev/null "$root/etc/systemd/system/podman.socket"
 for name in p0-appliance.service p0-update.service; do
     install -m 0644 "$here/guest/$name" "$root/etc/systemd/system/$name"

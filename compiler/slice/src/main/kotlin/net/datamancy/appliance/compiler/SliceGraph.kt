@@ -66,6 +66,11 @@ internal object SliceGraph {
         require(Files.isDirectory(root, NOFOLLOW_LINKS)) { "graph root must be a directory" }
         val resources = sortedMapOf<String, String>()
         fun readPinned(relative: Path, expected: String): ByteArray {
+            var child = root
+            for (part in relative.parent) {
+                child = child.resolve(part)
+                require(Files.isDirectory(child, NOFOLLOW_LINKS)) { "missing or linked graph directory: $relative" }
+            }
             val bytes = readFile(root.resolve(relative))
             require(digest(bytes) == expected) { "graph pin mismatch: $relative" }
             resources[relative.toString()] = expected

@@ -40,7 +40,7 @@ object ApplianceSelection {
     private val argv = Regex("[A-Za-z0-9_./:=,+-]{1,256}")
     private val executable = Regex("/(?:[A-Za-z0-9_+-]+/){1,6}[A-Za-z0-9_+-]{1,60}")
     private val interpreters = setOf("sh", "bash", "dash", "ash", "zsh", "ksh", "env", "busybox", "python", "python3", "perl", "ruby", "node")
-    private val configName = Regex("[a-z][a-z0-9-]{0,31}\\.(?:conf|yaml|yml|json|alloy)")
+    private val configName = Regex("(?:[a-z][a-z0-9-]{0,20}/){0,2}[a-z][a-z0-9-]{0,31}\\.(?:conf|yaml|yml|json|alloy)")
     val legacy = mapOf("caddy" to "private-caddy", "valkey" to "shared-valkey-acl")
     private val legacyConfigs = mapOf("caddy" to "Caddyfile", "valkey" to "valkey.conf")
     val legacyTemplates = mapOf(
@@ -52,7 +52,7 @@ object ApplianceSelection {
 
     fun unit(id: String) = "p0-slice-$id.container"
     fun service(id: String) = "p0-slice-$id.service"
-    fun config(id: String, name: String) = "$id-$name"
+    fun config(id: String, name: String) = "$id-${name.replace('/', '.')}"
     fun network(id: String) = "p0-slice-$id.network"
     fun files(id: String, spec: SelectedService): Set<String> = setOf(unit(id)) +
         (spec.process?.config?.map { config(id, it) } ?: listOf(legacyConfigs.getValue(id)))

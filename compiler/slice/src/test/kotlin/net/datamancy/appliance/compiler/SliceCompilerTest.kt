@@ -136,6 +136,28 @@ class SliceCompilerTest {
         rejectsGraph()
     }
 
+    @Test fun memcachedIsSelectedThroughGraphOnly() = fixture {
+        typedProfile()
+        compileSlice(args(), ::materialize)
+        val signed = SliceBundle.decode(Files.readAllBytes(bundle.resolve("bundle.json")))
+        assertEquals(2, signed.runtimeAbi)
+        assertEquals("shared-memcached", signed.selected.getValue("memcached").graphId)
+        assertTrue(signed.members.contains("memcached.oci"))
+        assertTrue("Network=none" in signed.files.getValue("p0-slice-memcached.container"))
+    }
+
+    @Test fun typedSelectionRejectsMissingDependenciesAndUnreviewedEffectFields() {
+        for (rewrite in listOf<(String) -> String>(
+            { it.replace("\"dependencies\": []", "\"dependencies\": [\"missing\"]") },
+            { it.replace("\"dependencies\": []", "\"dependencies\": [\"memcached\"]") },
+            { it.replace("/usr/local/bin/memcached", "/bin/sh") },
+            { it.replace("\"memoryMiB\": 96", "\"memoryMiB\": 96, \"podmanArgs\": [\"--privileged\"]") },
+        )) fixture {
+            typedProfile(rewrite)
+            rejectsGraph()
+        }
+    }
+
     private fun fixture(architecture: String = "amd64", action: Fixture.() -> Unit) {
         val root = Files.createTempDirectory("p0-compiler-test-")
         try {
@@ -192,6 +214,17 @@ class SliceCompilerTest {
                         "revision":1,"sha256":"${sha256(graph.resolve("valkey/r1/fragment.yaml"))}"}
                 }
             }""")
+        }
+
+        fun typedProfile(rewrite: (String) -> String = { it }) {
+            val dir = Files.createDirectories(graph.resolve("memcached/r1"))
+            val template = checkNotNull(javaClass.getResourceAsStream("/${SliceBundle.PROFILE}/memcached/r1/fragment.yaml"))
+                .use { it.readAllBytes().decodeToString() }
+            val fragment = Files.writeString(dir.resolve("fragment.yaml"), rewrite(template))
+            val pin = """"memcached":{"source":"docker.io/library/memcached@sha256:$manifest","id":"$configId","revision":1,"sha256":"${sha256(fragment)}"},"""
+            Files.writeString(profile, profile.read().replace("\"schemaVersion\":1", "\"schemaVersion\":2")
+                .replace("\"valkey\":", "$pin\"valkey\":"))
+            Files.writeString(inputs.resolve("memcached.oci"), "mock selected archive")
         }
 
         fun rejectsGraph() {
