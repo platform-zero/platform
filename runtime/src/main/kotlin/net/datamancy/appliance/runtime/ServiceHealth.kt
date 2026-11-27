@@ -10,11 +10,13 @@ import net.datamancy.appliance.contracts.ServiceProbe
 /** Invoked only with a signed service's bounded descriptor, within its network namespace. */
 internal fun probeService(probe: ServiceProbe) {
     probe.checked()
+    require(probe.kind != ProbeKind.MARIADB_TLS) { "MariaDB probes require guest custody" }
     Socket().use { socket ->
         socket.connect(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), probe.port), 1000)
         val request = when (probe.kind) {
             ProbeKind.HTTP_200 -> "GET ${probe.path} HTTP/1.0\r\nHost: localhost\r\n\r\n"
             ProbeKind.MEMCACHED_VERSION -> "version\r\n"
+            ProbeKind.MARIADB_TLS -> error("MariaDB probes require guest custody")
         }
         socket.getOutputStream().write(request.encodeToByteArray())
         val deadline = System.nanoTime() + 1_200_000_000L
@@ -26,6 +28,7 @@ internal fun probeService(probe: ServiceProbe) {
         check(when (probe.kind) {
             ProbeKind.HTTP_200 -> line.matches(Regex("HTTP/1\\.[01] 200(?: [ -~]*)?"))
             ProbeKind.MEMCACHED_VERSION -> line.matches(Regex("VERSION [0-9][a-zA-Z0-9.+_-]{0,60}"))
+            ProbeKind.MARIADB_TLS -> false
         }) { "protocol readiness check failed" }
     }
     println("ready")

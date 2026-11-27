@@ -11,9 +11,13 @@ import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 import net.datamancy.appliance.contracts.ApplianceSelection
+import net.datamancy.appliance.contracts.ProbeKind
 import net.datamancy.appliance.contracts.ServiceProbe
+import net.datamancy.appliance.contracts.SiteInitializer
 import net.datamancy.appliance.contracts.SliceBundle
+import net.datamancy.appliance.contracts.SliceImage
 import net.datamancy.appliance.contracts.SliceSignature
+import net.datamancy.appliance.contracts.copyBounded
 import net.datamancy.appliance.contracts.readBounded
 import net.datamancy.appliance.contracts.sha256
 
@@ -41,33 +45,31 @@ private class SignedBundle(val directory: Path, key: Path) {
     }
 
     fun archive(service: String): Path = regular(directory.resolve("$service.oci")).also {
-        require(Files.size(it) in 1..SliceBundle.MAX_OCI) { "invalid archive size: $it" }
+        bundle.images.getValue(service).checkArchiveSize(Files.size(it))
+    }
+
+    fun archiveSizes(): Map<String, Long> = bundle.order.associateWith { Files.size(archive(it)) }.also {
+        require(it.values.sum() <= SliceBundle.MAX_BUNDLE_ARCHIVES) { "aggregate OCI archive envelope exceeded" }
     }
 
     fun verifyArchives() = apply {
+        val sizes = archiveSizes()
         bundle.images.forEach { (service, image) ->
-            require(sha256(archive(service)) == image.archiveSha256) { "$service: OCI archive checksum mismatch" }
+            require(sha256(archive(service), sizes.getValue(service)) == image.archiveSha256) { "$service: OCI archive checksum mismatch" }
         }
     }
 
     fun copyTo(dest: Path) {
+        val sizes = archiveSizes()
+        require(Files.getFileStore(dest).usableSpace >= sizes.values.sum() + 16 * SliceBundle.MIB) {
+            "insufficient disk for complete bundle admission"
+        }
         Files.write(dest.resolve(SliceBundle.MANIFEST), bytes)
         Files.write(dest.resolve(SliceBundle.SIGNATURE), signature)
         for (service in bundle.order) {
             val src = archive(service)
-            Files.newInputStream(src, NOFOLLOW_LINKS).use { input ->
-                Files.newOutputStream(dest.resolve(src.fileName)).use { output ->
-                    val buffer = ByteArray(256 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        require(total <= SliceBundle.MAX_OCI) { "oversized archive: $src" }
-                        output.write(buffer, 0, count)
-                    }
-                }
-            }
+            val size = sizes.getValue(service)
+            require(copyBounded(src, dest.resolve(src.fileName), size) == size) { "archive changed during staging: $service" }
         }
     }
 }
@@ -101,6 +103,8 @@ internal val sliceRuntime = SliceRuntime(
 internal interface SliceHost {
     fun checkSite(site: Path)
     fun ownState(state: Path)
+    fun prepareInitialized(kind: SiteInitializer, state: Path) { error("guest initializer unavailable: $kind") }
+    fun readyInitialized(kind: SiteInitializer, state: Path) { error("guest custody probe unavailable: $kind") }
     fun run(vararg args: String)
     fun query(vararg args: String): String?
     fun ready(id: String, probe: ServiceProbe) {
@@ -206,18 +210,25 @@ internal class SliceRuntime(
     }
 
     private fun importImages(release: SignedBundle) {
-        for ((name, image) in release.bundle.images) {
-            fun matches(): Boolean {
-                val format = "{{.Digest}} {{.Id}} {{.Os}} {{.Architecture}}"
-                val fields = host.query("/usr/bin/podman", "image", "inspect", "--format", format, image.id)
-                    ?.split(' ') ?: return false
-                return fields.size == 4 && fields[0] == image.manifest &&
-                    fields[1].removePrefix("sha256:") == image.id && fields[2] == "linux" && fields[3] == "amd64"
+        val sizes = release.archiveSizes()
+        fun matches(image: SliceImage): Boolean {
+            val format = "{{.Digest}} {{.Id}} {{.Os}} {{.Architecture}}"
+            val fields = host.query("/usr/bin/podman", "image", "inspect", "--format", format, image.id)
+                ?.split(' ') ?: return false
+            return fields.size == 4 && fields[0] == image.manifest &&
+                fields[1].removePrefix("sha256:") == image.id && fields[2] == "linux" && fields[3] == "amd64"
+        }
+        val pending = release.bundle.images.filterValues { !matches(it) }
+        if (pending.values.any { it.expandedBytes != null }) {
+            val expanded = pending.entries.sumOf { (name, image) -> image.expandedBytes ?: 3 * sizes.getValue(name) }
+            val scratch = pending.keys.maxOf { 2 * sizes.getValue(it) }
+            require(Files.getFileStore(site).usableSpace >= expanded + scratch + 128 * SliceBundle.MIB) {
+                "insufficient site disk for measured OCI import"
             }
-            if (!matches()) {
-                host.run("/usr/bin/podman", "pull", "--quiet", "oci-archive:${release.archive(name)}")
-                check(matches()) { "$name: imported image does not match admitted manifest, image ID and platform" }
-            }
+        }
+        for ((name, image) in pending) {
+            host.run("/usr/bin/podman", "pull", "--quiet", "oci-archive:${release.archive(name)}")
+            check(matches(image)) { "$name: imported image does not match admitted manifest, image ID and platform" }
         }
     }
 
@@ -314,8 +325,11 @@ internal class SliceRuntime(
             val root = site.resolve("state").also { directory(it) }
             val state = root.resolve(id)
             if (spec.process != null) bindStateOwner(id, bundle, state)
-            directory(state)
-            host.ownState(state)
+            val initializer = spec.process?.initializer
+            if (initializer == null) {
+                directory(state)
+                host.ownState(state)
+            } else host.prepareInitialized(initializer, state)
         }
         for ((name, text) in bundle.files) {
             val dir = if (name.endsWith(".container") || name.endsWith(".network")) units else config
@@ -326,7 +340,11 @@ internal class SliceRuntime(
         for (id in bundle.order) {
             val service = ApplianceSelection.service(id)
             host.run("/usr/bin/systemctl", "start", service)
-            bundle.descriptors.getValue(id).process?.probe?.let { host.ready(id, it) }
+            bundle.descriptors.getValue(id).process?.let { process ->
+                val initializer = process.initializer
+                if (initializer == null) host.ready(id, process.probe)
+                else host.readyInitialized(initializer, site.resolve("state").resolve(id))
+            }
             host.run("/usr/bin/systemctl", "is-active", "--quiet", service)
         }
         bundle.order.forEach { host.run("/usr/bin/systemctl", "is-active", "--quiet", ApplianceSelection.service(it)) }
@@ -349,9 +367,32 @@ private object GuestHost : SliceHost {
         Files.setPosixFilePermissions(state, privateDirectory)
     }
 
+    override fun prepareInitialized(kind: SiteInitializer, state: Path) = when (kind) {
+        SiteInitializer.MARIADB_TLS_V1 -> MariaSite.prepare(state)
+        SiteInitializer.DONETICK_LOCAL_V1 -> DonetickSite.prepare(state)
+        SiteInitializer.SEARXNG_CORPUS_V1 -> SearchSite.prepare(state)
+    }
+
+    override fun readyInitialized(kind: SiteInitializer, state: Path) = when (kind) {
+        SiteInitializer.MARIADB_TLS_V1 -> MariaSite.ready(state)
+        SiteInitializer.DONETICK_LOCAL_V1 -> {
+            ready("donetick", ServiceProbe(ProbeKind.HTTP_200, 2021))
+            DonetickSite.admit(state)
+        }
+        SiteInitializer.SEARXNG_CORPUS_V1 -> ready("searxng", ServiceProbe(ProbeKind.HTTP_200, 8080, "/healthz"))
+    }
+
     override fun run(vararg args: String) {
-        val status = ProcessBuilder(*args).inheritIO().start().waitFor()
-        check(status == 0) { "command failed ($status): ${args.joinToString(" ")}" }
+        val pull = args.size >= 2 && args[0] == "/usr/bin/podman" && args[1] == "pull"
+        val scratch = if (pull) Files.createTempDirectory(Path.of("/var/lib/p0"), ".oci-import-") else null
+        try {
+            val builder = ProcessBuilder(*args).inheritIO()
+            if (scratch != null) builder.environment()["TMPDIR"] = scratch.toString()
+            val status = builder.start().waitFor()
+            check(status == 0) { "command failed ($status): ${args.joinToString(" ")}" }
+        } finally {
+            if (scratch != null) SiteCustody.deleteUnfollowed(scratch)
+        }
     }
 
     override fun query(vararg args: String): String? {

@@ -13,9 +13,11 @@ import net.datamancy.appliance.contracts.ApplianceSelection
 import net.datamancy.appliance.contracts.ProbeKind
 import net.datamancy.appliance.contracts.SelectedService
 import net.datamancy.appliance.contracts.ServiceProbe
+import net.datamancy.appliance.contracts.SiteInitializer
 import net.datamancy.appliance.contracts.SliceBundle
 import net.datamancy.appliance.contracts.SliceImage
 import net.datamancy.appliance.contracts.SliceSignature
+import net.datamancy.appliance.contracts.copyBounded
 import net.datamancy.appliance.contracts.sha256
 
 class SelectionRuntimeTest {
@@ -55,6 +57,59 @@ class SelectionRuntimeTest {
         assertFailsWith<IllegalArgumentException> {
             bundle.copy(files = bundle.files + (unit to text.replace(" --unsetenv-all", ""))).checked()
         }
+    }
+
+    @Test fun initializerBindsRecipeArtifactAndPrivateMounts() {
+        val maria = SelectedService("shared-mariadb", 1, emptyList(), ApplianceProcess(
+            "/usr/sbin/mariadbd", emptyList(), 384, ServiceProbe(ProbeKind.MARIADB_TLS, 3306),
+            state = true, network = "db", inheritImageEnvironment = false, initializer = SiteInitializer.MARIADB_TLS_V1))
+        val selected = mapOf("mariadb" to maria)
+        assertEquals(listOf("mariadb"), ApplianceSelection.order(selected))
+        assertFailsWith<IllegalArgumentException> { release(1, selected).checked() } // wrong OCI
+        val image = SliceImage(ApplianceSelection.MARIADB_MANIFEST, ApplianceSelection.MARIADB_IMAGE, "a".repeat(64))
+        val unit = ApplianceSelection.generated("mariadb", maria, image.id)
+        assertTrue("/state/mariadb/data:/p0/data:rw" in unit && "/state/mariadb/tls:/p0/tls:ro" in unit)
+        assertFalse("clients" in unit || "PublishPort" in unit || "skip-grant-tables" in unit)
+        release(1, selected).copy(images = mapOf("mariadb" to image),
+            files = ApplianceSelection.networks(selected) + (ApplianceSelection.unit("mariadb") to unit)).checked()
+        for (malformed in listOf(maria.copy(graphId = "private-other"), maria.copy(process = maria.process!!.copy(state = false)),
+            maria.copy(process = maria.process!!.copy(initializer = null)))) {
+            assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("mariadb" to malformed)) }
+        }
+    }
+
+    @Test fun measuredArchiveBytesAreExactBoundedAndAbiScoped() = fixture {
+        val selected = release(1, mapOf("parent" to parent))
+        val name = "parent"
+        val image = selected.images.getValue(name)
+        val measured = image.copy(archiveBytes = 6, expandedBytes = 200)
+        assertEquals(measured, selected.copy(images = mapOf(name to measured)).checked().images.getValue(name))
+        measured.checkArchiveSize(6)
+        assertFailsWith<IllegalArgumentException> { measured.checkArchiveSize(5) }
+        for (wrong in listOf(measured.copy(expandedBytes = null), measured.copy(archiveBytes = SliceBundle.MAX_LARGE_OCI + 1))) {
+            assertFailsWith<IllegalArgumentException> { selected.copy(images = mapOf(name to wrong)).checked() }
+        }
+        val source = Files.writeString(dir.resolve("input"), "bounded streaming fixture")
+        assertFailsWith<IllegalArgumentException> { copyBounded(source, dir.resolve("output"), 5) }
+        assertFailsWith<IllegalArgumentException> { sha256(source, 5) }
+    }
+
+    @Test fun interruptedCustodyRefusesRegenerationAndCleanupDoesNotFollowLinks() = fixture {
+        val state = dir.resolve("test")
+        val orphan = Files.createDirectory(dir.resolve(".test-incomplete-held"))
+        val outside = Files.writeString(dir.resolve("outside"), "retain")
+        Files.createSymbolicLink(orphan.resolve("link"), outside)
+        assertFailsWith<IllegalArgumentException> { SiteCustody.prepare(state, "v1\n", { error("must not validate") }) {
+            error("must not initialize")
+        } }
+        SiteCustody.deleteUnfollowed(orphan)
+        assertEquals("retain", Files.readString(outside))
+        assertFalse(Files.exists(orphan))
+        assertFailsWith<IllegalArgumentException> { SiteCustody.prepare(state, "v1\n", { error("must not validate") }) {
+            throw IllegalArgumentException("fixture provisioning failure")
+        } }
+        assertFalse(Files.exists(state))
+        Files.list(dir).use { paths -> assertFalse(paths.anyMatch { it.fileName.toString().startsWith(".test-incomplete-") }) }
     }
 
     @Test fun readinessOrdersActivationAndRollsBackSelectedArtifacts() = fixture {

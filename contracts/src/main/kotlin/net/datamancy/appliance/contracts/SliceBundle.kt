@@ -3,6 +3,8 @@ package net.datamancy.appliance.contracts
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.WRITE
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
@@ -13,7 +15,17 @@ import kotlinx.serialization.json.Json
 
 /** Deployment contract for the Debian 13 / amd64 appliance, not the full-selection interchange. */
 @Serializable
-data class SliceImage(val manifest: String, val id: String, val archiveSha256: String)
+data class SliceImage(
+    val manifest: String, val id: String, val archiveSha256: String,
+    // Both absent for legacy archives. A measured policy carries exact input bytes and bounded expanded layer bytes.
+    val archiveBytes: Long? = null, val expandedBytes: Long? = null,
+) {
+    val archiveLimit get() = archiveBytes ?: SliceBundle.MAX_OCI
+
+    fun checkArchiveSize(size: Long) {
+        require(size in 1..archiveLimit && (archiveBytes == null || size == archiveBytes)) { "invalid OCI archive size" }
+    }
+}
 
 @Serializable
 data class SliceBundle(
@@ -37,6 +49,12 @@ data class SliceBundle(
             it.manifest.startsWith("sha256:") && hash.matches(it.manifest.removePrefix("sha256:")) &&
                 hash.matches(it.id) && hash.matches(it.archiveSha256)
         }) { "unexpected image set or digest" }
+        require(images.values.all { image ->
+            (image.archiveBytes == null && image.expandedBytes == null) || (runtimeAbi == 2 &&
+                image.archiveBytes != null && image.expandedBytes != null && image.archiveBytes in 1..MAX_LARGE_OCI && image.expandedBytes in 1..MAX_EXPANDED_OCI)
+        }) { "invalid OCI byte envelope" }
+        require(images.values.sumOf { it.archiveBytes ?: 0 } <= MAX_BUNDLE_ARCHIVES &&
+            images.values.sumOf { it.expandedBytes ?: 0 } <= MAX_BUNDLE_EXPANDED) { "aggregate OCI envelope exceeded" }
         require(files.values.all { it.isNotEmpty() && it.length <= 8192 && '\u0000' !in it }) { "invalid slice file" }
         if (runtimeAbi == 1) {
             require(selected.isEmpty() && files.keys == FILES) { "unexpected ABI 1 members" }
@@ -49,6 +67,7 @@ data class SliceBundle(
             require(networks.all { (name, content) -> files[name] == content }) { "unexpected generated network" }
             for (id in order) {
                 val spec = selected.getValue(id)
+                ApplianceSelection.checkInitializerImage(spec, images.getValue(id))
                 if (spec.process == null) ApplianceSelection.verifyLegacy(id, files, images.getValue(id).id)
                 else require(files[ApplianceSelection.unit(id)] == ApplianceSelection.generated(id, spec, images.getValue(id).id)) {
                     "$id: signed unit differs from reviewed renderer"
@@ -64,7 +83,12 @@ data class SliceBundle(
         const val MANIFEST = "bundle.json"
         const val SIGNATURE = "bundle.sig"
         const val MAX_MANIFEST = 1024 * 1024
-        const val MAX_OCI = 512L * 1024 * 1024
+        const val MIB = 1024L * 1024
+        const val MAX_OCI = 512 * MIB
+        const val MAX_LARGE_OCI = 1536 * MIB
+        const val MAX_EXPANDED_OCI = 6144 * MIB
+        const val MAX_BUNDLE_ARCHIVES = 8192 * MIB
+        const val MAX_BUNDLE_EXPANDED = 24576 * MIB
         val SERVICES = setOf("caddy", "valkey")
         val FILES = setOf("p0-slice-caddy.container", "p0-slice-valkey.container", "Caddyfile", "valkey.conf")
         val MEMBERS = setOf(MANIFEST, SIGNATURE) + SERVICES.map { "$it.oci" }
@@ -83,18 +107,37 @@ fun readBounded(path: Path, size: Int): ByteArray = Files.newInputStream(path, N
     require(it.size <= size) { "oversized input: $path" }
 }
 
-fun sha256(path: Path): String {
+fun sha256(path: Path, limit: Long = Long.MAX_VALUE): String {
     val digest = MessageDigest.getInstance("SHA-256")
     Files.newInputStream(path, NOFOLLOW_LINKS).use { stream ->
         val buffer = ByteArray(256 * 1024)
+        var total = 0L
         while (true) {
             val count = stream.read(buffer)
             if (count < 0) break
+            total += count
+            require(total <= limit) { "oversized hashed input: $path" }
             digest.update(buffer, 0, count)
         }
     }
     return digest.digest().toHexString()
 }
+
+fun copyBounded(source: Path, destination: Path, limit: Long): Long =
+    Files.newInputStream(source, NOFOLLOW_LINKS).use { input ->
+        Files.newOutputStream(destination, CREATE_NEW, WRITE).use { output ->
+            val buffer = ByteArray(256 * 1024)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= limit) { "oversized archive: $source" }
+                output.write(buffer, 0, count)
+            }
+            total
+        }
+    }
 
 object SliceSignature {
     private val keys = KeyFactory.getInstance("Ed25519")

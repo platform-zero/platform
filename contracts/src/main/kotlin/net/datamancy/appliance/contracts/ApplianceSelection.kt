@@ -4,7 +4,8 @@ import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import net.datamancy.platform.DependencyOrder
 
-@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION }
+@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS }
+@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1 }
 
 @Serializable data class ServiceProbe(val kind: ProbeKind, val port: Int, val path: String = "/") {
     fun checked() = apply {
@@ -12,6 +13,7 @@ import net.datamancy.platform.DependencyOrder
         require(when (kind) {
             ProbeKind.HTTP_200 -> path.matches(Regex("/[a-zA-Z0-9_./-]{0,100}")) && ".." !in path
             ProbeKind.MEMCACHED_VERSION -> path == "/"
+            ProbeKind.MARIADB_TLS -> path == "/" && port == 3306
         }) { "unsupported health probe" }
     }
 }
@@ -27,6 +29,7 @@ import net.datamancy.platform.DependencyOrder
     val state: Boolean = false,
     val network: String? = null,
     val inheritImageEnvironment: Boolean = true,
+    val initializer: SiteInitializer? = null,
 )
 
 /** A null process denotes an exact legacy Caddy/Valkey unit, not a generic escape hatch. */
@@ -40,6 +43,38 @@ object ApplianceSelection {
         id.split('-').none { it == "worklane" || it == "keykeeper" }
     private val argv = Regex("[A-Za-z0-9_./:=,+-]{1,256}")
     private val executable = Regex("/(?:[A-Za-z0-9_+-]+/){1,6}[A-Za-z0-9_+-]{1,60}")
+    const val MARIADB_MANIFEST = "sha256:6c65a843396dc6c78dd0da19eccaa0a91d25d9d26a4c2afcb75010ac3f59f5ea"
+    const val MARIADB_IMAGE = "72b6ab51626b71b6118295b90c9408e537ff1cfdaa0b35c9930e8c2ee49a47bf"
+    private val mariaProcess = ApplianceProcess("/usr/sbin/mariadbd", emptyList(), 384,
+        ServiceProbe(ProbeKind.MARIADB_TLS, 3306), state = true, network = "db",
+        inheritImageEnvironment = false, initializer = SiteInitializer.MARIADB_TLS_V1)
+
+    const val DONETICK_MANIFEST = "sha256:a1e0a69634b1f8ca83a4a62a00e8187003ac2ce64a3e73dea6e7aba1e77a025d"
+    const val DONETICK_IMAGE = "2affe46e11129417c5ec88225e4295c5c313fe419b99de53e0ddf569745e13f7"
+    private val donetickProcess = ApplianceProcess("/donetick", emptyList(), 192,
+        ServiceProbe(ProbeKind.HTTP_200, 2021), state = true,
+        inheritImageEnvironment = false, initializer = SiteInitializer.DONETICK_LOCAL_V1)
+
+    const val SEARXNG_MANIFEST = "sha256:e2ee9d55b73ce5b531b3d7b9aca3578c7517b3762a2a6153bee28b2645dda51e"
+    const val SEARXNG_IMAGE = "f4be4b8a3b026d66d561b83fc345a9daa052933a48a770bd0250cf5364ad651b"
+    private val searxngProcess = ApplianceProcess("/usr/local/searxng/.venv/bin/granian", emptyList(), 256,
+        ServiceProbe(ProbeKind.HTTP_200, 8080, "/healthz"), state = true,
+        inheritImageEnvironment = false, initializer = SiteInitializer.SEARXNG_CORPUS_V1)
+
+    fun checkInitializerImage(spec: SelectedService, image: SliceImage) {
+        when (spec.process?.initializer) {
+            SiteInitializer.MARIADB_TLS_V1 -> require(image.id == MARIADB_IMAGE && image.manifest == MARIADB_MANIFEST) {
+                "mariadb initializer requires the reviewed artifact"
+            }
+            SiteInitializer.DONETICK_LOCAL_V1 -> require(image.id == DONETICK_IMAGE && image.manifest == DONETICK_MANIFEST) {
+                "donetick initializer requires the reviewed artifact"
+            }
+            SiteInitializer.SEARXNG_CORPUS_V1 -> require(image.id == SEARXNG_IMAGE && image.manifest == SEARXNG_MANIFEST) {
+                "searxng initializer requires the reviewed artifact"
+            }
+            null -> Unit
+        }
+    }
     private val interpreters = setOf("sh", "bash", "dash", "ash", "zsh", "ksh", "env", "busybox", "python", "python3", "perl", "ruby", "node")
     private val configName = Regex("(?:[a-z][a-z0-9-]{0,20}/){0,2}[a-z][a-z0-9-]{0,31}\\.(?:conf|yaml|yml|json|alloy)")
     val legacy = mapOf("caddy" to "private-caddy", "valkey" to "shared-valkey-acl")
@@ -73,7 +108,7 @@ object ApplianceSelection {
                 continue
             }
             require(id !in legacy && spec.graphId !in legacy.values)
-            require(executable.matches(p.entrypoint) && p.entrypoint.substringAfterLast('/') !in interpreters &&
+            require((executable.matches(p.entrypoint) || p == donetickProcess || p == searxngProcess) && p.entrypoint.substringAfterLast('/') !in interpreters &&
                 p.arguments.size <= 48 && p.arguments.all { argv.matches(it) && ".." !in it } && p.memoryMiB in 32..4096) {
                 "$id: invalid executable, arguments or memory limit"
             }
@@ -83,6 +118,15 @@ object ApplianceSelection {
                 "$id: dependencies must share its private segment"
             }
             p.probe.checked()
+            when (p.initializer) {
+                SiteInitializer.MARIADB_TLS_V1 -> require(p == mariaProcess && id == "mariadb" &&
+                    spec.graphId == "shared-mariadb" && spec.dependencies.isEmpty()) { "invalid mariadb initializer contract" }
+                SiteInitializer.DONETICK_LOCAL_V1 -> require(p == donetickProcess && id == "donetick" &&
+                    spec.graphId == "private-donetick" && spec.dependencies.isEmpty()) { "invalid donetick initializer contract" }
+                SiteInitializer.SEARXNG_CORPUS_V1 -> require(p == searxngProcess && id == "searxng" &&
+                    spec.graphId == "private-searxng" && spec.dependencies.isEmpty()) { "invalid searxng initializer contract" }
+                null -> require(p.probe.kind != ProbeKind.MARIADB_TLS) { "mariadb probe requires guest custody" }
+            }
         }
         require(selected.values.sumOf { it.process?.memoryMiB ?: 256 } <= 12 * 1024) { "appliance memory envelope exceeded" }
         val members = selected.flatMap { (id, spec) -> files(id, spec) }
@@ -104,9 +148,34 @@ object ApplianceSelection {
         append("\nWorkingDir=/\n")
         append("Network=${p.network?.let(::network) ?: "none"}\n")
         if (p.network != null) append("NetworkAlias=$id\n")
-        if (p.state) append("Volume=/var/lib/p0/state/$id:/p0/state:rw\n")
-        p.config.sorted().forEach { append("Volume=/run/p0-slice/${config(id, it)}:/etc/p0/$it:ro\n") }
-        append("Entrypoint=${p.entrypoint}\nExec=${p.arguments.joinToString(" ")}\n")
+        when (p.initializer) {
+            SiteInitializer.MARIADB_TLS_V1 -> {
+                append("Volume=/var/lib/p0/state/mariadb/data:/p0/data:rw\nVolume=/var/lib/p0/state/mariadb/tls:/p0/tls:ro\n")
+                append("Entrypoint=/usr/sbin/mariadbd\nExec=--no-defaults --datadir=/p0/data --socket=/tmp/mariadb.sock ")
+                append("--pid-file=/tmp/mariadb.pid --port=3306 --bind-address=0.0.0.0 --skip-name-resolve ")
+                append("--ssl-ca=/p0/tls/ca.pem --ssl-cert=/p0/tls/server.pem --ssl-key=/p0/tls/server.key ")
+                append("--require-secure-transport=ON --skip-log-bin --general-log=0 --slow-query-log=0 ")
+                append("--innodb-buffer-pool-size=32M --max-connections=20 --performance-schema=OFF\n")
+            }
+            SiteInitializer.DONETICK_LOCAL_V1 -> {
+                append("Volume=/var/lib/p0/state/donetick/data:/p0/state:rw\n")
+                append("Volume=/var/lib/p0/state/donetick/selfhosted.yaml:/config/selfhosted.yaml:ro\n")
+                append("Environment=DT_ENV=selfhosted\nEnvironment=DT_SQLITE_PATH=/p0/state/donetick.db\n")
+                append("Entrypoint=/donetick\n")
+            }
+            SiteInitializer.SEARXNG_CORPUS_V1 -> {
+                append("Volume=/var/lib/p0/state/searxng/search:/p0/search:ro\n")
+                append("Environment=SEARXNG_SETTINGS_PATH=/p0/search/settings.yml\nEnvironment=__SEARXNG_SETTINGS_PATH=/p0/search/settings.yml\n")
+                append("Environment=SEARXNG_DATA_PATH=/tmp\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nEnvironment=PYTHONPATH=/p0/search\n")
+                append("Environment=GRANIAN_INTERFACE=wsgi\nEnvironment=GRANIAN_HOST=127.0.0.1\nEnvironment=GRANIAN_PORT=8080\nEnvironment=GRANIAN_WORKERS=1\n")
+                append("Entrypoint=/usr/local/searxng/.venv/bin/granian\nExec=p0_search:app\n")
+            }
+            null -> {
+                if (p.state) append("Volume=/var/lib/p0/state/$id:/p0/state:rw\n")
+                p.config.sorted().forEach { append("Volume=/run/p0-slice/${config(id, it)}:/etc/p0/$it:ro\n") }
+                append("Entrypoint=${p.entrypoint}\nExec=${p.arguments.joinToString(" ")}\n")
+            }
+        }
         append("\n[Service]\nRestart=on-failure\nTimeoutStartSec=90\nTimeoutStopSec=45\n")
     }
 

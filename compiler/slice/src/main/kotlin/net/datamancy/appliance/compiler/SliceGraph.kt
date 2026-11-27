@@ -18,7 +18,10 @@ import net.datamancy.platform.FragmentValueKind
 import net.datamancy.platform.FragmentYaml
 
 @Serializable
-internal data class SlicePin(val source: String, val id: String, val revision: Int, val sha256: String)
+internal data class SlicePin(
+    val source: String, val id: String, val revision: Int, val sha256: String,
+    val archiveLimitMiB: Int? = null,
+)
 
 @Serializable
 private data class SliceProfile(val schemaVersion: Int, val profile: String, val services: Map<String, SlicePin>)
@@ -80,6 +83,9 @@ internal object SliceGraph {
             val repository = repositories[service]
             require(pinnedSource.matches(pin.source) && (repository == null || pin.source.substringBefore('@') == repository) &&
                 hash.matches(pin.id) && hash.matches(pin.sha256) && pin.revision > 0) { "invalid pin: $service" }
+            require(pin.archiveLimitMiB == null || (typed && pin.archiveLimitMiB in 1..1536)) {
+                "invalid measured archive policy: $service"
+            }
             val revision = Path.of(service, "r${pin.revision}")
             require(Files.isDirectory(root.resolve(service), NOFOLLOW_LINKS) &&
                 Files.isDirectory(root.resolve(revision), NOFOLLOW_LINKS)) { "missing or linked graph revision: $revision" }
