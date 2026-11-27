@@ -1,5 +1,7 @@
 # Direct cumulative seed and offline custody
 
+For the newer integrated proof see [cumulative wave 8](appliance-cumulative-custody.md). This page describes the wave-7 seed and the earlier standalone custody evidence.
+
 `release/p0-appliance-wave7.json` adds Home Assistant to the twelve-service wave 6. Build it as **sequence 7** in a single standalone QCOW2, not as a guest inbox update. The fixture remains no-NIC and has no routed Home Assistant frontend or physical devices. DoneTick and Jellyfin are not selected. Worklane and archived Keykeeper remain excluded; `private-openbao` is the native compatibility identity.
 
 The tested wave-7 bundle is about 1.76 GiB; the root SquashFS is 2,064.49 MiB and the final QCOW2 is 2,224,553,984 bytes. The current single ESP layout fits with no relaxed FAT32, archive, or runtime-store size limit. The first boot admitted the seed in 207 seconds. In the observed 12 GiB site, the complete retained fixture used 2,130,791 of 3,145,728 4-KiB blocks; the 4-GiB QEMU process reported a high-water RSS of 4,232,404 KiB. These figures do **not** imply that arbitrary future selections will fit. Recalculate before admitting another large artifact; if a single root member exceeds the bound, split the boot and immutable payload media rather than dropping services or bypassing verification.

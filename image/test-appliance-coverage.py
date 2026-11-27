@@ -30,10 +30,12 @@ assert ledger["compatibilityIdentity"] == {"keykeeper": "private-openbao"}
 sequence = ["selected", "compiled", "booted", "functional", "recoveryTested"]
 profile_paths = ["release/p0-debian13-amd64.json", *sorted(str(p.relative_to(ROOT))
     for pattern in ("p0-appliance-wave*.json", "p0-*-fixture.json") for p in (ROOT / "release").glob(pattern))]
-waves = [load(f"release/p0-appliance-wave{n}.json")["services"] for n in range(1, 8)]
+waves = [load(f"release/p0-appliance-wave{n}.json")["services"] for n in range(1, 9)]
 assert all(before.keys() < after.keys() for before, after in zip(waves, waves[1:]))
 assert waves[6] == waves[5] | load("release/p0-homeassistant-fixture.json")["services"]
-covered = {row["applianceId"]: row["graphId"] for row in rows if "applianceId" in row}
+assert waves[7].keys() - waves[6].keys() == {"openbao", "kopia"}
+assert all(waves[7][name] == pin for name, pin in waves[6].items())
+covered = {row["applianceId"]: row.get("graphId", row.get("projectionGraphId")) for row in rows if "applianceId" in row}
 legacy = {"caddy": "private-caddy", "valkey": "shared-valkey-acl"}
 oci_pins = {record["product"]: record for record in load("release/downloaded-candidate-inventory.json")["images"]}
 for path in profile_paths:
@@ -59,6 +61,8 @@ for row in rows:
             assert hashlib.sha256(expected.read_bytes()).hexdigest() == pin["sha256"]
     else:
         assert set(row["referenceProcesses"]) == modules[row["product"]]
+        if "projectionGraphId" in row:
+            assert row["projectionGraphId"] == f'reference-{row["product"]}' and row["applianceId"] in row["referenceProcesses"]
     if "diagnosticOnly" in row:
         assert row.get("blocked") and row["diagnosticOnly"] and not row.get("evidence")
     evidence = row.get("evidence", {})
