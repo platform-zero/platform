@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "profile": "p0-debian13-amd64",
+  "services": {
+    "caddy": {
+      "source": "docker.io/library/caddy@sha256:04913b1da43339a40ad1ea87827d70a576ac5aa6cf674c6e24fdca675887533a",
+      "id": "3067cc4e02c091399edbd5d65f85a3ff4d511574aecadb47f280c3761e68852e",
+      "revision": 1,
+      "sha256": "f060612e1d16a6ee0df05cf48d789d856c90a26efa48922e82425211c88c4da0"
+    },
+    "valkey": {
+      "source": "docker.io/valkey/valkey@sha256:a4d999bf67c51f2b4adef2667f2704ae8a7ada37e6e1eddd594044d8a2aac93f",
+      "id": "acfb305644a8fa9c07cf6d3a304e8ef90457bdc14e693f341adf7e2ee459bdf3",
+      "revision": 1,
+      "sha256": "950b68333642270492a1aae5969b15b075193dbd03bb60f237e7793a63e69158"
+    },
+    "memcached": {
+      "source": "docker.io/library/memcached@sha256:9057793717e87e054636eaf06cf8ec2792a3ad164ad9e8bcae1e90241ea73fb0",
+      "id": "8f5eba4fb025850bd1df258f435078ef997189beef8f412662adfbb34f2a9212",
+      "revision": 1,
+      "sha256": "c24462b35616bebcbc1cd27ce48bf09d00afea5aeec8c42e20f457c32ac2038f"
+    }
+  }
+}

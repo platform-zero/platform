@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "id": "memcached",
+  "revision": 1,
+  "graphId": "shared-memcached",
+  "dependencies": [],
+  "files": {},
+  "process": {
+    "entrypoint": "/usr/local/bin/memcached",
+    "arguments": [
+      "-p",
+      "11211",
+      "-l",
+      "127.0.0.1",
+      "-U",
+      "0",
+      "-m",
+      "32"
+    ],
+    "memoryMiB": 96,
+    "probe": {
+      "kind": "MEMCACHED_VERSION",
+      "port": 11211
+    }
+  }
+}
