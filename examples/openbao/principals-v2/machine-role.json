@@ -1,0 +1,19 @@
+{
+  "role_type": "jwt",
+  "user_claim": "sub",
+  "bound_subject": "<issuer-assigned-service-account-sub>",
+  "bound_audiences": ["keykeeper-bao-automation-example"],
+  "bound_claims_type": "string",
+  "bound_claims": {
+    "azp": "keykeeper-bao-automation-example",
+    "typ": "Bearer"
+  },
+  "clock_skew_leeway": -1,
+  "expiration_leeway": -1,
+  "not_before_leeway": -1,
+  "token_policies": ["keykeeper-session"],
+  "token_no_default_policy": true,
+  "token_type": "service",
+  "token_ttl": 300,
+  "token_explicit_max_ttl": 300
+}

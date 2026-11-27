@@ -1,0 +1,5 @@
+{
+  "oidc_discovery_url": "https://id.private.invalid/realms/private-example",
+  "bound_issuer": "https://id.private.invalid/realms/private-example",
+  "jwt_supported_algs": ["RS256"]
+}

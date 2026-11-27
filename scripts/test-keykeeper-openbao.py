@@ -18,6 +18,10 @@ B = importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(B)
 
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--fixture', required=True, type=Path); args = parser.parse_args()
+    # Historical probe for the archived app, not a native OpenBao qualification step.
+    legacy_jars = list((B.ROOT / 'keykeeper/build/install/p0-v3-keykeeper/lib').glob('*.jar'))
+    if not legacy_jars:
+        raise SystemExit('Retired Keykeeper distribution unavailable; no fixture accessed')
     fixture = args.fixture
     assert fixture.is_absolute() and fixture.resolve() == fixture and fixture.stat().st_mode & 0o777 == 0o700
     recovery = fixture / 'recovery.json'; assert not recovery.is_symlink() and recovery.stat().st_mode & 0o777 == 0o600
@@ -46,7 +50,7 @@ def main():
             '-file', str(B.BASE / name / 'ca.pem'), '-keystore', str(truststore), '-storepass', 'changeit'], capture_output=True)
         assert result.returncode == 0
         truststore.chmod(0o600)
-        jars = list((B.ROOT / 'keykeeper/build/install/p0-v3-keykeeper/lib').glob('*.jar'))
+        jars = list(legacy_jars)
         jars += list(Path('/mnt/media/p0-v3/cache/gradle-user/caches/modules-2/files-2.1/com.google.code.gson/gson/2.12.1').glob('*/*.jar'))
         assert len(jars) >= 5
         inputs = {'mount': mount, 'token': token, 'value': secrets.token_hex(32)}

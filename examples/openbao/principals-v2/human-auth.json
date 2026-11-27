@@ -1,0 +1,8 @@
+{
+  "oidc_discovery_url": "https://id.private.invalid/realms/private-example",
+  "bound_issuer": "https://id.private.invalid/realms/private-example",
+  "oidc_client_id": "keykeeper-bao-human",
+  "jwt_supported_algs": ["RS256"],
+  "oidc_response_types": ["code"],
+  "oidc_response_mode": "query"
+}

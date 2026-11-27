@@ -1,6 +1,6 @@
 # Application principals: one authorization model
 
-Binding design decision for current Platform, Acceptance, Keykeeper and Worklane development. This is a requirement, not a claim that a deployed generation conforms. Do not rewrite historical recipes or receipts.
+Binding design decision for Platform (including its native OpenBao integration), Acceptance and Worklane development. This is a requirement, not a claim that a deployed generation conforms. Do not rewrite historical recipes or receipts.
 
 ## Identity and access decisions
 

@@ -9,6 +9,7 @@ Source implementation and historical component evidence are not full-stack quali
 - `src/main/kotlin/net/datamancy/platform/`: platform implementation.
 - `src/main/resources/fragments/`: versioned graph inputs and runtime resources.
 - `release/`: selected source inventories and provenance; not proof of native readiness.
+- [OpenBao secrets UI and CLI](docs/openbao-principals.md): native access model, policy examples and offline checks. No standalone Keykeeper checkout is required.
 - [Qualification interface documentation](../acceptance/docs/automated-qualification.md).
 - [Historical completion navigation](docs/rapid-completion.md).
 - [Historical blocker navigation](docs/operator-blockers.md).

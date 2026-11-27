@@ -1,0 +1,18 @@
+{
+  "role_type": "oidc",
+  "user_claim": "sub",
+  "bound_audiences": ["keykeeper-bao-human"],
+  "bound_claims_type": "string",
+  "bound_claims": {
+    "azp": "keykeeper-bao-human"
+  },
+  "allowed_redirect_uris": [
+    "https://bao.private.invalid/ui/vault/auth/keykeeper-oidc/oidc/callback",
+    "http://127.0.0.1:8250/oidc/callback"
+  ],
+  "token_policies": ["keykeeper-session"],
+  "token_no_default_policy": true,
+  "token_type": "service",
+  "token_ttl": 300,
+  "token_explicit_max_ttl": 300
+}
