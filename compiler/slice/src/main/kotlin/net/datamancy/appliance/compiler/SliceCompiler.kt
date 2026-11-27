@@ -1,5 +1,6 @@
 package net.datamancy.appliance.compiler
 
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -106,6 +107,15 @@ private fun checkImage(dir: Path, expectedManifest: String, expectedId: String, 
         "wrong OCI platform"
     }
     var expanded = 0L
+    fun count(bytes: InputStream) {
+        val buffer = ByteArray(256 * 1024)
+        while (true) {
+            val size = bytes.read(buffer)
+            if (size < 0) break
+            expanded += size
+            require(expanded <= SliceBundle.MAX_EXPANDED_OCI) { "expanded layer envelope exceeded" }
+        }
+    }
     val layers = manifest.getValue("layers").jsonArray
     if (measured) require(layers.size in 1..128) { "invalid measured archive layer count" }
     for (entry in layers) {
@@ -116,16 +126,20 @@ private fun checkImage(dir: Path, expectedManifest: String, expectedId: String, 
             "application/vnd.oci.image.layer.v1.tar" -> expanded += Files.size(file)
             "application/vnd.oci.image.layer.v1.tar+gzip", "application/vnd.docker.image.rootfs.diff.tar.gzip" ->
                 Files.newInputStream(file, NOFOLLOW_LINKS).use { source ->
-                    GZIPInputStream(source, 256 * 1024).use { bytes ->
-                        val buffer = ByteArray(256 * 1024)
-                        while (true) {
-                            val size = bytes.read(buffer)
-                            if (size < 0) break
-                            expanded += size
-                            require(expanded <= SliceBundle.MAX_EXPANDED_OCI) { "expanded layer envelope exceeded" }
-                        }
-                    }
+                    GZIPInputStream(source, 256 * 1024).use(::count)
                 }
+            "application/vnd.oci.image.layer.v1.tar+zstd" -> {
+                // Do not expand to disk or let a crafted frame select unbounded decoder memory.
+                val decoder = ProcessBuilder("zstd", "-q", "-d", "-c", "-M128MB", "--", file.toString())
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                try {
+                    decoder.outputStream.close()
+                    decoder.inputStream.use(::count)
+                    require(decoder.waitFor() == 0) { "unmeasurable zstd layer" }
+                } finally {
+                    if (decoder.isAlive) decoder.destroyForcibly().waitFor()
+                }
+            }
             else -> error("unmeasurable OCI layer encoding")
         }
         require(expanded in 1..SliceBundle.MAX_EXPANDED_OCI) { "expanded image envelope exceeded" }

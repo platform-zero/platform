@@ -89,6 +89,13 @@ class SelectionRuntimeTest {
         for (wrong in listOf(measured.copy(expandedBytes = null), measured.copy(archiveBytes = SliceBundle.MAX_LARGE_OCI + 1))) {
             assertFailsWith<IllegalArgumentException> { selected.copy(images = mapOf(name to wrong)).checked() }
         }
+        val large = (1..6).associate { "large-$it" to process("large-$it") }
+        val oversized = release(1, large)
+        assertFailsWith<IllegalArgumentException> {
+            oversized.copy(images = oversized.images.mapValues {
+                it.value.copy(archiveBytes = SliceBundle.MAX_LARGE_OCI, expandedBytes = SliceBundle.MAX_EXPANDED_OCI)
+            }).checked()
+        }
         val source = Files.writeString(dir.resolve("input"), "bounded streaming fixture")
         assertFailsWith<IllegalArgumentException> { copyBounded(source, dir.resolve("output"), 5) }
         assertFailsWith<IllegalArgumentException> { sha256(source, 5) }
