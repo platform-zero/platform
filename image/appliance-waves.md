@@ -43,4 +43,8 @@ python3 image/test-appliance-waves.py "$out/w1/p0-debian13.qcow2" "$public_key" 
     "$out/w1/bundle" "$out/w2/bundle" "$out/w3/bundle" "$out/w4/bundle" --cold > "$out/proof.log" 2>&1
 ```
 
+Each output has a `graph-inputs.json` receipt and `graph-inputs.sig` outside the runtime bundle. Verify them with `openssl pkeyutl -verify -pubin -inkey "$public_key" -keyform DER -rawin -in "$out/w1/graph-inputs.json" -sigfile "$out/w1/graph-inputs.sig"` (repeat for each wave); the receipt binds the profile, fragment/config hashes, selected image pins and manifest hash.
+
 The runner uses one 2-vCPU, 2-GiB no-NIC VM at a time, fresh OVMF variables, a read-only release root, and a fresh 2–8 GiB source `P0SITE`. The first boot is release-only; subsequent probes inject diagnostic code, not state, through SMBIOS. Updates are verified signed bundles put into the offline inbox. `--cold` creates a separate encrypted backup and boots a new restored disk with no source disk or recovery key. Leave room for source, archive, and restored disk. Commands, manifest digests, serial logs, and witnesses are retained. The original ABI 1 cold-recovery path and its negative tests are separate; see [cold recovery](cold-recovery.md).
+
+The ten exercised services are appliance projections, not ten fully qualified canonical deployments. The remaining ledger rows distinguish local engineering gaps (e.g. a bounded initializer or a local synthetic fixture), missing reviewed artifacts or external inputs, and archive limits. Marking a row blocked is not a claim that the service cannot be integrated.

@@ -28,11 +28,26 @@ assert set(ledger["excluded"]) == {"worklane"} and "worklane" not in products
 assert {row["product"] for row in rows if row.get("excluded")} == {"keykeeper"}
 assert ledger["compatibilityIdentity"] == {"keykeeper": "private-openbao"}
 sequence = ["selected", "compiled", "booted", "functional", "recoveryTested"]
+profile_paths = ["release/p0-debian13-amd64.json", *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "release").glob("p0-appliance-wave*.json"))]
+covered = {row["applianceId"]: row["graphId"] for row in rows if "applianceId" in row}
+legacy = {"caddy": "private-caddy", "valkey": "shared-valkey-acl"}
+oci_pins = {record["product"]: record for record in load("release/downloaded-candidate-inventory.json")["images"]}
+for path in profile_paths:
+    for name, pin in load(path)["services"].items():
+        graph = Path("graph/appliance/p0-debian13-amd64") / name / f'r{pin["revision"]}'
+        fragment = load(graph / "fragment.yaml")
+        assert fragment["id"] == name and covered[name] == fragment.get("graphId", legacy.get(name))
+        assert (pin["source"], pin["id"]) == (oci_pins[name]["pinnedImage"], oci_pins[name]["imageId"])
+        assert hashlib.sha256((ROOT / graph / "fragment.yaml").read_bytes()).hexdigest() == pin["sha256"]
+        assert all(hashlib.sha256((ROOT / graph / asset).read_bytes()).hexdigest() == expected
+                   for asset, expected in fragment["files"].items())
 for row in rows:
     if "graphId" in row:
         graph_id = row["graphId"]
         declaration = load(row["source"])
         assert (declaration["id"], declaration["revision"], declaration["product"]) == (graph_id, row["revision"], row["product"])
+        assert row["processIds"] == [process["id"] for process in declaration["processes"]]
+        assert row["artifacts"] == declaration["artifacts"] and row["providers"] == declaration.get("providers", [])
         if graph_id in indexed:
             pin = indexed[graph_id]
             expected = ROOT / "graph/resources/fragments/v3" / pin["resource"]
@@ -44,7 +59,7 @@ for row in rows:
     assert set(evidence) == set(sequence[:len(evidence)]) and all(evidence.values())
     if evidence:
         assert row["applianceId"] in load(evidence["selected"])["services"]
-        assert not row.get("excluded")
+        assert not row.get("excluded") and not row.get("blocked")
     else:
-        assert row["blocker"]
+        assert row["blocker"] and bool(row.get("blocked")) != bool(row.get("excluded"))
 print(f"Reviewed appliance census: {len(products)} rows, {len(reviewed_graph)} graph revisions (no qualification claims)")
