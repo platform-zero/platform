@@ -61,13 +61,13 @@ class Client:
         cookie = response.getheader('Set-Cookie')
         if cookie:
             sid = cookie.split(';', 1)[0]
-            need(re.fullmatch(r'[A-Za-z0-9_]+=[A-Za-z0-9_-]{1,128}', sid) is not None, 'invalid native session cookie')
+            need(re.fullmatch(rf'QBT_SID_{self.port}=[A-Za-z0-9+/]{{32}}', sid) is not None, 'invalid native session cookie')
             self.cookie = sid
         return response.read(32769)
 
     def login(self, password):
-        need(self.request('auth/login', form={'username': 'p0operator', 'password': password}) in (b'Ok.', b'') and
-             self.cookie is not None, 'valid native credentials rejected')
+        self.request('auth/login', form={'username': 'p0operator', 'password': password}, expected=204)
+        need(self.cookie is not None, 'valid native login did not issue a session')
         prefs = json.loads(self.request('app/preferences'))
         need(all(prefs[k] is False for k in ('dht', 'pex', 'lsd', 'upnp', 'bypass_local_auth', 'bypass_auth_subnet_whitelist_enabled',
                                              'resolve_peer_host_names')),
@@ -76,12 +76,13 @@ class Client:
              prefs['web_ui_host_header_validation_enabled'] is True and prefs['web_ui_csrf_protection_enabled'] is True,
              'unexpected Web UI policy')
 
-    def add(self, torrent):
+    def add(self, torrent, info_hash):
         boundary = 'p0-closed-torrent'
         raw = (f'--{boundary}\r\nContent-Disposition: form-data; name="torrents"; filename="fixture.torrent"\r\n'
                'Content-Type: application/x-bittorrent\r\n\r\n').encode() + torrent + f'\r\n--{boundary}--\r\n'.encode()
-        need(self.request('torrents/add', raw=raw, mime='multipart/form-data; boundary=' + boundary) != b'Fails.',
-             'native API refused fixture torrent')
+        result = json.loads(self.request('torrents/add', raw=raw, mime='multipart/form-data; boundary=' + boundary))
+        need(result == {'success_count': 1, 'failure_count': 0, 'pending_count': 0, 'added_torrent_ids': [info_hash]},
+             'native API did not add exactly the fixture torrent')
 
 
 def eventually(predicate, attempts=35):
@@ -143,14 +144,15 @@ def observe(path, origin):
             if origin:
                 seeder = Client(wire, 8089)
                 eventually(lambda: (seeder.login(password), True)[1], attempts=8)
-                seeder.add(torrent)
+                seeder.add(torrent, info_hash)
                 eventually(lambda: state(seeder).get('progress') == 1)
-                client.add(torrent)
+                client.add(torrent, info_hash)
                 eventually(lambda: state(client).get('progress') == 0)
                 for peer in (seeder, client):
                     trackers = json.loads(peer.request('torrents/trackers?hash=' + info_hash))
                     need(all(t['url'].startswith('** [') and t['url'].endswith('] **') for t in trackers), 'non-local tracker found')
-                client.request('torrents/addPeers', form={'hashes': info_hash, 'peers': '127.0.0.1:16882'})
+                result = json.loads(client.request('torrents/addPeers', form={'hashes': info_hash, 'peers': '127.0.0.1:16882'}))
+                need(result == {info_hash: {'added': 1, 'failed': 0}}, 'native API did not add the single explicit peer')
 
             def transferred():
                 s = state(client)
