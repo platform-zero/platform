@@ -1,0 +1,30 @@
+[Unit]
+Description=P0 slice valkey
+RequiresMountsFor=/var/lib/p0
+
+[Container]
+ContainerName=p0-slice-valkey
+Image={{IMAGE_ID}}
+Pull=never
+User=10000:10000
+NoNewPrivileges=true
+DropCapability=all
+ReadOnly=true
+Notify=healthy
+HealthInterval=2s
+HealthTimeout=2s
+HealthRetries=3
+HealthStartPeriod=30s
+HealthOnFailure=kill
+Network=none
+Volume=/run/p0-slice/valkey.conf:/etc/valkey.conf:ro
+Volume=/var/lib/p0/state/valkey:/data:rw
+Entrypoint=/usr/local/bin/valkey-server
+Exec=/etc/valkey.conf
+StopTimeout=30
+HealthCmd=valkey-cli ping | grep -qx PONG
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=90
+TimeoutStopSec=45

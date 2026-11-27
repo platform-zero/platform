@@ -1,0 +1,30 @@
+[Unit]
+Description=P0 slice caddy
+RequiresMountsFor=/var/lib/p0
+
+[Container]
+ContainerName=p0-slice-caddy
+Image={{IMAGE_ID}}
+Pull=never
+User=10000:10000
+NoNewPrivileges=true
+DropCapability=all
+ReadOnly=true
+Notify=healthy
+HealthInterval=2s
+HealthTimeout=2s
+HealthRetries=3
+HealthStartPeriod=30s
+HealthOnFailure=kill
+AddCapability=NET_BIND_SERVICE
+Network=bridge
+PublishPort=127.0.0.1:8080:8080
+Volume=/run/p0-slice/Caddyfile:/etc/caddy/Caddyfile:ro
+Entrypoint=/usr/bin/caddy
+Exec=run --config /etc/caddy/Caddyfile --adapter caddyfile
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:8080/healthz
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=90
+TimeoutStopSec=45
