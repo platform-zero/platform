@@ -37,7 +37,7 @@ def proof(work, root, bundle, cold, service, small):
     print(f"host available={available} KiB; {service} archive {image['archiveBytes']} bytes; expanded {image['expandedBytes']} bytes", flush=True)
     root_hash = digest(root)
     if small:
-        boot(work, root, site, "refused", "insufficient site disk for measured OCI import")
+        boot(work, root, site, "refused", "insufficient site disk for measured OCI import", memory_mib=3072)
         call(["e2fsck", "-fn", site])
         entries = call(["debugfs", "-R", "ls -p /", site], capture=True)
         need("/active/" not in entries and digest(root) == root_hash, "refused site admitted a release or changed its root")
@@ -67,7 +67,9 @@ def proof(work, root, bundle, cold, service, small):
         call([HERE / "cold-site.py", "backup", site, recipient, archive])
         call([HERE / "cold-site.py", "restore", archive, identity, restored])
         need(not site.samefile(restored) and digest(restored) == source_hash, "invalid cold restore")
+        boot(work, root, restored, "restore-release", admission, memory_mib=3072)
         need(observe(restored, "restore") == item and digest(site) == source_hash, "restored fixture or source changed")
+        call(["e2fsck", "-fn", restored])
         print(f"source SHA-256 unchanged {source_hash}", flush=True)
     need(digest(root) == root_hash, "release root changed")
     print(f"PASS: {service} authenticated fixture, anonymous denial, retained state and unchanged root", flush=True)
