@@ -5,7 +5,7 @@ import net.datamancy.appliance.contracts.UnitBundle
 import net.datamancy.platform.PrivateQuadlets
 import net.datamancy.platform.ReleaseLocks
 
-/** Retains the legacy full-selection admission; a slice needs its own reviewed profile. */
+/** Legacy full-selection admission; the appliance profile is compiled by :compiler:slice. */
 fun main(args: Array<String>) {
     require(args.size == 6) { "usage: p0-compiler LOCK CHECKSUM SIGNATURE TRUSTED_KEY APPROVED_HOSTS GUEST_STORE_ROOT" }
     val (lock, digest) = ReleaseLocks.validate(Path.of(args[0]), Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), Path.of(args[4]))

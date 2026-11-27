@@ -1,0 +1,13 @@
+[Unit]
+Description=Admit and start the P0 appliance slice
+RequiresMountsFor=/var/lib/p0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/p0/bin/p0-runtime boot
+TimeoutStartSec=15min
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target
