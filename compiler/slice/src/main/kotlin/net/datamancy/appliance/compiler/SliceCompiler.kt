@@ -120,7 +120,10 @@ private fun renderSlice(images: Map<String, SliceImage>, message: String): Map<S
         TimeoutStopSec=45
     """.trimIndent() + "\n"
     return linkedMapOf(
+        // The pinned Caddy executable carries cap_net_bind_service=ep. Linux rejects exec
+        // when that file capability is outside the bounding set, even for our high port.
         "p0-slice-caddy.container" to unit("caddy", """
+            AddCapability=NET_BIND_SERVICE
             Network=bridge
             PublishPort=127.0.0.1:8080:8080
             Volume=/run/p0-slice/Caddyfile:/etc/caddy/Caddyfile:ro

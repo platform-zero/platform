@@ -24,6 +24,19 @@ fakeroot -- bash -eu -c '
     setcap cap_net_bind_service=ep "$1/usr/bin/podman"
     tar --numeric-owner --xattrs --xattrs-include="*" -C "$1" -cf "$2" .
 ' bash "$root" "$work/base.tar"
+# Model the mode-000 account database backups that a real Debian bootstrap can leave.
+python3 - "$work/base.tar" <<'PY'
+import io
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], 'a') as archive:
+    for name in ('./etc/shadow-', './etc/gshadow-'):
+        entry = tarfile.TarInfo(name)
+        data = b'fixture database backup\n'
+        entry.mode, entry.size = 0, len(data)
+        archive.addfile(entry, io.BytesIO(data))
+PY
 base_sha=$(sha256sum "$work/base.tar" | cut -d' ' -f1)
 python3 - "$seed" <<'PY'
 import hashlib
@@ -79,6 +92,11 @@ cmp "$root/boot/initrd.img-fixture" "$work/extracted/initrd.img"
 squash=$work/extracted/filesystem.squashfs
 unsquashfs -cat "$squash" etc/fstab > "$work/fstab"
 cmp "$here/guest/fstab" "$work/fstab"
+unsquashfs -ll "$squash" etc > "$work/etc-listing"
+if grep -Eq '/(shadow|gshadow)-$' "$work/etc-listing"; then
+    echo 'stock account database backup unexpectedly shipped' >&2
+    exit 1
+fi
 unsquashfs -cat "$squash" usr/share/p0/seed/bundle.json > "$work/bundle.json"
 cmp "$seed/bundle.json" "$work/bundle.json"
 unsquashfs -cat "$squash" etc/p0/trust.der > "$work/installed-trust.der"

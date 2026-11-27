@@ -46,6 +46,8 @@ tar --extract --file "$work/base.tar" --numeric-owner --same-permissions --xattr
 ( source "$root/etc/os-release"; [[ $ID == debian && $VERSION_ID == 13 ]] )
 [[ -x $root/usr/bin/podman && -x $root/usr/lib/systemd/system-generators/podman-system-generator ]]
 [[ ! -e $root/opt/p0 && ! -e $root/etc/p0 && ! -e $root/usr/share/p0 ]]
+# Stock Debian may leave mode-000 password database backups. They are not appliance inputs.
+rm -f -- "$root/etc/shadow-" "$root/etc/gshadow-"
 cp -a -- "$stage/." "$root/"
 install -d -m 0755 "$root/var/lib/p0" "$root/etc/containers" "$root/etc/systemd/system/multi-user.target.wants"
 install -m 0644 "$here/guest/storage.conf" "$root/etc/containers/storage.conf"
@@ -62,7 +64,7 @@ install -m 0644 "${kernels[0]}" "$media/live/vmlinuz"
 install -m 0644 "$root/boot/initrd.img-$kernel" "$media/live/initrd.img"
 # Kernel and initrd are on the boot media, not duplicated in the squashfs.
 env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$media/live/filesystem.squashfs" -noappend -comp gzip -processors 1 \
-    -mkfs-time "$epoch" -all-time "$epoch" -e boot
+    -exit-on-error -mkfs-time "$epoch" -all-time "$epoch" -e boot
 
 if [[ $output == *.qcow2 ]]; then
     "$here/make-uefi-qcow2.sh" "$media/live" "$epoch" "$output"
