@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Rootless offline tests using real age and ext4. Set TMPDIR to a private disk-backed path."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOL = Path(__file__).with_name("cold-site.py")
+
+
+class ColdSiteTest(unittest.TestCase):
+    def setUp(self):
+        os.umask(0o077)
+        workspace = tempfile.TemporaryDirectory(prefix="p0-cold-test-")
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        self.raw = self.root / "source.raw"
+        self.archive = self.root / "site.age"
+        self.target = self.root / "restored.raw"
+        self.identity = self.root / "identity.txt"
+        self.recipient = self.key(self.identity)
+        with self.raw.open("wb") as disk:
+            disk.truncate(8 * 1024**2)
+        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-L", "P0SITE", str(self.raw)], check=True)
+
+    def key(self, name):
+        subprocess.run(["age-keygen", "-o", str(name)], check=True, capture_output=True)
+        return subprocess.check_output(["age-keygen", "-y", str(name)], text=True).strip()
+
+    def call(self, *args, error=None):
+        result = subprocess.run([sys.executable, str(TOOL), *map(str, args)], text=True, capture_output=True, timeout=20)
+        if error is None:
+            self.assertEqual(0, result.returncode, result.stderr)
+        else:
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn(error, result.stderr)
+        return result
+
+    def backup(self, **kwargs):
+        return self.call("backup", self.raw, self.recipient, self.archive, **kwargs)
+
+    def restore(self, **kwargs):
+        return self.call("restore", self.archive, self.identity, self.target, **kwargs)
+
+    def rejects_without_publish(self, archive, key):
+        before = set(self.root.iterdir())
+        result = self.call("restore", archive, key, self.target, error="age failed")
+        self.assertNotIn("AGE-SECRET", result.stdout + result.stderr)
+        self.assertEqual(before, set(self.root.iterdir()))
+        self.assertFalse(self.target.exists())
+
+    def test_byte_exact_standalone_round_trip_and_no_overwrite(self):
+        self.backup()
+        self.restore()
+        self.assertEqual(self.raw.read_bytes(), self.target.read_bytes())
+        self.assertNotEqual(self.raw.stat().st_ino, self.target.stat().st_ino)
+        for path in (self.archive, self.target):
+            self.assertEqual(0o600, path.stat().st_mode & 0o777)
+        with self.target.open("r+b") as f:
+            f.write(b"sentinel")
+        self.restore(error="output already exists")
+        self.assertEqual(b"sentinel", self.target.read_bytes()[:8])
+        ciphertext = self.archive.read_bytes()
+        self.backup(error="output already exists")
+        self.assertEqual(ciphertext, self.archive.read_bytes())
+
+    def test_wrong_identity_and_late_tamper_publish_nothing(self):
+        self.backup()
+        wrong = self.root / "wrong.txt"
+        self.key(wrong)
+        self.rejects_without_publish(self.archive, wrong)
+        broken = self.root / "tampered.age"
+        shutil.copyfile(self.archive, broken)
+        with broken.open("r+b") as f:
+            f.seek(-1, os.SEEK_END)  # Real age may have emitted earlier authenticated chunks.
+            byte = f.read(1)
+            f.seek(-1, os.SEEK_END)
+            f.write(bytes([byte[0] ^ 1]))
+        self.rejects_without_publish(broken, self.identity)
+
+    def test_open_source_and_dirty_journal_rejected(self):
+        with self.raw.open("rb"):
+            self.backup(error="source is active")
+        self.assertFalse(self.archive.exists())
+        with self.raw.open("r+b") as f:
+            f.seek(1024 + 0x60)
+            byte = f.read(1)
+            f.seek(-1, os.SEEK_CUR)
+            f.write(bytes([byte[0] | 4]))  # Needs journal replay.
+        self.backup(error="not clean")
+        self.assertFalse(self.archive.exists())
+
+    def test_authenticated_but_not_site_and_existing_link_rejected(self):
+        with self.archive.open("wb") as out:
+            subprocess.run(["age", "-r", self.recipient], input=b"not a disk", stdout=out, check=True)
+        self.restore(error="P0SITE raw size")
+        self.assertFalse(self.target.exists())
+        self.target.symlink_to(self.root / "nonexistent")
+        self.restore(error="output already exists")
+        self.assertTrue(self.target.is_symlink())
+
+
+if __name__ == "__main__":
+    unittest.main()
