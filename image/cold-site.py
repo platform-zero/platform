@@ -16,7 +16,7 @@ import sys
 from contextlib import contextmanager
 
 MIN_RAW = 4 * 1024**2
-MAX_RAW = 8 * 1024**3
+MAX_RAW = 12 * 1024**3
 # Binary age records add a 16-byte tag per 64 KiB, plus a small header.
 MAX_ARCHIVE = MAX_RAW + 4 * 1024**2
 
@@ -76,7 +76,7 @@ def cold_lease(fd):
 def check_site(fd):
     """Check the partitionless ext4 envelope and clean/unmounted markers, not an fsck."""
     size = os.fstat(fd).st_size
-    require(MIN_RAW <= size <= MAX_RAW and size % 512 == 0, "P0SITE raw size must be 4 MiB–8 GiB, sector aligned")
+    require(MIN_RAW <= size <= MAX_RAW and size % 512 == 0, "P0SITE raw size must be 4 MiB–12 GiB, sector aligned")
     sb = os.pread(fd, 1024, 1024)
     require(len(sb) == 1024, "missing ext4 superblock")
 
@@ -131,6 +131,11 @@ def new_output(path):
             os.fsync(parent)
 
 
+def reserve(fd, size):
+    fs = os.fstatvfs(fd)
+    require(fs.f_bavail * fs.f_frsize >= size + 4 * 1024**2, "insufficient disk reserve for cold output")
+
+
 def backup(source, recipient, output):
     require(re.fullmatch(r"age1[0-9a-z]{58}", recipient), "use one native age X25519 recipient")
     with opened(source, os.O_RDWR | os.O_NONBLOCK) as raw:
@@ -138,6 +143,8 @@ def backup(source, recipient, output):
         with new_output(output) as target:
             with cold_lease(raw):
                 check_site(raw)
+                raw_size = os.fstat(raw).st_size
+                reserve(target, raw_size + (raw_size // (64 * 1024) + 1) * 16)
                 age(["--encrypt", "--recipient", recipient], source=raw, target=target)
                 require(fcntl.fcntl(raw, fcntl.F_GETLEASE) == fcntl.F_WRLCK, "cold lease was broken")
 
@@ -145,12 +152,14 @@ def backup(source, recipient, output):
 def restore(archive, identity, output):
     read_only = os.O_RDONLY | os.O_NONBLOCK
     with opened(archive, read_only) as encrypted, opened(identity, read_only) as key:
-        require(0 < check_private(encrypted).st_size <= MAX_ARCHIVE, "invalid archive size")
+        size = check_private(encrypted).st_size
+        require(0 < size <= MAX_ARCHIVE, "invalid archive size")
         require(check_private(key).st_size <= 4096, "expected a native age identity file")
         lines = [line for line in os.pread(key, 4097, 0).splitlines() if line and not line.startswith(b"#")]
         require(len(lines) == 1 and re.fullmatch(rb"AGE-SECRET-KEY-1[0-9A-Z]{58}", lines[0]),
                 "expected a native age X25519 identity file")
         with new_output(output) as target:
+            reserve(target, size)
             age(["--decrypt", "--identity", f"/proc/self/fd/{key}"], source=encrypted, target=target, pass_fds=(key,))
             check_site(target)
 
