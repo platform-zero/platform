@@ -59,7 +59,7 @@ def powerdown(path):
                         break
 
 
-def diagnostics(phase):
+def diagnostics(phase, observer):
     unit = f"""[Unit]
 Description=Test-only encrypted recovery observer
 ConditionPathExists=!/etc/initrd-release
@@ -76,7 +76,7 @@ TimeoutStartSec=45
     credentials = {
         "systemd.extra-unit.p0-cold-observe.service": unit.encode(),
         "systemd.unit-dropin.multi-user.target": b"[Unit]\nWants=p0-cold-observe.service\n",
-        "p0-cold-script": (HERE / "tests/cold-site-probe.sh").read_bytes(),
+        "p0-cold-script": observer.read_bytes(),
     }
     args = []
     for name, value in credentials.items():
@@ -84,7 +84,7 @@ TimeoutStartSec=45
     return args
 
 
-def boot(w, root, disk, name, marker, phase=None, while_running=None):
+def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None):
     qmp = w / (name + ".sock")
     need(len(os.fsencode(qmp)) < 108, "run path too long for QMP socket")
     variables = w / (name + ".vars.fd")
@@ -98,7 +98,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None):
             "-drive", f"if=virtio,format=qcow2,readonly=on,file={root}",
             "-drive", f"if=virtio,format=raw,file={disk}"]
     if phase:
-        args += diagnostics(phase)
+        args += diagnostics(phase, observer or HERE / "tests/cold-site-probe.sh")
     (w / (name + ".command.json")).write_text(json.dumps(args, indent=2) + "\n")
     print(f"boot: {name} ({'diagnostic' if phase else 'release only'}), command in {name}.command.json", flush=True)
     with (w / (name + ".qemu.log")).open("wb") as errors:
@@ -110,8 +110,9 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None):
                 if serial.exists():
                     need(serial.stat().st_size <= 1024**2, f"guest {name} exceeded serial log bound")
                     # Require the complete line; a marker alone can arrive before its fields.
-                    matches = [line for line in serial.read_bytes().decode(errors="replace").split("\n")[:-1]
-                               if marker in line]
+                    lines = serial.read_bytes().decode(errors="replace").split("\n")[:-1]
+                    need(not any("P0-WAVE diagnostic failed line=" in line for line in lines), f"observer {name} failed; see {serial}")
+                    matches = [line for line in lines if marker in line]
                     if matches:
                         evidence = matches[-1].rstrip("\r")
                         break
