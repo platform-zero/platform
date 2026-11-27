@@ -1,6 +1,6 @@
 # Progressive appliance selections
 
-`release/appliance-coverage.json` tracks reviewed graph identities, their backing closure, and evidence by stage. Selection is not boot coverage, a health response is not a functional test, and none of these private projections count toward the historical release qualification cycles. Worklane and the archived Keykeeper application are excluded; the Keykeeper compatibility identity points at `private-openbao`, whose native provisioning is not yet in the appliance.
+`release/appliance-coverage.json` tracks reviewed graph identities, their backing closure, and evidence by stage. Selection is not boot coverage, a health response is not a functional test, and none of these private projections count toward the historical release qualification cycles. Worklane and the archived Keykeeper application are excluded; the Keykeeper compatibility identity points at `private-openbao`. See [the direct wave-7 seed and standalone OpenBao proof](appliance-seed.md) for the newer path.
 
 | Wave | Added to Caddy and Valkey | Functional witness |
 |---|---|---|
