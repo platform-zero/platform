@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
 # Assemble only the Debian base, guest runtime, public trust key and admitted seed.
 set -euo pipefail
-[[ $# == 7 ]] || { echo 'usage: build-debian13.sh BASE_TAR BASE_SHA256 RUNTIME_DIST SEED_DIR PUBLIC_KEY_DER EPOCH OUTPUT_ISO' >&2; exit 2; }
+[[ $# == 7 ]] || { echo 'usage: build-debian13.sh BASE_TAR BASE_SHA256 RUNTIME_DIST SEED_DIR PUBLIC_KEY_DER EPOCH OUTPUT.qcow2|OUTPUT.iso' >&2; exit 2; }
 base=$1 expected=$2 runtime=$3 seed=$4 key=$5 epoch=$6 output=$7
-[[ $EUID == 0 && $expected =~ ^[a-f0-9]{64}$ && $epoch =~ ^[1-9][0-9]{8,9}$ && ! -e $output && ! -L $output ]]
+case $output in
+    *.qcow2|*.iso) ;;
+    *) echo 'output must end in .qcow2 or .iso' >&2; exit 2 ;;
+esac
+[[ $expected =~ ^[a-f0-9]{64}$ && $epoch =~ ^[1-9][0-9]{8,9}$ && $epoch -ge 315532800 && $epoch -le 4294967295 && ! -e $output && ! -L $output ]]
+# Emulate ownership and device nodes while unpacking/repacking the pinned tar. No mounts or chroot.
+if (( EUID != 0 )); then
+    exec fakeroot -- "$0" "$@"
+fi
 export LC_ALL=C TZ=UTC
 umask 022
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d)
 iso_temp=
 trap 'rm -rf -- "$work"; [[ -z $iso_temp ]] || rm -f -- "$iso_temp"' EXIT
-iso_temp=$(mktemp --tmpdir="$(dirname -- "$output")" .p0-iso.XXXXXXXX)
 cp --reflink=auto -- "$base" "$work/base.tar"
 [[ $(sha256sum < "$work/base.tar") == "$expected  -" ]] || { echo 'Debian base checksum mismatch' >&2; exit 1; }
-mkdir -- "$work/root" "$work/iso"
+mkdir -p -- "$work/root" "$work/media/live"
 root=$work/root
-iso=$work/iso
+media=$work/media
 stage=$work/payload
 # Verify the staged inputs, then copy those exact bytes without importing OCI on the host.
 install -D -m 0755 "$runtime/bin/p0-runtime" "$stage/opt/p0/bin/p0-runtime"
@@ -33,7 +40,8 @@ for name in bundle.json bundle.sig caddy.oci valkey.oci; do
     install -D -m 0644 "$seed/$name" "$stage/usr/share/p0/seed/$name"
 done
 "$stage/opt/p0/bin/p0-runtime" verify "$stage/usr/share/p0/seed" "$stage/etc/p0/trust.der"
-tar --extract --file "$work/base.tar" --numeric-owner --same-permissions --xattrs --xattrs-include='*' --acls --directory "$root"
+# Preserve owners, modes, device nodes and xattrs. POSIX ACLs are not part of the SquashFS root format.
+tar --extract --file "$work/base.tar" --numeric-owner --same-permissions --xattrs --xattrs-include='*' --directory "$root"
 # shellcheck disable=SC1091
 ( source "$root/etc/os-release"; [[ $ID == debian && $VERSION_ID == 13 ]] )
 [[ -x $root/usr/bin/podman && -x $root/usr/lib/systemd/system-generators/podman-system-generator ]]
@@ -47,23 +55,30 @@ for name in p0-appliance.service p0-update.service; do
     ln -s "../$name" "$root/etc/systemd/system/multi-user.target.wants/$name"
 done
 install -m 0644 "$here/guest/fstab" "$root/etc/fstab"
-install -d -m 0755 "$iso/live" "$iso/isolinux"
 kernels=("$root/boot/"vmlinuz-*)
 [[ ${#kernels[@]} == 1 && -f ${kernels[0]} ]]
 kernel=${kernels[0]##*/vmlinuz-}
-install -m 0644 "${kernels[0]}" "$iso/live/vmlinuz"
-install -m 0644 "$root/boot/initrd.img-$kernel" "$iso/live/initrd.img"
-install -m 0644 "$root/usr/lib/ISOLINUX/isolinux.bin" "$iso/isolinux/isolinux.bin"
-install -m 0644 "$root/usr/lib/syslinux/modules/bios/ldlinux.c32" "$iso/isolinux/ldlinux.c32"
-install -m 0644 "$here/guest/isolinux.cfg" "$iso/isolinux/isolinux.cfg"
+install -m 0644 "${kernels[0]}" "$media/live/vmlinuz"
+install -m 0644 "$root/boot/initrd.img-$kernel" "$media/live/initrd.img"
 # Kernel and initrd are on the boot media, not duplicated in the squashfs.
-env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$iso/live/filesystem.squashfs" -noappend -comp gzip -processors 1 \
+env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$media/live/filesystem.squashfs" -noappend -comp gzip -processors 1 \
     -mkfs-time "$epoch" -all-time "$epoch" -e boot
+
+if [[ $output == *.qcow2 ]]; then
+    "$here/make-bios-qcow2.sh" "$media/live" "$root/usr/lib/syslinux/mbr/mbr.bin" "$epoch" "$output"
+    exit
+fi
+
+iso_temp=$(mktemp --tmpdir="$(dirname -- "$output")" .p0-iso.XXXXXXXX)
+install -d -m 0755 "$media/isolinux"
+install -m 0644 "$root/usr/lib/ISOLINUX/isolinux.bin" "$media/isolinux/isolinux.bin"
+install -m 0644 "$root/usr/lib/syslinux/modules/bios/ldlinux.c32" "$media/isolinux/ldlinux.c32"
+install -m 0644 "$here/guest/isolinux.cfg" "$media/isolinux/isolinux.cfg"
 stamp=$(date -u -d "@$epoch" +%Y%m%d%H%M%S00)
 SOURCE_DATE_EPOCH=$epoch xorriso -as mkisofs -R -V P0DEBIAN13 \
     --modification-date="$stamp" --set_all_file_dates "$stamp" \
     -b isolinux/isolinux.bin -c isolinux/boot.cat -no-emul-boot -boot-load-size 4 -boot-info-table \
-    -o "$iso_temp" "$iso"
+    -o "$iso_temp" "$media"
 chmod 0644 "$iso_temp"
 ln -T -- "$iso_temp" "$output" # publish atomically, never clobber an existing output
 sha256sum -- "$output"

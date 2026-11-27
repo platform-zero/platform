@@ -10,7 +10,7 @@ Source implementation and historical component evidence are not full-stack quali
 - `compiler/`: off-guest full-selection compiler; `compiler/slice/` separately compiles and signs the Debian 13 Caddy/Valkey slice.
 - `contracts/`: separate unit-interchange and signed appliance-bundle contracts.
 - `runtime/`: guest slice admission and update, with the legacy inspect command; no graph or qualifier dependency.
-- [`image/`](image/README.md): Debian 13 image assembly, separate site disk, and signed bundle update instructions.
+- [`image/`](image/README.md): Debian 13 BIOS QCOW2 root assembly, separate site disk, and signed bundle update instructions.
 - `qualification/`: external Acceptance build with its own release criteria.
 - The root build still assembles the legacy controller from `src/` and `*/compat/`; it is not the appliance guest runtime.
 - `release/`: selected source inventories and provenance; not proof of native readiness.
