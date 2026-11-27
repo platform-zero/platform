@@ -4,16 +4,16 @@ The `p0-debian13-amd64` profile is Caddy and Valkey only. Caddy serves a compile
 
 ## Compile and assemble off-guest
 
-Use Java 21, `skopeo`, `jq`, and OpenSSL for bundle compilation. For unprivileged QCOW2 assembly on Debian 13, use `fakeroot`, `squashfs-tools`, `fdisk` (`sfdisk`), `dosfstools`, `grub-common`, `grub-efi-amd64-bin`, `mtools`, and `qemu-utils`. Pin builder tool versions as well as the reviewed base tar containing the kernel and matching live-boot initrd. To prepare a new base, the separate `build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR` recipe needs a root-capable amd64 Debian **build environment** with `mmdebstrap` and the Debian archive keyring; assembly from a pinned tar does not run that recipe or need host privileges. Write the base tar to a disk-backed build volume (for example `/var/tmp` on a build VM with a small `/tmp` tmpfs); the recipe stages the Debian tree and initramfs next to the output. Record the `trixie` and `trixie-security` snapshot timestamps, exact input checksums, epoch and tool versions. The checked-in OCI pins are selected linux/amd64 manifests and image IDs from `release/downloaded-candidate-inventory.json`, not tags or an index digest.
+Use Java 21, `skopeo`, `jq`, and OpenSSL for release preparation. Choose an existing private disk-backed `$out` directory (`umask 077`); do not use a tmpfs for the base tar, OCI archives, or image builds. For unprivileged QCOW2 assembly on Debian 13, use `fakeroot`, `squashfs-tools`, `fdisk` (`sfdisk`), `dosfstools`, `grub-common`, `grub-efi-amd64-bin`, `mtools`, and `qemu-utils`. Pin builder tool versions as well as the reviewed base tar containing the kernel and matching live-boot initrd. To prepare a new base, the separate `build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR` recipe needs a root-capable amd64 Debian **build environment** with `mmdebstrap` and the Debian archive keyring; assembly from a pinned tar does not run that recipe or need host privileges. Write the base tar to a disk-backed build volume (for example `/var/tmp` on a build VM with a small `/tmp` tmpfs); the recipe stages the Debian tree and initramfs next to the output. Record the `trixie` and `trixie-security` snapshot timestamps, exact input checksums, epoch and tool versions. The checked-in OCI pins are selected linux/amd64 manifests and image IDs from `release/downloaded-candidate-inventory.json`, not tags or an index digest.
 
 ```sh
 ./gradlew :compiler:slice:installDist :runtime:installDist
 profile=release/p0-debian13-amd64.json
-compiler=compiler/slice/build/install/p0-slice-compiler/bin/p0-slice-compiler
+graph=graph/appliance/p0-debian13-amd64
 runtime=runtime/build/install/p0-runtime
 mkdir -p "$out/oci"
 for service in caddy valkey; do
-    ref=$(jq -er --arg s "$service" '.[$s].source' "$profile") || exit 1
+    ref=$(jq -er --arg s "$service" '.services[$s].source' "$profile") || exit 1
     skopeo --override-os linux --override-arch amd64 copy --preserve-digests \
         "docker://$ref" "oci-archive:$out/oci/$service.oci" || exit 1
 done
@@ -21,13 +21,16 @@ done
 # One-time release trust setup, in a private off-guest directory. Reuse the key for updates.
 (umask 077; openssl genpkey -algorithm ED25519 -outform DER -out "$signing_key")
 openssl pkey -inform DER -in "$signing_key" -pubout -outform DER -out "$public_key"
-"$compiler" "$profile" "$out/oci" 1 'P0 slice 1' "$signing_key" "$out/seed"
-"$runtime/bin/p0-runtime" verify "$out/seed" "$public_key"
-
 # Use the separately recorded, reviewed base.tar and its checksum. Run assembly unprivileged.
-image/build-debian13.sh "$out/base.tar" "$base_sha256" "$runtime" "$out/seed" \
-    "$public_key" "$epoch" "$out/p0-debian13.qcow2"
+image/build-profile.sh image "$profile" "$graph" "$out/oci" 1 "$signing_key" "$out/initial" \
+    "$out/base.tar" "$base_sha256" "$public_key" "$epoch"
+# Output: initial/p0-debian13.qcow2, initial/bundle/, and the off-guest graph receipt.
+"$runtime/bin/p0-runtime" verify "$out/initial/bundle" "$public_key"
 ```
+
+The release profile selects exactly two graph revisions under `graph/appliance/p0-debian13-amd64/`. Profile pins bind the fragment bytes, which in turn bind the template bytes. The off-guest planner uses the canonical restricted YAML parser, dependency ordering and typed template evaluator. ABI 1 allows only the reviewed isolated templates and a short literal Caddy response; no other products, dependency edges or arbitrary unit directives are admitted. Keep this reviewed graph and profile with the release.
+
+Both build modes write `graph-inputs.json` and `graph-inputs.sig` **beside**, not inside, the four-member `bundle/`. The signed receipt records profile and resource SHA-256 hashes, revisions and OCI pins, and the SHA-256 of the exact signed bundle manifest (which binds OCI archive bytes). Verify the receipt with `openssl pkeyutl -verify -pubin -keyform DER -inkey "$public_key" -rawin -in graph-inputs.json -sigfile graph-inputs.sig` from the release output directory and compare its `bundleSha256` to `sha256sum bundle/bundle.json`. These are release-side records, not guest admission inputs.
 
 If OCI conversion cannot preserve a selected digest, stop; do not silently substitute a tag or a rewritten manifest. The compiler verifies the manifest, config and layer digests/sizes off-guest and signs exact manifest bytes binding both archive checksums and the generated Quadlets and handlers. The image assembler admits the seed with the specified public key. It copies only the runtime distribution allowlist, the public key and seed onto the Debian base. It does not run Podman on the build host or copy the compiler, graph or qualifier. The private key is never a builder input.
 
@@ -41,7 +44,14 @@ Attach exactly one ext4 disk labelled `P0SITE`. Provision it offline with a root
 
 `p0-appliance.service` admits the root image's seed on first boot. The site disk keeps `site-id`, `state/valkey/`, the signed releases in `bundles/`, an `active` digest pointer, and a separate disposable Podman `oci/` cache. Do not edit the pointer, reuse an identity across sites, or modify the disk with the guest running.
 
-Compile the next bundle with a higher sequence (e.g. `2` and `'P0 slice 2'`), using the same trust key. With the VM off, stage the four bundle members in `inbox/` on the site disk; the guest's `p0-update.service` applies it on boot. An operator who already has authorized guest root access can instead run `/opt/p0/bin/p0-runtime update BUNDLE_DIR` without rebooting. Remove or replace an old inbox when staging another update. No root image rebuild is involved.
+To change the response, create a new Caddy graph revision (copy `caddy/r1` to `caddy/r2`, then change `revision` and `response` in its `fragment.yaml`, leaving the templates untouched). Review the new fragment and update only Caddy's `revision` and fragment `sha256` pin in the release profile. The response is never passed as a CLI argument. Compile with the same signing key and a higher sequence:
+
+```sh
+image/build-profile.sh bundle "$profile" "$graph" "$out/oci" 2 "$signing_key" "$out/next"
+"$runtime/bin/p0-runtime" verify "$out/next/bundle" "$public_key"
+```
+
+With the VM off, stage only the four members of `next/bundle/` in `inbox/` on the site disk; the guest's `p0-update.service` applies it on boot. An operator who already has authorized guest root access can instead run `/opt/p0/bin/p0-runtime update BUNDLE_DIR` without rebooting. Remove or replace an old inbox when staging another update. No root image rebuild is involved.
 
 The runtime checks the signature, ABI, archive checksums and imported image identifiers before switching. It rejects a lower or conflicting sequence and treats the same admitted bundle as a no-op. ABI 1 freezes Valkey's image, unit and data settings across an update. Both services are restarted; the runtime commits the active digest only after both report healthy via Quadlet. On activation failure it attempts to restart the previous bundle and does not revert Valkey data. An interrupted pre-commit switch uses the previous digest at the next boot. Disk writes are trusted local state; this is not protection against a root attacker, disk rollback or a compromised signing key. Keep the signing key offline: a valid signature authorizes system Quadlets. Automatic key rotation and bundle/cache pruning are out of scope.
 

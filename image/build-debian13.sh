@@ -15,7 +15,7 @@ fi
 export LC_ALL=C TZ=UTC
 umask 022
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-work=$(mktemp -d)
+work=$(mktemp -d --tmpdir="$(dirname -- "$output")" .p0-image.XXXXXXXX)
 iso_temp=
 trap 'rm -rf -- "$work"; [[ -z $iso_temp ]] || rm -f -- "$iso_temp"' EXIT
 cp --reflink=auto -- "$base" "$work/base.tar"

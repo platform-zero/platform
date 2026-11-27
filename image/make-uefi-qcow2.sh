@@ -7,7 +7,7 @@ live=$1 epoch=$2 output=$3
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$epoch
 umask 022
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-work=$(mktemp -d)
+work=$(mktemp -d --tmpdir="$(dirname -- "$output")" .p0-disk.XXXXXXXX)
 qcow2_temp=
 trap 'rm -rf -- "$work"; [[ -z $qcow2_temp ]] || rm -f -- "$qcow2_temp"' EXIT
 qcow2_temp=$(mktemp --tmpdir="$(dirname -- "$output")" .p0-qcow2.XXXXXXXX)
