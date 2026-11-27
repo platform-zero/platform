@@ -66,7 +66,12 @@ if [[ $phase == origin ]]; then
     request POST /api/services/input_boolean/turn_on '{"entity_id":"input_boolean.fixture"}' "$json_type" "$bearer"
     require_status 200
 fi
-request GET "$ent" '' "$json_type" "$bearer"
+# The HTTP API can start before the input_boolean entity is registered.
+for ((attempt=0; attempt<24; attempt++)); do
+    request GET "$ent" '' "$json_type" "$bearer"
+    [[ $status == 404 ]] || break
+    sleep 1
+done
 require_status 200
 [[ $reply =~ \"state\"[[:space:]]*:[[:space:]]*\"on\" ]]
 printf 'P0-HOMEASSISTANT %s %s %s %s\n' "$phase" "$(<"$site/site-id")" "$(<"$site/active")" switch-on
