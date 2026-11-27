@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "id": "searxng",
+  "revision": 1,
+  "graphId": "private-searxng",
+  "dependencies": [],
+  "files": {},
+  "process": {
+    "entrypoint": "/usr/local/searxng/.venv/bin/granian",
+    "arguments": [],
+    "memoryMiB": 256,
+    "probe": {"kind": "HTTP_200", "port": 8080, "path": "/healthz"},
+    "state": true,
+    "inheritImageEnvironment": false,
+    "initializer": "SEARXNG_CORPUS_V1"
+  }
+}

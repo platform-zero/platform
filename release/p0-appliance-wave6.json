@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 2,
+  "profile": "p0-debian13-amd64",
+  "services": {
+    "caddy": {
+      "source": "docker.io/library/caddy@sha256:04913b1da43339a40ad1ea87827d70a576ac5aa6cf674c6e24fdca675887533a",
+      "id": "3067cc4e02c091399edbd5d65f85a3ff4d511574aecadb47f280c3761e68852e",
+      "revision": 1,
+      "sha256": "f060612e1d16a6ee0df05cf48d789d856c90a26efa48922e82425211c88c4da0"
+    },
+    "valkey": {
+      "source": "docker.io/valkey/valkey@sha256:a4d999bf67c51f2b4adef2667f2704ae8a7ada37e6e1eddd594044d8a2aac93f",
+      "id": "acfb305644a8fa9c07cf6d3a304e8ef90457bdc14e693f341adf7e2ee459bdf3",
+      "revision": 1,
+      "sha256": "950b68333642270492a1aae5969b15b075193dbd03bb60f237e7793a63e69158"
+    },
+    "memcached": {
+      "source": "docker.io/library/memcached@sha256:9057793717e87e054636eaf06cf8ec2792a3ad164ad9e8bcae1e90241ea73fb0",
+      "id": "8f5eba4fb025850bd1df258f435078ef997189beef8f412662adfbb34f2a9212",
+      "revision": 1,
+      "sha256": "c24462b35616bebcbc1cd27ce48bf09d00afea5aeec8c42e20f457c32ac2038f"
+    },
+    "node-exporter": {
+      "source": "quay.io/prometheus/node-exporter@sha256:da83fae85603c4e47e6c68369a7d746e2dda683dc35ea2e234b4f171e0d92798",
+      "id": "9bbbca8f5cb8e9bd1b835e8ec086b6df6d9a458d2d10ef1c97ea4a9a3ae7e54b",
+      "revision": 1,
+      "sha256": "923fd6a6151fa5ed07188e58f8f9dba858c44067af467bb277e3497bc8cbabe6"
+    },
+    "alertmanager": {
+      "source": "quay.io/prometheus/alertmanager@sha256:7619e9399e623c9f99a40cb199c2bceb972cbf725598a51dcbde69d51dcaaedf",
+      "id": "151292169170da9f8414b68c8e5994c75bd9cbb94ff60b8bc90860c4994b0946",
+      "revision": 1,
+      "sha256": "e32f70b45d6d6c75f68721360e6f4c218765377860e7aca5af272cdb61e089ff"
+    },
+    "prometheus": {
+      "source": "quay.io/prometheus/prometheus@sha256:d445d1806b38f85b5c394a1b87f94113fde0473b45245922c2e8b1bd41fa68ae",
+      "id": "876ae6bcb0d6c9190d799e82c996fbe5faecdaaa0ec84f5e7dd272c0542ea63c",
+      "revision": 1,
+      "sha256": "1fa0f8da8b3372159baeaff686ff6803bcd1dd2f1a9e84395462d4e1389b766c"
+    },
+    "loki": {
+      "source": "docker.io/grafana/loki@sha256:569e5cab050b7705eb82080335ff9a8bd329650b358bb0d42131e3ced8d9492e",
+      "id": "5d47ead9b695cb22fb4851f09efd40ffd41db92278d847bdfafc25f9c5d654e7",
+      "revision": 1,
+      "sha256": "c6eefd943ec4e0d9617314aea5a59fddbb028bddd64ebdb83b5b28150ace7b15"
+    },
+    "alloy": {
+      "source": "docker.io/grafana/alloy@sha256:5ed61e8ab102bdf590ea3d67c5e29dfb5837f5b4660a1d2a0db4b8160553e9e7",
+      "id": "f203d78239ad619363d4f1aa5d5ca85424155ab36518c9bc913ceb54f4370380",
+      "revision": 1,
+      "sha256": "564c344bc017030a460cdf7f63924c1fcd2084229e1fda79601f111e2939196b"
+    },
+    "ntfy": {
+      "source": "docker.io/binwiederhier/ntfy@sha256:8a3e2036faf218acefd3c25b16659e846df39814d2e3caae1a1ac4e737ee4f2d",
+      "id": "a080fe345c08dd54faeb5a8121c035e74a823f111cf9209bd228b886474e15b7",
+      "revision": 1,
+      "sha256": "cb60a2a18ce74538568e1770fdeb2c721129ac2af603118ace18589bbb4b6454"
+    },
+    "grafana": {
+      "source": "docker.io/grafana/grafana@sha256:6e5d306338670f381a942f1c50d3c266bf71531e5ddd9ee4fc1a133dac5ce63d",
+      "id": "6afa1ab7f6e662c739a45a1d458598d7eb6ab70fc7c0ab45af64864e1503d4b6",
+      "revision": 1,
+      "sha256": "5f4ef59babc3ce1e3fa22faad7d864f554a2974dcf6ce1c47a8bf184bc199cc8"
+    },
+    "mariadb": {
+      "source": "docker.io/library/mariadb@sha256:6c65a843396dc6c78dd0da19eccaa0a91d25d9d26a4c2afcb75010ac3f59f5ea",
+      "id": "72b6ab51626b71b6118295b90c9408e537ff1cfdaa0b35c9930e8c2ee49a47bf",
+      "revision": 1,
+      "sha256": "015f2ee8d591acd2080e13c2d029391b765bba26ad9e048013e1c17844c61141"
+    },
+    "searxng": {
+      "source": "docker.io/searxng/searxng@sha256:e2ee9d55b73ce5b531b3d7b9aca3578c7517b3762a2a6153bee28b2645dda51e",
+      "id": "f4be4b8a3b026d66d561b83fc345a9daa052933a48a770bd0250cf5364ad651b",
+      "revision": 1,
+      "sha256": "c5dc5431ba8e1b24bd9184d7c0d9e238d1a9b6aba396e19a8674b03082f57993"
+    }
+  }
+}
