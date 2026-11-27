@@ -22,7 +22,14 @@ def run(work, root, archive, key, bundles):
     site = work / "site.raw"
     call([HERE / "cold-site.py", "restore", archive, key, site])
     need(site.stat().st_size <= 12 * 1024**3, "source site too large")
-    call(["e2fsck", "-fn", site])
+    continue_site(work, root, site, bundles)
+    need(digest(archive) == archive_hash and digest(root) == root_hash, "input archive or release root changed")
+    print("PASS: existing wave 4 state retained through release-only wave 5 and 6 admission", flush=True)
+
+
+def continue_site(work, root, site, bundles):
+    # resize2fs requires a recorded fsck. Only the fresh disposable restored copy may be written.
+    call(["e2fsck", "-fp", site])
     with site.open("r+b") as disk:
         disk.truncate(12 * 1024**3)
     call(["resize2fs", site])
@@ -49,8 +56,6 @@ def run(work, root, archive, key, bundles):
     ) + "\n")
     boot(work, root, site, "suite", "P0-SEARCH origin ", "suite", observer=observer, memory_mib=3072)
     call(["e2fsck", "-fn", site])
-    need(digest(archive) == archive_hash and digest(root) == root_hash, "input archive or release root changed")
-    print("PASS: existing wave 4 state retained through release-only wave 5 and 6 admission", flush=True)
 
 
 def main():

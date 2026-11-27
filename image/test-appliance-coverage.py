@@ -28,7 +28,8 @@ assert set(ledger["excluded"]) == {"worklane"} and "worklane" not in products
 assert {row["product"] for row in rows if row.get("excluded")} == {"keykeeper"}
 assert ledger["compatibilityIdentity"] == {"keykeeper": "private-openbao"}
 sequence = ["selected", "compiled", "booted", "functional", "recoveryTested"]
-profile_paths = ["release/p0-debian13-amd64.json", *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "release").glob("p0-appliance-wave*.json"))]
+profile_paths = ["release/p0-debian13-amd64.json", *sorted(str(p.relative_to(ROOT))
+    for pattern in ("p0-appliance-wave*.json", "p0-*-fixture.json") for p in (ROOT / "release").glob(pattern))]
 covered = {row["applianceId"]: row["graphId"] for row in rows if "applianceId" in row}
 legacy = {"caddy": "private-caddy", "valkey": "shared-valkey-acl"}
 oci_pins = {record["product"]: record for record in load("release/downloaded-candidate-inventory.json")["images"]}
@@ -59,7 +60,11 @@ for row in rows:
     assert set(evidence) == set(sequence[:len(evidence)]) and all(evidence.values())
     if evidence:
         assert row["applianceId"] in load(evidence["selected"])["services"]
-        assert not row.get("excluded") and not row.get("blocked")
+        assert not row.get("excluded")
+        if row.get("blocked"):
+            assert "recoveryTested" not in evidence and row["blocker"] and row["blockerKind"]
     else:
         assert row["blocker"] and bool(row.get("blocked")) != bool(row.get("excluded"))
+        if row.get("blocked"):
+            assert row["blockerKind"]
 print(f"Reviewed appliance census: {len(products)} rows, {len(reviewed_graph)} graph revisions (no qualification claims)")

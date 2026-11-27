@@ -8,6 +8,10 @@
 | 2 | Node Exporter, Alertmanager, Prometheus | Metrics scrape over the private segment, historical query, and retained API silence |
 | 3 | Loki, Alloy, ntfy | Real Alloy → Loki ingestion/query and persistent ntfy publish/poll |
 | 4 | Grafana | Private viewer queries Prometheus through a signed provisioned datasource |
+| 5 | MariaDB | Verified TLS, scoped roles, and retained SQL fixture |
+| 6 | SearXNG | Authenticated queries against a read-only synthetic corpus |
+
+The original runner in this guide covers waves 1–4. See [Guest custody and continued waves](appliance-custody.md) for waves 5–6 and newer focused tests.
 
 These fixtures have no public listeners. Caddy retains guest loopback; other daemons either have no peers or use a shared internal segment. The recipes reflect narrow appliance functionality, not canonical production TLS, roles, federation, mail delivery, or browser/Android coverage.
 
@@ -47,4 +51,4 @@ Each output has a `graph-inputs.json` receipt and `graph-inputs.sig` outside the
 
 The runner uses one 2-vCPU, 2-GiB no-NIC VM at a time, fresh OVMF variables, a read-only release root, and a fresh 2–8 GiB source `P0SITE`. The first boot is release-only; subsequent probes inject diagnostic code, not state, through SMBIOS. Updates are verified signed bundles put into the offline inbox. `--cold` creates a separate encrypted backup and boots a new restored disk with no source disk or recovery key. Leave room for source, archive, and restored disk. Commands, manifest digests, serial logs, and witnesses are retained. The original ABI 1 cold-recovery path and its negative tests are separate; see [cold recovery](cold-recovery.md).
 
-The ten exercised services are appliance projections, not ten fully qualified canonical deployments. The remaining ledger rows distinguish local engineering gaps (e.g. a bounded initializer or a local synthetic fixture), missing reviewed artifacts or external inputs, and archive limits. Marking a row blocked is not a claim that the service cannot be integrated.
+The exercised services are appliance projections, not fully qualified canonical deployments. The remaining ledger rows distinguish local engineering gaps (e.g. a bounded initializer or a local synthetic fixture), missing reviewed artifacts or external inputs, and archive limits. Marking a row blocked is not a claim that the service cannot be integrated.
