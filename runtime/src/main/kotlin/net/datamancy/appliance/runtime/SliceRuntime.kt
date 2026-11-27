@@ -168,12 +168,18 @@ internal class SliceRuntime(
         activateNew(stage(candidate), old)
     }
 
-    fun kopia(operation: String, objectId: String?) = locked {
-        val release = checkNotNull(active()) { "no admitted release" }
-        val task = release.bundle.descriptors["kopia"]
-        require(task != null && ApplianceSelection.operatorTask(task)) { "Kopia is not in the active signed release" }
-        importImages(release)
-        KopiaSite.execute(site.resolve("state/kopia"), operation, objectId, System.`in`, System.out)
+    fun kopia(operation: String, objectId: String?) {
+        KopiaSite.checkOperation(operation, objectId)
+        locked {
+            val release = checkNotNull(active()) { "no admitted release" }
+            val task = release.bundle.descriptors["kopia"]
+            require(task != null && ApplianceSelection.operatorTask(task)) { "Kopia is not in the active signed release" }
+            val state = site.resolve("state/kopia")
+            bindStateOwner("kopia", release.bundle, state, allowCreate = false)
+            // Job stdout belongs to the caller. A missing cache is repaired by boot, not by an operator data command.
+            check(matchesImage(release.bundle.images.getValue("kopia"))) { "admitted Kopia image missing; repair via appliance boot" }
+            KopiaSite.execute(state, operation, objectId, System.`in`, System.out)
+        }
     }
 
     private fun locked(action: () -> Unit) {
@@ -217,16 +223,17 @@ internal class SliceRuntime(
         }
     }
 
+    private fun matchesImage(image: SliceImage): Boolean {
+        val format = "{{.Digest}} {{.Id}} {{.Os}} {{.Architecture}}"
+        val fields = host.query("/usr/bin/podman", "image", "inspect", "--format", format, image.id)
+            ?.split(' ') ?: return false
+        return fields.size == 4 && fields[0] == image.manifest &&
+            fields[1].removePrefix("sha256:") == image.id && fields[2] == "linux" && fields[3] == "amd64"
+    }
+
     private fun importImages(release: SignedBundle) {
         val sizes = release.archiveSizes()
-        fun matches(image: SliceImage): Boolean {
-            val format = "{{.Digest}} {{.Id}} {{.Os}} {{.Architecture}}"
-            val fields = host.query("/usr/bin/podman", "image", "inspect", "--format", format, image.id)
-                ?.split(' ') ?: return false
-            return fields.size == 4 && fields[0] == image.manifest &&
-                fields[1].removePrefix("sha256:") == image.id && fields[2] == "linux" && fields[3] == "amd64"
-        }
-        val pending = release.bundle.images.filterValues { !matches(it) }
+        val pending = release.bundle.images.filterValues { !matchesImage(it) }
         if (pending.values.any { it.expandedBytes != null }) {
             val expanded = pending.entries.sumOf { (name, image) -> image.expandedBytes ?: 3 * sizes.getValue(name) }
             val scratch = pending.keys.maxOf { 2 * sizes.getValue(it) }
@@ -236,7 +243,7 @@ internal class SliceRuntime(
         }
         for ((name, image) in pending) {
             host.run("/usr/bin/podman", "pull", "--quiet", "oci-archive:${release.archive(name)}")
-            check(matches(image)) { "$name: imported image does not match admitted manifest, image ID and platform" }
+            check(matchesImage(image)) { "$name: imported image does not match admitted manifest, image ID and platform" }
         }
     }
 
@@ -299,7 +306,7 @@ internal class SliceRuntime(
         }
     }
 
-    private fun bindStateOwner(id: String, bundle: SliceBundle, state: Path) {
+    private fun bindStateOwner(id: String, bundle: SliceBundle, state: Path, allowCreate: Boolean = true) {
         val image = bundle.images.getValue(id)
         val spec = bundle.descriptors.getValue(id)
         val contract = buildString {
@@ -310,12 +317,13 @@ internal class SliceRuntime(
             }
         }
         val expected = java.security.MessageDigest.getInstance("SHA-256").digest(contract.encodeToByteArray()).toHexString() + "\n"
-        val owners = site.resolve("state-owners").also { directory(it) }
+        val owners = site.resolve("state-owners")
+        if (allowCreate) directory(owners) else require(Files.isDirectory(owners, NOFOLLOW_LINKS)) { "missing state ownership registry" }
         val marker = owners.resolve(id)
         if (Files.exists(marker, NOFOLLOW_LINKS)) {
             require(readBounded(regular(marker), 65).decodeToString() == expected) { "$id: state contract differs from retained ownership" }
         } else {
-            require(!Files.exists(state, NOFOLLOW_LINKS)) { "$id: unbound state directory" }
+            require(allowCreate && !Files.exists(state, NOFOLLOW_LINKS)) { "$id: unbound state directory" }
             val staged = Files.createTempFile(owners, ".owner-", ".tmp")
             try {
                 Files.writeString(staged, expected)

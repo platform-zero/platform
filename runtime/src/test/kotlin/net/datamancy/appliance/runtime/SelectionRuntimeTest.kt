@@ -122,6 +122,14 @@ class SelectionRuntimeTest {
         runtime.boot()
         assertEquals(listOf("prepare:kopia", "start:parent", "ready:parent"), events)
         assertFalse(Files.exists(units.resolve(ApplianceSelection.unit("kopia"))))
+        events.clear()
+        rejectImage = ApplianceSelection.KOPIA_IMAGE
+        assertEquals("admitted Kopia image missing; repair via appliance boot",
+            assertFailsWith<IllegalStateException> { runtime.kopia("init", null) }.message)
+        assertTrue(events.isEmpty())
+        Files.delete(site.resolve("state-owners/kopia"))
+        assertFailsWith<IllegalArgumentException> { runtime.kopia("init", null) }
+        assertFalse(Files.exists(site.resolve("state-owners/kopia")))
         assertFailsWith<IllegalArgumentException> { runtime.update(build("drop-kopia", release(2, mapOf("parent" to parent)))) }
     }
 
@@ -211,6 +219,7 @@ class SelectionRuntimeTest {
         val events = mutableListOf<String>()
         val running = mutableSetOf<String>()
         var rejectReady: String? = null
+        var rejectImage: String? = null
         private val key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         private val public = Files.write(dir.resolve("public"), key.public.encoded)
         private val private = Files.write(dir.resolve("private"), key.private.encoded)
@@ -252,7 +261,7 @@ class SelectionRuntimeTest {
             "image" -> {
                 val id = args.last()
                 val manifest = if (id == ApplianceSelection.KOPIA_IMAGE) ApplianceSelection.KOPIA_MANIFEST else "sha256:$id"
-                "$manifest $id linux amd64"
+                if (id == rejectImage) null else "$manifest $id linux amd64"
             }
             else -> error("unexpected query ${args.toList()}")
         }
