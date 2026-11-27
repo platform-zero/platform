@@ -72,7 +72,7 @@ class PlankaAdapterTest(unittest.TestCase):
             'surface': 'HEADLESS', 'variant': 'NATIVE', 'journey': 'workflow',
             'binding': {'generationId': 'q-111111111111', 'phase': 'INSTALL'},
             'requiredAssertions': ['board-card-history', 'moved-list', 'comment-readback', 'authorization-denial']},
-            'context': {'credentials': str(self.credentials), 'caFile': '/fixture/ca.pem', 'origin': 'https://boards.datamancy.net'},
+            'context': {'credentials': str(self.credentials), 'caFile': '/fixture/ca.pem', 'origin': 'https://planka.datamancy.net'},
             'url': None, 'sourceOracle': None}
 
     def tearDown(self):
@@ -159,8 +159,8 @@ class PlankaAdapterTest(unittest.TestCase):
 
     def test_redirect_and_foreign_origin_refused(self):
         self.assertIsNone(planka.NoRedirect().redirect_request(None, None, None, None, None, None))
-        for origin in ['http://boards.datamancy.net', 'https://datamancy.net', 'https://boards.datamancy.net.evil',
-                       'https://boards.datamancy.net/?token=secret', 'https://user@boards.datamancy.net']:
+        for origin in ['http://planka.datamancy.net', 'https://datamancy.net', 'https://planka.datamancy.net.evil',
+                       'https://planka.datamancy.net/?token=secret', 'https://user@planka.datamancy.net']:
             with self.assertRaises(ValueError):
                 planka.Client(origin, '/not-read')
 

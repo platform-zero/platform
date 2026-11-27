@@ -57,6 +57,11 @@ class CompletionRequirementsTest {
             assertTrue(Coverage.gaps(inventory, full.copy(cases = listOf(bad) + full.cases.drop(1)), root).isNotEmpty(), bad.toString())
         }
         assertTrue(Coverage.gaps(inventory, full.copy(cases = full.cases + first), root).contains("duplicate journey variant"))
+        val unexpected = first.copy(journey = "foreign")
+        assertTrue(Coverage.gaps(inventory, full.copy(cases = full.cases + unexpected), root)
+            .contains("unexpected journey: ${unexpected.evidenceKey()}"))
+        assertTrue(Coverage.gaps(inventory, full.copy(targets = full.targets.drop(1)), root)
+            .contains("v2 targets differ from required scope"))
         assertTrue(Coverage.gaps(inventory.copy(products = List(39) { "fixture-$it" }), full, root)
             .contains("v2 inventory differs from the selected products"))
         assertTrue(Coverage.gaps(inventory, full.copy(schemaVersion = 1), root).contains("v2 fields require schema version 2"))
@@ -82,6 +87,20 @@ class CompletionRequirementsTest {
         }
     }
 
+    @Test fun `native Bao keeps grant readback on restore and write or CAS assertions on install only`() {
+        val cases = Coverage.manifest(Path.of("cases/manifest.json")).cases.filter { it.serviceId == "keykeeper" }
+        val policy = CompletionRequirements.current().journeys.filter { it.key.target == "keykeeper" }
+        assertEquals(2, cases.size)
+        for (case in cases) {
+            val row = policy.single { it.key == case.journeyKey() }
+            assertEquals(row.installAssertions, case.assertions)
+            assertEquals(row.restoreAssertions, case.restoreAssertions)
+            assertTrue(case.assertions.containsAll(setOf("kv-create-update", "cas-conflict")))
+            assertFalse(case.restoreAssertions.any { it in setOf("kv-create-update", "cas-conflict") })
+            assertTrue("original-grant-readback" in case.restoreAssertions)
+        }
+    }
+
     @Test fun `legacy record serialization remains byte compatible without silently acquiring v2 authority`() {
         val raw = """{"serviceId":"ntfy","surface":"HEADLESS","action":"legacy","runner":"runner","url":null,"assertions":["readback"]}"""
         val case = json.decodeFromString<FunctionalCase>(raw)
@@ -100,6 +119,25 @@ class CompletionRequirementsTest {
         val observation = NativeCaseObservation(invocationId = "invocation", serviceId = "ntfy", surface = Surface.HEADLESS,
             generationId = "generation", phase = ExecutionPhase.INSTALL, assertions = mapOf("readback" to true), artifacts = mapOf("data" to h))
         assertFalse("variant" in json.encodeToString(observation))
+    }
+
+    @Test fun `every annotated Kotlin acceptance test has a discoverable void return`() {
+        val testRoot = Path.of("src/test/kotlin/net/datamancy/acceptance")
+        val sourceNames = Files.list(testRoot).use { files ->
+            files.filter { it.fileName.toString().endsWith("Test.kt") }.map { it.fileName.toString().removeSuffix(".kt") }.toList()
+        }
+        assertTrue(sourceNames.size >= 10, "A truncated Kotlin test source tree is not an acceptable discovery result")
+        val discovered = sourceNames.sumOf { source ->
+            val testClass = Class.forName("net.datamancy.acceptance.$source", false, javaClass.classLoader)
+            val methods = testClass.declaredMethods.filter { it.isAnnotationPresent(Test::class.java) }
+            assertTrue(methods.isNotEmpty(), "$source has no discoverable @Test methods")
+            methods.forEach { method ->
+                assertEquals(Void.TYPE, method.returnType, "$source.${method.name} must return Unit (JVM void)")
+                assertEquals(0, method.parameterCount, "$source.${method.name} cannot require parameters")
+            }
+            methods.size
+        }
+        assertTrue(discovered >= 35, "Acceptance test discovery unexpectedly shrank")
     }
 
     @Test fun `requirements CLI emits policy not fabricated executable cases`() {

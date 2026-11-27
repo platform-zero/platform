@@ -17,7 +17,21 @@ class RunnerInputsTest {
             assertTrue(RunnerInputs.read(null, emptySet()).isEmpty())
             put("""{"one":{"credentialFile":"/private/scoped"}}""")
             assertEquals(setOf("one"), RunnerInputs.read(input, setOf("one")).keys)
+            assertEquals(setOf("managedSourceLaneProofFile", "managedSourceLaneProofSha256"),
+                RunnerInputs.generatedSourceKeys.intersect(setOf(
+                    "managedSourceLaneProofFile", "managedSourceLaneProofSha256")))
             assertFailsWith<IllegalArgumentException> { RunnerInputs.read(input, setOf("other")) }
+            for (field in listOf("sourceInvocation", "sourceObservation", "sourceOracle", "invocation",
+                "artifactDirectory", "requiredAssertions", "adapter", "adapterResult", "result", "url",
+                "qualificationMode", "controlSocket", "capabilityBase64", "caseClaimSha256", "caseIntentSha256") +
+                RunnerInputs.generatedSourceKeys) {
+                put("""{"one":{"$field":"/unit/foreign"}}""")
+                assertFailsWith<IllegalArgumentException>(field) { RunnerInputs.read(input, setOf("one")) }
+            }
+            put("""{"one":{"credentialFile":"/private/scoped"},"two":{"credentialFile":"/private/other"}}""")
+            val scoped = RunnerInputs.read(input, setOf("one", "two"))
+            assertEquals("/private/scoped", scoped.getValue("one").getValue("credentialFile").toString().trim('"'))
+            assertNotEquals(scoped.getValue("one"), scoped.getValue("two"))
             for (bad in listOf("[]", "{\"one\":true}", "{} trailing", "")) {
                 put(bad); assertFails { RunnerInputs.read(input, setOf("one")) }
             }
@@ -41,7 +55,7 @@ class RunnerInputsTest {
         } finally { Files.walk(root).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) } }
     }
 
-    @Test fun `registered manifest matches compiled requirements but absent adapters remain real gaps`() {
+    @Test fun `registered manifest matches compiled requirements but absent official pins remain real gaps`() {
         val manifest = Coverage.manifest(Path.of("cases/manifest.json"))
         val inventory = Coverage.inventory(Path.of("../platform/src/main/resources/products.json"))
         assertEquals(57, manifest.targets.size)
@@ -51,9 +65,12 @@ class RunnerInputsTest {
         assertTrue(manifest.cases.filter { it.surface == Surface.ANDROID }.all { "cases/android-apps.json" in it.runnerFiles })
         // No count or declared path is a native pass. Other owners supply actual executable adapters.
         val realGaps = Coverage.gaps(inventory, manifest, Path.of("."))
-        assertTrue("official Android APK pin missing or ambiguous: donetick" in realGaps)
-        assertTrue("official Android APK pin missing or ambiguous: onlyoffice" in realGaps)
-        assertTrue(realGaps.any { it.startsWith("adapter phase implementation incomplete:") })
+        // Exact official-release APK/certificate is catalog-pinned; this still grants
+        // no API34/API36 INSTALL/RESTORE execution or qualified phase credit.
+        assertFalse("official Android APK pin missing or ambiguous: donetick" in realGaps)
+        // Publisher-HTTPS APK/signature/package bytes are now candidate-pinned; this
+        // inventory check is not evidence that either emulator or journey passed.
+        assertFalse("official Android APK pin missing or ambiguous: onlyoffice" in realGaps)
         val temporary = Files.createTempDirectory("client-review-unit-")
         try {
             Files.createDirectory(temporary.resolve("cases"))

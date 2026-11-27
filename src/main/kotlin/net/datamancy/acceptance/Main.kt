@@ -1,19 +1,164 @@
 package net.datamancy.acceptance
 
 import java.nio.file.Path
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonObject
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
     exitProcess(when (args.firstOrNull()) {
         "requirements" -> runRequirementsGate(args.drop(1), System.err::println, ::println)
+        "definition-preflight" -> runDefinitionPreflightGate(args.drop(1), System.err::println, ::println)
+        "portable-projection-offline" -> runPortableProjectionOffline(args.drop(1), System.err::println, ::println)
+        "stage-source-suite" -> runStageSourceSuiteGate(args.drop(1), System.err::println, ::println)
+        "definition-preimage" -> runDefinitionPreimageGate(args.drop(1), System.err::println) {
+            System.out.write(it); System.out.flush()
+        }
         "execute" -> runExecutionGate(args.drop(1), System.err::println, ::println)
+        "begin-qualified" -> runBeginQualifiedGate(args.drop(1), System.err::println, ::println)
         "execute-qualified" -> runQualifiedExecutionGate(args.drop(1), System.err::println, ::println)
+        "execute-portable-case" -> runPortableCaseGate(args.drop(1), System.err::println, ::println)
         "execute-staged" -> runQualifiedExecutionGate(args.drop(1), System.err::println, ::println, stagedOnly = true)
         "finish-qualified", "assess-qualified" -> runWholeTrialGate(args.first(), args.drop(1), System.err::println, ::println)
         "activation-verify", "activation-consume" -> runActivationGate(args.first(), args.drop(1), System.err::println, ::println)
         else -> runGate(args, System.err::println, ::println)
     })
+}
+
+/** Cross-reader check only. No socket connection, suite admission, or BEGIN. */
+internal fun runPortableProjectionOffline(args: List<String>, error: (String) -> Unit, output: (String) -> Unit): Int {
+    if (args.size != 7) return 2
+    return try {
+        val site = PortableAcceptanceSite.read(Path.of(args[0]),args[1])
+        site.requireBinding(args[2],args[3],args[4],args[5],args[6])
+        site.requireRoute("https://${site.host("files")}","files")
+        site.requireRoute("https://${site.host("office")}","office")
+        output("OFFLINE portable projection verified: ${site.siteId} ${site.generation}")
+        0
+    } catch (failure: Exception) {
+        error("Portable projection refused (${failure.javaClass.simpleName}); no qualification effect")
+        1
+    }
+}
+
+@Serializable internal data class QualificationBeginBinding(val schemaVersion: Int = 1,
+    val trialId: String, val installId: String, val restoreId: String)
+
+/** A definition identity is not a BEGIN, implementation claim, or phase result. */
+@Serializable internal data class DefinitionPreflight(val schemaVersion: Int = 1,
+    val definitionSha256: String?, val coverageGapCount: Int, val coverageGaps: List<String>,
+    val qualificationEvidenceProduced: Boolean = false)
+
+/** Compute the SAME inventory/manifest/runner/requirements digest as BEGIN, without
+ * writing a sidecar, issuing a credential, or treating a missing phase as implemented.
+ * A usable engineering hash is emitted even when coverage is incomplete; exit 1
+ * and the exact gaps prevent interpreting it as qualification readiness. */
+internal fun runDefinitionPreflightGate(args: List<String>, error: (String) -> Unit,
+    output: (String) -> Unit): Int {
+    if (args.size != 2) {
+        error("Usage: acceptance definition-preflight <products.json> <cases/manifest.json>")
+        return 2
+    }
+    return try {
+        val inventory = Path.of(args[0]); val manifest = Path.of(args[1])
+        val gaps = Coverage.gaps(Coverage.inventory(inventory), Coverage.manifest(manifest),
+            manifest.toAbsolutePath().normalize().parent.parent)
+        // Report missing implemented phases even when a runner is absent, so a
+        // definition cannot be hashed. Never invent a digest for missing bytes.
+        val definition = runCatching { QualifiedCaseExecutor.definitionSha256(inventory, manifest) }.getOrNull()
+        output(QualificationEvidence.json.encodeToString(DefinitionPreflight(
+            definitionSha256 = definition, coverageGapCount = gaps.size, coverageGaps = gaps)))
+        if (gaps.isEmpty() && definition != null) 0 else 1
+    } catch (_: Exception) {
+        error("Definition preflight refused; no trial, qualification or phase result created")
+        1
+    }
+}
+
+/** New immutable source copy, not a chmod of the worktree or a BEGIN. Its
+ * accurate nonzero coverage gaps remain visible and block qualification. */
+internal fun runStageSourceSuiteGate(args:List<String>,error:(String)->Unit,
+    output:(String)->Unit):Int {
+    if(args.size!=3) {
+        error("Usage: acceptance stage-source-suite <products> <manifest> <NEW-owned-destination>")
+        return 2
+    }
+    return try {
+        val staged=QualifiedCaseExecutor.stageSourceSuite(
+            Path.of(args[0]),Path.of(args[1]),Path.of(args[2]))
+        output(QualificationEvidence.json.encodeToString(staged))
+        0 // Staging is not qualification readiness; gaps stay in the response.
+    } catch(_:Exception) {
+        error("Source suite staging refused; retain any partial copy, no replay or qualification")
+        1
+    }
+}
+
+/** Raw EXACT existing schema-2 producer bytes; stdout has NO transport LF.
+ * Read-only engineering identity, never a qualification readiness assertion. */
+internal fun runDefinitionPreimageGate(args:List<String>,error:(String)->Unit,
+    output:(ByteArray)->Unit):Int {
+    if(args.size!=2) {
+        error("Usage: acceptance definition-preimage <products.json> <cases/manifest.json>")
+        return 2
+    }
+    return try {
+        val bytes=QualifiedCaseExecutor.definitionPreimage(Path.of(args[0]),Path.of(args[1]))
+        val fields=QualificationEvidence.json.parseToJsonElement(
+            bytes.decodeToString(throwOnInvalidSequence=true)).jsonObject
+        require(fields.keys==setOf("inventorySha256","manifestSha256","runnerHashes","requirementsSha256") &&
+            bytes.isNotEmpty() && bytes.last()!='\n'.code.toByte()) {
+            "Schema-2 original definition preimage required"
+        }
+        output(bytes)
+        0
+    } catch (_:Exception) {
+        error("Definition preimage refused; no journal, credential or phase result created")
+        1
+    }
+}
+
+/** Durable BEGIN precedes *all* effects; no operator-provided success flags or
+ * caller-selected prior passing pair. Exact candidate definition includes runner bytes.
+ * The owner must retain returned head and use it for all following phase requests.
+ */
+internal fun runBeginQualifiedGate(args: List<String>, error: (String) -> Unit,
+    output: (String) -> Unit): Int {
+    if (args.size != 6) {
+        error("Usage: acceptance begin-qualified <products> <manifest> <private-candidate> <private-journal> <NEW-or-expected-head> <private-trial-binding>")
+        return 2
+    }
+    return try {
+        val inventory = Path.of(args[0]); val manifest = Path.of(args[1])
+        val candidate = QualificationEvidence.json.decodeFromString<CandidateIdentity>(
+            QualificationEvidence.bytes(Path.of(args[2])).decodeToString(throwOnInvalidSequence = true))
+        val binding = QualificationEvidence.json.decodeFromString<QualificationBeginBinding>(
+            QualificationEvidence.bytes(Path.of(args[5])).decodeToString(throwOnInvalidSequence = true))
+        require(binding.schemaVersion == 1 && candidate.valid() &&
+            binding.trialId.matches(Regex("[a-z][a-z0-9-]{0,95}")) &&
+            listOf(binding.installId, binding.restoreId).all { it.matches(Regex("q-[a-f0-9]{12}")) } &&
+            binding.installId != binding.restoreId &&
+            Coverage.gaps(Coverage.inventory(inventory), Coverage.manifest(manifest),
+                manifest.toAbsolutePath().normalize().parent.parent).isEmpty() &&
+            candidate.acceptanceSha256 == QualifiedCaseExecutor.definitionSha256(inventory, manifest)) {
+            "Incomplete frozen candidate, executable coverage or fresh trial identity"
+        }
+        val journal = Path.of(args[3]); val before = args[4]
+        val ordinal = if (before == "NEW") 1 else QualificationJournal.read(journal, before).trials.size + 1
+        val trial = QualificationTrial(ordinal, binding.trialId, candidate, TrialOutcome.RUNNING,
+            binding.installId, binding.restoreId)
+        val history = if (before == "NEW") QualificationJournal.begin(journal, trial)
+            else QualificationJournal.append(journal, before, QualificationEvent.BEGIN, trial)
+        output(QualificationEvidence.json.encodeToString(mapOf("trialId" to trial.id,
+            "journalHead" to history.head)))
+        0
+    } catch (interrupted: InterruptedException) {
+        Thread.currentThread().interrupt(); error("Trial BEGIN interrupted; inspect journal before any retry"); 1
+    } catch (_: Exception) {
+        error("Trial BEGIN refused; inspect journal/intent before any new trial, never replay effects"); 1
+    }
 }
 
 /** Non-secret binding JSON is passed directly; candidate, claim, history and consumption files remain private. */
@@ -83,9 +228,16 @@ internal fun runQualifiedExecutionGate(args: List<String>, error: (String) -> Un
         return 2
     }
     val result = try {
-        QualifiedCaseExecutor.executePending(Path.of(args[0]), Path.of(args[1]), Path.of(args[5]),
-            QualifiedCaseExecutor.binding(Path.of(args[2])), Path.of(args[3]), args[4],
-            inputPath = args.getOrNull(6)?.let { Path.of(it) }, stagedOnly = stagedOnly)
+        val operation = if (stagedOnly) "execute-staged" else "execute-qualified"
+        // Only the supervised controller supplies the private stdin bootstrap. Never expose it to runners.
+        require(System.getenv("P0V3_QUALIFICATION_CONTROL") == "1") { "Private control required" }
+        QualificationControlClient.open(operation, args).use { control ->
+            val callbacks = QualificationControlOperations(control)
+            QualifiedCaseExecutor.executePending(Path.of(args[0]), Path.of(args[1]), Path.of(args[5]),
+                QualifiedCaseExecutor.binding(Path.of(args[2])), Path.of(args[3]), args[4],
+                inputPath = args.getOrNull(6)?.let { Path.of(it) }, stagedOnly = stagedOnly,
+                rssOperation = callbacks, nativeOperation = callbacks, caseLifecycle = callbacks)
+        }
     } catch (_: Exception) {
         error("NOT QUALIFIED: phase admission or evidence failed; retain intents, diagnose and reconcile before a fresh attempt")
         return 1
@@ -96,6 +248,22 @@ internal fun runQualifiedExecutionGate(args: List<String>, error: (String) -> Un
     }
     output("${result.cases} native assertion records verified for ${if (stagedOnly) "STAGED ONLY" else result.invocation.binding.phase}; automated evidence, not independent acceptance or 2/2 qualification")
     return 0
+}
+
+internal fun runPortableCaseGate(args: List<String>, error: (String) -> Unit, output: (String) -> Unit): Int {
+    if (args.size != 7) return 2
+    return try {
+        require(System.getenv("P0V3_QUALIFICATION_CONTROL") == "1") { "Original retained owner control required" }
+        QualificationControlClient.open("execute-portable-case",args).use { control ->
+            val result = QualifiedCaseExecutor.executePortableCase(Path.of(args[0]),Path.of(args[1]),Path.of(args[5]),
+                control.binding,Path.of(args[3]),args[4],Path.of(args[6]),QualificationControlOperations(control))
+            if (result.passed) { output("Selected portable case passed; no trial completion or qualification"); 0 }
+            else { error("Selected portable case failed; retain the original evidence and do not replay"); 1 }
+        }
+    } catch (_: Exception) {
+        error("Selected portable case refused; no qualification result")
+        1
+    }
 }
 
 internal fun runExecutionGate(args: List<String>, error: (String) -> Unit, output: (String) -> Unit): Int {

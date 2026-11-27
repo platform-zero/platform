@@ -20,6 +20,10 @@ class KeykeeperSandboxWebTest {
         ?: error("Sandbox prerequisite missing: $key")
 
     @Test fun `human shares a fake value with an agent then revokes it in the web vault`() {
+        check(System.getProperty("p0v3.acceptance.liveOptIn") == "true" &&
+            System.getProperty("p0v3.acceptance.liveContext") == "sandbox-web") {
+            "Live sandbox test requires p0v3.acceptance.liveOptIn=true and p0v3.acceptance.liveContext=sandbox-web"
+        }
         val base = URI(required("KEYKEEPER_SANDBOX_URL"))
         require(base.scheme == "http" && base.host in setOf("127.0.0.1", "localhost", "::1") &&
             base.rawUserInfo == null && base.rawQuery == null && base.rawFragment == null && base.path in setOf("", "/")) {

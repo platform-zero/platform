@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Invocation-bound synthetic SMTP/IMAP workflow. No Internet delivery or retry of DATA.
+"""Original SMTP/IMAP identities and message bytes. Never retry an uncertain DATA.
 
-RESTORE is deliberately refused until generation isolation/bootstrap evidence is wired;
-readable messages alone are not proof of those controller-owned assertions.
+Canonical RESTORE reads original immutable Message-ID/UIDVALIDITY/UID/attachment only;
+no replacement sender, IMAP mailbox, credential or initializer may be created.
 """
-import sys
 if not __debug__:
-    raise SystemExit('Optimized Python is not supported')
+    raise SystemExit('Optimized Python refused before imports or effects')
 import argparse
 import email
 from email.message import EmailMessage
@@ -24,9 +23,20 @@ import socket
 import ssl
 import stat
 import subprocess
+import sys
 import time
 
 ASSERTIONS = {'smtp-imap-readback', 'attachment-bytes', 'sender-relay-denial', 'authorization-denial'}
+RESTORE = {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}
+PODMAN = ['/usr/bin/sudo', '-n', '/usr/bin/podman', '--remote=false',
+          '--root=/mnt/media/p0-v3/release-runtime/graph',
+          '--runroot=/run/p0-v3-release-runtime/store',
+          '--network-config-dir=/mnt/media/p0-v3/release-runtime/network-config']
+CANONICAL_PODMAN = ['/usr/bin/sudo', '-n', '/usr/bin/podman', '--remote=false',
+          '--module=/mnt/media/p0-v3/runtime-stores/canonical-v2/containers.conf',
+          '--root=/mnt/media/p0-v3/runtime-stores/canonical-v2/graph',
+          '--runroot=/run/p0-v3-canonical-v2/store',
+          '--network-config-dir=/mnt/media/p0-v3/runtime-stores/canonical-v2/networks']
 DOMAIN = 'p0v3.example.org'
 
 
@@ -35,7 +45,7 @@ def require(value, message):
         raise ValueError(message)
 
 
-def private_json(path):
+def private_bytes(path):
     path = Path(path)
     require(path.is_absolute() and path.resolve() == path, 'Absolute unlinked private input required')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -44,7 +54,13 @@ def private_json(path):
         require(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600 and
                 info.st_nlink == 1 and info.st_uid == os.getuid() and info.st_size <= 1048576,
                 'Unsafe private input')
-        return json.load(stream)
+        data = stream.read(1048577)
+        require(len(data) == info.st_size, 'Changed private input')
+        return data
+
+
+def private_json(path):
+    return json.loads(private_bytes(path))
 
 
 def digest(data):
@@ -84,7 +100,7 @@ def verify_endpoint(context, generation_id, run=subprocess.run):
             'Mail deployment is outside invocation generation')
     require(re.fullmatch(r'[a-f0-9]{64}', context['containerId']) and
             re.fullmatch(r'[a-f0-9]{64}', context['runtimeFingerprint']), 'Invalid native identity')
-    observed = run(['/usr/bin/podman', 'inspect', context['containerId']], check=True, capture_output=True,
+    observed = run(PODMAN + ['inspect', context['containerId']], check=True, capture_output=True,
                    timeout=20, env={'PATH': '/usr/bin:/bin', 'HOME': os.environ.get('HOME', '/nonexistent')})
     require(len(observed.stdout) <= 1048576, 'Oversized native identity observation')
     rows = json.loads(observed.stdout)
@@ -213,24 +229,155 @@ def read_message(clients, recipient, expected, attempts=30, pause=time.sleep):
     raise TimeoutError('Mail not observed; SMTP submission must not be retried')
 
 
+def canonical_identity(context, binding):
+    """Observe the sealed source member and private original-Host/SNI TLS, not a callback."""
+    generation = binding['generationId']
+    require(re.fullmatch(r'q-[a-f0-9]{12}', generation), 'Foreign release generation')
+    manifest = Path(context['manifest']['path'])
+    spec = private_json(manifest)
+    fingerprint = digest(manifest.read_bytes())
+    selected = context.get('canonicalRecipe') == 'canonical-shared-core-v3'
+    if selected:
+        graph = context['selectedR9Graph']; binding_source = spec['fragmentBinding']
+        require(set(graph) == {'indexSha256', 'manifestSha256'} and
+                all(re.fullmatch(r'[a-f0-9]{64}', value) for value in graph.values()) and
+                binding_source['recipe'] == 'canonical-shared-core-v3' and
+                binding_source['phase'] == binding['phase'] and
+                binding_source['resources']['fragments/v3/canonical/r9/index.yaml'] == graph['indexSha256'] and
+                binding_source['resources']['fragments/v3/canonical/r9/manifest.yaml'] == graph['manifestSha256'] and
+                'fragments/v3/mailserver/r1/fragment.yaml' in binding_source['resources'],
+                'Mail case not bound to selected immutable r9 index/manifest')
+    require(fingerprint == context['manifest']['sha256'] and
+            spec['name'] == generation + ('-v2' if selected else '-canonical-release-v2') and
+            spec['store'] == 'CANONICAL_V2', 'Original canonical mail manifest changed')
+    members = {p['id']: p for p in spec['processes']}
+    require('mail' in members and members['mail'].get('oneShot', False) is False and
+            (('mail-init' in members and members['mail-init']['oneShot']) if binding['phase'] == 'INSTALL'
+             else 'mail-init' not in members) and
+            context['deploymentName'] == spec['name'],
+            'Original mail cold target replayed bootstrap or omitted original authority')
+    result = subprocess.run(CANONICAL_PODMAN + ['inspect', 'p0v3-live-' + spec['name'] + '-mail'],
+                            capture_output=True, timeout=25)
+    require(result.returncode == 0 and len(result.stdout) < 1048576,
+            'Original canonical mail container inspection unavailable')
+    observed = json.loads(result.stdout)
+    require(len(observed) == 1 and observed[0]['Name'].lstrip('/') ==
+            'p0v3-live-' + spec['name'] + '-mail',
+            'Original canonical mail container name changed')
+    row = observed[0]
+    # The selected owner also pins the acknowledged mail Quadlet launch CID;
+    # a similarly named replacement may not inherit the source identity.
+    require(not selected or row['Id'] == context['containerId'] and
+            re.fullmatch(r'[a-f0-9]{64}', context['containerId']),
+            'Original selected mail container ID changed')
+    require(row['State']['Running'] is True and row['State']['Pid'] > 1 and
+            row['Config']['Labels']['io.p0v3.private-deployment'] == spec['name'] and
+            row['Config']['Labels']['io.p0v3.runtime-fingerprint'] == context['runtimeFingerprint'] and
+            not row['HostConfig'].get('PortBindings') and
+            context['runtimeFingerprint'] == context['manifest']['runtimeFingerprint'],
+            'Original mail daemon replaced/published or fingerprint drift')
+    networks = row['NetworkSettings']['Networks']
+    require(context['address'] in {entry['IPAddress'] for entry in networks.values()} and
+            set(networks) == {'p0v3-live-' + spec['name'] + '-mail-data'},
+            'Mail listener is not the exact original generation-only private member')
+    # QualificationNativeContexts derives BOTH fields from the selected sealed
+    # mail-seed certificate (DNS SAN: mail), not a public ingress hostname.
+    require(context['hostname'] == context['approvedMailHost'] == 'mail',
+            'Non-approved original mail TLS hostname')
+    with tls_socket(context['address'], context['imapPort'], context['hostname'],
+                    NativeClients(context).tls) as connection:
+        require(digest(connection.getpeercert(binary_form=True)) == context['mailLeafSha256'],
+                'Mail original leaf certificate changed')
+    return {'sourceGenerationId': generation, 'sourceDeployment': spec['name'],
+            'sourceRecipeSha256': fingerprint, 'mailContainerId': row['Id'],
+            'runtimeFingerprint': context['runtimeFingerprint']}
+
+
+def source_isolation(context, original, binding):
+    receipt = private_json(context['sourceIsolationReceiptFile'])
+    require(receipt['sourceGenerationId'] == original['sourceGenerationId'] and
+            receipt['targetGenerationId'] == binding['generationId'] and
+            receipt['sourceDeployment'] == original['sourceDeployment'] and
+            receipt['mailContainerId'] == original['mailContainerId'] and
+            receipt['sourceRecipeSha256'] == original['sourceRecipeSha256'],
+            'Original source isolation not bound to restored mail member')
+    inspected = subprocess.run(CANONICAL_PODMAN + ['inspect', original['mailContainerId']],
+                               capture_output=True, timeout=25)
+    require(inspected.returncode == 0 and len(inspected.stdout) < 1048576,
+            'Original source mail container inspection unavailable')
+    rows = json.loads(inspected.stdout)
+    require(len(rows) == 1 and rows[0]['Id'] == original['mailContainerId'] and
+            rows[0]['Name'].lstrip('/') == 'p0v3-live-' + original['sourceDeployment'] + '-mail' and
+            rows[0]['State']['Running'] is False and rows[0]['State']['Pid'] == 0 and
+            rows[0]['Config']['Labels']['io.p0v3.runtime-fingerprint'] == original['runtimeFingerprint'],
+            'Original SMTP/IMAP listener resumed or was replaced')
+    return digest(Path(context['sourceIsolationReceiptFile']).read_bytes())
+
+
 def execute(request, clients=None, users=None):
     require(request['schemaVersion'] == 1, 'Unknown request schema')
     invocation = request['invocation']
     require(invocation['serviceId'] == 'mailserver' and invocation['surface'] == 'HEADLESS' and
             invocation['variant'] == 'NATIVE' and invocation['journey'] == 'workflow', 'Unsupported mail journey')
-    require(invocation['binding']['phase'] == 'INSTALL' and request.get('sourceOracle') is None,
-            'RESTORE requires controller isolation and bootstrap-retirement integration; not implemented')
-    require(set(invocation['requiredAssertions']) == ASSERTIONS, 'Unsupported mail assertions')
+    phase = invocation['binding']['phase']
+    canonical = request.get('context', {}).get('canonicalRecipe') in (
+        'canonical-release-v2', 'canonical-shared-core-v3')
+    require(phase in ('INSTALL', 'RESTORE') and (canonical or phase == 'INSTALL') and
+            (request.get('sourceOracle') is not None) == (phase == 'RESTORE'),
+            'Only an original protected canonical source can be cold-read')
+    require(set(invocation['requiredAssertions']) == ASSERTIONS | (RESTORE if phase == 'RESTORE' else set()),
+            'Unsupported mail assertions')
     require(re.fullmatch(r'case-[a-zA-Z0-9-]{1,96}', invocation['invocationId']), 'Invalid invocation identity')
     out = Path(request['artifactDirectory'])
     info = out.lstat()
     require(out.is_absolute() and out.resolve() == out and stat.S_ISDIR(info.st_mode) and
             stat.S_IMODE(info.st_mode) == 0o700 and info.st_uid == os.getuid(), 'Private artifact directory required')
-    users = users if users is not None else credentials(request['context'])
+    context = request['context']
+    if context.get('manifest') is not None:
+        selected_name = invocation['binding']['generationId'] + '-v2'
+        require(private_json(context['manifest']['path']).get('name') != selected_name or
+                context.get('canonicalRecipe') == 'canonical-shared-core-v3',
+                'Selected r9 mail cannot fall back to legacy INSTALL proof')
+    users = users if users is not None else credentials(context)
     if clients is None:
-        binding = verify_endpoint(request['context'], invocation['binding']['generationId'])
+        binding = canonical_identity(context, invocation['binding']) if canonical else \
+            verify_endpoint(context, invocation['binding']['generationId'])
         save(out / 'mail-endpoint.json', binding)
-        clients = NativeClients(request['context'])
+        clients = NativeClients(context)
+    if phase == 'RESTORE':
+        original = request['sourceOracle']
+        require(original == private_json(context['originalMailOracleFile']) and
+                original['sourceGenerationId'] != invocation['binding']['generationId'] and
+                original['fixture']['messageId'].startswith('<') and
+                re.fullmatch(r'[a-f0-9]{64}', original['fixture']['rawSha256']),
+                'Original mail fixture/source oracle replaced or reinitialized')
+        if context.get('canonicalRecipe') == 'canonical-shared-core-v3':
+            original_bytes = private_bytes(context['originalSourceManifestFile'])
+            original_spec = json.loads(original_bytes)
+            source_binding = original_spec['fragmentBinding']
+            require(digest(original_bytes) == original['sourceRecipeSha256'] and
+                    original_spec['name'] == original['sourceDeployment'] ==
+                        original['sourceGenerationId'] + '-v2' and
+                    source_binding['recipe'] == 'canonical-shared-core-v3' and
+                    source_binding['phase'] == 'INSTALL' and
+                    original_spec['volumes'] == private_json(context['manifest']['path'])['volumes'] and
+                    source_binding['resources']['fragments/v3/canonical/r9/index.yaml'] ==
+                        context['selectedR9Graph']['indexSha256'] and
+                    source_binding['resources']['fragments/v3/canonical/r9/manifest.yaml'] ==
+                        context['selectedR9Graph']['manifestSha256'],
+                    'Original source mail graph was replaced on isolated restore')
+        isolation = source_isolation(context, original, invocation['binding'])
+        denials(clients, users)
+        uid, validity, raw = read_message(clients, users['recipient'], original['fixture'], attempts=1)
+        require(uid == original['fixture']['uid'] and validity == original['fixture']['uidValidity'] and
+                digest(raw) == original['fixture']['rawSha256'],
+                'Original message UID/UIDVALIDITY/bytes changed on cold import')
+        artifacts = {'mail-original-readback.eml': save(out / 'mail-original-readback.eml', raw),
+                     'mail-source-isolation.json': save(out / 'mail-source-isolation.json',
+                                                        {'sourceIsolationSha256': isolation})}
+        return {'schemaVersion': 1, 'invocationId': invocation['invocationId'],
+                'assertions': {key: True for key in sorted(ASSERTIONS | RESTORE)},
+                'artifacts': artifacts, 'oracle': original}
     denials(clients, users)
     nonce = secrets.token_hex(16)
     attachment = secrets.token_bytes(4096)
@@ -257,7 +404,18 @@ def execute(request, clients=None, users=None):
     uid, validity, raw = read_message(clients, users['recipient'], expected)
     artifacts['mail-readback.eml'] = save(out / 'mail-readback.eml', raw)
     oracle = expected | {'uid': uid, 'uidValidity': validity, 'rawSha256': digest(raw)}
-    return {'schemaVersion': 1, 'invocationId': invocation['invocationId'], 'assertions': {key: True for key in sorted(ASSERTIONS)},
+    if canonical:
+        # Exact original bytes are retained outside this invocation's artifact directory;
+        # RESTORE is forbidden to mint a replacement Message-ID, UID or original source.
+        oracle = binding | {'fixture': oracle}
+        original_file = Path(context['originalMailOracleFile'])
+        require(original_file.is_absolute() and original_file.resolve() == original_file and
+                original_file.parent != out and
+                stat.S_IMODE(original_file.parent.stat().st_mode) == 0o700,
+                'Separate owner-only original mail custody required')
+        save(original_file, oracle)
+    return {'schemaVersion': 1, 'invocationId': invocation['invocationId'],
+            'assertions': {key: True for key in sorted(ASSERTIONS)},
             'artifacts': artifacts, 'oracle': oracle}
 
 

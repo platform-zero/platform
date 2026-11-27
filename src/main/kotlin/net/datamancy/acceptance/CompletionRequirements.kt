@@ -59,7 +59,7 @@ object CompletionRequirements {
     )
     private val infrastructureOutcomes = mapOf(
         "openbao" to "threshold-unseal scoped-access root-retirement ordinary-boot-sealed recovery-unseal-binding",
-        "keykeeper" to "human-agent-sharing cas-conflict grant-revocation credential-rotation",
+        "keykeeper" to "native-cli-workflow native-oidc-mfa distinct-callers scoped-kv-read cas-conflict kv-create-update",
         "worklane" to "lane-lifecycle isolated-workspace retirement rootless-store-binding",
         "tuios" to "explicit-session-target graceful-detach managed-agent-uniqueness stale-pane-reconciliation",
         "pi" to "authenticated-model-request provider-model-binding working-settled-hooks uncertain-tool-no-replay",
@@ -92,8 +92,15 @@ object CompletionRequirements {
                     Surface.WEB -> setOf("browser-workflow", "browser-authorization-denial")
                     Surface.ANDROID -> setOf("client-login", "client-workflow", "client-authorization-denial")
                 }
-                JourneyRequirement(JourneyKey(target, "workflow", surface, variant), assertions,
-                    assertions + setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"))
+                val commonRestore = setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed")
+                if (target == "keykeeper") {
+                    val readOnly = (assertions - setOf("cas-conflict", "kv-create-update")) +
+                        setOf("native-oidc-mfa", "distinct-callers", "scoped-kv-read")
+                    JourneyRequirement(JourneyKey(target, "workflow", surface, variant),
+                        readOnly + setOf("cas-conflict", "kv-create-update"),
+                        readOnly + commonRestore + "original-grant-readback")
+                } else JourneyRequirement(JourneyKey(target, "workflow", surface, variant), assertions,
+                    assertions + commonRestore)
             }
         }
         return CompletionRequirementSet(products = products, targets = outcomes.keys.toSet(), journeys = journeys,
@@ -124,6 +131,9 @@ object CompletionRequirements {
                 problems += "phase-specific semantic assertions required: ${case.serviceId}"
         }
         val byKey = keyed.groupBy({ it.first }, { it.second })
+        val requiredKeys = requirements.journeys.map { it.key }.toSet()
+        problems += (byKey.keys - requiredKeys).sortedBy { it.id }.map { "unexpected journey: ${it.id}" }
+        if (manifest.targets.map { it.serviceId }.toSet() != requirements.targets) problems += "v2 targets differ from required scope"
         requirements.journeys.forEach { required ->
             val case = byKey[required.key]?.singleOrNull()
             if (case == null) problems += "missing required journey: ${required.key.id}"

@@ -59,14 +59,27 @@ class MailNativeTest(unittest.TestCase):
 
     def test_restore_unknown_assertions_and_nonprivate_directory_fail_before_clients(self):
         self.request['invocation']['binding']['phase'] = 'RESTORE'
-        with self.assertRaisesRegex(ValueError, 'isolation'): mail.execute(self.request, self.clients, self.users)
+        with self.assertRaisesRegex(ValueError, 'original protected canonical source'):
+            mail.execute(self.request, self.clients, self.users)
         self.clients.smtp.assert_not_called()
         self.request['invocation']['binding']['phase'] = 'INSTALL'
         self.request['invocation']['requiredAssertions'].append('fake-assertion')
-        with self.assertRaises(ValueError): mail.execute(self.request, self.clients, self.users)
+        with self.assertRaisesRegex(ValueError, 'Unsupported mail assertions'):
+            mail.execute(self.request, self.clients, self.users)
         self.request['invocation']['requiredAssertions'] = sorted(mail.ASSERTIONS)
         self.out.chmod(0o755)
-        with self.assertRaises(ValueError): mail.execute(self.request, self.clients, self.users)
+        with self.assertRaisesRegex(ValueError, 'Private artifact directory required'):
+            mail.execute(self.request, self.clients, self.users)
+        # Satisfy RESTORE's preceding original-source contract too: directory
+        # refusal must be observed at the actual private artifact guard.
+        self.request['invocation']['binding']['phase'] = 'RESTORE'
+        self.request['invocation']['requiredAssertions'] = sorted(mail.ASSERTIONS | mail.RESTORE)
+        self.request['context']['canonicalRecipe'] = 'canonical-shared-core-v3'
+        self.request['sourceOracle'] = {}
+        with self.assertRaisesRegex(ValueError, 'Private artifact directory required'):
+            mail.execute(self.request, self.clients, self.users)
+        self.clients.smtp.assert_not_called()
+        self.clients.imap.assert_not_called()
 
     def test_private_credential_files_are_not_links_or_world_readable(self):
         path = self.out / 'users.json'
@@ -126,7 +139,11 @@ class MailNativeTest(unittest.TestCase):
         run = MagicMock(return_value=MagicMock(stdout=json.dumps([row]).encode()))
         result = mail.verify_endpoint(context, 'q-unit', run)
         self.assertEqual(context['containerId'], result['containerId'])
-        self.assertEqual(['/usr/bin/podman', 'inspect', context['containerId']], run.call_args.args[0])
+        self.assertEqual(mail.PODMAN + ['inspect', context['containerId']], run.call_args.args[0])
+        self.assertEqual({'check': True, 'capture_output': True, 'timeout': 20,
+                          'env': {'PATH': '/usr/bin:/bin',
+                                  'HOME': os.environ.get('HOME', '/nonexistent')}},
+                         run.call_args.kwargs)
         with self.assertRaises(ValueError): mail.verify_endpoint(context, 'q-foreign', run)
         row['HostConfig']['NetworkMode'] = 'host'
         run.return_value.stdout = json.dumps([row]).encode()
@@ -135,6 +152,114 @@ class MailNativeTest(unittest.TestCase):
         row['Config']['Labels']['io.p0v3.runtime-fingerprint'] = 'c' * 64
         run.return_value.stdout = json.dumps([row]).encode()
         with self.assertRaises(ValueError): mail.verify_endpoint(context, 'q-unit', run)
+
+    def canonical_mail_fixture(self, phase):
+        """Synthetic sealed r9 member and owner-projected mail identity, no host probes."""
+        generation = 'q-012345abcdef'
+        name = generation + '-v2'
+        graph = {'indexSha256': 'a' * 64, 'manifestSha256': 'b' * 64}
+        processes = [{'id': 'mail', 'oneShot': False}]
+        if phase == 'INSTALL':
+            processes.append({'id': 'mail-init', 'oneShot': True})
+        manifest = {'name': name, 'store': 'CANONICAL_V2', 'processes': processes,
+            'fragmentBinding': {'recipe': 'canonical-shared-core-v3', 'phase': phase,
+                'resources': {'fragments/v3/canonical/r9/index.yaml': graph['indexSha256'],
+                    'fragments/v3/canonical/r9/manifest.yaml': graph['manifestSha256'],
+                    'fragments/v3/mailserver/r1/fragment.yaml': 'c' * 64}}}
+        manifest_file = self.out / ('selected-mail-' + phase.lower() + '.json')
+        manifest_file.write_text(json.dumps(manifest))
+        manifest_file.chmod(0o600)
+        address, cid, fingerprint = '10.89.1.5', 'd' * 64, 'e' * 64
+        leaf = b'original mail seed certificate leaf'
+        context = {'canonicalRecipe': 'canonical-shared-core-v3',
+            'selectedR9Graph': graph,
+            'manifest': {'path': str(manifest_file), 'sha256': mail.digest(manifest_file.read_bytes()),
+                         'runtimeFingerprint': fingerprint},
+            'deploymentName': name, 'runtimeFingerprint': fingerprint, 'containerId': cid,
+            'hostname': 'mail', 'approvedMailHost': 'mail', 'address': address,
+            'imapPort': 2993, 'mailLeafSha256': mail.digest(leaf)}
+        row = {'Id': cid, 'Name': 'p0v3-live-' + name + '-mail',
+            'State': {'Running': True, 'Pid': 1234},
+            'Config': {'Labels': {'io.p0v3.private-deployment': name,
+                                  'io.p0v3.runtime-fingerprint': fingerprint}},
+            'HostConfig': {'PortBindings': {}},
+            'NetworkSettings': {'Networks': {'p0v3-live-' + name + '-mail-data':
+                                            {'IPAddress': address}}}}
+        return context, {'generationId': generation, 'phase': phase}, manifest, row, leaf
+
+    def observe_canonical_mail(self, context, binding, row, leaf):
+        # Every potential Podman/TLS operation is mocked; return a bounded
+        # readback only if the selected graph, member, SNI and leaf all agree.
+        observed = MagicMock(returncode=0, stdout=json.dumps([row]).encode())
+        connection = MagicMock()
+        connection.__enter__.return_value.getpeercert.return_value = leaf
+        tls = object()
+        with patch.object(mail.subprocess, 'run', return_value=observed) as podman, \
+             patch.object(mail, 'NativeClients') as clients, \
+             patch.object(mail, 'tls_socket', return_value=connection) as socket:
+            clients.return_value.tls = tls
+            result = mail.canonical_identity(context, binding)
+            podman.assert_called_once_with(mail.CANONICAL_PODMAN +
+                ['inspect', 'p0v3-live-' + context['deploymentName'] + '-mail'],
+                capture_output=True, timeout=25)
+            socket.assert_called_once_with(context['address'], 2993, 'mail', tls)
+            return result
+
+    def test_selected_mail_sni_exact_seed_san_install_and_cold_restore(self):
+        for phase in ('INSTALL', 'RESTORE'):
+            with self.subTest(phase=phase):
+                context, binding, _, row, leaf = self.canonical_mail_fixture(phase)
+                result = self.observe_canonical_mail(context, binding, row, leaf)
+                self.assertEqual(binding['generationId'], result['sourceGenerationId'])
+                self.assertEqual(row['Id'], result['mailContainerId'])
+                self.assertEqual(context['runtimeFingerprint'], result['runtimeFingerprint'])
+
+    def test_selected_mail_rejects_foreign_hostname_approval_network_cid_and_initializer(self):
+        for phase, change in (('INSTALL', 'foreign-host'), ('INSTALL', 'foreign-approved'),
+                              ('INSTALL', 'wrong-network'), ('INSTALL', 'wrong-cid'),
+                              ('RESTORE', 'foreign-host'), ('RESTORE', 'replayed-initializer')):
+            with self.subTest(phase=phase, change=change):
+                context, binding, manifest, row, leaf = self.canonical_mail_fixture(phase)
+                if change == 'foreign-host':
+                    context['hostname'] = 'mail.datamancy.net'
+                    context['approvedMailHost'] = 'mail.datamancy.net'
+                elif change == 'foreign-approved':
+                    context['approvedMailHost'] = 'mail.datamancy.net'
+                elif change == 'wrong-network':
+                    row['NetworkSettings']['Networks'] = {'foreign-network': {'IPAddress': context['address']}}
+                elif change == 'wrong-cid':
+                    row['Id'] = 'f' * 64  # Same selected name/labels/network, replaced CID.
+                else:
+                    manifest['processes'].append({'id': 'mail-init', 'oneShot': True})
+                    path = Path(context['manifest']['path'])
+                    path.write_text(json.dumps(manifest))
+                    context['manifest']['sha256'] = mail.digest(path.read_bytes())
+                with patch.object(mail.subprocess, 'run', return_value=MagicMock(
+                         returncode=0, stdout=json.dumps([row]).encode())) as podman, \
+                     patch.object(mail, 'NativeClients') as clients, \
+                     patch.object(mail, 'tls_socket') as socket:
+                    with self.assertRaises(ValueError):
+                        mail.canonical_identity(context, binding)
+                    socket.assert_not_called()
+                    clients.assert_not_called()
+                    if change == 'replayed-initializer':
+                        podman.assert_not_called()
+
+    def test_selected_mail_rejects_changed_served_leaf_after_private_tls_readback(self):
+        context, binding, _, row, leaf = self.canonical_mail_fixture('RESTORE')
+        observed = MagicMock(returncode=0, stdout=json.dumps([row]).encode())
+        connection = MagicMock()
+        connection.__enter__.return_value.getpeercert.return_value = b'foreign leaf'
+        with patch.object(mail.subprocess, 'run', return_value=observed) as podman, \
+             patch.object(mail, 'NativeClients') as clients, \
+             patch.object(mail, 'tls_socket', return_value=connection) as socket:
+            clients.return_value.tls = object()
+            with self.assertRaisesRegex(ValueError, 'leaf certificate changed'):
+                mail.canonical_identity(context, binding)
+            podman.assert_called_once()
+            socket.assert_called_once()
+            connection.__enter__.return_value.getpeercert.assert_called_once_with(binary_form=True)
+            self.assertEqual(mail.digest(leaf), context['mailLeafSha256'])
 
     def test_all_denials_are_native_protocol_failures_and_never_data(self):
         smtp = [MagicMock() for _ in range(4)]

@@ -2,7 +2,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,6 +10,7 @@ spec = importlib.util.spec_from_file_location('rss_pack_adapter', Path(__file__)
 adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 REAL_COMMAND = adapter.command
+REAL_ACCOUNT = adapter.account
 
 
 class RssPackAdapterTest(unittest.TestCase):
@@ -26,7 +26,6 @@ class RssPackAdapterTest(unittest.TestCase):
         self.ca = self.root / 'ca.pem'; self.private(self.ca, b'unit-ca-not-used-on-network')
         self.artifacts = self.root / 'artifacts'; self.artifacts.mkdir(mode=0o700)
         self.calls = []
-        self.bad_identity = False
         self.request = {'schemaVersion': 1, 'invocation': {'invocationId': 'unit-install', 'serviceId': 'rss-pack-aus',
             'surface': 'HEADLESS', 'variant': 'NATIVE', 'binding': {'generationId': self.generation, 'phase': 'INSTALL'},
             'requiredAssertions': ['pack-membership', 'account-binding', 'attribution', 'checkpoint-preservation',
@@ -35,7 +34,7 @@ class RssPackAdapterTest(unittest.TestCase):
                         'tokenDirectory': str(self.tokens), 'caFile': str(self.ca), 'caSha256': adapter.sha(self.ca.read_bytes())},
             'url': 'https://fixture.example', 'artifactDirectory': str(self.artifacts), 'sourceOracle': None}
         for name, value in [('GENERATIONS', self.generations), ('controller', lambda _: '/unit/controller'),
-                            ('command', self.command), ('account', self.account)]:
+                            ('command', self.command)]:
             p = patch.object(adapter, name, value); p.start(); self.addCleanup(p.stop)
 
     def create_generation(self, generation):
@@ -44,11 +43,6 @@ class RssPackAdapterTest(unittest.TestCase):
 
     def private(self, path, data):
         path.write_bytes(data); path.chmod(0o600)
-
-    def account(self, origin, token, ca):
-        if token.startswith('invalid-'):
-            return 401, None
-        return 200, {'id': '17', 'acct': 'wrong' if self.bad_identity else 'rss_unit', 'bot': True, 'statuses_count': 0}
 
     def command(self, executable, args, success=True):
         self.calls.append(args)
@@ -77,41 +71,41 @@ class RssPackAdapterTest(unittest.TestCase):
             self.assertEqual(['rss', 'poll', 'restoring'], args[:3])
         return b''
 
-    def test_native_pack_install_and_original_restore_readback(self):
-        first = adapter.execute(self.request)
-        self.assertTrue(all(first['assertions'].values()))
-        self.assertEqual('unit-install', first['oracle']['fixtureId'])
-        new = 'q-abcdef123456'; self.create_generation(new)
-        shutil.copytree(self.generations / self.generation / 'rss-qualification/unit-install',
-                        self.generations / new / 'rss-qualification/unit-install')
-        self.request['invocation']['binding'] = {'generationId': new, 'phase': 'RESTORE'}
-        self.request['invocation']['invocationId'] = 'unit-restore'
-        self.request['invocation']['requiredAssertions'] += ['source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed']
-        self.request['sourceOracle'] = first['oracle']
-        restore_artifacts = self.root / 'restore-artifacts'; restore_artifacts.mkdir(mode=0o700)
-        self.request['artifactDirectory'] = str(restore_artifacts)
-        self.calls.clear()
-        second = adapter.execute(self.request)
-        self.assertEqual(first['oracle'], second['oracle'])
-        self.assertFalse(any(call[:2] == ['rss', 'initialize'] for call in self.calls))
-        self.assertTrue(any(call[:3] == ['rss', 'pack-observe', 'restore'] for call in self.calls))
+    def test_original_restore_never_starts_or_recreates_feed_server(self):
+        self.request['invocation'].update(serviceId='rss-pack-analysis')
+        self.request['invocation']['binding']['phase'] = 'RESTORE'
+        self.request['sourceOracle'] = {'fixtureId': 'case-' + 'a' * 36}
+        with (patch.object(adapter, '_execute', return_value={'observed': 'delegated'}) as restore,
+              patch.object(adapter, 'feed_server', side_effect=AssertionError('RESTORE opened source'))):
+            self.assertEqual(adapter.execute(self.request), {'observed': 'delegated'})
+        restore.assert_called_once_with(self.request, 'rss-pack-analysis', server_started=False)
+        self.assertEqual([], self.calls)
 
-    def test_wrong_account_does_not_create_passing_artifact(self):
-        self.bad_identity = True
-        with self.assertRaises(AssertionError):
-            adapter.execute(self.request)
+    def test_foreign_account_is_refused_before_public_socket(self):
+        with patch.object(adapter.socket, 'create_connection', side_effect=AssertionError('Public socket')):
+            for address in ('8.8.8.8', '127.0.0.1', '169.254.1.1'):
+                with self.assertRaises(AssertionError):
+                    REAL_ACCOUNT('https://social.datamancy.net', 'synthetic-unit-bearer-not-real',
+                                    self.ca, address, 'a' * 64)
         self.assertEqual([], list(self.artifacts.iterdir()))
 
     def test_existing_fixture_is_not_reinitialized_on_retry(self):
-        adapter.execute(self.request)
-        self.calls.clear()
+        fixture = self.generations / self.generation / 'rss-qualification' / 'case-original'
+        fixture.mkdir(mode=0o700)
+        first = b'original private fixture state'
+        adapter.save_bytes(fixture / 'state.json', first)
         with self.assertRaises(FileExistsError):
-            adapter.execute(self.request)
+            adapter.save_bytes(fixture / 'state.json', b'changed fixture state')
+        self.assertEqual(first, adapter.private(fixture / 'state.json'))
         self.assertEqual([], self.calls)
 
     def test_publisher_jobs_and_unknown_pack_are_not_mislabelled_as_supported(self):
+        self.assertEqual(adapter.PACKS, {'analysis', 'aus-state', 'aus', 'china-state', 'china',
+                                         'tas', 'us-state', 'us', 'world'})
         for target in ('mastodon-rss-publisher', 'rss-jobs', 'rss-pack-unapproved'):
             self.request['invocation']['serviceId'] = target
+            # The production wrappers choose their own expected_target. The analysis
+            # adapter must not relabel any foreign case as the default analysis case.
             with self.assertRaises(AssertionError):
                 adapter.execute(self.request)
         self.assertEqual([], self.calls)
@@ -128,13 +122,22 @@ class RssPackAdapterTest(unittest.TestCase):
         from types import SimpleNamespace
         denied = SimpleNamespace(returncode=1, stdout=b'',
             stderr=b'Rejected: Active RSS requires an enrolled release-bound schedule; use rss schedule-tick')
-        with patch.object(adapter.subprocess, 'run', return_value=denied) as run:
-            self.assertEqual(b'', REAL_COMMAND('/unit/controller', ['rss', 'poll', 'active'], success=False))
-            self.assertNotIn('JAVA_TOOL_OPTIONS', run.call_args.kwargs['env'])
-        denied.stderr = b'Usage: command unavailable'
-        with patch.object(adapter.subprocess, 'run', return_value=denied):
-            with self.assertRaises(AssertionError):
-                REAL_COMMAND('/unit/controller', ['rss', 'poll', 'active'], success=False)
+        scoped = {'P0V3_RSS_QUALIFICATION_SHA256': 'a' * 64,
+                  'P0V3_RSS_PHASE_CLAIM_SHA256': 'b' * 64,
+                  'P0V3_CASE_INVOCATION_ID': 'case-' + 'c' * 36}
+        with patch.dict(os.environ, scoped):
+            with patch.object(adapter.subprocess, 'run', return_value=denied) as run:
+                self.assertEqual(b'', REAL_COMMAND('/unit/controller', ['rss', 'poll', 'active'], success=False))
+                self.assertNotIn('JAVA_TOOL_OPTIONS', run.call_args.kwargs['env'])
+                self.assertEqual({key: run.call_args.kwargs['env'][key] for key in scoped}, scoped)
+            denied.stderr = b'Usage: command unavailable'
+            with patch.object(adapter.subprocess, 'run', return_value=denied):
+                with self.assertRaises(AssertionError):
+                    REAL_COMMAND('/unit/controller', ['rss', 'poll', 'active'], success=False)
+        with patch.dict(os.environ, {'P0V3_RSS_PHASE_CLAIM_SHA256': ''}):
+            with patch.object(adapter.subprocess, 'run', side_effect=AssertionError('native command attempted')):
+                with self.assertRaises(AssertionError):
+                    REAL_COMMAND('/unit/controller', ['rss', 'poll', 'active'], success=False)
 
     def test_private_file_guard_rejects_public_and_linked_inputs(self):
         self.ca.chmod(0o644)

@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
+if not __debug__:
+    raise SystemExit("Optimized Python refused before ingress effects")
 """Invocation-bound Caddy observations; never forces ACME renewal or edits shared trust.
 
 A real renewal must occur within the requested observation window. A still-valid unchanged
 certificate is NOT a renewal pass. Run against an owned due-for-renewal installation; this
 adapter deliberately cannot turn a fresh 90-day certificate into immediate renewal evidence.
 """
-import sys
-if sys.flags.optimize:
-    raise SystemExit("optimized assertion execution is not supported")
 import argparse
 import hashlib
 import http.client
@@ -143,10 +142,15 @@ def probe(request, clock=time.monotonic, pause=time.sleep):
     hosts = context["hosts"]
     require(isinstance(hosts, dict) and 1 <= len(hosts) <= 64 and all(HOST.fullmatch(h) for h in hosts), "exact approved hosts required")
     require(HOST.fullmatch(context["foreignHost"]) and context["foreignHost"] not in hosts, "explicit unapproved comparison host required")
-    token = private_read(context["acceptanceTokenFile"], 65).decode().strip()
-    require(HEX.fullmatch(token), "invalid scoped acceptance credential")
-    wait = context["renewalWaitSeconds"]
-    require(type(wait) is int and 1 <= wait <= 300, "bounded renewal observation window required")
+    if phase == "INSTALL":
+        token = private_read(context["acceptanceTokenFile"], 65).decode().strip()
+        require(HEX.fullmatch(token) and "bridge" not in context, "invalid scoped acceptance credential")
+        wait = context["renewalWaitSeconds"]
+        require(type(wait) is int and 1 <= wait <= 300, "bounded renewal observation window required")
+    else:
+        require("acceptanceTokenFile" not in context and "renewalWaitSeconds" not in context,
+                "RESTORE cannot borrow public write or renewal authority")
+        token, wait = None, 0
     tls_context = ssl.create_default_context()
     if "caFile" in context:
         ca = private_read(context["caFile"])
@@ -157,9 +161,24 @@ def probe(request, clock=time.monotonic, pause=time.sleep):
     if phase == "RESTORE":
         require(isinstance(source, dict) and source["container"] != container and set(source["hosts"]) == set(hosts), "missing independent source oracle")
         original = inspect(source["container"])
-        require(not (set(original["NetworkSettings"]["Networks"]) & set(observed["NetworkSettings"]["Networks"])), "source and restored ingress share a network")
+        require(original["State"]["Running"] is False, "source ingress listener still running during restored client test")
+        target_networks = set(observed["NetworkSettings"]["Networks"])
+        require(spec.get("ingress") is None and source["networks"] and
+                set(original["NetworkSettings"]["Networks"]) <= set(source["networks"]) and
+                not (set(source["networks"]) & target_networks),
+                "source and restored ingress share publication or an original network")
+        bridge = context["bridge"]
+        require(set(bridge) == {"originalHosts", "address", "clientNetwork", "sourceStoppedProofSha256", "targetPrivateReadinessSha256"}
+                and set(bridge["originalHosts"]) == set(hosts)
+                and bridge["address"] == context["address"]
+                and bridge["clientNetwork"] in caddy["networks"]
+                and all({"network": bridge["clientNetwork"], "host": host} in caddy.get("networkAliases", []) for host in hosts)
+                and HEX.fullmatch(bridge["sourceStoppedProofSha256"])
+                and HEX.fullmatch(bridge["targetPrivateReadinessSha256"]), "isolated original-hostname bridge binding required")
         source_volumes = {m["Name"] for m in original["Mounts"] if m["Type"] == "volume"}
-        require(not source_volumes.intersection(m["Name"] for m in observed["Mounts"] if m["Type"] == "volume"), "source and restored ingress share state")
+        require(source_volumes == set(source["volumes"]) and source_volumes and
+                not source_volumes.intersection(m["Name"] for m in observed["Mounts"] if m["Type"] == "volume"),
+                "source and restored ingress share state or source volume identity changed")
         require("--resume" not in caddy["command"] and not any(p.get("oneShot", False) for p in spec["processes"]), "restore boot may replay source config or initialization")
     else:
         require(source is None, "install cannot borrow an oracle")
@@ -167,17 +186,24 @@ def probe(request, clock=time.monotonic, pause=time.sleep):
     for host, fixture in sorted(hosts.items()):
         nonce = fixture["nonce"]
         require(re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", nonce) and HEX.fullmatch(fixture["bodySha256"]), "invalid host fixture")
-        # INSTALL exercises the public route; RESTORE deliberately remains on its isolated target.
-        http_address = host if phase == "INSTALL" else context["address"]
-        status, body, _ = request_http(host, http_address, 80, "/.well-known/acme-challenge/" + nonce)
-        require(status == 200 and body == ("p0v3-http01-" + nonce).encode(), "HTTP-01 route failed")
-        status, _, _ = request_http(host, context["address"], 443, fixture["path"], tls_context=tls_context)
-        require(status == 503, "unauthorized ingress was not denied")
-        status, body, cert = request_http(host, context["address"], 443, fixture["path"], token, tls_context)
-        require(status == 200 and digest(body) == fixture["bodySha256"], "authenticated HTTPS fixture changed")
+        if phase == "INSTALL":
+            status, body, _ = request_http(host, host, 80, "/.well-known/acme-challenge/" + nonce)
+            require(status == 200 and body == ("p0v3-http01-" + nonce).encode(), "HTTP-01 route failed")
+            status, _, _ = request_http(host, context["address"], 443, fixture["path"], tls_context=tls_context)
+            if host == "start.datamancy.net":
+                require(fixture["path"] == "/" and status == 200,
+                        "public onboarding entry must be accessible without acceptance cookie")
+            else:
+                require(status == 503, "unauthorized ingress was not denied")
+        # INSTALL may use a scoped cookie for app routes, but start is intentionally public.
+        # RESTORE uses the original hostname/cert without any cookie on the private client bridge.
+        status, body, cert = request_http(host, context["address"], 443, fixture["path"],
+                                          None if phase == "RESTORE" or host == "start.datamancy.net" else token, tls_context)
+        require(status == 200 and digest(body) == fixture["bodySha256"], "HTTPS original-state fixture changed")
         baseline[host], bodies[host] = cert, digest(body)
         if source is not None:
-            require(source["hosts"][host] == {"bodySha256": digest(body), "certificateSha256": cert["sha256"]}, "restored original certificate or fixture differs")
+            require(source["hosts"][host] == {"bodySha256": digest(body), "certificateSha256": cert["sha256"]},
+                    "restored original certificate or fixture differs")
     try:
         request_http(context["foreignHost"], context["address"], 443, "/", tls_context=tls_context)
     except (ssl.SSLError, ConnectionResetError):
@@ -186,22 +212,27 @@ def probe(request, clock=time.monotonic, pause=time.sleep):
         raise ValueError("foreign SNI was not denied")
     renewed = {}
     deadline = clock() + wait
-    while clock() < deadline and len(renewed) != len(hosts):
+    while phase == "INSTALL" and clock() < deadline and len(renewed) != len(hosts):
         for host, fixture in sorted(hosts.items()):
             if host in renewed:
                 continue
-            status, body, cert = request_http(host, context["address"], 443, fixture["path"], token, tls_context)
+            status, body, cert = request_http(host, context["address"], 443, fixture["path"],
+                                              None if host == "start.datamancy.net" else token, tls_context)
             require(status == 200 and digest(body) == bodies[host], "fixture changed during renewal")
             if cert["sha256"] != baseline[host]["sha256"]:
                 require(cert["serial"] != baseline[host]["serial"] and cert["expires"] > baseline[host]["expires"], "replacement is not a renewed certificate")
                 renewed[host] = cert
         if len(renewed) != len(hosts):
             pause(min(2, max(0, deadline - clock())))
-    require(set(renewed) == set(hosts), "renewal not observed for every host; unchanged certificates are not evidence")
-    oracle = source if source is not None else {"container": container, "hosts": {
+    if phase == "INSTALL":
+        require(set(renewed) == set(hosts), "renewal not observed for every host; unchanged certificates are not evidence")
+    oracle = source if source is not None else {"container": container,
+        "networks": sorted(observed["NetworkSettings"]["Networks"]),
+        "volumes": sorted(m["Name"] for m in observed["Mounts"] if m["Type"] == "volume"), "hosts": {
         h: {"bodySha256": bodies[h], "certificateSha256": renewed[h]["sha256"]} for h in sorted(hosts)}}
-    return {name: True for name in required}, oracle, {"baseline": baseline, "renewed": renewed, "targetContainer": container,
-        "targetNetworks": sorted(observed["NetworkSettings"]["Networks"]), "phase": phase}
+    return {name: True for name in required}, oracle, {"baseline": baseline,
+        "renewed": renewed if phase == "INSTALL" else {}, "restoredOriginal": baseline if phase == "RESTORE" else {},
+        "targetContainer": container, "targetNetworks": sorted(observed["NetworkSettings"]["Networks"]), "phase": phase}
 
 
 def main():

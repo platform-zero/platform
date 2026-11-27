@@ -145,7 +145,8 @@ object QualificationJournal {
     fun read(path: Path, expectedHead: String? = null): QualificationHistory =
         withLockedHistory(path, expectedHead) { it }
 
-    /** Hold the shared lock through a bounded execution; writers cannot finish/change its trial underneath it. */
+    /** Hold a shared lock only for short read/admission/result sections. Native operations and RSS
+     * controller exclusion must run OUTSIDE this lock; durable unresolved phase intents fence races. */
     fun <T> withLockedHistory(path: Path, expectedHead: String?, action: (QualificationHistory) -> T): T {
         privateFile(path)
         FileChannel.open(path, READ, NOFOLLOW_LINKS).use { channel ->
@@ -167,6 +168,25 @@ object QualificationJournal {
                 val existing = bytes(channel)
                 val before = parse(existing)
                 require(before.head == expectedHead) { "Unexpected qualification head; stale or truncated history" }
+                if (event == QualificationEvent.FINISH && trial?.outcome == TrialOutcome.PASSED) {
+                    val root = path.toAbsolutePath().normalize().parent
+                    for (prefix in listOf("phase", "staged")) for (phase in ExecutionPhase.entries) {
+                        val stem = "$prefix-${trial.id}-${phase.name.lowercase()}"
+                        if (Files.exists(root.resolve("$stem.intent.json"), NOFOLLOW_LINKS)) {
+                            val result = root.resolve("$stem.result.json")
+                            privateFile(result)
+                            val record = json.decodeFromString<PhaseExecution>(Files.readString(result))
+                            require(record.passed && record.invocation.binding.trialId == trial.id &&
+                                record.invocation.binding.phase == phase &&
+                                record.invocation.stagedOnly == (prefix == "staged") &&
+                                (record.rssPhaseClaimSha256 == null || record.rssCompletionPath?.let { receipt ->
+                                    val file = Path.of(receipt)
+                                    Files.isRegularFile(file, NOFOLLOW_LINKS) && file.fileName.toString() ==
+                                        "$stem.rss-completion.json"
+                                } == true)) { "Cannot finish a trial PASSED with an unresolved native qualification phase" }
+                        }
+                    }
+                }
                 val entry = stamp(QualificationEntry(before.entries.size + 1, event, trial, correction, before.head, ""))
                 val added = line(entry)
                 val history = parse(existing + added)

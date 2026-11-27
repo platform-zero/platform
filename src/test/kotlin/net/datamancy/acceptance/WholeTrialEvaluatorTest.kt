@@ -10,7 +10,7 @@ import kotlin.test.*
 /** All records below are synthetic unit fixtures. No services, clients, containers or models are executed. */
 class WholeTrialEvaluatorTest {
     private val json = QualificationEvidence.json
-    private val evaluator = WholeTrialEvaluator(classificationComplete = true) // Simulated completed policy, never the production policy.
+    private val evaluator = WholeTrialEvaluator(classificationComplete = true, requireLocalScopeEvidence = false) // Historical unit-only schemas; production requires scoped local decrypt.
     private fun directory(path: Path): Path = Files.createDirectory(path, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
     private fun put(path: Path, text: String): EvidenceFile {
         Files.writeString(path, text)
@@ -113,6 +113,36 @@ class WholeTrialEvaluatorTest {
     }
     private fun finish(f: Fixture, input: Pair<String, TrialCompletionEvidence>) = evaluator.finish(f.inventory, f.manifest, f.journal, input.first, input.second)
 
+    @Test fun `production local qualification rejects legacy evidence absent decrypt and fake offsite handoff`() = fixture { f ->
+        val (head, old) = prepare(f, 1)
+        val strict = WholeTrialEvaluator(classificationComplete = true, requireLocalScopeEvidence = true)
+        assertFails { strict.finish(f.inventory, f.manifest, f.journal, head, old) }
+        assertFails { strict.finish(f.inventory, f.manifest, f.journal, head,
+            old.copy(schemaVersion = 3)) }
+        assertFails { strict.finish(f.inventory, f.manifest, f.journal, head,
+            old.copy(schemaVersion = 3, independentOffsiteCustodyVerified = true)) }
+        assertFails { strict.finish(f.inventory, f.manifest, f.journal, head,
+            old.copy(schemaVersion = 3, temporaryCredentialPolicy =
+                TemporaryCredentialPolicy.AUTHORIZED_HOST_BROKER_SUBSCRIPTION_INHERITED,
+                localAgeDecryptReceipt = put(f.root.resolve("not-a-native-decrypt.json"), "{}"))) }
+        assertEquals(TrialOutcome.RUNNING, QualificationJournal.read(f.journal).trials.last().outcome)
+    }
+
+    @Test fun `restore must bind precisely the verified original observation not a caller supplied oracle`() {
+        val source = Path.of("/unit/original-install")
+        val key = "ntfy--workflow--headless--native"
+        val correct = buildJsonObject {
+            put("sourceInvocation", source.resolve(key).resolve("intent.json").toString())
+            put("sourceObservation", source.resolve(key).resolve("native-result.json").toString())
+        }
+        evaluator.requireOriginalSourceContext(correct, source, key)
+        for (bad in listOf(correct - "sourceObservation", correct + ("sourceObservation" to JsonPrimitive("/unit/foreign/native-result.json")),
+            correct + ("sourceInvocation" to JsonPrimitive("/unit/foreign/intent.json")),
+            correct + ("sourceObservation" to JsonPrimitive(true)))) {
+            assertFailsWith<IllegalArgumentException> { evaluator.requireOriginalSourceContext(JsonObject(bad), source, key) }
+        }
+    }
+
     @Test fun `staged observations cannot be relabelled as qualifying installation phase`() = fixture { f ->
         val (head, evidence) = prepare(f, 1)
         val path = f.root.resolve("phase-trial-1-install.result.json")
@@ -146,6 +176,8 @@ class WholeTrialEvaluatorTest {
         assertEquals(2, qualified.assessment.consecutivePasses)
         assertEquals(two.trials[1].installId, qualified.activationGeneration)
         assertEquals(2, qualified.evaluationHashes.size); assertFalse(qualified.independentAcceptance)
+        assertEquals(OffsiteCustodyStatus.DEFERRED_UNVERIFIED, qualified.offsiteCustodyStatus)
+        assertFalse(qualified.independentOffsiteCustodyVerified) // Unit-only legacy fixture; not a production local 2/2.
         val three = finish(f, prepare(f, 3))
         assertEquals(three.trials[1].installId, evaluator.assess(f.inventory, f.manifest, f.journal, three.head, f.candidate).activationGeneration)
         Files.writeString(Path.of(first.second.snapshot.path), "corrupted unit snapshot")
@@ -156,7 +188,7 @@ class WholeTrialEvaluatorTest {
         val (head, evidence) = prepare(f, 1)
         fun altered(pin: EvidenceFile, replacement: Pair<String, String>) = put(f.root.resolve("altered-${java.util.UUID.randomUUID()}.json"),
             Files.readString(Path.of(pin.path)).replace(replacement.first, replacement.second))
-        val invalid = listOf(evidence.copy(schemaVersion = 2), evidence.copy(trialId = "foreign"),
+        val invalid = listOf(evidence.copy(schemaVersion = 3), evidence.copy(trialId = "foreign"),
             evidence.copy(installPhaseSha256 = "a".repeat(64)), evidence.copy(restorePhaseSha256 = "b".repeat(64)),
             evidence.copy(snapshot = altered(evidence.snapshot, "a".repeat(32) to "bad")),
             evidence.copy(installStage = altered(evidence.installStage, "true" to "false")),
@@ -178,6 +210,38 @@ class WholeTrialEvaluatorTest {
         assertEquals(TrialOutcome.PASSED, finish(f, head to evidence).trials.last().outcome)
     }
 
+    @Test fun `schema two qualifies full cycles without coverage reports and accepts low diagnostic coverage`() = fixture { f ->
+        val (head, first) = prepare(f, 1)
+        val noReports = first.copy(schemaVersion = 2, unitReports = emptyMap())
+        val one = finish(f, head to noReports)
+        assertEquals(1, evaluator.assess(f.inventory, f.manifest, f.journal, one.head, f.candidate).assessment.consecutivePasses)
+        val (secondHead, second) = prepare(f, 2)
+        val report = second.unitReports.getValue("platform")
+        val low = report.copy(report = put(f.root.resolve("diagnostic-low.xml"),
+            """<report><counter type="LINE" covered="1" missed="99"/></report>"""))
+        assertFails { evaluator.unitLines(low, f.candidate) } // Legacy schema still enforces its original policy.
+        val two = finish(f, secondHead to second.copy(schemaVersion = 2, unitReports = mapOf("platform" to low)))
+        val verified = evaluator.assess(f.inventory, f.manifest, f.journal, two.head, f.candidate)
+        assertEquals(2, verified.assessment.consecutivePasses)
+        assertEquals(two.trials[1].installId, verified.activationGeneration)
+        assertEquals(2, verified.evaluationHashes.size)
+        assertEquals(1L, two.trials[1].unitLines.getValue("platform").covered)
+    }
+
+    @Test fun `schema two still rejects malformed foreign and incorrectly bound optional diagnostics`() = fixture { f ->
+        val (head, evidence) = prepare(f, 1)
+        val report = evidence.unitReports.getValue("platform")
+        val malformed = report.copy(report = put(f.root.resolve("diagnostic-invalid.xml"),
+            """<report><counter type="LINE" covered="1" missed="-1"/></report>"""))
+        for (reports in listOf(mapOf("foreign" to report), mapOf("platform" to malformed),
+            mapOf("platform" to report.copy(implementationSha256 = "b".repeat(64))),
+            mapOf("platform" to report.copy(unitOnly = false)))) {
+            assertFails { finish(f, head to evidence.copy(schemaVersion = 2, unitReports = reports)) }
+        }
+        assertEquals(TrialOutcome.RUNNING, QualificationJournal.read(f.journal).trials.single().outcome)
+        assertFalse(Files.exists(f.root.resolve("trial-trial-1.evaluation.json")))
+    }
+
     @Test fun `lost finish acknowledgement reconciles the exact retained evaluation without overwriting it`() = fixture { f ->
         val (head, evidence) = prepare(f, 1)
         val finished = finish(f, head to evidence)
@@ -193,9 +257,10 @@ class WholeTrialEvaluatorTest {
         assertFails { finish(f, head to evidence) }
     }
 
-    @Test fun `activation consumes exact second installation once after revalidating evidence and transaction claim`() = fixture { f ->
-        finish(f, prepare(f, 1))
-        val second = prepare(f, 2)
+    @Test fun `activation consumes exact second installation once without coverage quota after revalidating evidence and transaction claim`() = fixture { f ->
+        val first = prepare(f, 1).let { it.first to it.second.copy(schemaVersion = 2, unitReports = emptyMap()) }
+        finish(f, first)
+        val second = prepare(f, 2).let { it.first to it.second.copy(schemaVersion = 2, unitReports = emptyMap()) }
         val history = finish(f, second)
         val authority = QualifiedActivation(evaluator, f.root.resolve("consumption"))
         val deployment = ActivationDeployment(history.trials[1].installId, second.second.installBundle.sha256,
@@ -260,5 +325,9 @@ class WholeTrialEvaluatorTest {
         assertFails { QualificationEvidence.read(pin) }
         assertFails { QualificationEvidence.read(pin.copy(sha256 = "invalid")) }
         assertFails { WholeTrialEvaluator.candidateSha256(f.candidate.copy(implementationSha256 = "invalid")) }
+        assertFails { WholeTrialEvaluator.candidateSha256(f.candidate.copy(independentOffsiteCustodyVerified = true)) }
+        assertFalse(f.candidate.independentOffsiteCustodyVerified)
+        assertEquals(OffsiteCustodyStatus.DEFERRED_UNVERIFIED, f.candidate.offsiteCustodyStatus)
+        assertEquals(QualificationScope.LOCAL_ENCRYPTED_BACKUP_ISOLATED_RESTORE, f.candidate.qualificationScope)
     }
 }

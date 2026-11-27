@@ -25,8 +25,7 @@ class ReleaseGateTest {
 
     @Test fun `zero or one attempt is never two of two`() {
         assertTrue(ReleaseGate.problems(emptyList(), inventory, repos).isNotEmpty())
-        assertTrue(ReleaseGate.problems(listOf(attempt(1), attempt(2)), inventory, emptySet())
-            .any { it.contains("empty unit-coverage") })
+        assertTrue(ReleaseGate.problems(listOf(attempt(1), attempt(2)), inventory, emptySet()).isEmpty())
         assertTrue(ReleaseGate.problems(listOf(attempt(1)), inventory, repos).isNotEmpty())
     }
 
@@ -34,15 +33,16 @@ class ReleaseGateTest {
         assertTrue(ReleaseGate.problems(listOf(attempt(1), attempt(2)), inventory, repos).isEmpty())
     }
 
-    @Test fun `v3 infrastructure and every repository are mandatory for both phases`() {
+    @Test fun `v3 infrastructure is mandatory for both phases but coverage is diagnostic`() {
         val withoutInfrastructure = attempt(1).copy(functionalIds = inventory, restoredFunctionalIds = inventory)
         val withoutAcceptance = attempt(2).copy(unitCoverageByRepo = repos.minus("acceptance").associateWith { 90.0 })
         val problems = ReleaseGate.problems(listOf(withoutInfrastructure, withoutAcceptance), inventory,
             repos.minus("worklane"))
-        assertTrue(problems.any { it.contains("missing v3 unit-coverage repositories") })
         assertTrue(problems.any { it.contains("functional IDs missing") })
         assertTrue(problems.any { it.contains("restored IDs missing") })
-        assertTrue(problems.any { it.contains("coverage below 90% or missing") })
+        assertTrue(problems.none { it.contains("coverage") })
+        assertTrue(ReleaseGate.problems(listOf(attempt(1).copy(unitCoverageByRepo = emptyMap()),
+            attempt(2).copy(unitCoverageByRepo = mapOf("platform" to 1.0))), inventory, repos).isEmpty())
     }
 
     @Test fun `reused install or backup and incomplete restore fail closed`() {

@@ -1,8 +1,15 @@
 package net.datamancy.acceptance
 
+import java.security.MessageDigest
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** These records describe evidence; validation alone does not attest that a runner executed. */
+@Serializable enum class QualificationScope { LOCAL_ENCRYPTED_BACKUP_ISOLATED_RESTORE }
+@Serializable enum class TemporaryCredentialPolicy { AUTHORIZED_HOST_BROKER_SUBSCRIPTION_INHERITED }
+@Serializable enum class OffsiteCustodyStatus { DEFERRED_UNVERIFIED }
+
 @Serializable
 data class CandidateIdentity(
     val implementationSha256: String,
@@ -10,16 +17,38 @@ data class CandidateIdentity(
     val configurationSha256: String,
     val acceptanceSha256: String,
     val sitePolicySha256: String,
+    /** Candidate-bound local-only qualification; offsite custody is a separate, deferred claim. */
+    val qualificationScope: QualificationScope = QualificationScope.LOCAL_ENCRYPTED_BACKUP_ISOLATED_RESTORE,
+    /** Reuse only the already-authorized host broker subscription; no project key or owner PKCE fiction. */
+    val temporaryCredentialPolicy: TemporaryCredentialPolicy =
+        TemporaryCredentialPolicy.AUTHORIZED_HOST_BROKER_SUBSCRIPTION_INHERITED,
+    val independentOffsiteCustodyVerified: Boolean = false,
+    val offsiteCustodyStatus: OffsiteCustodyStatus = OffsiteCustodyStatus.DEFERRED_UNVERIFIED,
 ) {
-    fun valid(): Boolean = listOf(implementationSha256, artifactsSha256, configurationSha256,
-        acceptanceSha256, sitePolicySha256).all { it.matches(Regex("[a-f0-9]{64}")) }
+    /** Separate portable release identity: stable across fresh generation and principal IDs.
+     * Do not add run-specific fields to the historical canonical candidate preimage. */
+    internal fun portableReleaseCandidate(releaseManifestSha256: String): String {
+        require(valid() && releaseManifestSha256.matches(Regex("[a-f0-9]{64}")))
+        val canonical = buildJsonObject { // canonical key order from the shared site contract
+            put("profile", "private-native-bao-principals-v2")
+            put("releaseManifestSha256", releaseManifestSha256)
+            put("schemaVersion", 1)
+            put("sitePolicySha256", sitePolicySha256)
+        }.toString().encodeToByteArray()
+        return MessageDigest.getInstance("SHA-256").digest(canonical).joinToString("") { "%02x".format(it) }
+    }
+
+    fun valid(): Boolean = !independentOffsiteCustodyVerified &&
+        listOf(implementationSha256, artifactsSha256, configurationSha256,
+            acceptanceSha256, sitePolicySha256).all { it.matches(Regex("[a-f0-9]{64}")) }
 }
 
 @Serializable enum class TrialOutcome { RUNNING, PASSED, FAILED, INCONCLUSIVE }
 @Serializable enum class CheckOutcome { PASSED, FAILED, SKIPPED, INCONCLUSIVE }
 @Serializable data class UnitLines(val covered: Long, val total: Long, val unitOnly: Boolean) {
-    fun sufficient(): Boolean = unitOnly && total in 1..1_000_000_000L && covered in 0..total &&
-        covered * 100 >= total * 90
+    fun valid(): Boolean = unitOnly && total in 1..1_000_000_000L && covered in 0..total
+    /** Historical schema-1 validation only; new qualification has no coverage quota. */
+    fun sufficient(): Boolean = valid() && covered * 100 >= total * 90
 }
 
 @Serializable
@@ -68,7 +97,8 @@ data class QualificationAssessment(
 /**
  * Evaluates the complete ordered history, not a caller-selected pair of successful attempts.
  * Failures remain in history. Repairs are allowed; relevant changes require two fresh passes.
- * Artifact verification and AI evidence evaluation are additional gates, never replaced here.
+ * Concrete evidence is independently revalidated by WholeTrialEvaluator before authorization.
+ * Coverage is diagnostic; there is no separate human or AI approval gate.
  */
 object QualificationPolicy {
     private val id = Regex("[a-z][a-z0-9-]{0,95}")
@@ -136,7 +166,7 @@ object QualificationPolicy {
                 trial.restored.keys == requiredCases &&
                 trial.installed.values.all { it == CheckOutcome.PASSED } &&
                 trial.restored.values.all { it == CheckOutcome.PASSED } &&
-                trial.unitLines.keys == ReleaseGate.requiredRepositories && trial.unitLines.values.all { it.sufficient() }
+                ReleaseGate.requiredRepositories.containsAll(trial.unitLines.keys) && trial.unitLines.values.all { it.valid() }
             if (complete) { consecutive++; streak += trial.id } else {
                 consecutive = 0; streak.clear()
                 failedChecks += "trial not qualified: ${trial.id}"

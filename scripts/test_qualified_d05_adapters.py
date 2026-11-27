@@ -22,6 +22,7 @@ class NativeFixture:
         self.observations = []
         self.stale_accepted = False
         self.rogue_allowed = False
+        self.missing_metadata_grants_id = None
 
     def call(self, method, path, token, body=None, expected=200):
         actor = self.tokens.get(token)
@@ -36,6 +37,9 @@ class NativeFixture:
             result = copy.deepcopy(meta)
         elif path == "/api/items" and method == "GET":
             result = [copy.deepcopy(r["metadata"]) for r in self.records.values() if r["metadata"]["owner"] == actor]
+            for metadata in result:
+                if metadata["id"] == self.missing_metadata_grants_id:
+                    del metadata["grants"]  # Malformed response only; backing record stays valid for GET /api/items/{id}.
         else:
             record = self.records[parts[3]]
             meta = record["metadata"]
@@ -128,14 +132,33 @@ class QualifiedIdentityAdaptersTest(unittest.TestCase):
         check.assert_called_once()
         self.assertFalse(any(c["method"] == "POST" and c["path"] == "/api/items" for c in self.api.observations))
 
-    def test_restore_foreign_or_changed_original_value_fails_not_new_fixture(self):
-        _, oracle = adapter.workflow(self.request(), self.api)
-        self.api.records[oracle["records"][0]["id"]]["value"] = "source-only-mutation"
+    def test_restore_original_state_preflight_rejects_second_value_stale_or_missing_grants_without_writes(self):
         check = Mock(return_value={"restore-isolation": True, "bootstrap-not-replayed": True})
-        self.api.observations.clear()
-        with self.assertRaises(RuntimeError):
-            adapter.workflow(self.request(phase="RESTORE", oracle=oracle), self.api, check)
-        self.assertFalse(any(c["method"] == "POST" for c in self.api.observations))
+        for target in ("keykeeper", "human-agent-authorization"):
+            self.api.records.clear()
+            _, oracle = adapter.workflow(self.request(target), self.api)
+            original = copy.deepcopy(self.api.records)
+            second = oracle["records"][1]["id"]
+            for defect in ("changed-second-value", "stale-second-grant", "missing-second-grants"):
+                with self.subTest(target=target, defect=defect):
+                    self.api.records = copy.deepcopy(original)
+                    self.api.missing_metadata_grants_id = None
+                    if defect == "changed-second-value":
+                        self.api.records[second]["value"] = "source-only-mutation"
+                    elif defect == "stale-second-grant":
+                        self.api.records[second]["metadata"]["grants"] = [{
+                            "recipient": oracle["records"][0]["owner"], "rights": ["READ"]}]
+                    else:
+                        self.api.missing_metadata_grants_id = second
+                    self.api.observations.clear()
+                    with self.assertRaises(RuntimeError):
+                        adapter.workflow(self.request(target, "RESTORE", oracle), self.api, check)
+                    self.assertTrue(any(c["method"] == "GET" and second in c["path"]
+                                        for c in self.api.observations))
+                    self.assertFalse(any(c["method"] in {"POST", "PUT"} for c in self.api.observations))
+            self.api.records = copy.deepcopy(original)
+            self.api.missing_metadata_grants_id = None
+            self.api.observations.clear()
 
     def test_restore_isolation_failure_precedes_any_application_write(self):
         _, oracle = adapter.workflow(self.request(), self.api)
@@ -226,6 +249,15 @@ class QualifiedIdentityAdaptersTest(unittest.TestCase):
             bridge = True
             with self.assertRaises(RuntimeError):
                 adapter.restore_admission(context, request["invocation"], oracle)
+
+    def test_current_identity_secrets_source_is_pinned_and_modified_bytes_are_rejected(self):
+        source = Path(__file__).resolve().parents[2] / "platform/scripts/identity_secrets.py"
+        original = source.read_bytes()
+        self.assertEqual(adapter.SECRETS_SHA256, adapter.sha(original))
+        changed = self.root / "changed-identity-secrets.py"
+        changed.write_bytes(original + b"\n# modified source must not load\n")
+        with self.assertRaisesRegex(RuntimeError, "Recovery verifier source changed"):
+            adapter._module("changed_identity_secrets", changed, adapter.SECRETS_SHA256)
 
     def test_source_modules_must_match_compiled_pins(self):
         source = self.root / "module.py"

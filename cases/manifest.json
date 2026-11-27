@@ -387,22 +387,30 @@
     {
       "serviceId": "alertmanager",
       "surface": "HEADLESS",
-      "action": "Execute original alertmanager workflow and authorization denial; restore reads original oracle without bootstrap",
+      "action": "INSTALL delivers and resolves one original transient alert with protected intent/readback; creates and reads back an API-issued durable silence on selected state. RESTORE carries only the completed original INSTALL delivery/resolution proofs, reads the SAME silence ID/config under source isolation, and never claims a fresh target alert or replays the expired alert",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/alertmanager-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
       "assertions": [
         "alert-delivery",
         "alert-resolution",
+        "durable-silence-readback",
         "authorization-denial"
       ],
       "restoreAssertions": [
+        "original-alert-delivery-proof",
+        "original-alert-resolution-proof",
         "alert-delivery",
         "alert-resolution",
+        "durable-silence-readback",
         "authorization-denial",
         "source-oracle-readback",
         "restore-isolation",
@@ -412,10 +420,14 @@
     {
       "serviceId": "alertmanager",
       "surface": "WEB",
-      "action": "Execute original alertmanager workflow and authorization denial; restore reads original oracle without bootstrap",
+      "action": "Read the original API-issued durable silence in the official browser UI after native delivery/resolution; cold restore displays the SAME silence, not a resurrected transient alert",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/alertmanager-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/prometheus-browser.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -439,8 +451,12 @@
       "action": "Execute original alloy workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/alloy-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -496,8 +512,9 @@
       "action": "Execute original bookstack workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/bookstack-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -523,8 +540,9 @@
       "action": "Execute original bookstack workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/bookstack-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "BROWSER",
@@ -539,7 +557,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://books.datamancy.net/"
+      "url": "https://bookstack.datamancy.net/"
     },
     {
       "serviceId": "caddy",
@@ -577,7 +595,10 @@
       "action": "Execute original crowdsec workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/crowdsec-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -604,8 +625,9 @@
       "action": "Execute original donetick workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/donetick-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -629,8 +651,9 @@
       "action": "Execute original donetick workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/donetick-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "BROWSER",
@@ -645,7 +668,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://chores.datamancy.net/"
+      "url": "https://donetick.datamancy.net/"
     },
     {
       "serviceId": "donetick",
@@ -655,10 +678,11 @@
       "adapter": "runners/donetick-android.py",
       "runnerFiles": [
         "cases/official-clients.json",
-        "cases/android-apps.json"
+        "cases/android-apps.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "API34",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "assertions": [
         "client-login",
         "client-workflow",
@@ -672,7 +696,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://chores.datamancy.net/"
+      "url": "https://donetick.datamancy.net/"
     },
     {
       "serviceId": "donetick",
@@ -682,10 +706,11 @@
       "adapter": "runners/donetick-android.py",
       "runnerFiles": [
         "cases/official-clients.json",
-        "cases/android-apps.json"
+        "cases/android-apps.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "API36",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "assertions": [
         "client-login",
         "client-workflow",
@@ -699,7 +724,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://chores.datamancy.net/"
+      "url": "https://donetick.datamancy.net/"
     },
     {
       "serviceId": "element",
@@ -707,7 +732,7 @@
       "action": "Execute original element workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/element-native.py",
-      "url": "https://element:8443",
+      "url": "https://chat.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "runners/matrix_qualified.py",
@@ -738,6 +763,7 @@
       "action": "Execute original element workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/element-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "runners/matrix_qualified.py",
         "scripts/MatrixIdentityBrowserProbe.java",
@@ -764,7 +790,13 @@
       "action": "Execute original element workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/element-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -791,7 +823,13 @@
       "action": "Execute original element workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/element-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -818,8 +856,9 @@
       "action": "Execute original erpnext workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/erpnext-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -847,8 +886,9 @@
       "action": "Execute original erpnext workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/erpnext-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "BROWSER",
@@ -871,8 +911,9 @@
       "action": "Execute original firefly-iii workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/firefly-iii-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -898,8 +939,9 @@
       "action": "Execute original firefly-iii workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/firefly-iii-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "BROWSER",
@@ -914,7 +956,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://finance.datamancy.net/"
+      "url": "https://firefly.datamancy.net/"
     },
     {
       "serviceId": "forgejo",
@@ -922,8 +964,9 @@
       "action": "Execute original forgejo workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/forgejo-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -949,8 +992,9 @@
       "action": "Execute original forgejo workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/forgejo-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "BROWSER",
@@ -965,7 +1009,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://git.datamancy.net/"
+      "url": "https://forgejo.datamancy.net/"
     },
     {
       "serviceId": "grafana",
@@ -973,8 +1017,12 @@
       "action": "Execute original grafana workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/grafana-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -998,6 +1046,7 @@
       "action": "Execute original grafana workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/grafana-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "cases/official-clients.json"
       ],
@@ -1022,7 +1071,10 @@
       "action": "Execute original homeassistant workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/homeassistant-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1047,7 +1099,11 @@
       "action": "Execute original homeassistant workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/homeassistant-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1071,7 +1127,13 @@
       "action": "Execute original homeassistant workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/homeassistant-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/home_phase_android_witness.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "runners/home_android_input.py",
+        "runners/portable_site.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -1098,7 +1160,13 @@
       "action": "Execute original homeassistant workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/homeassistant-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/home_phase_android_witness.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "runners/home_android_input.py",
+        "runners/portable_site.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -1125,7 +1193,10 @@
       "action": "Execute original huly workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/huly-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/huly-browser.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1152,7 +1223,9 @@
       "action": "Execute original huly workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/huly-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1173,11 +1246,14 @@
     {
       "serviceId": "human-agent-authorization",
       "surface": "HEADLESS",
-      "action": "Execute original human-agent-authorization workflow and authorization denial; restore reads original oracle without bootstrap",
+      "action": "Withdrawn legacy Keykeeper human/agent parity; native Bao does not implement per-item sharing or revocation",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/human-agent-authorization-native.py",
-      "implementedPhases": ["INSTALL", "RESTORE"],
+      "implementedPhases": [],
       "runnerFiles": [
+        "runners/human_agent_bao.py",
+        "runners/keykeeper_bao.py",
+        "runners/portable_site.py",
         "runners/d05_identity_common.py",
         "cases/official-clients.json"
       ],
@@ -1205,7 +1281,10 @@
       "action": "Execute original identity-onboarding workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/identity-onboarding-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/keycloak-native.py",
+        "runners/d05_identity_common.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1232,7 +1311,11 @@
       "action": "Execute original identity-onboarding workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/identity-onboarding-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/keycloak-browser.py",
+        "runners/keykeeper-browser.py",
+        "runners/d05_identity_common.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1256,7 +1339,10 @@
       "action": "Execute original jellyfin workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/jellyfin-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1281,7 +1367,11 @@
       "action": "Execute original jellyfin workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/jellyfin-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1305,7 +1395,13 @@
       "action": "Execute original jellyfin workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/jellyfin-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/home_phase_android_witness.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "runners/home_android_input.py",
+        "runners/portable_site.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -1332,7 +1428,13 @@
       "action": "Execute original jellyfin workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/jellyfin-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/home_phase_android_witness.py",
+        "runners/home_phase_source.py",
+        "runners/a12_private.py",
+        "runners/home_android_input.py",
+        "runners/portable_site.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -1359,8 +1461,11 @@
       "action": "Execute original jupyter-notebook workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/jupyter-notebook-native.py",
-      "implementedPhases": ["INSTALL"],
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/jupyterhub-browser.py",
+        "runners/jupyterhub-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1385,7 +1490,10 @@
       "action": "Execute original jupyter-notebook workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/jupyter-notebook-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/jupyterhub-browser.py",
+        "runners/a08_collaboration.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1409,7 +1517,10 @@
       "action": "Execute original jupyterhub workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/jupyterhub-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/jupyterhub-browser.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1438,7 +1549,9 @@
       "action": "Execute original jupyterhub workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/jupyterhub-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1462,7 +1575,9 @@
       "action": "Execute original keycloak workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/keycloak-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/d05_identity_common.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1489,7 +1604,10 @@
       "action": "Execute original keycloak workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/keycloak-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/d05_identity_common.py",
+        "runners/keykeeper-browser.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1510,57 +1628,54 @@
     {
       "serviceId": "keykeeper",
       "surface": "HEADLESS",
-      "action": "Execute original keykeeper workflow and authorization denial; restore reads original oracle without bootstrap",
+      "action": "Native bao CLI loopback OIDC/MFA and CAS KV-v2 workflow; isolated restore reads the exact original secret and effective grant",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/keykeeper-native.py",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/keykeeper_bao.py",
         "runners/d05_identity_common.py",
+        "runners/portable_site.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
       "assertions": [
-        "authorization-denial",
-        "cas-conflict",
-        "credential-rotation",
-        "grant-revocation",
-        "human-agent-sharing"
+        "authorization-denial", "native-cli-workflow", "native-oidc-mfa", "distinct-callers",
+        "scoped-kv-read", "cas-conflict", "kv-create-update"
       ],
       "restoreAssertions": [
-        "authorization-denial",
-        "cas-conflict",
-        "credential-rotation",
-        "grant-revocation",
-        "human-agent-sharing",
-        "source-oracle-readback",
-        "restore-isolation",
+        "authorization-denial", "native-cli-workflow", "native-oidc-mfa", "distinct-callers",
+        "scoped-kv-read", "source-oracle-readback", "original-grant-readback", "restore-isolation",
         "bootstrap-not-replayed"
-      ]
+      ],
+      "url": "https://bao:8200"
     },
     {
       "serviceId": "keykeeper",
       "surface": "WEB",
-      "action": "Execute original keykeeper workflow and authorization denial; restore reads original oracle without bootstrap",
+      "action": "Native Bao browser OIDC/MFA, create, reveal and edit with CAS; isolated restore reads the exact original secret and effective grant",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/keykeeper-browser.py",
+      "adapter": "runners/keykeeper-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/keykeeper_bao.py",
+        "runners/d05_identity_common.py",
+        "runners/portable_site.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
       "variant": "BROWSER",
       "assertions": [
-        "browser-workflow",
-        "browser-authorization-denial"
+        "browser-workflow", "browser-authorization-denial", "native-oidc-mfa", "distinct-callers",
+        "scoped-kv-read", "cas-conflict", "kv-create-update"
       ],
       "restoreAssertions": [
-        "browser-workflow",
-        "browser-authorization-denial",
-        "source-oracle-readback",
-        "restore-isolation",
+        "browser-workflow", "browser-authorization-denial", "native-oidc-mfa", "distinct-callers",
+        "scoped-kv-read", "source-oracle-readback", "original-grant-readback", "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://keykeeper.datamancy.net/"
+      "url": "https://bao:8200/ui/"
     },
     {
       "serviceId": "kopia",
@@ -1622,7 +1737,11 @@
       "action": "Execute original livekit workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/livekit-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "scripts/LiveKitBrowserProbe.java",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1651,7 +1770,12 @@
       "action": "Execute original livekit workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/livekit-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
+        "scripts/LiveKitBrowserProbe.java",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1667,7 +1791,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://rtc.datamancy.net/"
+      "url": "https://matrix-rtc.datamancy.net/"
     },
     {
       "serviceId": "livekit",
@@ -1675,7 +1799,13 @@
       "action": "Execute original livekit workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/livekit-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -1694,7 +1824,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://rtc.datamancy.net/"
+      "url": "https://matrix-rtc.datamancy.net/"
     },
     {
       "serviceId": "livekit",
@@ -1702,7 +1832,13 @@
       "action": "Execute original livekit workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/livekit-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -1721,7 +1857,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://rtc.datamancy.net/"
+      "url": "https://matrix-rtc.datamancy.net/"
     },
     {
       "serviceId": "loki",
@@ -1729,8 +1865,12 @@
       "action": "Execute original loki workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/loki-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1754,7 +1894,7 @@
       "action": "Execute original mailserver workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/mailserver-native.py",
-      "implementedPhases": ["INSTALL"],
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "cases/official-clients.json"
       ],
@@ -1811,7 +1951,11 @@
       "action": "Execute original mastodon workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/mastodon-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/social_phase_client.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1838,7 +1982,12 @@
       "action": "Execute original mastodon workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/mastodon-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/social_phase_client.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "runners/mastodon-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1862,7 +2011,12 @@
       "action": "Execute original mastodon workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/mastodon-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/social_phase_client.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "runners/mastodon-native.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -1889,7 +2043,12 @@
       "action": "Execute original mastodon workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/mastodon-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/social_phase_client.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
+        "runners/mastodon-native.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -1916,7 +2075,10 @@
       "action": "Execute original mastodon-rss-publisher workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/mastodon-rss-publisher-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -1947,7 +2109,7 @@
       "action": "Execute original matrix-authentication-service workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/matrix-authentication-service-native.py",
-      "url": "https://element:8443",
+      "url": "https://matrix-auth.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "runners/matrix_qualified.py",
@@ -1978,6 +2140,7 @@
       "action": "Execute original matrix-authentication-service workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/matrix-authentication-service-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "runners/matrix_qualified.py",
         "scripts/MatrixIdentityBrowserProbe.java",
@@ -2004,7 +2167,13 @@
       "action": "Execute original matrix-authentication-service workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/matrix-authentication-service-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -2031,7 +2200,13 @@
       "action": "Execute original matrix-authentication-service workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/matrix-authentication-service-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -2085,8 +2260,12 @@
       "action": "Execute original node-exporter workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/node-exporter-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2112,10 +2291,10 @@
       "action": "Execute original ntfy workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/ntfy-native.py",
-      "url": "https://notify.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
+      "url": "https://ntfy-native.datamancy.net/",
       "runnerFiles": [
-        "runners/provider_native.py",
+        "runners/a08_collaboration.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2139,10 +2318,15 @@
     {
       "serviceId": "ntfy",
       "surface": "WEB",
-      "action": "Execute original ntfy workflow and authorization denial; restore reads original oracle without bootstrap",
+      "action": "After completed original Keycloak owner first use, log in through selected OIDC issuer and GROUP gateway in this same confined browser case; bind actual issuer, authenticated GROUP response and secure HttpOnly session before original ntfy UI readback. RESTORE establishes a distinct target GROUP session from protected original owner custody and reads held original event without republishing it",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/ntfy-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/ntfy-native.py",
+        "runners/keykeeper-browser.py",
+        "runners/d05_identity_common.py",
+        "runners/a08_collaboration.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2158,7 +2342,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://notify.datamancy.net/"
+      "url": "https://ntfy.datamancy.net/"
     },
     {
       "serviceId": "ntfy",
@@ -2166,12 +2350,16 @@
       "action": "Execute original ntfy workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/ntfy-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/ntfy-native.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
       "journey": "workflow",
-      "variant": "API34",
+      "variant": "API34", 
       "assertions": [
         "client-login",
         "client-workflow",
@@ -2185,7 +2373,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://notify.datamancy.net/"
+      "url": "https://ntfy-native.datamancy.net/"
     },
     {
       "serviceId": "ntfy",
@@ -2193,7 +2381,11 @@
       "action": "Execute original ntfy workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/ntfy-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/ntfy-native.py",
+        "runners/a08_collaboration.py",
+        "runners/mail_social_qualified.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -2212,7 +2404,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://notify.datamancy.net/"
+      "url": "https://ntfy-native.datamancy.net/"
     },
     {
       "serviceId": "onlyoffice",
@@ -2220,8 +2412,13 @@
       "action": "Execute original onlyoffice workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/onlyoffice-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json",
+        "runners/a08_collaboration.py",
+        "runners/onlyoffice-browser.py",
+        "runners/seafile-native.py",
+        "runners/native_control.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2247,7 +2444,10 @@
       "action": "Execute original onlyoffice workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/onlyoffice-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/seafile-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2271,7 +2471,12 @@
       "action": "Execute original onlyoffice workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/onlyoffice-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/onlyoffice-browser.py",
+        "runners/seafile-android.py",
+        "runners/seafile-native.py",
+        "runners/a08_collaboration.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -2298,7 +2503,12 @@
       "action": "Execute original onlyoffice workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/onlyoffice-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/onlyoffice-browser.py",
+        "runners/seafile-android.py",
+        "runners/seafile-native.py",
+        "runners/a08_collaboration.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -2322,10 +2532,14 @@
     {
       "serviceId": "openbao",
       "surface": "HEADLESS",
-      "action": "Execute original openbao workflow and authorization denial; restore reads original oracle without bootstrap",
+      "action": "Withdrawn legacy issuer-dependent infrastructure probe; native sealed-boot, threshold and root-retirement evidence still required",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/openbao-native.py",
+      "implementedPhases": [],
       "runnerFiles": [
+        "runners/openbao_infra.py",
+        "runners/portable_site.py",
+        "runners/d05_identity_common.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2356,8 +2570,13 @@
       "action": "Execute original opensearch workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/opensearch-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "runners/portable_site.py",
+        "cases/official-clients.json",
+        "runners/a12_private.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2383,6 +2602,7 @@
       "action": "Execute original pi workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/pi-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "runners/worklane-native.py",
         "cases/official-clients.json"
@@ -2441,7 +2661,9 @@
       "action": "Execute original planka workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/planka-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/planka-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2457,7 +2679,7 @@
         "restore-isolation",
         "bootstrap-not-replayed"
       ],
-      "url": "https://boards.datamancy.net/"
+      "url": "https://planka.datamancy.net/"
     },
     {
       "serviceId": "postgres",
@@ -2494,8 +2716,12 @@
       "action": "Execute original prometheus workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/prometheus-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json"
+        "cases/official-clients.json",
+        "runners/observability_native.py",
+        "runners/native_control.py",
+        "runners/native_projection.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2519,7 +2745,10 @@
       "action": "Execute original prometheus workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/prometheus-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2543,7 +2772,10 @@
       "action": "Execute original qbittorrent workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/qbittorrent-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2570,7 +2802,10 @@
       "action": "Execute original qbittorrent workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/qbittorrent-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2594,7 +2829,10 @@
       "action": "Execute original rss-jobs workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/rss-jobs-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2626,6 +2864,7 @@
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2655,10 +2894,12 @@
       "surface": "HEADLESS",
       "action": "Execute original rss-pack-aus workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/rss-pack-analysis-native.py",
+      "adapter": "runners/rss-pack-aus-native.py",
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2688,10 +2929,12 @@
       "surface": "HEADLESS",
       "action": "Execute original rss-pack-aus-state workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/rss-pack-analysis-native.py",
+      "adapter": "runners/rss-pack-aus-state-native.py",
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2721,10 +2964,12 @@
       "surface": "HEADLESS",
       "action": "Execute original rss-pack-china workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/rss-pack-analysis-native.py",
+      "adapter": "runners/rss-pack-china-native.py",
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2754,10 +2999,12 @@
       "surface": "HEADLESS",
       "action": "Execute original rss-pack-china-state workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/rss-pack-analysis-native.py",
+      "adapter": "runners/rss-pack-china-state-native.py",
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2787,10 +3034,12 @@
       "surface": "HEADLESS",
       "action": "Execute original rss-pack-tas workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/rss-pack-analysis-native.py",
+      "adapter": "runners/rss-pack-tas-native.py",
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2820,10 +3069,12 @@
       "surface": "HEADLESS",
       "action": "Execute original rss-pack-us workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/rss-pack-analysis-native.py",
+      "adapter": "runners/rss-pack-us-native.py",
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2853,10 +3104,12 @@
       "surface": "HEADLESS",
       "action": "Execute original rss-pack-us-state workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/rss-pack-analysis-native.py",
+      "adapter": "runners/rss-pack-us-state-native.py",
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2886,10 +3139,12 @@
       "surface": "HEADLESS",
       "action": "Execute original rss-pack-world workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
-      "adapter": "runners/rss-pack-analysis-native.py",
+      "adapter": "runners/rss-pack-world-native.py",
       "url": "https://social.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/rss-pack-analysis-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2920,7 +3175,9 @@
       "action": "Execute original seafile workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/seafile-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2947,7 +3204,10 @@
       "action": "Execute original seafile workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/seafile-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/seafile-native.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -2971,7 +3231,10 @@
       "action": "Execute original seafile workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/seafile-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/seafile-native.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -2998,7 +3261,10 @@
       "action": "Execute original seafile workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/seafile-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/a08_collaboration.py",
+        "runners/seafile-native.py",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -3025,7 +3291,10 @@
       "action": "Execute original searxng workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/searxng-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -3050,7 +3319,10 @@
       "action": "Execute original searxng workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/searxng-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/portable_site.py",
+        "runners/a12_private.py",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -3074,7 +3346,11 @@
       "action": "Execute original sogo workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/sogo-native.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/sogo_qualified.py",
+        "runners/mail_social_qualified.py",
+        "scripts/SogoBrowserProbe.java",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -3103,7 +3379,12 @@
       "action": "Execute original sogo workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/sogo-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/mail_social_qualified.py",
+        "runners/sogo-native.py",
+        "runners/sogo_qualified.py",
+        "scripts/SogoBrowserProbe.java",
         "cases/official-clients.json"
       ],
       "journey": "workflow",
@@ -3127,7 +3408,7 @@
       "action": "Execute original synapse workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/synapse-native.py",
-      "url": "https://element:8443",
+      "url": "https://matrix.datamancy.net/",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "runners/matrix_qualified.py",
@@ -3158,7 +3439,13 @@
       "action": "Execute original synapse workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/synapse-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],
@@ -3185,7 +3472,13 @@
       "action": "Execute original synapse workflow and authorization denial; restore reads original oracle without bootstrap",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/synapse-android.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/native_control.py",
+        "runners/matrix_android_qualified.py",
+        "runners/livekit-native.py",
+        "runners/matrix_qualified.py",
+        "scripts/MatrixIdentityBrowserProbe.java",
         "cases/official-clients.json",
         "cases/android-apps.json"
       ],

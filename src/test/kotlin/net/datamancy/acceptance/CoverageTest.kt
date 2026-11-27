@@ -1,6 +1,8 @@
 package net.datamancy.acceptance
 
 import java.nio.file.Path
+import java.nio.file.Files
+import java.util.Comparator
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -36,6 +38,20 @@ class CoverageTest {
         }
     }
 
+    @Test fun `only the v2 native Bao browser adapter can select the exact private Bao URL`() {
+        val selected = Coverage.inventory(Path.of("../platform/src/main/resources/products.json"))
+        val current = Coverage.manifest(root.resolve("cases/manifest.json"))
+        val bao = current.cases.single { it.serviceId == "keykeeper" && it.surface == Surface.WEB }
+        fun gaps(case: FunctionalCase) = Coverage.gaps(selected, current.copy(cases = listOf(case)), root)
+        assertTrue(gaps(bao).none { "HTTPS route: keykeeper" in it || "private Bao UI route" in it })
+        for (url in listOf("https://keykeeper.datamancy.net/", "https://bao:8200/", "https://bao:8200/ui/?x=1",
+            "https://other:8200/ui/", "http://bao:8200/ui/")) {
+            assertTrue("not the exact private Bao UI route: keykeeper" in gaps(bao.copy(url = url)), url)
+        }
+        assertTrue("not a real datamancy.net HTTPS route: keycloak" in gaps(bao.copy(serviceId = "keycloak")))
+        assertTrue("not a real datamancy.net HTTPS route: keykeeper" in gaps(bao.copy(adapter = "runners/keykeeper-browser.py")))
+    }
+
     @Test fun `known official Android clients cannot be misclassified as headless`() {
         val selected = Coverage.inventory(Path.of("../platform/src/main/resources/products.json"))
         val targets = selected.ids.map { Target(it, setOf(Surface.HEADLESS)) }
@@ -43,6 +59,38 @@ class CoverageTest {
         for (id in setOf("ntfy", "mastodon", "jellyfin", "homeassistant", "seafile", "element", "synapse")) {
             assertTrue("Android app journey required: $id" in problems)
         }
+    }
+
+    @Test fun `qualified adapter transitive local helpers must be pinned and cannot disappear`() {
+        val suite = Files.createTempDirectory("closure-unit-")
+        try {
+            val scripts = Files.createDirectory(suite.resolve("scripts"))
+            val runners = Files.createDirectory(suite.resolve("runners"))
+            Files.writeString(scripts.resolve("qualified-runner.py"), "# synthetic unit runner, never executed")
+            Files.writeString(runners.resolve("adapter.py"), """from helper import journey
+helper = Path(__file__).with_name('extra.py')
+shared = sibling('shared.py', 'shared_identity')
+""")
+            Files.writeString(runners.resolve("helper.py"), """from nested import check
+""")
+            Files.writeString(runners.resolve("extra.py"), "# synthetic extra helper")
+            Files.writeString(runners.resolve("shared.py"), "# synthetic dynamic sibling dependency")
+            Files.writeString(runners.resolve("nested.py"), "# synthetic nested helper")
+            val case = FunctionalCase("ntfy", Surface.HEADLESS, "unit", "scripts/qualified-runner.py", adapter = "runners/adapter.py")
+            val unpinned = Coverage.helperGaps(case, suite)
+            assertTrue(unpinned.any { it.endsWith("runners/helper.py") })
+            assertTrue(unpinned.any { it.endsWith("runners/extra.py") })
+            assertTrue(unpinned.any { it.endsWith("runners/shared.py") })
+            val complete = case.copy(runnerFiles = setOf("runners/helper.py", "runners/extra.py", "runners/shared.py", "runners/nested.py"))
+            assertTrue(Coverage.helperGaps(complete, suite).isEmpty())
+            Files.delete(runners.resolve("nested.py"))
+            assertTrue(Coverage.helperGaps(complete, suite).any { it.contains("missing local helper") })
+            val outside = Files.createTempFile("closure-outside-unit-", ".py")
+            try {
+                Files.createSymbolicLink(runners.resolve("nested.py"), outside)
+                assertTrue(Coverage.helperGaps(complete, suite).any { it.contains("unsafe local helper") })
+            } finally { Files.delete(outside) }
+        } finally { Files.walk(suite).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) } }
     }
 
     @Test fun `Android and web require separate cases`() {

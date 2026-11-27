@@ -18,6 +18,12 @@
       "serviceIds": ["seafile"], "repository": "haiwen/seadroid", "tag": "v4.0.14", "asset": "seafile_4.0.14.apk", "sha256": "fe3964b19ea4b5539bb82af04f3d763a971c5c6f1f3eeb676d11aecb9999d63c", "signerSha256": "6e89bba340fc15a65e63ed5e03d9f1dc8b0c8bf46b4ee38495964d1012642d28", "packageName": "com.seafile.seadroid2", "minApi": 28
     },
     {
+      "serviceIds": ["donetick"], "repository": "donetick/donetick", "tag": "v0.1.74", "asset": "app-release.apk", "sha256": "05bd4c66650858d3f3bf4d370aaaccd872cfd85b41acaddb3e43d9214db5c920", "signerSha256": "ef452740a2d211e427ab9a7ac6e13bcad4de6a0ac3810558d889f1fa4ecb44f3", "packageName": "com.donetick.app", "minApi": 24
+    },
+    {
+      "serviceIds": ["onlyoffice"], "repository": "ONLYOFFICE publisher HTTPS distribution", "tag": "10.0.0-build-778", "asset": "onlyoffice-documents.apk", "sourceUrl": "https://download.onlyoffice.com/install/mobile/android/onlyoffice-documents.apk", "sha256": "bb070db8cfca3718415e1caa02becd409b4347d94c36d55621d417194fee0fa3", "signerSha256": "e1a8b93da6bde852a2f6f5a5e67c0410c84fe1d2a2f20b42d3bb5c3639df9dc2", "packageName": "com.onlyoffice.documents", "minApi": 26
+    },
+    {
       "serviceIds": ["element", "synapse", "matrix-authentication-service", "livekit"], "repository": "element-hq/element-x-android", "tag": "v26.10.0", "asset": "app-fdroid-x86_64-release-signed.apk", "sha256": "c974bf384c98926765746b1324cd43f75c54bc3ba542957132c887698eacf9a6", "signerSha256": "6a2fdc3148049ce0d5c6e85010723b83fb207d20c7477f5c22ac53c877e92d47", "packageName": "io.element.android.x", "minApi": 24
     }
   ]

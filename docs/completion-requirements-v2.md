@@ -1,6 +1,6 @@
 # Semantic completion requirements and real runner contract v2
 
-**Source implementation, not native evidence. Qualification remains 0/2.** The manifest now declares all 57 targets and 107 journey variants: 57 native, 28 browser and 22 Android. Missing feature adapters, unsupported adapter phases and missing APK pins are explicit coverage gaps, not passing placeholders. No runner, browser, device, deployment or qualification was executed during this increment.
+**Implemented and unit-tested contracts, not native qualification. Qualification remains 0/2.** The manifest declares all 57 targets and 107 journey variants: 57 native, 28 browser and 22 Android. The current diagnostic census separates **5 missing exact adapter paths** from **83 incomplete phase declarations**; neither declarations nor related source establish a completed workflow. Missing APK pins remain explicit admission gaps. [Rapid completion](../../platform/docs/rapid-completion.md) records current executed checks and authorizes bounded integration through qualification, without subagents or coverage quotas.
 
 ## Client classification
 
@@ -8,11 +8,11 @@
 
 The Android floor expands from seven to eleven targets: Donetick and ONLYOFFICE Documents/Seafile file integration are included; MAS and LiveKit require their own Element X composite journeys, not another target's observation. Huly's selected upstream documentation describes browser access and an unreleased native app; ERPNext's official apps were deprecated. Third-party Firefly/remotes/mail/DAV clients and generic OIDC authenticators are not relabelled official product apps. Browser coverage additionally includes ntfy, Alertmanager, Prometheus, qBittorrent and protected Kopia server UI.
 
-Six historical APK pins remain unchanged except for correcting `mastodon-web` to the logical `mastodon` target and associating Element X with MAS/LiveKit. Donetick and ONLYOFFICE APK/signing pins are **absent**, not invented; structural coverage and Android execution refuse them. Existing pins were not reacquired or reverified in this source-only phase.
+Six historical APK pins remain unchanged except for correcting `mastodon-web` to the logical `mastodon` target and associating Element X with MAS/LiveKit. Donetick now has an exact reacquired-release-hash APK and independently reviewed certificate-of-those-bytes catalog row (not independently published vendor signer identity). ONLYOFFICE remains a separate candidate. Catalog pins and source declarations do not establish API34/API36 guest execution, installed custody, UI journeys or qualification; those prerequisites remain for the actual candidate.
 
 ## Manifest
 
-`acceptance requirements` emits the compiled semantic policy. `cases/manifest.json` binds one shared executable `scripts/qualified-runner.py` to per-target feature adapters under `runners/`. A path declaration alone is not an implementation. `implementedPhases` records the owner-delivered INSTALL/RESTORE capability; either missing phase is a structural gap. Feature owners must implement every declared semantic assertion rather than returning generic health checks.
+`acceptance requirements` emits the compiled semantic policy. `cases/manifest.json` binds one shared executable `scripts/qualified-runner.py` to per-target feature adapters under `runners/`. A path declaration alone is not an implementation. `implementedPhases` declares INSTALL/RESTORE capability; either missing declaration is a structural admission gap, not proof that no related implementation exists. A declaration alone is also not runtime evidence. Feature owners must implement every declared semantic assertion rather than returning generic health checks.
 
 Each case has `journey`, `variant`, `assertions`, `restoreAssertions`, `adapter`, `runnerFiles`, and `implementedPhases`. Stable keys are `target--journey--surface--variant`. Additional assertions may strengthen, not replace, requirements. Required restore assertions include original source-oracle readback, isolation, and no initializer replay. Ephemeral services record real absence/lifecycle invariants, not fictional persistence.
 

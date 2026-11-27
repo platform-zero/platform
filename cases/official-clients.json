@@ -6,7 +6,7 @@
   "artifactAvailabilityVerified": false,
   "notes": [
     "Classification is not APK provenance, runner readiness, origin approval or native evidence.",
-    "Existing pinned APK bytes/signers were not reacquired or validated in this source-only phase. Donetick and ONLYOFFICE pins are absent and execution refuses them.",
+    "Donetick exact GitHub-release-hash APK was reacquired and independently reviewed with official Google build-tools: its catalog certificate is an observation of those exact bytes, not independently published vendor signer identity or any guest journey. ONLYOFFICE retains separate candidate/guest prerequisites.",
     "Manifest HTTPS names are requested contract routes, not permission to provision a hostname. The release site policy must independently approve exact hosts."
   ],
   "targets": [
@@ -215,7 +215,7 @@
       "classification": "project-workflow-no-android-app",
       "androidRequired": false,
       "browserRequired": true,
-      "rationale": "Project-owned controller, CLI, authorization workflow or RSS pack, not a standalone Android application. Composite identity/client behavior is covered at the relevant official client target.",
+      "rationale": "Logical credential workflow on the private native OpenBao UI and bao CLI; no standalone Keykeeper server or Android application.",
       "references": [
         "../platform/docs/completion-plan.md"
       ]

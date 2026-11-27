@@ -58,16 +58,25 @@ class QualificationPolicyTest {
             trial(2).copy(snapshotId = null), trial(2).copy(evidenceManifestSha256 = null),
             trial(2).copy(installed = emptyMap()), trial(2).copy(restored = emptyMap()),
             trial(2).copy(installed = trial(2).installed + ("unknown" to CheckOutcome.PASSED)),
-            trial(2).copy(unitLines = emptyMap()), trial(2).copy(outcome = TrialOutcome.INCONCLUSIVE),
+            trial(2).copy(outcome = TrialOutcome.INCONCLUSIVE),
             trial(2).copy(outcome = TrialOutcome.RUNNING)) +
             listOf(CheckOutcome.FAILED, CheckOutcome.SKIPPED, CheckOutcome.INCONCLUSIVE).flatMap { outcome ->
                 listOf(trial(2).copy(installed = cases.associateWith { outcome }),
                     trial(2).copy(restored = cases.associateWith { outcome }))
-            } + listOf(UnitLines(89, 100, true), UnitLines(90, 100, false), UnitLines(0, 0, true),
+            } + listOf(UnitLines(90, 100, false), UnitLines(0, 0, true),
                 UnitLines(-1, 100, true), UnitLines(101, 100, true), UnitLines(Long.MAX_VALUE, Long.MAX_VALUE, true)).map { lines ->
                     trial(2).copy(unitLines = trial(2).unitLines + ("platform" to lines))
                 }
         for (value in invalid) assertEquals(0, assess(trial(1), value).consecutivePasses, value.toString())
+    }
+
+    @Test fun `two complete passes need neither coverage reports nor a percentage quota`() {
+        val first = trial(1).copy(unitLines = emptyMap())
+        val second = trial(2).copy(unitLines = mapOf("platform" to UnitLines(1, 100, true)))
+        assertEquals(1, assess(first).consecutivePasses)
+        assertEquals(2, assess(first, second).consecutivePasses)
+        assertEquals(listOf("trial-1", "trial-2"), assess(first, second).qualifyingTrialIds)
+        assertFalse(assess(first, second.copy(unitLines = mapOf("foreign" to UnitLines(1, 100, true)))).eligibleForAiEvaluation)
     }
 
     @Test fun `malformed and incomplete histories cannot be cherry picked into success`() {

@@ -49,6 +49,95 @@ object Coverage {
     // Classification is separate from artifact availability; missing APK pins remain runner admission failures.
     private val knownAndroidIds get() = CompletionRequirements.androidTargets
     private val requiredExtras = ReleaseGate.requiredInfrastructure
+    private val localImport = Regex("(?m)^\\s*(?:from|import)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b")
+    private val relativeFile = Regex("\\b(?:with_name|sibling)\\(\\s*['\"]([a-zA-Z0-9_-]+\\.(?:py|java|sh|cjs|mjs|json))['\"]\\s*(?:,\\s*['\"][a-zA-Z0-9_-]+['\"]\\s*)?\\)")
+    private val suiteLiteral = Regex("\\b((?:runners|scripts)/[a-zA-Z0-9_-]+\\.(?:py|java|sh|cjs|mjs|json))\\b")
+
+    /** Detect local source-level imports and literal helper paths; unlisted dependencies cannot silently change. */
+    internal fun helperGaps(case: FunctionalCase, root: Path): List<String> {
+        if (case.runner != "scripts/qualified-runner.py" || case.adapter == null) return emptyList()
+        val pinned = case.executableFiles()
+        val errors = mutableListOf<String>()
+        val pending = ArrayDeque<String>().apply { add(case.runner); add(case.adapter) }
+        val visited = mutableSetOf<String>()
+        while (pending.isNotEmpty()) {
+            val file = pending.removeFirst()
+            if (!visited.add(file)) continue
+            if (visited.size > 512) { errors += "runner dependency graph exceeds bound: ${case.evidenceKey()}"; break }
+            val path = root.resolve(file).normalize()
+            if (!path.startsWith(root) || !Files.isRegularFile(path) || !file.endsWith(".py") || Files.size(path) > 16L * 1024 * 1024) continue
+            if (!runCatching { path.toRealPath().startsWith(root.toRealPath()) }.getOrDefault(false)) {
+                errors += "unsafe local helper: ${case.evidenceKey()} $file"
+                continue
+            }
+            val source = runCatching { Files.readString(path) }.getOrNull()
+            if (source == null) { errors += "unreadable local helper: ${case.evidenceKey()} $file"; continue }
+            val dependencies = mutableSetOf<String>()
+            for (match in localImport.findAll(source)) {
+                val name = match.groupValues[1]
+                val candidate = path.parent.resolve("$name.py")
+                val relative = root.relativize(candidate).toString()
+                if (Files.isRegularFile(candidate) || relative in pinned) dependencies += relative
+            }
+            for (match in relativeFile.findAll(source)) dependencies += root.relativize(path.parent.resolve(match.groupValues[1]).normalize()).toString()
+            for (match in suiteLiteral.findAll(source)) dependencies += match.groupValues[1]
+            for (dependency in dependencies) {
+                if (dependency !in pinned) errors += "unpinned local helper: ${case.evidenceKey()} $dependency"
+                else if (!Files.isRegularFile(root.resolve(dependency))) errors += "missing local helper: ${case.evidenceKey()} $dependency"
+                else pending.add(dependency)
+            }
+        }
+        return errors
+    }
+
+    private val portableBaoInstall = setOf("authorization-denial", "ordinary-boot-sealed", "recovery-unseal-binding",
+        "root-retirement", "scoped-access", "threshold-unseal")
+    private val portableBaoRestore = portableBaoInstall + setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed")
+
+    /** Keep in lockstep with the Platform owner selector. No compatibility fallback for unknown adapters. */
+    internal fun requirePortableExecution(cases: List<FunctionalCase>, phase: ExecutionPhase) {
+        require(cases.size == 1) { "Portable suite contains unsupported adapters" }
+        selectPortableCase(cases, phase, engineering = false)
+    }
+
+    /** Engineering dispatch exercises a real proof path without declaring suite coverage. */
+    internal fun selectPortableCase(cases: List<FunctionalCase>, phase: ExecutionPhase,
+        engineering: Boolean): FunctionalCase {
+        val case = cases.single { it.serviceId == "openbao" && it.journey == "workflow" &&
+            it.surface == Surface.HEADLESS && it.variant == CaseVariant.NATIVE }
+        require(case.serviceId == "openbao" && case.journey == "workflow" && case.surface == Surface.HEADLESS &&
+            case.variant == CaseVariant.NATIVE && case.runner == "scripts/qualified-runner.py" &&
+            case.adapter == "runners/openbao-native.py" && (engineering || phase in case.implementedPhases) &&
+            case.assertions == portableBaoInstall && case.restoreAssertions == portableBaoRestore &&
+            case.runnerFiles.containsAll(setOf("runners/openbao_infra.py", "runners/portable_site.py")) &&
+            (case.url == null || case.url == "https://bao:8200")) { "Unsupported portable adapter, phase or source closure" }
+        return case
+    }
+
+    /** A definition URL is a logical selector, not a deployed site URL. Validate the
+     * owner-selected projection against the exact graph role and unchanged path. */
+    internal fun requirePortableCaseUrl(case: FunctionalCase, site: PortableAcceptanceSite, selected: String?): String? {
+        val template = case.url ?: run {
+            require(selected == null) { "Unexpected portable case route" }
+            return null
+        }
+        val value = requireNotNull(selected) { "Owner did not select a portable case route" }
+        if (template in setOf("https://bao:8200", "https://bao:8200/ui/")) {
+            require(case.serviceId in setOf("openbao", "keykeeper", "human-agent-authorization") && value == template) {
+                "Internal Bao endpoint cannot be changed by site selection"
+            }
+            return value
+        }
+        val original = java.net.URI(template)
+        require(original.scheme == "https" && original.rawUserInfo == null && original.port == -1 &&
+            original.rawQuery == null && original.rawFragment == null && original.rawAuthority == original.host)
+        val role = requireNotNull(original.host).removeSuffix(".datamancy.net")
+        require(original.host == "$role.datamancy.net" && role.matches(Regex("[a-z][a-z0-9-]{0,63}"))) {
+            "Unsupported logical manifest route selector"
+        }
+        require(site.requireRoute(value, role).rawPath == original.rawPath) { "Portable case path differs from its definition" }
+        return value
+    }
 
     fun inventory(path: Path): Inventory = json.decodeFromString(Files.readString(path))
     fun manifest(path: Path): CoverageManifest = json.decodeFromString(Files.readString(path))
@@ -74,7 +163,15 @@ object Coverage {
     } catch (_: Exception) { listOf("official-client classification or APK metadata invalid") }
 
     /** This gate NEVER treats a proposed case as a passing functional test. */
-    fun gaps(inventory: Inventory, manifest: CoverageManifest, suiteRoot: Path): List<String> {
+    fun gaps(inventory: Inventory, manifest: CoverageManifest, suiteRoot: Path): List<String> =
+        gaps(inventory, manifest, suiteRoot, checkPhaseDeclarations = true)
+
+    /** The engineering operation still requires the complete installed suite and source closure. */
+    internal fun installedSourceGaps(inventory: Inventory, manifest: CoverageManifest, suiteRoot: Path): List<String> =
+        gaps(inventory, manifest, suiteRoot, checkPhaseDeclarations = false)
+
+    private fun gaps(inventory: Inventory, manifest: CoverageManifest, suiteRoot: Path,
+        checkPhaseDeclarations: Boolean): List<String> {
         val problems = mutableListOf<String>()
         if (inventory.schemaVersion != 1 || manifest.schemaVersion !in setOf(1, 2)) problems += "unsupported schema"
         if (manifest.schemaVersion == 2) problems += CompletionRequirements.gaps(inventory, manifest)
@@ -118,8 +215,9 @@ object Coverage {
                 if (!safe) problems += "missing or unsafe runner: ${case.serviceId} $file"
             }
             if (case.runner == "scripts/qualified-runner.py") {
+                problems += helperGaps(case, suiteRoot.toAbsolutePath().normalize())
                 if (case.adapter == null) problems += "qualified adapter required: ${case.serviceId}"
-                for (phase in ExecutionPhase.entries) if (phase !in case.implementedPhases)
+                if (checkPhaseDeclarations) for (phase in ExecutionPhase.entries) if (phase !in case.implementedPhases)
                     problems += "adapter phase implementation incomplete: ${case.evidenceKey()} ${phase.name}"
                 val metadata = setOf("cases/official-clients.json") +
                     (if (case.surface == Surface.ANDROID) setOf("cases/android-apps.json") else emptySet())
@@ -128,10 +226,16 @@ object Coverage {
             if (case.surface != Surface.HEADLESS) {
                 val url = runCatching { java.net.URI(case.url) }.getOrNull()
                 val host = url?.host.orEmpty()
-                if (url?.scheme != "https" || !(host == "datamancy.net" || host.endsWith(".datamancy.net")) ||
+                // The logical Keykeeper workflow is the native Bao UI, not a site route.
+                val privateBao = manifest.schemaVersion == 2 && case.serviceId == "keykeeper" &&
+                    case.surface == Surface.WEB && case.variant == CaseVariant.BROWSER && case.journey == "workflow" &&
+                    case.runner == "scripts/qualified-runner.py" && case.adapter == "runners/keykeeper-native.py"
+                if (privateBao && case.url != "https://bao:8200/ui/") {
+                    problems += "not the exact private Bao UI route: ${case.serviceId}"
+                } else if (!privateBao && (url?.scheme != "https" || !(host == "datamancy.net" || host.endsWith(".datamancy.net")) ||
                     (manifest.schemaVersion == 2 && host == "datamancy.net") ||
                     url.rawUserInfo != null || url.rawQuery != null || url.rawFragment != null ||
-                    url.port !in setOf(-1, 443)) {
+                    url.port !in setOf(-1, 443))) {
                     problems += "not a real datamancy.net HTTPS route: ${case.serviceId}"
                 }
             }

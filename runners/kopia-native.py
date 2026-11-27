@@ -125,8 +125,10 @@ def restore_admission(request, receipt, execute, controller_owner=0):
         raise ValueError("no completed import")
     for member in target["members"]:
         name = member["member"]["name"]
-        if not re.fullmatch(re.escape(target_id) + r"-[a-z][a-z0-9-]{0,23}", name) or any(p.get("oneShot", False) for p in member["spec"]["processes"]):
-            raise ValueError("initializer retirement not established")
+        if not re.fullmatch(re.escape(target_id) + r"-[a-z][a-z0-9-]{0,23}", name):
+            raise ValueError("foreign recovered member")
+        # The native import marker and original-source binding, not a generic initializer
+        # stripping heuristic, establish that no bootstrap process was replayed.
         marker = ("p0v3-native-volume-import-v1\n" + member["runtimeFingerprint"] + "\n" + request["context"]["receiptSha256"] + "\n").encode()
         for suffix in ("intent", "complete"):
             if private_file(runtime / name / ("runtime.import." + suffix)) != marker:

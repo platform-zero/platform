@@ -1,4 +1,7 @@
 #!/usr/bin/python3
+# No assertion-dependent effectful journey may silently run under python -O.
+if not __debug__:
+    raise SystemExit("Optimized Python refused")
 """Invocation-bound real adapter launcher. No simulated success or service-specific fallback.
 
 Unit tests inject subprocess results. Production only accepts fresh, bounded, private,
@@ -14,8 +17,13 @@ import subprocess
 import sys
 
 MAX_FILE = 64 * 1024 * 1024
+RSS_QUALIFICATION_PRODUCTS = {"mastodon-rss-publisher", "rss-jobs", "rss-pack-analysis", "rss-pack-aus",
+                              "rss-pack-aus-state", "rss-pack-china", "rss-pack-china-state", "rss-pack-tas",
+                              "rss-pack-us", "rss-pack-us-state", "rss-pack-world"}
 RESERVED = {"intent.json", "result.json", "native-result.json", "runner.log", "context.json",
-            "adapter-request.json", "adapter-result.json", "oracle.json", "client-provenance.json", "installed-client.json"}
+            "context.proposed.json", "case-closure.json", "qualification-case-gate.json",
+            "adapter-request.json", "adapter-result.json",
+            "oracle.json", "client-provenance.json", "installed-client.json"}
 
 
 def require(condition, message):
@@ -77,6 +85,7 @@ def artifacts(root, values, reserved=RESERVED, maximum=60):
         relative = Path(name)
         require(name and not relative.is_absolute() and str(relative) == name
                 and ".." not in relative.parts and name not in reserved
+                and relative.parts[0] not in {'owner-proofs', 'control-requests', 'control-results'}
                 and re.fullmatch(r"[a-f0-9]{64}", expected or ""), "unsafe artifact reference")
         path = root / relative
         require(path.resolve().is_relative_to(root), "artifact escaped root")
@@ -85,15 +94,44 @@ def artifacts(root, values, reserved=RESERVED, maximum=60):
         require(total <= 256 * 1024 * 1024 and digest(data) == expected, "artifact bytes changed")
 
 
-def source_oracle(invocation, context):
+def portable_source_directory(root, generation, invocation_path, observation_path):
+    """Refuse a foreign layout before opening original records; the adapter then verifies the site pin."""
+    evidence = [p for p in root.parents if p.name == 'qualification-evidence' and
+                p.parent.name == generation and p.parent.parent.name == 'releases']
+    require(len(evidence) == 1 and re.fullmatch(r'q-[a-f0-9]{12}', generation) and
+            root.name == 'openbao--workflow--headless--native', 'Foreign portable target evidence root')
+    releases = evidence[0].parent.parent
+    require(observation_path.is_relative_to(releases) and invocation_path == observation_path.parent / 'intent.json',
+            'Portable original must share the selected releases base')
+    parts = observation_path.relative_to(releases).parts
+    require(len(parts) >= 5 and re.fullmatch(r'q-[a-f0-9]{12}', parts[0]) and parts[0] != generation and
+            parts[1] == 'qualification-evidence' and '..' not in parts and
+            parts[-2:] == (root.name, 'native-result.json'), 'Foreign portable original evidence slot')
+    return parts[0]
+
+
+def source_oracle(invocation, context, root=None):
     if invocation["binding"]["phase"] == "INSTALL":
         require("sourceObservation" not in context and "sourceInvocation" not in context, "install cannot use restore oracle")
         return None
     require(invocation["binding"]["phase"] == "RESTORE", "unknown phase")
     source_path = Path(context["sourceObservation"])
+    invocation_path = Path(context["sourceInvocation"])
+    portable = 'portableSite' in invocation['binding']
+    if portable:
+        require(root is not None and str(source_path) == context['sourceObservation'] and
+                str(invocation_path) == context['sourceInvocation'], 'Noncanonical portable original references')
+        original_generation = portable_source_directory(root, invocation['binding']['generationId'], invocation_path, source_path)
     source = load(source_path)
-    original = load(Path(context["sourceInvocation"]))
-    require(Path(context["sourceInvocation"]).parent == source_path.parent, "split source evidence")
+    original = load(invocation_path)
+    require(invocation_path.parent == source_path.parent, "split source evidence")
+    if portable:
+        def site_identity(binding):
+            return {key: value for key, value in binding['portableSite'].items() if key != 'pin'}
+        require(original['binding']['generationId'] == original_generation and
+                site_identity(original['binding']) == site_identity(invocation['binding']) and
+                all(original[key] == invocation[key] for key in ('inventorySha256', 'manifestSha256', 'runnerSha256')),
+                'Portable original changed site or installed suite bytes')
     for key in ("serviceId", "surface", "journey", "variant"):
         require(original[key] == invocation[key] == source[key], "foreign source case")
     require(source["schemaVersion"] == 2 and source["phase"] == "INSTALL"
@@ -125,11 +163,17 @@ def android_provenance(invocation, context):
         path = Path(config[key])
         require(path.is_absolute() and path == path.resolve() and path.is_file(), "unsafe Android tool/artifact")
     # Trust is anchored in the candidate-pinned APK catalog, never in caller-supplied digests.
-    catalog = json.loads((Path(__file__).resolve().parent.parent / "cases/android-apps.json").read_text())
-    matches = [app for app in catalog["apps"] if invocation["serviceId"] in app["serviceIds"]
-               and app["packageName"] == config["packageName"]]
-    require(len(matches) == 1, "official client not pinned for target")
+    catalog_path = Path(__file__).resolve().parent.parent / "cases/android-apps.json"
+    catalog = json.loads(catalog_path.read_text())
+    require(catalog["schemaVersion"] == 1 and isinstance(catalog["apps"], list), "invalid pinned APK catalog")
+    matches = [app for app in catalog["apps"] if invocation["serviceId"] in app["serviceIds"]]
+    require(len(matches) == 1 and matches[0]["packageName"] == config["packageName"],
+            "official client not pinned for target")
     app = matches[0]
+    require(re.fullmatch(r"[a-f0-9]{64}", app["sha256"]) and
+            re.fullmatch(r"[a-f0-9]{64}", app["signerSha256"]) and
+            re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+", app["packageName"]),
+            "missing or malformed official client pin")
     require(file_digest(config["apk"]) == app["sha256"], "APK digest mismatch")
     signer = command([config["apksigner"], "verify", "--print-certs", config["apk"]])
     certs = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]+)", signer)
@@ -138,7 +182,9 @@ def android_provenance(invocation, context):
     require(re.fullmatch(r"emulator-[0-9]+", serial or ""), "explicit emulator serial required")
     prefix = [config["adb"], "-s", serial]
     require(command(prefix + ["shell", "getprop", "ro.build.version.sdk"]) == api, "Android API mismatch")
-    require(command(prefix + ["shell", "getprop", "ro.kernel.qemu"]) == "1", "owned emulator required")
+    require(command(prefix + ["shell", "getprop", "ro.kernel.qemu"]) == "1" and
+            command(prefix + ["shell", "getprop", "ro.boot.qemu.avd_name"]) == "p0v3-api" + api,
+            "exact owned API-level emulator required")
     return {"api": int(api), "serial": serial, "packageName": app["packageName"],
             "apkSha256": app["sha256"], "signerSha256": app["signerSha256"]}
 
@@ -165,6 +211,62 @@ def installed_android(root, context, provenance):
     return {"installed-client.json": save(root / "installed-client.json", record)}
 
 
+def selected_case_url(_root, invocation, context, env):
+    """Dispatch only the owner-bound internal endpoint implemented by the portable adapter.
+
+    The selected adapter verifies the original protected site bytes and custody before
+    any request. A common historical launcher does not load a site's private reader.
+    """
+    if 'portableSite' not in invocation['binding']:
+        require('portableCaseUrl' not in context, 'Portable route in historical invocation')
+        return env.get('P0V3_CASE_URL')
+    selected = context.get('portableCaseUrl')
+    require('P0V3_CASE_URL' not in env, 'Ambient URL forbidden for a portable invocation')
+    require(invocation['serviceId'] == 'openbao' and invocation['surface'] == 'HEADLESS' and
+            ('portableCaseUrl' not in context or selected == 'https://bao:8200'),
+            'Unsupported portable route or adapter')
+    return selected
+
+
+def post_start_gate(root, invocation, context, env):
+    if env.get('P0V3_CASE_GATE_REQUIRED') != '1':
+        return  # Legacy source-only fixture; production controller always sets the flag.
+    gate = load(root / 'qualification-case-gate.json')
+    require(set(gate) == {'schemaVersion', 'invocationId', 'mode', 'caseIntentSha256',
+                          'contextSha256', 'client', 'ingress', 'sourceStopped', 'privateReadiness'}
+            and gate['schemaVersion'] == 2 and gate['invocationId'] == invocation['invocationId']
+            and gate['caseIntentSha256'] == file_digest(root / 'intent.json')
+            and gate['contextSha256'] == file_digest(root / 'context.json'),
+            'Original post-start case gate changed')
+    mode = gate['mode']
+    require(mode in {'HOST_NATIVE', 'HOST_NATIVE_WITH_DENIAL_PROBE', 'QCLIENT_RUNNER'} and
+            ((mode == 'HOST_NATIVE' and gate['client'] is None) or
+             (mode == 'HOST_NATIVE_WITH_DENIAL_PROBE' and isinstance(gate['client'], dict)) or
+             (mode == 'QCLIENT_RUNNER' and isinstance(gate['client'], dict) and
+              isinstance(gate['ingress'], dict))) and
+            (invocation['binding']['phase'] == 'RESTORE') == (gate['sourceStopped'] is not None),
+            'Foreign case start or original source proof')
+    qclient = env.get('P0V3_QCLIENT_INVOCATION_ID') is not None
+    require((mode == 'QCLIENT_RUNNER') == qclient and
+            (not qclient or env['P0V3_QCLIENT_INVOCATION_ID'] == invocation['invocationId']),
+            'Only the selected host or native client may launch the one runner')
+    for field, name in (('ingress', 'ingress-intent'), ('sourceStopped', 'source-stopped'),
+                        ('privateReadiness', 'private-readiness')):
+        pin = gate[field]
+        if pin is not None:
+            directory = root / 'owner-proofs'
+            info = directory.lstat()
+            require(stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700 and
+                    info.st_uid == os.getuid() and directory == directory.resolve(),
+                    'Unowned case-only proof directory')
+            expected = 'owner-proofs/' + name + '.json'
+            require(isinstance(pin, dict) and set(pin) == {'path', 'sha256'} and pin['path'] == expected
+                    and re.fullmatch(r'[a-f0-9]{64}', pin['sha256']) and
+                    digest(private(root / expected, 4 * 1024 * 1024)) == pin['sha256'],
+                    'Post-start original proof changed')
+    return gate
+
+
 def run(env):
     root = Path(env["P0V3_CASE_ARTIFACT_DIR"])
     require(root.is_absolute() and root == root.resolve() and stat.S_IMODE(root.stat().st_mode) == 0o700
@@ -183,13 +285,48 @@ def run(env):
     if invocation.get("contextSha256") is not None:
         require(digest(private(context_path)) == invocation["contextSha256"], "context binding changed")
     require(isinstance(context, dict), "context object required")
-    original = source_oracle(invocation, context)
+    gate = post_start_gate(root, invocation, context, env)
+    if 'portableSite' in invocation['binding']:
+        require(gate is not None and gate['mode'] == 'HOST_NATIVE' and
+                isinstance(invocation.get('contextSha256'), str) and
+                (invocation['serviceId'], invocation['journey'], invocation['surface'], invocation['variant']) ==
+                ('openbao', 'workflow', 'HEADLESS', 'NATIVE') and
+                context.get('recipe') == 'private-native-bao-principals-v2',
+                'Unsupported portable adapter or missing authenticated owner start gate')
+    if gate is not None and gate['mode'] == 'QCLIENT_RUNNER' and invocation['serviceId'] in {
+            'element', 'synapse', 'matrix-authentication-service', 'livekit', 'sogo'}:
+        require('restrictedClientContainerId' not in context and
+                isinstance(gate['client'], dict) and
+                re.fullmatch(r'[a-f0-9]{64}', gate['client'].get('containerId', '')),
+                'Selected Matrix/SOGo CID must come from the acknowledged post-start client gate')
+        # This value cannot be known before the immutable C1 context is sealed.
+        # It is derived only from C1's hash-bound, native-started case gate.
+        context = dict(context, restrictedClientContainerId=gate['client']['containerId'])
+    if invocation["serviceId"] in RSS_QUALIFICATION_PRODUCTS:
+        require(invocation["surface"] == "HEADLESS" and invocation["variant"] == "NATIVE"
+                and invocation["binding"]["phase"] in {"INSTALL", "RESTORE"}
+                and isinstance(context.get("bundleSha256"), str)
+                and re.fullmatch(r"[a-f0-9]{64}", context["bundleSha256"])
+                and re.fullmatch(r"[a-f0-9]{64}", env.get("P0V3_RSS_QUALIFICATION_SHA256", ""))
+                and re.fullmatch(r"[a-f0-9]{64}", env.get("P0V3_RSS_PHASE_CLAIM_SHA256", "")),
+                "RSS adapter requires an admitted whole-case qualification claim")
+    else:
+        require("P0V3_RSS_QUALIFICATION_SHA256" not in env and "P0V3_RSS_PHASE_CLAIM_SHA256" not in env,
+                "RSS claims cannot authorize another product")
+    require(not (set(context) & {"sourceOracle", "invocation", "artifactDirectory", "requiredAssertions",
+                                "adapter", "adapterResult", "result", "url", "portableSite"}), "executor-owned request field in context")
+    original = source_oracle(invocation, context, root)
     adapter = Path(env["P0V3_CASE_ADAPTER"])
     require(adapter.is_absolute() and adapter == adapter.resolve() and adapter.is_file()
             and os.access(adapter, os.X_OK) and file_digest(adapter) == env["P0V3_CASE_ADAPTER_SHA256"], "adapter changed")
+    if 'portableSite' in invocation['binding']:
+        # This is an identity check on the already-declared adapter, not a second runner dependency.
+        require(adapter.parent == Path(__file__).resolve().parent.parent / 'runners' and
+                adapter.name == 'openbao-native.py',
+                'Portable case must use the exact installed OpenBao adapter')
     client = android_provenance(invocation, context) if invocation["surface"] == "ANDROID" else None
     request = {"schemaVersion": 1, "invocation": invocation, "context": context,
-               "url": env.get("P0V3_CASE_URL"), "artifactDirectory": str(root), "sourceOracle": original}
+               "url": selected_case_url(root, invocation, context, env), "artifactDirectory": str(root), "sourceOracle": original}
     save(root / "adapter-request.json", request)
     # Outer executor enforces suite timeout, owns process-tree cleanup, and persists uncertainty.
     subprocess.run([str(adapter), "--request", str(root / "adapter-request.json"),
@@ -197,7 +334,8 @@ def run(env):
     require(file_digest(adapter) == env["P0V3_CASE_ADAPTER_SHA256"], "adapter changed during execution")
     result = load(root / "adapter-result.json")
     require(set(result) == {"schemaVersion", "invocationId", "assertions", "artifacts", "oracle"}
-            and result["schemaVersion"] == 1 and result["invocationId"] == invocation["invocationId"], "foreign adapter result")
+            and type(result["schemaVersion"]) is int and result["schemaVersion"] == 1
+            and result["invocationId"] == invocation["invocationId"], "foreign adapter result")
     require(set(result["assertions"]) == set(invocation["requiredAssertions"])
             and all(v is True for v in result["assertions"].values()), "semantic assertions incomplete")
     require(isinstance(result["oracle"], dict) and result["oracle"], "nonempty source oracle required")
@@ -205,9 +343,14 @@ def run(env):
         require(json.dumps(result["oracle"], sort_keys=True, allow_nan=False) ==
                 json.dumps(original, sort_keys=True, allow_nan=False), "restored data differs from original source oracle")
     artifacts(root, result["artifacts"])
+    require(not (set(result["artifacts"]) & {"oracle.json", "client-provenance.json", "installed-client.json"}),
+            "adapter cannot forge executor-owned evidence")
     hashes = dict(result["artifacts"])
     hashes["oracle.json"] = save(root / "oracle.json", result["oracle"])
     if client is not None:
+        # The adapter must exercise this exact installed official UI. Recheck the device after
+        # the journey, not only before it, and reject a switched APK, emulator or signer.
+        require(android_provenance(invocation, context) == client, "Android client changed during journey")
         hashes.update(installed_android(root, context, client))
         hashes["client-provenance.json"] = save(root / "client-provenance.json", client)
     observation = {"schemaVersion": 2, "invocationId": invocation["invocationId"],

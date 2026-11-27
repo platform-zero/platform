@@ -24,6 +24,19 @@ class QualificationJournalTest {
     private fun append(path: Path, head: String, trial: QualificationTrial) =
         QualificationJournal.append(path, head, QualificationEvent.FINISH, trial)
 
+    @Test fun `a PASSED trial cannot close around an unresolved native phase intent`(): Unit = temporary { path ->
+        val started = QualificationJournal.begin(path, pending(1))
+        val intent = path.parent.resolve("phase-trial-1-install.intent.json")
+        Files.writeString(intent, "synthetic unresolved phase; not native evidence")
+        Files.setPosixFilePermissions(intent, PosixFilePermissions.fromString("rw-------"))
+        assertFailsWith<Exception> {
+            append(path, started.head, pending(1).copy(outcome = TrialOutcome.PASSED,
+                evidenceManifestSha256 = h))
+        }
+        assertEquals(TrialOutcome.RUNNING, QualificationJournal.read(path).trials.single().outcome)
+        assertFalse(Files.exists(path.parent.resolve("phase-trial-1-install.result.json")))
+    }
+
     @Test fun `pending intent commits first and blocks replay until an observed outcome is recorded`() = temporary { path ->
         val started = QualificationJournal.begin(path, pending(1))
         assertEquals(TrialOutcome.RUNNING, QualificationJournal.read(path, started.head).trials.single().outcome)

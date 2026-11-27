@@ -16,8 +16,8 @@ import urllib.parse
 
 LIMIT = 1024 * 1024
 # Source closure pins are populated when the adapter is sealed; no caller-selected verifier implementation.
-RECOVERY_SHA256 = "f27b26915a5a4c51a4bba865e0908d627020798b869f42cad8b812195f004586"
-SECRETS_SHA256 = "b4d1e4f63eac3a5a63de96251bcaf6721fc9847ef7491824033d469ba4d42df6"
+RECOVERY_SHA256 = "a7e3156b2a17207d83d75a9073a3ba8d6b01e4628caf73d63483db666ff415ed"
+SECRETS_SHA256 = "cc17e11b41b8e7321e566d15834b503f225b46af560faf3a2d61e6293d436675"
 
 
 def need(value, message="Native identity assertion failed"):
@@ -217,17 +217,33 @@ def workflow(request, api, restore_check=restore_admission):
     human, agent = [r["owner"] for r in records]
     need(human["kind"] == "HUMAN" and agent["kind"] == "AGENT" and human["issuer"] == agent["issuer"] and
          human["subject"] != agent["subject"], "Distinct native principal bindings required")
-    # Run the same real capability flow in both directions, including restored original records.
+    # Read BOTH original records and their revoked grants before any capability mutation.
+    # Keykeeper's metadata.toJson() always emits `grants`, even when empty; a missing
+    # field is not evidence of a completed source rotation/revocation.
+    original_values = []
+    for index, record in enumerate(records):
+        token, recipient = tokens[index], tokens[1 - index]
+        need(re.fullmatch(r"[a-f0-9-]{36}", record["id"]))
+        path = "/api/items/" + record["id"]
+        value = api.call("GET", path, token)["value"]
+        need(sha(value.encode()) == record["valueSha256"] != record["initialSha256"], "Original rotated value not recovered")
+        listed = api.call("GET", "/api/items", token)
+        need(isinstance(listed, list) and all(isinstance(m, dict) and "id" in m for m in listed),
+             "Original metadata listing missing")
+        metadata = [m for m in listed if m["id"] == record["id"]]
+        need(len(metadata) == 1 and metadata[0].get("owner") == record["owner"] and
+             metadata[0].get("retired") in (None, False) and
+             type(metadata[0].get("grants")) is list and metadata[0]["grants"] == [],
+             "Original owner or revoked grants not recovered")
+        api.call("GET", path, recipient, expected=403)
+        api.call("GET", path, tokens[2], expected=403)
+        api.call("GET", path, "invalid-token", expected=403)
+        original_values.append(value)
+    # Only after complete original readback run the same real capability flow in both directions.
     for index, record in enumerate(records):
         token, recipient = tokens[index], tokens[1 - index]
         path = "/api/items/" + record["id"]
-        need(re.fullmatch(r"[a-f0-9-]{36}", record["id"]))
-        value = api.call("GET", path, token)["value"]
-        need(sha(value.encode()) == record["valueSha256"] != record["initialSha256"], "Original rotated value not recovered")
-        metadata = [m for m in api.call("GET", "/api/items", token) if m["id"] == record["id"]]
-        need(len(metadata) == 1 and metadata[0]["owner"] == record["owner"] and not metadata[0].get("retired", False))
-        api.call("GET", path, tokens[2], expected=403)
-        api.call("GET", path, "invalid-token", expected=403)
+        value = original_values[index]
         grant = {"recipient": records[1 - index]["owner"], "rights": ["READ", "EDIT", "SHARE"]}
         api.call("POST", path + "/share", token, grant)
         need(api.call("GET", path, recipient)["value"] == value)

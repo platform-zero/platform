@@ -5,14 +5,19 @@ Credentials are preprovisioned synthetic owner/outsider principals. RESTORE read
 original oracle only. Native runtime audit establishes initializer retirement and
 private source/target isolation; API health or caller booleans never satisfy them.
 """
+if not __debug__:
+    raise SystemExit('Optimized Python refused before imports or effects')
 import argparse
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import ssl
 import stat
+import socket
 import subprocess
 import urllib.error
 import urllib.parse
@@ -68,16 +73,39 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Client:
-    def __init__(self, origin, ca, acceptance_cookie=None):
+    def __init__(self, origin, ca, acceptance_cookie=None, bridge=None):
         uri = urllib.parse.urlsplit(origin)
-        require(uri.scheme == 'https' and uri.hostname == 'boards.datamancy.net' and
+        require(uri.scheme == 'https' and uri.hostname == 'planka.datamancy.net' and
                 uri.port in (None, 443) and uri.path in ('', '/') and not uri.query and
                 not uri.fragment and not uri.username and not uri.password, 'Exact approved HTTPS origin required')
         self.origin = origin.rstrip('/')
         tls = ssl.create_default_context(cadata=private(ca).decode('ascii'))
         tls.minimum_version = ssl.TLSVersion.TLSv1_2
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=tls), NoRedirect())
+        if bridge is not None:
+            require(bridge['originalHost'] == 'planka.datamancy.net' and bridge['port'] == 443 and
+                    bridge['caFile'] == ca and all(re.fullmatch('[a-f0-9]{64}', bridge[key]) for key in
+                        ('sourceStoppedProofSha256', 'targetIsolationProofSha256')) and
+                    bridge['sourceStoppedProofSha256'] != bridge['targetIsolationProofSha256'] and
+                    re.fullmatch('[a-z][a-z0-9-]{0,39}', bridge['clientNetwork']),
+                    'Native Planka restored bridge lacks source stop and isolated target')
+            address = ipaddress.ip_address(bridge['address'])
+            require(address.version == 4 and address.is_private and not address.is_loopback and
+                    not address.is_link_local, 'Planka bridge must be a private numeric endpoint')
+            class ScopedConnection(http.client.HTTPSConnection):
+                def connect(self):
+                    raw = socket.create_connection((str(address), 443), self.timeout)
+                    try:
+                        self.sock = self._context.wrap_socket(raw, server_hostname='planka.datamancy.net')
+                    except BaseException:
+                        raw.close()
+                        raise
+            class ScopedHandler(urllib.request.HTTPSHandler):
+                def https_open(self, request):
+                    return self.do_open(lambda host, **kwargs: ScopedConnection(host, context=tls, **kwargs), request)
+            transport = ScopedHandler()
+        else:
+            transport = urllib.request.HTTPSHandler(context=tls)
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), transport, NoRedirect())
         self.tokens = {}
         self.cookie = None
         if acceptance_cookie:
@@ -180,10 +208,23 @@ def restored_runtime(context, generation, run=subprocess.run):
     bundle_bytes = private('/mnt/media/p0-v3/release-generations/' + generation + '/bundle.json')
     require(hashlib.sha256(bundle_bytes).hexdigest() == context['bundleSha256'], 'Restore bundle changed')
     bundle = json.loads(bundle_bytes, object_pairs_hook=unique)
-    require(bundle['request']['id'] == generation and bundle['request'].get('store') == 'CANONICAL_V2' and
-            bundle.get('ownership') is None and bundle.get('recoverySourceKopia') is not None, 'Private Kopia recovery required')
-    lineage = bundle['recoverySourceKopia']
-    require(lineage['generation'] == context['sourceGeneration'] and lineage['snapshotId'] == context['snapshotId'], 'Original snapshot lineage required')
+    require(bundle['request']['id'] == generation and bundle['request'].get('store') == 'CANONICAL_V2',
+            'Wrong native restored cohort')
+    if bundle.get('ownedUpdate') is not None:
+        update = bundle['ownedUpdate']
+        lineage = update['snapshot']
+        intent = update['intent']
+        require(bundle.get('ownership') is not None and bundle.get('recoverySourceKopia') is None and
+                intent['targetGeneration'] == generation and intent['source']['id'] == context['sourceGeneration'] and
+                intent['source']['bundleSha256'] == lineage['bundleSha256'] and
+                lineage['id'] == context['snapshotId'] and lineage['generation'] == context['sourceGeneration'],
+                'Owned update lacks original source and held Kopia lineage')
+    else:
+        require(bundle.get('ownership') is None and bundle.get('recoverySourceKopia') is not None,
+                'Private Kopia recovery required')
+        lineage = bundle['recoverySourceKopia']
+        require(lineage['generation'] == context['sourceGeneration'] and lineage['snapshotId'] == context['snapshotId'],
+                'Original snapshot lineage required')
     def audit(identifier, digest):
         result = run([str(root / 'bin/p0-v3-platform'), 'release', 'generation-audit', identifier, digest],
                      capture_output=True, text=True, timeout=120, check=False, env={'PATH': '/usr/bin:/bin', 'JAVA_HOME': '/usr/lib/jvm/java-21-openjdk-amd64'})
@@ -216,7 +257,15 @@ def execute(request, client_factory=Client, runtime_check=restored_runtime):
     require((request.get('sourceOracle') is None) == (binding['phase'] == 'INSTALL'), 'Oracle phase mismatch')
     context = request['context']
     credentials = json.loads(private(context['credentials']), object_pairs_hook=unique)
-    client = client_factory(request['url'] or context['origin'], context['caFile'], context.get('acceptanceCookie'))
+    require(request['url'] in (None, 'https://planka.datamancy.net/') and
+            context['origin'] == 'https://planka.datamancy.net/', 'Foreign native Planka origin')
+    if binding['phase'] == 'RESTORE':
+        require('bridge' in context, 'Restored native Planka requires restricted original-SNI bridge')
+        client = client_factory(request['url'] or context['origin'], context['caFile'],
+                                context.get('acceptanceCookie'), context['bridge'])
+    else:
+        require('bridge' not in context, 'INSTALL may not redirect original Planka origin')
+        client = client_factory(request['url'] or context['origin'], context['caFile'], context.get('acceptanceCookie'))
     client.login(credentials)
     if binding['phase'] == 'INSTALL':
         require(request.get('sourceOracle') is None, 'INSTALL cannot use restored oracle')

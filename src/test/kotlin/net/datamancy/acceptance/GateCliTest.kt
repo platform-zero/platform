@@ -10,6 +10,21 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class GateCliTest {
+    @Test fun `qualified CLI usage and unsupported private control cannot grant qualification`() {
+        val errors = mutableListOf<String>()
+        assertEquals(2, runQualifiedExecutionGate(emptyList(), errors::add, {}))
+        assertTrue(errors.single().startsWith("Usage:"))
+        errors.clear()
+        // No pinned controller launcher / private stdin: never reach phase admission or effects.
+        if (System.getenv("P0V3_QUALIFICATION_CONTROL") != "1") {
+            assertEquals(1, runQualifiedExecutionGate(List(6) { "absent" }, errors::add, {}))
+            assertTrue(errors.single().contains("NOT QUALIFIED"))
+        }
+        errors.clear()
+        assertEquals(2, runQualifiedExecutionGate(emptyList(), errors::add, {}, stagedOnly = true))
+        assertTrue(errors.single().contains("execute-staged"))
+    }
+
     @Test fun `CLI reports missing coverage and malformed usage without exiting the JVM`() {
         val errors = mutableListOf<String>()
         assertEquals(2, runGate(emptyArray(), errors::add, {}))
@@ -19,8 +34,10 @@ class GateCliTest {
         val inventory = Path.of("../platform/src/main/resources/products.json").toAbsolutePath().normalize()
         val manifest = Path.of("cases/manifest.json").toAbsolutePath().normalize()
         assertEquals(1, runGate(arrayOf(inventory.toString(), manifest.toString()), errors::add, output::add))
-        assertTrue(errors.any { it.contains("adapter phase implementation incomplete:") })
-        assertTrue(errors.any { it.contains("official Android APK pin missing or ambiguous: donetick") })
+        // A reviewed exact APK certificate pin removes only the catalog gap; real
+        // Android phases and managed native RESTORE remain missing until evidenced.
+        assertTrue(errors.none { it.contains("official Android APK pin missing or ambiguous: donetick") })
+        assertTrue(errors.any { it.contains("donetick") || it.contains("RESTORE") })
         assertTrue(output.isEmpty())
     }
 

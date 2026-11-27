@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Invocation-bound real installed-scheduler/retention adapter; never repairs unknown outcomes.
 
-Requires explicitly enrolled, inactive timers on the bound disposable generation, an eligible
+Requires explicitly enrolled, inactive timers on the selected generation, an eligible
 fresh due slot, and >=2 independently functionally verified points before retention. No fake
 success when these prerequisites are absent. Starting a TIMER (not the job) exercises its real
-OnActiveSec path. A scoped integrity fault intentionally leaves the daily schedule failed.
+OnActiveSec path. The separate owner-issued fixture alone retains an integrity failure.
 """
+import sys
+if sys.flags.optimize:
+    raise SystemExit("optimized Python is refused before imports or effects")
 import argparse
 import hashlib
 import json
@@ -28,6 +31,28 @@ def require(value, message):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+# Match CandidateIdentity's declaration order and QualificationEvidence.json's
+# encodeDefaults=true serialization. The release generation binds the entire
+# identity, including the local-only credential and offsite-custody policy.
+CANDIDATE_FIELDS = ('implementationSha256', 'artifactsSha256', 'configurationSha256',
+                    'acceptanceSha256', 'sitePolicySha256', 'qualificationScope',
+                    'temporaryCredentialPolicy', 'independentOffsiteCustodyVerified',
+                    'offsiteCustodyStatus')
+
+
+def candidate_sha256(candidate):
+    require(isinstance(candidate, dict) and tuple(candidate) == CANDIDATE_FIELDS,
+            'candidate must have the exact serialized Kotlin identity fields and order')
+    require(all(isinstance(candidate[key], str) and re.fullmatch(r'[a-f0-9]{64}', candidate[key])
+                for key in CANDIDATE_FIELDS[:5]), 'invalid candidate content digest')
+    require(candidate['qualificationScope'] == 'LOCAL_ENCRYPTED_BACKUP_ISOLATED_RESTORE' and
+            candidate['temporaryCredentialPolicy'] == 'AUTHORIZED_HOST_BROKER_SUBSCRIPTION_INHERITED' and
+            candidate['independentOffsiteCustodyVerified'] is False and
+            candidate['offsiteCustodyStatus'] == 'DEFERRED_UNVERIFIED',
+            'unsupported candidate policy or offsite claim')
+    return digest(json.dumps(candidate, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode())
 
 
 def private(path):
@@ -97,7 +122,7 @@ class Runner:
             time.sleep(.2)
 
 
-def checked_weekly(result, generation, bundle):
+def checked_weekly(result, generation, bundle, base):
     snapshot = result['snapshot']; functional = result['functional']; isolation = result['targetIsolation']
     require(snapshot['generation'] == generation and snapshot['bundleSha256'] == bundle and snapshot['id'] == result['operation'], 'weekly source mismatch')
     require(result['target'] != generation and result['sourceResumed'] is True, 'weekly source not safely resumed')
@@ -106,6 +131,33 @@ def checked_weekly(result, generation, bundle):
             set(functional['assertions']) == set(result['requiredAssertions']) and bool(result['requiredAssertions']), 'incomplete functional assertions')
     require(isolation['passed'] is True and isolation.get('failureType') is None and isolation['action'] == 'isolate' and
             isolation['bundleSha256'] == result['targetBundleSha256'] and bool(isolation['fences']), 'target isolation missing')
+    operation = result['operation']; source = base / generation / 'backups' / operation
+    expected = source / 'completion.proof.json'
+    receipt = result.get('nativeCompletion')
+    require(receipt and receipt['record']['path'] == str(expected), 'missing locked native completion receipt')
+    proof_bytes = private(expected)
+    proof = json.loads(proof_bytes)
+    require(receipt['record']['sha256'] == digest(proof_bytes) and receipt['proof'] == proof, 'native completion record changed')
+    require(proof['access'] == {'generation': generation, 'operation': operation, 'bundleSha256': bundle} and
+            json.loads(private(source / 'resume.verified.json')) == proof['access'] and
+            proof['heldSha256'] == digest(private(source / 'held.json')) and
+            proof['sourceResultSha256'] == digest(private(source / 'result.json')) and
+            proof['resumeAuthoritySha256'] == digest(private(source / 'resume.authority.json')) and
+            proof['snapshotId'] == snapshot['snapshotId'] and proof['target'] == result['target'] and
+            proof['targetBundleSha256'] == result['targetBundleSha256'] and
+            proof['targetFences'] == isolation['fences'] and
+            {member['name'] for member in proof['targetObservations']} == set(isolation['fences']) and
+            proof['sourceObservations'], 'native completion lacks source/target evidence')
+    resumed = json.loads(private(source / 'result.json'))
+    require(resumed['access'] == proof['access'] and resumed['snapshot'] == snapshot and
+            resumed['passed'] is True and resumed['sourceResumed'] is True and
+            resumed.get('failureType') is None, 'original source resume record mismatches weekly proof')
+    four = result.get('completionProof')
+    require(four and four['heldSha256'] == proof['heldSha256'] and
+            four['sourceResumeResultSha256'] == proof['sourceResultSha256'] and
+            four['sourceResumeAuthoritySha256'] == proof['resumeAuthoritySha256'] and
+            four['targetIsolationSha256'] == digest(private(base / result['target'] / 'isolate.result.json')),
+            'weekly receipt differs from original native isolation journal')
 
 
 def verify_live_audit(source, target, weekly):
@@ -123,31 +175,111 @@ def verify_live_audit(source, target, weekly):
                 all(s['state'] == 'exited' and s['exitCode'] in {0, 143} for s in member['statuses']), 'target isolation not live')
 
 
+def exercise_fault_fixture(context, invocation, runner, base, cli):
+    case_binding = invocation['binding']
+    fixture_id = context['faultFixtureId']; expected = context['faultFixtureBindingSha256']
+    require(re.fullmatch(r'[a-f0-9]{24}', fixture_id) and re.fullmatch(r'[a-f0-9]{64}', expected),
+            'owner fixture pin missing')
+    root = base / 'qualification-schedule-fault' / fixture_id
+    raw = private(root / 'binding.json'); require(digest(raw) == expected, 'fixture binding changed')
+    bound = json.loads(raw)
+    require(set(bound) == {'schemaVersion','purpose','fixtureId','invocationId','generation',
+            'bundleSha256','candidateSha256','controllerSha256','inventorySha256',
+            'selectedDailyBindingSha256','userId'} and
+            bound['schemaVersion'] == 1 and bound['purpose'] == 'INTEGRITY_FAULT_ONLY' and
+            bound['fixtureId'] == fixture_id and bound['invocationId'] == invocation['invocationId'] and
+            bound['generation'] == case_binding['generationId'] and
+            bound['bundleSha256'] == context['bundleSha256'] and
+            bound['candidateSha256'] == candidate_sha256(case_binding['candidate']) and
+            bound['controllerSha256'] == context['controllerSha256'] and
+            bound['selectedDailyBindingSha256'] == context['dailyBindingSha256'] and
+            bound['userId'] == os.getuid(), 'foreign or unowned fixture')
+    # C1 is the ONLY fault writer/starter. The adapter reopens immutable owner effects.
+    changed = private(root / 'inventory.json')
+    require(len(changed) >= 2 and changed.endswith(b'\n') and
+            digest(changed[:-1]) == bound['inventorySha256'], 'fixture fault was not exactly one LF')
+    declared = json.loads(private(root / 'intent.json'))
+    result_bytes = private(root / 'result.json'); result = json.loads(result_bytes)
+    expected_result = {'schemaVersion':1,'status':'INVENTORY_SHA_MISMATCH',
+            'fixtureId':fixture_id,'bindingSha256':expected,'expectedSha256':bound['inventorySha256'],
+            'observedSha256':digest(changed),'beforeSha256':bound['inventorySha256']}
+    require(declared == expected_result and result == expected_result and
+            not (root / 'slots').exists(), 'native core mismatch guard or slot absent')
+    start_bytes = private(root / 'start.intent.json'); start = json.loads(start_bytes)
+    owner = json.loads(private(root / 'owner-result.json'))
+    token = fixture_id + '-' + expected
+    name = 'p0v3-backup-fault-' + bound['controllerSha256']
+    guard = name + '@' + token + '.service'
+    alert = 'p0v3-backup-fault-alert-' + bound['controllerSha256'] + '@' + token + '.service'
+    require(set(start) == {'schemaVersion','fixtureId','bindingSha256','generation','bundleSha256',
+            'invocationId','controllerSha256','guardUnit','alertUnit','guardTemplateSha256',
+            'alertTemplateSha256','beforeSha256','afterSha256'} and
+            start['schemaVersion'] == 1 and start['fixtureId'] == fixture_id and
+            start['bindingSha256'] == expected and start['generation'] == bound['generation'] and
+            start['bundleSha256'] == bound['bundleSha256'] and
+            start['invocationId'] == bound['invocationId'] and
+            start['controllerSha256'] == bound['controllerSha256'] and
+            start['guardUnit'] == guard and start['alertUnit'] == alert and
+            start['beforeSha256'] == bound['inventorySha256'] and
+            start['afterSha256'] == digest(changed), 'foreign owner start intent')
+    require(set(owner) == {'schemaVersion','status','fixtureId','bindingSha256','generation',
+            'bundleSha256','invocationId','controllerSha256','startIntentSha256','guardUnit',
+            'alertUnit','guardTemplateSha256','alertTemplateSha256','guardInvocationId',
+            'alertInvocationId','guardResultSha256','alertSha256','slotCount'} and
+            owner['schemaVersion'] == 1 and owner['status'] == 'INVENTORY_SHA_MISMATCH' and
+            all(owner[key] == start[key] for key in ('fixtureId','bindingSha256','generation',
+                'bundleSha256','invocationId','controllerSha256','guardUnit','alertUnit',
+                'guardTemplateSha256','alertTemplateSha256')) and
+            owner['startIntentSha256'] == digest(start_bytes) and
+            owner['guardResultSha256'] == digest(result_bytes) and
+            owner['alertSha256'] == digest(private(root / 'failure.alert')) and
+            private(root / 'failure.alert').decode() == expected and owner['slotCount'] == 0,
+            'owner did not retain exact native guard and OnFailure result')
+    for template, sha, operation, extra in (
+            (name + '@.service',owner['guardTemplateSha256'],'guard',
+             'OnFailure=p0v3-backup-fault-alert-' + bound['controllerSha256'] + '@%i.service'),
+            ('p0v3-backup-fault-alert-' + bound['controllerSha256'] + '@.service',
+             owner['alertTemplateSha256'],'alert','')):
+        cat = runner.call(['systemctl','cat',template])
+        prefix = '# /etc/systemd/system/' + template + '\n'
+        require(cat.startswith(prefix) and digest(cat[len(prefix):].encode()) == sha and
+                f'ExecStart={cli} release backup-schedule-fault-{operation}-instance %i' in cat and
+                'Restart=no' in cat and 'OnCalendar=' not in cat and
+                (not extra or extra in cat), 'changed installed root-owned fault template')
+    for unit, wanted, receipt in ((guard,'exit-code','guardInvocationId'),
+                                   (alert,'success','alertInvocationId')):
+        require(runner.call(['systemctl','show',unit,'-p','Result','--value']).strip() == wanted and
+                runner.call(['systemctl','show',unit,'-p','InvocationID','--value']).strip() == owner[receipt] and
+                re.fullmatch(r'[a-f0-9]{32}', owner[receipt]), 'changed real systemd invocation')
+    require(owner['guardInvocationId'] != owner['alertInvocationId'], 'missing distinct OnFailure')
+    runner.record('integrity-fault-observed.json', {'owner':owner,'result':result})
+
+
 def exercise(request, runner, base=BASE):
     invocation = request['invocation']; context = request['context']; binding = invocation['binding']
     require(request['schemaVersion'] == 1 and invocation['serviceId'] == 'backup-restore' and invocation['surface'] == 'HEADLESS' and invocation['variant'] == 'NATIVE', 'wrong adapter target')
     required = RESTORE_ASSERTIONS if binding['phase'] == 'RESTORE' else ASSERTIONS
     require(set(invocation['requiredAssertions']) == required, 'unsupported or incomplete assertion set')
     generation = binding['generationId']; require(re.fullmatch(r'q-[a-f0-9]{12}', generation), 'invalid generation')
-    require(context['generation'] == generation and context.get('allowScheduleIntegrityFault') is True, 'explicit disposable integrity-fault authority required')
+    require(context['generation'] == generation and context.get('allowScheduleIntegrityFault') is True, 'explicit integrity-fault authority required')
     bundle_hash = context['bundleSha256']; require(re.fullmatch(r'[a-f0-9]{64}', bundle_hash), 'invalid bundle')
     source_root = base / generation
     bundle_data = private(source_root / 'bundle.json'); require(digest(bundle_data) == bundle_hash, 'source bundle changed')
     bundle = json.loads(bundle_data)
     candidate = bundle['request'].get('releaseCandidateSha256') or bundle['request']['candidateSha256']
-    candidate_fields = ('implementationSha256', 'artifactsSha256', 'configurationSha256', 'acceptanceSha256', 'sitePolicySha256')
-    require(set(binding['candidate']) == set(candidate_fields), 'incomplete candidate identity')
-    candidate_digest = digest(json.dumps({key: binding['candidate'][key] for key in candidate_fields}, separators=(',', ':')).encode())
-    require(candidate == candidate_digest, 'candidate mismatch')
+    require(candidate == candidate_sha256(binding['candidate']), 'candidate mismatch')
     cli = pinned_controller(context['controller'], context['controllerSha256'])
     if binding['phase'] == 'RESTORE':
-        require(bundle.get('recoverySourceKopia') is not None and all(not process['oneShot'] for member in bundle['members']
-                for process in member['spec']['processes']), 'recovery must use initializer-free imported definitions')
+        require(bundle.get('recoverySourceKopia') is not None and bundle.get('ownership') is None,
+                'recovery must bind original imported snapshot without publication authority')
         imported = json.loads(private(source_root / 'stage.result.json'))
         require(imported['action'] == 'restore-import' and imported['passed'] and imported.get('failureType') is None and
                 imported['bundleSha256'] == bundle_hash, 'missing original completed import')
+        original = bundle['recoverySourceKopia']
+        require(original['generation'] != generation and original['bundleSha256'] != bundle_hash,
+                'original snapshot identity cannot be rewritten as a new source')
         runner.record('bootstrap-not-replayed.json', {'bundleSha256': bundle_hash, 'import': imported,
-                                                     'initializerProcessIds': [], 'originalSnapshot': bundle['recoverySourceKopia']})
+                                                     'originalSnapshot': original})
     calendars = {'backup-schedule': '*-*-* 03:00:00 UTC', 'weekly-restore': 'Sun *-*-* 04:00:00 UTC'}
     records = {}
     # Do not manually invoke a tick to fabricate installed-timer evidence.
@@ -193,7 +325,7 @@ def exercise(request, runner, base=BASE):
     backup = records['backup-schedule']
     require(backup['slot']['bindingSha256'] == context['dailyBindingSha256'] and backup.get('failureType') is None and
             backup['backup']['passed'] and backup['backup']['sourceResumed'], 'scheduled capture failed')
-    weekly = records['weekly-restore']; checked_weekly(weekly, generation, bundle_hash)
+    weekly = records['weekly-restore']; checked_weekly(weekly, generation, bundle_hash, base)
     source = json.loads(runner.call([cli, 'release', 'generation-audit', generation, bundle_hash]).splitlines()[0])
     target = json.loads(runner.call([cli, 'release', 'generation-audit', weekly['target'], weekly['targetBundleSha256']]).splitlines()[0])
     verify_live_audit(source, target, weekly)
@@ -208,18 +340,18 @@ def exercise(request, runner, base=BASE):
     require({s['id'] for s in before} - {s['id'] for s in after} == set(plan['delete']) and
             set(plan['retain']) <= {s['id'] for s in after}, 'native deletion differs from protected plan')
     runner.record('retention-native-readback.json', {'result': retention, 'before': before, 'after': after})
-    # Explicit private-copy integrity fault. Never change original inventory, source state or old intents.
-    root = source_root / 'backup-schedule'; copy = root / 'inventory.json'; old = private(copy)
-    slots = {str(p): digest(private(p)) for p in (root / 'slots').glob('*/*.json')}
-    runner.record('integrity-fault-intent.json', {'generation': generation, 'beforeSha256': digest(old), 'afterSha256': digest(old + b'\n')})
-    fd = os.open(copy, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
-    with os.fdopen(fd, 'ab') as stream:
-        stream.write(b'\n'); stream.flush(); os.fsync(stream.fileno())
-    runner.call(['sudo', '-n', 'systemctl', 'start', 'p0v3-backup-' + generation + '.service'], expected=1)
-    runner.wait(lambda: True if (root / 'failure.alert').exists() else None)
-    require(private(root / 'failure.alert').decode() == context['dailyBindingSha256'], 'failure alert mismatch')
-    require(slots == {str(p): digest(private(p)) for p in (root / 'slots').glob('*/*.json')}, 'integrity failure allocated another slot')
-    runner.call([cli, 'release', 'backup-schedule-tick', generation, context['dailyBindingSha256']], expected=1)
+    # The production daily enrollment is never faulted. Preserve its successful proof.
+    selected = source_root / 'backup-schedule'
+    selected_inventory = private(selected / 'inventory.json')
+    require(digest(selected_inventory) == json.loads(private(selected / 'binding.json'))['inventorySha256'],
+            'selected schedule inventory changed')
+    selected_slots = {str(p): digest(private(p)) for p in (selected / 'slots').glob('*/*.json')}
+    require(not (selected / 'failure.alert').exists(), 'selected schedule alert present')
+    exercise_fault_fixture(context, invocation, runner, base, cli)
+    require(private(selected / 'inventory.json') == selected_inventory and
+            not (selected / 'failure.alert').exists() and
+            selected_slots == {str(p): digest(private(p)) for p in (selected / 'slots').glob('*/*.json')},
+            'fault modified successful selected schedule')
     oracle = {'candidateSha256': candidate, 'dailyUtc': '03:00', 'weeklyUtc': 'Sun 04:00', 'dailyRetention': 7,
               'weeklyRetention': 4, 'minimumFunctionalPoints': 2, 'sourceResumeRequiresTargetIsolation': True}
     if binding['phase'] == 'RESTORE':

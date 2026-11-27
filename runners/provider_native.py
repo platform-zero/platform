@@ -10,12 +10,15 @@ if not __debug__:
 import argparse
 import base64
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import shlex
 import stat
+import socket
 import subprocess
 import ssl
 import time
@@ -31,11 +34,11 @@ CONFIG = ('[engine]\nlock_type = "file"\ntmp_dir = "/run/p0-v3-canonical-v2/libp
           '[network]\ndefault_subnet = "10.204.0.0/24"\n'
           'default_subnet_pools = [{base = "10.203.0.0/16", size = 24}]\n')
 ASSERTIONS = {
-    'postgres': {'transaction-commit', 'transaction-rollback', 'cross-database-denial'},
-    'mariadb': {'transaction-commit', 'transaction-rollback', 'cross-schema-denial'},
-    'valkey': {'durable-data', 'acl-denial', 'queue-lifecycle'},
-    'memcached': {'native-cache', 'ephemeral-restart-contract'},
-    'ntfy': {'authenticated-delivery', 'historical-message', 'expiry-semantics'},
+    'postgres': {'authorization-denial', 'transaction-commit', 'transaction-rollback', 'cross-database-denial'},
+    'mariadb': {'authorization-denial', 'transaction-commit', 'transaction-rollback', 'cross-schema-denial'},
+    'valkey': {'authorization-denial', 'durable-data', 'acl-denial', 'queue-lifecycle'},
+    'memcached': {'authorization-denial', 'native-cache', 'ephemeral-restart-contract'},
+    'ntfy': {'authenticated-delivery', 'authorization-denial', 'historical-message', 'expiry-semantics'},
 }
 RESTORE_ASSERTIONS = {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}
 
@@ -95,10 +98,14 @@ class ProviderBackend:
         self.target = invocation['serviceId']
         require(self.target in ASSERTIONS, 'unsupported provider target')
         if self.target in {'postgres', 'mariadb'}:
-            identifier(context['username'])
-            require(identifier(context['database']) != identifier(context['deniedDatabase']), 'denial target equals authorized database')
+            require(identifier(context['username']) == 'qualification' and identifier(context['database']) == 'qualification',
+                    'native SQL client must use its dedicated least-privilege principal/database')
+            require(identifier(context['deniedDatabase']) != 'qualification', 'denial target equals authorized database')
         elif self.target == 'valkey':
-            identifier(context['username'])
+            require(identifier(context['username']) == 'application', 'unowned Valkey principal')
+        elif self.target == 'ntfy':
+            require(identifier(context['username']) == 'publisher'
+                    and identifier(context['expiryUsername']) == 'expiry', 'unowned ntfy publication principal')
         bundle_bytes = private(context['bundleFile'])
         require(digest(bundle_bytes) == context['bundleSha256'], 'generation bundle changed')
         bundle = decode(bundle_bytes)
@@ -186,6 +193,10 @@ class ProviderBackend:
     def client(self, argv, data='', password_env=None, allow_failure=False):
         if password_env:
             secret = private(self.context['credentialFile']).decode().strip()
+            prefix = {'postgres': 'POSTGRES_QUALIFICATION_PASSWORD=',
+                      'mariadb': 'MARIADB_QUALIFICATION_PASSWORD='}.get(self.target, '')
+            if prefix and secret.startswith(prefix):
+                secret = secret[len(prefix):]
             require(re.fullmatch(r'[a-f0-9]{64}', secret), 'provider credential must be one protected hex secret')
             # Secret is read from stdin in the child; neither command arguments nor evidence contain it.
             script = 'IFS= read -r P0V3_PASSWORD; export ' + password_env + '="$P0V3_PASSWORD"; '
@@ -210,28 +221,66 @@ class ProviderBackend:
                            password_env='REDISCLI_AUTH', allow_failure=allow_failure)
 
     def memcache(self, data):
+        require(self.target == 'memcached', 'foreign cache client')
+        network = 'p0v3-live-' + self.name + '-memcache-data'
+        observed = decode(self.call(['network', 'inspect', '--verbose', network]).stdout)
+        require(isinstance(observed, list) and len(observed) == 1, 'ambiguous memcache network')
+        attached = observed[0].get('containers', observed[0].get('Containers'))
+        require(isinstance(attached, dict) and {value['name'] for value in attached.values()} == {self.container},
+                'unowned client attached to plaintext memcache network')
         return self.client(['/bin/sh', '-ec', 'exec nc -w 3 127.0.0.1 11211'], data).stdout.replace('\r\n', '\n')
 
-    def notification(self, topic, payload=None, expiry=False, anonymous=False):
+    def notification(self, topic, payload=None, expiry=False, anonymous=False, subscriber=False):
         require(re.fullmatch(r'events-[a-z0-9_-]{1,48}', topic), 'unsafe notification topic')
         origin = self.context['origin']
         parsed = urllib.parse.urlsplit(origin)
-        require(parsed.scheme == 'https' and parsed.hostname and parsed.hostname.endswith('.datamancy.net')
+        require(parsed.scheme == 'https' and parsed.hostname == 'notify.datamancy.net'
                 and parsed.port is None and not parsed.username and not parsed.password
-                and not parsed.path and not parsed.query and not parsed.fragment, 'exact approved HTTPS origin required')
+                and parsed.path in {'', '/'} and not parsed.query and not parsed.fragment,
+                'exact approved HTTPS origin required')
         ca = private(self.context['caFile']).decode()
         tls = ssl.create_default_context(cadata=ca)
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self, req, fp, code, msg, headers, newurl):
                 raise ValueError('notification redirect refused')
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=tls), NoRedirect())
+        bridge = self.context.get('bridge')
+        if self.invocation['binding']['phase'] == 'RESTORE':
+            require(isinstance(bridge, dict) and bridge.get('originalHost') == 'notify.datamancy.net'
+                    and bridge.get('port') == 443 and bridge.get('caFile') == self.context['caFile']
+                    and bridge.get('sourceStoppedProofSha256') != bridge.get('targetIsolationProofSha256')
+                    and all(re.fullmatch(r'[a-f0-9]{64}', bridge.get(k, '')) for k in
+                            ('sourceStoppedProofSha256', 'targetIsolationProofSha256'))
+                    and re.fullmatch(r'[a-z][a-z0-9-]{0,39}', bridge.get('clientNetwork', '')),
+                    'unbound restricted restored bridge')
+            address = ipaddress.ip_address(bridge['address'])
+            require(address.version == 4 and address.is_private and not address.is_loopback
+                    and not address.is_link_local, 'bridge must be a generation-local private address')
+            class ScopedConnection(http.client.HTTPSConnection):
+                def connect(self):
+                    raw = socket.create_connection((str(address), 443), self.timeout)
+                    try:
+                        self.sock = self._context.wrap_socket(raw, server_hostname='notify.datamancy.net')
+                    except BaseException:
+                        raw.close()
+                        raise
+            class ScopedHandler(urllib.request.HTTPSHandler):
+                def https_open(self, request):
+                    return self.do_open(lambda host, **kwargs: ScopedConnection(host, context=tls, **kwargs), request)
+            transport = ScopedHandler()
+        else:
+            require(bridge is None, 'install may not redirect its original origin')
+            transport = urllib.request.HTTPSHandler(context=tls)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), transport, NoRedirect())
         headers = {'Content-Type': 'text/plain; charset=utf-8'}
+        require(not (subscriber and (expiry or anonymous)), 'conflicting notification identity')
         if not anonymous:
-            username = identifier(self.context['expiryUsername' if expiry else 'username'])
-            password = private(self.context['expiryCredentialFile' if expiry else 'credentialFile']).decode().strip()
+            username = identifier(self.context['subscriberUsername' if subscriber else 'expiryUsername' if expiry else 'username'])
+            if subscriber:
+                require(username == 'subscriber', 'unowned read-only notification principal')
+            password = private(self.context['subscriberCredentialFile' if subscriber else 'expiryCredentialFile' if expiry else 'credentialFile']).decode().strip()
             require(re.fullmatch(r'[a-f0-9]{64}', password), 'invalid notification credential')
             headers['Authorization'] = 'Basic ' + base64.b64encode((username + ':' + password).encode()).decode()
-        request = urllib.request.Request(origin + '/' + topic + ('/json?poll=1&since=all' if payload is None else ''),
+        request = urllib.request.Request(origin.rstrip('/') + '/' + topic + ('/json?poll=1&since=all' if payload is None else ''),
             data=None if payload is None else payload.encode(), headers=headers, method='GET' if payload is None else 'POST')
         try:
             with opener.open(request, timeout=20) as response:
@@ -321,6 +370,10 @@ def journey(target, invocation_id, phase, source, backend):
         require(backend.context['deniedDatabase'] != backend.context['database'], 'denial target equals authorized database')
         expected = r'\b42501\b' if target == 'postgres' else r'ERROR 1044 \(42000\)'
         require(denied.returncode != 0 and re.search(expected, denied.stderr), 'required database authorization denial absent')
+        forbidden = backend.sql('CREATE ROLE provider_forbidden_role;\n' if target == 'postgres'
+                                else 'CREATE USER provider_forbidden_user IDENTIFIED BY "disabled";\n', allow_failure=True)
+        require(forbidden.returncode != 0 and re.search(expected if target == 'postgres' else r'ERROR 1227 \(42000\)',
+                                                         forbidden.stderr), 'provider administration privilege leaked')
     elif target == 'valkey':
         key, queue = 'app:' + name, 'app:' + name + ':queue'
         if phase == 'INSTALL':
@@ -332,6 +385,8 @@ def journey(target, invocation_id, phase, source, backend):
         require(backend.cache('LLEN', queue).stdout.strip() == '0', 'consumed queue entry reappeared')
         denied = backend.cache('GET', 'foreign:' + name, allow_failure=True)
         require('NOPERM' in denied.stdout + denied.stderr, 'cross-namespace ACL denial absent')
+        forbidden = backend.cache('ACL', 'LIST', allow_failure=True)
+        require('NOPERM' in forbidden.stdout + forbidden.stderr, 'cache administration privilege leaked')
     else:
         key = 'acceptance-' + name
         if phase == 'INSTALL':
@@ -339,6 +394,9 @@ def journey(target, invocation_id, phase, source, backend):
             require(backend.memcache(f'get {key}\r\nquit\r\n') == f'VALUE {key} 0 {len(value)}\n{value}\nEND\n', 'cache read differs')
             backend.restart_memcache()
         require(backend.memcache(f'get {key}\r\nquit\r\n') == 'END\n', 'ephemeral cache survived restart/import')
+        require('memcache-data' in backend.process.get('networks', []) and
+                all('memcache-data' not in p.get('networks', ['net']) for p in backend.spec['processes']
+                    if p['id'] != 'memcached'), 'memcached is not isolated to its owned client network')
     return oracle
 
 
@@ -348,7 +406,8 @@ def execute(request, target, backend_factory=ProviderBackend):
     phase = invocation['binding']['phase']
     require(target in ASSERTIONS and phase in {'INSTALL', 'RESTORE'}, 'unsupported provider invocation')
     require(isinstance(invocation['invocationId'], str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', invocation['invocationId']), 'invalid invocation identity')
-    require(invocation['serviceId'] == target and invocation['surface'] == 'NATIVE', 'foreign adapter invocation')
+    require(invocation['serviceId'] == target and invocation['surface'] == 'HEADLESS'
+            and invocation['variant'] == 'NATIVE', 'foreign adapter invocation')
     expected = ASSERTIONS[target] | (RESTORE_ASSERTIONS if phase == 'RESTORE' else set())
     require(set(invocation['requiredAssertions']) == expected, 'unsupported assertions; do not substitute health checks')
     context = dict(request['context'])

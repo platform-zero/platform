@@ -85,6 +85,56 @@ class QualifiedRunnerTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             runner.run(self.env)  # Durable request makes an uncertain attempt non-replayable.
 
+    def test_portable_original_refuses_old_or_split_slot_before_read(self):
+        case = 'openbao--workflow--headless--native'
+        target = self.root / 'releases/q-222222222222/qualification-evidence/trial' / case
+        self.invocation['binding'].update(phase='RESTORE', generationId='q-222222222222', portableSite={})
+        original = self.root / 'releases/q-111111111111/qualification-evidence/trial' / case
+        for observation, intent in (
+            ('/mnt/media/p0-v3/release-generations/q-111111111111/native-result.json', str(original / 'intent.json')),
+            (str(target / 'native-result.json'), str(target / 'intent.json')),
+            (str(original / 'native-result.json'), str(target / 'intent.json')),
+            (str(original / 'oracle.json'), str(original / 'intent.json')),
+        ):
+            with self.subTest(observation=observation), patch.object(runner, 'load') as read:
+                with self.assertRaises(ValueError):
+                    runner.source_oracle(self.invocation, {'sourceObservation': observation, 'sourceInvocation': intent}, target)
+                read.assert_not_called()
+
+    def test_portable_dispatch_requires_bound_owner_gate_before_adapter_or_result(self):
+        self.invocation.update(serviceId='openbao')
+        self.invocation['binding']['portableSite'] = {'pin': {'path': '/not/authority'}}
+        self.context = {'recipe': 'private-native-bao-principals-v2'}
+        self.refresh()
+        with patch.object(runner.subprocess, 'run') as process:
+            with self.assertRaisesRegex(ValueError, 'missing authenticated owner start gate'):
+                runner.run(self.env)
+            process.assert_not_called()
+        self.assertFalse((self.artifact / 'adapter-request.json').exists())
+        self.assertFalse((self.artifact / 'native-result.json').exists())
+        with self.assertRaisesRegex(ValueError, 'Ambient URL forbidden'):
+            runner.selected_case_url(self.artifact, self.invocation, {'portableCaseUrl': 'https://bao:8200'},
+                                     {'P0V3_CASE_URL': 'https://bao:8200'})
+
+    def test_rss_claim_is_required_only_for_exact_native_rss_case_and_not_foreign_products(self):
+        self.invocation["serviceId"] = "rss-jobs"
+        self.context = {"bundleSha256": "b" * 64}
+        self.refresh()
+        with patch.object(runner.subprocess, "run") as process, self.assertRaises(ValueError):
+            runner.run(self.env)
+            process.assert_not_called()
+        self.env["P0V3_RSS_QUALIFICATION_SHA256"] = "c" * 64
+        with patch.object(runner.subprocess, "run") as process, self.assertRaises(ValueError):
+            runner.run(self.env)
+            process.assert_not_called()
+        self.env["P0V3_RSS_PHASE_CLAIM_SHA256"] = "d" * 64
+        self.assertTrue(self.execute()["assertions"]["readback"])
+        self.invocation["serviceId"] = "ntfy"
+        self.refresh()
+        with patch.object(runner.subprocess, "run") as process, self.assertRaises(ValueError):
+            runner.run(self.env)
+            process.assert_not_called()
+
     def test_zero_exit_or_failed_process_never_creates_success(self):
         with patch.object(runner.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
             with self.assertRaises(FileNotFoundError):
@@ -159,11 +209,35 @@ class QualifiedRunnerTest(unittest.TestCase):
              patch.object(runner.subprocess, "run", side_effect=self.adapter_result):
             with self.assertRaises(ValueError): runner.run(self.env)
 
+    def test_post_start_gate_rejects_missing_or_unbound_native_custody(self):
+        invocation = runner.load(self.artifact / 'intent.json')
+        context = runner.load(self.artifact / 'context.json')
+        guarded = dict(self.env, P0V3_CASE_GATE_REQUIRED='1')
+        with self.assertRaises((OSError, ValueError)):
+            runner.post_start_gate(self.artifact, invocation, context, guarded)
+        gate = {'schemaVersion': 2, 'invocationId': invocation['invocationId'],
+                'mode': 'QCLIENT_RUNNER', 'caseIntentSha256': '0' * 64,
+                'contextSha256': '1' * 64, 'client': {'containerId': 'synthetic'},
+                'ingress': None, 'sourceStopped': None, 'privateReadiness': None}
+        runner.save(self.artifact / 'qualification-case-gate.json', gate)
+        with self.assertRaises(ValueError):
+            runner.post_start_gate(self.artifact, invocation, context, guarded)
+        gate.update(mode='HOST_NATIVE', client=None,
+                    caseIntentSha256=runner.file_digest(self.artifact / 'intent.json'),
+                    contextSha256=runner.file_digest(self.artifact / 'context.json'),
+                    ingress={'path': '/arbitrary/owner/intent.json', 'sha256': 'f' * 64})
+        self.put(self.artifact / 'qualification-case-gate.json', gate)
+        with self.assertRaises((ValueError, FileNotFoundError)):
+            runner.post_start_gate(self.artifact, invocation, context, guarded)
+
     def test_evidence_aliases_modes_traversal_and_reserved_names_fail(self):
         path = self.artifact / "data.json"
         expected = runner.save(path, {"unit": True})
         runner.artifacts(self.artifact, {"data.json": expected})
-        for name in ("../data.json", "/data.json", "./data.json", "intent.json", ""):
+        for name in ("../data.json", "/data.json", "./data.json", "intent.json",
+                     "context.proposed.json", "case-closure.json", "qualification-case-gate.json",
+                     "owner-proofs/ingress-intent.json", "control-requests/00000001.json",
+                     "control-requests/00000001.ready", "control-results/00000001.json", ""):
             with self.assertRaises(ValueError): runner.artifacts(self.artifact, {name: expected})
         with self.assertRaises(ValueError): runner.artifacts(self.artifact, {"data.json": "a" * 64})
         path.chmod(0o644)
@@ -189,7 +263,9 @@ class QualifiedRunnerTest(unittest.TestCase):
         self.context = {"android": android}
         def command(argv):
             if "verify" in argv: return "Signer #1 certificate SHA-256 digest: " + app["signerSha256"]
-            return "34" if argv[-1] == "ro.build.version.sdk" else "1"
+            if argv[-1] == "ro.build.version.sdk": return "34"
+            if argv[-1] == "ro.boot.qemu.avd_name": return "p0v3-api34"
+            return "1"
         with patch.object(runner, "file_digest", return_value=app["sha256"]), patch.object(runner, "command", side_effect=command):
             value = runner.android_provenance(self.invocation, self.context)
             self.assertEqual(34, value["api"])
@@ -202,6 +278,8 @@ class QualifiedRunnerTest(unittest.TestCase):
             self.invocation["serviceId"] = "donetick"
             with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
             self.invocation["serviceId"] = "ntfy"
+        with patch.object(runner, "file_digest", return_value=app["sha256"]), patch.object(runner, "command", side_effect=lambda argv: "other-avd" if argv[-1] == "ro.boot.qemu.avd_name" else command(argv)):
+            with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
         with patch.object(runner, "file_digest", return_value="f" * 64):
             with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
         with patch.object(runner, "file_digest", return_value=app["sha256"]), patch.object(runner, "command", return_value="bad signer"):
@@ -211,6 +289,21 @@ class QualifiedRunnerTest(unittest.TestCase):
              patch.object(runner, "installed_android", return_value={}):
             result = self.execute()
         self.assertIn("client-provenance.json", result["artifacts"])
+
+    def test_android_device_switch_after_ui_workflow_fails_before_observation(self):
+        self.invocation.update(surface="ANDROID", variant="API34")
+        self.context = {"android": {"adb": str(self.adapter), "apksigner": str(self.adapter),
+                                    "apk": str(self.adapter), "serial": "emulator-5554", "packageName": "unit.client"}}
+        self.refresh()
+        original = {"api": 34, "serial": "emulator-5554", "packageName": "unit.client",
+                    "apkSha256": "a" * 64, "signerSha256": "b" * 64}
+        switched = dict(original, serial="emulator-5560")
+        with patch.object(runner, "android_provenance", side_effect=[original, switched]), \
+             patch.object(runner, "installed_android") as installed, \
+             patch.object(runner.subprocess, "run", side_effect=self.adapter_result):
+            with self.assertRaises(ValueError): runner.run(self.env)
+            installed.assert_not_called()
+        self.assertFalse((self.artifact / "native-result.json").exists())
 
     def test_installed_android_reads_actual_device_package_bytes(self):
         data = b"unit APK, not an Android client"
@@ -231,6 +324,22 @@ class QualifiedRunnerTest(unittest.TestCase):
         provenance["apkSha256"] = "f" * 64
         with patch.object(runner, "command", side_effect=command):
             with self.assertRaises(ValueError): runner.installed_android(self.artifact, context, provenance)
+
+    def test_caller_cannot_spoof_executor_authority_and_python_optimized_mode_is_blocked(self):
+        for field in ("sourceOracle", "invocation", "artifactDirectory", "requiredAssertions", "adapter", "result", "url"):
+            with self.subTest(field=field), patch.object(runner.subprocess, "run") as process:
+                self.context = {field: "spoof"}
+                self.refresh()
+                with self.assertRaises(ValueError): runner.run(self.env)
+                process.assert_not_called()
+        # Source-only regression: production refuses -O before imports/effectful code; subprocess is unit-only.
+        guard = Path(__file__).with_name("qualified-runner.py").read_text().splitlines()
+        self.assertEqual("if not __debug__:", guard[2])
+        optimized = subprocess.run(["/usr/bin/python3", "-O", str(Path(__file__).with_name("qualified-runner.py"))],
+                                   capture_output=True, text=True, env={})
+        self.assertNotEqual(0, optimized.returncode)
+        self.assertIn("Optimized Python refused", optimized.stderr)
+        self.assertFalse((self.artifact / "adapter-request.json").exists())
 
     def test_context_digest_and_adapter_changes_are_refused(self):
         self.invocation["contextSha256"] = "f" * 64

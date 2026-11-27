@@ -2,9 +2,9 @@
 
 ## Policy, not independent approval
 
-The current contract is AI-led **automated self-qualification**, with no human approval gates and no subagents. A failure blocks that candidate, not repairs. Fix implementation/configuration or a genuinely defective test, retain the old evidence, run regressions and qualify a fresh attempt. Do not weaken requirements to get green.
+This document specifies AI-led **automated self-qualification**, not execution permission or current readiness. Current assignments, the sole execution owner, pause restrictions and public-off policy apply. Within an authorized execution task, failures may be diagnosed and repaired with old evidence preserved; never weaken requirements to get green.
 
-Full-stack qualification remains **0/2**. None of the unit fixtures below counts as a service workflow or an installation. The existing real `cases/manifest.json` is still incomplete and fails closed.
+None of the unit fixtures below counts as a service workflow or an installation. Historical checkpoint statements are not a fresh manifest or host census.
 
 ## Current semantic requirement contract
 
@@ -12,14 +12,14 @@ New qualified executions require the [v2 semantic completion contract](completio
 
 ## Candidate and cycle identity
 
-`CandidateIdentity` binds implementation, artifacts, configuration, acceptance definition and site policy using SHA-256 digests. Its acceptance digest is computed by `QualifiedCaseExecutor.definitionSha256`: exact inventory bytes, exact manifest bytes and sorted relative-runner-path/content-digest pairs. A runner edit changes this identity even when its filename and manifest are unchanged. For v2 manifests the digest additionally binds the compiled minimum semantic-requirements policy. Transitive code/assets must additionally be included in the immutable implementation/artifact bundle by the forthcoming release backend.
+`CandidateIdentity` binds implementation, artifacts, configuration, acceptance definition and site policy using SHA-256 digests. Its acceptance digest is computed by `QualifiedCaseExecutor.definitionSha256`: exact inventory bytes, exact manifest bytes and sorted relative-runner-path/content-digest pairs. A runner edit changes this identity even when its filename and manifest are unchanged. For v2 manifests the digest additionally binds the compiled minimum semantic-requirements policy. Every adapter's complete transitive executable/helper/asset closure belongs in `runnerFiles` (in addition to the runner and adapter itself) and in the immutable implementation/artifact bundle. Admission statically checks local Python imports, literal sibling `with_name(...)` helpers and `scripts/`/`runners/` file references transitively. Dynamic path construction, compiled browser probe classes and native binaries still require explicit manifest metadata plus deployment artifact pins; static scanning alone does not attest that no hidden dependency exists.
 
 `QualificationPolicy.assess` examines the complete ordered history:
 
 - Every trial has distinct trial, installation, restoration and snapshot identities; install and restore generations cannot overlap across trials.
-- Missing, skipped, failed or inconclusive checks, missing isolation/clean-scope evidence and deficient/non-unit coverage break the streak.
+- Missing, skipped, failed or inconclusive required checks and missing isolation/clean-scope evidence break the streak.
 - Both installation and restoration must contain exactly the required case set.
-- All four repositories require at least 90% unit lines, using bounded integer counts rather than floating-point percentages.
+- New completion-evidence schema 2 has no unit-coverage quota and permits empty `unitReports`. Supplied diagnostics must still be valid, candidate-bound and unit-only. Schema 1 retains its historical four-repository 90% semantics; do not rewrite old records.
 - Any candidate identity change resets consecutive passes; passes for another candidate do not qualify the current one.
 - A correction records the failed/disproven trial, before/after identities, diagnosis/regression evidence hashes and the point in history when it was recorded. Corrections cannot backdate a reset. A previously passing trial requires explicit invalidation rather than a rewritten result.
 - Two fresh passes after the correction are required. A later failure resets the count even after an earlier pair passed.
@@ -45,10 +45,13 @@ The legacy `acceptance execute` remains a zero-exit diagnostic, not release qual
 ```text
 acceptance execute-qualified \
   PRODUCTS_JSON CASE_MANIFEST PRIVATE_BINDING_JSON \
-  PRIVATE_JOURNAL EXPECTED_HEAD_SHA256 NEW_PRIVATE_ARTIFACT_DIRECTORY
+  PRIVATE_JOURNAL EXPECTED_HEAD_SHA256 NEW_PRIVATE_ARTIFACT_DIRECTORY \
+  PRIVATE_CASE_CONTEXT_MAP_JSON
 ```
 
 The binding contains `trialId`, `generationId`, `phase` (`INSTALL` or `RESTORE`) and `candidate`. It must be an owned, nonsymlink, single-link mode-0600 regular file.
+
+`PRIVATE_CASE_CONTEXT_MAP_JSON` is an owned, mode-0600, single-link JSON object keyed by **every** qualified case's `target--journey--surface--variant` evidence key. Values are nonempty case-only objects with file paths to scoped credential material and generation-specific endpoints/CA, never plaintext ambient provider secrets. A missing or empty qualified case context refuses execution before effects. The controller must create and pass this map for each phase; caller-supplied `sourceInvocation`, `sourceObservation` and other executor-owned authority keys are refused. For RESTORE, the executor adds the original matching INSTALL intent/observation paths, verifies that install phase first, and the shared runner compares the retained source oracle against the restored readback. `WholeTrialEvaluator` binds the final restore context to those exact original paths again. No generic recovered target is promotable by a case result.
 
 Before execution, the pending journal trial must match the binding, phase and exact installation/restoration generation. The journal shared lock remains held during bounded execution so another writer cannot finish/change that trial underneath it.
 
@@ -63,7 +66,7 @@ The runner receives:
 - `P0V3_CASE_INVOCATION_ID`, `P0V3_CASE_GENERATION`, `P0V3_CASE_PHASE`;
 - `P0V3_CASE_ARTIFACT_DIR`, `P0V3_CASE_NATIVE_RESULT`.
 
-It gets a fresh private HOME/TMPDIR/XDG context, fixed `/usr/bin:/bin` PATH and only explicit Java/browser/Android tool-location environment values. Ambient provider keys, host secrets, user profiles and runtime-directory values are not inherited. This is trusted runner execution, **not an OS sandbox against malicious runner code**. Per-case credential provisioning and actual generation ownership remain responsibilities of the forthcoming controller/adapter boundary; no ambient credential passthrough is a substitute.
+It gets a fresh private HOME/TMPDIR/XDG context, fixed `/usr/bin:/bin` PATH and only explicit Java/browser/Android tool-location environment values. The common Python launcher refuses optimized `python -O` **before imports or effects**. Android cases additionally require a catalog-pinned official APK digest/signer/package, exact owned `p0v3-api34` or `p0v3-api36` emulator and matching installed package bytes after the UI journey; unknown Donetick/ONLYOFFICE pins remain prerequisites, not substitutes for UI journeys. Ambient provider keys, host secrets, user profiles and runtime-directory values are not inherited. This is trusted runner execution, **not an OS sandbox against malicious runner code**. Per-case credential provisioning and actual generation ownership remain responsibilities of the forthcoming controller/adapter boundary; no ambient credential passthrough is a substitute.
 
 The runner writes a mode-0600 JSON `NativeCaseObservation` containing:
 
@@ -92,7 +95,7 @@ A zero exit without valid native assertions fails. Execution stops on the first 
 
 ## Whole-trial evidence consumption (unit-tested, runtime-unverified)
 
-`acceptance finish-qualified PRODUCTS_JSON CASE_MANIFEST PRIVATE_EVIDENCE_JSON PRIVATE_JOURNAL EXPECTED_HEAD_SHA256` verifies the complete pending trial's phase records, case assertions/artifacts, controller install/import/isolation records, snapshot lineage, full capability declarations and four candidate-bound unit reports before appending FINISH. `TrialCompletionEvidence` contains explicit path/digest pins; it accepts no caller-supplied coverage percentages. Supported report formats are JaCoCo XML and LLVM coverage JSON export. Inputs and the immutable evaluation record are private and single-linked. Callers must anchor the returned head externally.
+`acceptance finish-qualified PRODUCTS_JSON CASE_MANIFEST PRIVATE_EVIDENCE_JSON PRIVATE_JOURNAL EXPECTED_HEAD_SHA256` verifies the complete pending trial's phase records, case assertions/artifacts, controller install/import/isolation records, snapshot lineage, full capability declarations and any supplied candidate-bound unit diagnostics before appending FINISH. `TrialCompletionEvidence` contains explicit path/digest pins; it accepts no caller-supplied coverage percentages. Use schema 2 for the no-quota policy, with `unitReports: {}` permitted. Schema 1 still requires the historical four reports and threshold. This evidence schema is separate from manifest and diagnostic-inventory schema versions. Supported report formats are JaCoCo XML and LLVM coverage JSON export. Inputs and the immutable evaluation record are private and single-linked. Callers must anchor the returned head externally.
 
 `acceptance assess-qualified PRODUCTS_JSON CASE_MANIFEST PRIVATE_CANDIDATE_JSON PRIVATE_JOURNAL EXPECTED_HEAD_SHA256` evaluates the complete journal and re-verifies retained evidence for the current passing streak. It selects the second qualified installation, not a third. This is evidence eligibility for AI evaluation, not a public activation command or independent execution attestation. The build/controller provenance inputs remain trusted; byte verification does not establish independence.
 
@@ -100,9 +103,9 @@ The generation binding uses `WholeTrialEvaluator.candidateSha256(candidate)` for
 
 An interrupted FINISH can reconcile the exact existing evaluation record after re-verification; a changed record is not overwritten. Missing, false, foreign or changed evidence leaves the attempt unqualified. Selected-client classification is now recorded for every target. Production evaluation still refuses incomplete executable coverage: declared paths with missing adapters, incomplete implementedPhases or absent APK pins are not real journeys. Synthetic positive unit fixtures do not change that status.
 
-The current user instruction permits implementation and unit tests only. Do not execute native runners or qualification trials in this phase.
+The current authorization permits the necessary execution through qualification. It does not permit uncertain-effect replay, fabricated signatures/evidence, public production cutover or historical RSS publication. Missing trusted producer inputs block affected admission, not unrelated implementation.
 
-## Single-use activation authorization (source implementation only)
+## Single-use activation authorization (unit-tested, not live-qualified)
 
 `activation-verify` and `activation-consume` connect `QualifiedActivation` to Platform's concrete authority adapter. They take product/manifest paths, a private candidate file, the qualification journal/head and non-secret activation-binding JSON. Consumption also takes the permit digest, private transaction-claim journal and its file digest, and the fixed consumption directory. They execute no service or publication effects.
 
@@ -112,6 +115,6 @@ See [Platform's source contracts and integration limits](../../platform/docs/act
 
 ## Implemented tests and remaining integration
 
-Unit tests execute **synthetic local runner fixtures**, including intentionally failed/malformed outcomes, changed runner/manifest/inventory, wrong generation/invocation, timeout/interruption, leaked-environment rejection, evidence tampering and attempted phase replay. Journal tests exercise corruption, truncation against an external head, ownership modes, symlinks/hard links, incomplete attempts, corrections and failure→repair→fresh-pass histories.
+Executed unit tests use **synthetic local runner fixtures**, including intentionally failed/malformed outcomes, changed runner/manifest/inventory, wrong generation/invocation, timeout/interruption, leaked-environment rejection, evidence tampering and attempted phase replay. The latest default Acceptance Kotlin suite passed **97 tests**; exact logs and Python transport/projection results are in [the current verification record](../../platform/docs/rapid-completion.md#verification-record). Journal tests exercise corruption, truncation against an external head, ownership modes, symlinks/hard links, incomplete attempts, corrections and failure→repair→fresh-pass histories.
 
-These tests do not exercise real service journeys. The real per-product wrapper/credential contract, live release adapter, automatic coverage/snapshot observation, full-stack manifest and final evidence evaluator still need integration. Neither this CLI nor the model classes can activate public routes, send RSS posts or declare 2/2 from unit fixtures.
+These tests do not exercise real service journeys. Remaining per-product adapters/credential provisioning, canonical live release assembly, snapshot observation and complete whole-trial evidence still need end-to-end integration. Private Alloy/Loki/node-exporter now use fixed-action owner control and case-local original-byte projections rather than a controller CLI; public Grafana/Prometheus/Alertmanager remain QClient HTTPS. Those paths are unit-tested, not live-qualified. Neither this CLI nor the model classes can activate public routes, send RSS posts or declare 2/2 from unit fixtures.

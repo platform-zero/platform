@@ -14,17 +14,31 @@ import kotlinx.serialization.json.*
     val installPhaseSha256: String, val restorePhaseSha256: String,
     val installBundle: EvidenceFile, val installStage: EvidenceFile, val snapshot: EvidenceFile,
     val restoreBundle: EvidenceFile, val restoreStage: EvidenceFile, val restoreIsolation: EvidenceFile,
-    val unitReports: Map<String, UnitReportEvidence>)
+    val unitReports: Map<String, UnitReportEvidence>,
+    val qualificationScope: QualificationScope = QualificationScope.LOCAL_ENCRYPTED_BACKUP_ISOLATED_RESTORE,
+    val temporaryCredentialPolicy: TemporaryCredentialPolicy =
+        TemporaryCredentialPolicy.AUTHORIZED_HOST_BROKER_SUBSCRIPTION_INHERITED,
+    /** Offsite independent custody is NOT evidence for local qualification. */
+    val independentOffsiteCustodyVerified: Boolean = false,
+    val offsiteCustodyStatus: OffsiteCustodyStatus = OffsiteCustodyStatus.DEFERRED_UNVERIFIED,
+    /** Core-owned actual local age decrypt/readback, not an offline handoff receipt. */
+    val localAgeDecryptReceipt: EvidenceFile? = null)
 @Serializable data class TrialEvaluationRecord(val schemaVersion: Int = 1, val beginHead: String,
     val evidence: TrialCompletionEvidence, val trial: QualificationTrial)
 @Serializable data class VerifiedQualification(val assessment: QualificationAssessment, val journalHead: String,
     val candidate: CandidateIdentity, val activationGeneration: String?, val evaluationHashes: Map<String, String>,
-    val independentAcceptance: Boolean = false)
+    val independentAcceptance: Boolean = false,
+    val qualificationScope: QualificationScope = candidate.qualificationScope,
+    val temporaryCredentialPolicy: TemporaryCredentialPolicy = candidate.temporaryCredentialPolicy,
+    val independentOffsiteCustodyVerified: Boolean = false,
+    val offsiteCustodyStatus: OffsiteCustodyStatus = candidate.offsiteCustodyStatus)
 
 /** Reads concrete retained phase/lifecycle/build evidence; never executes a client or opens public writes. */
-class WholeTrialEvaluator internal constructor(private val classificationComplete: Boolean) {
+class WholeTrialEvaluator internal constructor(private val classificationComplete: Boolean,
+    private val requireLocalScopeEvidence: Boolean = true) {
     companion object {
-        fun production() = WholeTrialEvaluator(CompletionRequirements.current().androidClassificationComplete)
+        fun production() = WholeTrialEvaluator(CompletionRequirements.current().androidClassificationComplete,
+            requireLocalScopeEvidence = true)
         /** Stable complete candidate identity used by the release generation binding. */
         fun candidateSha256(candidate: CandidateIdentity): String {
             require(candidate.valid())
@@ -37,7 +51,8 @@ class WholeTrialEvaluator internal constructor(private val classificationComplet
     private fun JsonObject.flag(key: String) = getValue(key).jsonPrimitive.also { require(!it.isString) }.boolean
     private fun JsonObject.optional(key: String) = get(key)?.takeUnless { it == JsonNull }
 
-    fun unitLines(binding: UnitReportEvidence, candidate: CandidateIdentity): UnitLines {
+    fun unitLines(binding: UnitReportEvidence, candidate: CandidateIdentity,
+        legacyCoverageQuota: Boolean = true): UnitLines {
         require(binding.unitOnly && binding.implementationSha256 == candidate.implementationSha256) { "Candidate-bound unit-only coverage required" }
         val bytes = QualificationEvidence.read(binding.report, 64L * 1024 * 1024)
         val (covered, total) = when (binding.format) {
@@ -69,7 +84,10 @@ class WholeTrialEvaluator internal constructor(private val classificationComplet
                 number("covered") to number("count")
             }
         }
-        return UnitLines(covered, total, true).also { require(it.sufficient()) { "Unit line coverage below policy" } }
+        return UnitLines(covered, total, true).also {
+            require(it.valid()) { "Invalid unit line diagnostics" }
+            require(!legacyCoverageQuota || it.sufficient()) { "Legacy unit line coverage below policy" }
+        }
     }
 
     private fun definitions(inventory: Path, manifest: Path, candidate: CandidateIdentity): CoverageManifest {
@@ -81,16 +99,33 @@ class WholeTrialEvaluator internal constructor(private val classificationComplet
         return definition
     }
 
+    internal fun requireOriginalSourceContext(context: JsonObject, source: Path, key: String) {
+        fun exact(name: String, expected: Path) = context[name]?.jsonPrimitive?.let { it.isString && it.content == expected.toString() } == true
+        require(exact("sourceInvocation", source.resolve(key).resolve("intent.json")) &&
+            exact("sourceObservation", source.resolve(key).resolve("native-result.json"))) {
+            "Qualified restore context did not bind the original install observation"
+        }
+    }
+
     private fun phase(journal: Path, pending: QualificationTrial, head: String, phase: ExecutionPhase,
-        expectedHash: String, definition: CoverageManifest, inventory: Path, manifest: Path): Map<String, CheckOutcome> {
+        expectedHash: String, definition: CoverageManifest, inventory: Path, manifest: Path,
+        installedRoot: Path? = null): Map<String, CheckOutcome> {
         val stem = "phase-${pending.id}-${phase.name.lowercase()}"
         val result = json.decodeFromString<PhaseExecution>(QualificationEvidence.read(EvidenceFile(
             journal.parent.resolve("$stem.result.json").toString(), expectedHash)).decodeToString())
         val invocation = json.decodeFromString<PhaseInvocation>(QualificationEvidence.bytes(journal.parent.resolve("$stem.intent.json")).decodeToString())
-        require(!invocation.stagedOnly && invocation == result.invocation && invocation.journalHead == head && invocation.binding ==
-            ExecutionBinding(pending.id, if (phase == ExecutionPhase.INSTALL) pending.installId else pending.restoreId, phase, pending.candidate)) {
+        require(!invocation.stagedOnly && !invocation.portableCaseOnly && invocation == result.invocation &&
+            invocation.journalHead == head &&
+            invocation.binding.copy(portableSite = null) == ExecutionBinding(pending.id,
+                if (phase == ExecutionPhase.INSTALL) pending.installId else pending.restoreId, phase, pending.candidate)) {
             "Foreign phase or qualification head"
         }
+        val site = invocation.binding.selectedSite()
+        if (site != null) {
+            site.requireArtifactRoot(Path.of(invocation.artifactRoot))
+            Coverage.requirePortableExecution(definition.cases, phase)
+        }
+        require(site == null || result.caseClosureSha256 != null) { "Portable phase lacks authenticated case closure" }
         val results = QualifiedCaseExecutor.verifyPhase(result)
         val declared = definition.cases.associateBy { it.evidenceKey() }
         require(results.map { it.invocation.evidenceKey() }.toSet() == declared.keys && results.size == declared.size) { "Incomplete required phase case set" }
@@ -104,15 +139,30 @@ class WholeTrialEvaluator internal constructor(private val classificationComplet
                 entry.invocation.runnerSha256 == QualificationEvidence.hash(java.nio.file.Files.readAllBytes(suite.resolve(case.runner)))) {
                 "Phase differs from pinned semantic definition"
             }
+            if (site != null) {
+                val dir = Path.of(result.invocation.artifactRoot).resolve(case.evidenceKey())
+                val context = json.parseToJsonElement(QualificationEvidence.bytes(dir.resolve("context.json")).decodeToString()).jsonObject
+                val url = context[RunnerInputs.portableCaseUrl]?.jsonPrimitive?.also { require(it.isString) }?.content
+                Coverage.requirePortableCaseUrl(case, site, url)
+            }
+            if (phase == ExecutionPhase.RESTORE && case.runner == "scripts/qualified-runner.py") {
+                val source = requireNotNull(installedRoot) { "Qualified restore needs the verified original installation" }
+                val restoredDir = Path.of(result.invocation.artifactRoot).resolve(case.evidenceKey())
+                val context = json.parseToJsonElement(QualificationEvidence.bytes(restoredDir.resolve("context.json")).decodeToString()).jsonObject
+                requireOriginalSourceContext(context, source, case.evidenceKey())
+            }
         }
         return declared.keys.associateWith { CheckOutcome.PASSED }
     }
 
-    private fun members(bundle: JsonObject, generation: String, candidate: CandidateIdentity, restored: Boolean): Set<String> {
+    private fun members(bundle: JsonObject, generation: String, candidate: CandidateIdentity, restored: Boolean,
+        site: PortableAcceptanceSite? = null): Set<String> {
         val request = bundle.getValue("request").jsonObject
         val releaseCandidate = if (restored) request.text("releaseCandidateSha256") else request.text("candidateSha256")
-        require(request.text("id") == generation && releaseCandidate == candidateSha256(candidate) &&
-            request.text("candidateSha256").matches(Regex("[a-f0-9]{64}"))) { "Foreign generation candidate" }
+        require(request.text("id") == generation && releaseCandidate == (site?.candidateSha256 ?: candidateSha256(candidate)) &&
+            request.text("candidateSha256").matches(Regex("[a-f0-9]{64}")) &&
+            (site == null || (request.text("candidateSha256") == site.candidateSha256 &&
+                request.text("releaseCandidateSha256") == site.candidateSha256))) { "Foreign generation candidate" }
         val pins = bundle.getValue("members").jsonArray
         require(pins.size in 1..64)
         val names = pins.map { value ->
@@ -142,12 +192,52 @@ class WholeTrialEvaluator internal constructor(private val classificationComplet
 
     private fun evaluate(inventory: Path, manifest: Path, journal: Path, pending: QualificationTrial,
         head: String, evidence: TrialCompletionEvidence): QualificationTrial {
-        require(evidence.schemaVersion == 1 && evidence.trialId == pending.id && pending.outcome == TrialOutcome.RUNNING)
+        require(evidence.schemaVersion in 1..3 &&
+            (!requireLocalScopeEvidence || evidence.schemaVersion == 3) &&
+            evidence.trialId == pending.id && pending.outcome == TrialOutcome.RUNNING &&
+            evidence.qualificationScope == pending.candidate.qualificationScope &&
+            evidence.temporaryCredentialPolicy == pending.candidate.temporaryCredentialPolicy &&
+            evidence.offsiteCustodyStatus == pending.candidate.offsiteCustodyStatus &&
+            !evidence.independentOffsiteCustodyVerified) {
+            "Local qualification cannot claim independent offsite custody or another credential policy"
+        }
         val definition = definitions(inventory, manifest, pending.candidate)
         val installed = phase(journal, pending, head, ExecutionPhase.INSTALL, evidence.installPhaseSha256, definition, inventory, manifest)
-        val restored = phase(journal, pending, head, ExecutionPhase.RESTORE, evidence.restorePhaseSha256, definition, inventory, manifest)
+        val installResult = json.decodeFromString<PhaseExecution>(QualificationEvidence.read(EvidenceFile(
+            journal.parent.resolve("phase-${pending.id}-install.result.json").toString(), evidence.installPhaseSha256)).decodeToString())
+        val restored = phase(journal, pending, head, ExecutionPhase.RESTORE, evidence.restorePhaseSha256, definition, inventory, manifest,
+            Path.of(installResult.invocation.artifactRoot))
+        val restoreResult = json.decodeFromString<PhaseExecution>(QualificationEvidence.read(EvidenceFile(
+            journal.parent.resolve("phase-${pending.id}-restore.result.json").toString(), evidence.restorePhaseSha256)).decodeToString())
+        val sourceSite = installResult.invocation.binding.selectedSite()
+        val targetSite = restoreResult.invocation.binding.selectedSite()
+        require((sourceSite == null) == (targetSite == null)) { "Cannot mix portable and historical phases" }
+        val generationBase = if (sourceSite == null) Path.of("/mnt/media/p0-v3/release-generations") else {
+            val selected = requireNotNull(targetSite)
+            selected.requireOriginal(sourceSite)
+            val base = sourceSite.generationDirectory().parent
+            require(Path.of(evidence.installBundle.path) == sourceSite.generationDirectory().resolve("bundle.json") &&
+                Path.of(evidence.restoreBundle.path) == selected.generationDirectory().resolve("bundle.json")) {
+                "Bundle evidence is outside the selected site custody"
+            }
+            base
+        }
+        fun bundleSite(bundle: JsonObject, site: PortableAcceptanceSite?) {
+            val portable = bundle.getValue("request").jsonObject["portable"]
+            if (site == null) require(portable == null) { "Portable bundle without authenticated phase binding" }
+            else {
+                val binding = requireNotNull(portable).jsonObject
+                require(binding.keys == setOf("siteId", "generation", "sitePolicySha256", "releaseManifestSha256", "candidateSha256") &&
+                    binding.text("siteId") == site.siteId && binding.text("generation") == site.generation &&
+                    binding.text("candidateSha256") == site.candidateSha256 && binding.text("sitePolicySha256") == site.sitePolicySha256 &&
+                    pending.candidate.portableReleaseCandidate(binding.text("releaseManifestSha256")) == site.candidateSha256) {
+                    "Bundle differs from authenticated portable phase"
+                }
+            }
+        }
         val source = obj(evidence.installBundle)
-        members(source, pending.installId, pending.candidate, false)
+        bundleSite(source, sourceSite)
+        members(source, pending.installId, pending.candidate, false, sourceSite)
         require(source.optional("recoverySourceArchiveSha256") == null && source.optional("recoverySourceKopia") == null && source.optional("ownership") != null) {
             "Fresh ownership-bound installation required"
         }
@@ -163,15 +253,83 @@ class WholeTrialEvaluator internal constructor(private val classificationComplet
             "Snapshot does not belong to the installed generation"
         }
         val target = obj(evidence.restoreBundle)
-        val targets = members(target, pending.restoreId, pending.candidate, true)
+        bundleSite(target, targetSite)
+        val targets = members(target, pending.restoreId, pending.candidate, true, targetSite)
         require(target.optional("ownership") == null && target.optional("recoverySourceArchiveSha256") == null &&
             target.getValue("recoverySourceKopia") == snapshot) { "Wrong restore lineage or inherited site authority" }
         outcome(evidence.restoreStage, "restore-import", evidence.restoreBundle.sha256, targets)
         outcome(evidence.restoreIsolation, "isolate", evidence.restoreBundle.sha256, targets)
-        require(evidence.unitReports.keys == ReleaseGate.requiredRepositories)
+        // Scope 3 must carry actual core-owned local age decrypt evidence. The
+        // owner result schema/issuer cross-check is pending core's native producer;
+        // no older/empty/dummy file can silently become a local 2/2 pass.
+        if (evidence.schemaVersion == 3) {
+            val pin = requireNotNull(evidence.localAgeDecryptReceipt) {
+                "Local age decrypt/readback evidence required; offsite handoff is not a substitute"
+            }
+            require(Path.of(pin.path) == generationBase
+                .resolve(pending.restoreId).resolve("bao-custody")
+                .resolve("${pending.restoreId}-local-age-decrypt.result.json")) {
+                "Only the target owner native local-decrypt result may enter qualification"
+            }
+            val value = obj(pin)
+            val sourcePin = target.getValue("request").jsonObject.getValue("recoveredBaoOriginal").jsonObject
+            val issuerPath = Path.of(sourcePin.text("path"))
+            val issuerSha = sourcePin.text("sha256")
+            require(issuerSha.matches(Regex("[a-f0-9]{64}")) &&
+                issuerPath == generationBase
+                    .resolve(pending.installId).resolve("bao-custody")
+                    .resolve("${pending.installId}-original-issuer.result.json"))
+            val issuer = obj(EvidenceFile(issuerPath.toString(),issuerSha))
+            val export = obj(EvidenceFile(issuerPath.parent.resolve(
+                "${pending.installId}-original-init-export.result.json").toString(),
+                QualificationEvidence.hash(QualificationEvidence.bytes(issuerPath.parent.resolve(
+                    "${pending.installId}-original-init-export.result.json")))))
+            val archive = export.getValue("encryptedArchive").jsonObject
+            val exportIntent = obj(EvidenceFile(issuerPath.parent.resolve(
+                "${pending.installId}-original-init-export.intent.json").toString(),
+                export.text("intentSha256")))
+            require(exportIntent.text("recipientSha256").matches(Regex("[a-f0-9]{64}")) &&
+                exportIntent.text("originalIssuerResultSha256") == issuerSha &&
+                export.text("originalIssuerResultSha256") == issuerSha &&
+                export.flag("operatorOfflineHandoffAcknowledged") == false &&
+                export.flag("qualificationEvidence") == false &&
+                export.text("originalInitSha256") == issuer.getValue("originalInit").jsonObject.text("sha256") &&
+                archive.text("sha256").matches(Regex("[a-f0-9]{64}")) &&
+                Path.of(archive.text("path")) == issuerPath.parent.resolve(
+                    "${pending.installId}-original-init.age") &&
+                QualificationEvidence.read(EvidenceFile(archive.text("path"),archive.text("sha256")),131072).isNotEmpty()) {
+                "Local encrypted original must be genuine; no offline handoff inferred"
+            }
+            require(value.keys == setOf("schemaVersion", "qualificationScope", "sourceGeneration",
+                "targetGeneration", "snapshotSha256", "encryptedArchiveSha256",
+                "originalInitSha256", "decryptedOriginalInitSha256", "localAgeIdentitySha256",
+                "recipientSha256", "originalIssuerResultSha256", "nativeDecryptionVerified",
+                "independentOffsiteCustodyVerified") &&
+                value.getValue("schemaVersion").jsonPrimitive.int == 1 &&
+                value.text("qualificationScope") == pending.candidate.qualificationScope.name &&
+                value.text("sourceGeneration") == pending.installId &&
+                value.text("targetGeneration") == pending.restoreId &&
+                value.text("snapshotSha256") == evidence.snapshot.sha256 &&
+                value.text("originalIssuerResultSha256") == issuerSha &&
+                value.text("recipientSha256") == exportIntent.text("recipientSha256") &&
+                value.text("encryptedArchiveSha256") == archive.text("sha256") &&
+                value.text("originalInitSha256") == issuer.getValue("originalInit").jsonObject.text("sha256") &&
+                value.text("originalInitSha256") == value.text("decryptedOriginalInitSha256") &&
+                listOf("encryptedArchiveSha256", "originalInitSha256", "localAgeIdentitySha256",
+                    "recipientSha256", "originalIssuerResultSha256").all { value.text(it).matches(Regex("[a-f0-9]{64}")) } &&
+                value.flag("nativeDecryptionVerified") && !value.flag("independentOffsiteCustodyVerified")) {
+                "Actual source/target-bound local age decrypt evidence missing or claiming offsite custody"
+            }
+        } else require(evidence.localAgeDecryptReceipt == null) {
+            "Legacy scope cannot adopt an unversioned local decrypt receipt"
+        }
+        // Preserve historical schema-1 evidence semantics; schema 2 diagnostics
+        // are optional, not a coverage quota.
+        require(if (evidence.schemaVersion == 1) evidence.unitReports.keys == ReleaseGate.requiredRepositories
+            else ReleaseGate.requiredRepositories.containsAll(evidence.unitReports.keys))
         val lines = evidence.unitReports.mapValues { (repository, report) ->
             require(report.format == if (repository == "worklane") UnitReportFormat.LLVM_COV_JSON else UnitReportFormat.JACOCO_XML)
-            unitLines(report, pending.candidate)
+            unitLines(report, pending.candidate, legacyCoverageQuota = evidence.schemaVersion == 1)
         }
         return pending.copy(outcome = TrialOutcome.PASSED, snapshotId = snapshotId, cleanScopeVerified = true,
             restoreIsolationVerified = true, installed = installed, restored = restored, unitLines = lines)

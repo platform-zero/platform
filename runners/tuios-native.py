@@ -63,51 +63,102 @@ def detach_roundtrip(native, lane, spawn=subprocess.Popen):
                 child.kill(); child.wait(timeout=5)
 
 
-def exercise(native, request):
-    native.rootless()
-    lane, _ = native.lane(native.c['laneId'])
-    session = lane['session_name']
+def reserved_pane(native, lane):
+    named = [w for w in base.session_windows(native, lane) if w.get('name') == 'worklane-pi']
+    require(len(named) == 1, 'expected exactly one reserved TUIOS pane')
+    return named[0]
+
+
+def live_pane(native, lane):
+    pane = reserved_pane(native, lane)
     proof = json.loads(native.wl('pi-inspect', lane['id']).stdout)
-    require(proof['lane_id'] == lane['id'] and proof['session'] == session and proof['observation_only'] is True, 'foreign or mutating Pi observation')
-    listed = json.loads(native.tuios(lane, 'list-agents', '-s', session, '--all', '--json').stdout)
-    require(listed.get('success') is True and listed.get('session') == session, 'native session mismatch')
-    selected = [a for a in listed['agents'] if a.get('name') == 'worklane-pi']
-    require(len(selected) == 1 and selected[0]['window_id'] == proof['proof']['window_id']
-            and selected[0]['harness_id'] == 'pi' and selected[0]['identity'] == 'report', 'Pi uniqueness/proof mismatch')
+    process = proof['proof']
+    require(proof['lane_id'] == process['lane_id'] == lane['id']
+            and proof['session'] == process['session'] == lane['session_name']
+            and proof['observation_only'] is True and process['window_id'] == pane['window_id']
+            and type(process['pid']) is int and process['pid'] > 1
+            and type(process['start_ticks']) is int and process['start_ticks'] > 0
+            and process['boot_id'] and process['tty'].startswith('/dev/pts/')
+            and pane['harness_id'] == 'pi' and pane['identity'] == 'report'
+            and pane['state'] in ('working', 'needs_input', 'idle'), 'Pi uniqueness/process proof mismatch')
+    return pane, process
+
+
+def saved_pane(native, lane):
+    before = reserved_pane(native, lane)
+    require(before['state'] == 'none' and before['harness_id'] == before['identity'] == '',
+            'reserved pane still reports live or ambiguous agent state')
+    saved = json.loads(native.wl('tuios-inspect-saved', lane['id']).stdout)
+    require(saved['lane_id'] == lane['id'] and saved['session'] == lane['session_name']
+            and saved['window_id'] == before['window_id']
+            and saved['agent_session_id'] == before.get('agent_session_id')
+            and saved['observation_only'] is True and saved['process_state'] == 'saved-shell-not-live-agent',
+            'missing independently observed inert saved shell')
+    require(reserved_pane(native, lane) == before, 'observation changed the saved pane')
+    return before
+
+
+def exercise(native, request):
+    phase = request['invocation']['binding']['phase']
+    require(phase in ('INSTALL', 'RESTORE'), 'foreign managed TUIOS phase')
+    source = request.get('sourceOracle')
+    native.rootless()
+    lane, container = native.lane(native.c['laneId'])
+    require(container['State']['Running'] is True, 'selected TUIOS lane is not running')
+    session = lane['session_name']
+    actual = {}
+    if phase == 'RESTORE':
+        owner = base.saved_restore_readback(native, request, lane, container)
+        pane = saved_pane(native, lane)
+        require(source['windowId'] == pane['window_id']
+                and isinstance(source['savedAgentSessionId'], str) and source['savedAgentSessionId']
+                and source['savedAgentSessionId'] == pane.get('agent_session_id')
+                and source['managedName'] == 'worklane-pi', 'original saved session/pane identity differs')
+        actual.update({'source-oracle-readback': True, 'restore-isolation': True,
+                       'stale-pane-reconciliation': True, 'bootstrap-not-replayed': True})
+        # A separate owner-bound physical fixture can prove live uniqueness. A saved shell cannot.
+        if 'managed-agent-uniqueness' in request['invocation']['requiredAssertions']:
+            auxiliary = base.saved_auxiliary(native, request, owner)
+            live_lane, live_container = auxiliary.lane(auxiliary.c['livePiLaneId'])
+            base.require_saved_auxiliary(live_lane, live_container, owner, container)
+            require(live_container['State']['Running'] is True and
+                    live_container['Config']['Labels'].get('io.worklane.saved-restore') != '1',
+                    'live uniqueness requires a distinct running Pi fixture')
+            live_pane(auxiliary, live_lane)
+            actual['managed-agent-uniqueness'] = True
+        oracle = source
+    else:
+        require(source is None, 'install cannot adopt a source oracle')
+        pane, process = live_pane(native, lane)
+        actual['managed-agent-uniqueness'] = True
+        oracle = {'laneId': lane['id'], 'session': session, 'containerId': container['Id'], 'windowId': pane['window_id'],
+                  'savedAgentSessionId': pane.get('agent_session_id'), 'managedName': 'worklane-pi',
+                  'processState': 'ephemeral-not-restored-as-authority'}
     correlation = str(uuid.uuid4())
     denial = native.call([native.worklane, 'api'], input=json.dumps({
         'version': 1, 'request_id': correlation, 'method': 'tuios.read',
         'params': {'lane': lane['id'], 'verb': 'get-window',
-                   'params': {'session': 'foreign-' + uuid.uuid4().hex, 'window': selected[0]['window_id']}}}), ok=False)
+                   'params': {'session': 'foreign-' + uuid.uuid4().hex, 'window': pane['window_id']}}}), ok=False)
     rejected = json.loads(denial.stdout)
     require(rejected.get('request_id') == correlation and rejected.get('ok') is False
             and 'requires params.session matching' in rejected['error']['message'], 'cross-session authority was not denied')
-    actual = {'explicit-session-target': True, 'managed-agent-uniqueness': True, 'authorization-denial': True}
+    actual.update({'explicit-session-target': True, 'authorization-denial': True})
     required = request['invocation']['requiredAssertions']
+    if phase == 'INSTALL' and 'stale-pane-reconciliation' in required:
+        stale, stale_container = native.lane(native.c['staleLaneId'])
+        require(base.separate(lane, stale) and stale_container['State']['Running'] is True
+                and base.owns_workspace(stale, stale_container)
+                and not base.mounts_home(stale_container, lane['project_path']),
+                'stale fixture overlaps live lane or is stopped')
+        saved_pane(native, stale)
+        actual['stale-pane-reconciliation'] = True
     if 'graceful-detach' in required:
         detach_roundtrip(native, lane)
+        if phase == 'INSTALL':
+            require(live_pane(native, lane)[1] == process, 'detach changed the original live process')
+        else:
+            require(saved_pane(native, lane) == pane, 'detach changed the original saved pane')
         actual['graceful-detach'] = True
-    if 'stale-pane-reconciliation' in required:
-        stale, _ = native.lane(native.c['staleLaneId'])
-        require(stale['id'] != lane['id'], 'stale fixture overlaps live agent')
-        argv = ('list-agents', '-s', stale['session_name'], '--all', '--json')
-        before = json.loads(native.tuios(stale, *argv).stdout)
-        panes = [a for a in before['agents'] if a.get('name') == 'worklane-pi']
-        require(len(panes) == 1 and panes[0].get('state') == 'none' and not panes[0].get('harness_id'), 'fixture is not a restored stale shell')
-        refused = native.wl('pi-inspect', stale['id'], ok=False)
-        require(refused.returncode != 0, 'stale pane was adopted as live Pi')
-        after = json.loads(native.tuios(stale, *argv).stdout)
-        require(after == before, 'observation changed or duplicated stale pane')
-        actual['stale-pane-reconciliation'] = True
-    oracle = {'session': session, 'windowId': selected[0]['window_id'], 'managedName': 'worklane-pi',
-              'processState': 'ephemeral-not-restored-as-authority'}
-    if request['invocation']['binding']['phase'] == 'RESTORE':
-        require(request['sourceOracle'] == oracle, 'restored session identity differs from original oracle')
-        actual['source-oracle-readback'] = True
-    else:
-        require(request['invocation']['binding']['phase'] == 'INSTALL' and request.get('sourceOracle') is None, 'invalid phase/oracle')
-    # No assertion that persisted PID/title proves model state, or that restore
-    # bootstrap was retired: those require independent controller evidence.
     return actual, oracle
 
 
