@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 2,
+  "id": "grafana",
+  "revision": 1,
+  "graphId": "private-grafana",
+  "dependencies": [
+    "prometheus"
+  ],
+  "files": {
+    "grafana.conf": "6a2c0b59969a952dcd44d78b2ef0efb2d3418f537b1e591ed081483d0a26266c",
+    "datasources/prometheus.yaml": "45cfdec801352f1dd05f0ec23241909764c40cc789f840772b3584230c480d9e"
+  },
+  "process": {
+    "entrypoint": "/usr/share/grafana/bin/grafana",
+    "arguments": [
+      "server",
+      "--homepath=/usr/share/grafana",
+      "--config=/etc/p0/grafana.conf"
+    ],
+    "memoryMiB": 384,
+    "probe": {
+      "kind": "HTTP_200",
+      "port": 3000,
+      "path": "/api/health"
+    },
+    "config": [
+      "grafana.conf",
+      "datasources/prometheus.yaml"
+    ],
+    "state": true,
+    "network": "observe",
+    "inheritImageEnvironment": false
+  }
+}
