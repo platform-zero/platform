@@ -394,6 +394,8 @@ private object GuestHost : SliceHost {
         SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> HomeSite.prepare(state)
         SiteInitializer.OPENBAO_RAFT_V1 -> OpenBaoSite.prepare(state)
         SiteInitializer.KOPIA_REPOSITORY_V1 -> KopiaSite.prepare(state)
+        SiteInitializer.QBITTORRENT_LOCAL_V1 -> QbittorrentSite.prepare(state)
+        SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> NotebookSite.prepare(state)
     }
 
     override fun readyInitialized(kind: SiteInitializer, state: Path) = when (kind) {
@@ -406,6 +408,8 @@ private object GuestHost : SliceHost {
         SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> ready("homeassistant", ServiceProbe(ProbeKind.HTTP_200, 8123, "/manifest.json"))
         SiteInitializer.OPENBAO_RAFT_V1 -> OpenBaoSite.ready(state)
         SiteInitializer.KOPIA_REPOSITORY_V1 -> error("operator task has no startup probe")
+        SiteInitializer.QBITTORRENT_LOCAL_V1 -> ready("qbittorrent", ApplianceSelection.qbittorrentProbe)
+        SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> ready("jupyter-notebook", ApplianceSelection.notebookProbe)
     }
 
     override fun run(vararg args: String) {

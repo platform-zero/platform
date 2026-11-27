@@ -98,6 +98,24 @@ class SelectionRuntimeTest {
         assertTrue("PublishPort=" !in unit && "BAO_TOKEN" !in unit && "BAO_SKIP_VERIFY" !in unit)
     }
 
+    @Test fun torrentRecipeCannotExposeNetworkingOrSubstituteArtifacts() {
+        val process = ApplianceProcess("/app/qbittorrent-nox", emptyList(), 320, ApplianceSelection.qbittorrentProbe,
+            state = true, inheritImageEnvironment = false, initializer = SiteInitializer.QBITTORRENT_LOCAL_V1)
+        val spec = SelectedService("private-qbittorrent", 1, emptyList(), process)
+        val image = SliceImage(ApplianceSelection.QBITTORRENT_MANIFEST, ApplianceSelection.QBITTORRENT_IMAGE, "a".repeat(64))
+        assertEquals(listOf("qbittorrent"), ApplianceSelection.order(mapOf("qbittorrent" to spec)))
+        ApplianceSelection.checkInitializerImage(spec, image)
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
+        for (changed in listOf(process.copy(network = "other"), process.copy(initializer = null),
+            process.copy(inheritImageEnvironment = true), process.copy(arguments = listOf("--webui-port=8080")))) {
+            assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("qbittorrent" to spec.copy(process = changed))) }
+        }
+        val unit = ApplianceSelection.generated("qbittorrent", spec, image.id)
+        assertTrue("Network=none\n" in unit && "Entrypoint=/app/qbittorrent-nox\n" in unit && "User=10000:10000\n" in unit)
+        assertFalse("PublishPort=" in unit || "operator-password" in unit)
+    }
+
     @Test fun kopiaIsSignedStatefulOperatorTaskAndNeverADaemon() = fixture {
         val p = ApplianceProcess("/bin/kopia", emptyList(), 384, ServiceProbe(ProbeKind.OPERATOR_TASK, 0),
             state = true, inheritImageEnvironment = false, initializer = SiteInitializer.KOPIA_REPOSITORY_V1)

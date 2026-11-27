@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "id": "qbittorrent",
+  "graphId": "private-qbittorrent",
+  "revision": 1,
+  "dependencies": [],
+  "files": {},
+  "process": {
+    "entrypoint": "/app/qbittorrent-nox",
+    "arguments": [],
+    "memoryMiB": 320,
+    "probe": {"kind": "QBITTORRENT_AUTH", "port": 8088, "path": "/api/v2/app/preferences"},
+    "state": true,
+    "inheritImageEnvironment": false,
+    "initializer": "QBITTORRENT_LOCAL_V1"
+  }
+}

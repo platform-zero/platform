@@ -30,11 +30,15 @@ assert ledger["compatibilityIdentity"] == {"keykeeper": "private-openbao"}
 sequence = ["selected", "compiled", "booted", "functional", "recoveryTested"]
 profile_paths = ["release/p0-debian13-amd64.json", *sorted(str(p.relative_to(ROOT))
     for pattern in ("p0-appliance-wave*.json", "p0-*-fixture.json") for p in (ROOT / "release").glob(pattern))]
-waves = [load(f"release/p0-appliance-wave{n}.json")["services"] for n in range(1, 9)]
+waves = [load(f"release/p0-appliance-wave{n}.json")["services"] for n in range(1, 10)]
 assert all(before.keys() < after.keys() for before, after in zip(waves, waves[1:]))
 assert waves[6] == waves[5] | load("release/p0-homeassistant-fixture.json")["services"]
 assert waves[7].keys() - waves[6].keys() == {"openbao", "kopia"}
 assert all(waves[7][name] == pin for name, pin in waves[6].items())
+assert waves[8].keys() - waves[7].keys() == {"qbittorrent"}
+assert all(waves[8][name] == pin for name, pin in waves[7].items())
+assert set(load("release/p0-jupyter-notebook-fixture.json")["services"]) == {"jupyter-notebook"}
+assert "jupyter-notebook" not in waves[8] and "jupyterhub" not in waves[8]
 covered = {row["applianceId"]: row.get("graphId", row.get("projectionGraphId")) for row in rows if "applianceId" in row}
 legacy = {"caddy": "private-caddy", "valkey": "shared-valkey-acl"}
 oci_pins = {record["product"]: record for record in load("release/downloaded-candidate-inventory.json")["images"]}

@@ -4,8 +4,8 @@ import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import net.datamancy.platform.DependencyOrder
 
-@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS, OPENBAO_TLS, OPERATOR_TASK }
-@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1, OPENBAO_RAFT_V1, KOPIA_REPOSITORY_V1 }
+@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS, OPENBAO_TLS, OPERATOR_TASK, QBITTORRENT_AUTH }
+@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1, OPENBAO_RAFT_V1, KOPIA_REPOSITORY_V1, QBITTORRENT_LOCAL_V1, JUPYTER_NOTEBOOK_LOCAL_V1 }
 
 @Serializable data class ServiceProbe(val kind: ProbeKind, val port: Int, val path: String = "/") {
     fun checked() = apply {
@@ -16,6 +16,7 @@ import net.datamancy.platform.DependencyOrder
             ProbeKind.MARIADB_TLS -> path == "/" && port == 3306
             ProbeKind.OPENBAO_TLS -> path == "/" && port == 8200
             ProbeKind.OPERATOR_TASK -> path == "/" && port == 0
+            ProbeKind.QBITTORRENT_AUTH -> path == "/api/v2/app/preferences" && port == 8088
         }) { "unsupported health probe" }
     }
 }
@@ -81,6 +82,18 @@ object ApplianceSelection {
         ServiceProbe(ProbeKind.OPERATOR_TASK, 0), state = true,
         inheritImageEnvironment = false, initializer = SiteInitializer.KOPIA_REPOSITORY_V1)
 
+    const val QBITTORRENT_MANIFEST = "sha256:236a7a3a81a3706182ae1f12ee55aa3781c753963e680b2d9c8e55541686d0ce"
+    const val QBITTORRENT_IMAGE = "d4f0b8622da58717c2baa61cc05e3d597b72032121a2cba9af29f0e334461346"
+    val qbittorrentProbe = ServiceProbe(ProbeKind.QBITTORRENT_AUTH, 8088, "/api/v2/app/preferences")
+    private val qbittorrentProcess = ApplianceProcess("/app/qbittorrent-nox", emptyList(), 320,
+        qbittorrentProbe, state = true, inheritImageEnvironment = false, initializer = SiteInitializer.QBITTORRENT_LOCAL_V1)
+
+    const val NOTEBOOK_MANIFEST = "sha256:fddc6a64838e4616cef65ea31bcd41e49d9edcbad01d841135b53b3513649b71"
+    const val NOTEBOOK_IMAGE = "c3b72b81e090326bba44fd9ec4229941aa07050c67d12b00f8558cd2b5096463"
+    val notebookProbe = ServiceProbe(ProbeKind.HTTP_200, 8888, "/api")
+    private val notebookProcess = ApplianceProcess("/opt/conda/bin/jupyter-lab", emptyList(), 768,
+        notebookProbe, state = true, inheritImageEnvironment = false, initializer = SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1)
+
     fun checkInitializerImage(spec: SelectedService, image: SliceImage) {
         if (image.id == KOPIA_IMAGE || image.manifest == KOPIA_MANIFEST) {
             require(operatorTask(spec)) { "reviewed Kopia artifact requires the operator task" }
@@ -88,7 +101,19 @@ object ApplianceSelection {
         if (image.id == OPENBAO_IMAGE || image.manifest == OPENBAO_MANIFEST) {
             require(spec.process?.initializer == SiteInitializer.OPENBAO_RAFT_V1) { "reviewed OpenBao artifact requires the TLS/Raft recipe" }
         }
+        if (image.id == QBITTORRENT_IMAGE || image.manifest == QBITTORRENT_MANIFEST) {
+            require(spec.process?.initializer == SiteInitializer.QBITTORRENT_LOCAL_V1) { "reviewed qBittorrent artifact requires the closed recipe" }
+        }
+        if (image.id == NOTEBOOK_IMAGE || image.manifest == NOTEBOOK_MANIFEST) {
+            require(spec.process?.initializer == SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1) { "reviewed Notebook artifact requires the local recipe" }
+        }
         when (spec.process?.initializer) {
+            SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> require(image.id == NOTEBOOK_IMAGE && image.manifest == NOTEBOOK_MANIFEST) {
+                "Notebook recipe requires the reviewed artifact"
+            }
+            SiteInitializer.QBITTORRENT_LOCAL_V1 -> require(image.id == QBITTORRENT_IMAGE && image.manifest == QBITTORRENT_MANIFEST) {
+                "qBittorrent recipe requires the reviewed artifact"
+            }
             SiteInitializer.MARIADB_TLS_V1 -> require(image.id == MARIADB_IMAGE && image.manifest == MARIADB_MANIFEST) {
                 "mariadb initializer requires the reviewed artifact"
             }
@@ -143,6 +168,12 @@ object ApplianceSelection {
             if (id == "openbao" || spec.graphId == "private-openbao") {
                 require(p?.initializer == SiteInitializer.OPENBAO_RAFT_V1) { "OpenBao identity requires the TLS/Raft recipe" }
             }
+            if (id == "qbittorrent" || spec.graphId == "private-qbittorrent") {
+                require(p?.initializer == SiteInitializer.QBITTORRENT_LOCAL_V1) { "qBittorrent identity requires the closed recipe" }
+            }
+            if (id == "jupyter-notebook" || spec.graphId == "private-jupyter-notebook") {
+                require(p?.initializer == SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1) { "Notebook identity requires the local recipe" }
+            }
             if (id == "kopia" || spec.graphId == "reference-kopia") require(operatorTask(spec)) { "Kopia requires its operator task" }
             require(spec.dependencies.none { operatorTask(selected.getValue(it)) }) { "cannot depend on an operator task" }
             if (p == null) {
@@ -174,7 +205,11 @@ object ApplianceSelection {
                     spec.graphId == "private-openbao" && spec.dependencies.isEmpty()) { "invalid openbao initializer contract" }
                 SiteInitializer.KOPIA_REPOSITORY_V1 -> require(p == kopiaProcess && id == "kopia" &&
                     spec.graphId == "reference-kopia" && spec.dependencies.isEmpty()) { "invalid Kopia task contract" }
-                null -> require(p.probe.kind !in setOf(ProbeKind.MARIADB_TLS, ProbeKind.OPENBAO_TLS, ProbeKind.OPERATOR_TASK)) {
+                SiteInitializer.QBITTORRENT_LOCAL_V1 -> require(p == qbittorrentProcess && id == "qbittorrent" &&
+                    spec.graphId == "private-qbittorrent" && spec.dependencies.isEmpty()) { "invalid qBittorrent initializer contract" }
+                SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> require(p == notebookProcess && id == "jupyter-notebook" &&
+                    spec.graphId == "private-jupyter-notebook" && spec.dependencies.isEmpty()) { "invalid Notebook recipe contract" }
+                null -> require(p.probe.kind !in setOf(ProbeKind.MARIADB_TLS, ProbeKind.OPENBAO_TLS, ProbeKind.OPERATOR_TASK, ProbeKind.QBITTORRENT_AUTH)) {
                     "typed TLS probe requires guest custody"
                 }
             }
@@ -242,6 +277,19 @@ object ApplianceSelection {
                 append("Entrypoint=/usr/bin/bao\nExec=server -config=/bao/server.hcl\n")
             }
             SiteInitializer.KOPIA_REPOSITORY_V1 -> error("operator task has no daemon")
+            SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> {
+                append("Volume=/var/lib/p0/state/jupyter-notebook/work:/p0/work:rw\nVolume=/var/lib/p0/state/jupyter-notebook/token:/p0/token:ro\n")
+                append("Environment=HOME=/tmp\nEnvironment=USER=p0notebook\nEnvironment=PATH=/opt/conda/bin:/usr/bin:/bin\n")
+                append("Environment=JUPYTER_TOKEN_FILE=/p0/token\nEnvironment=JUPYTER_RUNTIME_DIR=/tmp/jupyter-runtime\n")
+                append("Entrypoint=/opt/conda/bin/jupyter-lab\nExec=--ServerApp.ip=127.0.0.1 --ServerApp.port=8888 --ServerApp.port_retries=0 ")
+                append("--ServerApp.root_dir=/p0/work --ServerApp.open_browser=False --ServerApp.use_redirect_file=False ")
+                append("--ServerApp.allow_remote_access=False --ServerApp.terminals_enabled=False --ServerApp.log_level=CRITICAL\n")
+            }
+            SiteInitializer.QBITTORRENT_LOCAL_V1 -> {
+                append("Volume=/var/lib/p0/state/qbittorrent/profile:/config:rw\nVolume=/var/lib/p0/state/qbittorrent/downloads:/downloads:rw\n")
+                append("Environment=HOME=/config\nEnvironment=XDG_CONFIG_HOME=/config\nEnvironment=XDG_DATA_HOME=/config\n")
+                append("Entrypoint=/app/qbittorrent-nox\nExec=--webui-port=8088 --torrenting-port=16881\n")
+            }
             null -> {
                 if (p.state) append("Volume=/var/lib/p0/state/$id:/p0/state:rw\n")
                 p.config.sorted().forEach { append("Volume=/run/p0-slice/${config(id, it)}:/etc/p0/$it:ro\n") }

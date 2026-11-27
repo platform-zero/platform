@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "id": "jupyter-notebook",
+  "graphId": "private-jupyter-notebook",
+  "revision": 1,
+  "dependencies": [],
+  "files": {},
+  "process": {
+    "entrypoint": "/opt/conda/bin/jupyter-lab",
+    "arguments": [],
+    "memoryMiB": 768,
+    "probe": {"kind": "HTTP_200", "port": 8888, "path": "/api"},
+    "state": true,
+    "inheritImageEnvironment": false,
+    "initializer": "JUPYTER_NOTEBOOK_LOCAL_V1"
+  }
+}

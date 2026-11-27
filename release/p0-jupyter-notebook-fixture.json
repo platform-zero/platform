@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "profile": "p0-debian13-amd64",
+  "services": {
+    "jupyter-notebook": {
+      "source": "quay.io/jupyter/base-notebook@sha256:fddc6a64838e4616cef65ea31bcd41e49d9edcbad01d841135b53b3513649b71",
+      "id": "c3b72b81e090326bba44fd9ec4229941aa07050c67d12b00f8558cd2b5096463",
+      "revision": 1,
+      "sha256": "373ec13e07497aa73e6061c2129da84b29cb191680e2454803f794e3c1c0dcd5"
+    }
+  }
+}
