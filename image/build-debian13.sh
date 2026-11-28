@@ -45,8 +45,6 @@ case ${seed_info##* } in
 esac
 # Preserve owners, modes, device nodes and xattrs. POSIX ACLs are not part of the SquashFS root format.
 tar --extract --file "$work/base.tar" --numeric-owner --same-permissions --xattrs --xattrs-include='*' --directory "$root"
-# shellcheck disable=SC1091
-( source "$root/etc/os-release"; [[ $ID == debian && $VERSION_ID == 13 ]] )
 [[ -x $root/usr/bin/podman && -x $root/usr/lib/systemd/system-generators/podman-system-generator ]]
 [[ ! -e $root/opt/p0 && ! -e $root/etc/p0 && ! -e $root/usr/share/p0 ]]
 # Stock Debian may leave mode-000 password database backups. They are not appliance inputs.

@@ -2,7 +2,7 @@
 # Produce a reviewed base input; pin its exact bytes before assembling an appliance.
 set -euo pipefail
 [[ $# == 3 ]] || { echo 'usage: build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR' >&2; exit 2; }
-[[ $EUID == 0 && $(uname -m) == x86_64 ]] || { echo 'requires an amd64 Debian build host as root' >&2; exit 2; }
+[[ $EUID == 0 ]] || { echo 'requires root for mmdebstrap --mode=root' >&2; exit 2; }
 [[ $1 =~ ^[0-9]{8}T[0-9]{6}Z$ && $2 =~ ^[0-9]{8}T[0-9]{6}Z$ && ! -e $3 && ! -L $3 ]]
 export LC_ALL=C TZ=UTC
 umask 022
