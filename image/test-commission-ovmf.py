@@ -72,6 +72,19 @@ def public_policy(path):
     return POLICY_PREFIX + notice + (b'' if notice.endswith(b'\n') else b'\n')
 
 
+def classified(rows, kind, index):
+    values = [line.split() for line in rows if line.startswith(MARK + kind + ' ')]
+    result = {row[2]: row[index] for row in values}
+    need(len(result) == len(values), f'duplicate {kind} evidence')
+    return result
+
+
+def initializer_continuity(units, count, phase):
+    fresh = phase in ('commissioned', 'standalone')
+    expected, forbidden = ('completed', 'prior-completion') if fresh else ('prior-completion', 'completed')
+    return forbidden not in units.values() and sum(value == expected for value in units.values()) == count
+
+
 def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='raw'):
     # Unclaimed should finish promptly; leave time for firmware/initrd separately.
     seconds = min(120, args.seconds) if phase == 'unclaimed' else args.seconds
@@ -88,13 +101,14 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
     outcome = evidence.removeprefix(marker).split()[0]
     if outcome in ('ready', 'unclaimed'):
         plans = [line.split()[2:] for line in rows if line.startswith(MARK + 'selected ')]
-        units = {line.split()[2]: line.split()[3] for line in rows if line.startswith(MARK + 'unit ')}
-        files = {line.split()[2]: line.split()[4] for line in rows if line.startswith(MARK + 'file ')}
+        units = classified(rows, 'unit', 3)
+        files = classified(rows, 'file', 4)
         need(len(plans) == 1 and int(plans[0][0]) == args.expect_units and len(files) == int(plans[0][2])
              and len(units) == args.expect_units + 2 and {'p0-site-prepare.service', 'p0-appliance.service'} <= units.keys(),
              f'{phase}: incomplete or mismatched evidence; see {output}')
         if outcome == 'ready':
             need(MARK + 'check units ready' in rows and set(units.values()) <= {'ready', 'completed', 'prior-completion'}
+                 and initializer_continuity(units, int(plans[0][1]), phase)
                  and set(files.values()) <= {'ok', 'retired'}
                  and (args.expect_units != 135 or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
                       MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
@@ -240,6 +254,19 @@ class WitnessTests(unittest.TestCase):
         self.assertIn(b'ImportCredential=p0-commission-v1\n', unit)
         self.assertIn(b'commissioned 30 135 yes\n', unit)
         self.assertNotIn(':' + CREDENTIAL + '=', ''.join(diagnostics('report', OBSERVER, import_credentials=(CREDENTIAL,))))
+
+    def test_duplicate_evidence_and_initializer_replay_cannot_count_as_ready(self):
+        line = MARK + 'unit p0v3-vm-fake.service completed'
+        with self.assertRaisesRegex(RuntimeError, 'duplicate'):
+            classified([line, line], 'unit', 3)
+        units = classified([line], 'unit', 3)
+        self.assertTrue(initializer_continuity(units, 1, 'commissioned'))
+        self.assertFalse(initializer_continuity(units, 0, 'commissioned'))
+        self.assertFalse(initializer_continuity(units, 1, 'restored'))
+        self.assertFalse(initializer_continuity({'a': 'prior-completion'}, 1, 'commissioned'))
+        for phase in ('reboot', 'restored', 'report'):
+            self.assertTrue(initializer_continuity({'a': 'prior-completion'}, 1, phase))
+            self.assertFalse(initializer_continuity({'a': 'prior-completion', 'b': 'completed'}, 1, phase))
 
     def test_notice(self):
         with tempfile.TemporaryDirectory() as tmp:
