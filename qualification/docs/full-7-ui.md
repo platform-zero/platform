@@ -2,6 +2,8 @@
 
 The read-only UEFI QCOW2 SHA-256 is `98ef9e085e16cd7b92759fd1c4b7621c86da01bdbbf471c12c2f65fd11e921ee`. The corrected account-console UserInfo projection is in this build. `image/tests/check-input-bindings.py` verified all **305** compiled bindings (88 release, 134 site-render, 81 site-pki, one fresh-env, one site). This is a bundle check, not a runtime snapshot.
 
+For the route-gate check, timing comparison, and dependency analysis of the stalled UI runs, see [why the pass count is stalled](full-7-stall-analysis.md).
+
 ## Appliance Playwright
 
 The Full-7 Keycloak VM attempt **exited 1 before browser handoff**. The transient observer on the new independent site reported `mount`, `policy` and `issuer` (waiting for verified discovery), never `subject` or `handoff`. There is no first-use intent or result. No password or TOTP was entered, no reboot/restore sign-in was attempted, and the separate SearXNG lifecycle did not start. The original disk is retained. The guest did not carry the later issuer-wait trace, so these labels cannot distinguish site preparation, Caddy networking, TLS and issuer readiness. Do not attribute the failure to the realm change or reuse the disk. The older [Full-6 run](full-6-ui.md) did reach the browser and failed later.
