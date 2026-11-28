@@ -46,6 +46,7 @@ class GuestAppSiteInputsTest {
 
     @Test fun `Huly uses native bootstrap and the same service credentials at runtime`() {
         val inputs = GuestAppSiteInputs.forSelection(selection().values.filter { it.product == "huly" })
+        assertEquals(HulyRuntime.canonicalRedpandaYaml(), inputs.getValue("huly-redpanda.yaml"))
         val account = inputs.getValue("huly-account.env")
         val fragment = selection().getValue("v3/huly/r1")
         for ((daemon, port) in listOf("huly-cockroach" to 8080, "huly-elastic" to 9200)) {
@@ -134,8 +135,10 @@ class GuestAppSiteInputsTest {
         assertContains(inputs.getValue("seafile-schema.py"), "ssl_verify_cert=True,ssl_verify_identity=True")
         assertContains(inputs.getValue("seafile-schema.py"), "Existing database retained; refusing schema replay")
         val seahub = inputs.getValue("seafile-seahub-settings.py")
-        assertEquals(1, Regex("'OPTIONS':").findAll(seahub).count())
-        assertContains(seahub, "'ssl':{'ca':'/run/secrets/mariadb-ca.pem'}")
+        val database = seahub.lines().single { it.startsWith("DATABASES=") }
+        assertEquals(1, Regex("'OPTIONS':").findAll(database).count())
+        assertContains(database, "'ssl':{'ca':'/run/secrets/mariadb-ca.pem'},'ssl_mode':'VERIFY_IDENTITY'")
+        assertContains(seahub, "'OPTIONS':{'username':os.environ['REDIS_USERNAME']}")
         assertContains(seahub, "ONLYOFFICE_JWT_SECRET='{{p0:hex:seafile-office-jwt}}'")
         assertContains(seahub, "https://office.p0.home.arpa/web-apps/")
         val office = inputs.getValue("onlyoffice-office.json")

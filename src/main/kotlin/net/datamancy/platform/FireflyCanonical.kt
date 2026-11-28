@@ -221,14 +221,20 @@ internal object FireflyCanonical {
                 ${if (freshRemoteSubjects) "${d}ownerEmail = ${d}ownerSub; ${d}outsiderEmail = ${d}outsiderSub;" else ""}
         """.trimIndent()
         val outsiderStore = if (siteOwner) "" else """
+                ${d}stage = 'owner-password';
                 ${d}owner->password = Illuminate\Support\Facades\Hash::make(${d}ownerPass); ${d}owner->save();
                 // Native registration creates users with NO global owner role; do not grant outsider owner.
+                ${d}stage = 'outsider-store';
                 ${d}outsider = ${d}repository->store(['blocked' => false, 'email' => ${d}outsiderEmail]);
+                ${d}stage = 'outsider-password';
                 ${d}outsider->password = Illuminate\Support\Facades\Hash::make(${d}outsiderPass); ${d}outsider->save();
         """.trimIndent()
         val outsiderGroup = if (siteOwner) "" else """
+                ${d}stage = 'outsider-group-create';
                 ${d}outsiderGroup = ${d}factory->create(['title' => ${d}outsiderEmail, 'user' => ${d}outsider]);
+                ${d}stage = 'outsider-group-bind';
                 ${d}outsider->user_group_id = ${d}outsiderGroup->id; ${d}outsider->save();
+                ${d}stage = 'outsider-readback';
                 ${d}outsider = ${d}repository->findByEmail(${d}outsiderEmail);
         """.trimIndent()
         val outsiderReadback = if (siteOwner) "" else """
@@ -243,24 +249,41 @@ internal object FireflyCanonical {
         return """
             <?php
             declare(strict_types=1);
-            error_reporting(0); ini_set('display_errors', '0'); umask(0077);
+            error_reporting(0); ini_set('display_errors', '0'); ini_set('log_errors', '0'); umask(0077);
+            ob_start(static fn (string ${d}output): string => '');
+            ${d}stage = 'bootstrap';
             try {
                 require '/var/www/html/vendor/autoload.php';
                 ${d}app = require '/var/www/html/bootstrap/app.php';
+                // The native repository can log caught database exceptions with bound values.
+                // Only this one-shot uses the null logger, before providers boot.
+                ${d}app->afterBootstrapping(Illuminate\Foundation\Bootstrap\LoadConfiguration::class, static function (${d}app): void {
+                    ${d}silent = ['driver' => 'monolog', 'handler' => Monolog\Handler\NullHandler::class];
+                    ${d}app['config']->set([
+                        'logging.default' => 'p0_users_init',
+                        'logging.channels.p0_users_init' => ${d}silent,
+                        'logging.channels.audit' => ${d}silent,
+                    ]);
+                });
                 ${d}app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+                ${d}stage = 'identity-binding';
                 $ownerBinding
+                ${d}stage = 'repository-preflight';
                 ${d}repository = app(FireflyIII\Repositories\User\UserRepositoryInterface::class);
                 if (${d}repository->count() !== 0 || ${d}repository->getRole('owner') === null ||
                     ${d}repository->findByEmail(${d}ownerEmail) !== null${if (siteOwner) "" else
                         " || ${d}repository->findByEmail(${d}outsiderEmail) !== null"})
                     throw new RuntimeException('Original users already exist or owner role absent');
+                ${d}stage = 'intent-preflight';
                 ${d}root = '/var/www/html/storage';
                 if (!is_dir(${d}root) || is_link(${d}root)) throw new RuntimeException('Foreign native state volume');
                 ${d}intent = ${d}root . '/p0v3-original-users-intent.json';
                 ${d}receipt = ${d}root . '/p0v3-original-users-receipt.json';
                 if (file_exists(${d}intent) || file_exists(${d}receipt)) throw new RuntimeException('Retained uncertain user intent');
+                ${d}stage = 'intent-create';
                 ${d}fp = fopen(${d}intent, 'x');
                 if (${d}fp === false) throw new RuntimeException('No durable exclusive user intent');
+                ${d}stage = 'intent-write';
                 ${d}body = json_encode(['generation' => ${d}generation, 'ownerSub' => ${d}ownerSub,
                     ${if (siteOwner) "'issuer' => ${d}issuer," else "'outsiderSub' => ${d}outsiderSub, " +
                     "'ownerPasswordSha256' => hash('sha256', ${d}ownerPass), 'outsiderPasswordSha256' => hash('sha256', ${d}outsiderPass),"}
@@ -268,34 +291,50 @@ internal object FireflyCanonical {
                 if (fwrite(${d}fp, ${d}body) !== strlen(${d}body) || !fflush(${d}fp) || !fsync(${d}fp))
                     throw new RuntimeException('Intent persistence uncertain');
                 fclose(${d}fp);
+                ${d}stage = 'intent-directory';
                 ${d}directory = fopen(${d}root, 'r');
                 if (${d}directory === false || !fsync(${d}directory))
                     throw new RuntimeException('Original intent directory durability uncertain');
                 fclose(${d}directory);
                 // The native repository's store attaches exactly the existing owner role.
+                ${d}stage = 'owner-store';
                 ${d}owner = ${d}repository->store(['blocked' => false, 'email' => ${d}ownerEmail, 'role' => 'owner']);
                 $outsiderStore
                 // The official UserGroupFactory creates the required administration
                 // and its OWNER membership, independent of the global owner role.
+                ${d}stage = 'owner-group-create';
                 ${d}factory = app(FireflyIII\Factory\UserGroupFactory::class);
                 ${d}ownerGroup = ${d}factory->create(['title' => ${d}ownerEmail, 'user' => ${d}owner]);
+                ${d}stage = 'owner-group-bind';
                 ${d}owner->user_group_id = ${d}ownerGroup->id; ${d}owner->save();
                 $outsiderGroup
+                ${d}stage = 'users-readback';
                 ${d}owner = ${d}repository->findByEmail(${d}ownerEmail);
                 if (${d}repository->count() !== ${if (siteOwner) 1 else 2} || ${d}owner === null ||
                     !${d}owner->hasRole('owner') || ${d}owner->blocked ||
                     ${d}owner->getAdministrationId() !== ${d}ownerGroup->id ||
-                    ${d}owner->groupMemberships()->where('user_group_id', ${d}ownerGroup->id)->count() !== 1${if (siteOwner) " ||\n" +
-                        "                    !${d}owner->hasSpecificRoleInGroup(${d}ownerGroup, FireflyIII\\Enums\\UserRoleEnum::OWNER)" else ""}
+                    ${d}owner->groupMemberships()->where('user_group_id', ${d}ownerGroup->id)->count() !== 1
                     $outsiderReadback)
                     throw new RuntimeException('Native original user/role readback denied');
+                ${if (siteOwner) """
+                // In v6.7.9 ->hasSpecificRoleInGroup() hands an enum object to implode(),
+                // not its backing string. Read the exact role through the native
+                // membership relation instead; FULL is not a substitute for OWNER.
+                ${d}stage = 'owner-group-role';
+                if (!${d}owner->groupMemberships()->where('user_group_id', ${d}ownerGroup->id)
+                    ->whereHas('userRole', static fn (${d}role) => ${d}role->where('title', FireflyIII\Enums\UserRoleEnum::OWNER->value))
+                    ->exists())
+                    throw new RuntimeException('Native original owner membership role denied');
+                """.trimIndent() else ""}
                 ${if (mintImporterClient) """
                 // Pinned Passport 13.9 public PKCE client; native row must exist
                 // before the user intent can receive its successful receipt.
+                ${d}stage = 'passport-preflight';
                 ${d}clientId = getenv('P0V3_IMPORTER_CLIENT_ID');
                 if (!preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}${d}/D', ${d}clientId) ||
                     app(Laravel\Passport\Client::class)->newQuery()->find(${d}clientId) !== null)
                     throw new RuntimeException('Importer client identity collision');
+                ${d}stage = 'passport-save';
                 ${d}client = app(Laravel\Passport\Client::class);
                 ${d}client->id = ${d}clientId;
                 ${d}client->name = 'P0 fresh manual-file importer';
@@ -305,14 +344,17 @@ internal object FireflyCanonical {
                 ${d}client->grant_types = ['authorization_code'];
                 ${d}client->revoked = false;
                 ${d}client->save();
+                ${d}stage = 'passport-readback';
                 ${d}client = app(Laravel\Passport\Client::class)->newQuery()->find(${d}clientId);
                 if (${d}client === null || ${d}client->confidential() || ${d}client->revoked ||
                     ${d}client->redirect_uris !== ['$importerOrigin/callback'] ||
                     ${d}client->grant_types !== ['authorization_code']${if (siteOwner) " || ${d}client->skipsAuthorization(${d}owner, [])" else ""})
                     throw new RuntimeException('Native importer client policy mismatch');
                 """.trimIndent() else ""}
+                ${d}stage = 'receipt-create';
                 ${d}fp = fopen(${d}receipt, 'x');
                 if (${d}fp === false) throw new RuntimeException('Protected native user receipt uncertain');
+                ${d}stage = 'receipt-write';
                 ${d}body = json_encode(['generation' => ${d}generation,
                     'ownerSub' => ${d}ownerSub, 'ownerId' => ${d}owner->id, 'ownerGroupId' => ${d}ownerGroup->id,
                     'ownerRole' => 'owner', ${if (siteOwner) "'issuer' => ${d}issuer, 'importerClientId' => ${d}clientId" else
@@ -320,12 +362,14 @@ internal object FireflyCanonical {
                 if (fwrite(${d}fp, ${d}body) !== strlen(${d}body) || !fflush(${d}fp) || !fsync(${d}fp))
                     throw new RuntimeException('Original native ID persistence uncertain');
                 fclose(${d}fp);
+                ${d}stage = 'receipt-directory';
                 ${d}directory = fopen(${d}root, 'r');
                 if (${d}directory === false || !fsync(${d}directory))
                     throw new RuntimeException('Original receipt directory durability uncertain');
                 fclose(${d}directory);
-            } catch (Throwable ${d}error) {
-                exit(1); // Never echo password, private subject, or uncertain effect.
+            } catch (Throwable) {
+                fwrite(STDERR, "P0-FIREFLY users-init failed stage=${d}stage\n");
+                exit(1);
             }
         """.trimIndent().trimStart() + "\n"
     }

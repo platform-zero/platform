@@ -208,7 +208,7 @@ class GuestBusinessSiteInputsTest {
         assertTrue(source.indexOf("exclusive(INTENT,") < source.indexOf("new_site.callback("))
         assertTrue(source.indexOf("check_password(owner_email, owner_password)") < source.indexOf("exclusive(RECEIPT,"))
         val cutoverSource = site.getValue("erp-maria-cutover.py")
-        assertContains(cutoverSource, "ALTER USER 'p0_erp'@'%'")
+        assertContains(cutoverSource, "ALTER USER 'p0_erp'@'%%' IDENTIFIED BY %s\", (runtime,)")
         assertContains(cutoverSource, "'oldMigrationDenied': True")
     }
 

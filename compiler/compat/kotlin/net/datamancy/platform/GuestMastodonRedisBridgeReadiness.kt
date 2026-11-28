@@ -10,6 +10,7 @@ internal object GuestMastodonRedisBridgeReadiness {
         require(p.id == "mastodon-redis-bridge" && !p.oneShot && p.userId == 1000 && "mastodon-bridge-journal-init" in p.dependencies &&
             p.command == listOf("-I", script, config) && p.readiness == listOf("/bin/sh", "-ec",
                 "test -d $journal; test \"\$(stat -c %a $journal)\" = 700"))
+        // Exercise the authenticated RESP2 and Sidekiq RESP3 paths with the selected interpreter.
         return p.copy(readiness = listOf(python, "-I", script, "--check-ready", config))
     }
 }

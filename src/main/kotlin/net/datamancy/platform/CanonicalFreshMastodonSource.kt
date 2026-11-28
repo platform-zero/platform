@@ -46,7 +46,7 @@ internal object CanonicalFreshMastodonSource {
             "mastodon.env" to rails(runtimeConnection),
             "mastodon-migrate.env" to rails(connection("mastodon_migration", migration)) + "P0V3_GENERATION=$generation\n",
             "mastodon-streaming.env" to MastodonRuntime.streamingEnvironment(runtimeConnection) + postgresTrust + nodeTrust,
-            "mastodon-nginx.conf" to MastodonRuntime.nginxConfig(social),
+            "mastodon-nginx.conf" to MastodonRuntime.nginxConfig(social, guestRssEnrollment = true),
             "mastodon-fresh-users.rb" to requireNotNull(javaClass.getResource("/runtime/mastodon-commission-owner.rb")).readText(),
             "rss-accounts.json" to MastodonRuntime.rssAccountCatalog())
     }

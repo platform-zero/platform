@@ -26,7 +26,7 @@ internal object GuestCoreSiteInputs {
                 val files = when (Triple(fragment.product, fragment.id, fragment.revision)) {
                     Triple("keycloak-auth-gateway", "private-keycloak-auth-gateway", 1) ->
                         CanonicalAuthGatewaySource.guestInputs(DOMAIN, hex("oidc-gateway"),
-                            b64url("oidc-gateway-cookie"), hex("valkey-gateway"))
+                            b64url("oidc-gateway-cookie"), hex("valkey-gateway")).mapValues { (_, env) -> GuestIdentitySiteInputs.oauth2ProxyEnvironment(env) }
                     Triple("openbao", "private-openbao", 1) ->
                         mapOf("bao.hcl" to OpenBaoRuntime.serverConfig(nativeUi = true))
                     Triple("crowdsec", "private-crowdsec", 1) -> CrowdsecRuntime.canonicalConfigurationInputs()

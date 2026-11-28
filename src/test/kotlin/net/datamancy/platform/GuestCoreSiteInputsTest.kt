@@ -66,7 +66,7 @@ class GuestCoreSiteInputsTest {
         val env = GuestCoreSiteInputs.forSelection(fragments).getValue("auth-gateway.env")
         assertContains(env, "OAUTH2_PROXY_OIDC_ISSUER_URL=https://auth.p0.home.arpa/realms/p0v3\n")
         assertContains(env, "OAUTH2_PROXY_CLIENT_SECRET={{p0:hex:oidc-gateway}}\n")
-        assertContains(env, "OAUTH2_PROXY_PROVIDER_CA_FILE=/run/secrets/identity-ca.pem\n")
+        assertContains(env, "OAUTH2_PROXY_PROVIDER_CA_FILES=/run/secrets/identity-ca.pem\n")
         assertContains(env, "OAUTH2_PROXY_REDIS_CONNECTION_URL=redis://auth-gateway:{{p0:hex:valkey-gateway}}@valkey:6379/2\n")
         val sample = ByteArray(32) { 0xff.toByte() }
         val unpadded = Base64.getUrlEncoder().withoutPadding().encodeToString(sample)

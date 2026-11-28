@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class GuestIdentitySiteInputsTest {
@@ -76,14 +77,30 @@ class GuestIdentitySiteInputsTest {
             }
             if (id.startsWith("firefly")) {
                 val env = business.getValue("$id.env")
-                assertEquals(FreshFinanceSsoSource.guestEnvironment(id), env)
+                assertEquals(FreshFinanceSsoSource.guestEnvironment(id).replace(
+                    "OAUTH2_PROXY_PROVIDER_CA_FILE=", "OAUTH2_PROXY_PROVIDER_CA_FILES="), env)
                 assertContains(env, "OAUTH2_PROXY_OIDC_ISSUER_URL=https://auth.p0.home.arpa/realms/p0v3\n")
-                assertContains(env, "OAUTH2_PROXY_PROVIDER_CA_FILE=/run/secrets/identity-ca.pem\n")
+                assertContains(env, "OAUTH2_PROXY_PROVIDER_CA_FILES=/run/secrets/identity-ca.pem\n")
+                assertFalse("OAUTH2_PROXY_PROVIDER_CA_FILE=" in env)
                 assertContains(env, "OAUTH2_PROXY_CLIENT_SECRET={{p0:hex:$slot}}\n")
                 assertContains(env, "OAUTH2_PROXY_REDIRECT_URL=$redirect\n")
                 assertContains(env, "OAUTH2_PROXY_COOKIE_SECRET={{p0:b64url:$slot-cookie}}\n")
             }
         }
+    }
+
+    @Test fun `native proxy TLS binding changes only the provider CA key`() {
+        val legacy = "OAUTH2_PROXY_PROVIDER_CA_FILE=/run/secrets/identity-ca.pem\n"
+        val native = "OAUTH2_PROXY_PROVIDER_CA_FILES=/run/secrets/identity-ca.pem\n"
+        val rendered = CanonicalAuthGatewaySource.guestInputs(GuestIdentitySiteInputs.ZONE,
+            "{{p0:hex:oidc-gateway}}", "{{p0:b64url:oidc-gateway-cookie}}", "{{p0:hex:valkey-gateway}}")
+            .getValue("auth-gateway.env")
+        val bound = GuestIdentitySiteInputs.oauth2ProxyEnvironment(rendered)
+        assertContains(bound, native)
+        assertFalse(legacy in bound)
+        assertEquals(rendered, bound.replace(native, legacy))
+        assertFailsWith<IllegalArgumentException> { GuestIdentitySiteInputs.oauth2ProxyEnvironment(legacy + native) }
+        assertFailsWith<IllegalArgumentException> { GuestIdentitySiteInputs.oauth2ProxyEnvironment("SSL_CERT_FILE=/wrong.pem\n") }
     }
 
     @Test fun `one commissioned subject has only native account enrollment and explicit product membership`() {

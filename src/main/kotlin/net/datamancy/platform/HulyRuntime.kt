@@ -348,6 +348,9 @@ internal object HulyRuntime {
             integrationLocation = "at this private site") -
             setOf("cockroach.env", "elastic.env", "web.env", "huly-timers.cjs", "huly-kvs-proxy.cjs", "redpanda.yaml")
         return scopedInputs(siteFiles, publicOrigin) + mapOf(
+            // The pinned broker's asynchronous file I/O rejects the squashfs bind (EINVAL).
+            // Render identical, verified bytes on P0SITE ext4; mount read-only, with no change to mTLS or fsync.
+            "huly-redpanda.yaml" to canonicalRedpandaYaml(),
             "huly-huly-search-init.js" to siteFiles.getValue("huly-search-init.js")
                 .replace("hostname: 'elastic'", "hostname: 'huly-elastic'"),
             "huly-bootstrap-users.json" to "[]\n",

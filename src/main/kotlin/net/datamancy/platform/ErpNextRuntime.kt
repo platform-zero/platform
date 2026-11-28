@@ -70,6 +70,11 @@ internal object ErpNextRuntime {
         finally:
             frappe.destroy()
     """.trimIndent() + "\n"
+    // Execute the native bench dispatcher from sites/: the config volume hides the image's config/pids.
+    internal fun frappeCommand(vararg args: String) = listOf("/run/secrets/process-init.py", "/bin/sh", "-ec",
+        "cd /home/frappe/frappe-bench/sites; exec /home/frappe/frappe-bench/env/bin/python " +
+            "-m frappe.utils.bench_helper frappe \"${'$'}@\"", "frappe") + args
+
     fun spec(inventory: AcquiredInventory, name: String = "erpnext"): PrivateDeploymentSpec {
         fun image(id: String) = inventory.images.single { it.product == id }.also { require(it.os == "linux" && it.architecture == "amd64") }
         val app = image("erpnext"); val maria = image("mariadb"); val redis = image("valkey")
@@ -118,10 +123,10 @@ internal object ErpNextRuntime {
                 readiness = listOf("/home/frappe/frappe-bench/env/bin/python", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:9000/socket.io/?EIO=4&transport=polling',timeout=5); assert r.status==200")),
             base.copy(id = "worker", entrypoint = "/home/frappe/frappe-bench/env/bin/python",
                 files = listOf(RuntimeFile("process-init.py", "/run/secrets/process-init.py")),
-                command = listOf("/run/secrets/process-init.py", "bench", "worker", "--queue", "short,default,long"), readiness = listOf("/bin/sh", "-ec", "kill -0 1")),
+                command = frappeCommand("worker", "--queue", "short,default,long"), readiness = listOf("/bin/sh", "-ec", "kill -0 1")),
             base.copy(id = "scheduler", entrypoint = "/home/frappe/frappe-bench/env/bin/python",
                 files = listOf(RuntimeFile("process-init.py", "/run/secrets/process-init.py")),
-                command = listOf("/run/secrets/process-init.py", "bench", "schedule"), readiness = listOf("/bin/sh", "-ec", "kill -0 1")),
+                command = frappeCommand("schedule"), readiness = listOf("/bin/sh", "-ec", "kill -0 1")),
             base.copy(id = "erp", dependencies = listOf("backend", "websocket", "worker", "scheduler"), entrypoint = "/usr/sbin/nginx",
                 command = listOf("-c", "/run/secrets/nginx.conf", "-g", "daemon off;"),
                 files = listOf("nginx.conf", "ca.pem", "web.pem", "web-key.pem").map { RuntimeFile(it, "/run/secrets/$it") },
@@ -216,6 +221,11 @@ internal object ErpNextRuntime {
     private fun nativeSiteFiles(migration: String, bridgeClientPassword: String, origin: String): Map<String, String> {
         val common = buildJsonObject {
             put("db_host", "mariadb"); put("db_port", 3306)
+            // Scheduler and worker initialize the empty bench before opening a
+            // site. Native RedisWrapper uses db_name even there (app_modules).
+            // Give that cache the single site's ACL prefix, not None|. SQL
+            // credentials and TLS settings remain in the individual site config.
+            put("db_name", "p0_erp")
             put("redis_cache", "redis://erp-app:$bridgeClientPassword@erp-redis-bridge:6379/0")
             put("redis_queue", "redis://erp-app:$bridgeClientPassword@erp-redis-bridge:6379/0")
             put("redis_socketio", "redis://erp-app:$bridgeClientPassword@erp-redis-bridge:6379/0")

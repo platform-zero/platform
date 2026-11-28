@@ -39,7 +39,11 @@ internal data class CanonicalCachePrincipal(val product: String, val password: S
         "user $username on >$password ~p0_erp|* ~rq:[^q]* ~rq:queues ~rq:queue:p0v3-erp:* " +
             "&events &open_in_editor &rq:pubsub:* -@all +@read +@write +@pubsub +@connection " +
             "+@scripting +@transaction -@admin -@dangerous +keys +ping\n"
-    } else "user $username on >$password ~${namespace}* &${namespace}* -@all +get +set +del +exists +expire +ttl +lpush +rpush +lpop +rpop +llen +ping\n"
+    } else {
+        // Seahub 13.0.28 uses Django's default VERSION=1 for UserLoginAttempt_ counters.
+        val loginCounter = if (product == "seafile") " (+incrby ~${namespace}:1:UserLoginAttempt_*)" else ""
+        "user $username on >$password ~${namespace}* &${namespace}* -@all +get +set +del +exists +expire +ttl +lpush +rpush +lpop +rpop +llen +ping$loginCounter\n"
+    }
     }
 }
 

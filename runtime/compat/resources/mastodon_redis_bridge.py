@@ -56,6 +56,16 @@ REDIS_COMPAT_VERSION = b'7.2.4'
 LOGIN_ACTIVITY = re.compile(rb'activity:logins:[0-9]{1,12}\Z')
 ACCOUNT_ACTIVITY = re.compile(rb'activity:accounts:local:[0-9]{1,12}\Z')
 HOME_REFRESH = re.compile(rb'account:[1-9][0-9]{0,18}:regeneration\Z')
+REMOTE_REPAIR = b'remote_collection_repair:last_known_good'
+JOB_CLASS = rb'[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*'
+JOB_STATS = re.compile(rb'j\|[0-9]{6}\|(?:[0-9]|1[0-9]|2[0-3]):[0-5][0-9]?\Z')
+JOB_HISTOGRAM = re.compile(rb'h\|' + JOB_CLASS + rb'-(?:[1-9]|[12][0-9]|3[01])-(?:[0-9]|1[0-9]|2[0-3]):(?:[0-9]|[1-5][0-9])\Z')
+JOB_STAT_FIELD = re.compile(JOB_CLASS + rb'\|(?:p|f|ms)\Z')
+# Extracted from Sidekiq::Scheduled::Enq::LUA_ZPOPBYSCORE in this selected
+# OCI, separately from the released SUJ renderer's manifest of 13 scripts.
+SIDEKIQ_IMAGE = 'efd8d960dcc0816085f825e37f9550127dbe31bc9249b1481a8b5d2a82662acb'
+SIDEKIQ_POP_SHA = b'000a4c2f82df69db1780053377a2c9b0741570e0'
+SIDEKIQ_POP_DIGEST = '08a25fda961be740e323e3d081c38a419c0130e28918a2cbd4b80e5d72522f8d'
 PUBLIC_INFO = (b'# Server\r\nredis_version:' + REDIS_COMPAT_VERSION +
                b'\r\n# Persistence\r\nloading:0\r\n# Replication\r\nrole:master\r\n')
 
@@ -95,7 +105,7 @@ def exact(value, names):
 
 class Profile:
     """Release-specific, generation-bound native key/channel/command/script surface."""
-    def __init__(self, generation, scripts):
+    def __init__(self, generation, scripts, image=None):
         if not GENERATION.fullmatch(generation) or type(scripts) is not dict or not scripts or len(scripts) > 64:
             raise ValueError('Unpinned SUJ 8.1.0 script profile')
         self.generation = generation.encode()
@@ -104,6 +114,11 @@ class Profile:
             if not SHA1.fullmatch(sha) or not SHA256.fullmatch(digest):
                 raise ValueError('Foreign rendered SUJ script digest')
             self.scripts[sha.encode()] = digest
+        self.sidekiq_pop = image == SIDEKIQ_IMAGE
+        if SIDEKIQ_POP_SHA in self.scripts:
+            raise ValueError('Sidekiq poller script must use its separate restricted source pin')
+        if self.sidekiq_pop:
+            self.scripts[SIDEKIQ_POP_SHA] = SIDEKIQ_POP_DIGEST
 
     def key(self, key):
         if not 1 <= len(key) <= 200 or not (KEY.fullmatch(key) or PROCESS.fullmatch(key) and
@@ -117,12 +132,16 @@ class Profile:
     @staticmethod
     def scoped_native_key(cmd, key):
         # User#prepare_new_user!, ActivityTracker, HomeFeed/AsyncRefresh and
-        # Sidekiq::Scheduled::Poller. These are direct key operations, never
+        # Sidekiq::Scheduled::Poller, RemoteCollections repair and Sidekiq metrics.
+        # These are direct key operations, never
         # dynamic Lua keys. Keep the existing provider ACL unchanged.
         return ((cmd in ('PFADD', 'PFCOUNT', 'EXPIRE') and LOGIN_ACTIVITY.fullmatch(key)) or
                 (cmd in ('INCRBY', 'GET', 'MGET', 'EXPIRE') and ACCOUNT_ACTIVITY.fullmatch(key)) or
                 (cmd in ('TYPE', 'DEL', 'EXISTS', 'HGET', 'HSET', 'HINCRBY', 'EXPIRE') and HOME_REFRESH.fullmatch(key)) or
-                (cmd == 'SET' and key == b'process_cleanup'))
+                (cmd == 'SET' and key == b'process_cleanup') or
+                (cmd in ('GET', 'SET') and key == REMOTE_REPAIR) or
+                (cmd in ('HINCRBY', 'EXPIRE') and JOB_STATS.fullmatch(key)) or
+                (cmd in ('BITFIELD', 'EXPIRE') and JOB_HISTOGRAM.fullmatch(key)))
 
     def checked_key(self, cmd, key):
         if not self.scoped_native_key(cmd, key):
@@ -130,7 +149,7 @@ class Profile:
 
     def backend_args(self, cmd, argv):
         # Called only after check(). Rewrite key positions, never data or Lua.
-        if cmd in SINGLE or cmd == 'PFADD':
+        if cmd in SINGLE or cmd in ('PFADD', 'BITFIELD'):
             positions = (1,)
         elif cmd in ('PFCOUNT', 'MGET', 'DEL', 'EXISTS'):
             positions = range(1, len(argv))
@@ -153,11 +172,32 @@ class Profile:
             keys = argv[1:2] if cmd == 'PFADD' else argv[1:]
             if not keys or (cmd == 'PFADD' and len(argv) != 3) or any(not LOGIN_ACTIVITY.fullmatch(k) for k in keys):
                 raise ValueError('Unreviewed activity tracker operation')
+        elif cmd == 'BITFIELD':
+            if (not 8 <= len(argv) <= 108 or (len(argv) - 4) % 4 or len(argv[1]) > 180 or
+                    not JOB_HISTOGRAM.fullmatch(argv[1]) or argv[2:4] != [b'OVERFLOW', b'SAT']):
+                raise ValueError('Unreviewed Sidekiq histogram operation')
+            buckets = set()
+            for offset in range(4, len(argv), 4):
+                action, encoding, bucket, count = argv[offset:offset + 4]
+                if ([action, encoding] != [b'INCRBY', b'u16'] or
+                        not re.fullmatch(rb'#(?:[0-9]|1[0-9]|2[0-5])', bucket) or bucket in buckets or
+                        not re.fullmatch(rb'[1-9][0-9]{0,18}', count)):
+                    raise ValueError('Unreviewed Sidekiq histogram bucket')
+                buckets.add(bucket)
         elif cmd in SINGLE:
             if len(argv) < 2: raise ValueError('Missing Redis key')
             self.checked_key(cmd, argv[1])
-            if cmd == 'SET' and argv[1] == b'process_cleanup' and argv[2:] != [b'1', b'NX', b'EX', b'60']:
+            key = argv[1]
+            if cmd == 'SET' and key == b'process_cleanup' and argv[2:] != [b'1', b'NX', b'EX', b'60']:
                 raise ValueError('Unreviewed Sidekiq process cleanup lock')
+            if cmd == 'SET' and key == REMOTE_REPAIR and (len(argv) != 3 or not re.fullmatch(rb'[0-9]{0,19}', argv[2])):
+                raise ValueError('Unreviewed Mastodon repair cursor')
+            if cmd == 'HINCRBY' and JOB_STATS.fullmatch(key) and (len(argv) != 4 or len(argv[2]) > 180 or
+                    not JOB_STAT_FIELD.fullmatch(argv[2]) or not re.fullmatch(rb'[0-9]{1,19}', argv[3])):
+                raise ValueError('Unreviewed Sidekiq metrics counter')
+            if cmd == 'EXPIRE' and (JOB_STATS.fullmatch(key) or JOB_HISTOGRAM.fullmatch(key)):
+                if argv[2:] not in ([b'28800'], [b'259200']) or (JOB_HISTOGRAM.fullmatch(key) and argv[2:] != [b'28800']):
+                    raise ValueError('Unreviewed Sidekiq metrics retention')
             if cmd in ('HSCAN', 'SSCAN', 'ZSCAN'):
                 if len(argv) < 3 or not argv[2].isdigit(): raise ValueError('Invalid keyed scan cursor')
                 options = argv[3:]
@@ -220,6 +260,9 @@ class Profile:
         elif cmd == 'EVALSHA':
             if len(argv) < 3 or argv[1].lower() not in self.scripts or not argv[2].isdigit():
                 raise ValueError('Unattested native EVALSHA')
+            if argv[1].lower() == SIDEKIQ_POP_SHA and (len(argv) != 5 or argv[2] != b'1' or
+                    argv[3] not in (b'retry', b'schedule') or not re.fullmatch(rb'[0-9]{1,16}\.[0-9]{1,16}', argv[4])):
+                raise ValueError('Unreviewed Sidekiq scheduled-set pop')
             keys = int(argv[2])
             if keys > 64 or len(argv) < 3 + keys: raise ValueError('Unbounded EVALSHA KEYS')
             for key in argv[3:3 + keys]: self.key(key)
@@ -316,15 +359,19 @@ def reply(sock, text):
     sock.sendall(b'-ERR ' + text + b'\r\n')
 
 
-def bounded_info(upstream, version):
+def bounded_info(upstream, version, protocol):
     """ioredis ready-check needs loading:0. Read native state but never expose
     provider-wide key counts, client IDs, source addresses or peer databases.
     """
     upstream.sendall(frame((b'INFO',)))
     marker, value, _ = read_frame(upstream)
-    if marker != b'$' or not isinstance(value, bytes) or len(value) > 262144:
+    # Native Valkey uses a RESP3 verbatim text frame even for bare INFO;
+    # Sidekiq's redis-client defaults to HELLO 3, unlike redis-rb/ioredis.
+    prefix = b'' if protocol == b'2' else b'txt:'
+    if (marker != (b'$' if protocol == b'2' else b'=') or not isinstance(value, bytes) or
+            len(value) > 262144 or not value.startswith(prefix)):
         raise ValueError('Unreviewed provider INFO frame')
-    lines = value.split(b'\r\n')
+    lines = value[len(prefix):].split(b'\r\n')
     def exactly(field, expected):
         observations = [line.partition(b':')[2] for line in lines if line.startswith(field + b':')]
         if observations != [expected]: raise ValueError('Provider INFO state changed')
@@ -336,7 +383,8 @@ def bounded_info(upstream, version):
     exactly(b'redis_version', REDIS_COMPAT_VERSION)
     exactly(b'loading', b'0')
     exactly(b'role', b'master')
-    return b'$' + str(len(PUBLIC_INFO)).encode() + b'\r\n' + PUBLIC_INFO + b'\r\n'
+    public = prefix + PUBLIC_INFO
+    return marker + str(len(public)).encode() + b'\r\n' + public + b'\r\n'
 
 
 def virtual_select(argv):
@@ -370,7 +418,7 @@ class Bridge:
                 tuple(scripts['versions']) != VERSION or
                 scripts['imageManifestSha256'] != config['imageManifestSha256']):
             raise ValueError('Foreign source-attested native script closure')
-        self.profile = Profile(config['generation'], scripts['renderedSha256'])
+        self.profile = Profile(config['generation'], scripts['renderedSha256'], scripts['imageManifestSha256'])
         if config['providerVersion'] != VALKEY_VERSION.decode('ascii'):
             raise ValueError('Unpinned provider native version')
         self.version = config['providerVersion'].encode()
@@ -407,17 +455,18 @@ class Bridge:
                 finally: os.close(parent)
                 upstream.sendall(frame(argv))
                 marker, value, _ = read_frame(upstream)
-                if marker != b'+' or value.lower() != sha.encode():
+                # Valkey 7.2.15 sends the digest as a bulk string in both protocols.
+                if marker != b'$' or value != sha.encode():
                     raise ValueError('Uncertain native SUJ/Sidekiq script load')
             else:
                 data = private(intent, 128)
                 if data != hashlib.sha256(argv[2]).hexdigest().encode() + b'\n':
                     raise ValueError('Native script intent changed')
             upstream.sendall(frame((b'SCRIPT', b'EXISTS', sha.encode())))
-            marker, values, _ = read_frame(upstream)
-            if marker != b'*' or values != [b'1']:
+            _, _, observed = read_frame(upstream)
+            if observed != b'*1\r\n:1\r\n':
                 raise ValueError('Native script cache uncertain; no SCRIPT LOAD replay')
-            return b'+' + sha.encode() + b'\r\n'
+            return b'$40\r\n' + sha.encode() + b'\r\n'
 
     def backend(self):
         upstream = socket.create_connection(self.address, timeout=5)
@@ -438,6 +487,7 @@ class Bridge:
     def session(self, client):
         upstream = None
         authenticated = False
+        protocol = b'2'
         subscribed = False
         try:
             client.settimeout(15)
@@ -462,9 +512,10 @@ class Bridge:
                              not re.fullmatch(rb'[a-zA-Z0-9_.:@-]{1,96}', argv[6])))):
                         raise ValueError('Unauthenticated Redis HELLO')
                     upstream = self.backend(); authenticated = True
-                    upstream.sendall(frame((b'HELLO', argv[1])))
+                    protocol = argv[1]
+                    upstream.sendall(frame((b'HELLO', protocol)))
                     marker, values, _ = read_frame(upstream)
-                    client.sendall(public_hello(marker, values, argv[1], self.version)); continue
+                    client.sendall(public_hello(marker, values, protocol, self.version)); continue
                 if not authenticated or upstream is None: raise ValueError('Unauthenticated bridge request')
                 if virtual_select(argv):
                     # Local virtual DB0; NEVER forward SELECT to the backend DB1.
@@ -473,7 +524,7 @@ class Bridge:
                 if action == 'SCRIPT':
                     client.sendall(self.script_load(upstream, argv)); continue
                 if action == 'INFO':
-                    client.sendall(bounded_info(upstream, self.version)); continue
+                    client.sendall(bounded_info(upstream, self.version, protocol)); continue
                 upstream.sendall(frame(self.profile.backend_args(action, argv)))
                 _, _, native = read_frame(upstream)
                 client.sendall(native)
@@ -501,7 +552,15 @@ class Bridge:
             client.sendall(frame((b'INFO',)))
             marker, value, _ = read_frame(client)
             if marker != b'$' or value != PUBLIC_INFO:
-                raise ValueError('Pinned provider readiness failed')
+                raise ValueError('Pinned provider RESP2 readiness failed')
+        with socket.create_connection(('127.0.0.1', PORT), timeout=2) as client:
+            client.sendall(frame((b'HELLO', b'3', b'AUTH', b'mastodon', self.frontendSecret)))
+            marker, values, native = read_frame(client)
+            if native != public_hello(marker, values, b'3', self.version):
+                raise ValueError('Authenticated bridge RESP3 hello failed')
+            client.sendall(frame((b'INFO',)))
+            if read_frame(client)[:2] != (b'=', b'txt:' + PUBLIC_INFO):
+                raise ValueError('Pinned provider RESP3 readiness failed')
 
     def serve(self):
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

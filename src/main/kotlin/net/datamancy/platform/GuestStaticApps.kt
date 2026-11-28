@@ -24,7 +24,6 @@ internal object GuestStaticApps {
             "huly-huly-kafka-bridge.cjs" to HulyRuntime.kafkaBridgeSource(),
             "huly-huly-kvs-proxy.cjs" to HulyRuntime.canonicalKvsProxySource(),
             "huly-huly-timers.cjs" to HulyRuntime.timersSource(),
-            "huly-redpanda.yaml" to HulyRuntime.canonicalRedpandaYaml(),
             "huly-web.env" to HulyRuntime.webEnv(),
         )
         "seafile" to 2 -> mapOf(

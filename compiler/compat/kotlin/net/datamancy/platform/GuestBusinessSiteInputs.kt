@@ -49,8 +49,8 @@ internal object GuestBusinessSiteInputs {
         FireflyCanonical.guestDatabaseInputs(FINANCE_ORIGIN, IMPORTER_ORIGIN, "base64:${base64("firefly-app-key")}",
             hex("postgres-admin"), hex("firefly-runtime"), hex("firefly-migration"),
             OWNER_EMAIL, OWNER_SUB, ISSUER, GENERATION, IMPORTER_CLIENT) + mapOf(
-            "firefly-sso.env" to FreshFinanceSsoSource.guestEnvironment("firefly-sso"),
-            "firefly-importer-sso.env" to FreshFinanceSsoSource.guestEnvironment("firefly-importer-sso"),
+            "firefly-sso.env" to GuestIdentitySiteInputs.oauth2ProxyEnvironment(FreshFinanceSsoSource.guestEnvironment("firefly-sso")),
+            "firefly-importer-sso.env" to GuestIdentitySiteInputs.oauth2ProxyEnvironment(FreshFinanceSsoSource.guestEnvironment("firefly-importer-sso")),
             "firefly-importer.env" to FreshFinanceImporterSource.guestInputs(IMPORTER_CLIENT,
                 base64("firefly-importer-app-key"), IMPORTER_ORIGIN, FINANCE_ORIGIN, ISSUER,
                 hex("firefly-importer-generation"))) + financePolicies(fragment)

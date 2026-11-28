@@ -50,6 +50,14 @@ internal object SeafileRuntime {
                 files = listOf("nginx.conf", "ca.pem", "web.pem", "web-key.pem").map { RuntimeFile(it, "/run/secrets/$it") }, readinessHttpPort = 8080, readinessHttpPath = "/healthz")
         )).also { PrivateDeployment.validate(it) }
     }
+    /** A live RPC socket can return a DB error sentinel without throwing; an empty, working DB is valid. */
+    fun guestProbe(id: String, probe: List<String>): List<String> {
+        if (id != "seafile-server") return probe
+        val native = "from seaserv import ccnet_api; ccnet_api.get_emailusers('DB',0,1)"
+        require(probe == listOf("/usr/bin/python3", "-c", native)) { "Unexpected Seafile r2 server probe" }
+        return probe.dropLast(1) + "$native; n=ccnet_api.count_emailusers('DB'); raise SystemExit(0 if type(n) is int and n >= 0 else 1)"
+    }
+
     /** Provider-less recipe: compiler must attach the scoped mariadb/cache endpoints before sealing. */
     fun applicationSpec(inventory: AcquiredInventory, name: String = "seafile"): PrivateDeploymentSpec {
         val source = spec(inventory, name)
@@ -135,8 +143,14 @@ internal object SeafileRuntime {
         cachePassword: String, filesHost: String, officeHost: String): Map<String, String> {
         val files = originalFiles.toMutableMap()
         val original = files.getValue("app.env")
+        // The username and prefix configure Seahub only. In 13.0.28 the Go size scheduler
+        // writes sizes to SQL, then attempts LPUSH on literal repo_size_task using password-only
+        // AUTH. The HTTP notification-server path is for repo updates, not size tasks. Leave
+        // size-task notification unsupported on the shared named-user ACL.
         val runtime = original.lineSequence().filter { it.isNotBlank() }.joinToString("\n", postfix = "\n") { line ->
             when (line.substringBefore('=')) {
+                // Only PYTHONPATH is a search path. The Office middleware is already on it.
+                "SEAFILE_CENTRAL_CONF_DIR" -> "SEAFILE_CENTRAL_CONF_DIR=/state/conf"
                 "SEAFILE_MYSQL_DB_USER" -> "SEAFILE_MYSQL_DB_USER=seafile_runtime"
                 "SEAFILE_MYSQL_DB_PASSWORD" -> "SEAFILE_MYSQL_DB_PASSWORD=$runtimePassword"
                 "SEAFILE_MYSQL_DB_HOST" -> "SEAFILE_MYSQL_DB_HOST=mariadb"
@@ -164,11 +178,20 @@ internal object SeafileRuntime {
         files["seahub-settings.py"] = files.getValue("seahub-settings.py")
             .replace("'USER':'seafile'", "'USER':'seafile_runtime'")
             .replace("https://office:8443/", "https://$officeHost/")
-            .replace("'OPTIONS':{'charset':'utf8mb4'}", "'OPTIONS':{'charset':'utf8mb4','ssl':{'ca':'/run/secrets/mariadb-ca.pem'}}")
+            .replace("'OPTIONS':{'charset':'utf8mb4'}",
+                "'OPTIONS':{'charset':'utf8mb4','ssl':{'ca':'/run/secrets/mariadb-ca.pem'},'ssl_mode':'VERIFY_IDENTITY'}")
+            .replace("ENABLE_SIGNUP=False", """
+                CACHES={'default':{'OPTIONS':{'username':os.environ['REDIS_USERNAME']},'KEY_PREFIX':os.environ['CACHE_KEY_PREFIX']}}
+                # Keep Constance on its authoritative SQL backend. Its cache autofill uses
+                # bulk transactions that the scoped Valkey grant intentionally does not allow.
+                CONSTANCE_DATABASE_CACHE_BACKEND=None
+                ENABLE_SIGNUP=False
+            """.trimIndent())
             .replace("ALLOWED_HOSTS=['files','backend','127.0.0.1']", "ALLOWED_HOSTS=['$filesHost','seafile-files','seafile-backend','127.0.0.1']")
             .replace("CSRF_TRUSTED_ORIGINS=['https://files:8443']", "CSRF_TRUSTED_ORIGINS=['https://$filesHost']")
         files["seafile.conf"] = files.getValue("seafile.conf") +
-            "\n[database]\nssl_ca=/run/secrets/mariadb-ca.pem\nssl_verify_cert=true\n"
+            // Both seaf-server (C) and fileserver (Go) read these native INI keys.
+            "\n[database]\nuse_ssl=true\nskip_verify=false\nca_path=/run/secrets/mariadb-ca.pem\n"
         files["office-callback-guard.py"]?.let { guard ->
             files["office-callback-guard.py"] = guard
                 .replace("url.netloc!='office:8443'", "url.netloc not in ('onlyoffice-front:8443','$officeHost')")

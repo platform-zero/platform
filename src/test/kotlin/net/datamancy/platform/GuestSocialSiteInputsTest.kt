@@ -29,8 +29,16 @@ class GuestSocialSiteInputsTest {
         assertFailsWith<IllegalArgumentException> {
             GuestSocialSiteInputs.forSelection(listOf(mastodon.copy(inputs = mastodon.inputs.filterNot { it.name == "rss-accounts.json" })))
         }
-        assertEquals(MastodonRuntime.nginxConfig().replace("server_name social;", "server_name social.p0.home.arpa;"),
-            files.getValue("mastodon-nginx.conf"))
+        val nginx = files.getValue("mastodon-nginx.conf")
+        assertContains(nginx, "server_name social.p0.home.arpa;")
+        assertContains(nginx, "proxy_set_header Host \$mastodon_host;")
+        assertEquals(listOf(
+            "default \$http_host;",
+            "\"~^GET:social:8443:/api/v1/accounts/verify_credentials\$\" social.p0.home.arpa;"
+        ), nginx.substringAfter("map \"\$request_method:\$http_host:\$request_uri\" \$mastodon_host {")
+            .substringBefore('}').lineSequence().map(String::trim).filter(String::isNotEmpty).toList())
+        assertContains(MastodonRuntime.nginxConfig(), "proxy_set_header Host \$http_host;")
+        assertFalse("\$mastodon_host" in MastodonRuntime.nginxConfig())
         val catalog = Json.parseToJsonElement(files.getValue("rss-accounts.json")).jsonArray
         assertEquals(47, catalog.size)
         assertEquals(RssPacks.load().map { it.feed.account }, catalog.map { it.jsonObject.getValue("account").jsonPrimitive.content })

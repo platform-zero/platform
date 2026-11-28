@@ -92,6 +92,49 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
             with self.assertRaises(ValueError):
                 profile.check(operation)
 
+    def test_selected_sidekiq_poller_script_is_source_pinned_and_has_exact_keys(self):
+        native = (b'local key, now = KEYS[1], ARGV[1]\n'
+                  b'local jobs = redis.call("zrange", key, "-inf", now, "byscore", "limit", 0, 1)\n'
+                  b'if jobs[1] then\n'
+                  b'  redis.call("zrem", key, jobs[1])\n'
+                  b'  return jobs[1]\n'
+                  b'end\n')
+        self.assertEqual(hashlib.sha1(native).hexdigest().encode(), bridge.SIDEKIQ_POP_SHA)
+        profile = bridge.Profile(self.generation, {self.sha: hashlib.sha256(self.lua).hexdigest()},
+                                 bridge.SIDEKIQ_IMAGE)
+        load = [b'SCRIPT', b'LOAD', native]
+        pop = [b'EVALSHA', bridge.SIDEKIQ_POP_SHA, b'1', b'schedule', b'1795860123.12345']
+        self.assertEqual('SCRIPT', profile.check(load))
+        self.assertEqual('EVALSHA', profile.check(pop))
+        with self.assertRaises(ValueError):
+            self.profile().check(load)
+        for argv in ([b'SCRIPT', b'LOAD', native + b' '], pop[:3] + [b'uniquejobs:locks', pop[4]],
+                     pop[:4] + [b'+inf'], pop + [b'x'], [pop[0], pop[1], b'0', pop[4]]):
+            with self.assertRaises(ValueError):
+                profile.check(argv)
+        with self.assertRaises(ValueError):
+            bridge.Profile(self.generation, {bridge.SIDEKIQ_POP_SHA.decode(): bridge.SIDEKIQ_POP_DIGEST})
+
+    def test_observed_sidekiq_job_and_beat_keys_are_command_scoped_and_mapped(self):
+        profile = self.profile()
+        histogram = b'h|Scheduler::RepairRemoteCollectionsScheduler-28-21:4'
+        stats = b'j|261128|21:04'
+        repair = b'remote_collection_repair:last_known_good'
+        increment = [b'BITFIELD', histogram, b'OVERFLOW', b'SAT', b'INCRBY', b'u16', b'#0', b'1']
+        for argv in ([b'GET', repair], [b'SET', repair, b''], [b'SET', repair, b'123'], increment,
+                     [b'HINCRBY', stats, b'Scheduler::RepairRemoteCollectionsScheduler|p', b'1'],
+                     [b'EXPIRE', stats, b'259200'], [b'EXPIRE', histogram, b'28800']):
+            mapped = profile.backend_args(profile.check(argv), argv)
+            self.assertEqual(mapped[1], b'p0v3-mastodon-q-abcdef123456:native:' + argv[1])
+            self.assertEqual(mapped[2:], argv[2:])
+        for argv in ([b'DEL', repair], [b'SET', repair, b'not-an-id'], [b'GET', histogram],
+                     [b'HSET', stats, b'field', b'value'], [b'EXPIRE', histogram, b'259200'],
+                     [b'BITFIELD', b'cache:x'] + increment[2:], increment[:6] + [b'#26', b'1'],
+                     increment + increment[4:], increment[:4] + [b'GET', b'u16', b'#0', b'0'],
+                     [b'EVALSHA', self.sha.encode(), b'1', stats]):
+            with self.assertRaises(ValueError):
+                profile.check(argv)
+
     def test_release_custody_is_scoped_and_secrets_remain_private(self):
         with tempfile.TemporaryDirectory() as directory:
             release = Path(directory, 'mastodon-redis-bridge.json')
@@ -130,23 +173,31 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
         native = (b'redis_version:7.2.4\r\nvalkey_version:7.2.15\r\nloading:0\r\n'
                   b'role:master\r\n# Keyspace\r\ndb0:keys=42\r\n')
 
-        def observed(info):
+        def observed(protocol, marker, info):
             consumer, provider = socket.socketpair()
             with consumer, provider:
-                provider.sendall(b'$' + str(len(info)).encode() + b'\r\n' + info + b'\r\n')
-                result = bridge.bounded_info(consumer, b'7.2.15')
+                provider.sendall(marker + str(len(info)).encode() + b'\r\n' + info + b'\r\n')
+                result = bridge.bounded_info(consumer, b'7.2.15', protocol)
                 self.assertEqual((b'*', [b'INFO']), bridge.read_frame(provider)[:2])
                 return result
 
-        safe = observed(native)
-        self.assertIn(b'redis_version:7.2.4', safe)
-        self.assertNotIn(b'valkey_version', safe)
-        self.assertNotIn(b'db0:', safe)
-        for changed in (native.replace(b'7.2.15', b'7.2.16'), native.replace(b'7.2.4', b'7.2.15'),
-                        native.replace(b'loading:0', b'loading:1'), native.replace(b'role:master', b'role:slave'),
-                        native + b'valkey_version:7.2.15\r\n'):
+        for protocol, marker, prefix in ((b'2', b'$', b''), (b'3', b'=', b'txt:')):
+            safe = observed(protocol, marker, prefix + native)
+            self.assertTrue(safe.startswith(marker))
+            self.assertTrue(safe.partition(b'\r\n')[2].startswith(prefix + b'# Server'))
+            self.assertIn(b'redis_version:7.2.4', safe)
+            self.assertNotIn(b'valkey_version', safe)
+            self.assertNotIn(b'db0:', safe)
+            for changed in (native.replace(b'7.2.15', b'7.2.16'), native.replace(b'7.2.4', b'7.2.15'),
+                            native.replace(b'loading:0', b'loading:1'), native.replace(b'role:master', b'role:slave'),
+                            native + b'valkey_version:7.2.15\r\n'):
+                with self.assertRaises(ValueError):
+                    observed(protocol, marker, prefix + changed)
+        for marker, value in ((b'$', native), (b'=', native), (b'=', b'mkd:' + native)):
             with self.assertRaises(ValueError):
-                observed(changed)
+                observed(b'3', marker, value)
+        with self.assertRaises(ValueError):
+            observed(b'2', b'=', b'txt:' + native)
 
     def test_hello_sanitizes_global_provider_id_and_refuses_modules(self):
         values = [b'server', b'valkey', b'version', b'8.1.1', b'proto', b'3',
@@ -179,16 +230,19 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
             broker = bridge.Bridge.__new__(bridge.Bridge)
             broker.profile = self.profile(); broker.journal = directory
             broker.scriptLock = threading.Lock()
-            first = Native(b'+' + sha + b'\r\n*1\r\n:1\r\n')
-            self.assertEqual(broker.script_load(first, [b'SCRIPT', b'LOAD', self.lua]), b'+' + sha + b'\r\n')
-            self.assertEqual(len(first.sent), 2)  # one LOAD, one exact SHA readback
+            reply = b'$40\r\n' + sha + b'\r\n'
+            first = Native(reply + b'*1\r\n:1\r\n')
+            self.assertEqual(broker.script_load(first, [b'SCRIPT', b'LOAD', self.lua]), reply)
+            self.assertEqual(first.sent, [bridge.frame((b'SCRIPT', b'LOAD', self.lua)),
+                                          bridge.frame((b'SCRIPT', b'EXISTS', sha))])
             lost = Native(b'*1\r\n:1\r\n')
-            self.assertEqual(broker.script_load(lost, [b'SCRIPT', b'LOAD', self.lua]), b'+' + sha + b'\r\n')
+            self.assertEqual(broker.script_load(lost, [b'SCRIPT', b'LOAD', self.lua]), reply)
             self.assertEqual(lost.sent, [bridge.frame((b'SCRIPT', b'EXISTS', sha))])
-            missing = Native(b'*1\r\n:0\r\n')
-            with self.assertRaises(ValueError):
-                broker.script_load(missing, [b'SCRIPT', b'LOAD', self.lua])
-            self.assertEqual(missing.sent, [bridge.frame((b'SCRIPT', b'EXISTS', sha))])
+            for invalid in (b'*1\r\n:0\r\n', b'*1\r\n$1\r\n1\r\n'):
+                missing = Native(invalid)
+                with self.assertRaises(ValueError):
+                    broker.script_load(missing, [b'SCRIPT', b'LOAD', self.lua])
+                self.assertEqual(missing.sent, [bridge.frame((b'SCRIPT', b'EXISTS', sha))])
 
     def test_resp_wire_is_bounded_and_roundtrips_binary_native_lua(self):
         receiver, sender = socket.socketpair()

@@ -424,7 +424,18 @@ internal object MastodonRuntime {
                 vapidPrivate, vapidPublic),
             "nginx.conf" to nginxConfig())
 
-    internal fun nginxConfig(host: String = "social"): String = """
+    internal fun nginxConfig(host: String = "social", guestRssEnrollment: Boolean = false): String {
+        require(!guestRssEnrollment || host == "social.p0.home.arpa")
+        // The disabled publisher reaches this TLS backend on its private service alias.
+        // Rails accepts only the canonical host; translate the one enrollment request,
+        // preserving the supplied host for sign-in, streaming and all other routes.
+        val upstreamHost = if (guestRssEnrollment) "\$mastodon_host" else "\$http_host"
+        val enrollmentHost = if (guestRssEnrollment) """
+                    map "${'$'}request_method:${'$'}http_host:${'$'}request_uri" ${'$'}mastodon_host {
+                        default ${'$'}http_host;
+                        "~^GET:social:8443:/api/v1/accounts/verify_credentials${'$'}" $host;
+                    }""" else ""
+        return """
                 worker_processes 1;
                 pid /tmp/nginx.pid;
                 error_log /tmp/nginx-error.log warn;
@@ -436,7 +447,7 @@ internal object MastodonRuntime {
                     fastcgi_temp_path /tmp/fastcgi;
                     uwsgi_temp_path /tmp/uwsgi;
                     scgi_temp_path /tmp/scgi;
-                    map ${'$'}http_upgrade ${'$'}connection_upgrade { default upgrade; '' close; }
+                    map ${'$'}http_upgrade ${'$'}connection_upgrade { default upgrade; '' close; }${enrollmentHost}
                     server { listen 8080; location = /healthz { return 200 'ready'; } location / { return 404; } }
                     server {
                         listen 8443 ssl;
@@ -445,7 +456,7 @@ internal object MastodonRuntime {
                         ssl_certificate_key /run/secrets/web-key.pem;
                         ssl_protocols TLSv1.2 TLSv1.3;
                         client_max_body_size 10m;
-                        proxy_set_header Host ${'$'}http_host;
+                        proxy_set_header Host $upstreamHost;
                         proxy_set_header X-Forwarded-Proto https;
                         proxy_set_header X-Forwarded-For ${'$'}remote_addr;
                         location /api/v1/streaming {
@@ -459,4 +470,5 @@ internal object MastodonRuntime {
                     }
                 }
             """.trimIndent() + "\n"
+    }
 }

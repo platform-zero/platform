@@ -19,6 +19,8 @@ import re
 
 LIMIT = 1048576
 SITE_PREFIX = b'p0_erp|'
+ASSETS_KEY = b'assets_json'
+SCOPED_ASSETS_KEY = SITE_PREFIX + b'p0v3-bench|assets_json'
 QUEUE_PREFIX = b'rq:queue:p0v3-erp:'
 CHANNELS = {b'events', b'open_in_editor'}
 AUTH_USER = b'erp-app'
@@ -144,6 +146,23 @@ def permitted(parts):
     return command not in (b'AUTH', b'QUIT')
 
 
+def scope_native_command(parts):
+    # RQ 1.15.1 calls CLIENT LIST after naming its connection, looking only
+    # for that connection's name and address. CLIENT INFO returns a single
+    # line in the same format without ever querying other clients.
+    if len(parts) == 2 and parts[0].upper() == b'CLIENT' and parts[1].upper() == b'LIST':
+        return [b'CLIENT', b'INFO']
+
+    # Frappe's serving path uses shared=True for the manifest (GET/SET), and
+    # clear_website_cache invalidates it (DEL). Match the installer's scoped
+    # key. Do not rewrite values, arbitrary shared keys, or other operations.
+    command = parts[0].upper()
+    if ((len(parts) == 2 and command in (b'GET', b'DEL')) or
+            (len(parts) == 3 and command == b'SET')) and parts[1] == ASSETS_KEY:
+        return [parts[0], SCOPED_ASSETS_KEY, *parts[2:]]
+    return parts
+
+
 async def relay(source, target):
     while data := await source.read(65536):
         target.write(data)
@@ -181,7 +200,7 @@ async def client_connected(client_reader, client_writer):
                 parts = await request(client_reader)
                 if not permitted(parts):
                     raise ValueError('Foreign native Redis command or key enumeration')
-                upstream.write(frame(*parts)); await upstream.drain()
+                upstream.write(frame(*scope_native_command(parts))); await upstream.drain()
         tasks = [asyncio.create_task(commands()), asyncio.create_task(relay(upstream_reader, client_writer))]
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:

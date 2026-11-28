@@ -96,7 +96,8 @@ def main():
         with control.cursor() as cursor:
             cursor.execute("REVOKE ALL PRIVILEGES ON `p0_erp`.* FROM 'p0_erp'@'%' ")
             cursor.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON `p0_erp`.* TO 'p0_erp'@'%'")
-            cursor.execute("ALTER USER 'p0_erp'@'%' IDENTIFIED BY %s", (runtime,))
+            # PyMySQL performs %-interpolation on bound queries; the literal MariaDB host remains '%'.
+            cursor.execute("ALTER USER 'p0_erp'@'%%' IDENTIFIED BY %s", (runtime,))
             # A successful owner cutover cannot leave a permanent global principal.
             cursor.execute("DROP USER 'erp_cutover'@'%'")
         control.commit()

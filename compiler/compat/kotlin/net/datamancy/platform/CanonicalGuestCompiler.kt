@@ -41,7 +41,7 @@ internal object CanonicalGuestCompiler {
         require(selected.schemaVersion == 1 && selected.fragments.isNotEmpty() &&
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
         val source = selected.fragments.sorted().map(::load)
-        val wired = GuestIngressWiring.project(source.filter { it.taskBytes == null }.map { it.fragment }).associateBy { it.product }
+        val wired = GuestIngressWiring.project(source.filter { it.taskBytes == null }.map { GuestErpWiring.project(it.fragment) }).associateBy { it.product }
         val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
         val definitions = loaded.map { it.fragment }
         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
@@ -71,6 +71,8 @@ internal object CanonicalGuestCompiler {
                 if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
                     if (it.id in setOf("huly-redpanda", "huly-redpanda-acl")) HulyGuestRedpanda.project(it)
                     else it.copy(readiness = HulyRuntime.guestProbe(it.id, it.readiness))
+                }) else if (fragment.id == "private-seafile" && fragment.revision == 2) spec.copy(processes = spec.processes.map {
+                    it.copy(readiness = SeafileRuntime.guestProbe(it.id, it.readiness))
                 }) else if (fragment.id == "private-mastodon-shared-redis-bridge" && fragment.revision == 5) {
                     // r5's two Rails runners retained Bundler's arguments after switching the entrypoint to tini.
                     // Reuse the daemon's actual launcher for those runners; never invoke a shell builtin as argv[0].
@@ -78,6 +80,7 @@ internal object CanonicalGuestCompiler {
                     require(daemon.entrypoint == "/usr/bin/tini" && launcher == listOf("--", "/usr/local/bundle/bin/bundle"))
                     spec.copy(processes = spec.processes.map { p ->
                         if (p.id == "mastodon-redis-bridge") GuestMastodonRedisBridgeReadiness.project(p)
+                        else if (p.id == "sidekiq") GuestMastodonSidekiqReadiness.project(p)
                         else if (p.id !in setOf("mastodon-fresh-users", "mastodon-rss-feature")) p else {
                             require(p.oneShot && p.entrypoint == daemon.entrypoint && p.command.take(3) == listOf("exec", "rails", "runner"))
                             p.copy(command = launcher + p.command)

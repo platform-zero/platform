@@ -7,6 +7,19 @@ internal object GuestIdentitySiteInputs {
     const val ISSUER_ORIGIN = "https://auth.$ZONE"
     const val ISSUER = "$ISSUER_ORIGIN/realms/p0v3"
     const val OWNER_SUBJECT = "{{p0:uuid:site-owner-sub}}"
+    private const val PROXY_CA_PATH = "/run/secrets/identity-ca.pem"
+
+    // The 7.15.2 flag is singular (--provider-ca-file), but the config/env key
+    // is plural. Without it, discovery uses the image's public trust store.
+    fun oauth2ProxyEnvironment(template: String): String {
+        val legacy = "OAUTH2_PROXY_PROVIDER_CA_FILE=$PROXY_CA_PATH"
+        val native = "OAUTH2_PROXY_PROVIDER_CA_FILES=$PROXY_CA_PATH"
+        val lines = template.split('\n')
+        require(lines.filter { it.startsWith("OAUTH2_PROXY_PROVIDER_CA_FILE") } == listOf(legacy)) {
+            "Unexpected oauth2-proxy CA binding"
+        }
+        return lines.joinToString("\n") { if (it == legacy) native else it }
+    }
 
     fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
         val byProduct = fragments.associateBy { it.product }
