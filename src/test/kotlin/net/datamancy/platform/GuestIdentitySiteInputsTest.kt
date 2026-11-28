@@ -73,9 +73,10 @@ class GuestIdentitySiteInputsTest {
         assertEquals(JsonPrimitive("all"), realm["sslRequired"])
         assertEquals(JsonPrimitive(false), realm["registrationAllowed"])
         assertEquals(1, realm.getValue("users").jsonArray.size)
-        assertFalse("clientScopeMappings" in realm)
+        assertEquals(setOf("account"), realm.getValue("clientScopeMappings").jsonObject.keys)
         val clients = realm.getValue("clients").jsonArray.map { it.jsonObject }
             .associateBy { it.getValue("clientId").jsonPrimitive.content }
+            .filterKeys { it !in setOf("account", "account-console") }
         val redirectAndSlot = mapOf(
             "p0v3-edge" to ("https://keycloak-auth.p0.home.arpa/oauth2/callback" to "oidc-gateway"),
             "matrix-mas" to ("https://matrix-auth.p0.home.arpa/upstream/callback/${MatrixIdentityRuntime.PROVIDER}" to "oidc-mas"),
@@ -108,6 +109,62 @@ class GuestIdentitySiteInputsTest {
                 assertContains(env, "OAUTH2_PROXY_COOKIE_SECRET={{p0:b64url:$slot-cookie}}\n")
             }
         }
+    }
+
+    @Test fun `custom scopes retain native console UserInfo without broadening claims or privileges`() {
+        val realm = Json.parseToJsonElement(GuestIdentitySiteInputs.forSelection(selection().values.toList())
+            .getValue("identity-realm.json")).jsonObject
+        fun strings(vararg values: String) = JsonArray(values.map(::JsonPrimitive))
+        val clients = realm.getValue("clients").jsonArray.map { it.jsonObject }
+            .associateBy { it.getValue("clientId").jsonPrimitive.content }
+        val account = clients.getValue("account")
+        val console = clients.getValue("account-console")
+        assertEquals(strings("manage-account", "view-profile"), account["defaultRoles"])
+        assertFalse("defaultRoles" in console)
+        for (client in listOf(account, console)) {
+            for (flag in listOf("publicClient", "standardFlowEnabled")) assertEquals(JsonPrimitive(true), client[flag])
+            for (flag in listOf("fullScopeAllowed", "directAccessGrantsEnabled", "serviceAccountsEnabled"))
+                assertEquals(JsonPrimitive(false), client[flag])
+            assertFalse("secret" in client)
+            assertEquals(strings("/realms/p0v3/account/*"), client["redirectUris"])
+            assertEquals(strings(), client["defaultClientScopes"])
+            assertEquals(strings(), client["optionalClientScopes"])
+        }
+        assertEquals(JsonPrimitive("S256"), console.getValue("attributes").jsonObject["pkce.code.challenge.method"])
+        assertEquals(buildJsonObject { put("account", buildJsonArray { add(buildJsonObject {
+            put("client", "account-console"); put("roles", strings("manage-account", "view-groups"))
+        }) }) }, realm["clientScopeMappings"])
+        val roles = realm.getValue("roles").jsonObject.getValue("client").jsonObject
+        assertEquals(setOf("account"), roles.keys)
+        val defaults = roles.getValue("account").jsonArray.map { it.jsonObject }
+            .associateBy { it.getValue("name").jsonPrimitive.content }
+        assertEquals(setOf("manage-account", "manage-account-links", "view-profile", "view-applications",
+            "manage-consent", "view-consent", "view-groups"), defaults.keys)
+        assertEquals(mapOf("manage-account" to strings("manage-account-links"), "manage-consent" to strings("view-consent")),
+            defaults.filterValues { "composites" in it }.mapValues { (_, role) ->
+                role.getValue("composites").jsonObject.getValue("client").jsonObject.getValue("account")
+            })
+        assertEquals("groups", realm.getValue("clientScopes").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content)
+        assertFalse("defaultDefaultClientScopes" in realm || "defaultOptionalClientScopes" in realm || "attributes" in realm)
+        assertTrue(clients.filterKeys { it != "account-console" }.values.none { "protocolMappers" in it })
+        val mappers = console.getValue("protocolMappers").jsonArray.map { it.jsonObject }
+        assertEquals(3, mappers.size)
+        assertEquals(buildJsonObject {
+            put("name", "audience resolve"); put("protocol", "openid-connect")
+            put("protocolMapper", "oidc-audience-resolve-mapper"); put("config", buildJsonObject {})
+        }, mappers.first())
+        assertEquals(mapOf("preferred_username" to "username", "email" to "email"),
+            mappers.drop(1).associate { mapper ->
+                val config = mapper.getValue("config").jsonObject
+                assertEquals(JsonPrimitive("oidc-usermodel-property-mapper"), mapper["protocolMapper"])
+                assertEquals(JsonPrimitive("true"), config["userinfo.token.claim"])
+                for (token in listOf("id.token", "access.token", "introspection.token", "access.tokenResponse"))
+                    assertEquals(JsonPrimitive("false"), config["$token.claim"])
+                config.getValue("claim.name").jsonPrimitive.content to config.getValue("user.attribute").jsonPrimitive.content
+            })
+        val owner = realm.getValue("users").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(false), owner["emailVerified"])
+        assertTrue(owner.keys.intersect(setOf("clientRoles", "realmRoles")).isEmpty())
     }
 
     @Test fun `native proxy TLS binding changes only the provider CA key`() {

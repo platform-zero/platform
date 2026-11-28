@@ -490,7 +490,72 @@ internal object IdentityRuntime {
         // Keycloak 26's import command defaults to replacing an existing realm.
         // Keep the pinned command/graph and set its import-only --override option via env.
         return inputs + ("identity-migration.env" to (inputs.getValue("identity-migration.env") + "KC_OVERRIDE=false\n")) +
-            ("identity-realm.json" to realm.toString())
+            ("identity-realm.json" to (if ("clientScopes" in realm) guestAccountUserInfo(realm) else realm).toString())
+    }
+
+    /** Keycloak 26.8.1 skips stock OIDC scopes when an import supplies clientScopes.
+     * Do not enable all defaults (which attach profile/email/roles to other clients).
+     * Import the native account pair together: an explicit account client tells Keycloak
+     * to skip synthesizing both clients. Preserve its stock roles, mappings and audience;
+     * add only two UserInfo mappers to account-console. */
+    private fun guestAccountUserInfo(realm: JsonObject): JsonObject = buildJsonObject {
+        require("roles" !in realm && "clientScopeMappings" !in realm &&
+            realm.getValue("clients").jsonArray.none { it.jsonObject.getValue("clientId").jsonPrimitive.content in
+                setOf("account", "account-console") }) { "Refusing to replace explicit guest account policy" }
+        realm.forEach { (name, value) -> put(name, value) }
+        fun accountClient(id: String, console: Boolean) = buildJsonObject {
+            put("clientId", id); put("name", "\${client_$id}")
+            put("protocol", "openid-connect"); put("enabled", true); put("publicClient", true)
+            put("standardFlowEnabled", true); put("directAccessGrantsEnabled", false)
+            put("serviceAccountsEnabled", false); put("fullScopeAllowed", false)
+            put("rootUrl", "\${authBaseUrl}"); put("baseUrl", "/realms/p0v3/account/")
+            put("redirectUris", buildJsonArray { add("/realms/p0v3/account/*") })
+            put("defaultClientScopes", buildJsonArray {})
+            put("optionalClientScopes", buildJsonArray {})
+            put("attributes", buildJsonObject {
+                put("post.logout.redirect.uris", "+")
+                if (console) put("pkce.code.challenge.method", "S256")
+            })
+            if (!console) put("defaultRoles", buildJsonArray { add("manage-account"); add("view-profile") })
+            else put("protocolMappers", buildJsonArray {
+                add(buildJsonObject {
+                    put("name", "audience resolve"); put("protocol", "openid-connect")
+                    put("protocolMapper", "oidc-audience-resolve-mapper"); put("config", buildJsonObject {})
+                })
+                for ((property, claim) in listOf("username" to "preferred_username", "email" to "email")) {
+                    add(buildJsonObject {
+                        put("name", "account-userinfo-$property"); put("protocol", "openid-connect")
+                        put("protocolMapper", "oidc-usermodel-property-mapper")
+                        put("config", buildJsonObject {
+                            put("user.attribute", property); put("claim.name", claim); put("jsonType.label", "String")
+                            put("userinfo.token.claim", "true")
+                            for (token in listOf("id.token", "access.token", "introspection.token", "access.tokenResponse"))
+                                put("$token.claim", "false")
+                        })
+                    })
+                }
+            })
+        }
+        put("clients", JsonArray(realm.getValue("clients").jsonArray +
+            listOf(accountClient("account", false), accountClient("account-console", true))))
+        put("roles", buildJsonObject { put("client", buildJsonObject { put("account", buildJsonArray {
+            // The importer adds delete-account itself. These are the remaining stock roles.
+            val children = mapOf("manage-account" to "manage-account-links", "manage-consent" to "view-consent")
+            for (name in listOf("manage-account", "manage-account-links", "view-profile", "view-applications",
+                "view-consent", "manage-consent", "view-groups")) add(buildJsonObject {
+                put("name", name); put("description", "\${role_$name}")
+                children[name]?.let { child ->
+                    put("composite", true)
+                    put("composites", buildJsonObject { put("client", buildJsonObject {
+                        put("account", buildJsonArray { add(child) })
+                    }) })
+                }
+            })
+        }) }) })
+        put("clientScopeMappings", buildJsonObject { put("account", buildJsonArray { add(buildJsonObject {
+            put("client", "account-console")
+            put("roles", buildJsonArray { add("manage-account"); add("view-groups") })
+        }) }) })
     }
 
     /** Same canonical browser client shape, with client-specific scope and PKCE contracts. */
