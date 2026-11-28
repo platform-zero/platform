@@ -135,6 +135,32 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
             with self.assertRaises(ValueError):
                 profile.check(argv)
 
+    def test_auth_and_antispam_real_scoped_reads_but_no_challenge_override_or_list_writes(self):
+        profile = self.profile(); prefix = b'p0v3-mastodon-q-abcdef123456:native:'
+        flag = b'user.42.sign_in_token_disabled'; lists = (b'antispam:all_time_spammy_texts', b'antispam:spammy_texts')
+        for argv in ([b'EXISTS', flag], *([b'SMEMBERS', k] for k in lists)):
+            self.assertEqual([argv[0], prefix + argv[1]], profile.backend_args(profile.check(argv), argv))
+        for argv in ([b'SET', flag, b'true', b'EX', b'345600'], [b'DEL', flag], [b'EXISTS', b'cache:ok', flag],
+                     [b'EXISTS', prefix + flag], [b'EXISTS', b'user.00.sign_in_token_disabled'],
+                     [b'SMEMBERS', b'antispam:other'], [b'SMEMBERS', lists[0], b'extra'],
+                     *([b'SADD', k, b'text'] for k in lists), *([b'DEL', k] for k in lists),
+                     *([b'EVALSHA', self.sha.encode(), b'1', k] for k in (flag, *lists))):
+            with self.subTest(argv=argv), self.assertRaises(ValueError): profile.check(argv)
+
+    def test_2fa_and_status_counters_keep_the_pinned_native_limit_and_retention(self):
+        profile = self.profile(); prefix = b'p0v3-mastodon-q-abcdef123456:native:'
+        hour = b'2fa_auth_attempts:42:23'; bucket = b'rate_limit:42:statuses:168589'
+        for argv in ([b'DEL', hour], [b'INCR', hour], [b'EXPIRE', hour, b'3600'], [b'GET', bucket],
+                     [b'SET', bucket, b'0'], [b'INCR', bucket], [b'DECR', bucket],
+                     [b'EXPIRE', bucket, b'2'], [b'EXPIRE', bucket, b'10801']):
+            self.assertEqual([argv[0], prefix + argv[1], *argv[2:]], profile.backend_args(profile.check(argv), argv))
+        for argv in ([b'GET', hour], [b'SET', hour, b'0'], [b'INCR', hour, b'2'], [b'DEL', hour, b'cache:ok'],
+                     [b'EXPIRE', hour, b'3601'], [b'DEL', b'2fa_auth_attempts:42:24'],
+                     [b'MGET', bucket], [b'SET', bucket, b'1'], [b'EXPIRE', bucket, b'10802'],
+                     [b'EXPIRE', bucket, b'1'], [b'DEL', bucket], [b'PERSIST', bucket],
+                     [b'GET', b'rate_limit:42:follows:17'], [b'EVALSHA', self.sha.encode(), b'1', bucket]):
+            with self.subTest(argv=argv), self.assertRaises(ValueError): profile.check(argv)
+
     def test_release_custody_is_scoped_and_secrets_remain_private(self):
         with tempfile.TemporaryDirectory() as directory:
             release = Path(directory, 'mastodon-redis-bridge.json')

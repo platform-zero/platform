@@ -57,6 +57,10 @@ LOGIN_ACTIVITY = re.compile(rb'activity:logins:[0-9]{1,12}\Z')
 ACCOUNT_ACTIVITY = re.compile(rb'activity:accounts:local:[0-9]{1,12}\Z')
 HOME_REFRESH = re.compile(rb'account:[1-9][0-9]{0,18}:regeneration\Z')
 REMOTE_REPAIR = b'remote_collection_repair:last_known_good'
+SIGN_IN_OVERRIDE = re.compile(rb'user\.[1-9][0-9]{0,18}\.sign_in_token_disabled\Z')
+ANTISPAM_TEXTS = frozenset((b'antispam:all_time_spammy_texts', b'antispam:spammy_texts'))
+SECOND_FACTOR_ATTEMPTS = re.compile(rb'2fa_auth_attempts:[1-9][0-9]{0,18}:(?:[0-9]|1[0-9]|2[0-3])\Z')
+STATUS_RATE_LIMIT = re.compile(rb'rate_limit:[1-9][0-9]{0,18}:statuses:(?:0|[1-9][0-9]{0,14})\Z')
 JOB_CLASS = rb'[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*'
 JOB_STATS = re.compile(rb'j\|[0-9]{6}\|(?:[0-9]|1[0-9]|2[0-3]):[0-5][0-9]?\Z')
 JOB_HISTOGRAM = re.compile(rb'h\|' + JOB_CLASS + rb'-(?:[1-9]|[12][0-9]|3[01])-(?:[0-9]|1[0-9]|2[0-3]):(?:[0-9]|[1-5][0-9])\Z')
@@ -140,6 +144,11 @@ class Profile:
                 (cmd in ('TYPE', 'DEL', 'EXISTS', 'HGET', 'HSET', 'HINCRBY', 'EXPIRE') and HOME_REFRESH.fullmatch(key)) or
                 (cmd == 'SET' and key == b'process_cleanup') or
                 (cmd in ('GET', 'SET') and key == REMOTE_REPAIR) or
+                # Ordinary sign-in reads the real value. Administrative challenge overrides are not an app grant.
+                (cmd == 'EXISTS' and SIGN_IN_OVERRIDE.fullmatch(key)) or
+                (cmd == 'SMEMBERS' and key in ANTISPAM_TEXTS) or
+                (cmd in ('DEL', 'INCR', 'EXPIRE') and SECOND_FACTOR_ATTEMPTS.fullmatch(key)) or
+                (cmd in ('GET', 'SET', 'EXPIRE', 'INCR', 'DECR') and STATUS_RATE_LIMIT.fullmatch(key)) or
                 (cmd in ('HINCRBY', 'EXPIRE') and JOB_STATS.fullmatch(key)) or
                 (cmd in ('BITFIELD', 'EXPIRE') and JOB_HISTOGRAM.fullmatch(key)))
 
@@ -188,6 +197,17 @@ class Profile:
             if len(argv) < 2: raise ValueError('Missing Redis key')
             self.checked_key(cmd, argv[1])
             key = argv[1]
+            if key in ANTISPAM_TEXTS and len(argv) != 2:
+                raise ValueError('Unreviewed Mastodon antispam query')
+            if SECOND_FACTOR_ATTEMPTS.fullmatch(key) and argv[2:] != ([b'3600'] if cmd == 'EXPIRE' else []):
+                raise ValueError('Unreviewed Mastodon second-factor counter operation')
+            if STATUS_RATE_LIMIT.fullmatch(key):
+                if cmd == 'EXPIRE':
+                    if (len(argv) != 3 or not re.fullmatch(rb'[1-9][0-9]{0,4}', argv[2]) or
+                            not 2 <= int(argv[2]) <= 10801):
+                        raise ValueError('Unreviewed Mastodon status rate retention')
+                elif argv[2:] != ([b'0'] if cmd == 'SET' else []):
+                    raise ValueError('Unreviewed Mastodon status rate operation')
             if cmd == 'SET' and key == b'process_cleanup' and argv[2:] != [b'1', b'NX', b'EX', b'60']:
                 raise ValueError('Unreviewed Sidekiq process cleanup lock')
             if cmd == 'SET' and key == REMOTE_REPAIR and (len(argv) != 3 or not re.fullmatch(rb'[0-9]{0,19}', argv[2])):
@@ -219,6 +239,8 @@ class Profile:
             else:
                 if len(argv) < 2: raise ValueError('Missing Redis keys')
                 keys = argv[1:]
+            if len(keys) != 1 and any(SIGN_IN_OVERRIDE.fullmatch(k) or SECOND_FACTOR_ATTEMPTS.fullmatch(k) for k in keys):
+                raise ValueError('Unreviewed multi-key authentication operation')
             for value in keys: self.checked_key(cmd, value)
         elif cmd in BLOCKING:
             if cmd == 'BLMOVE':
