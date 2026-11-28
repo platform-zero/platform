@@ -273,7 +273,6 @@ object ApplianceSelection {
                 }
             }
         }
-        require(selected.values.sumOf { it.process?.memoryMiB ?: 256 } <= 12 * 1024) { "appliance memory envelope exceeded" }
         val members = selected.flatMap { (id, spec) -> files(id, spec) }
         require(members.distinct().size == members.size && selected.values.none { spec ->
             spec.process?.network?.let { "$it-network" in selected } == true

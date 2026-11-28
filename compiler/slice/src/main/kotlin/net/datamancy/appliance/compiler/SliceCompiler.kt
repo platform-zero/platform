@@ -39,10 +39,6 @@ internal fun compileSlice(args: Array<String>, materialize: (Path, Path) -> Unit
             }
         }
     }
-    require(sizes.values.sum() <= SliceBundle.MAX_BUNDLE_ARCHIVES) { "aggregate OCI archive envelope exceeded" }
-    require(Files.getFileStore(output.parent).usableSpace >= sizes.values.sum() + 3 * sizes.values.max() + 256 * SliceBundle.MIB) {
-        "insufficient disk headroom for OCI compilation"
-    }
     val staged = Files.createTempDirectory(output.parent, ".p0-compile-")
     try {
         val destination = Files.createDirectory(staged.resolve("bundle"))

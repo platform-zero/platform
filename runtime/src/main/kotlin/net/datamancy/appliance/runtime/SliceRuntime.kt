@@ -48,9 +48,7 @@ private class SignedBundle(val directory: Path, key: Path) {
         bundle.images.getValue(service).checkArchiveSize(Files.size(it))
     }
 
-    fun archiveSizes(): Map<String, Long> = bundle.order.associateWith { Files.size(archive(it)) }.also {
-        require(it.values.sum() <= SliceBundle.MAX_BUNDLE_ARCHIVES) { "aggregate OCI archive envelope exceeded" }
-    }
+    private fun archiveSizes(): Map<String, Long> = bundle.order.associateWith { Files.size(archive(it)) }
 
     fun verifyArchives() = apply {
         val sizes = archiveSizes()
@@ -61,9 +59,6 @@ private class SignedBundle(val directory: Path, key: Path) {
 
     fun copyTo(dest: Path) {
         val sizes = archiveSizes()
-        require(Files.getFileStore(dest).usableSpace >= sizes.values.sum() + 16 * SliceBundle.MIB) {
-            "insufficient disk for complete bundle admission"
-        }
         Files.write(dest.resolve(SliceBundle.MANIFEST), bytes)
         Files.write(dest.resolve(SliceBundle.SIGNATURE), signature)
         for (service in bundle.order) {
@@ -233,15 +228,7 @@ internal class SliceRuntime(
     }
 
     private fun importImages(release: SignedBundle) {
-        val sizes = release.archiveSizes()
         val pending = release.bundle.images.filterValues { !matchesImage(it) }
-        if (pending.values.any { it.expandedBytes != null }) {
-            val expanded = pending.entries.sumOf { (name, image) -> image.expandedBytes ?: 3 * sizes.getValue(name) }
-            val scratch = pending.keys.maxOf { 2 * sizes.getValue(it) }
-            require(Files.getFileStore(site).usableSpace >= expanded + scratch + 128 * SliceBundle.MIB) {
-                "insufficient site disk for measured OCI import"
-            }
-        }
         for ((name, image) in pending) {
             host.run("/usr/bin/podman", "pull", "--quiet", "oci-archive:${release.archive(name)}")
             check(matchesImage(image)) { "$name: imported image does not match admitted manifest, image ID and platform" }

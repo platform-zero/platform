@@ -53,8 +53,6 @@ data class SliceBundle(
             (image.archiveBytes == null && image.expandedBytes == null) || (runtimeAbi == 2 &&
                 image.archiveBytes != null && image.expandedBytes != null && image.archiveBytes in 1..MAX_LARGE_OCI && image.expandedBytes in 1..MAX_EXPANDED_OCI)
         }) { "invalid OCI byte envelope" }
-        require(images.values.sumOf { it.archiveBytes ?: 0 } <= MAX_BUNDLE_ARCHIVES &&
-            images.values.sumOf { it.expandedBytes ?: 0 } <= MAX_BUNDLE_EXPANDED) { "aggregate OCI envelope exceeded" }
         require(files.values.all { it.isNotEmpty() && it.length <= 8192 && '\u0000' !in it }) { "invalid slice file" }
         if (runtimeAbi == 1) {
             require(selected.isEmpty() && files.keys == FILES) { "unexpected ABI 1 members" }
@@ -87,8 +85,6 @@ data class SliceBundle(
         const val MAX_OCI = 512 * MIB
         const val MAX_LARGE_OCI = 1536 * MIB
         const val MAX_EXPANDED_OCI = 6144 * MIB
-        const val MAX_BUNDLE_ARCHIVES = 8192 * MIB
-        const val MAX_BUNDLE_EXPANDED = 24576 * MIB
         val SERVICES = setOf("caddy", "valkey")
         val FILES = setOf("p0-slice-caddy.container", "p0-slice-valkey.container", "Caddyfile", "valkey.conf")
         val MEMBERS = setOf(MANIFEST, SIGNATURE) + SERVICES.map { "$it.oci" }
