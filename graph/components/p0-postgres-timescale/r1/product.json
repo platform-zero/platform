@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "product": "p0-postgres-timescale",
+  "revision": 1,
+  "platform": "linux/amd64",
+  "postgres": "17.11-1.pgdg12+2",
+  "timescaledb": "2.31.0",
+  "timescaledbEdition": "Apache-only",
+  "inputLock": "inputs.lock.json",
+  "buildRecipe": "Containerfile",
+  "initializer": "P0PostgresR1",
+  "protocol": {
+    "name": "postgres-timescale",
+    "port": 5432,
+    "network": "dedicated appliance data segment; no published ports",
+    "clientVerification": "verify-full",
+    "authentication": "SCRAM-SHA-256",
+    "bootstrapAuthentication": "offline local peer",
+    "data": "standalone P0SITE",
+    "upgrades": "explicit reviewed migration; not historical r4 adoption"
+  },
+  "status": {
+    "defined": true,
+    "publicInputsVerified": true,
+    "ociBuildTested": false,
+    "independentBuildsCompared": false,
+    "vmTested": false,
+    "coldRestoreTested": false,
+    "admitted": false
+  }
+}

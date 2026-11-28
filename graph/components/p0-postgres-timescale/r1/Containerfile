@@ -1,0 +1,46 @@
+# P0 r1. The external builder resolves these private staging tags only from verified input archives.
+FROM localhost/p0-input/postgres:r1 AS postgres
+FROM localhost/p0-input/gcc:r1 AS build
+COPY --from=postgres /usr/lib/postgresql/17/bin/pg_config /usr/lib/postgresql/17/bin/pg_config
+COPY timescaledb.tar.gz server-dev.deb cmake.tar.gz inputs.lock.json /build/
+WORKDIR /build
+# Use headers only; no package installation, maintainer scripts, APT resolution or network.
+RUN set -eu; \
+    test "$(gcc -dumpfullversion)" = '12.5.0'; \
+    test "$(dpkg-deb -f server-dev.deb Package Version Architecture)" = "$(printf 'Package: postgresql-server-dev-17\nVersion: 17.11-1.pgdg12+2\nArchitecture: amd64')"; \
+    test "$(/usr/lib/postgresql/17/bin/pg_config --version)" = 'PostgreSQL 17.11 (Debian 17.11-1.pgdg12+2)'; \
+    mkdir source cmake headers; \
+    dpkg-deb -x server-dev.deb headers; \
+    install -d /usr/include/postgresql/17; \
+    cp -a headers/usr/include/postgresql/17/server /usr/include/postgresql/17/; \
+    install -m 0644 /usr/include/postgresql/17/server/pg_config.h /usr/include/postgresql/pg_config.h; \
+    tar -xzf timescaledb.tar.gz -C source --strip-components=1; \
+    tar -xzf cmake.tar.gz -C cmake --strip-components=1; \
+    grep -qx 'version = 2.31.0' source/version.config
+ARG SOURCE_DATE_EPOCH
+ENV LC_ALL=C TZ=UTC
+RUN set -eu; \
+    test "$SOURCE_DATE_EPOCH" = 1795737600; \
+    cmake/bin/cmake -S source -B compile -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER=/usr/local/bin/gcc -DCMAKE_C_FLAGS='-ffile-prefix-map=/build=/usr/src/p0' \
+      -DPG_CONFIG=/usr/lib/postgresql/17/bin/pg_config -DAPACHE_ONLY=ON \
+      -DREGRESS_CHECKS=OFF -DTAP_CHECKS=OFF -DUSE_TELEMETRY=OFF -DSEND_TELEMETRY_DEFAULT=OFF; \
+    cmake/bin/cmake --build compile --parallel 2; \
+    DESTDIR=/install cmake/bin/cmake --install compile; \
+    test -f /install/usr/lib/postgresql/17/lib/timescaledb-2.31.0.so; \
+    test -z "$(find /install -iname '*timescaledb-tsl*' -print)"; \
+    doc=/install/usr/share/doc/p0-postgres-timescale; mkdir -p "$doc"; \
+    cp source/LICENSE-APACHE source/NOTICE inputs.lock.json "$doc/"; \
+    dpkg-query -W > "$doc/builder-packages.tsv"; \
+    find /install -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+
+FROM postgres AS product
+COPY --from=build /install/ /
+COPY smoke.sh /tmp/p0-r1-smoke.sh
+RUN /usr/local/bin/gosu postgres /bin/sh /tmp/p0-r1-smoke.sh && rm -f /tmp/p0-r1-smoke.sh
+LABEL org.opencontainers.image.source="https://github.com/timescale/timescaledb" \
+      org.opencontainers.image.revision="4fa2a7c6b579171a1a8966fd87a0d4189ebab43b" \
+      org.opencontainers.image.version="p0-r1-pg17.11-ts2.31.0-apache" \
+      io.p0.appliance.product="p0-postgres-timescale" \
+      io.p0.appliance.revision="1" \
+      io.p0.appliance.admission="not-qualified"

@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "platform": "linux/amd64",
+  "sourceDateEpoch": 1795737600,
+  "buildahVersion": "1.39.3",
+  "images": {
+    "postgres": {
+      "ref": "docker.io/library/postgres@sha256:2cd2c0f809604aaeff6f0ec8f40aecbd025613107561015c69369a1a7f1d3416",
+      "config": "sha256:99445113a4a19e82dd3713c65bd9f6fb5bf972065ab043df8d1e1c93e957da9a",
+      "layers": [
+        {
+          "digest": "sha256:3c5439d0ae62993af4cc4e21b8c777297e81bc40e200d4633c85a3e0f977a3bc",
+          "size": 28247437
+        },
+        {
+          "digest": "sha256:8bcbc8f713132a335970bb0973bf14f697af0aff36703f01b72eec775cdf888f",
+          "size": 1169
+        },
+        {
+          "digest": "sha256:1e3c977fed9093d2a1d40b490025a9e32e0b7ec6a7702e9ea88431cca468334b",
+          "size": 4534269
+        },
+        {
+          "digest": "sha256:b64d8a47f0d19343ba718f6ad53bed45c99f029b829d56667ac8b07f86f8e59d",
+          "size": 1250084
+        },
+        {
+          "digest": "sha256:9af1a04687f4ed00bc9a3b96fb844870ff41fabf11cf5c8e42970533a287585a",
+          "size": 8066436
+        },
+        {
+          "digest": "sha256:bc53bcd6f1e9dd18c17f1fc36b2eac119ff0d1152af6c8101415dab75becc88f",
+          "size": 1196449
+        },
+        {
+          "digest": "sha256:9186c527446de21bf23e15c079eaf121c00241813bc75e86db133292d3693bd9",
+          "size": 116
+        },
+        {
+          "digest": "sha256:37b418f0a5bbe867d249786d893286717da8a154ad809878050924204291bb6a",
+          "size": 3145
+        },
+        {
+          "digest": "sha256:11ca25700f91a222d3a14c81bd289bfbe8573785a27ac179643727210d8bf5ce",
+          "size": 112879006
+        },
+        {
+          "digest": "sha256:9402d450cd6969148638cb476d2f754cb72807215c6ba7a5b2fee77d5063b944",
+          "size": 10349
+        },
+        {
+          "digest": "sha256:8e4e779350b9960345f55ea969e59bcdb991a8f2e5da29e1228baad2dc162f6f",
+          "size": 127
+        },
+        {
+          "digest": "sha256:5916baf4e6f1cf9ab0ce7429fbbb0d701cde3ac9370febb0310d62d442bac1e8",
+          "size": 167
+        },
+        {
+          "digest": "sha256:b07fcf9270465c1c0f7ae53033cc2aa500084e68a07a853917c53809ee7d48fb",
+          "size": 6106
+        },
+        {
+          "digest": "sha256:a974f630cde832f6a9fa6ae1000ad99c2d7d01b18e3c67882c87d60b47bf7b00",
+          "size": 185
+        }
+      ]
+    },
+    "gcc": {
+      "ref": "docker.io/library/gcc@sha256:c3cceec29a0cbf09d04559e9771786f55cf1aa3e9a628a17a48f012e2ce2d4f6",
+      "config": "sha256:576a26457190c8a4c66079da4ac9bb0525501804247b85b5c33a3bf0943968ae",
+      "layers": [
+        {
+          "digest": "sha256:1e6e7ca511b93bafc42241ad75a24d3a61d0ff7191dfcd2337b8c61b142d978b",
+          "size": 48526379
+        },
+        {
+          "digest": "sha256:bdae095a5e1967682906bd4de72089b39695c9f840e0639c2cae2c959288ec67",
+          "size": 23873253
+        },
+        {
+          "digest": "sha256:db1d5603818e4025d8c8e4b5578914535e7e3466d860768e69f957f49fc5fac8",
+          "size": 64432507
+        },
+        {
+          "digest": "sha256:0db1ede1885b185de542c8de726f000ae4285b7f766859ee4e398a0c5ae4f430",
+          "size": 211884679
+        },
+        {
+          "digest": "sha256:3b501836704987179972830b7ab254c7ee9a15fe18bfbd95466468ba74010046",
+          "size": 2814137
+        },
+        {
+          "digest": "sha256:55ad0a6306b1f266c843c158e6dd0dfa8fc0b01937b2205ef6d583d364085f4e",
+          "size": 139095870
+        },
+        {
+          "digest": "sha256:c9ccf26497707b92a1192201cf6277389a5dc094fc79d3505ac7308e82da89ba",
+          "size": 9576
+        },
+        {
+          "digest": "sha256:6a7886cb9ef33384c94178011f89c992ee3ff8aac1ac150ecc5fcbc252df9ee1",
+          "size": 1809
+        }
+      ]
+    }
+  },
+  "files": [
+    {
+      "name": "timescaledb.tar.gz",
+      "url": "https://codeload.github.com/timescale/timescaledb/tar.gz/4fa2a7c6b579171a1a8966fd87a0d4189ebab43b",
+      "sha256": "a5710c0232e7faf393ce618957ed7ff9e7fe4dd0cb1875938751816a5c7ec9a9",
+      "maxBytes": 20000000
+    },
+    {
+      "name": "server-dev.deb",
+      "url": "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-17/postgresql-server-dev-17_17.11-1.pgdg12+2_amd64.deb",
+      "sha256": "007cb38813dc9277edc1ee2e6f1efbed25f3078c6a89f0d9bc02212efefc367e",
+      "maxBytes": 1400000
+    },
+    {
+      "name": "cmake.tar.gz",
+      "url": "https://cmake.org/files/v3.31/cmake-3.31.12-linux-x86_64.tar.gz",
+      "sha256": "0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c",
+      "maxBytes": 70000000
+    }
+  ]
+}
