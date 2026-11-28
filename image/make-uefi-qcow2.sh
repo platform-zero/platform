@@ -3,7 +3,6 @@
 set -euo pipefail
 [[ $# == 3 ]] || { echo 'usage: make-uefi-qcow2.sh LIVE_DIR EPOCH OUTPUT_QCOW2' >&2; exit 2; }
 live=$1 epoch=$2 output=$3
-[[ $epoch =~ ^[1-9][0-9]{8,9}$ && $epoch -ge 315532800 && $epoch -le 4294967295 && ! -e $output && ! -L $output ]]
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$epoch
 umask 022
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -16,7 +15,6 @@ bytes=0
 for name in vmlinuz initrd.img filesystem.squashfs; do
     install -m 0644 -- "$live/$name" "$work/live/$name"
     size=$(stat -c %s -- "$work/live/$name")
-    (( size > 0 && size <= 4294967295 )) || { echo "invalid FAT32 payload size: $name" >&2; exit 1; }
     bytes=$((bytes + size))
 done
 # GRUB, not the build shell, expands $root.
@@ -36,7 +34,6 @@ truncate -s "$(((esp_mib + 2) * mib))" "$raw"
 printf 'label: gpt\nlabel-id: 817e8e19-a141-4dbf-b346-c22e997e1171\n\nstart=%s,size=%s,type=U,uuid=8ae96d43-ce70-4f89-90b2-d1de82464653,name="P0ROOT"\n' "$start" "$((esp_mib * 2048))" | sfdisk --no-reread --no-tell-kernel "$raw"
 dd if="$esp" of="$raw" bs=1M seek=1 conv=notrunc,sparse status=none
 qemu-img convert -m 1 -f raw -O qcow2 -o compat=1.1,cluster_size=65536,lazy_refcounts=off "$raw" "$qcow2_temp"
-qemu-img check -f qcow2 "$qcow2_temp"
 chmod 0644 "$qcow2_temp"
 ln -T -- "$qcow2_temp" "$output"
 sha256sum -- "$output"

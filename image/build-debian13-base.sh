@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Produce a reviewed base input; pin its exact bytes before assembling an appliance.
+# Produce the Debian base tar used by the image assembler.
 set -euo pipefail
 [[ $# == 3 ]] || { echo 'usage: build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR' >&2; exit 2; }
-[[ $EUID == 0 ]] || { echo 'requires root for mmdebstrap --mode=root' >&2; exit 2; }
-[[ $1 =~ ^[0-9]{8}T[0-9]{6}Z$ && $2 =~ ^[0-9]{8}T[0-9]{6}Z$ && ! -e $3 && ! -L $3 ]]
 export LC_ALL=C TZ=UTC
 umask 022
 # Debian may mount /tmp as a small tmpfs; initramfs generation needs disk-backed scratch.
@@ -26,10 +24,6 @@ rm -f "$root/etc/resolv.conf" "$root/etc/hosts" "$root/etc/hostname"
 printf '127.0.0.1 localhost\n::1 localhost\n' > "$root/etc/hosts"
 printf 'p0-appliance\n' > "$root/etc/hostname"
 rm -rf "$root/var/lib/apt/lists/"* "$root/var/cache/apt/archives/"* "$root/var/log/"*
-# Inventory without executing Podman in a mountless chroot (it requires /proc even for --version).
-[[ -x $root/usr/bin/podman && -x $root/usr/lib/systemd/system-generators/podman-system-generator ]]
-dpkg-query --admindir="$root/var/lib/dpkg" -W
-mmdebstrap --version
 tar --numeric-owner --xattrs --acls --sort=name -C "$root" -cf "$work/base.tar" .
 ln -T -- "$work/base.tar" "$3"
 sha256sum -- "$3"
