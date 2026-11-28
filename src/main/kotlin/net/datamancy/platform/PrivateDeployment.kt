@@ -429,7 +429,13 @@ internal class PrivateDeployment(private val base: Path, private val commands: R
                 require(p.volumes.all { volumes[it.volume]?.userId == p.userId && absolute.matches(it.target) && it.target != "/" } &&
                     p.files.all { fileName.matches(it.file) && !it.file.startsWith("runtime.") && absolute.matches(it.target) } &&
                     p.tmpfs.all { absolute.matches(it) } && p.capabilities.distinct().size == p.capabilities.size &&
-                    p.capabilities.all { it == "NET_BIND_SERVICE" && p.id == "caddy" }) { "Unsafe runtime mount or capability" }
+                    p.capabilities.all { it == "NET_BIND_SERVICE" && (p.id == "caddy" ||
+                        // The selected image's /usr/bin/caddy carries this effective file capability.
+                        // Without it the kernel refuses exec even for this namespace-only high-port frontend.
+                        guest && p.id == "firefly-native-api" && !p.oneShot && p.userId == 1000 && p.groupId == 1000 &&
+                        p.imageId == byId["caddy"]?.imageId && p.entrypoint == "/usr/bin/caddy" &&
+                        p.command == listOf("run", "--config", "/run/secrets/finance-native-api.caddyfile", "--adapter", "caddyfile"))
+                    }) { "Unsafe runtime mount or capability" }
                 val targets = p.volumes.map { it.target } + p.files.map { it.target } + p.tmpfs +
                     listOfNotNull(p.controlSocketMount?.target)
                 require(targets.distinct().size == targets.size && targets.none { "/../" in it || it.endsWith("/..") || it.endsWith("/.") })

@@ -57,7 +57,9 @@ class SeafileRuntimeTest {
         val inputs = SeafileRuntime.canonicalInputs("1".repeat(64), "2".repeat(64), "3".repeat(64),
             ca, pki = { mapOf("ca.pem" to ca, "web.pem" to "leaf", "web-key.pem" to "key") })
         assertEquals(PrivateDeployment.inputNames(fresh.spec).toSet(), inputs.keys)
-        assertContains(inputs.getValue("seafile-schema.py"), "ssl_verify_identity=True")
+        val schema = inputs.getValue("seafile-schema.py")
+        assertContains(schema, "ssl_ca='/run/secrets/mariadb-ca.pem',ssl_verify_cert=True,ssl_verify_identity=True")
+        assertFalse("ssl={'ca':" in schema) // PyMySQL replaces the dict when the verification flags are set.
         assertFalse(inputs.getValue("seafile-app.env").contains("1".repeat(64)))
         assertFalse(inputs.getValue("seafile-migration.env").contains("3".repeat(64)))
         assertFails { SeafileRuntime.canonicalInputs("1".repeat(64), "1".repeat(64), "3".repeat(64), ca) }

@@ -36,7 +36,10 @@ internal object CanonicalFreshMastodonSource {
             databaseRole = role, redisHost = "mastodon-redis-bridge", redisUser = "mastodon")
         fun rails(connection: String) = MastodonRuntime.railsEnvironment(connection, railsSecrets,
             vapidPrivate = "{{p0:vapid-private:mastodon}}", vapidPublic = "{{p0:vapid-public:mastodon}}",
-            localDomain = social, webDomain = social) + postgresTrust
+            localDomain = social, webDomain = social) + postgresTrust +
+            // The selected database.yml supplies sslmode explicitly (default: prefer),
+            // and Sidekiq 8.1.6 uses DYNO in preference to the ephemeral hostname.
+            "DB_SSLMODE=verify-full\nDYNO=p0v3-mastodon-$generation\n"
         val runtimeConnection = connection("mastodon_runtime", runtime)
         return mapOf(
             "mastodon-db-admin.env" to databaseAdminEnvironment(postgresAdmin, migration, runtime),
@@ -144,7 +147,7 @@ internal object CanonicalFreshMastodonSource {
               raise 'Fresh bot missing' unless bot&.bot?
               Follow.create!(account: observer, target_account: bot)
             end
-            raise 'Observer failed local follow policy' unless observer.following_count >= 47
+            raise 'Observer failed local follow policy' unless observer.reload.following_count == feeds.size
             observer_token = Doorkeeper::AccessToken.create!(application: app, resource_owner_id: observer.user.id,
               scopes: 'read:accounts', expires_in: nil)
             tokens << { 'account' => 'rss_observer', 'accountId' => observer.id.to_s,

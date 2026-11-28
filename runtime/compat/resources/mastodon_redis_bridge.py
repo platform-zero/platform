@@ -47,20 +47,44 @@ MAX_FRAME = 2 * 1024 * 1024
 MAX_BULK = 1024 * 1024
 MAX_ARGS = 1024
 MAX_CLIENTS = 24
+CONFIG = '/run/secrets/mastodon-redis-bridge.json'
+SCRIPTS = '/run/secrets/mastodon-bridge-scripts.json'
+JOURNAL = '/var/lib/mastodon-redis-bridge'
+PORT = 6379
+VALKEY_VERSION = b'7.2.15'
+REDIS_COMPAT_VERSION = b'7.2.4'
+LOGIN_ACTIVITY = re.compile(rb'activity:logins:[0-9]{1,12}\Z')
+ACCOUNT_ACTIVITY = re.compile(rb'activity:accounts:local:[0-9]{1,12}\Z')
+HOME_REFRESH = re.compile(rb'account:[1-9][0-9]{0,18}:regeneration\Z')
+PUBLIC_INFO = (b'# Server\r\nredis_version:' + REDIS_COMPAT_VERSION +
+               b'\r\n# Persistence\r\nloading:0\r\n# Replication\r\nrole:master\r\n')
+
+
+def read_input(path, maximum, release=False):
+    if not os.path.isabs(path) or os.path.normpath(path) != path:
+        raise ValueError('Unsafe broker input path')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as source:
+        info = os.fstat(source.fileno())
+        # The guest image installs these two non-secret assets as root:root 0444.
+        # Retain the owner-private contract for portable inputs, tokens and intents.
+        immutable_release = (release and path in (CONFIG, SCRIPTS) and
+                             (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, 0, 0o444))
+        owner_private = info.st_uid == os.getuid() and not info.st_mode & 0o077
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                not (immutable_release or owner_private) or info.st_size not in range(1, maximum + 1)):
+            raise ValueError('Unsafe broker input custody')
+        data = source.read(maximum + 1)
+        if len(data) != info.st_size:
+            raise ValueError('Broker custody changed during read')
+        return data
 
 
 def private(path, maximum=262144):
-    if not os.path.isabs(path) or os.path.normpath(path) != path or os.path.islink(path):
-        raise ValueError('Unsafe broker input path')
-    info = os.stat(path, follow_symlinks=False)
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 or
-            info.st_mode & 0o077 or info.st_size not in range(1, maximum + 1)):
-        raise ValueError('Unsafe broker input custody')
-    with open(path, 'rb') as source:
-        data = source.read(maximum + 1)
-    if len(data) != info.st_size:
-        raise ValueError('Broker custody changed during read')
-    return data
+    return read_input(path, maximum)
+
+
+def release_asset(path, maximum):
+    return read_input(path, maximum, release=True)
 
 
 def exact(value, names):
@@ -90,6 +114,34 @@ class Profile:
         if not CHANNEL.fullmatch(channel) or len(channel) > 180:
             raise ValueError('Unknown/foreign native PubSub channel')
 
+    @staticmethod
+    def scoped_native_key(cmd, key):
+        # User#prepare_new_user!, ActivityTracker, HomeFeed/AsyncRefresh and
+        # Sidekiq::Scheduled::Poller. These are direct key operations, never
+        # dynamic Lua keys. Keep the existing provider ACL unchanged.
+        return ((cmd in ('PFADD', 'PFCOUNT', 'EXPIRE') and LOGIN_ACTIVITY.fullmatch(key)) or
+                (cmd in ('INCRBY', 'GET', 'MGET', 'EXPIRE') and ACCOUNT_ACTIVITY.fullmatch(key)) or
+                (cmd in ('TYPE', 'DEL', 'EXISTS', 'HGET', 'HSET', 'HINCRBY', 'EXPIRE') and HOME_REFRESH.fullmatch(key)) or
+                (cmd == 'SET' and key == b'process_cleanup'))
+
+    def checked_key(self, cmd, key):
+        if not self.scoped_native_key(cmd, key):
+            self.key(key)
+
+    def backend_args(self, cmd, argv):
+        # Called only after check(). Rewrite key positions, never data or Lua.
+        if cmd in SINGLE or cmd == 'PFADD':
+            positions = (1,)
+        elif cmd in ('PFCOUNT', 'MGET', 'DEL', 'EXISTS'):
+            positions = range(1, len(argv))
+        else:
+            return argv
+        native = list(argv)
+        for index in positions:
+            if self.scoped_native_key(cmd, argv[index]):
+                native[index] = b'p0v3-mastodon-' + self.generation + b':native:' + argv[index]
+        return native
+
     def check(self, argv):
         if not argv or len(argv) > MAX_ARGS or sum(map(len, argv)) > MAX_FRAME:
             raise ValueError('Unbounded Redis request')
@@ -97,9 +149,15 @@ class Profile:
             cmd = argv[0].decode('ascii').upper()
         except UnicodeDecodeError as error:
             raise ValueError('Non-ASCII Redis command') from error
-        if cmd in SINGLE:
+        if cmd in ('PFADD', 'PFCOUNT'):
+            keys = argv[1:2] if cmd == 'PFADD' else argv[1:]
+            if not keys or (cmd == 'PFADD' and len(argv) != 3) or any(not LOGIN_ACTIVITY.fullmatch(k) for k in keys):
+                raise ValueError('Unreviewed activity tracker operation')
+        elif cmd in SINGLE:
             if len(argv) < 2: raise ValueError('Missing Redis key')
-            self.key(argv[1])
+            self.checked_key(cmd, argv[1])
+            if cmd == 'SET' and argv[1] == b'process_cleanup' and argv[2:] != [b'1', b'NX', b'EX', b'60']:
+                raise ValueError('Unreviewed Sidekiq process cleanup lock')
             if cmd in ('HSCAN', 'SSCAN', 'ZSCAN'):
                 if len(argv) < 3 or not argv[2].isdigit(): raise ValueError('Invalid keyed scan cursor')
                 options = argv[3:]
@@ -121,7 +179,7 @@ class Profile:
             else:
                 if len(argv) < 2: raise ValueError('Missing Redis keys')
                 keys = argv[1:]
-            for value in keys: self.key(value)
+            for value in keys: self.checked_key(cmd, value)
         elif cmd in BLOCKING:
             if cmd == 'BLMOVE':
                 if (len(argv) != 6 or argv[3].upper() not in (b'LEFT', b'RIGHT') or
@@ -270,11 +328,15 @@ def bounded_info(upstream, version):
     def exactly(field, expected):
         observations = [line.partition(b':')[2] for line in lines if line.startswith(field + b':')]
         if observations != [expected]: raise ValueError('Provider INFO state changed')
-    exactly(b'redis_version', version)
+    if version != VALKEY_VERSION:
+        raise ValueError('Unreviewed provider pin')
+    # Valkey 7.2.15 advertises its native version in HELLO/valkey_version,
+    # and reports Redis 7.2.4 compatibility separately in INFO.
+    exactly(b'valkey_version', version)
+    exactly(b'redis_version', REDIS_COMPAT_VERSION)
     exactly(b'loading', b'0')
     exactly(b'role', b'master')
-    safe = b'# Server\r\nredis_version:' + version + b'\r\n# Persistence\r\nloading:0\r\n# Replication\r\nrole:master\r\n'
-    return b'$' + str(len(safe)).encode() + b'\r\n' + safe + b'\r\n'
+    return b'$' + str(len(PUBLIC_INFO)).encode() + b'\r\n' + PUBLIC_INFO + b'\r\n'
 
 
 def virtual_select(argv):
@@ -293,11 +355,13 @@ class Bridge:
                        'renderedScriptsFileSha256', 'scriptJournalDirectory'))
         if config['schemaVersion'] != 1 or tuple(config['versions']) != VERSION or not GENERATION.fullmatch(config['generation']):
             raise ValueError('Foreign Mastodon image/native library pins')
-        if config['providerAddress'] != 'valkey' or config['providerPort'] != 6379:
+        if config['providerAddress'] != 'valkey' or config['providerPort'] != PORT:
             raise ValueError('Foreign shared provider network')
         if not SHA256.fullmatch(config['imageManifestSha256']) or not SHA256.fullmatch(config['renderedScriptsFileSha256']):
             raise ValueError('Unbound native source-image/script attestation')
-        script_bytes = private(config['renderedScriptsFile'], 65536)
+        if config['renderedScriptsFile'] != SCRIPTS:
+            raise ValueError('Foreign native source attestation path')
+        script_bytes = release_asset(SCRIPTS, 65536)
         if hashlib.sha256(script_bytes).hexdigest() != config['renderedScriptsFileSha256']:
             raise ValueError('Native source attestation changed after generation sealing')
         scripts = json.loads(script_bytes)
@@ -307,7 +371,7 @@ class Bridge:
                 scripts['imageManifestSha256'] != config['imageManifestSha256']):
             raise ValueError('Foreign source-attested native script closure')
         self.profile = Profile(config['generation'], scripts['renderedSha256'])
-        if not re.fullmatch(r'[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}', config['providerVersion']):
+        if config['providerVersion'] != VALKEY_VERSION.decode('ascii'):
             raise ValueError('Unpinned provider native version')
         self.version = config['providerVersion'].encode()
         self.address = (config['providerAddress'], config['providerPort'])
@@ -316,7 +380,7 @@ class Bridge:
         if (any(not TOKEN.fullmatch(x.decode('ascii')) for x in (self.backendSecret, self.frontendSecret)) or
                 self.backendSecret == self.frontendSecret):
             raise ValueError('Missing/disclosed or reused broker credentials')
-        if config['scriptJournalDirectory'] != '/var/lib/mastodon-redis-bridge':
+        if config['scriptJournalDirectory'] != JOURNAL:
             raise ValueError('Foreign native script intent ledger')
         self.journal = config['scriptJournalDirectory']
         journal_stat = os.stat(self.journal, follow_symlinks=False)
@@ -357,16 +421,19 @@ class Bridge:
 
     def backend(self):
         upstream = socket.create_connection(self.address, timeout=5)
-        upstream.settimeout(15)
-        # Only the bridge-backend ACL may SELECT DB1. ALL other daemon/provider ACLs
-        # deny SELECT. Its finite key/channel/script grants never use ~* or &*.
-        # The frontend sees virtual DB0, no provider address or backend credential.
-        for command in ((b'AUTH', b'mastodon-bridge', self.backendSecret), (b'SELECT', b'1')):
-            upstream.sendall(frame(command))
-            marker, value, _ = read_frame(upstream)
-            if marker != b'+' or value != b'OK':
-                upstream.close(); raise ValueError('DB1 broker credential or SELECT refused')
-        return upstream
+        try:
+            upstream.settimeout(15)
+            # Only the bridge-backend ACL may SELECT DB1. ALL other daemon/provider ACLs
+            # deny SELECT. Its finite key/channel/script grants never use ~* or &*.
+            # The frontend sees virtual DB0, no provider address or backend credential.
+            for command in ((b'AUTH', b'mastodon-bridge', self.backendSecret), (b'SELECT', b'1')):
+                upstream.sendall(frame(command))
+                if read_frame(upstream)[:2] != (b'+', b'OK'):
+                    raise ValueError('DB1 broker credential or SELECT refused')
+            return upstream
+        except (ValueError, EOFError, OSError):
+            upstream.close()
+            raise
 
     def session(self, client):
         upstream = None
@@ -407,7 +474,7 @@ class Bridge:
                     client.sendall(self.script_load(upstream, argv)); continue
                 if action == 'INFO':
                     client.sendall(bounded_info(upstream, self.version)); continue
-                upstream.sendall(frame(argv))
+                upstream.sendall(frame(self.profile.backend_args(action, argv)))
                 _, _, native = read_frame(upstream)
                 client.sendall(native)
                 if action == 'SUBSCRIBE': subscribed = True
@@ -421,10 +488,25 @@ class Bridge:
             if upstream is not None: upstream.close()
             client.close(); self.active.release()
 
+    def check_ready(self):
+        # Same path and custody as the daemon, plus a live authenticated frontend
+        # round trip; backend() selects DB1 before acknowledging AUTH.
+        with socket.create_connection(('127.0.0.1', PORT), timeout=2) as client:
+            for command, expected in (
+                    ((b'AUTH', b'mastodon', self.frontendSecret), (b'+', b'OK')),
+                    ((b'PING',), (b'+', b'PONG'))):
+                client.sendall(frame(command))
+                if read_frame(client)[:2] != expected:
+                    raise ValueError('Authenticated bridge readiness failed')
+            client.sendall(frame((b'INFO',)))
+            marker, value, _ = read_frame(client)
+            if marker != b'$' or value != PUBLIC_INFO:
+                raise ValueError('Pinned provider readiness failed')
+
     def serve(self):
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind(('0.0.0.0', 6379)); server.listen(MAX_CLIENTS)
+        server.bind(('0.0.0.0', PORT)); server.listen(MAX_CLIENTS)
         while True:
             client, _ = server.accept()
             if not self.active.acquire(blocking=False):
@@ -433,9 +515,14 @@ class Bridge:
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] != '/run/secrets/mastodon-redis-bridge.json':
+    args = sys.argv[1:]
+    if args not in ([CONFIG], ['--check-ready', CONFIG]):
         raise SystemExit('Fixed Mastodon broker configuration required')
-    Bridge(json.loads(private(sys.argv[1], 65536))).serve()
+    bridge = Bridge(json.loads(release_asset(CONFIG, 65536)))
+    if args[0] == '--check-ready':
+        bridge.check_ready()
+    else:
+        bridge.serve()
 
 
 if __name__ == '__main__':

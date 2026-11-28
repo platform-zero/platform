@@ -212,6 +212,56 @@ class GuestBusinessSiteInputsTest {
         assertContains(cutoverSource, "'oldMigrationDenied': True")
     }
 
+    @Test fun `erp guest bootstrap scopes native assets eviction and uses the public permission ABI`() {
+        val source = outputs().getValue("erp-native-site-install.py")
+        assertTrue(source.indexOf("pinned_image()  # Reads only") in 0 until source.indexOf("    bind_bootstrap_cache()"))
+        assertTrue(source.indexOf("    bind_bootstrap_cache()") in 0 until source.indexOf("new_site.callback("))
+        assertFalse("bind_bootstrap_cache" in ErpNextRuntime.releaseNativeSiteSource())
+        val process = ProcessBuilder("/usr/bin/python3", "-IB", "-c", """
+            import ast, sys, types
+            class RedisWrapper:
+                def make_key(self, key, user=None, shared=False):
+                    if shared: return key
+                    return f'p0_erp|{key}'.encode() if user is None else (key, user)
+            frappe = types.SimpleNamespace(local=types.SimpleNamespace(site='erp.private.invalid'),
+                                           conf=types.SimpleNamespace(db_name='p0_erp'))
+            sys.modules['frappe'] = frappe
+            sys.modules['frappe.utils.redis_wrapper'] = types.SimpleNamespace(RedisWrapper=RedisWrapper)
+            sys.modules['pymysql'] = types.SimpleNamespace()
+            tree = ast.parse(sys.stdin.read())
+            calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and
+                     isinstance(n.func, ast.Attribute) and n.func.attr == 'has_permission']
+            assert len(calls) == 2
+            for call in calls:
+                assert {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords if kw.arg != 'user'} == {'throw': False}
+            namespace = {'__name__': 'erp_cache_probe'}
+            exec(compile(tree, 'erp-native-site-install.py', 'exec'), namespace)
+            cache = RedisWrapper()
+            namespace['bind_bootstrap_cache']()
+            assert cache.make_key('assets_json', shared=True) == b'p0_erp|p0v3-bench|assets_json'
+            assert cache.make_key('assets_json') == b'p0_erp|assets_json'
+            assert cache.make_key('prefs', user=True) == ('prefs', True)
+            def must_reject(key='assets_json', **kwargs):
+                try: cache.make_key(key, shared=True, **kwargs)
+                except RuntimeError as failure: assert str(failure) == 'Foreign ERP bootstrap shared cache key'
+                else: raise AssertionError('unrelated shared cache shape accepted')
+            must_reject('foreign-key')
+            must_reject(user=True)
+            frappe.local.site = 'another-site'
+            must_reject()
+            frappe.local.site = 'erp.private.invalid'
+            frappe.conf.db_name = 'foreign-db'
+            must_reject()
+        """.trimIndent()).redirectErrorStream(true).start()
+        try {
+            process.outputStream.bufferedWriter().use { it.write(source) }
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS), "ERP cache probe hung")
+            assertEquals(0, process.exitValue(), process.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
     @Test fun `erp bootstrap rejects bad commissioned data before any db connection`() {
         val source = outputs().getValue("erp-native-site-install.py")
         val process = ProcessBuilder("/usr/bin/python3", "-IB", "-c", """

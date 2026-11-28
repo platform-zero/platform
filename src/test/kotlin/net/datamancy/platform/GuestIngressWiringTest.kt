@@ -44,7 +44,14 @@ class GuestIngressWiringTest {
             it.first in setOf("keykeeper", "openbao", "kopia") })
         assertTrue(routes.any { it.second.special == "auth-gateway" })
         assertEquals(source.single { it.product == "openbao" }, graph.single { it.product == "openbao" })
-        assertEquals(source.map { it.install to it.restore }, graph.map { it.install to it.restore })
+        for ((original, projected) in source.zip(graph)) {
+            for (phase in listOf(FragmentPhase.INSTALL, FragmentPhase.RESTORE)) {
+                val before = original.phase(phase)
+                val expected = if (original.product == "firefly-iii") before.copy(dependencies = before.dependencies +
+                    ("firefly-sso" to listOf("firefly", "keycloak", "caddy"))) else before
+                assertEquals(expected, projected.phase(phase))
+            }
+        }
         assertEquals(source.flatMap { it.processes }.map { it.id }, graph.flatMap { it.processes }.map { it.id })
         assertEquals(graph, GuestIngressWiring.project(graph))
     }
@@ -105,6 +112,41 @@ class GuestIngressWiringTest {
             RuntimeNetworkAlias("bookstack-web", "bookstack.p0.home.arpa")), names)
         assertTrue(full.single { it.product == "seafile" }.processes.single { it.id == "seafile-backend" }
             .networks.contains("seafile-web"))
+    }
+
+    @Test fun `issuer readiness and network options preserve private authenticated lookup`() {
+        val source = sources().values.toList()
+        val graph = GuestIngressWiring.project(source)
+        val caddy = graph.single { it.product == "caddy" }.processes.single()
+        val original = source.single { it.product == "caddy" }.processes.single()
+        assertEquals(listOf("/bin/sh", "-ec"), caddy.readiness.take(2))
+        val probe = caddy.readiness.last()
+        assertTrue(original.readiness.joinToString(" ") in probe)
+        assertTrue("--cacert /run/secrets/identity-ca.pem" in probe)
+        assertTrue("${GuestIdentitySiteInputs.ISSUER}/.well-known/openid-configuration" in probe)
+        assertTrue("\"issuer\":\"${GuestIdentitySiteInputs.ISSUER}\"" in probe)
+        assertTrue("p0-status=200" in probe)
+
+        val runtime = RuntimeProcess(caddy.id, "caddy", "0".repeat(64),
+            caddy.userId, caddy.groupId, entrypoint = caddy.entrypoint, command = caddy.command,
+            files = caddy.files, readiness = caddy.readiness, networks = caddy.networks,
+            networkAliases = caddy.networkAliases)
+        val aliases = requireNotNull(RuntimeQuadlets.guestNetworkAliases(runtime))
+        assertEquals(caddy.networks.toSet(), aliases.keys)
+        for ((network, names) in aliases) {
+            assertEquals(listOf("caddy") + caddy.networkAliases.filter { it.network == network }.map { it.host }, names)
+        }
+        assertEquals(listOf("identity-web"), aliases.filterValues { "auth.p0.home.arpa" in it }.keys.toList())
+        assertNull(RuntimeQuadlets.guestNetworkAliases(runtime.copy(networkAliases = emptyList())))
+        assertFailsWith<IllegalArgumentException> {
+            RuntimeQuadlets.guestNetworkAliases(runtime.copy(networkAliases = runtime.networkAliases +
+                RuntimeNetworkAlias("not-attached", "auth.p0.home.arpa")))
+        }
+
+        for (id in listOf("auth-gateway", "firefly-sso", "firefly-importer-sso")) {
+            assertEquals(source.flatMap { it.processes }.single { it.id == id },
+                graph.flatMap { it.processes }.single { it.id == id })
+        }
     }
 
     @Test fun `rejects undeclared web peers and unexported upstream trust`() {

@@ -44,6 +44,25 @@ class CanonicalGuestClosureTest {
         assertEquals(listOf("mastodon-rss-publisher"), rss.restore.processes)
     }
 
+    @Test fun `finance frontend gets the acquired Caddy executable capability only on the selected guest command`() {
+        val all = fragments(); val release = Json.parseToJsonElement(Files.readString(Path.of("release/p0-canonical-full.json"))).jsonObject
+        val caps = release.getValue("imageFileCapabilities").jsonObject
+        val frontend = all.single { it.product == "firefly-iii" }.processes.single { it.id == "firefly-native-api" }
+        val caddy = all.single { it.product == "caddy" }.processes.single { it.id == "caddy" }; assertEquals(caddy.artifact, frontend.artifact)
+        val digest = "sha256:" + "0".repeat(64); val image = AcquiredImage(caddy.artifact, "oci-archive", "caddy.oci",
+            "localhost/caddy@$digest", "1".repeat(64), emptyList(), digest, "amd64", "linux")
+        fun bind(p: FragmentProcess) = p.bind(image, emptyList()).copy(networks = listOf("net"), networkAliases = emptyList(),
+            volumes = emptyList(), capabilities = caps.getValue(p.id).jsonArray.map { it.jsonPrimitive.content })
+        val process = bind(frontend)
+        fun spec(p: RuntimeProcess) = PrivateDeploymentSpec(name = "vm", volumes = emptyList(), processes = listOf(bind(caddy), p), store = RuntimeStore.CANONICAL_V2)
+        val unit = RuntimeQuadlets.renderGuest(spec(process)).files.getValue("p0v3-vm-firefly-native-api.container")
+        assertContains(unit, "AddCapability=NET_BIND_SERVICE\n"); assertContains(unit, "DropCapability=all\n"); assertContains(unit, "NoNewPrivileges=true\n")
+        for (changed in listOf(process.copy(imageId = "2".repeat(64)), process.copy(id = "other"), process.copy(entrypoint = "/bin/sh"),
+                process.copy(command = listOf("version")), process.copy(capabilities = listOf("NET_ADMIN")))) {
+            assertFailsWith<IllegalArgumentException> { PrivateDeployment.validateGuest(spec(changed)) }
+        }
+    }
+
     @Test fun `guest PKI is selected from the graph and never guesses private key readers`() {
         val all = fragments()
         val pg = all.single { it.product == "postgres" }

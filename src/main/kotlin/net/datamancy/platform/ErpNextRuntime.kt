@@ -256,8 +256,27 @@ internal object ErpNextRuntime {
             for doctype in ('Customer', 'Journal Entry'):
                 for permission in ('read', 'create'):
                     require(not frappe.has_permission(doctype, permission, user=outsider_email,
-                        raise_exception=False), 'ERP outsider reached original business scope')
+                        throw=False), 'ERP outsider reached original business scope')
         """.trimIndent()
+        // The single-site guest shares Valkey with other products, not with other Frappe sites.
+        val guestCacheScope = if (siteOwner) """
+        def bind_bootstrap_cache():
+            import frappe
+            from frappe.utils.redis_wrapper import RedisWrapper
+            native_make_key = RedisWrapper.make_key
+
+            def make_key(self, key, user=None, shared=False):
+                if not shared:
+                    return native_make_key(self, key, user, shared)
+                # Native permission changes invalidate this bench-wide cache key. Keep
+                # that operation on Valkey, but inside the existing ERP-only ACL.
+                require(key == 'assets_json' and user is None and
+                    frappe.local.site == SITE and frappe.conf.db_name == DB,
+                    'Foreign ERP bootstrap shared cache key')
+                return native_make_key(self, 'p0v3-bench|assets_json')
+
+            RedisWrapper.make_key = make_key
+        """.trimIndent() else ""
         // Both shapes use the same pinned install, DB checks and cutover binding.
         // Emit only the selected actor shape; the private-site script cannot enroll a fixture outsider.
         return """
@@ -326,6 +345,8 @@ internal object ErpNextRuntime {
                 require(file.is_file() and not file.is_symlink() and file.stat().st_size < 1048576 and
                     hashlib.sha256(file.read_bytes()).hexdigest() == expected,
                     'ERP image source changed before native installer')
+
+${guestCacheScope.prependIndent("        ")}
 
         def main():
             pinned_image()  # Reads only; before Maria connection, site writes or intent.
@@ -397,6 +418,7 @@ ${ownerBinding.prependIndent("            ")}
                 return (binary, ['--defaults-extra-file=' + MYSQL_CNF] +
                     [arg for arg in argv if arg != '--password=' + migration], binary_name)
             database.get_command = safe_native_import
+            ${if (siteOwner) "bind_bootstrap_cache()" else ""}
             from frappe.commands.site import new_site
             new_site.callback(site=SITE, admin_password=admin, db_name=DB, db_password=migration,
                 db_type='mariadb', db_host='mariadb', db_port=3306,
@@ -468,12 +490,12 @@ ${ownerBinding.prependIndent("            ")}
             for doctype, allowed in rights.items():
                 for permission in allowed:
                     require(frappe.has_permission(doctype, permission, user=owner_email,
-                        raise_exception=False), 'ERP scoped owner permission absent')
+                        throw=False), 'ERP scoped owner permission absent')
 ${outsiderReadback.prependIndent("            ")}
             for doctype in ('GL Entry', 'Company', 'Account', 'Scheduled Job Log'):
                 for permission in ('create', 'write', 'submit', 'delete'):
                     require(not frappe.has_permission(doctype, permission, user=owner_email,
-                        raise_exception=False), 'ERP ledger reader gained write authority')
+                        throw=False), 'ERP ledger reader gained write authority')
             frappe.destroy()
             # One-shot switch on ORIGINAL site config; COORD journals local-socket
             # REVOKE/GRANT/ALTER USER and proves new password succeeds + old fails

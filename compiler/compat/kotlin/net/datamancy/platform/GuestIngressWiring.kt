@@ -1,7 +1,21 @@
 package net.datamancy.platform
 
-/** Graph-only wiring for the r3 guest proxy. No credentials, socket grants, or generated Caddy config. */
+/** Wiring for the r3 guest proxy. No credentials, socket grants, or generated Caddy config. */
 internal object GuestIngressWiring {
+    private val issuerAlias = RuntimeNetworkAlias("identity-web", "auth.${GuestIdentitySiteInputs.ZONE}")
+    private val issuerCa = RuntimeFile("identity-ca.pem", "/run/secrets/identity-ca.pem")
+    private val adminReady = listOf("/usr/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/")
+    private val issuerReady = listOf("/bin/sh", "-ec", """
+        ${adminReady.joinToString(" ")}
+        reply=${'$'}(/usr/bin/curl --disable --fail --silent --show-error --max-time 3 --noproxy '*' --proto '=https' \
+            --cacert ${issuerCa.target} --write-out ' p0-status=%{http_code}' \
+            '${GuestIdentitySiteInputs.ISSUER}/.well-known/openid-configuration')
+        case "${'$'}reply" in
+            *'"issuer":"${GuestIdentitySiteInputs.ISSUER}"'*' p0-status=200') exit 0 ;;
+            *) exit 1 ;;
+        esac
+    """.trimIndent())
+
     // These r10 declarations have no guest HTTP actuator. In particular there is no host broker
     // socket to mount, and a manual/non-HTTP service must not be replaced by a success response.
     internal val unselectedControls = mapOf(
@@ -69,8 +83,8 @@ internal object GuestIngressWiring {
     }
 
     /** Apply to the selected guest GraphFragments before closure validation, runtime projection,
-     * rendering, and PKI/input inventory. Both INSTALL and RESTORE keep their original processes
-     * and dependency ordering. New peer declarations do not imply new startup dependencies. */
+     * rendering, and PKI/input inventory. Keep process membership and existing dependencies in
+     * both phases; Firefly SSO additionally waits for the Caddy issuer it discovers on startup. */
     fun project(fragments: List<GraphFragment>): List<GraphFragment> {
         val manifest = selectedManifest(fragments) ?: return fragments
         val caddy = requireNotNull(proxy(fragments))
@@ -136,14 +150,26 @@ internal object GuestIngressWiring {
             }
         }
         val aliases = (issuerAliases + callerAliases).map { it.copy(host = guestHost(it.host)) }.distinct()
+        val readiness = if (issuerAliases.isEmpty()) reader.readiness else {
+            require(issuerAliases == listOf(RuntimeNetworkAlias(issuerAlias.network, "auth.datamancy.net")) &&
+                issuerCa in mounts.values && reader.readinessHttpPort == null &&
+                reader.readiness in listOf(adminReady, issuerReady)) { "Unexpected r3 guest issuer readiness shape" }
+            require(listOf(caddy.install, caddy.restore).all { phase ->
+                "keycloak" in phase.dependencies.getValue(reader.id)
+            }) { "The guest issuer must wait for Keycloak" }
+            issuerReady
+        }
         val projected = caddy.copy(providers = providers.toList(), providerNetworks = networks,
             providerProcesses = endpoints, networks = (caddy.networks + routeNetworks).distinct(),
             inputs = inputs.values.toList(), processes = caddy.processes.map { process ->
                 if (process != reader) process else process.copy(networks = (reader.networks + routeNetworks).distinct(),
-                    networkAliases = aliases, files = mounts.values.toList())
+                    networkAliases = aliases, files = mounts.values.toList(), readiness = readiness)
             }).validate()
+        val fireflyUsesIssuer = issuerAlias in aliases && routes.any { (product, route) ->
+            product == "firefly-iii" && route.special == "finance" && route.process == "firefly-sso"
+        }
         return fragments.map { fragment ->
-            when {
+            val wired = when {
                 fragment == caddy -> projected
                 identityExport != null && fragment.product == identityExport.product -> identityExport
                 fragment.product in scopedExports -> fragment.copy(exportedInputs =
@@ -160,6 +186,26 @@ internal object GuestIngressWiring {
                     }).validate()
                 else -> fragment
             }
+            if (wired.product == "firefly-iii" && fireflyUsesIssuer) requireFireflyIssuer(wired) else wired
         }
+    }
+
+    private fun requireFireflyIssuer(fragment: GraphFragment): GraphFragment {
+        require(fragment.product == "firefly-iii" && fragment.id == "private-firefly-iii" && fragment.revision == 5)
+        val sso = fragment.processes.single { it.id == "firefly-sso" }
+        require(!sso.oneShot && sso.userId == 65532 && sso.groupId == 65532 && sso.artifact == "firefly-sso" &&
+            sso.entrypoint == "/bin/oauth2-proxy" && sso.command.isEmpty() && sso.environmentFile == "firefly-sso.env" &&
+            sso.readiness.isEmpty() && sso.readinessHttpPort == 4180 && sso.readinessHttpPath == "/ready" &&
+            issuerCa in sso.files && issuerAlias.network in sso.networks &&
+            "caddy" in fragment.providerProcesses["caddy"].orEmpty()) { "Unexpected guest Firefly issuer client" }
+        fun afterIssuer(phase: FragmentPhaseGraph): FragmentPhaseGraph {
+            val dependencies = phase.dependencies.getValue(sso.id)
+            val original = listOf("firefly", "keycloak")
+            require(dependencies == original || dependencies == original + "caddy") {
+                "Unexpected guest Firefly SSO dependencies"
+            }
+            return phase.copy(dependencies = phase.dependencies + (sso.id to (original + "caddy")))
+        }
+        return fragment.copy(install = afterIssuer(fragment.install), restore = afterIssuer(fragment.restore)).validate()
     }
 }

@@ -159,7 +159,8 @@ internal object SeafileRuntime {
         files["schema.py"] = files.getValue("schema.py")
             .replace("user='seafile',password=", "user='seafile_migrate',password=")
             .replace("password=os.environ['SEAFILE_MYSQL_DB_PASSWORD'],database=name)",
-                "password=os.environ['SEAFILE_MYSQL_DB_PASSWORD'],database=name,ssl={'ca':'/run/secrets/mariadb-ca.pem'},ssl_verify_cert=True,ssl_verify_identity=True)")
+                // With the explicit verification flags PyMySQL rebuilds its SSL dict from ssl_ca.
+                "password=os.environ['SEAFILE_MYSQL_DB_PASSWORD'],database=name,ssl_ca='/run/secrets/mariadb-ca.pem',ssl_verify_cert=True,ssl_verify_identity=True)")
         files["seahub-settings.py"] = files.getValue("seahub-settings.py")
             .replace("'USER':'seafile'", "'USER':'seafile_runtime'")
             .replace("https://office:8443/", "https://$officeHost/")

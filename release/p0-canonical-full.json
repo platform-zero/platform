@@ -12,5 +12,5 @@
     "v2/postgres/r1", "v3/prometheus/r2", "v3/qbittorrent/r1", "v3/seafile/r2",
     "v3/searxng/r1", "v3/sogo/r2", "v3/synapse/r1", "v3/valkey/r2"
   ],
-  "imageFileCapabilities": {"caddy": ["NET_BIND_SERVICE"]}
+  "imageFileCapabilities": {"caddy": ["NET_BIND_SERVICE"], "firefly-native-api": ["NET_BIND_SERVICE"]}
 }

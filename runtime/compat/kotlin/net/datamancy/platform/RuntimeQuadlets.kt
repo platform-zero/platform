@@ -92,7 +92,7 @@ internal object RuntimeQuadlets {
                     networkName = { "${network(it)}.network" }, envPath = ::inputPath,
                     fileMount = { "Volume=${inputPath(it.file)}:${it.target}:ro,rprivate" },
                     volumeMount = { "Volume=/var/lib/p0/volumes/${it.volume}:${it.target}:rw,rprivate" },
-                    args = processArgs(p))
+                    args = processArgs(p), scopedAliases = guestNetworkAliases(p))
                 service(if (p.id == rssEnrollment) "ExecStartPre=/usr/libexec/p0/rss-token-handoff\n"
                     else if (p.oneShot) "" else buildString {
                     val check = p.readinessHttpPort?.let { listOf("http", "$it", p.readinessHttpPath) }
@@ -117,20 +117,29 @@ internal object RuntimeQuadlets {
         return GuestQuadlets(files, order.map { "p0v3-${spec.name}-$it.service" }, initializers)
     }
 
+    // Podman 5.4's global --network-alias overrides aliases supplied on individual networks.
+    // Keep the short process name on every declared edge, without exporting scoped names to others.
+    internal fun guestNetworkAliases(p: RuntimeProcess): Map<String,List<String>>? {
+        if (p.networkAliases.isEmpty()) return null
+        require(p.networkAliases.all { it.network in p.networks })
+        return p.networks.associateWith { n -> (listOf(p.id) + p.networkAliases.filter { it.network == n }.map { it.host }).distinct() }
+    }
+
     private fun processArgs(p: RuntimeProcess) = listOf("--memory=${p.memoryMiB}m", "--pids-limit=512",
         "--stop-timeout=30", "--image-volume=ignore")
 
     private fun StringBuilder.container(spec: PrivateDeploymentSpec, p: RuntimeProcess, containerName: String,
         image: String, globals: List<String>, networkName: (String) -> String, envPath: (String) -> String,
         fileMount: (RuntimeFile) -> String, volumeMount: (RuntimeMount) -> String,
-        args: List<String>, labels: String = "") {
+        args: List<String>, labels: String = "", scopedAliases: Map<String,List<String>>? = null) {
         append("[Container]\nImage=$image\nContainerName=$containerName\n")
         if (globals.isNotEmpty()) append("GlobalArgs=${globals.joinToString(" ")}\n")
         for (network in p.networks) {
-            val aliases = p.networkAliases.filter { it.network == network }.map { "alias=${it.host}" }
+            val aliases = (scopedAliases?.getValue(network) ?: p.networkAliases.filter { it.network == network }.map { it.host }).map { "alias=$it" }
             append("Network=${networkName(network)}${if (aliases.isEmpty()) "" else ":" + aliases.joinToString(",")}\n")
         }
-        append("NetworkAlias=${p.id}\nPull=never\nReadOnly=true\nNoNewPrivileges=true\nDropCapability=all\n")
+        if (scopedAliases == null) append("NetworkAlias=${p.id}\n")
+        append("Pull=never\nReadOnly=true\nNoNewPrivileges=true\nDropCapability=all\n")
         append("User=${p.userId}:${p.groupId}\n")
         p.capabilities.forEach { append("AddCapability=$it\n") }
         append("Label=io.p0v3.private-deployment=${spec.name}\n")

@@ -1,15 +1,17 @@
-"""Fixed Mastodon v4.7.4/Sidekiq8.1.6/SUJ8.1.0 broker source regressions; unexecuted."""
+"""Fixed Mastodon v4.7.4/Sidekiq8.1.6/SUJ8.1.0 broker source regressions."""
 if not __debug__:
     raise SystemExit('Optimized test imports forbidden')
 import hashlib
 import importlib.util
+import os
 from pathlib import Path
 import socket
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
-SOURCE = Path(__file__).resolve().parents[1] / 'src/main/resources/runtime/mastodon_redis_bridge.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'runtime/compat/resources/mastodon_redis_bridge.py'
 spec = importlib.util.spec_from_file_location('mastodon_native_redis_bridge', SOURCE)
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
@@ -63,6 +65,88 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
                           [b'SCAN', b'0', b'MATCH', b'uniquejobs:*', b'COUNT', b'999999']):
             with self.subTest(operation=operation[0]):
                 with self.assertRaises(ValueError): profile.check(operation)
+
+    def test_pinned_native_approval_and_sidekiq_cleanup_keys(self):
+        profile = self.profile()
+        for operation in ([b'INCRBY', b'activity:accounts:local:1775001600', b'1'],
+                          [b'PFADD', b'activity:logins:1775001600', b'12'],
+                          [b'PFCOUNT', b'activity:logins:1775001600', b'activity:logins:14'],
+                          [b'HGET', b'account:12:regeneration', b'status'],
+                          [b'SET', b'process_cleanup', b'1', b'NX', b'EX', b'60']):
+            command = profile.check(operation)
+            native = profile.backend_args(command, operation)
+            prefix = b'p0v3-mastodon-q-abcdef123456:native:'
+            self.assertEqual(native[1], prefix + operation[1])
+            if command == 'PFCOUNT':
+                self.assertEqual(native[2], prefix + operation[2])
+            else:
+                self.assertEqual(native[2:], operation[2:])
+        ordinary = [b'SET', b'cache:x', b'activity:logins:14']
+        self.assertEqual(ordinary, profile.backend_args(profile.check(ordinary), ordinary))
+        for operation in ([b'GET', b'activity:accounts:remote:3'], [b'PFADD', b'activity:logins:foreign', b'1'],
+                          [b'HGET', b'account:42:other', b'status'], [b'HGET', b'account:0:regeneration', b'x'],
+                          [b'GET', b'process_cleanup'], [b'SET', b'process_cleanup', b'persistent'],
+                          [b'GET', prefix + b'activity:accounts:local:3'],
+                          [b'PFCOUNT', b'activity:logins:1775001600', b'app:erp:secret'],
+                          [b'EVALSHA', self.sha.encode(), b'1', b'account:42:regeneration']):
+            with self.assertRaises(ValueError):
+                profile.check(operation)
+
+    def test_release_custody_is_scoped_and_secrets_remain_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            release = Path(directory, 'mastodon-redis-bridge.json')
+            release.write_bytes(b'{}'); release.chmod(0o444)
+            # Use the actual descriptor stat, substituting the guest root and runtime UID.
+            fstat = os.fstat
+
+            def root_owned(fd):
+                observed = list(fstat(fd))
+                observed[4:6] = [0, 0]
+                return os.stat_result(observed)
+
+            with patch.object(bridge, 'CONFIG', str(release)), patch.object(bridge.os, 'fstat', root_owned), \
+                    patch.object(bridge.os, 'getuid', return_value=1000):
+                self.assertEqual(b'{}', bridge.release_asset(str(release), 2))
+                with self.assertRaises(ValueError):
+                    bridge.private(str(release))
+                with self.assertRaises(ValueError):
+                    bridge.release_asset(str(release), 1)
+                hardlink = Path(directory, 'second.json')
+                hardlink.hardlink_to(release)
+                with self.assertRaises(ValueError):
+                    bridge.release_asset(str(release), 2)
+                hardlink.unlink(); hardlink.symlink_to(release)
+                with self.assertRaises(OSError):
+                    bridge.release_asset(str(hardlink), 2)
+                release.chmod(0o644)
+                with self.assertRaises(ValueError):
+                    bridge.release_asset(str(release), 2)
+            with self.assertRaises(ValueError):
+                bridge.private(str(release))
+            release.chmod(0o400)
+            self.assertEqual(b'{}', bridge.private(str(release)))
+
+    def test_info_requires_native_and_compat_versions_and_sanitizes(self):
+        native = (b'redis_version:7.2.4\r\nvalkey_version:7.2.15\r\nloading:0\r\n'
+                  b'role:master\r\n# Keyspace\r\ndb0:keys=42\r\n')
+
+        def observed(info):
+            consumer, provider = socket.socketpair()
+            with consumer, provider:
+                provider.sendall(b'$' + str(len(info)).encode() + b'\r\n' + info + b'\r\n')
+                result = bridge.bounded_info(consumer, b'7.2.15')
+                self.assertEqual((b'*', [b'INFO']), bridge.read_frame(provider)[:2])
+                return result
+
+        safe = observed(native)
+        self.assertIn(b'redis_version:7.2.4', safe)
+        self.assertNotIn(b'valkey_version', safe)
+        self.assertNotIn(b'db0:', safe)
+        for changed in (native.replace(b'7.2.15', b'7.2.16'), native.replace(b'7.2.4', b'7.2.15'),
+                        native.replace(b'loading:0', b'loading:1'), native.replace(b'role:master', b'role:slave'),
+                        native + b'valkey_version:7.2.15\r\n'):
+            with self.assertRaises(ValueError):
+                observed(changed)
 
     def test_hello_sanitizes_global_provider_id_and_refuses_modules(self):
         values = [b'server', b'valkey', b'version', b'8.1.1', b'proto', b'3',

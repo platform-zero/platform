@@ -148,6 +148,11 @@ internal object LiveKitRuntime {
         events { worker_connections 512; }
         http {
           access_log off;
+          client_body_temp_path /tmp/client_body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
           map ${'$'}http_upgrade ${'$'}connection_upgrade { default upgrade; '' close; }
           server {
             listen 8080;

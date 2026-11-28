@@ -69,14 +69,16 @@ internal object CanonicalGuestCompiler {
             val specs = boot.map { fragment ->
                 val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
                 if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
-                    it.copy(readiness = HulyRuntime.guestProbe(it.id, it.readiness))
+                    if (it.id in setOf("huly-redpanda", "huly-redpanda-acl")) HulyGuestRedpanda.project(it)
+                    else it.copy(readiness = HulyRuntime.guestProbe(it.id, it.readiness))
                 }) else if (fragment.id == "private-mastodon-shared-redis-bridge" && fragment.revision == 5) {
                     // r5's two Rails runners retained Bundler's arguments after switching the entrypoint to tini.
                     // Reuse the daemon's actual launcher for those runners; never invoke a shell builtin as argv[0].
                     val daemon = spec.processes.single { it.id == "mastodon" }; val launcher = daemon.command.take(2)
                     require(daemon.entrypoint == "/usr/bin/tini" && launcher == listOf("--", "/usr/local/bundle/bin/bundle"))
                     spec.copy(processes = spec.processes.map { p ->
-                        if (p.id !in setOf("mastodon-fresh-users", "mastodon-rss-feature")) p else {
+                        if (p.id == "mastodon-redis-bridge") GuestMastodonRedisBridgeReadiness.project(p)
+                        else if (p.id !in setOf("mastodon-fresh-users", "mastodon-rss-feature")) p else {
                             require(p.oneShot && p.entrypoint == daemon.entrypoint && p.command.take(3) == listOf("exec", "rails", "runner"))
                             p.copy(command = launcher + p.command)
                         }

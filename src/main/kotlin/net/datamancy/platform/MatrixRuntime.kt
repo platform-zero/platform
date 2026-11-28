@@ -72,6 +72,11 @@ internal object MatrixRuntime {
         http {
           include /etc/nginx/mime.types;
           access_log off;
+          client_body_temp_path /tmp/client_body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
           server {
             listen 8080;
             root /app;
