@@ -2,20 +2,21 @@
 import copy
 import hashlib
 import io
+import importlib.util
 import json
 import os
 from pathlib import Path
 import struct
 import tempfile
-import types
 import unittest
 from unittest.mock import Mock, patch
 
 
 def module(name):
     path = Path(__file__).parents[1] / 'runners' / (name + '.py')
-    result = types.ModuleType(name)
-    exec(compile(path.read_text(), str(path), 'exec'), result.__dict__)
+    spec = importlib.util.spec_from_file_location(name, path)
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
     return result
 
 
