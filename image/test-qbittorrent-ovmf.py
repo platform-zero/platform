@@ -184,7 +184,7 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     root, bundle, key, work = (p.resolve() for p in (a.root, a.bundle, a.key, a.work))
-    preflight(work.parent, idle_swap_mib=512, proof_gib=14)
+    preflight(work.parent, proof_gib=14)
     work.mkdir(mode=0o700)
     call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, key])
     manifest = digest(bundle / 'bundle.json')

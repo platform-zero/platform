@@ -88,7 +88,7 @@ def main():
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-    seed['preflight'](work.parent, idle_swap_mib=512)
+    seed['preflight'](work.parent)
     work.mkdir(mode=0o700)
     proof(work, root, bundle, key)
 

@@ -113,7 +113,7 @@ def main():
     a = parser.parse_args()
     root, work = a.root.resolve(strict=True), a.work.absolute()
     need(not any(c in str(p) for p in (root, work) for c in ',\n'), 'invalid QEMU path')
-    seed['preflight'](work.parent, idle_swap_mib=512)
+    seed['preflight'](work.parent)
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 

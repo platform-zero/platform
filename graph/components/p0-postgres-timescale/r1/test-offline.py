@@ -126,7 +126,7 @@ class Offline(unittest.TestCase):
         blocked = Mock(side_effect=RuntimeError('resource refusal'))
         with self.assertRaisesRegex(RuntimeError, 'resource refusal'):
             orchestrate.issue('worker-a', path, None, blocked)
-        blocked.assert_called_once_with(self.tmp, idle_swap_mib=512, proof_gib=16)
+        blocked.assert_called_once_with(self.tmp, proof_gib=16)
         self.assertFalse(path.exists())
         with self.assertRaisesRegex(SystemExit, 'stopped worker A'):
             orchestrate.issue('worker-b', path, None, blocked)

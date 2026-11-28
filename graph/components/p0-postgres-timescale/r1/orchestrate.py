@@ -18,7 +18,6 @@ from compare import WORKER_ID, compare, digest, load, unique_json
 ROOT = RECIPE.parents[3]
 WORKERS = ('worker-a', 'worker-b')
 GATE_GIB = 16
-IDLE_SWAP_MIB = 512
 
 
 def ticket(worker, now, lock_hash):
@@ -42,7 +41,7 @@ def issue(worker, destination, previous, preflight, now=time.time):
     if previous is not None:
         load(previous, 'worker-a')
     # Use exactly the existing appliance VM admission implementation and thresholds.
-    preflight(destination.parent, idle_swap_mib=IDLE_SWAP_MIB, proof_gib=GATE_GIB)
+    preflight(destination.parent, proof_gib=GATE_GIB)
     data = ticket(worker, int(now()), digest(RECIPE / 'inputs.lock.json'))
     with destination.open('x') as f:
         json.dump(data, f)
@@ -76,7 +75,7 @@ def main():
     else:
         preflight = runpy.run_path(str(ROOT / 'image/test-appliance-seed.py'))['preflight']
         if a.cmd == 'preflight':
-            preflight(a.workspace, idle_swap_mib=IDLE_SWAP_MIB, proof_gib=GATE_GIB)
+            preflight(a.workspace, proof_gib=GATE_GIB)
         else:
             issue(a.worker, a.ticket, a.stopped_worker_a_output, preflight)
 

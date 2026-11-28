@@ -31,7 +31,7 @@ def main():
     root, bundle, key, work = (p.resolve() for p in (a.root, a.bundle, a.key, a.work))
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-    seed['preflight'](work.parent, idle_swap_mib=512, proof_gib=6)
+    seed['preflight'](work.parent, proof_gib=6)
     work.mkdir(mode=0o700)
     call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, key])
     manifest = digest(bundle / 'bundle.json')
