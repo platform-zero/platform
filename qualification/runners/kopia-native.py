@@ -127,12 +127,14 @@ def restore_admission(request, receipt, execute, controller_owner=0):
         name = member["member"]["name"]
         if not re.fullmatch(re.escape(target_id) + r"-[a-z][a-z0-9-]{0,23}", name):
             raise ValueError("foreign recovered member")
-        # The native import marker and original-source binding, not a generic initializer
-        # stripping heuristic, establish that no bootstrap process was replayed.
+        # A completed import establishes the volume lineage, not which processes ran.
         marker = ("p0v3-native-volume-import-v1\n" + member["runtimeFingerprint"] + "\n" + request["context"]["receiptSha256"] + "\n").encode()
         for suffix in ("intent", "complete"):
             if private_file(runtime / name / ("runtime.import." + suffix)) != marker:
                 raise ValueError("native imported lineage changed")
+    # Preserve the identity of source initializers even if a restored spec reclassifies one.
+    original_initializers = {(m['member']['name'].removeprefix(receipt['generation'] + '-'), p['id'])
+                             for m in source['members'] for p in m['spec']['processes'] if p.get('oneShot')}
     observations = []
     for bundle, digest, generation in ((source, receipt["bundleSha256"], receipt["generation"]), (target, target_hash, target_id)):
         result = execute([str(controller / "bin/p0-v3-platform"), "release", "generation-audit", generation, digest],
@@ -142,12 +144,20 @@ def restore_admission(request, receipt, execute, controller_owner=0):
             raise ValueError("live restore audit failed")
         observed = json.loads(result.stdout)
         expected = {m["member"]["name"]: m for m in bundle["members"]}
-        if observed["id"] != generation or observed["bundleSha256"] != digest or {m["name"] for m in observed["members"]} != set(expected):
+        if (not expected or len(observed['members']) != len(expected) or len(bundle['members']) != len(expected) or
+                observed['id'] != generation or observed['bundleSha256'] != digest or
+                {m['name'] for m in observed['members']} != set(expected)):
             raise ValueError("foreign live generation audit")
         for member in observed["members"]:
             pin = expected[member["name"]]
-            if member["fingerprint"] != pin["runtimeFingerprint"] or {p["id"] for p in member["statuses"]} != {p["id"] for p in pin["spec"]["processes"]}:
-                raise ValueError("live process cohort differs")
+            processes = pin['spec']['processes']
+            ids = {p['id'] for p in processes}
+            if (member['fingerprint'] != pin['runtimeFingerprint'] or len(ids) != len(processes) or
+                    len(member['statuses']) != len(ids) or {p['id'] for p in member['statuses']} != ids):
+                raise ValueError('live process cohort differs')
+            if generation == target_id and any(p.get('oneShot', False) is not False or
+                    (member['name'].removeprefix(target_id + '-'), p['id']) in original_initializers for p in processes):
+                raise ValueError('restored initializer was not retired')
             if generation == receipt["generation"] and (not member["maintenanceId"] or any(p["state"] not in ("exited", "completed") for p in member["statuses"])):
                 raise ValueError("source isolation not established")
         observations.append(observed)
