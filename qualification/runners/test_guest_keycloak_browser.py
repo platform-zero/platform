@@ -1,0 +1,222 @@
+"""Offline host unit regressions only; no guest/Chromium/application pass evidence.
+
+python3 -IB -m unittest discover \
+  -s qualification/runners -p test_guest_keycloak_browser.py -v
+"""
+import json
+import os
+from pathlib import Path
+import ssl
+import stat
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import guest_keycloak_browser as runner
+
+
+FAKE_CA = b'-----BEGIN CERTIFICATE-----\nZmljdHVyZQ==\n-----END CERTIFICATE-----\n'
+SUBJECT = 'a1a2a3a4-a5a6-47a8-9819-aabbccddeeff'
+SITE = {'schemaVersion': 1, 'disposable': True, 'ownerLogin': runner.LOGIN, 'ownerEmail': runner.EMAIL,
+        'subject': SUBJECT, 'caSha256': runner.sha(FAKE_CA)}
+INITIAL = 'a' * 64
+REPLACEMENT = 'b' * 64
+DUMMY_SEED = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA'
+
+
+class HostOnlyTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir=os.environ.get('P0_BROWSER_UNIT_SCRATCH'), prefix='keycloak-unit-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.root.chmod(0o700)
+        self.put('site.json', SITE, 0o400)
+        self.put('identity-ca.pem', FAKE_CA)
+        self.put('initial.txt', f'login=labowner\ninitial-password={INITIAL}\n', 0o400)
+        self.put('replacement.txt', REPLACEMENT + '\n')
+
+    def put(self, name, content, mode=0o600):
+        dest = self.root / name
+        if isinstance(content, dict):
+            content = json.dumps(content)
+        if isinstance(content, str):
+            content = content.encode()
+        if dest.exists():
+            dest.chmod(0o600)
+        dest.write_bytes(content)
+        dest.chmod(mode)
+        return dest
+
+    def test_private_modes_links_and_concurrent_lock(self):
+        with runner.fixture(self.root) as fd:
+            self.assertEqual(runner.site_inputs(fd), (SITE, FAKE_CA))
+            with self.assertRaises(BlockingIOError), runner.fixture(self.root):
+                self.fail('exclusive fixture lock was bypassed')
+            self.put('porous', b'dummy', 0o644)
+            os.link(self.root / 'identity-ca.pem', self.root / 'hardlink')
+            (self.root / 'symlink').symlink_to('replacement.txt')
+            os.mkfifo(self.root / 'fifo', 0o600)
+            for name in ('porous', 'identity-ca.pem', 'hardlink', 'symlink', 'fifo'):
+                with self.subTest(name=name), self.assertRaises((OSError, RuntimeError)):
+                    runner.private(fd, name)
+        self.root.chmod(0o750)
+        with self.assertRaises(RuntimeError), runner.fixture(self.root):
+            self.fail('fixture permissions were not enforced')
+
+    def test_only_disposable_projection_and_matching_single_ca(self):
+        with runner.fixture(self.root) as fd:
+            for field, value in (('ownerLogin', 'owner'), ('ownerEmail', 'not-the-fixture@p0.invalid'),
+                                 ('disposable', 1), ('disposable', False), ('subject', 'wrong'),
+                                 ('caSha256', '0' * 64), ('url', 'https://unused.invalid/')):
+                self.put('site.json', {**SITE, field: value})
+                with self.subTest(field=field), self.assertRaises(RuntimeError):
+                    runner.site_inputs(fd)
+            self.put('identity-ca.pem', FAKE_CA * 2)
+            self.put('site.json', {**SITE, 'caSha256': runner.sha(FAKE_CA * 2)})
+            with self.assertRaises(RuntimeError):
+                runner.site_inputs(fd)
+
+    def test_initial_credentials_are_phase_local_and_exact(self):
+        with runner.fixture(self.root) as fd:
+            self.assertEqual(runner.credentials(fd, SITE, 'first-use'), (INITIAL, REPLACEMENT, None))
+            self.put('initial.txt', f'login=labowner\ninitial-password={REPLACEMENT}\n')
+            with self.assertRaises(RuntimeError):
+                runner.credentials(fd, SITE, 'first-use')
+            self.put('initial.txt', f'login=owner\ninitial-password={INITIAL}\n')
+            with self.assertRaises(RuntimeError):
+                runner.credentials(fd, SITE, 'first-use')
+
+    def test_first_intent_is_durable_gate_even_when_first_network_effect_fails(self):
+        fake_browser = self.put('binary', b'\x7fELF fixture, never launched', mode=0o700)
+        check = Mock(side_effect=RuntimeError('dummy preflight failure'))
+        stage = ['']
+        with runner.fixture(self.root) as fd, patch.object(runner, 'browser_pipe') as driver, \
+                patch.object(runner, 'bind_namespace'), patch.object(runner, 'trust_context'), \
+                patch.object(runner, 'local_command'), patch.object(runner, 'issuer_discovery', check), \
+                patch.object(runner.os, 'fsync', wraps=os.fsync) as sync:
+            args = (self.root, fd, 'first-use', fake_browser, runner.sha(fake_browser.read_bytes()), self.root, stage)
+            with self.assertRaisesRegex(RuntimeError, 'dummy preflight failure'):
+                runner.execute(*args)
+            self.assertEqual(stage, ['private issuer discovery'])
+            self.assertGreaterEqual(sync.call_count, 2)  # intent file and fixture directory
+            intent_path = self.root / 'first-use.intent.json'
+            before = intent_path.read_bytes()
+            self.assertEqual(stat.S_IMODE(intent_path.stat().st_mode), 0o600)
+            self.assertEqual(json.loads(before), runner.intent_for(SITE, 'first-use'))
+            with self.assertRaisesRegex(RuntimeError, 'already exists'):
+                runner.execute(*args)
+            self.assertEqual(intent_path.read_bytes(), before)
+            self.assertFalse((self.root / 'first-use.result.json').exists())
+            self.assertFalse((self.root / 'enrolled-totp.json').exists())
+            self.assertEqual(check.call_count, 1)
+            driver.assert_not_called()
+
+    def test_repeat_credential_admission_requires_completed_original_fixture(self):
+        (self.root / 'initial.txt').unlink()  # cannot accidentally load it
+        intent = runner.intent_for(SITE, 'first-use')
+        raw = self.put('first-use.intent.json', intent).read_bytes()
+        self.put('enrolled-totp.json', {'seed': DUMMY_SEED, 'firstUseIntentSha256': runner.sha(raw)})
+        with runner.fixture(self.root) as fd:
+            with self.assertRaises(FileNotFoundError):
+                runner.credentials(fd, SITE, 'reboot')
+            # Synthetic predecessor fixture for admission checks only.
+            self.put('first-use.result.json', runner.result_for(intent, runner.sha(raw)))
+            for phase in ('reboot', 'restore'):
+                self.assertEqual(runner.credentials(fd, SITE, phase), (REPLACEMENT, None, DUMMY_SEED))
+            with self.assertRaises(RuntimeError):
+                runner.credentials(fd, {**SITE, 'caSha256': '1' * 64}, 'restore')
+            self.put('enrolled-totp.json', {'seed': DUMMY_SEED, 'firstUseIntentSha256': '0' * 64})
+            with self.assertRaises(RuntimeError):
+                runner.credentials(fd, SITE, 'reboot')
+
+    def test_loopback_only_namespace(self):
+        lo = {'ifname': 'lo', 'flags': ['LOOPBACK', 'UP']}
+        self.assertTrue(runner.loopback_only([lo]))
+        self.assertFalse(runner.loopback_only([lo, {'ifname': 'eth0', 'flags': []}]))
+        self.assertFalse(runner.loopback_only([{'ifname': 'lo', 'flags': ['LOOPBACK']}]))
+
+    def test_chromium_sandbox_and_clean_environment_options(self):
+        subprocess.run(['/usr/bin/node', '--check'], input=runner.BROWSER_DRIVER.encode(), check=True, timeout=10)
+        self.assertIn('chromiumSandbox: true', runner.BROWSER_DRIVER)
+        self.assertIn('ignoreHTTPSErrors: false', runner.BROWSER_DRIVER)
+        self.assertNotIn('--no-sandbox', runner.BROWSER_DRIVER)
+        self.assertNotIn('--ignore-certificate', runner.BROWSER_DRIVER)
+        with patch.dict(os.environ, {'DEBUG': 'pw:api', 'HTTPS_PROXY': 'unused.invalid',
+                                     'NODE_EXTRA_CA_CERTS': '/wrong-ca.pem'}):
+            with runner.isolated_environment(self.root) as paths:
+                self.assertTrue(all(path.is_relative_to(self.root) for path in paths))
+                self.assertFalse({'DEBUG', 'HTTPS_PROXY', 'NODE_EXTRA_CA_CERTS'} & os.environ.keys())
+            self.assertEqual(os.environ['DEBUG'], 'pw:api')
+
+    def test_real_offline_ca_trust_preparation_without_connections(self):
+        ca = self.root / 'isolated-ca.pem'
+        key = self.root / 'ephemeral-key.pem'
+        subprocess.run(['/usr/bin/openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+                        '-days', '1', '-subj', '/CN=offline-unit-only', '-addext',
+                        'basicConstraints=critical,CA:TRUE', '-keyout', key, '-out', ca],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        trust = runner.trust_context(ca)
+        self.assertTrue(trust.check_hostname)
+        self.assertEqual(trust.verify_mode, ssl.CERT_REQUIRED)
+        self.assertEqual(trust.cert_store_stats(), {'x509': 1, 'crl': 0, 'x509_ca': 1})
+        with runner.isolated_environment(self.root) as dbs:
+            runner.empty_nss(dbs)
+            runner.install_ca(dbs, ca)
+            for db in dbs:
+                certs = runner.local_command('/usr/bin/certutil', '-L', '-d', f'sql:{db}')
+                self.assertEqual([line.split() for line in certs.splitlines() if b'C,,' in line],
+                                 [[b'disposable-p0-site', b'C,,']])
+
+    def test_browser_enrollment_cannot_submit_without_persisted_custody(self):
+        from contextlib import nullcontext
+
+        pipe = Mock()
+        pipe.receive.return_value = {'seed': DUMMY_SEED}
+        preserve = Mock(side_effect=OSError('dummy custody write failure'))
+        helper = Mock()
+        with patch.object(runner, 'browser_pipe', return_value=nullcontext(pipe)), self.assertRaises(OSError):
+            runner.browser_journey('module-not-loaded', 'browser-not-launched', helper, INITIAL, REPLACEMENT,
+                                   None, preserve, [''])
+        preserve.assert_called_once_with(DUMMY_SEED)
+        helper.totp.assert_not_called()
+        pipe.send.assert_called_once_with({'username': runner.LOGIN, 'password': INITIAL, 'replacement': REPLACEMENT})
+
+    def test_browser_pipe_framing_offline(self):
+        with subprocess.Popen(['/usr/bin/node', '-e', 'process.stdin.once("data", () => '
+                               'process.stdout.write("{\\\"unit\\\":1}\\n{\\\"unit\\\":2}\\n"))'],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+            pipe = runner.BrowserPipe(child)
+            pipe.send({'unitOnly': True})
+            child.stdin.close()
+            self.assertEqual(pipe.receive(3), {'unit': 1})
+            self.assertEqual(pipe.receive(3), {'unit': 2})
+            self.assertEqual(child.wait(timeout=3), 0)
+
+    def test_readback_rejects_lookalike_principal_and_anonymous_leak(self):
+        original = {'sub': SUBJECT, 'preferred_username': runner.LOGIN, 'email': runner.EMAIL}
+        bearer = 'test-memory-only-bearer'
+        trust = object()
+        for accepted, identified, denial in ((True, original, (401, b'{}')),
+                                             (False, {**original, 'sub': 'new-subject'}, (401, b'{}')),
+                                             (False, {**original, 'email': 'other@p0.invalid'}, (401, b'{}')),
+                                             (False, original, (302, b'')),
+                                             (False, original, (200, b'{}')),
+                                             (False, original, (403, json.dumps(original).encode()))):
+            with patch.object(runner, 'native_get', side_effect=[(200, json.dumps(identified).encode()), denial]) as get:
+                if accepted:
+                    runner.readback(trust, SITE, bearer)
+                    self.assertEqual([call.args for call in get.call_args_list],
+                                     [(trust, runner.USERINFO, bearer), (trust, runner.USERINFO)])
+                else:
+                    with self.assertRaises(RuntimeError):
+                        runner.readback(trust, SITE, bearer)
+
+    def test_reviewed_helper_totp_known_sha256_vector(self):
+        helper = runner.browser_helper()
+        with patch.object(helper.time, 'time', return_value=59):
+            self.assertEqual(helper.totp(DUMMY_SEED, 'sha256'), '119246')
+
+
+if __name__ == '__main__':
+    unittest.main()

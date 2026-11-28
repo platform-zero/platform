@@ -14,6 +14,12 @@ client provenance and scoped credentials. See [qualification interfaces](docs/au
 and [release criteria](RELEASE.md). Determine current gaps from source-bound evidence, not old README checklists. The logical Keykeeper case now selects the
 [private native OpenBao UI and CLI](docs/native-bao-acceptance.md), not the legacy server. The `keykeeper` case ID is retained for evidence compatibility; its [native policy examples](../graph/components/openbao/principals-v2/) live in the product graph. Running the current reference tests does not require the archived repository.
 
+## Which cases apply to the guest?
+
+Run `python3 qualification/scripts/guest-case-inventory.py` from the product checkout (or add `--json`). It joins the selected fragment **product IDs** to the existing manifest; it does not run an adapter or count a systemd unit as an application test. The full selection currently has 40 direct matches for its 42 entries, with 88 variants. Of these, 87 declare install and restore and have the referenced files. Portal and the Keycloak auth gateway have no direct manifest case. The OpenBao native case does not declare both phases; the separately named Bao UI/CLI journeys are not silently counted as a pass. Cross-product recovery and other suite targets stay visible in the JSON output but aren't extra guest services.
+
+For this appliance run the [fresh-site/reboot/cold-restore witness](../image/README.md) and the appropriate native, real-browser and client journeys against **disposable** site state. A case written for the old controller's origins, accounts or resource acquisition is not VM coverage until run with the actual private VM bindings. Never use the operator's account, MFA device, or production credentials to fill those gaps.
+
 ## Test categories
 
 Java 21 `test`/`check` are
