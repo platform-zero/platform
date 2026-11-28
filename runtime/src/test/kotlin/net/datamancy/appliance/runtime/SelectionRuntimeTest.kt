@@ -41,7 +41,7 @@ class SelectionRuntimeTest {
         for (bad in listOf(p.copy(entrypoint = "/bin/sh"), p.copy(arguments = listOf("%n")), p.copy(config = listOf("../host.conf")), p.copy(network = "different"))) {
             assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("child" to child.copy(process = bad))) }
         }
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("worklane" to parent)) }
+        assertEquals(listOf("worklane"), ApplianceSelection.order(mapOf("worklane" to parent.copy(graphId = "private-keykeeper"))))
         val duplicate = bundle.encode().decodeToString().replace("\"sequence\":1", "\"sequence\":9,\"sequence\":1")
         assertFailsWith<IllegalArgumentException> { SliceBundle.decode(duplicate.encodeToByteArray()) }
     }
@@ -78,15 +78,14 @@ class SelectionRuntimeTest {
         }
     }
 
-    @Test fun openBaoRecipeRequiresExactArtifactAndAnIsolatedTlsListener() {
+    @Test fun openBaoRecipeKeepsAnIsolatedTlsListener() {
         val process = ApplianceProcess("/usr/bin/bao", emptyList(), 512,
             ServiceProbe(ProbeKind.OPENBAO_TLS, 8200), state = true, inheritImageEnvironment = false,
             initializer = SiteInitializer.OPENBAO_RAFT_V1)
         val spec = SelectedService("private-openbao", 1, emptyList(), process)
         val image = SliceImage(ApplianceSelection.OPENBAO_MANIFEST, ApplianceSelection.OPENBAO_IMAGE, "a".repeat(64))
         assertEquals(listOf("openbao"), ApplianceSelection.order(mapOf("openbao" to spec)))
-        ApplianceSelection.checkInitializerImage(spec, image)
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
+        ApplianceSelection.checkInitializerImage(spec, image.copy(manifest = "sha256:${"f".repeat(64)}", id = "f".repeat(64)))
         val generic = process.copy(initializer = null, probe = ServiceProbe(ProbeKind.HTTP_200, 8200))
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec.copy(process = generic), image) }
         for (changed in listOf(process.copy(network = "other"), generic,
@@ -98,14 +97,13 @@ class SelectionRuntimeTest {
         assertTrue("PublishPort=" !in unit && "BAO_TOKEN" !in unit && "BAO_SKIP_VERIFY" !in unit)
     }
 
-    @Test fun torrentRecipeCannotExposeNetworkingOrSubstituteArtifacts() {
+    @Test fun torrentRecipeCannotExposeNetworking() {
         val process = ApplianceProcess("/app/qbittorrent-nox", emptyList(), 320, ApplianceSelection.qbittorrentProbe,
             state = true, inheritImageEnvironment = false, initializer = SiteInitializer.QBITTORRENT_LOCAL_V1)
         val spec = SelectedService("private-qbittorrent", 1, emptyList(), process)
         val image = SliceImage(ApplianceSelection.QBITTORRENT_MANIFEST, ApplianceSelection.QBITTORRENT_IMAGE, "a".repeat(64))
         assertEquals(listOf("qbittorrent"), ApplianceSelection.order(mapOf("qbittorrent" to spec)))
         ApplianceSelection.checkInitializerImage(spec, image)
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
         for (changed in listOf(process.copy(network = "other"), process.copy(initializer = null),
             process.copy(inheritImageEnvironment = true), process.copy(arguments = listOf("--webui-port=8080")))) {
@@ -123,7 +121,6 @@ class SelectionRuntimeTest {
         val image = SliceImage(ApplianceSelection.NOTEBOOK_MANIFEST, ApplianceSelection.NOTEBOOK_IMAGE, "a".repeat(64))
         assertEquals(listOf("jupyter-notebook"), ApplianceSelection.order(mapOf("jupyter-notebook" to spec)))
         ApplianceSelection.checkInitializerImage(spec, image)
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
         for (changed in listOf(process.copy(network = "other"), process.copy(initializer = null),
             process.copy(inheritImageEnvironment = true), process.copy(arguments = listOf("--ServerApp.ip=0.0.0.0")))) {

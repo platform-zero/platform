@@ -80,6 +80,7 @@ class SliceCompilerTest {
         for (name in listOf("Caddyfile", "p0-slice-caddy.container")) Files.copy(graph.resolve("caddy/r1/$name"), r2.resolve(name))
         Files.writeString(r2.resolve("fragment.yaml"), caddy.read().replace("P0 slice 1", "Graph update").replace("\"revision\": 1", "\"revision\": 2"))
         writeProfile(r2.resolve("fragment.yaml"), 2)
+        Files.writeString(profile, profile.read().replace("docker.io/library/caddy@", "mirror.example/library/caddy@"))
         val next = out.resolveSibling("next")
         compileSlice(args(next, "2"), ::materialize)
         val second = SliceBundle.decode(Files.readAllBytes(next.resolve("bundle/bundle.json")))
@@ -92,7 +93,7 @@ class SliceCompilerTest {
         rejectsGraph()
     }
 
-    @Test fun rejectsUnexpectedWorklaneSelection() = fixture {
+    @Test fun abi1RejectsReplacingAFixedMember() = fixture {
         Files.writeString(profile, profile.read().replace("\"caddy\":", "\"worklane\":"))
         rejectsGraph()
     }

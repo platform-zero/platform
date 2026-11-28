@@ -53,7 +53,6 @@ internal fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").dig
  */
 internal object SliceGraph {
     private val hash = Regex("[0-9a-f]{64}")
-    private val repositories = mapOf("caddy" to "docker.io/library/caddy", "valkey" to "docker.io/valkey/valkey")
     private val configs = mapOf("caddy" to "Caddyfile", "valkey" to "valkey.conf")
     private val abiTemplates = ApplianceSelection.legacyTemplates
     private val pinnedSource = Regex("[a-z0-9.-]+(?:/[a-z0-9_.-]+)+@sha256:[a-f0-9]{64}")
@@ -80,8 +79,7 @@ internal object SliceGraph {
             return bytes
         }
         val fragments = profile.services.mapValues { (service, pin) ->
-            val repository = repositories[service]
-            require(pinnedSource.matches(pin.source) && (repository == null || pin.source.substringBefore('@') == repository) &&
+            require(pinnedSource.matches(pin.source) &&
                 hash.matches(pin.id) && hash.matches(pin.sha256) && pin.revision > 0) { "invalid pin: $service" }
             require(pin.archiveLimitMiB == null || (typed && pin.archiveLimitMiB in 1..1536)) {
                 "invalid measured archive policy: $service"

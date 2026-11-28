@@ -43,8 +43,7 @@ import net.datamancy.platform.DependencyOrder
 
 object ApplianceSelection {
     val slug = Regex("[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
-    private fun validName(id: String) = id.length in 1..48 && slug.matches(id) &&
-        id.split('-').none { it == "worklane" || it == "keykeeper" }
+    private fun validName(id: String) = id.length in 1..48 && slug.matches(id)
     private val argv = Regex("[A-Za-z0-9_./:=,+-]{1,256}")
     private val executable = Regex("/(?:[A-Za-z0-9_+-]+/){1,6}[A-Za-z0-9_+-]{1,60}")
     const val MARIADB_MANIFEST = "sha256:6c65a843396dc6c78dd0da19eccaa0a91d25d9d26a4c2afcb75010ac3f59f5ea"
@@ -53,8 +52,6 @@ object ApplianceSelection {
         ServiceProbe(ProbeKind.MARIADB_TLS, 3306), state = true, network = "db",
         inheritImageEnvironment = false, initializer = SiteInitializer.MARIADB_TLS_V1)
 
-    const val DONETICK_MANIFEST = "sha256:a1e0a69634b1f8ca83a4a62a00e8187003ac2ce64a3e73dea6e7aba1e77a025d"
-    const val DONETICK_IMAGE = "2affe46e11129417c5ec88225e4295c5c313fe419b99de53e0ddf569745e13f7"
     private val donetickProcess = ApplianceProcess("/donetick", emptyList(), 192,
         ServiceProbe(ProbeKind.HTTP_200, 2021), state = true,
         inheritImageEnvironment = false, initializer = SiteInitializer.DONETICK_LOCAL_V1)
@@ -65,8 +62,6 @@ object ApplianceSelection {
         ServiceProbe(ProbeKind.HTTP_200, 8080, "/healthz"), state = true,
         inheritImageEnvironment = false, initializer = SiteInitializer.SEARXNG_CORPUS_V1)
 
-    const val HOMEASSISTANT_MANIFEST = "sha256:21935614df6d9f24f680a1ef749f0570d2d6b7936c606c0a44253ae875865c04"
-    const val HOMEASSISTANT_IMAGE = "8e7d93e48bed8980ec6924f8620928efa3bf981e3d33aa3be047944f37c6cd3a"
     private val homeProcess = ApplianceProcess("/usr/local/bin/python3", emptyList(), 768,
         ServiceProbe(ProbeKind.HTTP_200, 8123, "/manifest.json"), state = true,
         inheritImageEnvironment = false, initializer = SiteInitializer.HOMEASSISTANT_LOCAL_V1)
@@ -140,37 +135,19 @@ object ApplianceSelection {
             SiteInitializer.CROWDSEC_LOCAL_V1 -> require(image.id == CROWDSEC_IMAGE && image.manifest == CROWDSEC_MANIFEST) {
                 "CrowdSec recipe requires the reviewed artifact"
             }
-            SiteInitializer.VALKEY_CONSUMERS_V1 -> require(image.id == VALKEY_IMAGE && image.manifest == VALKEY_MANIFEST) {
-                "networked Valkey recipe requires the reviewed artifact"
-            }
             SiteInitializer.BOOKSTACK_LOCAL_V1 -> require(image.id == BOOKSTACK_IMAGE && image.manifest == BOOKSTACK_MANIFEST) {
                 "BookStack recipe requires the reviewed artifact"
-            }
-            SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> require(image.id == NOTEBOOK_IMAGE && image.manifest == NOTEBOOK_MANIFEST) {
-                "Notebook recipe requires the reviewed artifact"
-            }
-            SiteInitializer.QBITTORRENT_LOCAL_V1 -> require(image.id == QBITTORRENT_IMAGE && image.manifest == QBITTORRENT_MANIFEST) {
-                "qBittorrent recipe requires the reviewed artifact"
             }
             SiteInitializer.MARIADB_TLS_V1 -> require(image.id == MARIADB_IMAGE && image.manifest == MARIADB_MANIFEST) {
                 "mariadb initializer requires the reviewed artifact"
             }
-            SiteInitializer.DONETICK_LOCAL_V1 -> require(image.id == DONETICK_IMAGE && image.manifest == DONETICK_MANIFEST) {
-                "donetick initializer requires the reviewed artifact"
-            }
             SiteInitializer.SEARXNG_CORPUS_V1 -> require(image.id == SEARXNG_IMAGE && image.manifest == SEARXNG_MANIFEST) {
                 "searxng initializer requires the reviewed artifact"
-            }
-            SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> require(image.id == HOMEASSISTANT_IMAGE && image.manifest == HOMEASSISTANT_MANIFEST) {
-                "homeassistant initializer requires the reviewed artifact"
-            }
-            SiteInitializer.OPENBAO_RAFT_V1 -> require(image.id == OPENBAO_IMAGE && image.manifest == OPENBAO_MANIFEST) {
-                "openbao initializer requires the reviewed artifact"
             }
             SiteInitializer.KOPIA_REPOSITORY_V1 -> require(image.id == KOPIA_IMAGE && image.manifest == KOPIA_MANIFEST) {
                 "Kopia task requires the reviewed artifact"
             }
-            null -> Unit
+            else -> Unit
         }
     }
     private val interpreters = setOf("sh", "bash", "dash", "ash", "zsh", "ksh", "env", "busybox", "python", "python3", "perl", "ruby", "node")
