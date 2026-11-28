@@ -141,7 +141,10 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
 def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
          boot_seconds=150, observe_mount=False, *, cpus=2, observer_seconds=60, observer_args=(),
          independent=False, public_credentials=None, import_credentials=(), serial_project=None,
-         shutdown_seconds=35):
+         shutdown_seconds=35, site_format='raw'):
+    # Report-only experiments may use a new private qcow2 overlay above an image-only cache.
+    # Blank-disk and independent cold-restore witnesses always use standalone raw P0SITE.
+    need(site_format in ('raw', 'qcow2'), 'unsupported disposable site format')
     qmp = w / (name + '.sock')
     need(len(os.fsencode(qmp)) < 108, 'run path too long for QMP socket')
     variables = w / (name + '.vars.fd')
@@ -152,7 +155,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
             '-qmp', f'unix:{qmp},server=on,wait=off', '-serial', 'stdio' if serial_project else f'file:{serial}',
             '-drive', f'if=pflash,format=raw,readonly=on,file={FIRMWARE / "OVMF_CODE_4M.fd"}',
             '-drive', f'if=pflash,format=raw,file={variables}',
-            '-drive', f'if=virtio,format=qcow2,readonly=on,file={root}', '-drive', f'if=virtio,format=raw,file={disk}']
+            '-drive', f'if=virtio,format=qcow2,readonly=on,file={root}', '-drive', f'if=virtio,format={site_format},file={disk}']
     if phase:
         args += diagnostics(phase, observer, observer_seconds, observe_mount, observer_args=observer_args,
                             independent=independent, public_credentials=public_credentials,

@@ -36,12 +36,15 @@ ROWS = re.compile(MARK + '(?:' + '|'.join((
     r'selected(?: [0-9]{1,5}){3}',
     fr'progress {STATE} {STATE} [0-9]{{1,5}}',
     fr'unit {UNIT} {CLASS}(?: {STATE}){{6}} (?:-|[a-z-]{{1,20}}:[a-z-]{{1,20}}) {STATE}',
-    r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant) (?:verified|failed|not-ready)',
+    r'executable caddy (?:without-filecap|requires-filecap|unresolved)',
+    r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session) (?:verified|failed|not-ready)',
+    fr'trace {UNIT} (?:erp-native-site-install|schema|mastodon-redis-bridge|erp-redis-bridge):[0-9]{{1,5}}',
     fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain)',
     fr'file {NAME} (?:release|site|fresh-env|site-pki|site-render) (?:ok|missing|unsafe|retired)',
+    r'check units (?:ready|incomplete)',
     r'check (?:inputs-directory|commissioning|site-id|kopia) (?:ok|unsafe|invalid|manual|not-selected)',
     fr'final {PHASE} (?:ready native-systemd|unclaimed site-is-unclaimed|timeout pending-jobs|'
-    r'rejected (?:mount-error|manifest-error|observer-error|selection-mismatch|expected-unclaimed|not-ready))',
+    r'rejected (?:mount-error|manifest-error|observer-error|selection-mismatch|expected-unclaimed|not-ready|native-check-failed))',
 )) + ')')
 CONSOLE_PREFIX = re.compile(r'^\s*(?:\[\s*[0-9]+\.[0-9]+\]\s*)?(?:p0-cold-observer\[[0-9]+\]: )?')
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
@@ -66,14 +69,14 @@ def public_policy(path):
     return POLICY_PREFIX + notice + (b'' if notice.endswith(b'\n') else b'\n')
 
 
-def observe(args, root, output, disk, uuid, phase, policy=None):
+def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='raw'):
     # Unclaimed should finish promptly; leave time for firmware/initrd separately.
     seconds = min(120, args.seconds) if phase == 'unclaimed' else args.seconds
     marker = f'{MARK}final {phase} '
     evidence = boot(output, root, disk, phase, marker, phase, observer=OBSERVER,
                     memory_mib=args.memory_mib, cpus=args.cpus, boot_seconds=seconds + 120,
                     shutdown_seconds=args.shutdown_seconds, observer_seconds=seconds + 90,
-                    independent=True, serial_project=project, import_credentials=(CREDENTIAL, IDENTITY_QUERY),
+                    independent=True, serial_project=project, site_format=site_format, import_credentials=(CREDENTIAL, IDENTITY_QUERY),
                     observer_args=(seconds, args.expect_units, 'no' if args.without_commission else 'yes'),
                     public_credentials={IDENTITY_QUERY: QUERY.read_bytes(), **({CREDENTIAL: policy} if policy is not None else {})})
     rows = (output / f'{phase}.serial.log').read_text().splitlines()
@@ -88,11 +91,11 @@ def observe(args, root, output, disk, uuid, phase, policy=None):
              and len(units) == args.expect_units + 2 and {'p0-site-prepare.service', 'p0-appliance.service'} <= units.keys(),
              f'{phase}: incomplete or mismatched evidence; see {output}')
         if outcome == 'ready':
-            need(set(units.values()) <= {'ready', 'completed', 'prior-completion'}
+            need(MARK + 'check units ready' in rows and set(units.values()) <= {'ready', 'completed', 'prior-completion'}
                  and set(files.values()) <= {'ok', 'retired'}
                  and (args.expect_units != 135 or {MARK + 'check kopia manual', MARK + 'native owner-db verified',
                       MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
-                      MARK + 'native bookstack-grant verified'} <= set(rows)),
+                      MARK + 'native bookstack-grant verified', MARK + 'native qbittorrent-session verified'} <= set(rows)),
                  f'{phase}: inconsistent readiness evidence; see {output}')
         else:
             need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
@@ -261,6 +264,38 @@ class WitnessTests(unittest.TestCase):
                 acpi.assert_called_once_with('qmp')
             self.assertEqual(serial.read_text().splitlines(), [unit, final, 'P0-TRANSPORT site-unmounted',
                                                               'P0-TRANSPORT system-power-off'])
+
+    def test_qbt_observer_requires_a_revocable_native_session(self):
+        # A public dummy slot and fixed protocol transcripts exercise the observer, not the service.
+        with tempfile.TemporaryDirectory() as tmp:
+            slots = Path(tmp) / 'site-render/slots'; slots.mkdir(parents=True)
+            (slots / 'qbt-native').write_bytes(bytes(range(32)))
+            program = r'''
+source "$1"; site=$2; response=$3
+cookie=QBT_SID_8080=ABCDefghIJKLmnopQRSTuvwxYZ01+/23
+edge_get() {
+    [[ $1 == qbittorrent-native.p0.home.arpa && $4 == 'Authorization: Basic '* ]] || return 1
+    case $3 in
+        /api/v2/auth/login)
+            [[ $5 == username=labowner\&password=* && ! -f $site/logout ]] || return 1
+            printf 'HTTP/1.0 204 No Content\r\nSet-Cookie: %s; Secure; HttpOnly\r\n\r\n' "$cookie" ;;
+        /api/v2/app/version)
+            if [[ $4 == *"Cookie: $cookie" && ! -f $site/logout || $response == forwarded-basic ]]; then
+                printf 'HTTP/1.0 200 OK\r\n\r\nv5.3.0'
+            else printf 'HTTP/1.0 403 Forbidden\r\n\r\n'; fi ;;
+        /api/v2/auth/logout)
+            [[ $4 == *"Cookie: $cookie" && $# == 5 && -z $5 ]] || return 1
+            [[ $response == replay ]] || touch "$site/logout"
+            printf 'HTTP/1.0 200 OK\r\n\r\n' ;;
+        *) return 1 ;;
+    esac
+}
+verify_qbt
+'''
+            for case, expected in [('correct', 0), ('forwarded-basic', 1), ('replay', 1)]:
+                (Path(tmp) / 'logout').unlink(missing_ok=True)
+                observed = subprocess.run(['bash', '-c', program, 'bash', OBSERVER, tmp, case], capture_output=True)
+                self.assertEqual((observed.returncode, observed.stdout, observed.stderr), (expected, b'', b''), case)
 
     def test_guest_systemd_projection(self):
         probed = subprocess.run(['bash', '-c', '''

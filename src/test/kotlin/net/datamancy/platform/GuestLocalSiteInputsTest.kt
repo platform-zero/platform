@@ -123,7 +123,8 @@ class GuestLocalSiteInputsTest {
     }
 
     @Test fun `qBittorrent requires explicit legal policy and keeps native auth behind private hosts`() {
-        val graph = selected().getValue("v3/qbittorrent/r1")
+        val selection = selected()
+        val graph = selection.getValue("v3/qbittorrent/r1")
         val outputs = GuestLocalSiteInputs.forSelection(listOf(graph))
         val config = outputs.getValue("qbittorrent-qbittorrent.conf")
         assertEquals(setOf("qbittorrent-qbittorrent.conf"), outputs.keys)
@@ -136,6 +137,27 @@ class GuestLocalSiteInputsTest {
             assertContains(config.lines(), line)
         }
         assertFalse("Accepted=true" in config || "P0V3_QBIT_PASSWORD" in config || "p0v3-fixture" in config)
+
+        val caddy = Json.parseToJsonElement(GuestIngressInputs.forSelection(selection.values.toList())
+            .getValue("caddy.json")).jsonObject
+        val server = caddy.getValue("apps").jsonObject.getValue("http").jsonObject
+            .getValue("servers").jsonObject.values.single().jsonObject
+        val nativeRoute = server.getValue("routes").jsonArray.map { it.jsonObject }.single {
+            it["match"]?.jsonArray?.single()?.jsonObject?.get("host")?.jsonArray?.single()
+                ?.jsonPrimitive?.content == "qbittorrent-native.p0.home.arpa"
+        }
+        val api = nativeRoute.getValue("handle").jsonArray.single().jsonObject
+            .getValue("routes").jsonArray.first().jsonObject
+        assertEquals("/api/v2/*", api.getValue("match").jsonArray.single().jsonObject
+            .getValue("path").jsonArray.single().jsonPrimitive.content)
+        val handlers = api.getValue("handle").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("headers", "authentication", "reverse_proxy"),
+            handlers.map { it.getValue("handler").jsonPrimitive.content })
+        val edgeAccount = handlers[1].getValue("providers").jsonObject.getValue("http_basic").jsonObject
+            .getValue("accounts").jsonArray.single().jsonObject
+        assertEquals("{{p0:bcrypt:qbt-native}}", edgeAccount.getValue("password").jsonPrimitive.content)
+        assertEquals(listOf("Authorization"), handlers[2].getValue("headers").jsonObject
+            .getValue("request").jsonObject.getValue("delete").jsonArray.map { it.jsonPrimitive.content })
     }
 
     @Test fun `dispatch requires the audited revision and fragment ownership`() {

@@ -152,6 +152,11 @@ report_units() {
             # or even rendered commands; never forward log lines to the host.
             journalctl -b -n 300 -q --no-pager -o cat "_SYSTEMD_UNIT=$unit" + "CONTAINER_NAME=${unit%.service}" | awk -v unit="$unit" '
                 {msg=tolower($0)}
+                # Record source locations, not source lines, traceback values, stderr or DSNs.
+                match(msg, /file "\/run\/secrets\/(erp-native-site-install|schema|mastodon-redis-bridge|erp-redis-bridge)\.py", line [0-9]+/) {
+                    loc=substr(msg,RSTART,RLENGTH); sub(/^.*\/secrets\//,"",loc); sub(/\.py", line /,":",loc); locations[loc]=1
+                }
+                msg ~ /certificate_verify_failed|certificate verify failed/ {f["tls"]=1}
                 msg ~ /permission denied|operation not permitted|accessdenied/ {f["permission"]=1}
                 msg ~ /authentication failed|password authentication|invalid credentials|access denied for user/ {f["authentication"]=1}
                 msg ~ /read.only file system|read.only filesystem/ {f["readonly"]=1}
@@ -165,7 +170,7 @@ report_units() {
                 msg ~ /invalid (value|option|config)|unknown (flag|option|field)|parsing|validation error|syntax error/ {f["configuration"]=1}
                 msg ~ /not initialized|uninitialized|not bootstrapped/ {f["uninitialized"]=1}
                 msg ~ /uncertain|refusing replay|incomplete original/ {f["uncertain"]=1}
-                END {for (reason in f) print "P0-COMMISSION reason", unit, reason}
+                END {for (reason in f) print "P0-COMMISSION reason", unit, reason; for (loc in locations) print "P0-COMMISSION trace", unit, loc}
             '
         fi
     done
@@ -197,12 +202,16 @@ verify_owner() {
             exec psql -XqAt -h postgres -U "$KC_DB_USERNAME" -d keycloak -v owner_sub="$1" -v owner_login=labowner -v owner_email=labowner@p0.invalid
         ' probe "$subid" < "$CREDENTIALS_DIRECTORY/p0-keycloak-readback" >/dev/null 2>&1
 }
-# GET only. The optional header stays in bash and the TLS client's stdin, never its argv.
+# The optional session header/body stays in bash and the TLS client's stdin, never its argv.
 edge_get() {
-    local host=$1 ca=$2 path=$3 header=${4-} ip
+    local host=$1 ca=$2 path=$3 header=${4-} body=${5-} ip method=GET
+    if (( $# == 5 )); then method=POST; fi
     ip=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy) || return 1
     [[ $ip =~ ^[0-9.]+$ ]] || return 1
-    { printf 'GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n' "$path" "$host"; if [[ -n $header ]]; then printf '%s\r\n' "$header"; fi; printf '\r\n'; } |
+    { printf '%s %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n' "$method" "$path" "$host"
+      if [[ -n $header ]]; then printf '%s\r\n' "$header"; fi
+      if [[ $method == POST ]]; then printf 'Origin: https://%s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %s\r\n' "$host" "${#body}"; fi
+      printf '\r\n%s' "$body"; } |
         timeout 12 openssl s_client -quiet -ignore_unexpected_eof -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
         -verify_return_error -CAfile "$ca" 2>/dev/null
 }
@@ -226,24 +235,62 @@ bookstack_edges() {
         [[ $reply =~ ^HTTP/1\.[01]\ 200 && $reply == *'"data":['* && $reply == *'"total":'* ]]
     fi
 }
+verify_qbt() {
+    local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt host=qbittorrent-native.p0.home.arpa
+    local login=labowner secret auth reply sid header re='[Ss][Ee][Tt]-[Cc]ookie: QBT_SID_8080=([a-zA-Z0-9+/]{32});' ok=no
+    secret=$(od -An -v -tx1 "$site/site-render/slots/qbt-native" | tr -d '[:space:]') || return 1
+    [[ $secret =~ ^[0-9a-f]{64}$ ]] || return 1
+    auth="Authorization: Basic $(printf '%s:%s' "$login" "$secret" | base64 -w0)"
+    # Edge authentication alone must not create a qBittorrent session.
+    reply=$(edge_get "$host" "$ca" /api/v2/app/version "$auth") || return 1
+    [[ $reply =~ ^HTTP/1\.[01]\ 403 ]] || return 1
+    reply=$(edge_get "$host" "$ca" /api/v2/auth/login "$auth" "username=$login&password=$secret") || return 1
+    [[ $reply =~ ^HTTP/1\.[01]\ 204 && $reply =~ $re ]] || return 1; sid=${BASH_REMATCH[1]}
+    printf -v header '%s\r\nCookie: QBT_SID_8080=%s' "$auth" "$sid"
+    if reply=$(edge_get "$host" "$ca" /api/v2/app/version "$header") && [[ $reply =~ ^HTTP/1\.[01]\ 200 &&
+            ${reply#*$'\r\n\r\n'} =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then ok=yes; fi
+    # Invalidate the disposable authenticated session; never expose the cookie.
+    reply=$(edge_get "$host" "$ca" /api/v2/auth/logout "$header" '') || return 1
+    [[ $ok == yes && $reply =~ ^HTTP/1\.[01]\ 200 ]] || return 1
+    reply=$(edge_get "$host" "$ca" /api/v2/app/version "$header") || return 1
+    [[ $reply =~ ^HTTP/1\.[01]\ 403 ]]
+}
+check_caddy_binary() {
+    # A version-only child, no network/volume/secret, with the selected API UID and original image ID.
+    # A tagged effective file capability can cause EPERM before Caddy reads any configuration.
+    local id state
+    id=$(awk -F '\t' '$1=="caddy.oci" {print $2}' "$bundle/images.tsv")
+    [[ $id =~ ^[a-f0-9]{64}$ ]] && podman image exists "$id" || return 0
+    local -a cmd=(podman run --rm --pull=never --read-only --network=none --user=1000:1000 --cap-drop=all --security-opt=no-new-privileges --entrypoint=/usr/bin/caddy)
+    if timeout 15 "${cmd[@]}" "$id" version >/dev/null 2>&1; then state=without-filecap
+    elif timeout 15 "${cmd[@]}" --cap-add=NET_BIND_SERVICE "$id" version >/dev/null 2>&1; then state=requires-filecap
+    else state=unresolved; fi
+    printf '%s executable caddy %s\n' "$prefix" "$state"
+}
 report_native() {
     local state
+    auth_ok=yes
+    if [[ ${active[p0v3-vm-firefly-native-api.service]-} == failed ]]; then check_caddy_binary; fi
     if [[ ${active[p0v3-vm-keycloak.service]-} == active && $require_policy == yes ]]; then
-        if verify_owner; then state=verified; else state=failed; units_ok=no; fi
+        if verify_owner; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
     printf '%s native owner-db %s\n' "$prefix" "$state"
     if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-keycloak.service]-} == active ]]; then
-        if verify_issuer; then state=verified; else state=failed; units_ok=no; fi
+        if verify_issuer; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
     printf '%s native issuer-https %s\n' "$prefix" "$state"
     if [[ ${active[p0v3-vm-caddy.service]-} == active && ${source[bookstack-api.php]+yes} ]]; then
-        if bookstack_edges denied; then state=verified; else state=failed; units_ok=no; fi
+        if bookstack_edges denied; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
     printf '%s native anonymous-denial %s\n' "$prefix" "$state"
     if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-bookstack.service]-} == active ]]; then
-        if bookstack_edges allowed; then state=verified; else state=failed; units_ok=no; fi
+        if bookstack_edges allowed; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
     printf '%s native bookstack-grant %s\n' "$prefix" "$state"
+    if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-qbittorrent.service]-} == active ]]; then
+        if verify_qbt; then state=verified; else state=failed; auth_ok=no; fi
+    else state=not-ready; fi
+    printf '%s native qbittorrent-session %s\n' "$prefix" "$state"
 }
 
 report_files() {
@@ -344,6 +391,7 @@ main() {
     done
     job_results
     report_units
+    if [[ $units_ok == yes ]]; then check units ready; else check units incomplete; fi
     report_native
     report_files
     if commission_ok; then policy=yes; check commissioning ok; else check commissioning invalid; fi
@@ -362,7 +410,7 @@ main() {
             final unclaimed site-is-unclaimed
         else final rejected expected-unclaimed; fi
     elif [[ $units_ok == yes && $files_ok == yes && $policy == yes && $kopia == yes && $identity == yes ]]; then
-        final ready native-systemd
+        if [[ $auth_ok == yes ]]; then final ready native-systemd; else final rejected native-check-failed; fi
     else final rejected not-ready; fi
 }
 

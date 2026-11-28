@@ -139,7 +139,10 @@ internal object GuestIngressInputs {
         val basic = obj("accounts" to JsonArray(listOf(account)),
             "hash" to obj("algorithm" to JsonPrimitive("bcrypt")), "hash_cache" to obj())
         val authenticate = handler("authentication", "providers" to obj("http_basic" to basic))
-        return listOf(rule(obj("path" to strings("/api/v2/*")), strip(), authenticate, proxy(dial)), respond(404))
+        // qBittorrent 5.3 also accepts Basic auth. Consume the edge credential here so
+        // upstream requests still need the native form login and its revocable session.
+        return listOf(rule(obj("path" to strings("/api/v2/*")), strip(), authenticate,
+            proxy(dial, request = obj("delete" to strings("Authorization")))), respond(404))
     }
 
     private fun bookstack(dial: String): List<JsonObject> {
