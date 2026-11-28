@@ -69,8 +69,8 @@ if grep -Eq '/(shadow|gshadow)-$' "$work/etc-listing"; then
 fi
 unsquashfs -ll "$squash" var/lib/p0 > "$work/site-listing"
 if grep -q 'squashfs-root/var/lib/p0/' "$work/site-listing"; then echo 'immutable root contains populated P0SITE' >&2; exit 1; fi
-unsquashfs -cat "$squash" usr/libexec/p0/site-pki | cmp "$here/guest/site-pki.sh" -
-for helper in site-render site-vapid; do unsquashfs -cat "$squash" "usr/libexec/p0/$helper" | cmp "$here/guest/$helper.sh" -; done
+unsquashfs -cat "$squash" usr/libexec/p0/retired-bootstrap | cmp "$here/guest/retired-bootstrap" -
+for helper in site-pki site-render site-vapid; do unsquashfs -cat "$squash" "usr/libexec/p0/$helper" | cmp "$here/guest/$helper.sh" -; done
 for name in services.list volumes.tsv inputs.tsv site-pki.tsv site-render.tsv; do
     unsquashfs -cat "$squash" "usr/share/p0/$name" | cmp "$bundle/$name" -
 done
