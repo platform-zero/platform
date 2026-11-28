@@ -68,18 +68,30 @@ class PlankaAdapterTest(unittest.TestCase):
                                                'outsider': {'username': 'fixture-outsider', 'password': 'synthetic-other'}}))
         self.credentials.chmod(0o600)
         self.client = Client()
+        self.client_args = []
         self.request = {'schemaVersion': 1, 'invocation': {'invocationId': 'fixture-invocation', 'serviceId': 'planka',
             'surface': 'HEADLESS', 'variant': 'NATIVE', 'journey': 'workflow',
             'binding': {'generationId': 'q-111111111111', 'phase': 'INSTALL'},
             'requiredAssertions': ['board-card-history', 'moved-list', 'comment-readback', 'authorization-denial']},
-            'context': {'credentials': str(self.credentials), 'caFile': '/fixture/ca.pem', 'origin': 'https://planka.datamancy.net'},
+            'context': {'credentials': str(self.credentials), 'caFile': '/fixture/ca.pem', 'origin': 'https://planka.datamancy.net/'},
             'url': None, 'sourceOracle': None}
 
     def tearDown(self):
         self.temp.cleanup()
 
     def execute(self, runtime=lambda *args: {'restore-isolation': True, 'bootstrap-not-replayed': True}):
-        return planka.execute(self.request, lambda *args: self.client, runtime)
+        def client(*args):
+            self.client_args.append(args)
+            return self.client
+        return planka.execute(self.request, client, runtime)
+
+    def restore(self, oracle):
+        self.request['sourceOracle'] = oracle
+        self.request['invocation']['binding'] = {'generationId': 'q-222222222222', 'phase': 'RESTORE'}
+        self.request['invocation']['requiredAssertions'] += ['source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed']
+        self.request['context']['bridge'] = {'originalHost': 'planka.datamancy.net', 'port': 443,
+            'address': '10.203.8.12', 'caFile': '/fixture/ca.pem', 'clientNetwork': 'unit-private',
+            'sourceStoppedProofSha256': '1' * 64, 'targetIsolationProofSha256': '2' * 64}
 
     def test_install_uses_real_semantic_response_and_original_ids(self):
         assertions, oracle = self.execute()
@@ -91,19 +103,17 @@ class PlankaAdapterTest(unittest.TestCase):
     def test_restore_only_reads_original_records(self):
         _, oracle = self.execute()
         self.client.calls.clear()
-        self.request['sourceOracle'] = oracle
-        self.request['invocation']['binding'] = {'generationId': 'q-222222222222', 'phase': 'RESTORE'}
-        self.request['invocation']['requiredAssertions'] += ['source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed']
+        self.restore(oracle)
         assertions, observed = self.execute()
+        self.assertEqual(self.client_args[-1], ('https://planka.datamancy.net/', '/fixture/ca.pem', None,
+                                               self.request['context']['bridge']))
         self.assertEqual(oracle, observed)
         self.assertTrue(all(assertions.values()))
         self.assertFalse(any(c[0] in ('POST', 'PATCH') for c in self.client.calls))
 
     def test_historical_tampering_cannot_pass_source_readback(self):
         _, oracle = self.execute()
-        self.request['sourceOracle'] = oracle
-        self.request['invocation']['binding']['phase'] = 'RESTORE'
-        self.request['invocation']['requiredAssertions'] += ['source-oracle-readback']
+        self.restore(oracle)
         self.client.changed = True
         assertions, _ = self.execute()
         self.assertFalse(assertions['board-card-history'])
@@ -115,12 +125,27 @@ class PlankaAdapterTest(unittest.TestCase):
         self.assertFalse(assertions['authorization-denial'])
 
     def test_runtime_isolation_failure_propagates_without_success_result(self):
-        _, self.request['sourceOracle'] = self.execute()
-        self.request['invocation']['binding']['phase'] = 'RESTORE'
+        _, oracle = self.execute()
+        self.restore(oracle)
         def failed(*args):
             raise ValueError('unverified isolation')
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, '^unverified isolation$'):
             self.execute(failed)
+
+    def test_restore_without_bridge_refused_before_login(self):
+        _, oracle = self.execute()
+        self.restore(oracle)
+        del self.request['context']['bridge']
+        self.client.calls.clear()
+        with self.assertRaisesRegex(ValueError, 'restricted original-SNI bridge'):
+            self.execute()
+        self.assertEqual(self.client.calls, [])
+
+    def test_install_rejects_bridge_before_login(self):
+        self.request['context']['bridge'] = {}
+        with self.assertRaisesRegex(ValueError, 'INSTALL may not redirect'):
+            self.execute()
+        self.assertEqual(self.client.calls, [])
 
     def test_unsupported_assertion_is_not_green(self):
         self.request['invocation']['requiredAssertions'].append('browser-workflow')

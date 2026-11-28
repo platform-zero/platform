@@ -26,20 +26,36 @@ class ProviderAdapterTest(unittest.TestCase):
         return {'provider': target, 'fixture': 'q_' + p.digest(self.invocation.encode())[:24],
                 'value': p.digest(('synthetic:' + self.invocation).encode())}
 
+    def memcached_backend(self):
+        process = {'id': 'memcached', 'networks': ['memcache-data']}
+        backend = Mock(process=process)
+        backend.spec = {'processes': [process, {'id': 'other', 'networks': ['other-data']}]}
+        return backend
+
     def test_sql_commit_rollback_and_actual_authorization_denial(self):
         for target, error in [('postgres', 'ERROR: 42501'), ('mariadb', 'ERROR 1044 (42000)')]:
             backend = Mock(context={'database': 'allowed', 'deniedDatabase': 'forbidden'})
             oracle = self.oracle(target)
-            backend.sql.side_effect = [result(), result(oracle['value'] + '\n1\n'), result(code=1, error=error)]
+            admin = result(code=1, error='ERROR 1227 (42000)' if target == 'mariadb' else 'ERROR: 42501')
+            reads = [result(oracle['value'] + '\n1\n'), result(code=1, error=error), admin]
+            backend.sql.side_effect = [result(), *reads]
             self.assertEqual(oracle, p.journey(target, self.invocation, 'INSTALL', None, backend))
             written = backend.sql.call_args_list[0].args[0]
             for text in ('CREATE TABLE q_', 'BEGIN;', 'COMMIT;', 'ROLLBACK;', "'rolled-back'"):
                 self.assertIn(text, written)
-            self.assertEqual(('SELECT 1;\n', 'forbidden', True), backend.sql.call_args_list[-1].args)
+            self.assertEqual(('SELECT 1;\n', 'forbidden', True), backend.sql.call_args_list[-2].args)
+            administrative_probe = backend.sql.call_args_list[-1]
+            self.assertEqual(administrative_probe.kwargs, {'allow_failure': True})
+            self.assertTrue(administrative_probe.args[0].startswith('CREATE ROLE ' if target == 'postgres' else 'CREATE USER '))
             restored = Mock(context=backend.context)
-            restored.sql.side_effect = [result(oracle['value'] + '\n1\n'), result(code=1, error=error)]
+            restored.sql.side_effect = reads
             self.assertEqual(oracle, p.journey(target, 'different_restore_invocation', 'RESTORE', oracle, restored))
-            self.assertTrue(all('CREATE' not in c.args[0] and 'INSERT' not in c.args[0] for c in restored.sql.call_args_list))
+            # RESTORE repeats only the reads and the two required denial probes, never a data write.
+            self.assertEqual(restored.sql.call_args_list, backend.sql.call_args_list[1:])
+            for wrong in (result(), result(code=1, error='network unavailable')):
+                restored.sql.side_effect = [*reads[:2], wrong]
+                with self.assertRaisesRegex(ValueError, 'administration privilege'):
+                    p.journey(target, 'restore', 'RESTORE', oracle, restored)
 
     def test_sql_failed_effect_is_not_retried_and_rollback_or_wrong_denial_never_passes(self):
         backend = Mock(context={'database': 'allowed', 'deniedDatabase': 'forbidden'})
@@ -60,13 +76,19 @@ class ProviderAdapterTest(unittest.TestCase):
         oracle = self.oracle('valkey')
         backend = Mock()
         backend.cache.side_effect = [result('OK\n'), result('1\n'), result(oracle['value'] + '\n'),
-                                    result(oracle['value'] + '\n'), result('-1\n'), result('0\n'), result('NOPERM denied\n')]
+                                    result(oracle['value'] + '\n'), result('-1\n'), result('0\n'), result('NOPERM denied\n'),
+                                    result('NOPERM admin\n')]
         self.assertEqual(oracle, p.journey('valkey', self.invocation, 'INSTALL', None, backend))
         self.assertEqual(('SET', 'app:' + oracle['fixture'], oracle['value'], 'NX'), backend.cache.call_args_list[0].args)
         restored = Mock()
-        restored.cache.side_effect = [result(oracle['value'] + '\n'), result('-1\n'), result('0\n'), result('NOPERM denied\n')]
+        reads = [result(oracle['value'] + '\n'), result('-1\n'), result('0\n'), result('NOPERM denied\n')]
+        restored.cache.side_effect = [*reads, result('NOPERM admin\n')]
         self.assertEqual(oracle, p.journey('valkey', 'restore', 'RESTORE', oracle, restored))
-        self.assertEqual(['GET', 'TTL', 'LLEN', 'GET'], [c.args[0] for c in restored.cache.call_args_list])
+        self.assertEqual(['GET', 'TTL', 'LLEN', 'GET', 'ACL'], [c.args[0] for c in restored.cache.call_args_list])
+        self.assertEqual(('ACL', 'LIST'), restored.cache.call_args.args)
+        restored.cache.side_effect = [*reads, result('user default off')]
+        with self.assertRaisesRegex(ValueError, 'administration privilege'):
+            p.journey('valkey', 'restore', 'RESTORE', oracle, restored)
         for outputs in [[result('wrong\n')], [result(oracle['value'] + '\n'), result('30\n')],
                         [result(oracle['value'] + '\n'), result('-1\n'), result('1\n')],
                         [result(oracle['value'] + '\n'), result('-1\n'), result('0\n'), result('')]]:
@@ -77,16 +99,20 @@ class ProviderAdapterTest(unittest.TestCase):
     def test_memcached_requires_real_restart_and_preserves_absence_contract_on_restore(self):
         oracle = self.oracle('memcached')
         key = 'acceptance-' + oracle['fixture']
-        backend = Mock()
+        backend = self.memcached_backend()
         backend.memcache.side_effect = [result('STORED').stdout + '\n',
             f"VALUE {key} 0 64\n{oracle['value']}\nEND\n", 'END\n']
         self.assertEqual(oracle, p.journey('memcached', self.invocation, 'INSTALL', None, backend))
         backend.restart_memcache.assert_called_once_with()
-        restored = Mock()
+        restored = self.memcached_backend()
         restored.memcache.return_value = 'END\n'
         self.assertEqual(oracle, p.journey('memcached', 'restore', 'RESTORE', oracle, restored))
         restored.restart_memcache.assert_not_called()
         self.assertTrue(restored.memcache.call_args.args[0].startswith('get '))
+        restored.spec['processes'][1]['networks'].append('memcache-data')
+        with self.assertRaisesRegex(ValueError, 'not isolated'):
+            p.journey('memcached', 'restore', 'RESTORE', oracle, restored)
+        restored.spec['processes'][1]['networks'].remove('memcache-data')
         restored.memcache.return_value = f'VALUE {key} 0 1\nx\nEND\n'
         with self.assertRaises(ValueError):
             p.journey('memcached', 'restore', 'RESTORE', oracle, restored)
@@ -191,11 +217,11 @@ class ProviderAdapterTest(unittest.TestCase):
 
     def test_invocation_binding_exact_assertions_and_independent_scope_readbacks(self):
         with tempfile.TemporaryDirectory() as directory:
-            invocation = {'invocationId': self.invocation, 'serviceId': 'memcached', 'surface': 'NATIVE',
+            invocation = {'invocationId': self.invocation, 'serviceId': 'memcached', 'surface': 'HEADLESS', 'variant': 'NATIVE',
                           'binding': {'phase': 'INSTALL'}, 'requiredAssertions': sorted(p.ASSERTIONS['memcached'])}
             request = {'schemaVersion': 1, 'invocation': invocation, 'context': {'bundleSha256': 'a' * 64},
                        'sourceOracle': None, 'artifactDirectory': directory}
-            backend = Mock()
+            backend = self.memcached_backend()
             oracle = self.oracle('memcached')
             key = 'acceptance-' + oracle['fixture']
             backend.memcache.side_effect = ['STORED\n', f"VALUE {key} 0 64\n{oracle['value']}\nEND\n", 'END\n']
@@ -268,7 +294,11 @@ class ProviderAdapterTest(unittest.TestCase):
 
     def test_entrypoints_pin_helper_source_instead_of_unchecked_import(self):
         sha = hashlib.sha256(PATH.read_bytes()).hexdigest()
-        for target in p.ASSERTIONS:
+        cases = json.loads((PATH.parents[1] / 'cases/manifest.json').read_bytes())['cases']
+        targets = {case['serviceId'] for case in cases if case['variant'] == 'NATIVE' and
+                   case['serviceId'] in p.ASSERTIONS and 'runners/provider_native.py' in case['runnerFiles']}
+        self.assertEqual(targets, {'postgres', 'mariadb', 'memcached', 'valkey'})
+        for target in targets:
             source = PATH.with_name(target + '-native.py').read_text()
             self.assertIn(sha, source)
             self.assertIn("namespace['main']('" + target + "')", source)
