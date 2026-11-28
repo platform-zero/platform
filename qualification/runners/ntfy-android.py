@@ -32,14 +32,24 @@ def foreground(android):
 
 
 def nodes(android):
-    common.device(android, 'shell', 'uiautomator', 'dump', '/sdcard/Download/p0v3-ntfy-ui.xml')
-    data = common.device(android, 'shell', 'cat', '/sdcard/Download/p0v3-ntfy-ui.xml')
-    ntfy.need(len(data) < 1048576)
-    return list(ET.fromstring(data).iter('node'))
+    # Never leave an account/settings tree in shared Downloads. Send only a
+    # fixed script on stdin to the admitted shell; no shell interpolation of UI data.
+    data = common.device(android, 'shell', '-T', 'sh', input_data=b'''set -eu
+umask 077
+d=$(mktemp -d /data/local/tmp/ntfy-ui.XXXXXXXX) || exit 1
+trap 'rm -f "$d/tree"; rmdir "$d"' EXIT
+uiautomator dump "$d/tree" >/dev/null 2>&1
+[ -s "$d/tree" ] && [ "$(wc -c < "$d/tree")" -lt 1048576 ] || exit 1
+cat "$d/tree"
+''')
+    ntfy.need(0 < len(data) < 1048576 and b'<!' not in data)
+    tree = ET.fromstring(data)
+    ntfy.need(tree.tag == 'hierarchy', 'Unexpected Android UI hierarchy')
+    return [n for n in tree.iter('node') if n.get('package') == PACKAGE and n.get('visible-to-user') != 'false']
 
 
 def label(node):
-    return ' '.join((node.attrib.get('text', ''), node.attrib.get('content-desc', '')))
+    return ' '.join(filter(None, (node.get('text', '').strip(), node.get('content-desc', '').strip())))
 
 
 def visible(android, pattern):
@@ -47,7 +57,7 @@ def visible(android, pattern):
 
 
 def tap(android, pattern):
-    found = [n for n in nodes(android) if re.search(pattern, label(n), re.I)]
+    found = [n for n in nodes(android) if n.get('enabled') != 'false' and re.search(pattern, label(n), re.I)]
     ntfy.need(len(found) == 1, 'Official ntfy UI control missing or ambiguous')
     bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', found[0].attrib['bounds'])
     ntfy.need(bounds is not None)
