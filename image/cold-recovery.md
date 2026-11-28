@@ -1,11 +1,11 @@
 # Encrypted cold recovery: Debian 13 Caddy + Valkey
 
-This is an off-guest recovery path for the graph-built `p0-debian13-amd64` appliance. It copies **one complete, clean, standalone raw `P0SITE` disk** using native X25519 `age` authenticated encryption. The archive contains the site UUID, active pointer, signed bundles, Valkey AOF, inbox, OCI cache, and all other disk blocks. It is not an application-level export, a live snapshot, an incremental backup, or full acceptance. The UEFI release QCOW2 and recovery identity are separate from the archive.
+This is an off-guest recovery path for the graph-built `p0-debian13-amd64` appliance. It copies **one complete, clean, standalone raw `P0SITE` disk** using `age` authenticated encryption. The archive contains the site UUID, active pointer, signed bundles, Valkey AOF, inbox, OCI cache, and all other disk blocks. It is not an application-level export, a live snapshot, an incremental backup, or full acceptance. The UEFI release QCOW2 and recovery identity are separate from the archive.
 
 ## Requirements and boundary
 
-- Linux, Python 3, `age` / `age-keygen`, and e2fsprogs for the optional filesystem check. Use a private, persistent local disk-backed workspace on a filesystem supporting Linux file leases and `O_TMPFILE` (for example ext4). No host sudo, mount, block device, or loop setup is needed. Use single-link owner-only (`0600`) files and a private (`0700`) output directory.
-- The site is a partitionless, journaled ext4 `P0SITE` filling a regular raw file, 4 MiB–12 GiB. No QCOW2 site snapshots, backing files, or network filesystems. Keep sufficient space for an archive slightly larger than the complete logical disk and a full-size restored raw file; holes are not preserved. The tool preflights space on the output filesystem before invoking age. Free/deleted blocks, old bundles, and the disposable image cache are included and must be treated as sensitive.
+- Linux, Python 3, `age` / `age-keygen`, and e2fsprogs for the optional filesystem check. Use a private, persistent local disk-backed workspace on a filesystem supporting Linux file leases and `O_TMPFILE` (for example ext4). No host sudo, mount, block device, or loop setup is needed.
+- The site is a partitionless, journaled ext4 `P0SITE` in a regular raw file. No QCOW2 site snapshots, backing files, or network filesystems. Keep sufficient space for an archive slightly larger than the complete logical disk and a full-size restored raw file; holes are not preserved. Free/deleted blocks, old bundles, and the disposable image cache are included and must be treated as sensitive.
 - Keep the native age recovery identity in separate protected custody; the backup operator needs only its public recipient. Do not copy the identity to the guest, archive, evidence output, or QEMU arguments. Preserve independently trusted hashes of the release QCOW2 and encrypted archive if using them for custody/rollback checks. Age authenticates the ciphertext and detects the wrong identity and tampering; someone with the public recipient can still create a new valid archive for that recipient. It does not establish provenance or freshness. The guest independently verifies the active bundle against the release trust key, not the whole site disk.
 
 ## Back up after a clean shutdown
@@ -28,7 +28,7 @@ The tool streams from the held raw file to `age`; it does not checkpoint or modi
 
 ## Restore to a new disk and boot in isolation
 
-1. With the source offline, restore using **only the encrypted archive for site contents**. The destination must not exist, even as an empty file. The tool creates a new unnamed raw inode, verifies that it is blank, and streams authenticated decryption to it. After successful age verification and a clean ext4 envelope check, it syncs and publishes the disk atomically without replacing any existing path. Wrong identity, corruption, and interrupted decryption do not publish a plaintext path. Unnamed staging still uses plaintext blocks on the work volume; it is not secure erasure. Use a protected host disk and keep the resulting raw disk private.
+1. With the source offline, restore using **only the encrypted archive for site contents**. The destination must not exist, even as an empty file. The tool creates a new unnamed raw inode and streams authenticated decryption to it. After successful age verification and a clean ext4 envelope check, it syncs and publishes the disk atomically without replacing any existing path. Wrong identity, corruption, and interrupted decryption do not publish a plaintext path. Unnamed staging still uses plaintext blocks on the work volume; it is not secure erasure. Use a protected host disk and keep the resulting raw disk private.
 
 ```sh
 image/cold-site.py restore "$run/site.age" "$key_dir/site-recovery.key" "$run/restored.raw"
@@ -58,7 +58,7 @@ TMPDIR="$scratch" python3 image/test-cold-site.py -v
 shellcheck image/tests/cold-site-probe.sh
 ```
 
-For **authorized local disposable testing only**, the OVMF harness needs KVM/QEMU, Debian's OVMF files, e2fsprogs, Python 3.11+, and at least 6 GiB free on the run filesystem. It uses two vCPUs, 2 GiB guest memory, one VM at a time, and a fresh 1 GiB site. Use a known graph-built release root and a higher-sequence signed bundle trusted by that root (one with a known graph response). Use a new run directory name with an existing private persistent parent. It is retained for evidence, alongside source, archive, disposable key, and restored disk:
+For **authorized local disposable testing only**, the OVMF harness needs KVM/QEMU, Debian's OVMF files, e2fsprogs, and Python 3.11+. It uses two vCPUs, 2 GiB guest memory, one VM at a time, and a fresh 1 GiB site. Use a known graph-built release root and a higher-sequence signed bundle trusted by that root (one with a known graph response). Use a new run directory name with an existing private persistent parent. It is retained for evidence, alongside source, archive, disposable key, and restored disk:
 
 ```sh
 umask 077

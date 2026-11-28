@@ -6,9 +6,7 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shutil
 import signal
-import time
 from tempfile import TemporaryDirectory
 import uuid
 
@@ -17,42 +15,6 @@ common = runpy.run_path(str(HERE / 'test-cold-recovery-ovmf.py'))
 boot, call, digest, need = (common[k] for k in ('boot', 'call', 'digest', 'need'))
 GIB = 1024**3
 SITE_GIB = 12
-RESERVE_GIB = 80
-# Worst case: source and restore each fully allocated, full encrypted archive,
-# plus age framing, filesystem overhead, firmware/logs and other run scratch.
-PROOF_GIB = 3 * SITE_GIB + 2
-
-
-def require_space(parent, additional_gib):
-    free = shutil.disk_usage(parent).free
-    required = (RESERVE_GIB + additional_gib) * GIB
-    need(free >= required, f'need {required} available bytes; deficit={max(0, required-free)} bytes')
-    return free
-
-
-def preflight(parent, *, proof_gib=PROOF_GIB):
-    free = require_space(parent, proof_gib)
-    print(f'host available={free} bytes; disk reserve={RESERVE_GIB} GiB; '
-          f'concurrent proof budget={proof_gib} GiB', flush=True)
-    def swap_io():
-        return {name: int(value) for name, value in (line.split() for line in Path('/proc/vmstat').read_text().splitlines()
-                if line.startswith(('pswpin ', 'pswpout ')))}
-
-    before = swap_io()
-    time.sleep(2)
-    after = swap_io()
-    mem = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
-    def kib(field):
-        return int(mem[field].split()[0])
-
-    idle = kib('SwapTotal') - kib('SwapFree')
-    pressure = Path('/proc/pressure/memory').read_text().splitlines()
-    # Admission measurements detect current contention. Occupancy is telemetry, not evidence of I/O.
-    need(kib('MemAvailable') >= 8 * 1024**2, f'need 8 GiB available memory; MemAvailable={kib("MemAvailable")} KiB')
-    need(len(before) == 2 and after == before, f'need no observed swap I/O; counters {before} -> {after}')
-    need(len(pressure) == 2 and all('avg10=0.00 ' in line for line in pressure),
-         f'need no recent memory pressure; PSI={pressure}')
-    print(f'host MemAvailable={kib("MemAvailable")} KiB; idle swap={idle} KiB; no observed swap I/O', flush=True)
 
 
 def proof(work, root, bundle, key):
@@ -110,10 +72,8 @@ def proof(work, root, bundle, key):
         source_hash = digest(source)
         call(['age-keygen', '-o', identity], capture=True)
         recipient = call(['age-keygen', '-y', identity], capture=True).strip()
-        require_space(work, 2 * SITE_GIB + 1)
         call([HERE / 'cold-site.py', 'backup', source, recipient, archive], timeout=600)
         print(f'archive SHA-256 {digest(archive)}', flush=True)
-        require_space(work, SITE_GIB + 1)
         call([HERE / 'cold-site.py', 'restore', archive, identity, restored], timeout=600)
         need(not source.samefile(restored) and digest(restored) == source_hash, 'restore differs from source')
         boot(work, root, restored, 'restore-release', admission, memory_mib=4096)
@@ -133,7 +93,6 @@ def main():
     work = a.work.absolute()
     root = a.root.resolve(strict=True)
     need(not any(c in str(p) for c in ',\n' for p in (root, work)), 'invalid QEMU path')
-    preflight(work.parent)
 
     def interrupted(signum, _frame):
         raise SystemExit(128 + signum)

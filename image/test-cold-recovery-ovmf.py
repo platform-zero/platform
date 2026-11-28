@@ -86,7 +86,6 @@ TimeoutStartSec={seconds}
 
 def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
          boot_seconds=135, custody=None):
-    need(memory_mib in (2048, 3072, 4096), "unsupported disposable guest memory budget")
     need(0 < boot_seconds <= 360, "unsupported disposable guest boot deadline")
     qmp = w / (name + ".sock")
     need(len(os.fsencode(qmp)) < 108, "run path too long for QMP socket")
@@ -128,7 +127,6 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
                 need(p.poll() is None, f"guest {name} exited before observation")
                 sample_rss()
                 if serial.exists():
-                    need(serial.stat().st_size <= 1024**2, f"guest {name} exceeded serial log bound")
                     # Require the complete line; a marker alone can arrive before its fields.
                     lines = serial.read_bytes().decode(errors="replace").split("\n")[:-1]
                     need(not any("P0-WAVE diagnostic failed line=" in line for line in lines), f"observer {name} failed; see {serial}")
@@ -170,7 +168,6 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
 def run(w, root, bundle, response):
     (w / "tmp").mkdir()
     os.environ["TMPDIR"] = str(w / "tmp")
-    need(shutil.disk_usage(w).free >= 6 * 1024**3, "allow at least 6 GiB free on the disk-backed run volume")
     root_info = json.loads(call(["qemu-img", "info", "--output=json", "-f", "qcow2", root], capture=True))
     need("backing-filename" not in root_info, "root release QCOW2 must be standalone")
     root_hash = digest(root)

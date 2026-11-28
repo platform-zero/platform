@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import shutil
 
 HERE = Path(__file__).resolve().parent
 common = runpy.run_path(str(HERE / "test-cold-recovery-ovmf.py"))
@@ -13,15 +12,9 @@ boot, call, digest, need = (common[k] for k in ("boot", "call", "digest", "need"
 
 
 def run(work, root, archive, key, bundles):
-    need(shutil.disk_usage(work).free >= 14 * 1024**3, "insufficient disk headroom for 12 GiB disposable site")
-    available = int(next(line for line in Path("/proc/meminfo").read_text().splitlines()
-                         if line.startswith("MemAvailable:")).split()[1])
-    need(available >= 7 * 1024**2, "reserve at least 7 GiB host memory before starting the 3 GiB guest")
-    print(f"available={available} KiB, 3072 MiB guest, 12 GiB standalone site", flush=True)
     archive_hash, root_hash = digest(archive), digest(root)
     site = work / "site.raw"
     call([HERE / "cold-site.py", "restore", archive, key, site])
-    need(site.stat().st_size <= 12 * 1024**3, "source site too large")
     continue_site(work, root, site, bundles)
     need(digest(archive) == archive_hash and digest(root) == root_hash, "input archive or release root changed")
     print("PASS: existing wave 4 state retained through release-only wave 5 and 6 admission", flush=True)
@@ -31,7 +24,7 @@ def continue_site(work, root, site, bundles):
     # resize2fs requires a recorded fsck. Only the fresh disposable restored copy may be written.
     call(["e2fsck", "-fp", site])
     with site.open("r+b") as disk:
-        disk.truncate(12 * 1024**3)
+        disk.truncate(max(os.fstat(disk.fileno()).st_size, 12 * 1024**3))
     call(["resize2fs", site])
     call(["e2fsck", "-fn", site])
     wave = []

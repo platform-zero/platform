@@ -91,10 +91,8 @@ def proof(work, root, bundle, older, key):
         source_hash = digest(source)
         call(['age-keygen', '-o', identity], capture=True)
         recipient = call(['age-keygen', '-y', identity], capture=True).strip()
-        seed['require_space'](work, 25)
         call([HERE / 'cold-site.py', 'backup', source, recipient, archive], timeout=600)
         print(f'archive SHA-256 {digest(archive)}', flush=True)
-        seed['require_space'](work, 13)
         call([HERE / 'cold-site.py', 'restore', archive, identity, restored], timeout=600)
         need(not source.samefile(restored) and digest(restored) == source_hash, 'restore must be a distinct exact copy')
         boot(work, root, restored, 'restore-release', admission, memory_mib=4096)
@@ -113,7 +111,6 @@ def main():
     a = parser.parse_args()
     root, work = a.root.resolve(strict=True), a.work.absolute()
     need(not any(c in str(p) for p in (root, work) for c in ',\n'), 'invalid QEMU path')
-    seed['preflight'](work.parent)
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 

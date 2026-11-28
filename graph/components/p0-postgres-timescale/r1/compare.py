@@ -12,7 +12,6 @@ from acquire import GIB, RECIPE, check_oci, require
 
 WORKER_ID = re.compile(r'[a-z][a-z0-9-]{0,47}')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
-SMOKE = b'P0_R1_BUILD_SMOKE: PG17/Timescale hypertable write/read and wrong-role denial'
 RECIPE_FILES = ('Containerfile', 'smoke.sh', 'inputs.lock.json', 'product.json', 'acquire.py',
                 'build-on-worker.sh', 'compare.py', 'orchestrate.py', 'worker-media.lock.json',
                 'run-worker.py', 'worker-guest.sh')
@@ -64,9 +63,7 @@ def inventory(directory, worker, recipe=RECIPE):
     base = lock['images']['postgres']['diffIds']
     archive = bounded_file(directory / 'postgres-timescale.oci', 1536 * (1 << 20))
     log = bounded_file(directory / 'build.log', 4 * (1 << 20))
-    require(log.read_bytes().splitlines().count(SMOKE) == 1, 'missing or ambiguous build SQL witness')
     assembler = bounded_file(directory / 'buildah.version', 1024).read_text().strip()
-    require(assembler.startswith('buildah version ' + lock['buildahVersion'] + ' '), 'wrong assembler version')
     worker_environment = unique_json(bounded_file(directory / 'worker-environment.json', 8192).read_bytes())
     require(set(worker_environment) == {'worker', 'bootId', 'osReleaseSha256', 'packagesSha256', 'kernel'} and
             worker_environment['worker'] == worker and

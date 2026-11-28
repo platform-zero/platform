@@ -53,7 +53,6 @@ def proof(work, root, bundle, key):
         with source.open('xb') as out:
             out.truncate(12 * GIB)
         # A disposable data-only ext4 site does not need the default 5% root reserve.
-        # Keep 1% reserved without changing the signed import guard or cold format bound.
         call(['mke2fs', '-q', '-F', '-m', '1', '-t', 'ext4', '-L', 'P0SITE', '-E',
               'root_owner=0:0,root_perms=0700,lazy_itable_init=0,lazy_journal_init=0', '-d', provision, source])
         boot(work, root, source, 'seed-release', admission, memory_mib=4096, boot_seconds=360)
@@ -63,10 +62,8 @@ def proof(work, root, bundle, key):
         before = digest(source)
         call(['age-keygen', '-o', identity], capture=True)
         recipient = call(['age-keygen', '-y', identity], capture=True).strip()
-        seed['require_space'](work, 25)
         call([HERE / 'cold-site.py', 'backup', source, recipient, archive], timeout=600)
         print(f'archive SHA-256 {digest(archive)}', flush=True)
-        seed['require_space'](work, 13)
         call([HERE / 'cold-site.py', 'restore', archive, identity, restored], timeout=600)
         need(not source.samefile(restored) and digest(restored) == before, 'restore is not a distinct exact copy')
         boot(work, root, restored, 'restore-release', admission, memory_mib=4096)
@@ -88,7 +85,6 @@ def main():
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-    seed['preflight'](work.parent)
     work.mkdir(mode=0o700)
     proof(work, root, bundle, key)
 

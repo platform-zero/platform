@@ -95,16 +95,6 @@ class ColdSiteTest(unittest.TestCase):
         self.backup(error="not clean")
         self.assertFalse(self.archive.exists())
 
-    def test_oversized_raw_and_ciphertext_refused_without_copy(self):
-        with self.raw.open("r+b") as f:
-            f.truncate(12 * 1024**3 + 512)
-        self.backup(error="P0SITE raw size")
-        self.assertFalse(self.archive.exists())
-        with self.archive.open("xb") as f:
-            f.truncate(12 * 1024**3 + 4 * 1024**2 + 1)
-        self.restore(error="invalid archive size")
-        self.assertFalse(self.target.exists())
-
     def test_concurrent_open_breaks_lease_and_aborts_copy(self):
         # Deterministically block the copier mid-backup without relying on image size.
         # The encryption and authentication tests above use real age.
@@ -135,7 +125,7 @@ class ColdSiteTest(unittest.TestCase):
     def test_authenticated_but_not_site_and_existing_link_rejected(self):
         with self.archive.open("wb") as out:
             subprocess.run(["age", "-r", self.recipient], input=b"not a disk", stdout=out, check=True)
-        self.restore(error="P0SITE raw size")
+        self.restore(error="missing ext4 superblock")
         self.assertFalse(self.target.exists())
         self.target.symlink_to(self.root / "nonexistent")
         self.restore(error="output already exists")

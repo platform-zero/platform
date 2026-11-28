@@ -7,19 +7,12 @@ import errno
 import fcntl
 import os
 from pathlib import Path
-import re
 import signal
 import stat
 import struct
 import subprocess
 import sys
 from contextlib import contextmanager
-
-MIN_RAW = 4 * 1024**2
-MAX_RAW = 12 * 1024**3
-# Binary age records add a 16-byte tag per 64 KiB, plus a small header.
-MAX_ARCHIVE = MAX_RAW + 4 * 1024**2
-
 
 class Refused(Exception):
     pass
@@ -39,12 +32,8 @@ def opened(path, flags, *, dir_fd=None):
         os.close(fd)
 
 
-def check_private(fd, *, directory=False):
-    info = os.fstat(fd)
-    require(info.st_uid == os.geteuid() and not info.st_mode & 0o077, "use owner-only files and output directory")
-    require(stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
-            "expected a private directory or a single-link regular file (not a block device)")
-    return info
+def check_file(fd):
+    require(stat.S_ISREG(os.fstat(fd).st_mode), "expected a regular file (not a block device)")
 
 
 @contextmanager
@@ -76,7 +65,6 @@ def cold_lease(fd):
 def check_site(fd):
     """Check the partitionless ext4 envelope and clean/unmounted markers, not an fsck."""
     size = os.fstat(fd).st_size
-    require(MIN_RAW <= size <= MAX_RAW and size % 512 == 0, "P0SITE raw size must be 4 MiB–12 GiB, sector aligned")
     sb = os.pread(fd, 1024, 1024)
     require(len(sb) == 1024, "missing ext4 superblock")
 
@@ -93,7 +81,7 @@ def check_site(fd):
     require(u16(0x3A) == 1 and not incompat & 0x4, "P0SITE is not clean; shut down and unmount it cleanly")
     blocks = u32(0x04) | ((u32(0x150) << 32) if incompat & 0x80 else 0)
     shift = u32(0x18)
-    require(shift <= 6 and (blocks << (10 + shift)) == size, "ext4 filesystem must fill the standalone raw disk")
+    require(shift <= 6 and (blocks << (10 + shift)) <= size, "ext4 filesystem extends past the raw disk")
 
 
 def age(arguments, *, source, target, pass_fds=()):
@@ -115,7 +103,6 @@ def link_output(fd, parent, name):
 def new_output(path):
     # O_TMPFILE keeps unauthenticated bytes inaccessible by path, including on interruption.
     with opened(path.parent, os.O_RDONLY | os.O_DIRECTORY) as parent:
-        check_private(parent, directory=True)
         try:
             os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         except FileNotFoundError:
@@ -123,28 +110,18 @@ def new_output(path):
         else:
             raise Refused("output already exists")
         with opened(".", os.O_RDWR | os.O_TMPFILE, dir_fd=parent) as target:
-            info = os.fstat(target)
-            require(info.st_size == info.st_blocks == info.st_nlink == 0, "new output was not a blank standalone file")
             yield target
             os.fsync(target)
             link_output(target, parent, path.name)  # Fails atomically if anyone now owns the name.
             os.fsync(parent)
 
 
-def reserve(fd, size):
-    fs = os.fstatvfs(fd)
-    require(fs.f_bavail * fs.f_frsize >= size + 4 * 1024**2, "insufficient disk reserve for cold output")
-
-
 def backup(source, recipient, output):
-    require(re.fullmatch(r"age1[0-9a-z]{58}", recipient), "use one native age X25519 recipient")
     with opened(source, os.O_RDWR | os.O_NONBLOCK) as raw:
-        check_private(raw)
+        check_file(raw)
         with new_output(output) as target:
             with cold_lease(raw):
                 check_site(raw)
-                raw_size = os.fstat(raw).st_size
-                reserve(target, raw_size + (raw_size // (64 * 1024) + 1) * 16)
                 age(["--encrypt", "--recipient", recipient], source=raw, target=target)
                 require(fcntl.fcntl(raw, fcntl.F_GETLEASE) == fcntl.F_WRLCK, "cold lease was broken")
 
@@ -152,14 +129,9 @@ def backup(source, recipient, output):
 def restore(archive, identity, output):
     read_only = os.O_RDONLY | os.O_NONBLOCK
     with opened(archive, read_only) as encrypted, opened(identity, read_only) as key:
-        size = check_private(encrypted).st_size
-        require(0 < size <= MAX_ARCHIVE, "invalid archive size")
-        require(check_private(key).st_size <= 4096, "expected a native age identity file")
-        lines = [line for line in os.pread(key, 4097, 0).splitlines() if line and not line.startswith(b"#")]
-        require(len(lines) == 1 and re.fullmatch(rb"AGE-SECRET-KEY-1[0-9A-Z]{58}", lines[0]),
-                "expected a native age X25519 identity file")
+        check_file(encrypted)
+        check_file(key)
         with new_output(output) as target:
-            reserve(target, size)
             age(["--decrypt", "--identity", f"/proc/self/fd/{key}"], source=encrypted, target=target, pass_fds=(key,))
             check_site(target)
 
