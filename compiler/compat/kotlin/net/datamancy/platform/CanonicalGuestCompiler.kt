@@ -12,7 +12,8 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /** Offline compiler for canonical Debian guests, not a host admission path. */
 internal object CanonicalGuestCompiler {
-    @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>)
+    @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
+        val imageFileCapabilities: Map<String, List<String>> = emptyMap())
     private val fragmentPath = Regex("v[23]/([a-z][a-z0-9-]{0,39})/r([1-9][0-9]*)")
 
     private fun load(ref: String): GraphFragment {
@@ -48,8 +49,10 @@ internal object CanonicalGuestCompiler {
             val specs = projections.map { it.spec }
             val processes = specs.flatMap { it.processes }.map { p ->
                 val attachments = projections.flatMap { it.providerNetworks[p.id].orEmpty() }
-                p.copy(networks = (p.networks + attachments).distinct())
+                p.copy(networks = (p.networks + attachments).distinct(), capabilities =
+                    (p.capabilities + selected.imageFileCapabilities[p.id].orEmpty()).distinct())
             }
+            require(processes.map { it.id }.containsAll(selected.imageFileCapabilities.keys)) { "Capability binding for unselected process" }
             val spec = specs.first().copy(processes = processes,
                 volumes = specs.flatMap { it.volumes },
                 networks = specs.flatMap { it.networks }.distinct(),

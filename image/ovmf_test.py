@@ -99,6 +99,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
                 need(p.poll() is None, f'QEMU exited before observation: {serial}')
                 if serial.exists():
                     lines = serial.read_bytes().decode(errors='replace').split('\n')[:-1]
+                    need(not any('Canonical observer failed at line' in line for line in lines), f'guest observer failed: {serial}')
                     matches = [line for line in lines if marker in line]
                     if matches:
                         evidence = matches[-1].rstrip('\r')

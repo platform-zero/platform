@@ -20,24 +20,14 @@ for nic in /sys/class/net/*; do
 done
 
 http() {
-    local raw
-    # Expand positional arguments inside the selected container network namespace.
-    # shellcheck disable=SC2016
-    raw=$(timeout -k 1 4 nsenter --net="/proc/$caddy_pid/ns/net" /bin/bash -ec '
-        exec 5<>"/dev/tcp/127.0.0.1/$1"
-        printf "GET %s HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n" "$2" >&5
-        tr -d "\r" <&5
-    ' bash "$1" "$2") || return 1
-    [[ $raw == $'HTTP/1.0 200 OK\n'* || $raw == $'HTTP/1.1 200 OK\n'* ]] || return 1
-    [[ $raw == *$'\n\n'* ]] || return 1
-    printf '%s' "${raw#*$'\n\n'}"
+    timeout -k 1 4 podman exec "$caddy" /usr/bin/wget -q -O - "http://127.0.0.1:$1$2"
 }
 
 ctr() { timeout -k 1 4 podman exec "$valkey" "$@"; }
 health_ping() {
     # Expand the graph-declared environment input inside the container.
     # shellcheck disable=SC2016
-    ctr /bin/sh -ec 'export VALKEYCLI_AUTH="$VALKEY_HEALTH_PASSWORD"; exec valkey-cli --raw --user health -h 127.0.0.1 PING'
+    ctr /bin/sh -ec 'export REDISCLI_AUTH="$VALKEY_HEALTH_PASSWORD"; exec valkey-cli --raw --user health -h 127.0.0.1 PING'
 }
 
 ready() {
@@ -55,6 +45,8 @@ until ready 2>/dev/null; do
         for svc in "$caddy" "$valkey"; do
             timeout -k 1 4 systemctl show -p Id -p ActiveState -p SubState -p Result "$svc.service" >&2 || :
         done
+        http 8080 / >&2 || :
+        health_ping >&2 || :
         false
     fi
     sleep 1
@@ -97,11 +89,11 @@ cli() {
     local role=$1 password
     shift
     case $role in
-        anonymous) ctr env -u VALKEYCLI_AUTH valkey-cli -h 127.0.0.1 "$@" ;;
+        anonymous) ctr env -u REDISCLI_AUTH valkey-cli -h 127.0.0.1 "$@" ;;
         health|app)
             if [[ $role == health ]]; then password=$health_password; else password=$app_password; fi
             # Podman inherits the secret by name; never put passwords in command arguments or logs.
-            VALKEYCLI_AUTH=$password timeout -k 1 4 podman exec --env VALKEYCLI_AUTH "$valkey" \
+            REDISCLI_AUTH=$password timeout -k 1 4 podman exec --env REDISCLI_AUTH "$valkey" \
                 valkey-cli -h 127.0.0.1 --user "$role" "$@"
             ;;
         *) return 2 ;;
