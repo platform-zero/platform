@@ -4,6 +4,7 @@ import java.nio.file.Path
 
 /** Fixed packaged selection. YAML owns topology; Kotlin owns this reviewed input producer and admission. */
 internal object FragmentRecipes {
+    val postgresTls = ServerTlsInputs("postgres", "postgres-ca.pem", "postgres.pem", "postgres-key.pem")
     const val FORGEJO_POSTGRES = "forgejo-pg-v2"
     fun fragments(forgejoRevision: Int = 4): List<PackagedGraphFragment> {
         require(forgejoRevision in setOf(4, 5))
@@ -98,7 +99,7 @@ internal object FragmentRecipes {
     /** Validate all source/template/input contracts before entropy or openssl. No stateful work here. */
     fun inputs(spec: PrivateDeploymentSpec, inventory: AcquiredInventory,
         password: () -> String = RuntimePreparation::password,
-        pki: () -> Map<String, String> = { PrivateWebPki.generate("postgres") }): Map<String, String> {
+        pki: () -> Map<String, String> = { PrivateWebPki.generate(postgresTls.host) }): Map<String, String> {
         val forgejoRevision = if (spec.fragmentBinding?.resources?.containsKey(
             "fragments/v2/canonical/r5/index.yaml") == true) 5 else 4
         require(spec == spec(inventory, spec.name, controllerSha256 = spec.fragmentBinding?.controllerSha256,
@@ -122,10 +123,8 @@ internal object FragmentRecipes {
         fun databaseEnv(user: String, password: String) =
             "PGHOST=postgres\nPGPORT=5432\nPGDATABASE=forgejo\nPGUSER=$user\nPGPASSWORD=$password\n" +
                 "PGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\n"
-        return mapOf(
+        return (postgresTls.bind(tls) + mapOf(
             "postgres-bootstrap.env" to "POSTGRES_PASSWORD=$admin\n",
-            "postgres.pem" to tls.getValue("web.pem"), "postgres-key.pem" to tls.getValue("web-key.pem"),
-            "postgres-ca.pem" to tls.getValue("ca.pem"),
             "postgres-hba.conf" to "local all postgres trust\nlocal all all reject\n" +
                 "hostnossl all all 0.0.0.0/0 reject\nhostnossl all all ::/0 reject\n" +
                 "hostssl all postgres 0.0.0.0/0 scram-sha-256\nhostssl all postgres ::/0 scram-sha-256\n" +
@@ -137,7 +136,7 @@ internal object FragmentRecipes {
             "forgejo-runtime.env" to "HOME=/data\nUSER=git\n" + databaseEnv("forgejo", runtime),
             "forgejo-migration.ini" to FragmentTemplates.render(fragment, "forgejo-migration.ini", shared + ("DATABASE_PASSWORD" to migration)),
             "forgejo-runtime.ini" to FragmentTemplates.render(fragment, "forgejo-runtime.ini", shared + ("DATABASE_PASSWORD" to runtime))
-        ).also { require(it.keys == expected) }
+        )).also { require(it.keys == expected) }
     }
 
     fun bindController(spec: PrivateDeploymentSpec, request: AssemblyRequest): PrivateDeploymentSpec {

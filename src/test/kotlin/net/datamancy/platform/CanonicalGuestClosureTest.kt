@@ -44,6 +44,23 @@ class CanonicalGuestClosureTest {
         assertEquals(listOf("mastodon-rss-publisher"), rss.restore.processes)
     }
 
+    @Test fun `guest PKI is selected from the graph and never guesses private key readers`() {
+        val all = fragments()
+        val pg = all.single { it.product == "postgres" }
+        assertEquals(listOf("firefly-db-ca.pem", "postgres-ca.pem", "postgres-key.pem", "postgres.pem"),
+            CanonicalGuestPki.outputs(all).map { it.name })
+        assertTrue(CanonicalGuestPki.outputs(all).filter { it.kind == "ca" }.all { it.host == "postgres" && it.reader == "0:0" })
+        assertEquals(listOf("postgres-key.pem", "postgres.pem"), CanonicalGuestPki.outputs(listOf(pg)).map { it.name })
+        assertTrue(CanonicalGuestPki.outputs(all.filter { it.product == "valkey" || it.product == "caddy" }).isEmpty())
+        val server = pg.processes.single { it.id == "postgres" }
+        val other = server.copy(id = "other", userId = 1234)
+        assertFailsWith<IllegalArgumentException> {
+            CanonicalGuestPki.outputs(listOf(pg.copy(processes = pg.processes + other, inputs = pg.inputs.map {
+                if (server.id in it.consumers) it.copy(consumers = it.consumers + other.id) else it
+            })))
+        }
+    }
+
     @Test fun `shared bus rejects unrelated reuse and an attachment rejects a foreign endpoint`() {
         val boot = fragments().filterNot { it.product == "kopia" }
         val portal = boot.single { it.product == "portal" }

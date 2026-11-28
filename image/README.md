@@ -16,6 +16,8 @@ image/build-profile.sh image release/p0-canonical-pair.json "$oci_dir" "$out/rel
 
 For just the off-guest output, use `image/build-profile.sh bundle SELECTION OCI_DIR NEW_OUTPUT_DIR`. Inspect `bundle/units/`, `volumes.tsv`, `services.list` and `images/`. The selection names canonical fragments; it does not specify service commands, construct a second graph, or provide credentials.
 
+For selections using PostgreSQL r1, `bundle/site-pki.tsv` lists first-boot TLS outputs, **not keys or certificates**. The image ships OpenSSL and the site provisioner. The private issuer is created only on the writable site disk and is part of whole-site recovery. See [guest input ownership and lifecycle](guest/README.md). `image/tests/test-site-pki.sh FULL_BUNDLE` tests the PostgreSQL/Firefly CA relationship; `image/test-site-pki-ovmf.py POSTGRES_FORGEJO_IMAGE NEW_RUN_DIR` tests first boot, reboot and encrypted cold restore independently of database readiness.
+
 ## Run and verify
 
 Boot the UEFI QCOW2 read-only with OVMF and a separate writable, partitionless ext4 raw disk labelled `P0SITE`. Use a **fresh** disposable disk for this pair, not a previous ABI slice or a production site's disk. No migration from old ABI storage is claimed. Keep the OCI cache, graph-declared volumes and site inputs on the site disk. On first boot the guest provisions private service inputs, including distinct random Valkey health and application credentials. No secrets are part of the root release or compiled bundle. This pair has no published port, credential in QEMU arguments, or public ingress. The HTTP request in the smoke test is made inside Caddy's container.

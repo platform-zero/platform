@@ -12,7 +12,7 @@ install -d "$root/etc/containers" "$root/etc/systemd/system" "$root/boot" "$root
 printf 'ID=debian\nVERSION_ID=13\n' > "$root/etc/os-release"
 printf 'synthetic kernel\n' > "$root/boot/vmlinuz-fixture"
 printf 'synthetic initrd\n' > "$root/boot/initrd.img-fixture"
-install -D -m 0755 /dev/null "$root/usr/bin/podman"
+for tool in openssl flock podman; do install -D -m 0755 /dev/null "$root/usr/bin/$tool"; done
 install -D -m 0755 /dev/null "$root/usr/lib/systemd/system-generators/podman-system-generator"
 # The inner shell expands its own positional parameters.
 # shellcheck disable=SC2016
@@ -67,7 +67,10 @@ if grep -Eq '/(shadow|gshadow)-$' "$work/etc-listing"; then
     echo 'stock account database backup unexpectedly shipped' >&2
     exit 1
 fi
-for name in services.list volumes.tsv inputs.tsv; do
+unsquashfs -ll "$squash" var/lib/p0 > "$work/site-listing"
+if grep -q 'squashfs-root/var/lib/p0/' "$work/site-listing"; then echo 'immutable root contains populated P0SITE' >&2; exit 1; fi
+unsquashfs -cat "$squash" usr/libexec/p0/site-pki | cmp "$here/guest/site-pki.sh" -
+for name in services.list volumes.tsv inputs.tsv site-pki.tsv; do
     unsquashfs -cat "$squash" "usr/share/p0/$name" | cmp "$bundle/$name" -
 done
 for dir in release-inputs site-templates; do

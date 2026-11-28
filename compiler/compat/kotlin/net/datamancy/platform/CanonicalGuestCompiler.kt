@@ -112,9 +112,13 @@ internal object CanonicalGuestCompiler {
             lines("services.list", quadlets.services)
             lines("images.tsv", verified.map { "${it.reference}\t${it.imageId}" })
             lines("initializers.tsv", quadlets.initializers.map { (unit, identity) -> "$unit\t$identity" })
+            val pki = CanonicalGuestPki.outputs(boot)
+            val pkiNames = pki.map { it.name }.toSet()
+            require(pkiNames.size == pki.size && pkiNames.none { it in releaseInputs || it in freshEnvs })
+            lines("site-pki.tsv", pki.map { it.row() })
             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
-                "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; else -> "site" }}"
+                "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; else -> "site" }}"
             })
             Files.move(stage, output)
         } finally {

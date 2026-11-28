@@ -11,7 +11,7 @@ trap 'rm -rf -- "$work"' EXIT
 root=$work/root
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
     --aptopt='APT::Install-Recommends "false"' \
-    --include=systemd-sysv,dbus,linux-image-amd64,live-boot,live-boot-initramfs-tools,initramfs-tools,isolinux,syslinux-common,podman,crun,netavark,aardvark-dns,nftables \
+    --include=systemd-sysv,dbus,openssl,util-linux,linux-image-amd64,live-boot,live-boot-initramfs-tools,initramfs-tools,isolinux,syslinux-common,podman,crun,netavark,aardvark-dns,nftables \
     trixie "$root" \
     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/$1/ trixie main" \
     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/$2/ trixie-security main"

@@ -25,6 +25,7 @@ internal data class FireflyOriginalSubjects(val ownerUuid: String, val outsiderU
 }
 
 internal object FireflyCanonical {
+    const val databaseCaInput = "firefly-db-ca.pem"
     /** Core runs this read-only Laravel probe against the ORIGINAL installed database after
      * both app users have actually completed first use. Original sealed onboarding credentials
      * are inputs; native account IDs and scoped roles are queried again, never inferred from
@@ -124,7 +125,7 @@ internal object FireflyCanonical {
         val inputs = mutableMapOf(
             "firefly-runtime.env" to env("firefly_runtime", runtimePassword),
             "firefly-migration.env" to env("firefly_migration", migrationPassword),
-            "firefly-db-ca.pem" to caPem,
+            databaseCaInput to caPem,
             "firefly-fpm.conf" to FireflyRuntime.fpmConf(), "firefly-health.php" to FireflyRuntime.healthPhp(),
             "firefly-nginx.conf" to nginxConf()
         )
