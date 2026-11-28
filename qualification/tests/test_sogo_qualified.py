@@ -1,8 +1,9 @@
 """SOGo protected original DAV/draft/attachment regressions, NOT executed here."""
-import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -32,52 +33,81 @@ class SogoOriginalUiSourceTest(TestCase):
                 browser.assert_not_called()
             self.assertEqual(common.digest(common.private(marker)), original)
 
+    def restore_fixture(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name); root.chmod(0o700)
+
+        def sealed(name, value):
+            path = root / name
+            return {'path': str(path), 'sha256': common.save(path, value)}
+
+        users = sealed('users', dict(alice='a' * 64, bob='b' * 64, outsider='c' * 64))
+        attachment = sealed('attachment', b'original private attachment')
+        ca = sealed('ca', b'synthetic CA bytes')
+        generation = 'q-' + '1' * 12
+        deployment = generation + '-v2'
+        manifest = sealed('manifest.json', {'name': deployment})
+        probe = Path(__file__).resolve().parents[1] / 'scripts/SogoBrowserProbe.java'
+        tools = {name: sealed(name, name.encode()) for name in ('java', 'chromium')}
+        tools['probe'] = {'path': str(probe), 'sha256': sogo.PROBE_SHA256}
+        tools['jars'] = [sealed('jar' + str(n), b'never executed') for n in range(4)]
+        context = dict(sogoUsersFile=users['path'], originalMailAttachmentFile=attachment['path'],
+                       originalMailAttachmentSha256=attachment['sha256'], manifest=manifest,
+                       selectedServedLeafReceiptSha256='e' * 64, sourceLeafSha256='d' * 64,
+                       caSha256=ca['sha256'], tools=tools,
+                       hostTls=dict(caFile=ca['path'], leafSha256='d' * 64, spkiSha256Base64='A' * 43 + '='))
+        identity = dict(sourceGenerationId=generation, sourceDeployment=deployment,
+                        sourceRecipeSha256=manifest['sha256'], originalServedLeafReceiptSha256='e' * 64,
+                        originalLeafSha256='d' * 64, clientPid=os.getpid(), caddyIp='10.1.0.2')
+        proof = dict(nonce='a' * 12, phase='RESTORE', calendarVisible=True, contactVisible=True,
+                     keyboardCompose=True, draftReadback=True, foreignDavDenied=True, draftId='original',
+                     draftIdSha256=common.digest(b'original'), originalAttachmentSha256=attachment['sha256'])
+        # These bytes test the wrapper's magic/digest checks, not image decoding or Java behavior.
+        files = {'sogo-original-' + name + '.png': b'\x89PNG\r\n\x1a\nsynthetic-' + name.encode()
+                 for name in ('calendar', 'contact', 'draft', 'outsider-denial')}
+        files['sogo-original-attachment.bin'] = Path(attachment['path']).read_bytes()
+
+        def observe(report):
+            def child(command, *, input, **kwargs):
+                self.assertEqual(command, [tools['java']['path'], '-Djava.io.tmpdir=' + str(root),
+                                          '--class-path', ':'.join(j['path'] for j in tools['jars']), str(probe)])
+                values = json.loads(input)
+                self.assertEqual(values['originalDraftId'], 'original')
+                self.assertEqual(values['phase'], 'RESTORE')
+                self.assertNotIn('intentSha256', values)
+                return SimpleNamespace(returncode=0, stdout=json.dumps(report).encode())
+            with patch.object(sogo.subprocess, 'run', side_effect=child) as run:
+                try:
+                    return sogo.observe(context, identity, 'RESTORE', root, 'a' * 12, '20261109',
+                                        original_draft='original')
+                finally:
+                    run.assert_called_once()
+        return root, proof, files, observe
+
     def test_bare_caller_boolean_cannot_fake_real_java_browser_screenshot(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory); root.chmod(0o700)
-            users = root / 'users.json'
-            users.write_text(json.dumps({'alice': 'a' * 64, 'bob': 'b' * 64,
-                                         'outsider': 'c' * 64})); users.chmod(0o600)
-            asset = root / 'original.bin'; asset.write_bytes(b'original private attachment'); asset.chmod(0o600)
-            ca = root / 'original-ca.pem'; ca.write_bytes(b'original CA'); ca.chmod(0o600)
-            context = {'sogoUsersFile': str(users), 'originalMailAttachmentFile': str(asset),
-                       'originalMailAttachmentSha256': common.digest(asset.read_bytes()),
-                       'hostTls': {'caFile': str(ca), 'leafSha256': 'd' * 64,
-                                   'spkiSha256Base64': 'A' * 43 + '='},
-                       'tools': {'chromium': {'path': '/no-browser', 'sha256': 'e' * 64}}}
-            with patch.object(common, 'browser', return_value={
-                    'nonce': 'a' * 12, 'phase': 'RESTORE', 'calendarVisible': True,
-                    'contactVisible': True, 'keyboardCompose': True, 'draftReadback': True,
-                    'foreignDavDenied': True, 'draftId': 'original',
-                    'draftIdSha256': common.digest(b'original'),
-                    'originalAttachmentSha256': context['originalMailAttachmentSha256']}):
+        root, proof, files, observe = self.restore_fixture()
+        for name, data in files.items():
+            common.save(root / name, data)
+        for missing, data in files.items():
+            with self.subTest(missing=missing):
+                (root / missing).unlink()
+                with self.assertRaises(FileNotFoundError) as error:
+                    observe(proof)
+                self.assertEqual(Path(error.exception.filename), root / missing)
+                common.save(root / missing, b'forged bytes')
                 with self.assertRaises(ValueError):
-                    sogo.observe(context, {'sourceGenerationId': 'q-' + '1' * 12,
-                        'sourceDeployment': 'q-' + '1' * 12 + '-canonical-release-v2',
-                        'clientPid': 19, 'caddyIp': '10.1.0.2'},
-                        'RESTORE', root, 'a' * 12, '20261109', original_draft='original')
-            # Despite the caller's all-true report, absent actual bounded browser PNG
-            # and original attachment download cannot certify the case.
+                    observe(proof)
+                (root / missing).unlink()
+                common.save(root / missing, data)
+        self.assertEqual(observe(proof), (proof, {name: common.digest(data) for name, data in files.items()}))
 
     def test_restored_draft_id_is_exactly_original_not_a_new_compose(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory); root.chmod(0o700)
-            users = root / 'users.json'; users.write_text(json.dumps({
-                'alice': 'a' * 64, 'bob': 'b' * 64, 'outsider': 'c' * 64})); users.chmod(0o600)
-            data = root / 'attachment'; data.write_bytes(b'original'); data.chmod(0o600)
-            ca = root / 'ca'; ca.write_bytes(b'ca'); ca.chmod(0o600)
-            context = {'sogoUsersFile': str(users), 'originalMailAttachmentFile': str(data),
-                       'originalMailAttachmentSha256': common.digest(data.read_bytes()),
-                       'hostTls': {'caFile': str(ca), 'leafSha256': 'd' * 64,
-                                   'spkiSha256Base64': 'A' * 43 + '='},
-                       'tools': {'chromium': {'path': '/no-browser', 'sha256': 'e' * 64}}}
-            forged = {'nonce': 'a' * 12, 'phase': 'RESTORE', 'calendarVisible': True,
-                      'contactVisible': True, 'keyboardCompose': True, 'draftReadback': True,
-                      'foreignDavDenied': True, 'draftId': 'replacement',
-                      'draftIdSha256': common.digest(b'replacement'),
-                      'originalAttachmentSha256': context['originalMailAttachmentSha256']}
-            with patch.object(common, 'browser', return_value=forged):
-                with self.assertRaises(ValueError):
-                    sogo.observe(context, {'sourceGenerationId': 'q-' + '1' * 12,
-                        'sourceDeployment': 'original', 'clientPid': 19, 'caddyIp': '10.1.0.2'},
-                        'RESTORE', root, 'a' * 12, '20261109', original_draft='original')
+        root, proof, files, observe = self.restore_fixture()
+        for name, data in files.items():
+            common.save(root / name, data)
+        self.assertEqual(observe(proof)[0]['draftId'], 'original')
+        with self.assertRaises(ValueError):
+            observe(dict(proof, draftId='replacement', draftIdSha256=common.digest(b'replacement')))
+        with self.assertRaises(ValueError):
+            observe(dict(proof, draftIdSha256=common.digest(b'replacement')))

@@ -39,21 +39,52 @@ class CanonicalMatrixAdmissionTest(unittest.TestCase):
             self.assertEqual(native.call_args.args[0][:len(NATIVE.CANONICAL_PODMAN)], NATIVE.CANONICAL_PODMAN)
 
     def test_canonical_case_rejects_foreign_urls_and_assertions_before_effects(self):
-        request = {'schemaVersion': 1,
-                   'invocation': {'serviceId': 'synapse', 'surface': 'HEADLESS',
-                                  'variant': 'NATIVE', 'journey': 'workflow',
-                                  'binding': {'phase': 'RESTORE', 'generationId': 'q-abcdef123456'},
-                                  'invocationId': 'case-' + 'a' * 36,
-                                  'requiredAssertions': sorted(NATIVE.ASSERTIONS[('synapse', 'HEADLESS', 'NATIVE')] | NATIVE.RESTORE)},
-                   'context': {'canonicalRecipe': 'canonical-release-v2'},
-                   'url': 'https://matrix.private.invalid/', 'sourceOracle': None}
-        with patch.object(NATIVE, 'canonical_topology', side_effect=AssertionError('native effect attempted')):
-            with self.assertRaises(ValueError):
-                NATIVE.execute(request, Path('/nonexistent/result.json'))
-        request['url'] = 'https://matrix.datamancy.net/'
-        request['invocation']['requiredAssertions'] = ['client-workflow']
-        with self.assertRaises(ValueError):
-            NATIVE.execute(request, Path('/nonexistent/result.json'))
+        generation = 'q-abcdef123456'
+        key = ('synapse', 'HEADLESS', 'NATIVE')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            root.chmod(0o700)
+            original_generation = 'q-fedcba654321'
+            volumes = [{'id': volume} for volume in ('synapse', 'postgres', 'caddy-data', 'caddy-config')]
+            manifest = root / 'manifest.json'
+            NATIVE.save(manifest, {'name': generation + '-v2', 'volumes': volumes})
+            original = root / 'original-manifest.json'
+            source_name = original_generation + '-v2'
+            graph = {'indexSha256': 'a' * 64, 'manifestSha256': 'b' * 64}
+            resources = {f'fragments/v3/canonical/r9/{kind}.yaml': graph[kind + 'Sha256']
+                         for kind in ('index', 'manifest')}
+            resources.update({f'fragments/v3/{fragment}/fragment.yaml': 'c' * 64 for fragment in
+                              ('matrix-authentication-service/r3', 'livekit/r1')})
+            NATIVE.save(original, {'name': source_name, 'volumes': volumes, 'store': 'CANONICAL_V2',
+                                  'fragmentBinding': dict(recipe='canonical-shared-core-v3', phase='INSTALL',
+                                                          resources=resources)})
+            request = {'schemaVersion': 1, 'artifactDirectory': directory,
+                       'invocation': {'serviceId': key[0], 'surface': key[1], 'variant': key[2],
+                                      'journey': 'workflow', 'binding': {'phase': 'RESTORE', 'generationId': generation},
+                                      'invocationId': 'case-' + 'a' * 36,
+                                      'requiredAssertions': sorted(NATIVE.ASSERTIONS[key] | NATIVE.RESTORE)},
+                       'context': {'canonicalRecipe': 'canonical-shared-core-v3', 'selectedR9Graph': graph,
+                                   'originalSourceManifestFile': str(original),
+                                   'manifest': {'path': str(manifest), 'sha256': NATIVE.digest(manifest)}},
+                       'url': 'https://matrix.datamancy.net/', 'sourceOracle': {
+                           'sourceDeployment': source_name, 'sourceGenerationId': original_generation,
+                           'sourceRecipeSha256': NATIVE.digest(original), 'sourceStore': 'CANONICAL_V2'}}
+            result = root / 'result.json'
+            with patch.object(NATIVE, 'canonical_topology', side_effect=RuntimeError('reached native boundary')) as topology, \
+                 patch.object(NATIVE, 'private_file', wraps=NATIVE.private_file) as read:
+                with self.assertRaisesRegex(RuntimeError, 'reached native boundary'):
+                    NATIVE.execute(request, result)
+                topology.assert_called_once()
+                self.assertEqual([call.args for call in read.call_args_list], [(str(manifest),), (str(original),)])
+                topology.reset_mock(); read.reset_mock()
+                with self.assertRaises(ValueError):
+                    NATIVE.execute(dict(request, url='https://matrix.private.invalid/'), result)
+                request['invocation']['requiredAssertions'] = ['client-workflow']
+                with self.assertRaises(ValueError):
+                    NATIVE.execute(request, result)
+                topology.assert_not_called()
+                read.assert_not_called()
+                self.assertFalse(result.exists())
 
     def test_legacy_cannot_be_relabelled_canonical_without_source_context(self):
         request = {'schemaVersion': 1, 'context': {}, 'url': 'https://matrix.datamancy.net/',
@@ -67,12 +98,64 @@ class CanonicalMatrixAdmissionTest(unittest.TestCase):
             NATIVE.execute(request, Path('/nonexistent/result.json'))
 
     def test_missing_original_source_container_is_not_retirement_authority(self):
-        manifest = {'name': 'q-abcdef123456-canonical-release-v2', 'store': 'CANONICAL_V2',
-                    'processes': [{'id': 'postgres', 'networks': ['db-admin']}]}
-        with patch.object(NATIVE, 'inspect', side_effect=AssertionError('should not inspect partial graph')):
+        generation, old_generation = 'q-abcdef123456', 'q-fedcba654321'
+        name, old_name = generation + '-v2', old_generation + '-v2'
+        graph = {'indexSha256': 'a' * 64, 'manifestSha256': 'b' * 64}
+        resources = {f'fragments/v3/canonical/r9/{kind}.yaml': graph[kind + 'Sha256']
+                     for kind in ('index', 'manifest')}
+        resources.update({f'fragments/v3/{fragment}/fragment.yaml': 'c' * 64 for fragment in
+                          ('matrix-authentication-service/r3', 'livekit/r1')})
+        members = ('postgres', 'keycloak', 'mas', 'element-web', 'synapse', 'livekit',
+                   'rtc-authorizer', 'rtc-web', 'caddy')
+        image = 'd' * 64
+        manifest = dict(name=name, store='CANONICAL_V2',
+                        fragmentBinding=dict(recipe='canonical-shared-core-v3', phase='RESTORE', resources=resources),
+                        processes=[dict(id=p, networks=['ingress-control'], imageId=image) for p in members])
+        context = dict(selectedR9Graph=graph, executionMode='HOST_NATIVE')
+        ids = {p: 'original-' + p for p in members}
+        source = dict(sourceDeployment=old_name, sourceGenerationId=old_generation,
+                      sourceRecipeSha256='e' * 64, sourceContainers=ids)
+        network = 'p0v3-live-' + name + '-ingress-control'
+
+        def observe(record, *, missing=False):
+            def run(command):
+                operation = command[len(NATIVE.CANONICAL_PODMAN):]
+                self.assertEqual(command[:len(NATIVE.CANONICAL_PODMAN)], NATIVE.CANONICAL_PODMAN)
+                if operation == ['network', 'inspect', network]:
+                    return [{'internal': True}]
+                action, container = operation
+                self.assertEqual(action, 'inspect')
+                for deployment in (name, old_name):
+                    prefix = 'p0v3-live-' + deployment + '-'
+                    if container.startswith(prefix):
+                        process = container[len(prefix):]
+                        self.assertIn(process, members)
+                        active = deployment == name
+                        if not active and process == 'synapse' and missing:
+                            return []
+                        return [dict(Id=('target-' + process if active else ids[process]), Name='/' + container,
+                                     Image='sha256:' + image, State=dict(Running=active, Pid=42 if active else 0),
+                                     Config=dict(Labels={'io.p0v3.private-deployment': deployment}),
+                                     HostConfig=dict(PortBindings={}),
+                                     NetworkSettings=dict(Networks={network: {'IPAddress': '10.1.0.2'}}))]
+                self.fail(f'unexpected inspect: {container}')
+            with patch.object(NATIVE, 'run_json', side_effect=run) as native:
+                try:
+                    return NATIVE.canonical_topology(manifest, generation, record, None, context, 'RESTORE')
+                finally:
+                    if missing:
+                        native.assert_any_call(NATIVE.CANONICAL_PODMAN + ['inspect', 'p0v3-live-' + old_name + '-synapse'])
+
+        partial = dict(manifest, processes=manifest['processes'][:1])
+        with patch.object(NATIVE, 'inspect', side_effect=AssertionError('inspected partial target')) as inspect:
             with self.assertRaises(ValueError):
-                NATIVE.canonical_topology(manifest, 'q-abcdef123456',
-                                          {'sourceDeployment': 'q-fedcba654321-canonical-release-v2'}, 'a' * 64)
+                NATIVE.canonical_topology(partial, generation, source, None, context, 'RESTORE')
+            inspect.assert_not_called()
+        self.assertEqual(set(observe(source)[0]), set(members))
+        with self.assertRaises(ValueError):
+            observe(dict(source, sourceContainers={p: cid for p, cid in ids.items() if p != 'synapse'}))
+        with self.assertRaises(ValueError):
+            observe(source, missing=True)
 
     def test_original_recipe_hash_and_case_are_not_derived_from_callback_success(self):
         self.assertEqual(64, len(NATIVE.PROBE_SHA256))

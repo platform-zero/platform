@@ -4,10 +4,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SPEC = importlib.util.spec_from_file_location('matrix_qualified', Path(__file__).resolve().parents[1] / 'runners/matrix_qualified.py')
 m = importlib.util.module_from_spec(SPEC); SPEC.loader.exec_module(m)
@@ -165,10 +167,69 @@ class MatrixQualifiedTest(unittest.TestCase):
 
     def test_entrypoints_pin_helper_and_feature_driver(self):
         root = Path(__file__).resolve().parents[1]
-        checksum = m.digest(root / 'runners/matrix_qualified.py')
+        helper = self.root / 'matrix_qualified.py'
+        original = (root / 'runners' / helper.name).read_bytes()
         for name in ('element-browser.py', 'element-native.py', 'synapse-native.py', 'matrix-authentication-service-native.py', 'matrix-authentication-service-browser.py'):
-            self.assertIn(checksum, (root / 'runners' / name).read_text())
-        self.assertEqual(m.PROBE_SHA256, m.digest(root / 'scripts/MatrixIdentityBrowserProbe.java'))
+            with self.subTest(entrypoint=name):
+                entry = self.root / name
+                entry.write_bytes((root / 'runners' / name).read_bytes())
+                main = Mock()
+                with patch.dict(sys.modules, matrix_qualified=SimpleNamespace(main=main)):
+                    helper.write_bytes(original)
+                    runpy.run_path(str(entry), run_name='__main__')
+                    main.assert_called_once_with()
+                    main.reset_mock()
+                    helper.write_bytes(original + b'\n# digest drift\n')
+                    with self.assertRaisesRegex(SystemExit, 'Matrix adapter dependency changed'):
+                        runpy.run_path(str(entry), run_name='__main__')
+                    main.assert_not_called()
+        probe = root / 'scripts/MatrixIdentityBrowserProbe.java'
+        self.assertEqual(m.R9_PROBE_SHA256, m.digest(probe))
+        self.assertNotEqual(m.PROBE_SHA256, m.R9_PROBE_SHA256)
+        self.assertEqual(str(probe), m.tool({'path': str(probe), 'sha256': m.R9_PROBE_SHA256}))
+        with self.assertRaisesRegex(ValueError, 'Unrecognized Matrix feature driver'):
+            request = self.request()
+            request['context']['tools']['probe']['sha256'] = m.R9_PROBE_SHA256
+            self.execute_mocked(request)
+
+    def test_selected_r9_rejects_legacy_probe_policy_and_changed_probe_bytes(self):
+        request = self.request()
+        context = request['context']
+        request['url'] = 'https://chat.datamancy.net/'
+        request['invocation']['binding']['generationId'] = 'q-abcdef123456'
+        context['canonicalRecipe'] = 'canonical-shared-core-v3'
+        context['originalIdentityStateFile'] = str(self.private('enrolled.json', {
+            'users': {role: {'enrolled': True} for role in ('owner', 'reader')}}))
+        custody = self.root / 'custody'; custody.mkdir(mode=0o700)
+        context['credentialCustodyDirectory'] = str(custody)
+        context['hostTls'] = {}
+        probe = self.root / 'MatrixIdentityBrowserProbe.java'
+        original = (Path(__file__).resolve().parents[1] / 'scripts' / probe.name).read_bytes()
+        for name, record in context['tools'].items():
+            for entry in (record if name == 'jars' else [record]):
+                path = probe if name == 'probe' else Path(entry['path'])
+                path.write_bytes(original if name == 'probe' else b'never launched')
+                entry.update(path=str(path), sha256=m.digest(path))
+        state_copy = custody / (request['invocation']['invocationId'] + '-state.json')
+        result = self.root / 'result.json'
+        with patch.object(m, 'qclient_topology', return_value=({}, {'State': {'Pid': 42}}, '10.1.0.2')), \
+             patch.object(m, 'canonical_pins', return_value=('pin', ['chat.datamancy.net'])), \
+             patch.object(m.subprocess, 'run', side_effect=RuntimeError('reached selected probe boundary')) as run:
+            context['selectedR9MatrixProbeSha256'] = m.R9_PROBE_SHA256
+            with self.assertRaisesRegex(RuntimeError, 'reached selected probe boundary'):
+                m.execute(request, result)
+            self.assertEqual(run.call_args.args[0][-1], str(probe))
+            run.reset_mock(); state_copy.unlink()
+            context['selectedR9MatrixProbeSha256'] = m.PROBE_SHA256
+            with self.assertRaisesRegex(ValueError, 'Matrix r9 probe must implement'):
+                m.execute(request, result)
+            run.assert_not_called(); state_copy.unlink()
+            context['selectedR9MatrixProbeSha256'] = m.R9_PROBE_SHA256
+            probe.write_bytes(original + b'\n// digest drift\n')
+            with self.assertRaisesRegex(ValueError, 'Tool pin mismatch'):
+                m.execute(request, result)
+            run.assert_not_called()
+            self.assertFalse(result.exists())
 
 
 if __name__ == '__main__': unittest.main()
