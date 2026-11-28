@@ -59,7 +59,13 @@ def visible(android, pattern):
 def tap(android, pattern):
     found = [n for n in nodes(android) if n.get('enabled') != 'false' and re.search(pattern, label(n), re.I)]
     ntfy.need(len(found) == 1, 'Official ntfy UI control missing or ambiguous')
-    bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', found[0].attrib['bounds'])
+    tap_node(android, found[0])
+
+
+def tap_node(android, node):
+    ntfy.need(node.get('package') == PACKAGE and node.get('enabled') != 'false' and
+              node.get('visible-to-user') != 'false')
+    bounds = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
     ntfy.need(bounds is not None)
     x1, y1, x2, y2 = map(int, bounds.groups())
     ntfy.need(0 <= x1 < x2 <= 1440 and 0 <= y1 < y2 <= 3200)
@@ -100,17 +106,55 @@ def onboard(android, password, root, phase):
     common.device(android, 'shell', 'input', 'keyevent', 'KEYCODE_BACK')
 
 
+def control(screen, rid, **attrs):
+    hits = [n for n in screen if n.get('package') == PACKAGE and n.get('resource-id') == PACKAGE + ':id/' + rid and
+            n.get('enabled') == 'true' and n.get('visible-to-user') != 'false' and
+            all(n.get(key) == value for key, value in attrs.items())]
+    ntfy.need(len(hits) == 1, 'Exact official subscription control absent or ambiguous')
+    return hits[0]
+
+
+def subscription_form(android, topic):
+    """Admit the original pinned app form and both public input values before the one submit."""
+    ntfy.need(re.fullmatch(r'p0-owner-[a-f0-9]{24}', topic), 'Not the original owner topic')
+    origin = 'https://' + ntfy.NATIVE
+    tap_node(android, control(nodes(android), 'fab', **{'content-desc': 'Add subscription'}))
+    check = 'add_dialog_subscribe_use_another_server_checkbox'
+    widget = {'text': 'Use another server', 'class': 'android.widget.CheckBox'}
+    tap_node(android, control(nodes(android), check, checked='false', **widget))
+    screen = nodes(android)
+    control(screen, check, checked='true', **widget)
+    fields = [('add_dialog_subscribe_topic_text', 'android.widget.EditText', topic),
+              ('add_dialog_subscribe_base_url_text', 'android.widget.AutoCompleteTextView', origin)]
+    for rid, cls, value in fields:
+        tap_node(android, control(screen, rid, **{'class': cls}))
+        common.device(android, 'shell', 'input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_A')
+        common.device(android, 'shell', 'input', 'text', value)
+        screen = nodes(android)
+    # Verify BOTH fields on the same final tree: do not submit a previous or public server URL.
+    for rid, cls, value in fields:
+        control(screen, rid, text=value, **{'class': cls})
+    control(screen, check, checked='true', **widget)
+    return control(screen, 'add_dialog_action_button', text='SUBSCRIBE', **{'class': 'android.widget.Button'})
+
+
+def subscribed(screen, topic):
+    # Seeing our own input text or a server challenge is not a subscription.
+    dialog = PACKAGE + ':id/add_dialog_'
+    return (not any(n.get('resource-id', '').startswith(dialog) for n in screen) and
+            any(n.get('package') == PACKAGE and n.get('class') == 'android.widget.TextView' and
+                n.get('text') == topic for n in screen))
+
+
 def subscribe(android, topic, root, phase):
+    ntfy.need(phase in {'INSTALL', 'RESTORE'} and re.fullmatch(r'p0-owner-[a-f0-9]{24}', topic))
     common.save(root / ('ntfy-' + phase.lower() + '-subscribe.intent.json'),
                 {'topic': topic, 'originalHost': ntfy.NATIVE, 'operation': 'OFFICIAL_APP_SUBSCRIBE'})
-    tap(android, '^Add subscription$|^Subscribe to topic$')
-    tap(android, '^Topic$')
-    common.device(android, 'shell', 'input', 'text', topic)
-    tap(android, '^Use another server$')
-    tap(android, '^Service URL$|^Server URL$')
-    common.device(android, 'shell', 'input', 'text', 'https://' + ntfy.NATIVE)
-    tap(android, '^Subscribe$|^Add$')
-    ntfy.need(visible(android, re.escape(topic)), 'Official app subscription absent')
+    tap_node(android, subscription_form(android, topic))
+    for _ in range(3):
+        if subscribed(nodes(android), topic):
+            return
+    ntfy.need(False, 'Official app did not acknowledge subscription; do not resubmit')
 
 
 def guest_gate(request):
