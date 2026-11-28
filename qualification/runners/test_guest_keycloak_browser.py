@@ -149,6 +149,25 @@ class HostOnlyTests(unittest.TestCase):
                 self.assertFalse({'DEBUG', 'HTTPS_PROXY', 'NODE_EXTRA_CA_CERTS'} & os.environ.keys())
             self.assertEqual(os.environ['DEBUG'], 'pw:api')
 
+    def test_account_login_requires_single_s256_challenge_and_exact_redirect(self):
+        guard = runner.ACCOUNT_QUERY_GUARD + r'''
+const account = 'https://example.invalid/realm/account/';
+const base = {client_id:'account-console', response_type:'code', redirect_uri:account,
+    code_challenge_method:'S256', code_challenge:'a'.repeat(43)};
+if (!accountQuery(new URLSearchParams(base), account)) process.exit(1);
+for (const [name, invalid] of Object.entries({...base, redirect_uri:account + 'other',
+        code_challenge_method:'plain', code_challenge:'incomplete'})) {
+    for (const mutation of ['absent', 'duplicate', 'wrong']) {
+        const q = new URLSearchParams(base);
+        if (mutation === 'absent') q.delete(name);
+        if (mutation === 'duplicate') q.append(name, base[name]);
+        if (mutation === 'wrong') q.set(name, invalid === base[name] ? 'wrong' : invalid);
+        if (accountQuery(q, account)) process.exit(1);
+    }
+}
+'''
+        subprocess.run(['/usr/bin/node', '-e', guard], check=True, timeout=10)
+
     def test_real_offline_ca_trust_preparation_without_connections(self):
         ca = self.root / 'isolated-ca.pem'
         key = self.root / 'ephemeral-key.pem'

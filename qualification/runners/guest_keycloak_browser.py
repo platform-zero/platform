@@ -331,6 +331,17 @@ def install_ca(databases, ca_path):
 # Use the already installed Node Playwright, without npm/dependency downloads.
 # The fixed native selectors/actions follow keycloak-browser.py. Node receives
 # credentials via a private inherited pipe and never writes a trace/profile export.
+# Require the actual account console to start S256 before filling any credential;
+# an account page or a code flow without PKCE is not this client journey.
+ACCOUNT_QUERY_GUARD = r'''
+function accountQuery(q, account) {
+    const only = (name, value) => q.getAll(name).length === 1 && q.get(name) === value;
+    const challenges = q.getAll('code_challenge');
+    return only('client_id', 'account-console') && only('response_type', 'code') &&
+        only('redirect_uri', account) && only('code_challenge_method', 'S256') &&
+        challenges.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(challenges[0]);
+}
+'''
 BROWSER_DRIVER = r'''
 'use strict';
 const [modulePath, binary, mode, issuer] = process.argv.slice(1);
@@ -369,13 +380,13 @@ async function formFor(page, selector, action, execution) {
         (execution === undefined || only(target.searchParams, 'execution', execution)));
     return form;
 }
+''' + ACCOUNT_QUERY_GUARD + r'''
 async function loginForm(page) {
     await page.goto(account, {waitUntil: 'domcontentloaded', timeout: 30000});
     await page.waitForURL(url => permitted(url.href) && url.pathname === new URL(oidc + 'auth').pathname,
         {timeout: 30000});
     const q = new URL(page.url()).searchParams;
-    need(only(q, 'client_id', 'account-console') && only(q, 'response_type', 'code') &&
-        only(q, 'redirect_uri', account));
+    need(accountQuery(q, account));
     return formFor(page, '#kc-form-login', 'authenticate');
 }
 async function run() {
