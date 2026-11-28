@@ -22,7 +22,19 @@ This provider is **not** the canonical historical `postgres-timescale/r4` OCI. N
 
 From a reviewed checkout, run `python3 graph/components/p0-postgres-timescale/r1/acquire.py NEW_INPUT_DIRECTORY` with `skopeo` and `curl` on PATH. This uses anonymous public sources, verifies raw manifest/config/layers and their exact archive closure, and verifies the three non-OCI file hashes. `--verify` accepts a previously locked directory but is not needed for clean acquisition. The only public downloads are the lock entries and their OCI blobs; there is no reliance on the historical snapshot or lab cache.
 
-The controller sequences **two independent disposable offline amd64 QEMU/KVM workers by operator console**. It does not provision media, start QEMU, use a remote launcher, or transfer files. Supply separately reviewed clean worker media and an offline (not shared mount) transfer path for the checkout, inputs, tickets and outputs. Do not stage both running workers concurrently. On the supervising host:
+[`worker-media.lock.json`](worker-media.lock.json) pins the dated Debian amd64 genericcloud image (SHA-512 from Debian Cloud's dated HTTPS `SHA512SUMS`, without a detached signature) and 84 package archives from Debian's signed trixie/main index. The package filenames, byte counts and hashes were checked against that index; the lock records the `InRelease` and `Packages` identities. No installed host package or lab disk is a worker input. Use `python3 graph/components/p0-postgres-timescale/r1/acquire-worker-media.py NEW_MEDIA_DIR` to reacquire by exact hash. Separately acquire the OCI build inputs using `acquire.py` above.
+
+[`run-worker.py`](run-worker.py) launches one fresh disposable worker at a time. It checks the locked base and archives, uses fresh root overlay and firmware variables, and stages input as a read-only disk. Buildah runs inside the no-NIC VM, not on the host. Output travels through a separate disk after poweroff. For the automatic path:
+
+```sh
+R=graph/components/p0-postgres-timescale/r1
+python3 "$R/run-worker.py" worker-a MEDIA/base.qcow2 MEDIA/debs OCI_INPUTS WORK_A
+python3 "$R/run-worker.py" worker-b MEDIA/base.qcow2 MEDIA/debs OCI_INPUTS WORK_B \
+  --stopped-worker-a-output WORK_A/candidate
+python3 "$R/orchestrate.py" compare WORK_A/candidate WORK_B/candidate
+```
+
+The manual console path remains available, for an independently provisioned worker using the same protocol. On the supervising host:
 
 ```sh
 R=graph/components/p0-postgres-timescale/r1
@@ -36,7 +48,7 @@ bash graph/components/p0-postgres-timescale/r1/build-on-worker.sh \
   --dedicated-offline-worker a.ticket VERIFIED_INPUT_DIRECTORY NEW_OUTPUT_DIRECTORY
 ```
 
-Stop A, retrieve its candidate directory, then issue B with `python3 "$R/orchestrate.py" issue worker-b PRIVATE_WORKSPACE/b.ticket --stopped-worker-a-output WORKER_A_OUTPUT`. Boot a separate clean disposable worker, never reuse A's writable state. Repeat the console build using `b.ticket`, stop B, and compare with `python3 "$R/orchestrate.py" compare WORKER_A_OUTPUT WORKER_B_OUTPUT`. Both issues check the unchanged 512 MiB idle swap, pressure/I/O, 8 GiB available memory, and 80+16 GiB disk gate; the 10-minute tickets are a console workflow guard, not signed authorization or proof that a VM was stopped. The worker independently checks that it is under QEMU/KVM and has only loopback, the ticket is fresh, and its build workspace meets the 80+13 GiB disk minimum. Budget the complete VM, media, retained outputs and staging before provisioning; the ticket check does not budget VM disks for an unspecified launcher. Acquisition separately requires 80+3 GiB.
+Stop A, retrieve its candidate directory, then issue B with `python3 "$R/orchestrate.py" issue worker-b PRIVATE_WORKSPACE/b.ticket --stopped-worker-a-output WORKER_A_OUTPUT`. Boot a separate clean disposable worker, never reuse A's writable state. Repeat the console build using `b.ticket`, stop B, and compare with `python3 "$R/orchestrate.py" compare WORKER_A_OUTPUT WORKER_B_OUTPUT`. Both issues check current memory pressure and swap I/O, at least 8 GiB available memory, and the 80+16 GiB disk gate. Occupied swap is telemetry, not a veto: it can persist after pressure ends. The 10-minute tickets are a console workflow guard, not signed authorization or proof that a VM was stopped. The worker independently checks that it is under QEMU/KVM and has only loopback, the ticket is fresh, and its build workspace meets the 80+13 GiB disk minimum. Budget the complete VM, media, retained outputs and staging before provisioning; the ticket check does not budget VM disks for an unspecified launcher. Acquisition separately requires 80+3 GiB.
 
 Each worker uses private VFS storage, no registry during the build, no cache, at most two compiler jobs and a fixed epoch. The build is limited to 30 minutes. The offline verifier hashes the recipe/lock, context, witness log and archive, checks OCI descriptors and exact closure, and verifies uncompressed layer bytes against the config, including the locked PostgreSQL base diff IDs. It reports manifest/config/ordered layer differences even if only compression changed. Archive tar identity is reported separately. Worker environment receipts include boot ID, OS/package digests and assembler version; distinct receipts are **not attestation**. The operator must independently establish who ran the workers and how. Even an exact match prints `admitted: false`; differences require review, never a selection. No worker build or live-host container command was run in this tranche.
 
@@ -48,4 +60,4 @@ In a fresh no-NIC QEMU guest, require verified server hostname and a non-admin w
 
 See [historical feature review](historical-features.md) for known incompatibilities and the eight audited dependency rows.
 
-Private evidence from initial acquisition: `~/.local/state/p0-smoke/p0-pg-inputs.8HK8RTyz/clean-acquire.log`, `checks.log`, and `vm-preflight.log`. The refused check measured 130,946,097,152 bytes available (>96 GiB disk threshold), 62,018,876 KiB available memory, and zero recent memory pressure. Used swap was 604,268 KiB, 79,980 KiB above the existing 512 MiB idle limit. The supervision recheck (`supervision-preflight.log`) measured 130,945,175,552 bytes available, 62,001,664 KiB available memory, and 602,988 KiB idle swap, 78,700 KiB above the same limit. No limit was raised and no VM was started for this product.
+Private evidence from initial acquisition: `~/.local/state/p0-smoke/p0-pg-inputs.8HK8RTyz/clean-acquire.log`, `checks.log`, and `vm-preflight.log`. The refused check measured 130,946,097,152 bytes available (>96 GiB disk threshold), 62,018,876 KiB available memory, and zero recent memory pressure. Used swap was 604,268 KiB, 79,980 KiB above the existing 512 MiB idle limit. The supervision recheck (`supervision-preflight.log`) measured 130,945,175,552 bytes available, 62,001,664 KiB available memory, and 602,988 KiB idle swap, 78,700 KiB above the same limit. Those are historical refusals. Since `d4cabdf`, occupied swap is telemetry; present headroom, swap I/O and memory pressure are still admission signals.

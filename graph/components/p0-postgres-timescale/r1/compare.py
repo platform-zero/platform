@@ -14,7 +14,8 @@ WORKER_ID = re.compile(r'[a-z][a-z0-9-]{0,47}')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 SMOKE = b'P0_R1_BUILD_SMOKE: PG17/Timescale hypertable write/read and wrong-role denial'
 RECIPE_FILES = ('Containerfile', 'smoke.sh', 'inputs.lock.json', 'product.json', 'acquire.py',
-                'build-on-worker.sh', 'compare.py', 'orchestrate.py')
+                'build-on-worker.sh', 'compare.py', 'orchestrate.py', 'worker-media.lock.json',
+                'run-worker.py', 'worker-guest.sh')
 LABELS = {'io.p0.appliance.product': 'p0-postgres-timescale', 'io.p0.appliance.revision': '1',
           'io.p0.appliance.admission': 'not-qualified'}
 
