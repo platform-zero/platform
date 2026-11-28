@@ -880,7 +880,9 @@ def main():
             require(args.chromium_sha256 is None and args.playwright_module is None and
                     command and Path(command[0]).is_absolute() and os.access(command[0], os.X_OK),
                     'expected -- and an absolute executable path for the trusted local runner')
-        signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
+        # A background supervisor may inherit SIGINT=SIG_IGN. Enter the normal
+        # interrupt/ACPI cleanup path directly rather than re-raising SIGINT.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
         launch(args, command)
         return 0
     except TransportError as exc:

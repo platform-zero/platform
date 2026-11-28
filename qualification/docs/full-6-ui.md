@@ -26,6 +26,8 @@ The optional `--lifecycle --searxng` check runs only after the named Keycloak wi
 
 A separate fresh-emulator fixture on both APIs tested actual TLS with the released Jellyfin APK. Before enrollment the untrusted CA prevented HTTP. After an ordinary **Settings User CA** enrollment and fingerprint readback, the app sent its public server-info request for the matching hostname, not the wrong hostname. No system/root-store injection or certificate-warning bypass was used. The synthetic server was not accepted as a Jellyfin service. These results prove neither an authenticated appliance session nor original media playback, outsider denial or restored data.
 
+A subsequent **appliance-backed** Android attempt booted a separate blank Full-6 guest, but its transient observer referenced a function-local positional parameter rather than the pinned policy digest. The guest was shut down via ACPI and its disk and intent retained. No public trust handoff was recorded and no Android app contacted that guest. The probe was corrected for a new site; a successful synthetic TLS request must not be counted as an appliance request.
+
 ## Native and release status
 
 The earlier Full-5 native lifecycle PASS does not transfer. The first Full-6 native launcher stopped before boot because e2fsprogs was outside its PATH. A new blank site launched with the corrected PATH and refused an unclaimed boot. The strict observer retained only **304 of 305** declared file rows and rejected that phase; it did not proceed to commission, reboot, restore or evaluate Prometheus history. A missing row in the observer is not proof that the corresponding file was absent from the image.
