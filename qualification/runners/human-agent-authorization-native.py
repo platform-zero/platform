@@ -12,7 +12,7 @@ try:
     for name, digest in {
         "human_agent_bao.py": "5f820a1299f05ca2d8930218dca56729cdf44cc5d3b792f62d7e30c95ea60748",
         "keykeeper_bao.py": "df1ff8f592d0fdb1b0a596efb9f68fc53a26b7e46963e4f3a6fb680f63872dfd",
-        "portable_site.py": "d4ecbb78cd862b50fefd28f7d5f6a3a37454490d3498c109bdd8ad344f8a7fa3",
+        "portable_site.py": "cd908edad105a370f80d52bf7dfffca66bbf2118d15ab1a31fbbe24a4e3070eb",
         "d05_identity_common.py": "33096939ef7c2bccae5332d7641a48dc0c7149158ef3a0d6186da084ccc0fc76",
     }.items():
         helper = directory / name

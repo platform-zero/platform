@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from portable_site import bound_site, read_site
+from portable_site import bound_site, read_site, request_site
 
 
 class PortableSiteTest(unittest.TestCase):
@@ -78,6 +78,17 @@ class PortableSiteTest(unittest.TestCase):
         with self.assertRaises(ValueError): read_site(str(alias),good['sha256'])
         hard = root / 'hard'; os.link(good['path'],hard)
         with self.assertRaises(ValueError): read_site(str(hard),good['sha256'])
+
+    def test_adapter_request_cannot_opt_in_to_stopped_install(self):
+        root, wire = self.projection(); inv = self.invocation(root, wire)
+        inv['binding']['phase'] = 'INSTALL'
+        Path(wire['controlSocket']).parent.rmdir()
+        request = {'invocation': inv, 'artifactDirectory': str(root), 'stopped_install': True}
+        with self.assertRaises(FileNotFoundError): request_site(request)
+        self.assertEqual(bound_site(inv, str(root), stopped_install=True).issuer, wire['issuer'])
+        inv['binding']['phase'] = 'RESTORE'
+        with self.assertRaises(ValueError): bound_site(inv, str(root), stopped_install=True)
+        with self.assertRaises(FileNotFoundError): request_site(request)
 
     def test_history_cannot_select_a_portable_route(self):
         info = {'binding':{}}
