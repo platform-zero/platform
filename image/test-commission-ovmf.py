@@ -74,9 +74,17 @@ def public_policy(path):
 
 def classified(rows, kind, index):
     values = [line.split() for line in rows if line.startswith(MARK + kind + ' ')]
-    result = {row[2]: row[index] for row in values}
-    need(len(result) == len(values), f'duplicate {kind} evidence')
-    return result
+    seen, repeated = {}, set()
+    for row in values:
+        name = row[2]
+        if name in seen:
+            # report_units deliberately repeats the two control rows once to tolerate a
+            # torn console line. Never accept contradictory rows or duplicate graph data.
+            need(kind == 'unit' and name in ('p0-site-prepare.service', 'p0-appliance.service') and
+                 row == seen[name] and name not in repeated, f'duplicate {kind} evidence')
+            repeated.add(name)
+        seen[name] = row
+    return {name: row[index] for name, row in seen.items()}
 
 
 def initializer_continuity(units, count, phase):
@@ -259,6 +267,11 @@ class WitnessTests(unittest.TestCase):
         line = MARK + 'unit p0v3-vm-fake.service completed'
         with self.assertRaisesRegex(RuntimeError, 'duplicate'):
             classified([line, line], 'unit', 3)
+        control = line.replace('p0v3-vm-fake', 'p0-appliance').replace('completed', 'ready')
+        self.assertEqual(classified([control, control], 'unit', 3), {'p0-appliance.service': 'ready'})
+        for bad in ([control, control, control], [control, control.replace('ready', 'failed')]):
+            with self.assertRaisesRegex(RuntimeError, 'duplicate'):
+                classified(bad, 'unit', 3)
         units = classified([line], 'unit', 3)
         self.assertTrue(initializer_continuity(units, 1, 'commissioned'))
         self.assertFalse(initializer_continuity(units, 0, 'commissioned'))
