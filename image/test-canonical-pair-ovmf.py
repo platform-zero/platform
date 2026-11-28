@@ -71,7 +71,18 @@ def run(root, work):
     call(["e2fsck", "-fn", restored])
     need(digest(source) == source_hash and digest(root) == root_hash, "offline source or root image changed")
     need(digest(restored) != source_hash, "restored disk did not diverge from its source")
-    print("PASS: isolated canonical Caddy HTTP/admin and Valkey ACL/AOF; encrypted restore and persistent writes",
+    # Exercise refusal only on a third disposable disk. Never damage either write witness or
+    # infer identity continuity from an ext4 UUID. Do not open the site ID or private input bytes.
+    lost = work / "lost-id.raw"
+    call([tool, "restore", archive, identity, lost], timeout=300)
+    need(digest(lost) == source_hash and not lost.samefile(source), "not an independent test copy")
+    call(["debugfs", "-w", "-R", "rm /site-id", lost])
+    marker = "P0-IDENTITY-LOSS refused-original-missing"
+    need(boot(work, root, lost, "lost-id", marker, "lost-id", observer=HERE / "tests/lost-site-id-probe.sh",
+              observe_mount=True, serial_project=lambda s: marker if s.endswith(marker) else None) == marker,
+         "release did not refuse the lost original site identity")
+    call(["e2fsck", "-fn", lost]); need(digest(source) == source_hash and digest(root) == root_hash, "source or root changed")
+    print("PASS: isolated canonical Caddy HTTP/admin and Valkey ACL/AOF; encrypted restore, persistent writes and original identity loss refusal",
           flush=True)
 
 

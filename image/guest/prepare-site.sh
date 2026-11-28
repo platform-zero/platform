@@ -6,12 +6,14 @@ umask 077
 site=/var/lib/p0
 bundle=/usr/share/p0
 inputs=$site/inputs
-site_id=$site/site-id
 
 die() { echo "p0-site: $*" >&2; exit 1; }
 mountpoint -q "$site" || die 'P0SITE is not mounted'
-initialized=no
-if [[ -e $site_id || -L $site_id ]]; then initialized=yes; fi
+exec {site_lock}<"$site"
+flock -nx "$site_lock" || die 'site preparation is already running'
+# shellcheck source=image/guest/site-identity.sh
+source /usr/libexec/p0/site-identity
+initialized=$(site_identity_status "$site")
 
 private_dir() {
     [[ ! -L $1 ]] || die "unexpected symlink: $1"
@@ -25,9 +27,6 @@ while IFS= read -r row || [[ -n $row ]]; do
     [[ $row =~ $volume_row ]] || die 'invalid volume row in canonical bundle'
     volume=$site/volumes/${BASH_REMATCH[1]}
     private_dir "$volume" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
-    if [[ $initialized == no && -n $(find "$volume" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
-        initialized=yes
-    fi
 done < "$bundle/volumes.tsv"
 
 container_value() {
@@ -179,9 +178,9 @@ if [[ -s $bundle/initializers.tsv ]]; then
     [[ -f $journal/plan.tsv && ! -L $journal/plan.tsv ]] || die 'missing original initializer plan'
     cmp -s -- "$journal/plan.tsv" "$bundle/initializers.tsv" || die 'initializer plan differs from the original site'
 fi
-# Commit the inputs before recording the site identity and starting services.
-if [[ ! -e $site_id ]]; then sync -f "$inputs"; fi
-install_site_file "$site_id" 0:0 </proc/sys/kernel/random/uuid
+# Commit inputs before durably pinning the original UUID. Refuse a partial publication on reboot.
+if [[ $initialized == no ]]; then sync -f "$inputs"; fi
+site_identity_commit "$site" "$initialized"
 sync -f "$site"
 
 # Quadlet uses exact config IDs; do not re-import an image already present

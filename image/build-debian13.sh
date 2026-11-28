@@ -67,7 +67,7 @@ if grep -Eq '^(caddy\.json|qbittorrent-qbittorrent\.conf)[[:space:]]' "$bundle/s
     install -D -m 0755 "$work/site-password" "$root/usr/libexec/p0/site-password"
 fi
 install -D -m 0755 "$here/guest/retired-bootstrap" "$root/usr/libexec/p0/retired-bootstrap"
-for helper in prepare-site fresh-env site-commission owner-access site-pki site-render site-vapid initializer guest-ready rss-token-handoff; do
+for helper in prepare-site fresh-env site-identity site-commission owner-access site-pki site-render site-vapid initializer guest-ready rss-token-handoff; do
     install -D -m 0755 "$here/guest/$helper.sh" "$root/usr/libexec/p0/$helper"
 done
 if [[ -e $bundle/tasks ]]; then

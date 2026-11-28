@@ -36,7 +36,7 @@ validate() {
 }
 has_site_history() {
     local marker
-    for marker in "$site/site-id" "$site/site-render" "$site/site-vapid" "$site/pki" "$site/initializers" "$inputs/.pki-started"; do
+    for marker in "$site/site-id" "$site/.site-id.sha256" "$site/oci-canonical" "$site/kopia-staging" "$site/site-render" "$site/site-vapid" "$site/pki" "$site/initializers" "$inputs/.pki-started"; do
         if exists "$marker"; then return 0; fi
     done
     if exists "$site/volumes"; then
