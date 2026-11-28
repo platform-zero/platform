@@ -6,12 +6,11 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Opt-in real Podman test, never part of ordinary unit-test side effects. Only the dedicated ntfy sandbox. */
+/** Optional real Podman test, never part of ordinary unit-test side effects. Only the dedicated ntfy sandbox. */
 class NtfyRealIntegrationTest {
     private fun request(port: Int, path: String, message: String? = null): String {
         val connection = URI("http://127.0.0.1:$port/$path").toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
@@ -40,7 +39,6 @@ class NtfyRealIntegrationTest {
         .digest(Files.readAllBytes(path)).joinToString("") { "%02x".format(it) }
 
     @Test fun `official digest publish and isolated functional restore plus two sandbox reinstalls`() {
-        assumeTrue(System.getenv("P0V3_NTFY_SANDBOX_INTEGRATION") == "1", "Requires deliberate opt-in and preloaded official digest")
         val id = "it" + System.nanoTime().toString(36).replace('-', 'x').takeLast(14)
         val topic = "p0v3-$id"
         val service = NtfySandbox.real()

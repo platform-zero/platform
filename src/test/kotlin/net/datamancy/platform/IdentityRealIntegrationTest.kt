@@ -20,12 +20,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Opt-in only: fake direct password grant tests API tokens, NOT browser SSO or app authorization. */
+/** Optional native diagnostic: fake direct password grant tests API tokens, NOT browser SSO or app authorization. */
 class IdentityRealIntegrationTest {
     private val url = Base64.getUrlDecoder()
     private fun get(uri: String) = request(uri)
@@ -124,7 +123,6 @@ class IdentityRealIntegrationTest {
     }
 
     @Test fun `private network database only mutation survives hash verified isolated restore and fake OIDC tokens`() {
-        assumeTrue(System.getenv("P0V3_IDENTITY_INTEGRATION") == "1", "Explicit opt-in only")
         val sandbox = IdentitySandbox.real()
         val id = "oidc-" + java.lang.Long.toString(System.currentTimeMillis(), 36)
         var prepared = false

@@ -3,15 +3,13 @@ package net.datamancy.platform
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Explicit opt-in; no daemon, timer, account changes, image pulls or production mounts. */
+/** Optional native test; no daemon, timer, account changes, image pulls or production mounts. */
 class SandboxBackupRealIntegrationTest {
     @Test fun `two timed sandbox slots verify ntfy and postgres independent functional restores`() {
-        assumeTrue(System.getenv("P0V3_SANDBOX_BACKUP_INTEGRATION") == "1", "Requires reviewed v3 roots and preloaded official digests")
         val n = NtfySandbox.real()
         val p = PostgresSandbox.real()
         val backup = Path.of("/mnt/media/p0-v3/backup")

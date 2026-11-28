@@ -36,20 +36,7 @@ tasks.register<JavaExec>("installChromium") {
     args("install", "chromium")
 }
 
-// Live diagnostics are never part of test/check. A task name alone is not consent:
-// both an explicit opt-in and the exact live context are required before test launch.
-fun Test.requireLiveContext(context: String) {
-    val optIn = providers.gradleProperty("acceptanceLiveOptIn").orNull
-    val declaredContext = providers.gradleProperty("acceptanceLiveContext").orNull
-    doFirst {
-        check(optIn == "true" && declaredContext == context) {
-            "Live $name requires -PacceptanceLiveOptIn=true and -PacceptanceLiveContext=$context"
-        }
-    }
-    // Direct JUnit runs must supply these properties independently; the test checks them too.
-    systemProperty("p0v3.acceptance.liveOptIn", optIn ?: "")
-    systemProperty("p0v3.acceptance.liveContext", declaredContext ?: "")
-}
+// Live diagnostics are optional and never part of test/check.
 
 tasks.register<Test>("sandboxWeb") {
     description = "Independent Playwright human/agent share-revoke journey against a local Keykeeper test instance"
@@ -57,7 +44,6 @@ tasks.register<Test>("sandboxWeb") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("sandbox-web") }
-    requireLiveContext("sandbox-web")
 }
 
 tasks.register<Test>("realWeb") {
@@ -66,13 +52,5 @@ tasks.register<Test>("realWeb") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("real-domain") }
-    requireLiveContext("real-domain")
-    val origin = providers.gradleProperty("acceptanceRealWebOrigin").orNull
-    doFirst {
-        check(origin == "https://datamancy.net/") {
-            "realWeb requires -PacceptanceRealWebOrigin=https://datamancy.net/ (exact diagnostic target)"
-        }
-    }
-    systemProperty("p0v3.acceptance.realWebOrigin", origin ?: "")
     shouldRunAfter(tasks.test)
 }

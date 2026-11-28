@@ -10,14 +10,7 @@ import kotlin.test.assertTrue
 @Tag("real-domain")
 class RealDomainIngressTest {
     @Test fun `Cloudflare route reaches a working v3 origin`() {
-        check(System.getProperty("p0v3.acceptance.liveOptIn") == "true" &&
-            System.getProperty("p0v3.acceptance.liveContext") == "real-domain") {
-            "Live ingress test requires p0v3.acceptance.liveOptIn=true and p0v3.acceptance.liveContext=real-domain"
-        }
-        val origin = System.getProperty("p0v3.acceptance.realWebOrigin") ?: ""
-        check(origin == "https://datamancy.net/") {
-            "Live ingress test requires p0v3.acceptance.realWebOrigin=https://datamancy.net/ (exact diagnostic target)"
-        }
+        val origin = "https://datamancy.net/"
         Playwright.create().use { playwright ->
             playwright.chromium().launch().use { browser ->
                 val page = browser.newPage()

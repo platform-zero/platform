@@ -55,35 +55,22 @@ tasks.test {
     }
 }
 
-fun Test.requireNativeOptIn(property: String) {
-    doFirst {
-        if (providers.gradleProperty(property).orNull != "true")
-            throw GradleException("Explicit -P$property=true is required; this task is not a source-only test")
-        val context = providers.gradleProperty("nativeTestContext").orNull
-        if (context.isNullOrBlank() || !context.matches(Regex("[A-Za-z0-9_.:-]{8,120}")))
-            throw GradleException("Explicit -PnativeTestContext=<selected-rig-or-isolated-fixture> is required")
-        // Declaring context does not authorize a live test.
-    }
-}
-
 tasks.register<Test>("nativeReadOnlyTest") {
-    description = "Explicit opt-in inspection of retained rig state; never part of test/check"
+    description = "Optional inspection of retained rig state; never part of test/check"
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     include(retainedRigTests)
     useJUnitPlatform()
-    requireNativeOptIn("nativeReadOnly")
 }
 
 tasks.register<Test>("nativeIntegrationTest") {
-    description = "Explicit opt-in native checks; never part of test/check or unit coverage"
+    description = "Optional native checks; never part of test/check or unit coverage"
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     include("**/*RealIntegrationTest*")
     useJUnitPlatform()
-    requireNativeOptIn("nativeIntegration")
 }
 
 jacoco { toolVersion = "0.8.13" }
@@ -94,4 +81,4 @@ tasks.jacocoTestReport {
         html.required.set(true)
     }
 }
-// Coverage reports are opt-in diagnostics. The release gate is two complete functional cycles.
+// Coverage reports are optional diagnostics, not appliance release prerequisites.

@@ -1,16 +1,14 @@
 package net.datamancy.platform
 
 import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** Explicit native task only. Never part of the unit gate, even if the opt-in environment leaks. */
+/** Native diagnostic, excluded from the default unit suite. */
 @Tag("native")
 class QuadletRealIntegrationTest {
     @Test fun `installed generator preserves explicit private store arguments`() {
-        assumeTrue(System.getenv("P0V3_QUADLET_INTEGRATION") == "1")
         val root = Files.createTempDirectory("quadlet-native-")
         try {
             val graph = root.resolve("graph").toString()

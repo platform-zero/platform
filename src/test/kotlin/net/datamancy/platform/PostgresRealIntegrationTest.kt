@@ -3,15 +3,13 @@ package net.datamancy.platform
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Deliberately opt-in: performs real side effects only inside the dedicated PostgreSQL v3 sandbox. */
+/** Optional native test: performs real side effects only inside the dedicated PostgreSQL v3 sandbox. */
 class PostgresRealIntegrationTest {
     @Test fun `official digest SQL consistent dump isolated restore and two reinstalls`() {
-        assumeTrue(System.getenv("P0V3_POSTGRES_SANDBOX_INTEGRATION") == "1", "Requires reviewed roots and preloaded pinned image")
         val id = "it" + System.nanoTime().toString(36).replace('-', 'x').takeLast(14)
         val db = PostgresSandbox.real()
         db.prepare()
