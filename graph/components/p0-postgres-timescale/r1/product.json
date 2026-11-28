@@ -22,6 +22,9 @@
   "status": {
     "defined": true,
     "publicInputsVerified": true,
+    "candidateVerifierFixtureTested": true,
+    "workerControllerFixtureTested": true,
+    "guestCustodyUnitTested": true,
     "ociBuildTested": false,
     "independentBuildsCompared": false,
     "vmTested": false,

@@ -32,8 +32,11 @@ def check_oci(path, entry):
     require(path.is_file() and not path.is_symlink(), f'not a standalone OCI archive: {path.name}')
     manifest_id = entry['ref'].split('@', 1)[1]
     with tarfile.open(path, 'r:') as tar:
-        members = tar.getmembers()
-        require(len(members) <= 128 and len({m.name for m in members}) == len(members), 'invalid archive inventory')
+        members = []
+        for member in tar:
+            require(len(members) < 128, 'oversized archive inventory')
+            members.append(member)
+        require(len({m.name for m in members}) == len(members), 'duplicate archive member')
         for member in members:
             require(member.isdir() and member.name in ('blobs', 'blobs/sha256') or member.isfile() and (
                 member.name in ('index.json', 'oci-layout') or re.fullmatch(r'blobs/sha256/[0-9a-f]{64}', member.name)),
@@ -59,11 +62,14 @@ def check_oci(path, entry):
         require(manifest['config']['digest'] == entry['config'], 'config identity mismatch')
         config = read_json(blob(entry['config'], manifest['config']['size']))
         require((config['os'], config['architecture']) == ('linux', 'amd64'), 'input is not linux/amd64')
+        if 'diffIds' in entry:
+            require(config['rootfs']['diff_ids'] == entry['diffIds'], 'base diff IDs mismatch')
         require([{k: x[k] for k in ('digest', 'size')} for x in manifest['layers']] == entry['layers'], 'layer closure mismatch')
         expected = {'oci-layout', 'index.json', 'blobs/' + manifest_id.replace(':', '/'), 'blobs/' + entry['config'].replace(':', '/')}
         for layer in entry['layers']:
             expected.add(blob(layer['digest'], layer['size']))
         require({m.name for m in members if m.isfile()} == expected, 'undeclared blobs')
+        return manifest, config
 
 
 def verify(root, lock):
