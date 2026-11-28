@@ -144,6 +144,33 @@ class NtfyPhaseSourceTest(unittest.TestCase):
             ntfy.authenticated_denial(anonymous, owner_topic, None)
         self.assertEqual(anonymous.calls, [])
 
+    def test_anonymous_redirect_requires_approved_location_and_no_additional_content(self):
+        client = ntfy.Client(dict(self.context, ntfySelectedHost=ntfy.WEB, ntfyScopedAddress='10.1.0.2',
+                                  ntfyLeafSha256='a' * 64), ntfy.WEB, 'fixture CA', 'INSTALL')
+        location = '/oauth2/start?x=1&y=2'
+        stub = b'<a href="/oauth2/start?x=1&amp;y=2">Found</a>.\n\n'
+        for url, body, allowed in [(location, stub, True), (location, b'', True), (None, b'', False),
+                                   ('https://other.invalid/', b'', False), (location, stub + b'private', False)]:
+            with patch.object(ntfy, '_PrivateConnection') as conn:
+                response = conn.return_value.getresponse.return_value
+                response.status = 302; response.getheader.return_value = url; response.read.return_value = body
+                if allowed:
+                    self.assertEqual(client.call('GET', '/webservices-alerts/json?poll=1'), (302, b''))
+                else:
+                    with self.assertRaises(ValueError): client.call('GET', '/webservices-alerts/json?poll=1')
+                conn.return_value.close.assert_called_once()
+
+    def test_error_status_cannot_hide_an_event_or_duplicate_error_field(self):
+        valid = b'{"code":40301,"http":403,"error":"forbidden"}'
+        ntfy.denial_body(403, valid + b'\n')
+        ntfy.denial_body(401, b'{"code":40101,"error":"unauthorized","http":401}')
+        for body in (valid[:-1] + b',"event":"message"}', valid + b'\n' + valid,
+                     valid.replace(b'"error":', b'"error":"private value","error":'),
+                     b'<html>private value</html>', b'X' * 1025):
+            with self.assertRaisesRegex(ValueError, '^Unexpected ntfy denial body$'):
+                ntfy.denial_body(403, body)
+        with self.assertRaises(ValueError): ntfy.denial_body(302, valid)
+
     def test_original_completed_owner_and_exact_selected_issuer_cid(self):
         def private(name, body):
             file = self.root / name

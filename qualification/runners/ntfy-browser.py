@@ -287,20 +287,18 @@ def execute(request):
                          oracle['message'], oracle['expires'])
             ntfy.authenticated_denial(reader, oracle['topic'], grants['ownerToken'])
             ntfy.authenticated_denial(reader, oracle['topic'], grants['publisherToken'])
-            code, _ = reader.call('GET', '/' + oracle['topic'] + '/json?poll=1&since=all')
+            code, denied = reader.call('GET', '/' + oracle['topic'] + '/json?poll=1&since=all')
             ntfy.need(code in (302, 303, 401, 403), 'Anonymous web read allowed')
+            ntfy.denial_body(code, denied)
             page.get_by_role('button', name=re.compile('add subscription|subscribe', re.I)).first.click(timeout=10000)
             page.get_by_role('textbox').last.fill(oracle['topic'])
             page.get_by_role('button', name=re.compile('^(subscribe|add)$', re.I)).last.click(timeout=10000)
             page.get_by_text(oracle['message'], exact=True).wait_for(timeout=30000)
-            screenshot = page.screenshot(full_page=False)
-            ntfy.need(len(screenshot) < 4194304)
         finally:
             app.close()
-    proof = {'topic': oracle['topic'], 'eventId': oracle['eventId'],
+    proof = {'topic': oracle['topic'], 'eventId': oracle['eventId'], 'originalMessageVisible': True,
              'groupAdmissionSha256': artifacts['ntfy-gateway-observation.json'],
              'originalNtfyGrantSha256': context['ntfyOriginalGrantSha256']}
-    artifacts['ntfy-web-ui.png'] = save(root / 'ntfy-web-ui.png', screenshot)
     artifacts['ntfy-web-readback.json'] = save(root / 'ntfy-web-readback.json', proof)
     return {'schemaVersion': 1, 'invocationId': invocation['invocationId'],
             'assertions': {key: True for key in sorted(required)}, 'oracle': oracle,

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -84,26 +85,99 @@ while [ -n "$secret" ]; do
  [0-9]) key=$c;; *) exit 1;; esac
  input keyevent KEYCODE_$key || exit 1
 done'''
-    common.device(android, 'shell', 'sh', '-c', script, input_data=(value + '\n').encode(), timeout=120)
+    ntfy.need(not common.device(android, 'shell', '-T', 'sh -c ' + shlex.quote(script),
+                                input_data=(value + '\n').encode(), timeout=120), 'Unexpected secret-input output')
 
 
-def onboard(android, password, root, phase):
-    if visible(android, 'ntfy-owner'):
-        return
+def named(screen, text):
+    return [n for n in screen if n.get('package') == PACKAGE and
+            text in (n.get('text'), n.get('content-desc'))]
+
+
+def manage_users(android):
+    home = nodes(android)
+    ntfy.need(len(named(home, 'Subscribed topics')) == 1)
+    control(home, 'fab', **{'content-desc': 'Add subscription'})  # distinguish home from the subscribe dialog
+    tap(android, '^More options$')
+    tap(android, '^Settings$')
+    for _ in range(5):
+        screen = nodes(android)
+        hits = named(screen, 'Manage users')
+        if hits:
+            ntfy.need(len(hits) == 1)
+            tap_node(android, hits[0]); break
+        ntfy.need(len(named(screen, 'Settings')) == 1, 'Not the app Settings screen')
+        scroll = [n for n in screen if n.get('scrollable') == 'true' and n.get('enabled') == 'true']
+        ntfy.need(len(scroll) == 1)
+        box = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', scroll[0].get('bounds', ''))
+        ntfy.need(box is not None)
+        x1, y1, x2, y2 = map(int, box.groups())
+        ntfy.need(0 <= x1 < x2 <= 1440 and 0 <= y1 < y2 <= 3200 and y2-y1 >= 100)
+        mid = str((x1+x2)//2)
+        common.device(android, 'shell', 'input', 'swipe', mid, str(y2-(y2-y1)//5), mid, str(y1+(y2-y1)//5), '400')
+    else:
+        ntfy.need(False, 'Manage users row absent')
+    users = nodes(android)
+    origin = 'https://' + ntfy.NATIVE
+    ntfy.need(not any('ntfy-owner' in label(n) or origin in label(n) for n in users),
+              'Existing account state is not a fresh client')
+    hits = named(users, 'Add new user')
+    ntfy.need(len(hits) == 1 and len(named(users, 'Add users')) == 1, 'Not the pinned Manage users screen')
+    tap_node(android, hits[0])
+
+
+def account_fields(screen):
+    ntfy.need(len(named(screen, 'Add user')) == 1, 'Not the official Add user dialog')
+    fields = [control(screen, 'user_dialog_' + rid) for rid in ('base_url', 'username', 'password')]
+    ntfy.need(fields[2].get('password') == 'true' and fields[0].get('password') != 'true' and
+              fields[1].get('password') != 'true', 'Unrecognized account form')
+    # Save may be disabled until all fields are filled. Do not require it enabled until submission.
+    saves = [n for n in screen if n.get('package') == PACKAGE and
+             n.get('resource-id') == PACKAGE + ':id/user_dialog_action_save']
+    ntfy.need(len(saves) == 1)
+    return fields
+
+
+def admit_account_form(android, topic):
+    # Only non-secret input. Do not submit the topic or an account during admission.
+    origin = 'https://' + ntfy.NATIVE
+    subscription_form(android, topic)
+    for _ in range(2):
+        if any(n.get('resource-id') == PACKAGE + ':id/fab' for n in nodes(android)): break
+        common.device(android, 'shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    manage_users(android)
+    base, _, _ = account_fields(nodes(android))
+    tap_node(android, base)
+    common.device(android, 'shell', 'input', 'keycombination', 'KEYCODE_CTRL_LEFT', 'KEYCODE_A')
+    common.device(android, 'shell', 'input', 'text', origin)
+    base, username, masked = account_fields(nodes(android))
+    ntfy.need(base.get('text') == origin and not username.get('text') and not masked.get('text'),
+              'Original account origin or empty account fields not verified')
+    return username
+
+
+def onboard(android, password, root, phase, topic):
+    ntfy.need(phase in {'INSTALL', 'RESTORE'} and re.fullmatch(r'[a-f0-9]{64}', password))
+    origin = 'https://' + ntfy.NATIVE
     common.save(root / ('ntfy-' + phase.lower() + '-account.intent.json'),
                 {'principal': 'ntfy-owner', 'originalHost': ntfy.NATIVE, 'operation': 'OFFICIAL_APP_LOGIN'})
-    if visible(android, 'Open navigation drawer'):
-        tap(android, 'Open navigation drawer')
-    tap(android, '^Settings$'); tap(android, '^Accounts$'); tap(android, '^Add account$|^Add user$')
-    ntfy.need(visible(android, 'Username') and visible(android, 'Password'))
-    tap(android, '^Server$|^Service URL$')
-    common.device(android, 'shell', 'input', 'text', 'https://' + ntfy.NATIVE)
-    tap(android, '^Username$'); common.device(android, 'shell', 'input', 'text', 'ntfy-owner')
-    tap(android, '^Password$'); secret(android, password)
-    tap(android, '^Save$|^Add account$')
-    ntfy.need(visible(android, 'ntfy-owner'), 'Official app did not acknowledge original owner account')
-    common.device(android, 'shell', 'input', 'keyevent', 'KEYCODE_BACK')
-    common.device(android, 'shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    username = admit_account_form(android, topic)
+    tap_node(android, username); common.device(android, 'shell', 'input', 'text', 'ntfy-owner')
+    base, username, masked = account_fields(nodes(android))
+    ntfy.need(base.get('text') == origin and username.get('text') == 'ntfy-owner' and not masked.get('text'))
+    tap_node(android, masked)
+    base, username, masked = account_fields(nodes(android))
+    ntfy.need(base.get('text') == origin and username.get('text') == 'ntfy-owner' and
+              masked.get('focused') == 'true' and not masked.get('text'), 'Password field is not focused on the original form')
+    secret(android, password)
+    screen = nodes(android)
+    base, username, _ = account_fields(screen)
+    ntfy.need(base.get('text') == origin and username.get('text') == 'ntfy-owner')
+    tap_node(android, control(screen, 'user_dialog_action_save'))
+    screen = nodes(android)
+    ntfy.need(named(screen, 'Add new user') and any('ntfy-owner' in label(n) for n in screen),
+              'Official app did not acknowledge the account; do not retry')
+    for _ in range(2): common.device(android, 'shell', 'input', 'keyevent', 'KEYCODE_BACK')
 
 
 def control(screen, rid, **attrs):
@@ -197,10 +271,17 @@ def execute(request):
     common.device(android, 'shell', 'monkey', '-p', PACKAGE, '-c', 'android.intent.category.LAUNCHER', '1')
     foreground(android)
     ntfy.need(visible(android, 'Add subscription|Subscribed topics|ntfy-owner'))
-    onboard(android, grants['ownerPassword'], root, phase)
     if phase == 'INSTALL':
         ntfy.need(request['sourceOracle'] is None)
         topic = 'p0-owner-' + ntfy.digest(invocation['invocationId'].encode())[:24]
+    else:
+        topic = request['sourceOracle']['topic']
+    ntfy.need(re.fullmatch(r'p0-owner-[a-f0-9]{24}', topic))
+    status, denied = client.call('GET', '/' + topic + '/auth')
+    ntfy.need(status in (401, 403), 'No verified original native TLS endpoint and anonymous access barrier')
+    ntfy.denial_body(status, denied)
+    onboard(android, grants['ownerPassword'], root, phase, topic)
+    if phase == 'INSTALL':
         body = 'p0v3 original Android notification ' + invocation['invocationId']
         subscribe(android, topic, root, phase)
         ntfy.intent(root, phase, invocation['invocationId'], topic, body.encode())
@@ -229,22 +310,24 @@ def execute(request):
     ntfy.need(type(oracle['expires']) is int and oracle['expires'] > time.time())
     ntfy.message(client, oracle['topic'], grants['ownerToken'], oracle['eventId'], oracle['message'], oracle['expires'])
     deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and not visible(android, re.escape(oracle['message'])):
+    while time.monotonic() < deadline:
+        if any(n.get('class') == 'android.widget.TextView' and n.get('text') == oracle['message']
+               for n in nodes(android)):
+            break
         time.sleep(1)
-    ntfy.need(visible(android, re.escape(oracle['message'])), 'Original event absent from installed official UI')
+    else:
+        ntfy.need(False, 'Original event absent from installed official UI')
     # Authenticated SSO outsider is denied the app's original owner event;
     # the official owner's own grant cannot read the publisher topic.
     ntfy.authenticated_denial(client, oracle['topic'], grants['ssoToken'])
     ntfy.authenticated_denial(client, 'webservices-alerts', grants['ownerToken'])
     foreground(android)
-    image = common.device(android, 'exec-out', 'screencap', '-p')
-    ntfy.need(len(image) <= 4194304)
     proof = {'eventId': oracle['eventId'], 'topic': oracle['topic'], 'guestGateSha256': gate_sha,
+             'originalMessageVisible': True,
              'originalNtfyGrantSha256': context['ntfyOriginalGrantSha256']}
     return {'schemaVersion': 1, 'invocationId': invocation['invocationId'],
             'assertions': {key: True for key in sorted(required)}, 'oracle': oracle,
-            'artifacts': {'ntfy-android-ui.png': common.save(root / 'ntfy-android-ui.png', image),
-                          'ntfy-android-readback.json': common.save(root / 'ntfy-android-readback.json', proof)}}
+            'artifacts': {'ntfy-android-readback.json': common.save(root / 'ntfy-android-readback.json', proof)}}
 
 
 if __name__ == '__main__':

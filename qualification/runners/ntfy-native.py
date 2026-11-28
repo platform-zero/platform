@@ -4,6 +4,7 @@ if not __debug__:
     raise SystemExit('Optimized Python refused before effects')
 import argparse
 import hashlib
+import html
 import http.client
 import ipaddress
 import json
@@ -183,8 +184,16 @@ class Client:
                          response.status in (302, 303) and location is not None and
                          (location.startswith('/oauth2/') or
                           location.startswith('https://auth.datamancy.net/')))
-            need(len(payload) <= maximum and (not location or challenge),
+            need(len(payload) <= maximum and (not location or challenge) and
+                 (response.status not in (302, 303) or challenge),
                  'ntfy response overflow or unapproved redirect')
+            if challenge:
+                # Go's redirect stub may echo the admitted Location. No page or
+                # original notification content is permitted alongside the challenge.
+                title = 'Found' if response.status == 302 else 'See Other'
+                stub = f'<a href="{html.escape(location)}">{title}</a>.'
+                need(payload.strip() in (b'', stub.encode()), 'Unexpected anonymous challenge body')
+                payload = b''
             return response.status, payload
         finally:
             connection.close()
@@ -204,13 +213,32 @@ def message(client, topic, token, expected_id, expected_body, expires):
     return digest(body)
 
 
+def denial_body(status, payload):
+    """A refusal carrying an event (even with HTTP 403) is disclosure, not denial."""
+    need(type(payload) is bytes and len(payload) <= 1024, 'Unexpected ntfy denial body')
+    if not payload.strip():
+        return
+    expected = {401: (40101, 'unauthorized'), 403: (40301, 'forbidden')}.get(status)
+    need(expected is not None, 'Unexpected ntfy denial body')
+    # Match only the selected stock error envelope; a prefix, duplicate JSON
+    # key or extra record must not hide a disclosed value. Do not log the body.
+    try:
+        pairs = json.loads(payload, object_pairs_hook=lambda p: p)
+        fields = dict(pairs)
+    except (TypeError, ValueError, UnicodeError):
+        raise ValueError('Unexpected ntfy denial body') from None
+    need(len(pairs) == len(fields) and fields == {'code': expected[0], 'http': status, 'error': expected[1]}
+         and payload.lstrip().startswith(b'{'), 'Unexpected ntfy denial body')
+
+
 def authenticated_denial(client, topic, token):
     """Exercise an actual different sealed principal, not anonymous/redirect denial."""
     need(re.fullmatch(r'[a-z0-9-]{4,80}', topic) and
          isinstance(token, str) and re.fullmatch(r'tk_[A-Za-z0-9]{32}', token),
          'Outsider must carry an original scoped bearer')
-    status, _ = client.call('GET', '/' + topic + '/json?poll=1&since=all', token)
+    status, payload = client.call('GET', '/' + topic + '/json?poll=1&since=all', token)
     need(status in (401, 403), 'Authenticated outsider read original notification')
+    denial_body(status, payload)
     return status
 
 
@@ -302,8 +330,9 @@ def run(request):
     # The owner also cannot read the separate publisher-only topic.
     authenticated_denial(client, oracle['topic'], grants['ssoToken'])
     authenticated_denial(client, 'webservices-alerts', grants['ownerToken'])
-    no_auth, _ = client.call('GET', '/' + oracle['topic'] + '/json?poll=1&since=all')
+    no_auth, denied = client.call('GET', '/' + oracle['topic'] + '/json?poll=1&since=all')
     need(no_auth in (401, 403), 'Anonymous original notification read allowed')
+    denial_body(no_auth, denied)
     assertions = set(ASSERTIONS) | (set(RESTORE) if phase == 'RESTORE' else set())
     need(assertions == set(invocation['requiredAssertions']))
     evidence = {'eventId': oracle['eventId'], 'topic': oracle['topic'], 'expires': oracle['expires'],

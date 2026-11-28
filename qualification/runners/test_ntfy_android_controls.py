@@ -69,6 +69,38 @@ class NtfyControls(unittest.TestCase):
                     self.assertEqual([a for a in actions if a[0] == 'text'], [('text', topic), ('text', origin)])
                     with self.assertRaises(FileExistsError): ui.subscribe({}, topic, Path(tmp), 'INSTALL')
 
+    def test_original_origin_and_masked_focused_field_precede_password(self):
+        origin, topic = 'https://' + ui.ntfy.NATIVE, 'p0-owner-' + 'a' * 24
+        def form(url='', user='', *, focused=False, masked=True):
+            return list(ET.fromstring(hierarchy({'text': 'Add user'}, *[
+                {'resource-id': ui.PACKAGE + ':id/user_dialog_' + rid, 'enabled': 'true', **attrs} for rid, attrs in (
+                    ('base_url', {'text': url}), ('username', {'text': user}),
+                    ('password', {'text': '', 'password': str(masked).lower(), 'focused': str(focused).lower()}),
+                    ('action_save', {'text': 'SAVE'}))])))
+        home = list(ET.fromstring(hierarchy({'resource-id': ui.PACKAGE + ':id/fab'})))
+        acknowledged = list(ET.fromstring(hierarchy({'text': 'Add new user'}, {'text': 'ntfy-owner'})))
+        for mode in ('ok', 'foreign', 'unmasked', 'not-focused', 'lost-ack'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                initial = form(masked=(mode != 'unmasked'))
+                server = form('https://wrong.invalid' if mode == 'foreign' else origin)
+                user = form(origin, 'ntfy-owner')
+                screens = [home, initial, server, user, form(origin, 'ntfy-owner', focused=(mode != 'not-focused')),
+                           user, [] if mode == 'lost-ack' else acknowledged]
+                credential = 'a' * 64
+                with patch.object(ui, 'nodes', side_effect=screens), patch.object(ui, 'subscription_form') as sub, \
+                     patch.object(ui, 'manage_users'), patch.object(ui.common, 'device', return_value=b'') as adb:
+                    if mode == 'ok': ui.onboard({}, credential, Path(tmp), 'INSTALL', topic)
+                    else:
+                        with self.assertRaises(ValueError): ui.onboard({}, credential, Path(tmp), 'INSTALL', topic)
+                    sub.assert_called_once_with({}, topic)
+                    calls = adb.call_args_list
+                    self.assertFalse(any(credential in str(c.args) for c in calls))
+                    sent = [c for c in calls if c.kwargs.get('input_data') == (credential + '\n').encode()]
+                    self.assertEqual(len(sent), int(mode in ('ok', 'lost-ack')))
+                    if sent: self.assertEqual(sent[0].args[1:3], ('shell', '-T'))
+                    with self.assertRaises(FileExistsError): ui.onboard({}, credential, Path(tmp), 'INSTALL', topic)
+                    sub.assert_called_once()
+
     def test_no_tap_on_foreign_hidden_disabled_ambiguous_or_malformed_control(self):
         for xml in (hierarchy({'text': 'Settings', 'package': 'com.android.settings'}),
                     hierarchy({'text': 'Settings', 'visible-to-user': 'false'}),
