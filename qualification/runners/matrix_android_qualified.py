@@ -80,6 +80,12 @@ def save(path, value):
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
+    # Persist the exclusive directory entry before any owner-side action.
+    parent = os.open(path.parent, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
     return sha(data)
 
 

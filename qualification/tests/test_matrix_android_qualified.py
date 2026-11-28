@@ -58,6 +58,36 @@ class AndroidOriginalAdmissionTest(unittest.TestCase):
         self.assertEqual({'matrix.datamancy.net', 'chat.datamancy.net', 'matrix-auth.datamancy.net',
                           'auth.datamancy.net', 'matrix-rtc.datamancy.net'}, ANDROID.HOSTS)
 
+    def test_room_intent_survives_lost_ack_and_cannot_be_submitted_twice(self):
+        import stat
+        source = dict(sourceGenerationId='q-0123456789ab', roomId='!original:matrix.datamancy.net')
+        observed = dict(generationId='q-fedcba987654', deviceId='ANDROID123')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            intent = root / 'livekit-android-create.intent.json'
+            syncs = []
+            real_sync = ANDROID.os.fsync
+            def sync(fd):
+                real_sync(fd)
+                syncs.append(stat.S_IFMT(ANDROID.os.fstat(fd).st_mode))
+            def uncertain(_control, _context, action, **params):
+                self.assertEqual(action, 'ENSURE_ROOM')
+                self.assertEqual(syncs, [stat.S_IFREG, stat.S_IFDIR])
+                self.assertEqual(params['intentSha256'], ANDROID.sha(ANDROID.private(intent)))
+                self.assertEqual(json.loads(ANDROID.private(intent)), dict(room=source['roomId'],
+                    generation=observed['generationId'], sourceGeneration=source['sourceGenerationId'],
+                    ownerDeviceId=observed['deviceId']))
+                raise TimeoutError('owner acknowledgement absent')
+            with patch.object(ANDROID.os, 'fsync', side_effect=sync), \
+                 patch.object(ANDROID, 'selected_target', return_value={'containerId': 'a' * 64}), \
+                 patch.object(ANDROID, 'owner_readback', side_effect=uncertain) as owner:
+                with self.assertRaises(TimeoutError):
+                    ANDROID.prepare_android_rtc_room({}, source, observed, root, None)
+                with self.assertRaises(FileExistsError):
+                    ANDROID.prepare_android_rtc_room({}, source, observed, root, None)
+                owner.assert_called_once()
+                self.assertEqual(set(root.iterdir()), {intent})
+
     def test_private_file_requires_only_owner_one_link_and_no_symlink(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / 'original.json'

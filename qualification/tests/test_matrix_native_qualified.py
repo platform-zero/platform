@@ -165,32 +165,39 @@ class CanonicalMatrixAdmissionTest(unittest.TestCase):
 
 
 class OriginalLiveKitAuthorizationTest(unittest.TestCase):
-    def test_native_and_android_room_create_share_durable_once_only_generation_fence(self):
-        generation = 'q-abcdef123456'
-        room = '!original123456:matrix.datamancy.net'
+    def test_native_room_prepare_without_owner_ack_never_replays_an_effect(self):
+        # Native is now a read-only consumer of CASE_PREPARE, not a room creator.
         with tempfile.TemporaryDirectory() as directory:
-            intent = {'generation': generation, 'room': room, 'sourceGeneration': generation,
-                      'ownerDeviceId': 'ANDROID123'}
-            marker = RTC.persist_room_intent(directory, generation, room, intent)
-            self.assertEqual(json.loads(marker.read_text()), intent)
-            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
-            with self.assertRaises(FileExistsError):
-                RTC.persist_room_intent(directory, generation, room, intent)
-            with self.assertRaises(ValueError):
-                RTC.persist_room_intent(directory, 'q-fedcba654321', room, intent)
-            self.assertEqual(json.loads(marker.read_text()), intent)
+            root = Path(directory)
+            proof_dir = root / 'owner-proofs'; proof_dir.mkdir(mode=0o700)
+            local = proof_dir / 'livekit-room-prepare.intent.json'
+            local.write_bytes(b'{}'); local.chmod(0o600)
+            result = proof_dir / 'livekit-room.result.json'
+            context = {'originalRtcRoomProofFile': str(result), 'originalRtcRoomProofSha256': 'a' * 64}
+            with patch.object(RTC, 'isolated_call') as transport:
+                for _ in range(2):
+                    with self.assertRaises(FileNotFoundError):
+                        RTC.original_room_proof(context, root, {}, {}, 'b' * 64, 'c' * 64,
+                                                lambda p, _: p)
+                transport.assert_not_called()
+            self.assertEqual(set(proof_dir.iterdir()), {local})
+            self.assertEqual(local.read_bytes(), b'{}')
 
-    def test_admin_room_service_grant_cannot_mint_fake_participant(self):
-        room = '!original123456:matrix.datamancy.net'
-        scoped = RTC.jwt('a' * 64, 'b' * 64, 'p0v3-scoped-room-admin',
-                         {'roomList': True, 'roomAdmin': True, 'room': room})
-        self.assertEqual(len(scoped.split('.')), 3)
-        with self.assertRaises(ValueError):
-            RTC.jwt('a' * 64, 'b' * 64, 'p0v3-scoped-room-admin',
-                    {'roomJoin': True, 'room': room})
-        with self.assertRaises(ValueError):
-            RTC.jwt('a' * 64, 'b' * 64, '@owner:matrix.datamancy.net',
-                    {'roomList': True, 'room': room})
+    def test_native_participant_transport_refuses_room_service_before_connect(self):
+        import io
+        from types import SimpleNamespace
+        # The selected client has no room-admin signer. Mutating verbs and
+        # even GET to the room administration API are outside its transport.
+        for verb, route in [('POST', '/livekit/jwt/sfu/get?room=original'),
+                            ('GET', '/twirp/livekit.RoomService/ListRooms')]:
+            with self.subTest(verb=verb):
+                data = dict(host='matrix-rtc.datamancy.net', method=verb, port=443,
+                            path=route, leafSha256='a' * 64)
+                stream = SimpleNamespace(buffer=io.BytesIO(json.dumps(data).encode()))
+                with patch.object(RTC.sys, 'stdin', stream), patch.object(RTC.ssl, 'create_default_context') as tls:
+                    with self.assertRaises(ValueError):
+                        RTC.child_http()
+                    tls.assert_not_called()
 
     def test_participant_requires_real_signer_original_subject_room_and_expiry(self):
         key, secret = 'a' * 64, 'b' * 64

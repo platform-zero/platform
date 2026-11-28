@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import sys
 
-HELPER_SHA256 = '1e5667fe6abdac89c973b136e139c66374c20f698dd1551b45c644fa0bf5a09a'
+HELPER_SHA256 = 'dde26f807cb3a2334a58385da54e0c25cdfc33ead45597a2f4ecb7d1f4ac1d77'
 TARGET = 'synapse'
 
 
