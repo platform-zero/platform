@@ -13,7 +13,8 @@ import kotlinx.serialization.json.jsonPrimitive
 /** Offline compiler for canonical Debian guests, not a host admission path. */
 internal object CanonicalGuestCompiler {
     @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
-        val imageFileCapabilities: Map<String, List<String>> = emptyMap())
+        val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
+        val referenceModules: List<String> = emptyList())
     private val fragmentPath = Regex("v[23]/([a-z][a-z0-9-]{0,39})/r([1-9][0-9]*)")
 
     private fun load(ref: String): GraphFragment {
@@ -32,6 +33,14 @@ internal object CanonicalGuestCompiler {
         require(selected.schemaVersion == 1 && selected.fragments.isNotEmpty() &&
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
         val definitions = selected.fragments.sorted().map(::load)
+        val missing = definitions.flatMap { it.artifacts }.distinct().sorted().filterNot {
+            Files.isRegularFile(ociDir.resolve("$it.oci"), NOFOLLOW_LINKS)
+        }
+        val gaps = buildList {
+            if (selected.referenceModules.isNotEmpty()) add("Reference modules without executable fragments: ${selected.referenceModules.joinToString()}")
+            if (missing.isNotEmpty()) add("Missing OCI archives under $ociDir: " + missing.joinToString { "$it.oci" })
+        }
+        require(gaps.isEmpty()) { gaps.joinToString("\n") }
         validateClosure(definitions)
         require(Files.notExists(output, NOFOLLOW_LINKS)) { "Bundle output must be a new directory: $output" }
         val artifacts = definitions.flatMap { it.artifacts }.distinct().sorted()
