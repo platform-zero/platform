@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run a disposable no-NIC Debian builder."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,10 +11,10 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 
-from acquire import GIB, RECIPE, require
+from acquire import GIB, RECIPE, require, verify
 
 OUTPUTS = {'postgres-timescale.oci', 'build.log', 'manifest.digest', 'manifest.json', 'config.json',
-           'context.sha256', 'buildah.version', 'worker-environment.json', 'SHA256SUMS'}
+           'context.sha256', 'buildah.version', 'worker-environment.json', 'SHA256SUMS', 'sql-restore.log'}
 
 
 def cmd(*args, **kwargs):
@@ -25,6 +26,18 @@ def mkraw(path, size, label, root=None):
         f.truncate(size)
     cmd('/usr/sbin/mke2fs', '-q', '-F', '-t', 'ext4', '-L', label, '-m', '0', '-E',
         'lazy_itable_init=0,lazy_journal_init=0', *(['-d', root] if root else []), path)
+
+
+def verify_worker_media(base, debs, lock):
+    packages = {p['name']: p for p in lock['debian']['packages']}
+    require({p.name for p in debs.glob('*.deb')} == packages.keys(), 'worker DEB inventory differs from lock')
+    for path, entry in [(base, lock['cloud']), *((debs / name, p) for name, p in packages.items())]:
+        require(path.is_file() and not path.is_symlink() and path.stat().st_size == entry['bytes'],
+                f'wrong media size or type: {path.name}')
+        with path.open('rb') as f:
+            require(hashlib.file_digest(f, 'sha256').hexdigest() == entry['sha256'],
+                    f'wrong media digest: {path.name}')
+    print(f'verified public Debian cloud image and {len(packages)} worker DEBs', flush=True)
 
 
 def stage_input(t, base, debs, inputs, worker, oci_lock):
@@ -82,7 +95,7 @@ def launch(t, work):
     with (work / 'qemu.log').open('xb') as log:
         process = subprocess.Popen(args, stdout=log, stderr=log)
         try:
-            require(process.wait() == 0, 'worker did not power off normally')
+            require(process.wait(timeout=1800) == 0, 'worker did not power off normally')
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -93,9 +106,15 @@ def launch(t, work):
                     process.wait()
 
 
+def dump_output(t, remote, local):
+    # debugfs dump accepts a relative destination; keep path characters out of its command.
+    return cmd('/usr/sbin/debugfs', '-R', f'dump /{remote} {local}', t / 'output.raw', cwd=t)
+
+
 def retrieve(t, out):
     tar_path = t / 'candidate.tar'
-    cmd('/usr/sbin/debugfs', '-R', 'dump /candidate.tar candidate.tar', t / 'output.raw', cwd=t)
+    dump_output(t, 'candidate.tar', tar_path.name)
+    require(tar_path.is_file(), 'worker produced no candidate; see worker.log and serial.log')
     unpack_candidate(tar_path, out)
 
 
@@ -123,11 +142,19 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     base, debs, inputs, work = (x.resolve() for x in (a.base, a.debs, a.inputs, a.work))
     oci_lock = json.loads((RECIPE / 'inputs.lock.json').read_bytes())
+    media_lock = json.loads((RECIPE / 'worker-media.lock.json').read_bytes())
+    verify(inputs, oci_lock)
+    verify_worker_media(base, debs, media_lock)
     work.mkdir()
     with TemporaryDirectory(dir=work, prefix='worker.') as tmp:
         t = Path(tmp)
         stage_input(t, base, debs, inputs, a.worker, oci_lock)
-        launch(t, work)
+        try:
+            launch(t, work)
+        finally:
+            dump_output(t, 'worker.log', 'worker.log')
+            if (t / 'worker.log').is_file():
+                (t / 'worker.log').rename(work / 'worker.log')
         retrieve(t, t / 'candidate')
         (t / 'candidate').rename(work / 'candidate')
     print(f"{a.worker}: {work / 'candidate/postgres-timescale.oci'}")

@@ -6,5 +6,6 @@ RequiresMountsFor=/var/lib/p0
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/libexec/p0/prepare-site
-TimeoutStartSec=5min
+TimeoutStartSec=30min
+StandardError=journal+console
 UMask=0077

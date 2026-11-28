@@ -38,7 +38,7 @@ for name in postgres gcc; do
     "${b[@]}" tag "$image_id" "localhost/p0-input/$name:r1"
 done
 "${b[@]}" build --pull=never --no-cache --network=none --no-hostname --no-hosts --retry=0 \
-    --layers=false --format=oci --timestamp=1795737600 \
+    --runtime /usr/bin/crun --layers=false --format=oci --timestamp=1795737600 \
     --build-arg SOURCE_DATE_EPOCH=1795737600 --tag localhost/p0-postgres-timescale:r1 \
     "$work/context" 2>&1 | tee --output-error=warn "$work/publish/build.log" || {
     status=${PIPESTATUS[0]}
@@ -47,6 +47,17 @@ done
 }
 "${b[@]}" push --retry 0 localhost/p0-postgres-timescale:r1 \
     "oci-archive:$work/publish/postgres-timescale.oci:localhost/p0-postgres-timescale:r1"
+# Re-import the exported archive into a separate store, then test without changing it.
+# All writable layers, PostgreSQL state and the synthetic dump remain in this worker.
+verify=(buildah --root "$work/test-store" --runroot "$work/run/test-store" --storage-driver vfs)
+{
+    sha256sum "$work/publish/postgres-timescale.oci"
+    tested=$("${verify[@]}" pull --quiet --policy=always "oci-archive:$work/publish/postgres-timescale.oci")
+    container=$("${verify[@]}" from --pull=never "$tested")
+    "${verify[@]}" copy --chmod 0755 "$container" "$recipe/smoke.sh" /tmp/p0-r1-smoke.sh
+    "${verify[@]}" config --user 999:999 "$container"
+    "${verify[@]}" run --network none --runtime /usr/bin/crun "$container" -- /bin/sh /tmp/p0-r1-smoke.sh
+} 2>&1 | tee "$work/publish/sql-restore.log"
 # These sidecars feed the standalone comparison, not the image build. Never publish a partial one.
 record() {
     local file=$1; shift

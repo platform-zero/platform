@@ -1,0 +1,60 @@
+package net.datamancy.platform
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class CanonicalGuestClosureTest {
+    private fun fragments(): List<GraphFragment> {
+        val release = Json.parseToJsonElement(Files.readString(Path.of("release/p0-canonical-full.json")))
+        return release.jsonObject.getValue("fragments").jsonArray.map { ref ->
+            checkNotNull(javaClass.getResourceAsStream("/fragments/${ref.jsonPrimitive.content}/fragment.yaml"))
+                .use { GraphFragment.lint(it.readAllBytes()) }
+        }
+    }
+
+    @Test fun `full closure uses real endpoint IDs and shared network declarations`() {
+        val all = fragments()
+        val kopia = all.single { it.product == "kopia" }
+        assertEquals("kopia-repository", kopia.volumes.single().id)
+        val boot = all - kopia
+        val attachment = CanonicalGuestCompiler.validateClosure(boot)
+        assertContains(attachment.getValue("seafile-files"), "office-data")
+        assertContains(attachment.getValue("auth-gateway"), "portal-web")
+        assertContains(attachment.getValue("mail"), "mail-data")
+        assertContains(attachment.getValue("social"), "mastodon-web")
+        assertFalse("mastodon-rss-feature" in attachment)
+        assertFalse("kopia" in attachment)
+
+        val order = DependencyOrder.resolve(boot.flatMap { it.install.dependencies.entries }.associate { it.toPair() })
+        val enroll = order.indexOf("mastodon-rss-account-bootstrap")
+        assertTrue(order.indexOf("mastodon-rss-feature") in 0 until enroll)
+        assertTrue(order.indexOf("social") in 0 until enroll)
+        assertTrue(order.indexOf("mastodon-rss-publisher") > enroll)
+        val rss = boot.single { it.product == "mastodon-rss-publisher" }
+        assertEquals(listOf("mastodon-rss-publisher"), rss.restore.processes)
+    }
+
+    @Test fun `shared bus rejects unrelated reuse and an attachment rejects a foreign endpoint`() {
+        val boot = fragments().filterNot { it.product == "kopia" }
+        val portal = boot.single { it.product == "portal" }
+        val networkError = assertFailsWith<IllegalArgumentException> {
+            CanonicalGuestCompiler.validateClosure(boot - portal + portal.copy(networks = portal.networks + "metrics-private"))
+        }
+        assertContains(networkError.message.orEmpty(), "Undeclared peer of shared network metrics-private")
+        val endpointError = assertFailsWith<IllegalArgumentException> {
+            CanonicalGuestCompiler.validateClosure(boot - portal + portal.copy(providerProcesses =
+                portal.providerProcesses + ("keycloak-auth-gateway" to listOf("social"))))
+        }
+        assertContains(endpointError.message.orEmpty(), "process IDs not supplied by keycloak-auth-gateway")
+    }
+}

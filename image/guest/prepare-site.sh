@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Site bindings for the standalone canonical Caddy + Valkey VM.
+# Prepare P0SITE inputs, volumes and exact OCI images before any service starts.
 set -euo pipefail
 shopt -s inherit_errexit
 umask 077
@@ -144,21 +144,49 @@ valkey_acl() {
     printf 'user health reset on #%s -@all +ping\n' "$(printf '%s' "$1" | acl_hash)"
     printf 'user app reset on #%s ~p0:* -@all +get +set\n' "$(printf '%s' "$2" | acl_hash)"
 }
-if [[ -f /etc/containers/systemd/p0v3-vm-caddy.container ]]; then prepare_caddy; fi
-if [[ -f /etc/containers/systemd/p0v3-vm-valkey.container ]]; then prepare_valkey; fi
+# Only the small standalone defaults are synthesized here. The full guest
+# requires operator inputs; do not provision a placeholder ingress or ACL.
+if [[ -f /etc/containers/systemd/p0v3-vm-caddy.container ]] &&
+    ! grep -q '^identity-web-key\.pem[[:space:]]' "$bundle/inputs.tsv"; then prepare_caddy; fi
+if [[ -f /etc/containers/systemd/p0v3-vm-valkey.container && ! -s $bundle/initializers.tsv ]]; then prepare_valkey; fi
+missing=()
+while IFS=$'\t' read -r file owner purpose consumers; do
+    [[ $file =~ ^[a-z][a-z0-9.-]{0,79}$ && $owner =~ ^[a-z][a-z0-9-]{0,39}$ &&
+       ( $purpose == RUNTIME || $purpose == BOOTSTRAP ) && -n $consumers ]] || die 'invalid input row in canonical bundle'
+    # The RSS ledger is an output, not a site seed. Its ordered handoff runs
+    # between native issuance and adoption. A restored daemon still asserts it.
+    if [[ $file == mastodon-rss-tokens.json && $owner == mastodon-rss-publisher &&
+          -f /etc/containers/systemd/p0v3-vm-mastodon-rss-account-bootstrap.container ]]; then continue; fi
+    # Completed one-shots never require their retired bootstrap inputs.
+    if [[ $purpose == RUNTIME && ( ! -f $inputs/$file || -L $inputs/$file ) ]]; then missing+=("$file"); fi
+done < "$bundle/inputs.tsv"
+(( ${#missing[@]} == 0 )) || die "missing operator site inputs: ${missing[*]}"
+
+if [[ -f $bundle/tasks/kopia.json ]]; then private_dir "$site/kopia-staging" 0 0; fi
+if [[ -s $bundle/initializers.tsv ]]; then
+    journal=$site/initializers
+    private_dir "$journal" 0 0
+    if [[ $initialized == no ]]; then
+        # Publish the exact authorized set before committing site identity. Existing
+        # sites without a plan (or with a different plan) must not acquire new jobs.
+        install_site_file "$journal/plan.tsv" 0:0 < "$bundle/initializers.tsv"
+        sync -f "$journal"
+    fi
+    [[ -f $journal/plan.tsv && ! -L $journal/plan.tsv ]] || die 'missing original initializer plan'
+    cmp -s -- "$journal/plan.tsv" "$bundle/initializers.tsv" || die 'initializer plan differs from the original site'
+fi
 # Commit the inputs before recording the site identity and starting services.
 if [[ ! -e $site_id ]]; then sync -f "$inputs"; fi
 install_site_file "$site_id" 0:0 </proc/sys/kernel/random/uuid
 sync -f "$site"
 
-# Quadlet uses exact OCI config IDs, so archives need no tags or service-to-image map.
-shopt -s nullglob
-for archive in "$bundle"/images/*.oci; do
-    podman pull --quiet "oci-archive:$archive"
-done
-while IFS= read -r service || [[ -n $service ]]; do
-    [[ $service =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.service$ ]] || die 'invalid service name in bundle'
-    image=$(container_value "$service" Image)
-    [[ -n $image ]] || die "missing image reference for $service"
-    podman image exists "$image" || die "image not present for $service"
-done < "$bundle/services.list"
+# Quadlet uses exact config IDs; do not re-import an image already present
+# at the recorded ID on reboot or a whole-site restore.
+while IFS=$'\t' read -r archive image; do
+    [[ $archive =~ ^[a-z][a-z0-9-]{0,39}\.oci$ && $image =~ ^[a-f0-9]{64}$ &&
+        -f $bundle/images/$archive ]] || die 'invalid image row in canonical bundle'
+    if ! podman image exists "$image"; then
+        podman pull --quiet "oci-archive:$bundle/images/$archive"
+        podman image exists "$image" || die "expected config is not present for $archive"
+    fi
+done < "$bundle/images.tsv"

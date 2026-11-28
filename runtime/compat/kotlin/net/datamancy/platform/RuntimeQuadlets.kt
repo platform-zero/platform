@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
  * Prepared input fingerprints live in a controller-owned environment file; they are not known to
  * offline export. The installer/admission helper must verify that file against original input hashes.
  */
-internal data class GuestQuadlets(val files: Map<String, String>, val services: List<String>)
+internal data class GuestQuadlets(val files: Map<String, String>, val services: List<String>,
+    val initializers: Map<String, String> = emptyMap())
 
 internal object RuntimeQuadlets {
     fun unit(spec: PrivateDeploymentSpec, process: RuntimeProcess) = "p0v3-${spec.name}-${process.id}"
@@ -45,16 +46,30 @@ internal object RuntimeQuadlets {
     fun renderGuest(spec: PrivateDeploymentSpec): GuestQuadlets {
         require(spec.name == "vm" && spec.store == RuntimeStore.CANONICAL_V2 && spec.fragmentBinding == null)
         require(spec.ingress == null && spec.nativeIngress == null) { "Guest does not support ingress publication" }
-        require(spec.databaseAccess.isEmpty()) { "Guest does not provision database access" }
         require(spec.unmountedRecoveryVolumes.isEmpty() && spec.volumes.all { it.mappedOwners.isEmpty() }) {
             "Guest does not support unmounted recovery volumes or explicit owner mappings"
         }
-        require(spec.processes.none { it.oneShot || it.controlSocketMount != null || it.lateEnvironmentFile != null }) {
-            "Guest does not support initializer jobs, host control sockets or late environment inputs"
+        require(spec.processes.none { it.controlSocketMount != null || it.lateEnvironmentFile != null }) {
+            "Guest does not support host control sockets or late environment inputs"
         }
         // Pure structural validation only; do not open any legacy host bindings.
         PrivateDeployment.validate(spec, portable = null)
-        val order = DependencyOrder.resolve(spec.processes.associate { it.id to it.dependencies })
+        val rssEnrollment = "mastodon-rss-account-bootstrap"
+        if (spec.processes.any { it.id == rssEnrollment }) {
+            val enroll = spec.processes.single { it.id == rssEnrollment }
+            val issuer = spec.processes.single { it.id == "mastodon-rss-feature" }
+            require(enroll.oneShot && enroll.userId == 10000 && enroll.groupId == 10000 &&
+                "mastodon-rss-tokens.json" in enroll.files.map { it.file } &&
+                enroll.dependencies.containsAll(listOf(issuer.id, "social")) && issuer.oneShot && issuer.userId == 991 &&
+                issuer.groupId == 991 && RuntimeMount("mastodon-bootstrap", "/bootstrap") in issuer.volumes) {
+                "Unexpected native RSS token handoff endpoints"
+            }
+        }
+        val dependencies = spec.processes.associate { p ->
+            p.id to (p.dependencies + spec.databaseAccess.filter { it.consumer == p.id }.map { it.provider }).distinct()
+        }
+        val order = DependencyOrder.resolve(dependencies)
+        val initializers = sortedMapOf<String, String>()
         val files = sortedMapOf<String, String>()
         fun network(id: String) = "p0v3-${spec.name}-net-$id"
         for (id in spec.networks) {
@@ -62,15 +77,14 @@ internal object RuntimeQuadlets {
         }
         for (p in spec.processes) {
             val unit = unit(spec, p)
-            files["$unit.container"] = buildString {
+            val inputs = (listOfNotNull(p.environmentFile) + p.files.map { it.file }).distinct().sorted()
+            val source = buildString {
                 append("[Unit]\nDescription=Platform Zero owned process ${spec.name}/${p.id}\n")
-                for (dep in p.dependencies) {
+                for (dep in dependencies.getValue(p.id)) {
                     val service = "p0v3-${spec.name}-$dep.service"
                     append("Requires=$service\nAfter=$service\n")
                 }
-                for (file in (listOfNotNull(p.environmentFile) + p.files.map { it.file }).distinct()) {
-                    append("AssertPathExists=/var/lib/p0/inputs/$file\n")
-                }
+                if (!p.oneShot) for (file in inputs) append("AssertPathExists=/var/lib/p0/inputs/$file\n")
                 // The custom AppArmor profile belongs to the legacy host installation.
                 // Keep the guest engine's default profile and lifecycle.
                 container(spec, p, unit, p.imageId, globals = emptyList(),
@@ -78,10 +92,25 @@ internal object RuntimeQuadlets {
                     fileMount = { "Volume=/var/lib/p0/inputs/${it.file}:${it.target}:ro,rprivate" },
                     volumeMount = { "Volume=/var/lib/p0/volumes/${it.volume}:${it.target}:rw,rprivate" },
                     args = processArgs(p))
-                service()
+                service(if (p.id == rssEnrollment) "ExecStartPre=/usr/libexec/p0/rss-token-handoff\n"
+                    else if (p.oneShot) "" else buildString {
+                    val check = p.readinessHttpPort?.let { listOf("http", "$it", p.readinessHttpPath) }
+                        ?: (listOf("exec") + p.readiness)
+                    append("ExecStartPost=/usr/libexec/p0/guest-ready $unit ")
+                    // This line goes straight to systemd, not through Quadlet's container command parser.
+                    append(check.joinToString(" ", transform = ::word)).append('\n')
+                }, oneShot = p.oneShot)
+            }
+            files["$unit.container"] = if (!p.oneShot) source else {
+                val identity = ReleaseLocks.sha256((source + inputs.joinToString("\n")).toByteArray())
+                initializers[unit] = identity
+                val initializer = "/usr/libexec/p0/initializer"
+                source + "ExecCondition=$initializer check $unit $identity\n" +
+                    "ExecStartPre=$initializer begin $unit $identity${inputs.joinToString("") { " $it" }}\n" +
+                    "ExecStartPost=$initializer complete $unit $identity\n"
             }
         }
-        return GuestQuadlets(files, order.map { "p0v3-${spec.name}-$it.service" })
+        return GuestQuadlets(files, order.map { "p0v3-${spec.name}-$it.service" }, initializers)
     }
 
     private fun processArgs(p: RuntimeProcess) = listOf("--memory=${p.memoryMiB}m", "--pids-limit=512",

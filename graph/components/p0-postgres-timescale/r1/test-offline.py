@@ -86,6 +86,27 @@ class Offline(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, 'no OCI archive'):
                     unpack(tar_path, out)
 
+    def test_publish_requires_bound_witness_and_does_not_overwrite(self):
+        root = self.fixture('worker-a')
+        out = self.tmp / 'oci'
+        out.mkdir()
+        log = root / 'sql-restore.log'
+        marker = ('P0_R1_SQL_RESTORE_PASS: Apache hypertable, privilege and feature denials, '
+                  'fresh logical restore\n')
+        log.write_text(f"{'a'*64}  postgres-timescale.oci\n{marker}")
+        with self.assertRaisesRegex(SystemExit, 'no successful SQL/restore witness'):
+            compare.publish(root, 'worker-a', out, self.recipe)
+        archive = root / 'postgres-timescale.oci'
+        log.write_text(f'{compare.digest(archive)}  postgres-timescale.oci\n{marker}')
+        dest = out / archive.name
+        dest.write_bytes(b'untouched')
+        with self.assertRaises(FileExistsError):
+            compare.publish(root, 'worker-a', out, self.recipe)
+        self.assertEqual(dest.read_bytes(), b'untouched')
+        dest.unlink()
+        self.assertEqual(compare.publish(root, 'worker-a', out, self.recipe), dest)
+        self.assertEqual(compare.digest(archive), compare.digest(dest))
+
     def test_matching_candidate_never_admits(self):
         result = compare.compare(self.load(self.fixture('worker-a')), self.load(self.fixture('worker-b')))
         self.assertTrue(result['matchingImage'])

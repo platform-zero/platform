@@ -5,13 +5,12 @@
     "v3/crowdsec/r1", "v3/donetick/r3", "v3/element/r2", "v3/erpnext/r1",
     "v3/firefly-iii/r5", "v2/forgejo/r5", "v3/grafana/r2", "v3/homeassistant/r1",
     "v3/huly/r1", "v3/jellyfin/r1", "v3/jupyter-notebook/r1", "v3/jupyterhub/r1",
-    "v3/keycloak/r3", "v3/keycloak-auth-gateway/r1", "v3/livekit/r1", "v3/loki/r1",
-    "v3/mailserver/r1", "v3/mariadb/r2", "v3/mastodon/r5", "v3/matrix-authentication-service/r3",
+    "v3/keycloak/r3", "v3/keycloak-auth-gateway/r1", "v3/kopia/r1", "v3/livekit/r1", "v3/loki/r1",
+    "v3/mailserver/r1", "v3/mariadb/r2", "v3/mastodon/r5", "v3/mastodon-rss-publisher/r1", "v3/matrix-authentication-service/r3",
     "v3/memcached/r1", "v3/node-exporter/r1", "v3/ntfy/r3", "v3/onlyoffice/r1",
     "v3/openbao/r1", "v3/opensearch/r2", "v3/planka/r2", "v3/portal/r1",
     "v2/postgres/r1", "v3/prometheus/r2", "v3/qbittorrent/r1", "v3/seafile/r2",
     "v3/searxng/r1", "v3/sogo/r2", "v3/synapse/r1", "v3/valkey/r2"
   ],
-  "referenceModules": ["kopia", "mastodon-rss-publisher"],
   "imageFileCapabilities": {"caddy": ["NET_BIND_SERVICE"]}
 }

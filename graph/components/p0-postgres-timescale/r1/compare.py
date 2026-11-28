@@ -4,6 +4,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import tarfile
@@ -125,12 +126,37 @@ def compare(a, b):
             'workers': [a['worker'], b['worker']]}
 
 
+def publish(directory, worker, destination, recipe=RECIPE):
+    receipt = load(directory, worker, recipe)
+    archive = directory / 'postgres-timescale.oci'
+    witness = bounded_file(directory / 'sql-restore.log', 1 << 20).read_text().splitlines()
+    require(witness and witness[0].startswith(receipt['archiveSha256'] + '  ') and
+            witness[-1] == ('P0_R1_SQL_RESTORE_PASS: Apache hypertable, privilege and feature denials, '
+                            'fresh logical restore'), 'no successful SQL/restore witness for this archive')
+    # Same-filesystem link is atomic and fails if the name exists (even a dangling symlink).
+    # The source must be a completed, exclusively owned worker output.
+    with archive.open('rb') as f:
+        os.fsync(f.fileno())
+    path = destination / archive.name
+    os.link(archive, path, follow_symlinks=False)
+    dir_fd = os.open(destination, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+    return path
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='command', required=True)
     record = sub.add_parser('record')
     record.add_argument('directory', type=Path)
     record.add_argument('worker')
+    publication = sub.add_parser('publish')
+    publication.add_argument('directory', type=Path)
+    publication.add_argument('worker')
+    publication.add_argument('destination', type=Path)
     check = sub.add_parser('compare')
     for i in ('a', 'b'):
         check.add_argument('directory_' + i, type=Path)
@@ -141,6 +167,8 @@ def main():
         with (args.directory / 'provenance.json').open('x') as f:
             json.dump(receipt, f, indent=2)
             f.write('\n')
+    elif args.command == 'publish':
+        print(publish(args.directory, args.worker, args.destination))
     else:
         result = compare(load(args.directory_a, args.worker_a), load(args.directory_b, args.worker_b))
         print(json.dumps(result, indent=2))

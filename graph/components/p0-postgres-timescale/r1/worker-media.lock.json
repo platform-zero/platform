@@ -470,6 +470,12 @@
         "sha256": "b4bbb8242cbf5588de7aafeb9d578a3dee1db2891f444ab454fd30bd80ccf2b4"
       },
       {
+        "name": "netavark_1.14.0-2_amd64.deb",
+        "path": "pool/main/n/netavark/netavark_1.14.0-2_amd64.deb",
+        "bytes": 3957592,
+        "sha256": "34820688e7c671e746d88d109d4f7a34ffbb4a013b7dd2035d2762baf8e50a79"
+      },
+      {
         "name": "netbase_6.5_all.deb",
         "path": "pool/main/n/netbase/netbase_6.5_all.deb",
         "bytes": 12436,

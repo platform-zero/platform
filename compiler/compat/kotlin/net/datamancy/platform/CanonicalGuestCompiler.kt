@@ -15,24 +15,35 @@ internal object CanonicalGuestCompiler {
     @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
         val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
         val referenceModules: List<String> = emptyList())
+    @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
+        val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
+        val network: String, val operations: List<String>)
+    private data class Definition(val fragment: GraphFragment, val taskBytes: ByteArray? = null)
     private val fragmentPath = Regex("v[23]/([a-z][a-z0-9-]{0,39})/r([1-9][0-9]*)")
 
-    private fun load(ref: String): GraphFragment {
+    private fun load(ref: String): Definition {
         val path = fragmentPath.matchEntire(ref) ?: error("Expected normalized v2/v3 fragment path: $ref")
         val resource = CanonicalGuestCompiler::class.java.getResourceAsStream("/fragments/$ref/fragment.yaml")
             ?: error("No canonical fragment at $ref")
-        return resource.use { GraphFragment.lint(it.readAllBytes()) }.also {
+        val fragment = resource.use { GraphFragment.lint(it.readAllBytes()) }.also {
             require(it.product == path.groupValues[1] && it.revision.toString() == path.groupValues[2]) {
                 "Canonical fragment product/revision differs from its path: $ref"
             }
         }
+        val task = CanonicalGuestCompiler::class.java.getResourceAsStream("/fragments/$ref/task.json")
+            ?.use { it.readAllBytes() }
+        require((fragment.product == "kopia") == (task != null)) { "Missing or unsupported manual task: $ref" }
+        return Definition(fragment, task)
     }
 
     fun compile(selectionFile: Path, ociDir: Path, output: Path, skopeo: String) {
         val selected = Json.decodeFromString<Selection>(Files.readString(selectionFile))
         require(selected.schemaVersion == 1 && selected.fragments.isNotEmpty() &&
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
-        val definitions = selected.fragments.sorted().map(::load)
+        val loaded = selected.fragments.sorted().map(::load)
+        val definitions = loaded.map { it.fragment }
+        val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
+        val attachments = validateClosure(boot)
         val missing = definitions.flatMap { it.artifacts }.distinct().sorted().filterNot {
             Files.isRegularFile(ociDir.resolve("$it.oci"), NOFOLLOW_LINKS)
         }
@@ -41,7 +52,6 @@ internal object CanonicalGuestCompiler {
             if (missing.isNotEmpty()) add("Missing OCI archives under $ociDir: " + missing.joinToString { "$it.oci" })
         }
         require(gaps.isEmpty()) { gaps.joinToString("\n") }
-        validateClosure(definitions)
         require(Files.notExists(output, NOFOLLOW_LINKS)) { "Bundle output must be a new directory: $output" }
         val artifacts = definitions.flatMap { it.artifacts }.distinct().sorted()
         val stage = Files.createTempDirectory(output.toAbsolutePath().parent, ".p0-canonical-")
@@ -54,53 +64,106 @@ internal object CanonicalGuestCompiler {
                 acquired(artifact, archive, skopeo)
             }
             val inventory = AcquiredInventory(1, "acquired", verified)
-            val projections = definitions.map { it.project(inventory, "vm", FragmentPhase.INSTALL) }
-            val specs = projections.map { it.spec }
+            val specs = boot.map { fragment ->
+                val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
+                if (fragment.product != "mastodon-rss-publisher") spec else {
+                    // Canonical guests never publish. A byte-exact P0SITE restore is
+                    // indistinguishable from a reboot, so use the declared disabled
+                    // command on both first start and subsequent starts.
+                    val id = "mastodon-rss-publisher"
+                    val cold = fragment.restore.processOverrides.getValue(id)
+                    require(cold.command.lastOrNull() == "serve-disabled" && !cold.clearEnvironmentFile)
+                    spec.copy(processes = spec.processes.map { p -> if (p.id != id) p else
+                        p.copy(command = cold.command, entrypoint = cold.entrypoint ?: p.entrypoint) })
+                }
+            }
             val processes = specs.flatMap { it.processes }.map { p ->
-                val attachments = projections.flatMap { it.providerNetworks[p.id].orEmpty() }
-                p.copy(networks = (p.networks + attachments).distinct(), capabilities =
+                p.copy(networks = (p.networks + attachments[p.id].orEmpty()).distinct(), capabilities =
                     (p.capabilities + selected.imageFileCapabilities[p.id].orEmpty()).distinct())
             }
             require(processes.map { it.id }.containsAll(selected.imageFileCapabilities.keys)) { "Capability binding for unselected process" }
-            val spec = specs.first().copy(processes = processes,
-                volumes = specs.flatMap { it.volumes },
-                networks = specs.flatMap { it.networks }.distinct(),
-                databaseAccess = specs.flatMap { it.databaseAccess },
-                unmountedRecoveryVolumes = specs.flatMap { it.unmountedRecoveryVolumes }.toSet())
-            val quadlets = RuntimeQuadlets.renderGuest(spec)
+            val spec = PrivateDeploymentSpec(name = "vm", store = RuntimeStore.CANONICAL_V2, processes = processes,
+                volumes = specs.flatMap { it.volumes }, networks = specs.flatMap { it.networks }.distinct(),
+                databaseAccess = specs.flatMap { it.databaseAccess })
+            val quadlets = if (processes.isEmpty()) GuestQuadlets(emptyMap(), emptyList()) else RuntimeQuadlets.renderGuest(spec)
             val units = Files.createDirectory(stage.resolve("units"))
             for ((name, text) in quadlets.files) Files.writeString(units.resolve(name), text)
-            Files.writeString(stage.resolve("volumes.tsv"), buildString {
-                for (volume in spec.volumes.sortedBy { it.id }) {
-                    // RuntimeVolume defines the primary group to equal its primary UID.
-                    append("${volume.id}\t${volume.userId}\t${volume.userId}\n")
-                }
+            fun lines(name: String, rows: List<String>) = Files.writeString(stage.resolve(name),
+                rows.joinToString("") { "$it\n" })
+            val volumes = spec.volumes + loaded.filter { it.taskBytes != null }.map { packageTask(it, inventory, stage) }
+            require(volumes.map { it.id }.distinct().size == volumes.size) { "Duplicate site volume" }
+            lines("volumes.tsv", volumes.sortedBy { it.id }.map { "${it.id}\t${it.userId}\t${it.userId}" })
+            lines("services.list", quadlets.services)
+            lines("images.tsv", verified.map { "${it.reference}\t${it.imageId}" })
+            lines("initializers.tsv", quadlets.initializers.map { (unit, identity) -> "$unit\t$identity" })
+            lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
+                val input = inputs.first()
+                "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",") }"
             })
-            Files.writeString(stage.resolve("services.list"), quadlets.services.joinToString("\n", postfix = "\n"))
             Files.move(stage, output)
         } finally {
             stage.toFile().deleteRecursively()
         }
     }
 
-    private fun validateClosure(definitions: List<GraphFragment>) {
+    private fun packageTask(definition: Definition, inventory: AcquiredInventory, stage: Path): RuntimeVolume {
+        val bytes = requireNotNull(definition.taskBytes)
+        val task = Json.decodeFromString<ManualTask>(bytes.decodeToString())
+        val f = definition.fragment
+        val volume = f.volumes.single()
+        val image = inventory.images.single { it.product == task.artifact }
+        require(task.schemaVersion == 1 && task.id == "kopia" && task.lifecycle == "manual" &&
+            task.entrypoint == "/usr/libexec/p0/kopia-task" && task.artifact == f.artifacts.single() &&
+            task.imageConfigId == image.imageId && task.repositoryVolume == volume.id && task.network == "none" &&
+            task.operations == listOf("init", "status", "snapshot", "list", "verify", "restore") &&
+            volume.mappedOwners.isEmpty() && volume.userId == f.processes.single().userId &&
+            f.providers.isEmpty() && f.inputs.isEmpty()) { "Kopia manual task differs from its canonical fragment or OCI config" }
+        val launcher = Path.of("graph/components/kopia/r${f.revision}/kopia-task")
+        require(Files.isRegularFile(launcher, NOFOLLOW_LINKS)) { "Missing native launcher: $launcher" }
+        val payload = Files.readAllBytes(launcher)
+        require(Regex("(?m)^image=${image.imageId}$").containsMatchIn(payload.decodeToString())) {
+            "Kopia launcher does not bind the acquired OCI config"
+        }
+        val tasks = Files.createDirectory(stage.resolve("tasks"))
+        Files.write(tasks.resolve("kopia-task"), payload)
+        Files.write(tasks.resolve("kopia.json"), bytes)
+        return volume
+    }
+
+    internal fun validateClosure(definitions: List<GraphFragment>): Map<String, Set<String>> {
         val providers = definitions.associateBy { it.product }
         require(providers.size == definitions.size) { "Select only one fragment revision per product" }
+        val processes = definitions.flatMap { it.processes }
+        require(processes.map { it.id }.distinct().size == processes.size) { "Duplicate guest process ID" }
+        val attachments = linkedMapOf<String, MutableSet<String>>()
         for (f in definitions) {
             val missing = f.providers - providers.keys
             require(missing.isEmpty()) { "Missing providers for ${f.product}: ${missing.joinToString()}" }
             for (provider in f.providers) {
-                val realProcesses = providers.getValue(provider).install.processes
-                require(realProcesses.containsAll(f.providerProcesses[provider].orEmpty())) {
+                val realProcesses = providers.getValue(provider).processes
+                val explicit = f.providerProcesses[provider]
+                require(realProcesses.map { it.id }.containsAll(explicit.orEmpty())) {
                     "${f.product} requires process IDs not supplied by $provider"
                 }
-                require(provider !in f.providerNetworks || provider in realProcesses) {
-                    "Provider network for ${f.product} has no $provider process to attach"
+                val networks = f.providerNetworks[provider].orEmpty()
+                if (networks.isNotEmpty()) {
+                    val endpoints = realProcesses.filter { !it.oneShot && it.id in (explicit ?: listOf(provider)) }
+                    require(endpoints.isNotEmpty()) { "Provider network for ${f.product} has no $provider daemon to attach" }
+                    for (endpoint in endpoints) attachments.getOrPut(endpoint.id, ::linkedSetOf).addAll(networks)
+                }
+            }
+            val own = f.install.processes.toSet()
+            for (dep in f.install.dependencies.values.flatten().toSet() - own) {
+                require(f.providers.any { provider -> dep in (f.providerProcesses[provider].orEmpty() + provider) &&
+                    dep in providers.getValue(provider).install.processes }) {
+                    "${f.product} requires undeclared or missing provider process $dep"
                 }
             }
             for (input in f.inputs.filter { it.owner != f.product }) {
-                require(input.name in providers.getValue(input.owner).exportedInputs) {
-                    "${input.owner} did not export site input ${input.name} for ${f.product}"
+                val owner = providers.getValue(input.owner)
+                require(input.name in owner.exportedInputs || (input.purpose == FragmentInputPurpose.RUNTIME &&
+                    owner.inputs.any { it.name == input.name && it.owner == owner.product && it.purpose == input.purpose })) {
+                    "${input.owner} neither declared nor exported site input ${input.name} for ${f.product}"
                 }
             }
         }
@@ -111,11 +174,25 @@ internal object CanonicalGuestCompiler {
         }
         for ((name, uses) in definitions.flatMap { f -> f.networks.map { it to f } }.groupBy({ it.first }, { it.second })) {
             if (uses.size == 1) continue
-            val owner = uses.singleOrNull { candidate -> uses.filterNot { it == candidate }.all {
-                name in it.providerNetworks[candidate.product].orEmpty()
-            } }
-            require(owner != null) { "No unique declared owner of shared network $name" }
+            // Postgres's pre-existing admin plane is borrowed only by declared initializer consumers.
+            if (name == "db-admin" && uses.any { it.product == "postgres" &&
+                    it.processes.any { p -> p.id == "postgres" && !p.oneShot && name in p.networks } } &&
+                uses.filterNot { it.product == "postgres" }.all { f -> "postgres" in f.providers &&
+                    f.processes.filter { name in it.networks }.all { it.oneShot } }) continue
+            // A shared bus can have several declared peers (e.g. metrics-private), but no
+            // fragment may join it merely by spelling the same network name.
+            val connected = mutableSetOf(uses.first().product)
+            do {
+                val before = connected.size
+                for (from in uses) for (to in uses) {
+                    if (name !in from.providerNetworks[to.product].orEmpty()) continue
+                    if (from.product in connected || to.product in connected) connected.addAll(listOf(from.product, to.product))
+                }
+            } while (connected.size != before)
+            require(connected.size == uses.size) { "Undeclared peer of shared network $name: ${uses.map { it.product } - connected}" }
         }
+        DependencyOrder.resolve(definitions.flatMap { it.install.dependencies.entries }.associate { it.toPair() })
+        return attachments
     }
 
     private fun acquired(artifact: String, archive: Path, skopeo: String): AcquiredImage {
@@ -133,9 +210,19 @@ internal object CanonicalGuestCompiler {
         fun parse(raw: ByteArray): JsonObject = Json.parseToJsonElement(raw.decodeToString()).jsonObject
         fun String.digest() = "sha256:$this"
         val manifest = inspect()
-        val descriptor = parse(manifest).also { require(it.getValue("schemaVersion").jsonPrimitive.int == 2) }
-            .getValue("config").jsonObject
-        require(descriptor.getValue("mediaType").jsonPrimitive.content == "application/vnd.oci.image.config.v1+json")
+        val metadata = parse(manifest)
+        val descriptor = metadata.getValue("config").jsonObject
+        // An OCI archive can transport an unmodified Docker schema-2 manifest.
+        // Preserve its original config bytes/ID rather than rewriting it to OCI.
+        val expectedConfig = when (metadata["mediaType"]?.jsonPrimitive?.content) {
+            null, "application/vnd.oci.image.manifest.v1+json" -> "application/vnd.oci.image.config.v1+json"
+            "application/vnd.docker.distribution.manifest.v2+json" -> "application/vnd.docker.container.image.v1+json"
+            else -> error("Unsupported $artifact manifest type")
+        }
+        require(metadata.getValue("schemaVersion").jsonPrimitive.int == 2 &&
+            descriptor.getValue("mediaType").jsonPrimitive.content == expectedConfig) {
+            "$artifact archive must contain a single supported manifest/config pair"
+        }
         val config = inspect("--config")
         val imageId = ReleaseLocks.sha256(config)
         val platform = parse(config)

@@ -18,8 +18,17 @@ for service in "${services[@]}"; do
     test -f "$bundle/units/${service%.service}.container"
 done
 shopt -s nullglob
-units=("$bundle"/units/*.container "$bundle"/units/*.network)
+networks=("$bundle"/units/*.network)
+units=("$bundle"/units/*.container "${networks[@]}")
 images=("$bundle"/images/*.oci)
+site_services=("${services[@]}")
+for network in "${networks[@]}"; do
+    name=${network##*/}
+    [[ $name =~ ^p0v3-vm-net-[a-z][a-z0-9-]{0,39}\.network$ ]] || { echo 'invalid network name in bundle' >&2; exit 2; }
+    # Quadlet generates <name>-network.service. Its Podman command needs
+    # the same mounted/prepared store as the containers using the network.
+    site_services+=("${name%.network}-network.service")
+done
 
 work=$(mktemp -d --tmpdir="$(dirname -- "$output")" .p0-image.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -33,8 +42,14 @@ rm -f -- "$root/etc/shadow-" "$root/etc/gshadow-"
 install -d -m 0755 "$root/var/lib/p0" "$root/etc/containers/systemd" "$root/usr/share/p0/images"
 if (( ${#units[@]} )); then install -m 0644 -- "${units[@]}" "$root/etc/containers/systemd/"; fi
 if (( ${#images[@]} )); then install -m 0644 -- "${images[@]}" "$root/usr/share/p0/images/"; fi
-install -m 0644 -- "$bundle"/{services.list,volumes.tsv} "$root/usr/share/p0/"
-install -D -m 0755 "$here/guest/prepare-site.sh" "$root/usr/libexec/p0/prepare-site"
+install -m 0644 -- "$bundle"/{services.list,volumes.tsv,images.tsv,initializers.tsv,inputs.tsv} "$root/usr/share/p0/"
+for helper in prepare-site initializer guest-ready rss-token-handoff; do
+    install -D -m 0755 "$here/guest/$helper.sh" "$root/usr/libexec/p0/$helper"
+done
+if [[ -e $bundle/tasks ]]; then
+    install -D -m 0644 "$bundle/tasks/kopia.json" "$root/usr/share/p0/tasks/kopia.json"
+    install -D -m 0755 "$bundle/tasks/kopia-task" "$root/usr/libexec/p0/kopia-task"
+fi
 install -m 0644 "$here/guest/storage.conf" "$root/etc/containers/storage.conf"
 install -m 0644 "$here/guest/fstab" "$root/etc/fstab"
 system=$root/etc/systemd/system
@@ -48,7 +63,7 @@ ln -s ../p0-appliance.service "$system/multi-user.target.wants/p0-appliance.serv
         printf 'Requires=%s\nAfter=%s\n' "$service" "$service"
     done
 } > "$system/p0-appliance.service.d/10-bundle.conf"
-for service in "${services[@]}"; do
+for service in "${site_services[@]}"; do
     install -d -m 0755 "$system/$service.d"
     printf '[Unit]\nRequires=p0-site-prepare.service\nAfter=p0-site-prepare.service\n' > "$system/$service.d/10-site.conf"
 done
@@ -60,4 +75,43 @@ install -m 0644 "$root/boot/initrd.img-$kernel" "$live/initrd.img"
 # Kernel and initrd are on the boot media, not duplicated in the squashfs.
 env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$live/filesystem.squashfs" -noappend -comp gzip -processors 1 \
     -exit-on-error -mkfs-time "$epoch" -all-time "$epoch" -e boot
-"$here/make-uefi-qcow2.sh" "$live" "$epoch" "$output"
+rm -r -- "$root"
+if (( $(stat -c %s "$live/filesystem.squashfs") < 4294967296 )); then
+    "$here/make-uefi-qcow2.sh" "$live" "$epoch" "$output"
+else
+    # Full selections exceed FAT32's individual file size limit. Keep only the
+    # EFI executable on FAT and put the live tree on a labeled ext4 partition.
+    mkdir -p "$work/media/EFI/BOOT" "$work/esp/EFI/BOOT"
+    mv -- "$live" "$work/media/live"
+    install -m 0644 "$here/guest/grub.cfg" "$work/media/EFI/BOOT/grub.cfg"
+    # $root is a GRUB variable.
+    # shellcheck disable=SC2016
+    printf '%s\n' 'search --no-floppy --label P0ROOT --set=root' 'set prefix=($root)/EFI/BOOT' > "$work/early.cfg"
+    grub-mkimage -O x86_64-efi -p /EFI/BOOT -c "$work/early.cfg" -o "$work/esp/EFI/BOOT/BOOTX64.EFI" \
+        part_gpt fat ext2 normal search search_label linux boot
+    find "$work/media" "$work/esp" -exec touch -h -d "@$epoch" {} +
+    mib=$((1024 * 1024)); esp_mib=64
+    bytes=$(du -sb -- "$work/media" | cut -f1)
+    media_mib=$(((bytes * 105 / 100 + mib - 1) / mib + 256))
+    truncate -s "$((esp_mib * mib))" "$work/esp.fat"
+    TZ=UTC mkfs.fat --invariant -F 32 -h 2048 -n P0ESP "$work/esp.fat"
+    SOURCE_DATE_EPOCH=$epoch mcopy -i "$work/esp.fat" -sm "$work/esp/EFI" ::/
+    truncate -s "$((media_mib * mib))" "$work/media.ext4"
+    E2FSPROGS_FAKE_TIME=$epoch mke2fs -q -F -t ext4 -m 0 -L P0ROOT \
+        -U b04321fd-6cc4-4f8b-b500-31bb8e2f36c8 \
+        -E lazy_itable_init=0,lazy_journal_init=0,hash_seed=b04321fd-6cc4-4f8b-b500-31bb8e2f36c8 \
+        -O ^has_journal,^metadata_csum_seed,^orphan_file -d "$work/media" "$work/media.ext4"
+    rm -r -- "${work:?}/media"
+    media_start=$((esp_mib + 1))
+    truncate -s "$(((media_start + media_mib + 1) * mib))" "$work/root.raw"
+    printf 'label: gpt\nlabel-id: 817e8e19-a141-4dbf-b346-c22e997e1171\n\nstart=2048,size=%s,type=U,uuid=8ae96d43-ce70-4f89-90b2-d1de82464653,name="P0ESP"\nstart=%s,size=%s,type=L,uuid=b04321fd-6cc4-4f8b-b500-31bb8e2f36c9,name="P0ROOT"\n' \
+        "$((esp_mib * 2048))" "$((media_start * 2048))" "$((media_mib * 2048))" |
+        sfdisk --no-reread --no-tell-kernel "$work/root.raw"
+    dd if="$work/esp.fat" of="$work/root.raw" bs=1M seek=1 conv=notrunc,sparse status=none
+    dd if="$work/media.ext4" of="$work/root.raw" bs=1M seek="$media_start" conv=notrunc,sparse status=none
+    rm -- "$work/media.ext4" "$work/esp.fat"
+    qemu-img convert -m 1 -f raw -O qcow2 -o compat=1.1,cluster_size=65536,lazy_refcounts=off "$work/root.raw" "$work/result.qcow2"
+    chmod 0644 "$work/result.qcow2"
+    ln -T -- "$work/result.qcow2" "$output"
+    sha256sum -- "$output"
+fi
