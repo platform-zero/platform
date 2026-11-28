@@ -13,17 +13,16 @@ A `SiteInitializer` is a closed runtime recipe bound to one reviewed image diges
 
 Custody files are plaintext on the guest disk where needed by the service. They are not in a release bundle or receipt. Cold recovery encrypts the whole site, including stale slots/free blocks. Keep the age identity outside the guest and treat restored raw disks as sensitive. Do not copy a production site's credentials into these fixtures.
 
-## Bounded archives
+## Archive measurements
 
-A schema-2 pin can specify `archiveLimitMiB` up to 1536. The compiler signs the exact measured archive bytes and streamed uncompressed layer byte count (gzip, zstd with a 128 MB decoder memory cap, and uncompressed tar). The measured-zstd build requires the `zstd` executable. ABI 1 has no new fields. The runtime checks exact ingress length and archive hashes; it uses private disk-backed temporary space and a single OCI pull at a time. A disposable `P0SITE` remains a hard disk boundary. The Jellyfin fixture's OCI is 751,061,504 bytes and its measured expanded layers are 1,724,097,024 bytes; the Home Assistant fixture's zstd OCI is 659,396,608 bytes with 2,481,131,008 expanded layer bytes. The focused large-image proof uses a 3 GiB VM and 6 GiB site rather than multiplying production defaults across services.
+The measured-zstd build uses the `zstd` executable. The runtime checks archive length and hashes and uses private disk-backed temporary space and one OCI pull at a time. The following are historical measurements, not admission limits or evidence for a new build. The Jellyfin fixture's OCI is 751,061,504 bytes and its measured expanded layers are 1,724,097,024 bytes; the Home Assistant fixture's zstd OCI is 659,396,608 bytes with 2,481,131,008 expanded layer bytes. The focused large-image proof uses a 3 GiB VM and 6 GiB site rather than multiplying production defaults across services.
 
 ## Repeat the focused proof
 
 Follow [the original wave guide](appliance-waves.md) for a base tar, the anonymous OCI acquisition command, and the workspace setup. Acquire the profile's missing archives by its exact `source` pin. Use a new `$out` directory for each run. With existing compatible `$wave1` bundle and image build inputs:
 
 ```sh
-./gradlew --offline --max-workers=2 :compiler:slice:check :runtime:check :compiler:slice:installDist :runtime:installDist
-python3 image/test-appliance-coverage.py
+./gradlew --offline --max-workers=2 :compiler:slice:installDist :runtime:installDist
 image/build-debian13.sh "$base_tar" runtime/build/install/p0-runtime \
     "$wave1/bundle" "$epoch" "$out/updated.qcow2"
 image/build-profile.sh bundle release/p0-db-search-fixture.json graph/appliance/p0-debian13-amd64 \
@@ -32,13 +31,13 @@ python3 image/test-mariadb-ovmf.py "$out/updated.qcow2" "$wave1/bundle" "$out/db
     --update "$out/db-search/bundle" --adjunct searxng --site-gib 3
 ```
 
-For an integrated update, build wave 5 at sequence 5 and wave 6 at sequence 6. The continuation proof admitted both signed updates from a copy of the prior wave-4 archive and rechecked the original service witnesses alongside authenticated SQL and search. Use an authenticated wave-4 archive from the earlier proof, not its original raw file. Only the **new** restored site is expanded; the archive and release root are checked unchanged. Run well within the prior fixture retention windows:
+For an integrated update, build wave 5 at sequence 5 and wave 6 at sequence 6. The historical continuation proof applied both updates from a copy of the prior wave-4 archive and rechecked the original service witnesses alongside authenticated SQL and search. Use an authenticated wave-4 archive made with compatible bundles, not its original raw file. Only the **new** restored site is expanded; the archive and release root are checked unchanged. Run well within the prior fixture retention windows:
 
 ```sh
 python3 image/test-appliance-continuation.py "$out/updated.qcow2" "$wave4_archive" "$recovery_key" \
     "$out/continuation" "$wave4/bundle" "$wave5/bundle" "$wave6/bundle"
 ```
 
-The measured large-image fixtures can be built separately with `image/build-profile.sh image release/p0-homeassistant-fixture.json …` or the Jellyfin fixture profile. Run `python3 image/test-large-profile-ovmf.py "$root" "$bundle" "$out/large-proof" --service homeassistant --cold` (use `--service jellyfin` for the strict media check). An authorization failure stops the proof; it does not publish anything or qualify a partial run.
+The measured large-image fixtures can be built separately with `image/build-profile.sh image release/p0-homeassistant-fixture.json …` or the Jellyfin fixture profile. Run `python3 image/test-large-profile-ovmf.py "$root" "$bundle" "$out/large-proof" --service homeassistant --cold` (use `--service jellyfin` for the strict media check). These are optional service and recovery checks, not release approval.
 
 The runner records the guest memory setting and observed QEMU process high-water RSS, fresh OVMF variables, and serial and command logs. Normal boots and diagnostic code are separate. See [the ledger](../release/appliance-coverage.json) for what actually passed, failed, or still needs implementation.

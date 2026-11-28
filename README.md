@@ -11,7 +11,7 @@ Source implementation and historical component evidence are not full-stack quali
 - `contracts/`: separate unit-interchange and signed appliance-bundle contracts.
 - `runtime/`: guest slice admission and update, with the legacy inspect command; no graph or qualifier dependency.
 - [`image/`](image/README.md): Debian 13 BIOS QCOW2 root assembly, separate site disk, and signed bundle update instructions.
-- `qualification/`: external Acceptance build with its own release criteria.
+- `qualification/`: optional full-stack Acceptance suite for the separate controller. Its historical release criteria and evidence are not P0 VM prerequisites or approval.
 - The root build still assembles the legacy controller from `src/` and `*/compat/`; it is not the appliance guest runtime.
 - `release/`: selected source inventories and provenance; not proof of native readiness.
 - [OpenBao secrets UI and CLI](graph/components/openbao/README.md): native access model, policy examples and offline checks. No standalone Keykeeper checkout is required.

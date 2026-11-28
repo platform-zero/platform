@@ -62,7 +62,9 @@ See [Progressive appliance selections](appliance-waves.md) for the typed ABI 2 p
 
 See [Encrypted cold recovery](cold-recovery.md) for the off-guest `cold-site.py` operator path, failure behavior, and an opt-in isolated OVMF recovery test. This is a whole-site cold snapshot, not a live backup or full acceptance.
 
-## Offline checks and VM handoff
+## Optional offline checks and VM handoff
+
+These diagnostics and the separate [full-stack qualification suite](../qualification/README.md) are not build, boot, update, or recovery prerequisites. The inherited [full-stack release criteria](../qualification/RELEASE.md) and historical run records do not approve this VM.
 
 ```sh
 ./gradlew --offline :compiler:slice:check :runtime:check :runtime:installDist

@@ -1,9 +1,10 @@
 # Platform Zero v3 — automated qualification
 
-## Operating entry point
+## Optional full-stack suite
 
-This README describes interfaces, not current permission to run them. Current
-candidate, blockers, test counts and assignments are not duplicated here.
+This is the separate controller's Acceptance suite, not a dependency of P0 VM
+build, boot, update, or recovery. Its criteria and historical results do not
+approve the current appliance. This README describes interfaces, not assignments.
 
 The manifest and [completion requirements](docs/completion-requirements-v2.md) describe
 57 targets / 107 variants across native, browser and Android journeys. Declarations,
@@ -20,17 +21,13 @@ host-independent unit/mock checks; their results are not service journeys. Cover
 reports are optional diagnostics. Live tasks are separate and never enabled by a
 leaked environment variable in the default suite.
 
-Reference requirements for a separately authorized core live-test task:
+| Optional task | Target and inputs |
+|---|---|
+| `realWeb` | Public-network diagnostic against `https://datamancy.net/`, not a product journey |
+| `sandboxWeb` (legacy diagnostic; not the selected Bao journey) | Disposable loopback Keykeeper test server and scoped fake sandbox credentials |
 
-| Task | Required explicit selection | Additional context |
-|---|---|---|
-| `realWeb` | `-PacceptanceLiveOptIn=true -PacceptanceLiveContext=real-domain` | `-PacceptanceRealWebOrigin=https://datamancy.net/`; public-network diagnostic, not a product journey |
-| `sandboxWeb` (historical diagnostic; not the selected Bao journey) | `-PacceptanceLiveOptIn=true -PacceptanceLiveContext=sandbox-web` | Legacy loopback-only Keykeeper test server and scoped fake sandbox credentials |
-
-Missing opt-in/context fails before launching the live test. Test-level guards also
-reject direct JUnit execution without explicit context. These requirements are not
-execution authorization; hygiene work does not run either live task, install browsers,
-boot guests, or invoke disposable native helper scripts.
+Neither task runs as part of `test` or `check`. Choosing a task selects a
+diagnostic; it does not authorize work against the target.
 
 Credentials must use explicit protected per-case inputs, never ambient shared tokens,
 chat, or Git. Genuine local decryption and isolated original-state recovery are required
