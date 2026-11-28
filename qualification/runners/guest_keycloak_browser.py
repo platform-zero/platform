@@ -391,7 +391,20 @@ async function run() {
                     need(id === 'kc-totp-settings-form');
                     form = await formFor(page, '#' + id, 'required-action', 'CONFIGURE_TOTP');
                     need(await page.locator('#kc-totp-secret-qr-code').isVisible());
-                    await otpInput(form, 'totp', {seed: (await form.locator('input[name=totpSecret]').inputValue()).toUpperCase()});
+                    // Keycloak 26.8.1's hidden totpSecret is NOT the authenticator's
+                    // Base32 entry key. Follow its native manual setup link and read the
+                    // same visible key offered to a human who cannot scan the QR code.
+                    const manual = page.locator('a#mode-manual');
+                    const target = new URL(await manual.getAttribute('href'), page.url());
+                    need(permitted(target.href) && target.pathname === realm.pathname + '/login-actions/required-action' &&
+                        only(target.searchParams, 'mode', 'manual'));
+                    await manual.click();
+                    const key = page.locator('#kc-totp-secret-key');
+                    await key.waitFor({state: 'visible'});
+                    form = await formFor(page, '#' + id, 'required-action', 'CONFIGURE_TOTP');
+                    const seed = (await key.innerText()).replace(/\s+/g, '').toUpperCase();
+                    need(/^[A-Z2-7]{16,128}$/.test(seed));
+                    await otpInput(form, 'totp', {seed});
                 }
                 if (step === 0) await form.locator(submit).first().click();
             }

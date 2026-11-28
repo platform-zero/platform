@@ -19,10 +19,24 @@ profile under the namespace's private tmpfs /tmp (not under the durable
 fixture). initial.txt is removed after the run. Preserve intent/results
 and restrict access to the remaining fixture; the runner can write the TOTP
 shown by Chromium, not a server-side secret export. Runner stdout/stderr are
-discarded. Never retry first-use on a previously used site; this launcher
-accepts no existing site at all. Reboot/restore custody is outside this CLI.
-Exit 0 means the runner exited 0 and the test disk shut down cleanly;
-application assertions are the runner's responsibility. Never pass real accounts.
+discarded. The legacy command mode checks exit status and clean shutdown only.
+
+Optional lifecycle (no `--` command, existing disk, or resume option):
+  python3 image/test-private-browser-transport.py RELEASE.qcow2 NEW_RUN \
+    --planka-notice NOTICE --browser /abs/chromium-elf \
+    --accept-disposable-qbt-notice --lifecycle --chromium-sha256 SHA256 \
+    --playwright-module /abs/node_modules/playwright
+
+Runs only the pinned guest_keycloak_browser.py from this tree. Boots one new
+P0SITE, reboots it without policy injection, then boots an independent,
+byte-exact age restore without the original disk or any policy injection.
+Use a short path on a private filesystem supporting write leases and O_TMPFILE,
+with room for both the full-size archive and restored disk plus the source.
+Keep the tree, run directory, Chromium and Playwright outside /tmp and /run,
+which are hidden by private tmpfs mounts in the browser namespace.
+The run contains disposable credentials, disk data and the recovery key; protect
+all of it. On failure retain intent and discard the site; never replay first-use.
+This is a Keycloak lifecycle witness, not full-stack qualification.
 """
 
 import argparse
@@ -46,7 +60,7 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from ovmf_test import FIRMWARE, diagnostics, powerdown
+from ovmf_test import FIRMWARE, diagnostics, digest, powerdown
 
 HOST = 'auth.p0.home.arpa'
 PORT = 443
@@ -56,11 +70,20 @@ GUEST = Path(__file__).resolve().parent / 'tests/private-browser-transport.sh'
 HEADER = struct.Struct('!cII')
 CHUNK = 16384
 STREAMS = 24
-SITE_BYTES = 96 * 1024**3
+DEFAULT_SITE_GIB = 96
 FIXTURE_ALIAS = Path('/tmp/p0-keycloak')
 UUID = rb'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 SUBJECT = rb'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}'
 CERT = rb'-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+/=]+\n)+-----END CERTIFICATE-----\n?'
+PHASES = ('first-use', 'reboot', 'restore')
+HANDOFF = {'legacy': b'H', 'first-use': b'I', 'reboot': b'V', 'restore': b'V'}
+HEX = rb'[a-f0-9]{64}'
+INIT_READY = b'P0-BROWSER native-initializers-settled'
+RUNNER = GUEST.parents[2] / 'qualification/runners/guest_keycloak_browser.py'
+RUNNER_SHA256 = '81aa6e82b829c66aa058f26c5e92451fe3aed1f917e70d8b33f236c04e3571ab'
+COLD_TOOL = GUEST.parents[1] / 'cold-site.py'
+CREDENTIALS = ('replacement.txt', 'enrolled-totp.json')
+SITE_INPUTS = ('site.json', 'identity-ca.pem')
 
 
 class TransportError(RuntimeError):
@@ -85,26 +108,129 @@ def private_file(path, content):
         f.write(content)
 
 
-def handoff(payload, work):
-    password, subject, ca = payload.split(b'\n', 2)
-    require(re.fullmatch(rb'[a-f0-9]{64}', password) and re.fullmatch(SUBJECT, subject)
-            and len(ca) <= 8192 and re.fullmatch(CERT, ca), 'invalid disposable handoff')
+def private_read(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as f:
+        st = os.fstat(fd)
+        require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_nlink == 1 and
+                stat.S_IMODE(st.st_mode) in (0o400, 0o600) and 0 < st.st_size <= 65536,
+                'unsafe fixture or witness record')
+        data = f.read(65537)
+        require(len(data) == st.st_size, 'fixture or witness record changed during read')
+        return data
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def record(data):
+    return json.dumps(data, sort_keys=True, separators=(',', ':')).encode()
+
+
+def absent(path):
+    return not os.path.lexists(path)
+
+
+def handoff(payload, work, phase='legacy', policy_sha=None):
+    first = phase in ('legacy', 'first-use')
+    password = None
+    if first:
+        password, sep, payload = payload.partition(b'\n')
+        require(sep and re.fullmatch(HEX, password), 'invalid disposable first-use handoff')
+    if phase != 'legacy':
+        # No initial password field is defined for reboot or restore.
+        fields = payload.split(b'\n', 4)
+        require(len(fields) == 5, 'invalid site identity or policy handoff')
+        site_id, policy_hash, leaf, subject, ca = fields
+        require(re.fullmatch(SUBJECT, site_id) and re.fullmatch(HEX, policy_hash) and
+                policy_hash.decode('ascii') == policy_sha and re.fullmatch(HEX, leaf),
+                'invalid site identity or policy handoff')
+    else:
+        subject, _, ca = payload.partition(b'\n')
+    require(re.fullmatch(SUBJECT, subject) and len(ca) <= 8192 and re.fullmatch(CERT, ca),
+            'invalid disposable identity handoff')
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.load_verify_locations(cadata=ca.decode('ascii'))
     require(ctx.cert_store_stats() == {'x509': 1, 'crl': 0, 'x509_ca': 1}, 'handoff must contain one public CA')
     fixture = work / 'keycloak'
-    fixture.mkdir(mode=0o700)
-    fixture.chmod(0o700)
     site = {'schemaVersion': 1, 'disposable': True, 'ownerLogin': USER, 'ownerEmail': 'labowner@p0.invalid',
-            'subject': subject.decode('ascii'), 'caSha256': hashlib.sha256(ca).hexdigest()}
-    private_file(fixture / 'site.json', json.dumps(site).encode() + b'\n')
-    private_file(fixture / 'identity-ca.pem', ca)
-    private_file(fixture / 'initial.txt', b'login=labowner\ninitial-password=' + password + b'\n')
-    while (replacement := secrets.token_hex(32).encode()) == password:
-        pass
-    private_file(fixture / 'replacement.txt', replacement + b'\n')
+            'subject': subject.decode('ascii'), 'caSha256': sha(ca)}
+    if phase != 'legacy':
+        custody = record({'site': site, 'siteId': site_id.decode('ascii'), 'policySha256': policy_sha,
+                          'leafDerSha256': leaf.decode('ascii')})
+        oracle = work / 'site-custody.json'
+        if first:
+            private_file(oracle, custody)
+        else:
+            require(private_read(oracle) == custody and private_read(fixture / 'site.json') == record(site) and
+                    private_read(fixture / 'identity-ca.pem') == ca and absent(fixture / 'initial.txt'),
+                    'original policy, site, certificate or subject did not match')
+    if first:
+        fixture.mkdir(mode=0o700)
+        fixture.chmod(0o700)
+        private_file(fixture / 'site.json', record(site))
+        private_file(fixture / 'identity-ca.pem', ca)
+        private_file(fixture / 'initial.txt', b'login=labowner\ninitial-password=' + password + b'\n')
+        while (replacement := secrets.token_hex(32).encode()) == password:
+            pass
+        private_file(fixture / 'replacement.txt', replacement + b'\n')
     FIXTURE_ALIAS.mkdir(mode=0o700)
     quiet(['mount', '--bind', fixture, FIXTURE_ALIAS], 'cannot bind the short owner-private fixture path')
+
+
+def runner_command(args, browser, phase):
+    require(re.fullmatch(HEX, args.chromium_sha256.encode('ascii')), 'expected independent Chromium SHA-256')
+    module = args.playwright_module
+    require(module.is_absolute() and module.resolve(strict=True) == module and module.is_dir(),
+            'expected a canonical local Playwright directory')
+    require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
+            'expected the pinned guest Keycloak browser runner')
+    return ['/usr/bin/python3', '-IB', str(RUNNER), '--fixture', str(FIXTURE_ALIAS), '--phase', phase,
+            '--chromium', str(browser), '--chromium-sha256', args.chromium_sha256, '--playwright-module', str(module)]
+
+
+def witness_fresh(fixture, phase):
+    require(all(absent(fixture / (phase + suffix)) for suffix in ('.intent.json', '.result.json', '.failure-stage')),
+            'browser phase already attempted')
+
+
+def checked_witness(work, phase):
+    fixture = work / 'keycloak'
+    st = fixture.lstat()
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700 and
+            absent(fixture / 'initial.txt') and absent(fixture / (phase + '.failure-stage')),
+            'unsafe fixture or failed browser phase')
+    site = json.loads(private_read(work / 'site-custody.json'))['site']
+    require(private_read(fixture / 'site.json') == record(site) and
+            sha(private_read(fixture / 'identity-ca.pem')) == site['caSha256'], 'browser fixture identity changed')
+    intent = {'schemaVersion': 1, 'phase': phase, 'issuer': f'https://{HOST}/realms/p0v3',
+              **{k: site[k] for k in ('subject', 'ownerLogin', 'ownerEmail', 'caSha256')}}
+    expected = {'tlsSiteCa': True, 'credentialedUserinfo': True, 'anonymousUserinfoDenied': True,
+                'anonymousLoginRequired': True}
+    if phase == 'first-use':
+        expected.update(requiredPasswordChange=True, nativeTotpEnrollment=True)
+    else:
+        expected.update(freshPasswordAndTotpSignIn=True)
+    # Compare the named runner's canonical record bytes, not truthiness or merely exit status.
+    raw = private_read(fixture / (phase + '.intent.json'))
+    require(raw == record(intent), 'invalid named runner intent')
+    result = {**intent, 'intentSha256': sha(raw), 'evidence': 'native-chromium', 'checks': expected}
+    require(private_read(fixture / (phase + '.result.json')) == record(result), 'invalid named runner result')
+    if phase == 'first-use':
+        replacement, totp = (private_read(fixture / name) for name in CREDENTIALS)
+        enrolled = json.loads(totp)
+        require(re.fullmatch(HEX + rb'\n', replacement) and isinstance(enrolled, dict) and
+                isinstance(enrolled.get('seed'), str) and re.fullmatch(r'[A-Z2-7]{16,128}', enrolled['seed']) and
+                totp == record({'seed': enrolled['seed'], 'firstUseIntentSha256': sha(raw)}),
+                'invalid first-use credential custody')
+
+
+def fixture_fingerprints(work, phases):
+    files = SITE_INPUTS + CREDENTIALS + tuple(phase + suffix for phase in phases
+                                              for suffix in ('.intent.json', '.result.json'))
+    return (sha(private_read(work / 'site-custody.json')),
+            {name: sha(private_read(work / 'keycloak' / name)) for name in files})
 
 
 async def frame(reader):
@@ -246,7 +372,8 @@ async def connect(path, seconds):
             await asyncio.sleep(0.1)
 
 
-async def isolated(work, outer_net, browser, boot_budget, runner_budget, command):
+async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
+                   custody_root=None, phase='legacy', policy_sha=None):
     namespace_setup(work, outer_net)
     rx, tx = await connect(work / 'browser.sock', boot_budget)
     bridge = Bridge(rx, tx)
@@ -256,9 +383,16 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget)
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
-        require(op == b'H' and sid == 0, 'missing first virtio handoff frame')
-        handoff(data, work)
+        require(op == HANDOFF[phase] and sid == 0, 'unexpected guest handoff kind')
+        root = custody_root or work
+        fixture = root / 'keycloak'
+        if phase != 'legacy':
+            witness_fresh(fixture, phase)
+        handoff(data, root, phase, policy_sha)
         del data
+        if phase != 'legacy':
+            paths = (root / 'site-custody.json', *(fixture / n for n in (*SITE_INPUTS, 'replacement.txt')))
+            sealed = tuple(sha(private_read(path)) for path in paths)
         env = runner_env(work, browser)
         async with await asyncio.start_server(bridge.accept, LOOP, PORT, limit=CHUNK * 2) as listener:
             require(listener.sockets[0].getsockname() == (LOOP, PORT), 'wrong listener')
@@ -275,6 +409,8 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             require(done and runner_wait in done and receiver not in done and bridge.failure not in done,
                     'browser runner timed out or virtio relay failed')
             require(runner_wait.result() == 0, 'browser runner failed; inspect its redacted result record')
+            if phase != 'legacy':
+                require(sealed == tuple(sha(private_read(path)) for path in paths), 'named runner changed its inputs')
     finally:
         for task in (receiver, runner_wait):
             if task is not None:
@@ -293,10 +429,11 @@ def policy(notice):
             'qbittorrent=accept-notice\n' + content.rstrip('\n') + '\n').encode()
 
 
-def new_site(work):
+def new_site(work, site_gib):
+    require(64 <= site_gib <= 96, 'expected 64 to 96 GiB for the full disposable site')
     disk = work / 'site.raw'
     with disk.open('xb') as stream:
-        stream.truncate(SITE_BYTES)
+        stream.truncate(site_gib * 1024**3)
         st = os.fstat(stream.fileno())
         require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and stat.S_IMODE(st.st_mode) == 0o600
                 and st.st_uid == os.getuid() and st.st_blocks == 0, 'site must be a new standalone sparse file')
@@ -307,13 +444,29 @@ def new_site(work):
     return disk, uuid.decode('ascii')
 
 
-def watch_shutdown(console, evidence):
-    # Never store or print a raw serial line; only retain fixed shutdown flags.
+def watch_shutdown(console, evidence, settled):
+    # Never store or print a raw serial line. Only complete bounded records count.
+    overlong = False
     for line in iter(lambda: console.readline(16384), b''):
-        if re.search(rb'Unmounted .*var-lib-p0\.mount.* /var/lib/p0\.', line):
-            evidence.add('site-unmounted')
-        if b'System Power Off' in line:
-            evidence.add('system-power-off')
+        if not line.endswith(b'\n'):
+            overlong = True
+            continue
+        if not overlong:
+            if line.rstrip(b'\r\n') == INIT_READY:
+                settled.set()
+            if re.search(rb'Unmounted .*var-lib-p0\.mount.* /var/lib/p0\.', line):
+                evidence.add('site-unmounted')
+            if b'System Power Off' in line:
+                evidence.add('system-power-off')
+        overlong = False
+
+
+def await_initializers(guest, settled, seconds):
+    deadline = time.monotonic() + seconds
+    while not settled.is_set() and (remaining := deadline - time.monotonic()) > 0:
+        require(guest.poll() is None, 'guest exited while waiting for native initializers')
+        settled.wait(min(0.25, remaining))
+    require(settled.is_set(), 'native initializers did not settle successfully within the grace period')
 
 
 def stop(proc, qmp, seconds):
@@ -331,6 +484,87 @@ def stop(proc, qmp, seconds):
                 proc.wait()
 
 
+def fsck(disk):
+    quiet(['/usr/sbin/e2fsck', '-fn', disk], 'disposable test disk did not pass offline filesystem check', timeout=300)
+
+
+def file_identity(path):
+    st = path.stat()
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def cold_command(arguments, error, timeout):
+    # The helper forks age. Do not leave it holding a disk or unnamed output
+    # inode on timeout/interruption. All subprocess output stays discarded.
+    with subprocess.Popen([sys.executable, '-IB', str(COLD_TOOL), *map(str, arguments)],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          start_new_session=True) as proc:
+        try:
+            rc = proc.wait(timeout=timeout)
+        except BaseException:
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise
+        require(rc == 0, error)
+
+
+def cold_copy(work, source, timeout):
+    key, archive, restored = (work / name for name in ('recovery.key', 'site.age', 'restored.raw'))
+    require(all(absent(path) for path in (key, archive, restored)), 'cold artifact path already exists')
+    quiet(['age-keygen', '-o', key], 'cannot create a disposable recovery identity')
+    recipient = quiet(['age-keygen', '-y', key], 'cannot derive the disposable age recipient', capture=True).strip()
+    require(re.fullmatch(rb'age1[0-9a-z]{58}', recipient), 'invalid disposable age recipient')
+    source_id = file_identity(source)
+    source_hash = digest(source)
+    cold_command(['backup', source, recipient.decode('ascii'), archive], 'encrypted cold backup failed', timeout)
+    cold_command(['restore', archive, key, restored], 'authenticated no-clobber cold restore failed', timeout)
+    st = restored.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid() and
+            stat.S_IMODE(st.st_mode) == 0o600 and not source.samefile(restored) and
+            st.st_size == source_id[2] and digest(restored) == source_hash and file_identity(source) == source_id,
+            'restored disk is not an independent byte-exact copy')
+    fsck(restored)
+    return restored, source_id, source_hash
+
+
+def cycle(args, image, browser, work, source, uuid, commission):
+    root_id, root_hash = file_identity(image), digest(image)
+    policy_sha = sha(commission)
+    prior = None
+    for index, phase in enumerate(PHASES):
+        try:
+            disk = source
+            if phase == 'restore':
+                disk, source_id, source_hash = cold_copy(work, source, args.cold_seconds)
+            command = runner_command(args, browser, phase)
+            phase_dir = work / phase
+            phase_dir.mkdir(mode=0o700)
+            if prior is not None:
+                require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture changed before boot')
+            witness_fresh(work / 'keycloak', phase)
+            run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+                      command, phase=phase, custody_root=work, policy_sha=policy_sha)
+            checked_witness(work, phase)
+            if prior is not None:
+                require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture or prior evidence changed')
+            prior = fixture_fingerprints(work, PHASES[:index + 1])
+            require(file_identity(image) == root_id, 'release image changed')
+            if phase == 'restore':
+                require(file_identity(source) == source_id and digest(source) == source_hash and digest(image) == root_hash,
+                        'original cold source or release bytes changed')
+            private_file(phase_dir / 'verified.json', record({'phase': phase, 'namedBrowserWitness': True,
+                         'identityMatched': True, 'nativeInitializersSettled': True, 'policyInjected': index == 0,
+                         'cleanShutdown': True, 'offlineFsck': True,
+                         **({'independentAuthenticatedByteExactRestore': True, 'sourceAndRootUnchanged': True}
+                            if phase == 'restore' else {})}))
+        except TransportError as exc:
+            raise TransportError(f'{phase}: {exc}') from None
+        except Exception:
+            raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
+    print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
+
+
 def launch(args, command):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
     image = args.image.resolve(strict=True)
@@ -339,21 +573,39 @@ def launch(args, command):
     require(image.is_file() and os.access(browser, os.X_OK) and browser.is_file(), 'expected release image and selected Chromium')
     with browser.open('rb') as executable:
         require(executable.read(4) == b'\x7fELF', 'choose the actual Chromium ELF, not its shell wrapper')
+    dirs = [work / phase for phase in PHASES] if args.lifecycle else [work]
     require(all(not any(c in str(p) for c in ',\n\r') for p in (image, work)) and
-            len(os.fsencode(work / 'browser.sock')) < 108, 'QEMU path is too long or contains a reserved character')
+            all(len(os.fsencode(p / 'browser.sock')) < 108 for p in dirs),
+            'QEMU path is too long or contains a reserved character')
+    if args.lifecycle:
+        runner_command(args, browser, 'first-use')  # admit before touching a disk
+        require(digest(browser) == args.chromium_sha256, 'selected Chromium SHA-256 did not match')
     require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
     require(1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 65536 and
             1 <= args.boot_seconds <= 14400 and 1 <= args.runner_seconds <= 14400 and
-            1 <= args.shutdown_seconds <= 900, 'out-of-range witness budget')
+            1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
+            1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
     info = json.loads(quiet(['qemu-img', 'info', '-f', 'qcow2', '--output=json', image],
                             'cannot inspect release QCOW2', capture=True))
     require('backing-filename' not in info and 'data-file' not in info['format-specific']['data'],
             'expected standalone read-only release QCOW2')
     commission = policy(args.planka_notice)
-    before = image.stat()
+    before = file_identity(image)
     work.mkdir(mode=0o700)
     work.chmod(0o700)  # clear inherited setgid
-    disk, uuid = new_site(work)
+    disk, uuid = new_site(work, args.site_gib)
+    if args.lifecycle:
+        cycle(args, image, browser, work, disk, uuid, commission)
+    else:
+        run_phase(args, image, browser, work, disk, uuid, commission, command)
+        require(file_identity(image) == before, 'release image changed')
+        print('Private no-NIC browser runner exited successfully; disposable disk checked clean.')
+
+
+def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+              phase='legacy', custody_root=None, policy_sha=None):
+    require(phase in HANDOFF and (commission is not None) == (phase in ('legacy', 'first-use')),
+            'invalid phase commission topology')
     qmp, serial, vars_file = (work / name for name in ('qmp.sock', 'browser.sock', 'vars.fd'))
     shutil.copyfile(FIRMWARE / 'OVMF_VARS_4M.fd', vars_file)
     vm = ['qemu-system-x86_64', '-name', 'p0-disposable-browser', '-nodefaults', '-machine', 'q35,accel=kvm',
@@ -364,44 +616,58 @@ def launch(args, command):
           '-drive', f'if=virtio,format=qcow2,readonly=on,file={image}', '-drive', f'if=virtio,format=raw,file={disk}',
           '-device', 'virtio-serial-pci,id=browser_bus', '-chardev', f'socket,id=browser,path={serial},server=on,wait=off',
           '-device', 'virtserialport,bus=browser_bus.0,chardev=browser,name=p0.disposable.browser']
-    vm += diagnostics(uuid, GUEST, args.boot_seconds + args.runner_seconds + 180,
-                      observer_args=(args.boot_seconds,), independent=True,
-                      public_credentials={'p0-commission-v1': commission}, import_credentials=('p0-commission-v1',))
+    observer_seconds = args.boot_seconds + args.runner_seconds + 180
+    observer_args = (args.boot_seconds,)
+    if phase != 'legacy':
+        observer_seconds += args.init_grace_seconds
+        observer_args += (phase, policy_sha, observer_seconds)
+    vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
+                      public_credentials={'p0-commission-v1': commission} if commission is not None else {},
+                      import_credentials=('p0-commission-v1',) if commission is not None else ())
     ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
           sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
-          os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds), *command]
-    with subprocess.Popen(vm, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as guest:
-        evidence = set()
-        drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence), daemon=True)
+          os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
+    ns += (['--cycle-phase', str(custody_root), phase, policy_sha] if phase != 'legacy' else []) + command
+    with subprocess.Popen(vm, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as guest:
+        evidence, settled = set(), threading.Event()
+        drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence, settled), daemon=True)
         drain.start()
+        grace_started = False
         try:
-            with subprocess.Popen(ns, stdin=subprocess.DEVNULL) as witness:
+            with subprocess.Popen(ns, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as witness:
                 try:
                     while witness.poll() is None:
                         require(guest.poll() is None, 'QEMU exited during private browser witness')
                         time.sleep(0.25)
-                    require(witness.returncode == 0, 'private browser witness did not finish successfully')
+                    require(witness.returncode == 0, 'private browser witness failed; inspect any redacted fixture stage')
                 finally:
                     if witness.poll() is None:
                         witness.kill()  # --kill-child tears down the PID namespace (including Chromium)
                         witness.wait()
+            if phase != 'legacy':
+                grace_started = True
+                await_initializers(guest, settled, args.init_grace_seconds)
         except BaseException:
             if guest.poll() is None:
-                with suppress(OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-                    stop(guest, qmp, args.shutdown_seconds)
+                try:
+                    # Also give native jobs time on a failed browser witness.
+                    if phase != 'legacy' and not grace_started:
+                        with suppress(TransportError):
+                            await_initializers(guest, settled, args.init_grace_seconds)
+                finally:
+                    with suppress(OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                        stop(guest, qmp, args.shutdown_seconds)
             raise
         else:
             stop(guest, qmp, args.shutdown_seconds)
             drain.join(5)
-            require(evidence == {'site-unmounted', 'system-power-off'}, 'missing clean guest unmount and power-off')
+            require(not drain.is_alive() and evidence == {'site-unmounted', 'system-power-off'},
+                    'missing clean guest unmount and power-off')
         finally:
-            (work / 'keycloak' / 'initial.txt').unlink(missing_ok=True)
+            if phase in ('legacy', 'first-use'):
+                ((custody_root or work) / 'keycloak' / 'initial.txt').unlink(missing_ok=True)
             shutil.rmtree(work / 'browser-home', ignore_errors=True)
-    quiet(['/usr/sbin/e2fsck', '-fn', disk], 'disposable test disk did not pass offline filesystem check', timeout=300)
-    after = image.stat()
-    fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
-    require(all(getattr(before, key) == getattr(after, key) for key in fields), 'release image changed')
-    print('Private no-NIC browser runner exited successfully; disposable disk checked clean.')
+    fsck(disk)
 
 
 def main():
@@ -410,9 +676,17 @@ def main():
     try:
         if sys.argv[1:2] == ['--isolated']:
             work, net, browser, boot, runner, *command = sys.argv[2:]
-            asyncio.run(isolated(Path(work), net, Path(browser), int(boot), int(runner), command))
+            options = {}
+            if command[:1] == ['--cycle-phase']:
+                root, phase, policy_sha, *command = command[1:]
+                options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
+            asyncio.run(isolated(Path(work), net, Path(browser), int(boot), int(runner), command, **options))
             return 0
-        parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+        class Parser(argparse.ArgumentParser):
+            def error(self, message):
+                self.exit(2, 'Invalid private browser arguments; see --help.\n')
+
+        parser = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
         parser.add_argument('image', type=Path, help='standalone trusted test release QCOW2 (always read-only)')
         parser.add_argument('run', type=Path, help='new owner-only directory; no existing site disk is accepted')
         parser.add_argument('--planka-notice', type=Path, required=True)
@@ -423,15 +697,22 @@ def main():
         parser.add_argument('--boot-seconds', type=int, default=1800)
         parser.add_argument('--runner-seconds', type=int, default=300)
         parser.add_argument('--shutdown-seconds', type=int, default=180)
+        parser.add_argument('--site-gib', type=int, default=DEFAULT_SITE_GIB, choices=range(64, 97), metavar='64..96')
+        parser.add_argument('--lifecycle', action='store_true', help='run the pinned three-phase Keycloak witness')
+        parser.add_argument('--chromium-sha256')
+        parser.add_argument('--playwright-module', type=Path)
+        parser.add_argument('--init-grace-seconds', type=int, default=600)
+        parser.add_argument('--cold-seconds', type=int, default=7200, help='time budget per cold helper operation')
         argv = sys.argv[1:]
-        if '--' not in argv:
-            if '-h' in argv or '--help' in argv:
-                parser.parse_args(argv)
-            parser.error('append -- followed by the absolute path to the trusted local runner executable and its arguments')
-        cut = argv.index('--')
+        cut = argv.index('--') if '--' in argv else len(argv)
         args, command = parser.parse_args(argv[:cut]), argv[cut + 1:]
-        require(command and Path(command[0]).is_absolute() and os.access(command[0], os.X_OK),
-                'expected absolute executable path for the trusted local runner')
+        if args.lifecycle:
+            require(cut == len(argv) and args.chromium_sha256 and args.playwright_module,
+                    'lifecycle requires Chromium SHA-256 and Playwright, and accepts no runner command')
+        else:
+            require(args.chromium_sha256 is None and args.playwright_module is None and
+                    command and Path(command[0]).is_absolute() and os.access(command[0], os.X_OK),
+                    'expected -- and an absolute executable path for the trusted local runner')
         signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
         launch(args, command)
         return 0
@@ -439,7 +720,7 @@ def main():
         # TransportError here only carries fixed messages. Do not emit subprocess
         # exceptions with arguments, raw protocol values or browser diagnostics.
         print(f'private browser transport: {exc}', file=sys.stderr)
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, asyncio.IncompleteReadError, KeyboardInterrupt):
+    except (Exception, KeyboardInterrupt):
         print('private browser transport: local setup, I/O or shutdown failure', file=sys.stderr)
     return 1
 

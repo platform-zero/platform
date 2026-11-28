@@ -36,6 +36,14 @@ python3 image/test-private-browser-transport.py "$root_image" "$new_run" \
 
 Expect the native password change, TOTP enrollment and authorized original-subject readback, anonymous denial, a `keycloak/first-use.result.json` under the private run directory, and a clean guest shutdown. An intent without a result is not a pass and must not be replayed. The run directory contains **disposable credentials**; do not publish or copy it into the repository. This command covers first use; it is not proof of browser sign-in after independent restore or of any other application's workflow. See [the guest case inventory](../qualification/README.md#which-cases-apply-to-the-guest) for the rest of the suite.
 
+For the **three-phase Keycloak journey**, start with another new directory. The launcher selects the pinned qualification runner itself; it accepts neither a command override nor an existing disk. It verifies the original CA, served certificate, subject and policy, and requires the recorded semantic assertions for each phase. Reboot and restore have no policy injection or initial-password handoff. Budget space for the original site, an encrypted full-size archive and an independent full-size restore; cold backup needs filesystem write leases and `O_TMPFILE`.
+
+```sh
+python3 image/test-private-browser-transport.py "$root_image" "$new_cycle_run" \
+  --planka-notice "$disposable_notice" --accept-disposable-qbt-notice --browser "$chromium_elf" \
+  --lifecycle --site-gib 64 --chromium-sha256 "$chromium_sha256" --playwright-module "$playwright_module"
+```
+
 ## Run and verify
 
 Boot the UEFI QCOW2 read-only with OVMF and a separate writable, partitionless ext4 raw disk labelled `P0SITE`. Use a **fresh** disposable disk for this pair, not a previous ABI slice or a production site's disk. No migration from old ABI storage is claimed. Keep the OCI cache, graph-declared volumes and site inputs on the site disk. On first boot the guest provisions private service inputs, including distinct random Valkey health and application credentials. No secrets are part of the root release or compiled bundle. This pair has no published port, credential in QEMU arguments, or public ingress. The HTTP request in the smoke test is made inside Caddy's container.

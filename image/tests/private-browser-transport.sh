@@ -7,13 +7,54 @@ umask 077
 export LC_ALL=C
 exec </dev/null >/dev/null 2>&1
 ulimit -c 0
-[[ $EUID == 0 && $# == 2 && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+phase=${3:-legacy}
+op=H
+if (( $# == 5 )); then
+    [[ $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[0-9]{1,5}$ ]]
+    case $phase in first-use) op=I;; reboot|restore) op=V;; *) exit 1;; esac
+fi
 site=/var/lib/p0
 mountpoint -q "$site"
 [[ $(findmnt -n -o UUID --mountpoint "$site") == "$1" ]]
 [[ $(lsblk -ndo RO "$(findfs LABEL=P0ROOT)") == 1 ]]
 for nic in /sys/class/net/*; do [[ ! -e $nic/device ]]; done
-# The observer only requires the mount, so prepare may still be in progress.
+# The observer only requires the mount, so prepare and native jobs may still
+# be in progress. Watch them without starting, restarting or stopping units.
+settled() {
+    local bundle=/usr/share/p0 state=$site/initializers unit identity path suffix status
+    timeout 5 systemctl is-active --quiet p0-site-prepare.service || return 1
+    [[ -f $bundle/initializers.tsv ]] || return 1
+    [[ -s $bundle/initializers.tsv ]] || return 0
+    [[ -d $state && ! -L $state && $(stat -c '%u:%g:%a' -- "$state") == 0:0:700 &&
+       -f $state/plan.tsv && ! -L $state/plan.tsv && $(stat -c '%u:%g:%a:%h' -- "$state/plan.tsv") == 0:0:400:1 ]] || return 1
+    cmp -s -- "$bundle/initializers.tsv" "$state/plan.tsv" || return 1
+    while IFS=$'\t' read -r unit identity; do
+        [[ $unit =~ ^p0v3-vm-[a-z][a-z0-9-]{0,39}$ && $identity =~ ^[a-f0-9]{64}$ ]] || return 1
+        for suffix in started completed; do
+            path=$state/$unit.$suffix
+            [[ -f $path && ! -L $path && $(stat -c '%u:%g:%a:%h:%s' -- "$path") == 0:0:600:1:65 &&
+               $(<"$path") == "$identity" ]] || return 1
+        done
+        status=$(timeout 5 systemctl show --no-pager -p ActiveState,SubState,Result "$unit.service") || return 1
+        if [[ $phase == first-use ]]; then
+            grep -Fxq ActiveState=active <<< "$status" && grep -Fxq SubState=exited <<< "$status" &&
+                grep -Fxq Result=success <<< "$status" || return 1
+        else
+            grep -Fxq ActiveState=inactive <<< "$status" && grep -Fxq Result=exec-condition <<< "$status" || return 1
+        fi
+    done < "$state/plan.tsv"
+}
+watcher=
+if [[ $phase != legacy ]]; then
+    (
+        end=$((SECONDS + $5 - 5))
+        until settled; do (( SECONDS < end )) || exit 1; sleep 2; done
+        # Fixed marker only; no status lines, credentials, or process output.
+        printf '\nP0-BROWSER native-initializers-settled\n' > /dev/ttyS0
+    ) &
+    watcher=$!
+fi
 deadline=$((SECONDS + $2))
 until [[ $(/usr/libexec/p0/site-commission value "$site" owner-login) == labowner &&
          $(/usr/libexec/p0/site-commission value "$site" owner-email) == labowner@p0.invalid ]]; do
@@ -26,7 +67,7 @@ host=auth.p0.home.arpa
 ca=$site/inputs/identity-ca.pem
 sub=$site/site-render/slots/site-owner-sub
 private=$(mktemp -d /run/p0-browser.XXXXXXXX)
-trap 'rm -rf -- "$private"' EXIT
+trap 'rm -rf -- "$private"; if [[ -n $watcher ]]; then wait "$watcher" || :; fi' EXIT
 
 # Readiness probes only the fixed Caddy container on its private identity network.
 # Validate the actual TLS chain and hostname before accepting the one-time handoff.
@@ -45,28 +86,62 @@ ready() {
 }
 until ready; do (( SECONDS < deadline )) || exit 1; sleep 1; done
 chmod 0600 -- "$port"
-/usr/libexec/p0/owner-access keycloak "$private/owner"
 [[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
 hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
 [[ $hex =~ ^[a-f0-9]{32}$ ]]
 variant=$(( (16#${hex:16:1} & 3) | 8 ))
 printf -v subject '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
+if [[ $phase != legacy ]]; then
+    imported=${CREDENTIALS_DIRECTORY:?}/p0-commission-v1
+    if [[ $phase == first-use ]]; then
+        [[ -f $imported && ! -L $imported ]]
+        cmp -s -- "$imported" "$site/commission.policy"
+    else
+        [[ ! -e $imported && ! -L $imported ]]
+        prepare_credential=/run/credentials/p0-site-prepare.service/p0-commission-v1
+        [[ ! -e $prepare_credential && ! -L $prepare_credential ]]
+    fi
+    /usr/libexec/p0/site-commission verify "$site"
+    [[ $(/usr/libexec/p0/site-commission value "$site" qbt-legal) == true ]]
+    policy_hash=$(sha256sum < "$site/commission.policy"); policy_hash=${policy_hash%% *}
+    [[ $policy_hash == "$4" ]]
+    # Require the original site identity claim, not merely its ext4 UUID.
+    die() { exit 1; }
+    source /usr/libexec/p0/site-identity
+    [[ -f $site/.site-id.sha256 && ! -L $site/.site-id.sha256 ]]
+    site_identity_verify "$site"
+    IFS= read -r site_id < "$site/site-id"
+    # Check the served leaf under the site CA and pinned hostname, not a local
+    # file that might differ from what the ingress presents.
+    tls=$(timeout 10 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
+        -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null)
+    leaf=$(printf '%s\n' "$tls" | openssl x509 -outform DER | sha256sum); leaf=${leaf%% *}
+    unset tls
+fi
 {
-    IFS= read -r login
-    IFS= read -r password
-    IFS= read -r extra && exit 1
-    [[ -z $extra && $login == login=labowner && $password =~ ^initial-password=[a-f0-9]{64}$ ]]
-    printf '%s\n%s\n' "${password#initial-password=}" "$subject"
+    # Non-first-use phases cannot invoke owner-access or open the owner file.
+    if [[ $phase == legacy || $phase == first-use ]]; then
+        /usr/libexec/p0/owner-access keycloak "$private/owner"
+        {
+            IFS= read -r login
+            IFS= read -r password
+            IFS= read -r extra && exit 1
+            [[ -z $extra && $login == login=labowner && $password =~ ^initial-password=[a-f0-9]{64}$ ]]
+            printf '%s\n' "${password#initial-password=}"
+        } < "$private/owner"
+        unset password
+        rm -- "$private/owner"
+    fi
+    if [[ $phase != legacy ]]; then printf '%s\n' "$site_id" "$policy_hash" "$leaf"; fi
+    printf '%s\n' "$subject"
     # Only the single explicitly named public CA, never a key, seed or directory.
     cat -- "$ca"
-} < "$private/owner" > "$private/handoff"
-unset password
-rm -- "$private/owner"
+} > "$private/handoff"
 
 # Debian essential perl-base; no guest package installs. Wire: !BII header
-# (one ASCII opcode, stream ID, payload length); H once (ID 0), O open,
-# D data, F half-close, R reset. The client cannot supply an address/command.
-/usr/bin/perl - "$port" "$ip" "$private/handoff" <<'PERL'
+# (one ASCII opcode, stream ID, payload length); H/I/V handoff once (ID 0),
+# O open, D data, F half-close, R reset. The client cannot supply an address/command.
+/usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" <<'PERL'
 use strict;
 use warnings;
 use Fcntl qw(F_GETFL F_SETFL O_NONBLOCK);
@@ -75,7 +150,11 @@ use IO::Select;
 use IO::Socket::INET;
 use Socket qw(SHUT_WR);
 $SIG{PIPE} = 'IGNORE';
-my ($port, $ip, $handoff) = @ARGV;
+my ($port, $ip, $handoff, $kind) = @ARGV;
+$kind //= 'H'; # legacy raw PTY test
+my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/,
+              V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
+my $expected_prefix = $prefix{$kind} or die;
 open my $wire, '+<:raw', $port or die;
 my $chunk = 16384;
 sub emit {
@@ -104,8 +183,8 @@ sub take {
     unlink $handoff or die;
     my $data = do {local $/; <$in>};
     die unless defined($data) && length($data) <= $chunk &&
-        $data =~ /\A[0-9a-f]{64}\n[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/;
-    emit('H', 0, $data);
+        $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/;
+    emit($kind, 0, $data);
 }
 my $read = IO::Select->new($wire);
 my $write = IO::Select->new();
