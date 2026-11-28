@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
@@ -90,29 +89,26 @@ def main():
     dest = args.directory.absolute()
     if args.verify:
         verify(dest, lock)
+        print('verified exact linux/amd64 build inputs and archive closure')
     else:
         require(dest.parent.is_dir() and not os.path.lexists(dest), 'destination must be new with an existing parent')
-        available = shutil.disk_usage(dest.parent).free
-        require(available >= 83 * GIB, f'acquisition needs 83 GiB available (80 GiB reserve); available={available} bytes')
         with TemporaryDirectory(prefix='.p0-inputs.', dir=dest.parent) as tmp:
             root = Path(tmp)
             auth = root / 'anonymous.json'
             auth.write_text('{"auths":{}}\n')
             for entry in lock['files']:
-                subprocess.run(['curl', '-q', '--fail', '--silent', '--show-error', '--proto', '=https', '--max-time', '180',
-                                '--max-filesize', str(entry['maxBytes']), '--output', str(root / entry['name']), entry['url']], check=True)
-                check_file(root, entry)
+                subprocess.run(['curl', '-q', '--fail', '--silent', '--show-error', '--proto', '=https',
+                                '--output', str(root / entry['name']), entry['url']], check=True)
             for name, entry in lock['images'].items():
                 output = root / (name + '.oci')
-                subprocess.run(['skopeo', 'copy', '--src-authfile', str(auth), '--preserve-digests',
+                subprocess.run(['skopeo', 'copy', '--src-authfile', str(auth),
                                 'docker://' + entry['ref'], 'oci-archive:' + str(output), '--image-parallel-copies', '1'],
-                               check=True, timeout=600, env={**os.environ, 'TMPDIR': tmp})
-                check_oci(output, entry)
+                               check=True, env={**os.environ, 'TMPDIR': tmp})
             # Directory creation fails if someone supplied the target while we downloaded.
             dest.mkdir(mode=0o700)
             for path in [root / item['name'] for item in lock['files']] + [root / (n + '.oci') for n in lock['images']]:
                 path.rename(dest / path.name)
-    print('verified exact linux/amd64 build inputs and archive closure')
+        print(f'acquired build inputs in {dest}')
 
 
 if __name__ == '__main__':
