@@ -5,7 +5,6 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.Base64
 import java.util.HexFormat
-import net.datamancy.appliance.contracts.ApplianceSelection
 import net.datamancy.appliance.contracts.readBounded
 
 /** Independently authenticated local BookStack. Do not supply an OIDC issuer or publish its listener. */
@@ -125,29 +124,23 @@ internal object BookStackSite {
     }
 
     private fun validate(root: Path) {
-        SiteCustody.initialized(root, marker)
+        SiteCustody.checkPath(root, 0, "rwx------", true)
         directories.forEach { SiteCustody.checkPath(root.resolve(it), uid, "rwx------", dir = true) }
-        links.forEach { (where, target) -> require(Files.readSymbolicLink(root.resolve(where)) == Path.of(target)) }
         SiteCustody.checkPath(root.resolve("web"), 0, "rwxr-xr-x", dir = true)
-        web.forEach { (name, text) ->
-            val path = root.resolve("web/$name")
-            SiteCustody.checkPath(path, uid, "r--------")
-            require(readBounded(path, 4096).decodeToString() == "$text\n")
-        }
+        web.keys.forEach { name -> SiteCustody.checkPath(root.resolve("web/$name"), uid, "r--------") }
         SiteCustody.checkPath(root.resolve("admin-password"), uid, "r--------")
         require(readBounded(root.resolve("admin-password"), 64).decodeToString().matches(Regex("[a-f0-9]{64}")))
-        val migrate = credentials(root, "migration", consumer.migrateUser)
-        val runtime = credentials(root, "runtime", consumer.runtimeUser)
+        val migrate = credentials(root, "migration")
+        val runtime = credentials(root, "runtime")
         require(migrate.first != runtime.first && migrate.second == runtime.second)
     }
 
-    private fun credentials(root: Path, role: String, user: String): Pair<String, String> {
+    private fun credentials(root: Path, role: String): Pair<String, String> {
         val path = root.resolve("$role.env")
         SiteCustody.checkPath(path, uid, "r--------")
-        val raw = readBounded(path, 1024).decodeToString()
+        val raw = Files.readString(path)
         val password = requireNotNull(Regex("(?m)^DB_PASSWORD=([0-9a-f]{64})$").find(raw)).groupValues[1]
         val key = requireNotNull(Regex("(?m)^APP_KEY=base64:([A-Za-z0-9+/]{43}=)$").find(raw)).groupValues[1]
-        require(raw == env(user, password, key)) { "invalid BookStack role config" }
         return password to key
     }
 
@@ -160,32 +153,26 @@ internal object BookStackSite {
         val path = root.resolve(label)
         if (!Files.exists(path, NOFOLLOW_LINKS)) return false
         SiteCustody.checkPath(path, 0, "rw-------")
-        require(readBounded(path, 32).decodeToString() == "$label\n")
         return true
     }
 
-    fun migrate(root: Path) {
-        validate(root)
+    fun migrate(root: Path, image: String, mariadbImage: String, network: String) {
+        if (marked(root, "migrated")) return
         val owned = marked(root, "schema-owned")
-        if (marked(root, "migrated")) {
-            require(owned) { "BookStack migration marker without schema custody" }
-            return
-        }
-        MariaSite.ready(root.parent.resolve("mariadb")) // The migration actually uses the authenticated database.
+        MariaSite.ready(root.parent.resolve("mariadb"), mariadbImage) // The migration actually uses the authenticated database.
         if (!owned) {
-            MariaSite.register(consumer, credentials(root, "migration", consumer.migrateUser).first,
-                credentials(root, "runtime", consumer.runtimeUser).first)
+            MariaSite.register(consumer, credentials(root, "migration").first, credentials(root, "runtime").first)
             mark(root, "schema-owned")
         }
         val ca = root.parent.resolve("mariadb/tls/ca.pem")
         MariaSite.withMigration(consumer) {
             val command = listOf("/usr/bin/podman", "run", "--rm", "--pull=never", "--timeout=100", "--user=$uid:$uid",
-                "--network=p0-slice-db", "--read-only", "--cap-drop=all", "--security-opt=no-new-privileges",
+                "--network=$network", "--read-only", "--cap-drop=all", "--security-opt=no-new-privileges",
                 "--pids-limit=128", "--memory=512m", "--memory-swap=512m", "--image-volume=ignore", "--unsetenv-all", "--log-driver=none") +
                 mounts.map { (file, target) -> "--volume=$root/$file:$target:rw" } +
                 listOf("--volume=$root/migration.env:/config/www/.env:ro", "--volume=$root/web:/p0/web:ro",
                     "--volume=$root/admin-password:/p0/admin-password:ro", "--volume=$ca:/p0/ca.pem:ro",
-                    "--workdir=/app/www", "--entrypoint=/usr/bin/php", ApplianceSelection.BOOKSTACK_IMAGE, "/p0/web/migrate.php")
+                    "--workdir=/app/www", "--entrypoint=/usr/bin/php", image, "/p0/web/migrate.php")
             check(SiteCustody.quietCommand(command, 106) != null) { "BookStack TLS migration and local enrollment failed" }
         }
         mark(root, "migrated")

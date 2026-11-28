@@ -2,11 +2,6 @@ package net.datamancy.appliance.runtime
 
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import net.datamancy.appliance.contracts.readBounded
 import net.datamancy.appliance.runtime.SiteCustody.checkPath
 import net.datamancy.appliance.runtime.SiteCustody.owner
 import net.datamancy.appliance.runtime.SiteCustody.quietCommand
@@ -35,7 +30,7 @@ internal object OpenBaoSite {
     """.trimIndent() + "\n"
 
     private fun validate(state: Path) {
-        SiteCustody.initialized(state, marker)
+        SiteCustody.checkPath(state, 0, "rwx------", true)
         checkPath(state.resolve("data"), uid, "rwx------", true)
         checkPath(state.resolve("tls"), 0, "rwxr-xr-x", true)
         checkPath(state.resolve("tls/ca.pem"), 0, "rw-r--r--")
@@ -43,7 +38,6 @@ internal object OpenBaoSite {
         checkPath(state.resolve("tls/server.key"), uid, "rw-------")
         val file = state.resolve("server.hcl")
         checkPath(file, uid, "r--------")
-        require(readBounded(file, 2048).decodeToString() == config) { "unexpected OpenBao configuration" }
     }
 
     fun prepare(state: Path) = SiteCustody.prepare(state, marker, ::validate) { work ->
@@ -70,21 +64,5 @@ internal object OpenBaoSite {
         } finally {
             SiteCustody.deleteUnfollowed(transient)
         }
-    }
-
-    fun ready(state: Path) {
-        validate(state)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-        do {
-            val reply = quietCommand(listOf("/usr/bin/podman", "exec", "p0-slice-openbao", "/usr/bin/bao", "status", "-format=json"),
-                4, capture = true, sealedStatus = true)
-            val report = reply?.let { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
-            val initialized = report?.get("initialized")?.toString()
-            val sealed = report?.get("sealed")?.toString()
-            if (report?.get("storage_type")?.jsonPrimitive?.content == "raft" &&
-                (sealed == "true" && initialized in setOf("true", "false") || sealed == "false" && initialized == "true")) return
-            Thread.sleep(500)
-        } while (System.nanoTime() < deadline)
-        error("OpenBao TLS/Raft seal-status readiness did not pass")
     }
 }

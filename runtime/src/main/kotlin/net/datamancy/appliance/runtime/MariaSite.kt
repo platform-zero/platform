@@ -5,7 +5,6 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import net.datamancy.appliance.contracts.ApplianceSelection
 import net.datamancy.appliance.runtime.SiteCustody.checkPath
 import net.datamancy.appliance.runtime.SiteCustody.owner
 import net.datamancy.appliance.runtime.SiteCustody.quietCommand
@@ -21,7 +20,7 @@ internal object MariaSite {
         "--unsetenv-all", "--pids-limit=128", "--memory=384m", "--memory-swap=384m", "--log-driver=none")
 
     internal fun checkExisting(state: Path) {
-        SiteCustody.initialized(state, marker)
+        SiteCustody.checkPath(state, 0, "rwx------", true)
         checkPath(state.resolve("data"), uid, "rwx------", true)
         require(Files.isDirectory(state.resolve("data/mysql"), NOFOLLOW_LINKS)) { "MariaDB system database missing" }
         checkPath(state.resolve("tls"), 0, "rwxr-xr-x", true)
@@ -32,7 +31,7 @@ internal object MariaSite {
         listOf("p0health", "p0app").forEach { checkPath(state.resolve("clients/$it.cnf"), uid, "rw-------") }
     }
 
-    fun prepare(state: Path) = SiteCustody.prepare(state, marker, ::checkExisting) { work ->
+    fun prepare(state: Path, image: String) = SiteCustody.prepare(state, marker, ::checkExisting) { work ->
         val transient = Files.createTempDirectory(Path.of("/run"), "p0-maria-")
         try {
             val data = Files.createDirectory(work.resolve("data"))
@@ -79,7 +78,7 @@ internal object MariaSite {
             """.trimIndent() + "\n")
             owner(sql, uid, "rw-------")
             check(quietCommand(podman + listOf("--timeout=75", "--network=none", "--volume=$data:/p0/data:rw",
-                "--volume=$sql:/p0/init.sql:ro", "--entrypoint=/usr/bin/mariadb-install-db", ApplianceSelection.MARIADB_IMAGE,
+                "--volume=$sql:/p0/init.sql:ro", "--entrypoint=/usr/bin/mariadb-install-db", image,
                 "--no-defaults", "--datadir=/p0/data", "--skip-test-db", "--skip-name-resolve", "--force",
                 "--auth-root-authentication-method=socket", "--auth-root-socket-user=root", "--extra-file=/p0/init.sql",
                 "--general-log=0", "--skip-log-bin", "--innodb-buffer-pool-size=32M"), 90) != null) {
@@ -135,13 +134,12 @@ internal object MariaSite {
         try { action() } finally { admin("ALTER USER $account ACCOUNT LOCK;") }
     }
 
-    fun ready(state: Path) {
-        checkExisting(state)
+    fun ready(state: Path, image: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
         do {
             val reply = quietCommand(podman + listOf("--timeout=6", "--network=container:p0-slice-mariadb",
                 "--volume=$state/clients/p0health.cnf:/p0/client.cnf:ro", "--volume=$state/tls/ca.pem:/p0/ca.pem:ro",
-                "--entrypoint=/usr/bin/mariadb", ApplianceSelection.MARIADB_IMAGE,
+                "--entrypoint=/usr/bin/mariadb", image,
                 "--defaults-file=/p0/client.cnf", "--host=127.0.0.1", "--batch", "--skip-column-names",
                 "--execute=SELECT CURRENT_USER(); SHOW SESSION STATUS LIKE 'Ssl_cipher'"), 8, capture = true)
             if (reply?.matches(Regex("p0health@%\\nSsl_cipher\\t[A-Za-z0-9_-]+\\n")) == true) return

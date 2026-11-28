@@ -16,7 +16,7 @@ internal object NotebookSite {
     }
 
     private fun validate(state: Path) {
-        SiteCustody.initialized(state, marker)
+        SiteCustody.checkPath(state, 0, "rwx------", true)
         SiteCustody.checkPath(state.resolve("work"), SiteCustody.SERVICE_UID, "rwx------", dir = true)
         val token = state.resolve("token")
         SiteCustody.checkPath(token, SiteCustody.SERVICE_UID, "r--------")

@@ -8,7 +8,6 @@ import kotlinx.serialization.Serializable
 import net.datamancy.appliance.contracts.ApplianceProcess
 import net.datamancy.appliance.contracts.ApplianceSelection
 import net.datamancy.appliance.contracts.SelectedService
-import net.datamancy.appliance.contracts.SliceBundle
 import net.datamancy.platform.DependencyOrder
 import net.datamancy.platform.FragmentTemplateFormat
 import net.datamancy.platform.FragmentTemplateSpec
@@ -18,29 +17,22 @@ import net.datamancy.platform.FragmentYaml
 
 @Serializable
 internal data class SlicePin(
-    val source: String, val id: String, val revision: Int, val sha256: String,
-    val archiveLimitMiB: Int? = null,
+    val revision: Int,
+    val source: String? = null, val id: String? = null, val sha256: String? = null, val archiveLimitMiB: Int? = null,
 )
 
 @Serializable
-private data class SliceProfile(val schemaVersion: Int, val profile: String, val services: Map<String, SlicePin>)
+private data class SliceProfile(val schemaVersion: Int, val profile: String? = null, val services: Map<String, SlicePin>)
 
 @Serializable
 private data class SliceFragment(
     val schemaVersion: Int, val id: String, val revision: Int, val dependencies: List<String>,
-    val files: Map<String, String>, val response: String? = null,
+    val files: Map<String, String> = emptyMap(), val response: String? = null,
     val graphId: String? = null, val process: ApplianceProcess? = null,
 )
 
-@Serializable
-internal data class SliceGraphReceipt(
-    val schemaVersion: Int, val profile: String, val sequence: Long, val profileSha256: String,
-    val resources: Map<String, String>, val pins: Map<String, SlicePin>, val bundleSha256: String,
-    val selected: Map<String, SelectedService> = emptyMap(),
-)
-
 internal data class SliceBuildPlan(
-    val profileSha256: String, val resources: Map<String, String>, val pins: Map<String, SlicePin>,
+    val runtimeAbi: Int,
     val files: Map<String, String>,
     val selected: Map<String, SelectedService>,
 )
@@ -48,85 +40,59 @@ internal data class SliceBuildPlan(
 internal fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
 internal object SliceGraph {
-    private val hash = Regex("[0-9a-f]{64}")
     private val configs = mapOf("caddy" to "Caddyfile", "valkey" to "valkey.conf")
-    private val pinnedSource = Regex("[a-z0-9.-]+(?:/[a-z0-9_.-]+)+@sha256:[a-f0-9]{64}")
 
-    fun plan(profileFile: Path, root: Path): SliceBuildPlan {
-        val raw = readFile(profileFile)
-        val profile = FragmentYaml.decode(raw, SliceProfile.serializer())
-        require(profile.schemaVersion in 1..2 && profile.profile == SliceBundle.PROFILE)
+    fun plan(profileFile: Path, root: Path, imageId: (String) -> String): SliceBuildPlan {
+        val profile = FragmentYaml.decode(readFile(profileFile), SliceProfile.serializer())
+        require(profile.schemaVersion in 1..2) { "unsupported profile schema" }
         val typed = profile.schemaVersion == 2
-        require(if (typed) profile.services.isNotEmpty() && profile.services.keys.all(ApplianceSelection.slug::matches)
-        else profile.services.keys == SliceBundle.SERVICES) { "invalid profile selection" }
+        require(profile.services.keys.all(ApplianceSelection.slug::matches)) { "invalid service path" }
         require(Files.isDirectory(root, NOFOLLOW_LINKS)) { "graph root must be a directory" }
-        val resources = sortedMapOf<String, String>()
-        fun readPinned(relative: Path, expected: String): ByteArray {
+        fun readResource(relative: Path): ByteArray {
             var child = root
             for (part in relative.parent) {
                 child = child.resolve(part)
                 require(Files.isDirectory(child, NOFOLLOW_LINKS)) { "missing or linked graph directory: $relative" }
             }
-            val bytes = readFile(root.resolve(relative))
-            require(digest(bytes) == expected) { "graph pin mismatch: $relative" }
-            resources[relative.toString()] = expected
-            return bytes
+            return readFile(root.resolve(relative))
         }
         val fragments = profile.services.mapValues { (service, pin) ->
-            require(pinnedSource.matches(pin.source) &&
-                hash.matches(pin.id) && hash.matches(pin.sha256) && pin.revision > 0) { "invalid pin: $service" }
-            require(pin.archiveLimitMiB == null || (typed && pin.archiveLimitMiB > 0)) {
-                "invalid measured archive policy: $service"
-            }
             val revision = Path.of(service, "r${pin.revision}")
-            require(Files.isDirectory(root.resolve(service), NOFOLLOW_LINKS) &&
-                Files.isDirectory(root.resolve(revision), NOFOLLOW_LINKS)) { "missing or linked graph revision: $revision" }
-            val fragment = FragmentYaml.decode(readPinned(revision.resolve("fragment.yaml"), pin.sha256), SliceFragment.serializer())
-            val legacy = service in ApplianceSelection.legacy
-            require(fragment.schemaVersion == (if (legacy) 1 else 2) && fragment.id == service && fragment.revision == pin.revision) {
-                "graph revision identity mismatch: $revision"
-            }
-            require(if (legacy) fragment.graphId == null && fragment.process == null &&
-                fragment.files.keys == setOf(ApplianceSelection.unit(service), configs.getValue(service))
-            else typed && fragment.graphId != null && fragment.process != null &&
-                fragment.files.keys == fragment.process.config.toSet()) { "wrong graph file or descriptor closure: $service" }
-            require((service == "caddy") == (fragment.response != null)) { "unexpected response owner" }
-            fragment
+            FragmentYaml.decode(readResource(revision.resolve("fragment.yaml")), SliceFragment.serializer())
         }
         val selection = fragments.mapValues { (id, f) ->
-            SelectedService(f.graphId ?: ApplianceSelection.legacy.getValue(id), f.revision, f.dependencies, f.process)
+            SelectedService(f.graphId ?: ApplianceSelection.legacy[id] ?: id, f.revision, f.dependencies, f.process)
         }
         val edges = fragments.mapValues { it.value.dependencies }
-        val order = if (typed) ApplianceSelection.order(selection) else DependencyOrder.resolve(edges).also {
-            require(edges.values.all { it.isEmpty() }) { "ABI 1 has no inter-service dependencies" }
-        }
+        val order = DependencyOrder.resolve(edges)
         val files = mutableMapOf<String, String>()
         if (typed) files.putAll(ApplianceSelection.networks(selection))
         for (service in order) {
             val pin = profile.services.getValue(service)
             val fragment = fragments.getValue(service)
+            val image = imageId(service)
             if (fragment.process != null) {
-                for ((file, expected) in fragment.files.toSortedMap()) {
-                    require(hash.matches(expected))
-                    files[ApplianceSelection.config(service, file)] = readPinned(Path.of(service, "r${pin.revision}", file), expected)
+                for (file in fragment.process.config.sorted()) {
+                    val path = Path.of(file)
+                    require(!path.isAbsolute && path.none { it.toString() == ".." }) { "invalid config path: $file" }
+                    files[ApplianceSelection.config(service, file)] = readResource(Path.of(service, "r${pin.revision}").resolve(path))
                         .decodeToString(throwOnInvalidSequence = true)
                 }
-                files[ApplianceSelection.member(service, selection.getValue(service))] = ApplianceSelection.generated(service, selection.getValue(service), pin.id)
+                files[ApplianceSelection.member(service, selection.getValue(service))] = ApplianceSelection.generated(service, selection.getValue(service), image)
                 continue
             }
-            for ((file, expected) in fragment.files) {
-                val text = readPinned(Path.of(service, "r${pin.revision}", file), expected).decodeToString(throwOnInvalidSequence = true)
+            for (file in listOf(ApplianceSelection.unit(service), configs.getValue(service))) {
+                val text = readResource(Path.of(service, "r${pin.revision}", file)).decodeToString(throwOnInvalidSequence = true)
                 val (format, parameters, values) = when (file) {
                     "Caddyfile" -> Triple(FragmentTemplateFormat.CADDYFILE, mapOf("RESPONSE" to FragmentValueKind.RESPONSE_TEXT),
                         mapOf("RESPONSE" to requireNotNull(fragment.response)))
                     "valkey.conf" -> Triple(FragmentTemplateFormat.LITERAL, emptyMap(), emptyMap())
-                    else -> Triple(FragmentTemplateFormat.QUADLET, mapOf("IMAGE_ID" to FragmentValueKind.HEX64), mapOf("IMAGE_ID" to pin.id))
+                    else -> Triple(FragmentTemplateFormat.QUADLET, mapOf("IMAGE_ID" to FragmentValueKind.HEX64), mapOf("IMAGE_ID" to image))
                 }
                 files[file] = FragmentTemplates.render(FragmentTemplateSpec(file, file, format, parameters), text, values)
             }
         }
-        return SliceBuildPlan(digest(raw), resources, order.associateWith(profile.services::getValue),
-            if (typed) files.toSortedMap() else SliceBundle.FILES.associateWith(files::getValue),
+        return SliceBuildPlan(profile.schemaVersion, files.toSortedMap(),
             if (typed) order.associateWith(selection::getValue) else emptyMap())
     }
 

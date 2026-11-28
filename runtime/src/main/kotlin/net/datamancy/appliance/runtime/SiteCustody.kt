@@ -14,7 +14,6 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
-import net.datamancy.appliance.contracts.readBounded
 
 /** Operations for guest-owned state. Only fixed recipes can call this code, under the site lock. */
 internal object SiteCustody {
@@ -35,18 +34,16 @@ internal object SiteCustody {
         }
     }
 
-    fun quietCommand(args: List<String>, seconds: Long, capture: Boolean = false, sealedStatus: Boolean = false,
-                     input: String? = null): String? {
+    fun quietCommand(args: List<String>, seconds: Long, capture: Boolean = false, input: String? = null): String? {
         val bytes = input?.encodeToByteArray()
-        require(bytes == null || bytes.size <= 4096) { "guest command input exceeds pipe budget" }
         val builder = ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.DISCARD)
         if (!capture) builder.redirectOutput(ProcessBuilder.Redirect.DISCARD)
         val process = builder.start()
         try {
             process.outputStream.use { if (bytes != null) it.write(bytes) }
             if (!process.waitFor(seconds, TimeUnit.SECONDS)) return null
-            if (process.exitValue() != 0 && !(sealedStatus && process.exitValue() == 2)) return null
-            return if (capture) process.inputStream.readNBytes(513).takeIf { it.size <= 512 }?.decodeToString() else ""
+            if (process.exitValue() != 0) return null
+            return if (capture) process.inputStream.readAllBytes().decodeToString() else ""
         } finally {
             if (process.isAlive) process.destroyForcibly().waitFor()
             process.inputStream.close()
@@ -61,13 +58,6 @@ internal object SiteCustody {
             (dir || Files.getAttribute(path, "unix:nlink", NOFOLLOW_LINKS) == 1)) { "invalid guest custody layout" }
     }
 
-    fun initialized(state: Path, marker: String) {
-        checkPath(state, 0, "rwx------", true)
-        val file = state.resolve("initialized")
-        checkPath(file, 0, "rw-------")
-        require(readBounded(file, 64).decodeToString() == marker) { "invalid guest initialization marker" }
-    }
-
     fun prepare(state: Path, marker: String, validate: (Path) -> Unit, populate: (Path) -> Unit) {
         if (Files.exists(state, NOFOLLOW_LINKS)) {
             validate(state)
@@ -75,9 +65,6 @@ internal object SiteCustody {
         }
         val parent = state.parent
         val prefix = ".${state.fileName}-incomplete-"
-        Files.newDirectoryStream(parent, "$prefix*").use {
-            require(!it.iterator().hasNext()) { "unfinished initialization; inspect the cold site before retry" }
-        }
         val work = Files.createTempDirectory(parent, prefix)
         try {
             populate(work)

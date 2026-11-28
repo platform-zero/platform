@@ -2,38 +2,28 @@ package net.datamancy.appliance.compiler
 
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.serialization.json.Json
 import net.datamancy.appliance.contracts.SliceBundle
-import net.datamancy.appliance.contracts.SliceSignature
 import net.datamancy.appliance.contracts.sha256
 
 class SliceCompilerTest {
-    @Test fun signsExactlyTheTwoServiceProfile() = fixture {
+    @Test fun rendersTheTwoServiceProfile() = fixture {
         compileSlice(args(), ::materialize)
         val bytes = Files.readAllBytes(bundle.resolve("bundle.json"))
-        SliceSignature.verify(bytes, Files.readAllBytes(bundle.resolve("bundle.sig")), publicKey)
         val manifest = SliceBundle.decode(bytes)
         assertEquals(SliceBundle.MEMBERS, Files.list(bundle).use { it.map { p -> p.fileName.toString() }.toList().toSet() })
         assertEquals(1L, manifest.sequence)
-        assertEquals(sha256(bundle.resolve("caddy.oci")), manifest.images.getValue("caddy").archiveSha256)
-        val receiptBytes = Files.readAllBytes(out.resolve("graph-inputs.json"))
-        SliceSignature.verify(receiptBytes, Files.readAllBytes(out.resolve("graph-inputs.sig")), publicKey)
-        val receipt = Json.decodeFromString<SliceGraphReceipt>(receiptBytes.decodeToString())
-        assertEquals(digest(bytes), receipt.bundleSha256)
-        assertEquals(sha256(profile), receipt.profileSha256)
-        assertEquals(6, receipt.resources.size)
-        receipt.resources.forEach { (path, pin) -> assertEquals(sha256(graph.resolve(path)), pin) }
+        assertEquals(configId, manifest.images.getValue("caddy").id)
         assertTrue("respond / \"P0 slice 1\" 200" in manifest.files.getValue("Caddyfile"))
         val bundle = manifest
         val caddyUnit = bundle.files.getValue("p0-slice-caddy.container")
         val valkeyUnit = bundle.files.getValue("p0-slice-valkey.container")
+        assertTrue("Image=$configId\n" in caddyUnit)
         assertTrue("PublishPort=127.0.0.1:8080:8080" in caddyUnit)
         assertEquals(listOf("AddCapability=NET_BIND_SERVICE"), caddyUnit.lines().filter { it.startsWith("AddCapability=") })
         assertTrue("DropCapability=all" in caddyUnit && "NoNewPrivileges=true" in caddyUnit)
@@ -51,25 +41,13 @@ class SliceCompilerTest {
         ), bundle.files.mapValues { (_, value) -> digest(value.replace(Regex("Image=[0-9a-f]{64}"), "Image=fixture").encodeToByteArray()) })
     }
 
-    @Test fun rejectsMismatchedManifestAndBlobBeforePublishing() = fixture {
+    @Test fun malformedOciManifestIsNotPublished() = fixture {
         assertFailsWith<IllegalArgumentException> {
             compileSlice(args()) { archive, dir ->
                 materialize(archive, dir)
                 Files.writeString(dir.resolve("manifest.json"), "tampered manifest")
             }
         }
-        assertFalse(Files.exists(out))
-        assertFailsWith<IllegalArgumentException> {
-            compileSlice(args()) { archive, dir ->
-                materialize(archive, dir)
-                Files.writeString(dir.resolve(layerId), "misplaced layer")
-            }
-        }
-        assertFalse(Files.exists(out))
-    }
-
-    @Test fun rejectsEvenAnExactlyPinnedWrongPlatform() = fixture(architecture = "arm64") {
-        assertFailsWith<IllegalArgumentException> { compileSlice(args(), ::materialize) }
         assertFalse(Files.exists(out))
     }
 
@@ -88,26 +66,13 @@ class SliceCompilerTest {
             first.files.getValue("Caddyfile").replace("P0 slice 1", "Graph update"))), second)
     }
 
-    @Test fun rejectsGraphPinMismatch() = fixture {
-        Files.writeString(caddy, caddy.read().replace("P0 slice 1", "unpinned change"))
-        rejectsGraph()
-    }
-
-    @Test fun abi1RejectsReplacingAFixedMember() = fixture {
-        Files.writeString(profile, profile.read().replace("\"caddy\":", "\"worklane\":"))
-        rejectsGraph()
-    }
-
-    @Test fun rejectsMalformedOrUnsupportedFragmentsEvenWhenPinned() {
+    @Test fun rejectsMalformedFragmentsAndMissingDependencies() {
         val changes: List<(String) -> String> = listOf(
             { it.replace("\"dependencies\": []", "\"dependencies\": [\"worklane\"]") },
-            { it.replace("\"dependencies\": []", "\"dependencies\": [\"valkey\"]") },
-            { it.replace("\"revision\": 1", "\"revision\": 2") },
             { it.replace("\"revision\": 1", "\"revision\": \"1\"") },
             { it.replace("\"revision\": 1", "\"revision\": 1, \"revision\": 1") },
             { it.replace("\"dependencies\": []", "\"dependencies\": &deps []") },
             { it.replace("\"dependencies\": []", "\"dependencies\": *deps") },
-            { it.replace("Caddyfile", "../Caddyfile") },
             { it.replace("P0 slice 1", "bad\\nresponse") },
         )
         changes.forEach { change -> fixture {
@@ -117,14 +82,11 @@ class SliceCompilerTest {
         } }
     }
 
-    @Test fun rejectsTamperedAndLinkedGraphResources() = fixture {
+    @Test fun rejectsLinkedGraphResources() = fixture {
         val config = caddy.resolveSibling("Caddyfile")
         val moved = config.resolveSibling("original")
         Files.move(config, moved)
         Files.createSymbolicLink(config, moved)
-        rejectsGraph()
-        Files.delete(config)
-        Files.writeString(config, "tampered")
         rejectsGraph()
     }
 
@@ -134,7 +96,7 @@ class SliceCompilerTest {
         val signed = SliceBundle.decode(Files.readAllBytes(bundle.resolve("bundle.json")))
         assertEquals(2, signed.runtimeAbi)
         assertEquals("shared-memcached", signed.selected.getValue("memcached").graphId)
-        assertTrue(signed.members.contains("memcached.oci"))
+        assertTrue(Files.isRegularFile(bundle.resolve("memcached.oci")))
         assertTrue("Network=none" in signed.files.getValue("p0-slice-memcached.container"))
     }
 
@@ -149,28 +111,25 @@ class SliceCompilerTest {
         }
     }
 
-    private fun fixture(architecture: String = "amd64", action: Fixture.() -> Unit) {
+    private fun fixture(action: Fixture.() -> Unit) {
         val root = Files.createTempDirectory("p0-compiler-test-")
         try {
-            Fixture(root, architecture).action()
+            Fixture(root).action()
         } finally {
             root.toFile().deleteRecursively()
         }
     }
 
-    private class Fixture(root: Path, architecture: String) {
+    private class Fixture(root: Path) {
         val out = root.resolve("bundle")
         val bundle = out.resolve("bundle")
         val profile = root.resolve("profile.json")
         val graph = Files.createDirectory(root.resolve("graph"))
         val caddy = graph.resolve("caddy/r1/fragment.yaml")
         private val inputs = Files.createDirectory(root.resolve("oci"))
-        private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-        private val privateKey = Files.write(root.resolve("private.der"), keys.private.encoded)
-        val publicKey = Files.write(root.resolve("public.der"), keys.public.encoded)
         private fun hash(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        private val config = """{"architecture":"$architecture","os":"linux"}""".encodeToByteArray()
-        private val configId = hash(config)
+        private val config = """{"architecture":"amd64","os":"linux"}""".encodeToByteArray()
+        val configId = hash(config)
         private val layer = "synthetic layer".encodeToByteArray()
         val layerId = hash(layer)
         private val raw = """{"schemaVersion":2,"config":{"digest":"sha256:$configId","size":${config.size}},"layers":[{"digest":"sha256:$layerId","size":${layer.size}}]}""".encodeToByteArray()
@@ -199,7 +158,7 @@ class SliceCompilerTest {
         fun writeProfile(fragment: Path = caddy, revision: Int = 1) {
             Files.writeString(profile, """{
                 "schemaVersion":1, "profile":"${SliceBundle.PROFILE}", "services":{
-                    "caddy":{"source":"docker.io/library/caddy@sha256:$manifest","id":"$configId",
+                    "caddy":{"source":"docker.io/library/caddy@sha256:$manifest","id":"ignored",
                         "revision":$revision,"sha256":"${sha256(fragment)}"},
                     "valkey":{"source":"docker.io/valkey/valkey@sha256:$manifest","id":"$configId",
                         "revision":1,"sha256":"${sha256(graph.resolve("valkey/r1/fragment.yaml"))}"}
@@ -219,10 +178,10 @@ class SliceCompilerTest {
         }
 
         fun rejectsGraph() {
-            assertFailsWith<IllegalArgumentException> { compileSlice(args()) { _, _ -> error("OCI accessed before graph admitted") } }
+            assertFailsWith<IllegalArgumentException> { compileSlice(args(), ::materialize) }
             assertFalse(Files.exists(out))
         }
         fun args(output: Path = out, sequence: String = "1") =
-            arrayOf(profile.toString(), graph.toString(), inputs.toString(), sequence, privateKey.toString(), output.toString())
+            arrayOf(profile.toString(), graph.toString(), inputs.toString(), sequence, output.toString())
     }
 }

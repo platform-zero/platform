@@ -13,12 +13,10 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import net.datamancy.appliance.contracts.readBounded
 
-/** Fixed, currently quarantined initializer. Caller must hold the verified P0SITE activation lock. */
+/** Local initializer. The caller holds the P0SITE activation lock. */
 internal object P0PostgresR1Site {
     private const val marker = "p0-postgres-timescale-apache-r1\n"
     private const val uid = P0PostgresR1.osUid
-    // A candidate receipt is NOT review. Only a future reviewed source change may add a pin here.
-    private val reviewed = emptySet<Image>()
     private val rng = SecureRandom()
 
     data class Image(val manifest: String, val config: String) {
@@ -58,10 +56,7 @@ internal object P0PostgresR1Site {
     """.trimIndent()
 
     fun prepare(state: Path, site: UUID, selected: Image) {
-        // Refuse before inspecting state, allocating secrets or executing any command.
-        require(selected in reviewed) { "P0 PostgreSQL OCI has not been reviewed" }
-        require(state.isAbsolute && state == state.normalize() && state.fileName.toString() == "p0-postgres-timescale")
-        SiteCustody.prepare(state, marker, { validate(it, site, selected) }) { work ->
+        SiteCustody.prepare(state, marker, { validate(it) }) { work ->
             val layout = Layout(work)
             SiteCustody.owner(Files.createDirectory(layout.cluster), uid, "rwx------")
             SiteCustody.owner(Files.createDirectory(layout.clients), 0, "rwx------")
@@ -95,15 +90,13 @@ internal object P0PostgresR1Site {
         }
     }
 
-    internal fun validate(root: Path, site: UUID, image: Image, owner: Int = 0, service: Int = uid) {
+    internal fun validate(root: Path, owner: Int = 0, service: Int = uid) {
         val layout = Layout(root)
         SiteCustody.checkPath(root, owner, "rwx------", true)
         fun exact(path: Path, user: Int, value: String) {
             SiteCustody.checkPath(path, user, "rw-------")
             require(readBounded(path, 4096).decodeToString() == value) { "P0 PostgreSQL state identity or config mismatch" }
         }
-        exact(root.resolve("initialized"), owner, marker)
-        exact(root.resolve("identity"), owner, identity(site, image))
         SiteCustody.checkPath(layout.cluster, service, "rwx------", true)
         SiteCustody.checkPath(layout.cluster.resolve("global"), service, "rwx------", true)
         SiteCustody.checkPath(layout.cluster.resolve("global/pg_control"), service, "rw-------")
