@@ -114,10 +114,24 @@ internal object SeafileRuntime {
             mariaCa.startsWith("-----BEGIN CERTIFICATE-----\n") && mariaCa.trimEnd().endsWith("-----END CERTIFICATE-----"))
         val files = (office ?: inputs {
             materializers?.tls("seafile-files", "files") ?: pki()
-        }).toMutableMap()
+        })
         if (routes != null) CanonicalPrivateIngressTrust.requireTlsMaterial(files.getValue("ca.pem"),
             files.getValue("web.pem"), files.getValue("web-key.pem"), setOf("seafile-files", filesHost))
-        require(files.containsKey("app.env") && files.containsKey("schema.py") && files.containsKey("seahub-settings.py"))
+        require(files.keys.containsAll(setOf("app.env", "schema.py", "seahub-settings.py")))
+        if (office != null) require("office-callback-guard.py" in files)
+        val configured = canonicalServiceInputs(files, migrationPassword, runtimePassword, cachePassword, filesHost, officeHost)
+            .toMutableMap()
+        configured["mariadb-ca.pem"] = mariaCa
+        configured["nginx.conf"] = canonicalNginxConf(configured.getValue("nginx.conf"))
+        return configured.filterKeys { it in setOf("app.env", "migration.env", "mariadb-ca.pem", "seafile.conf",
+            "seahub-settings.py", "users.json", "users.py", "schema.py", "process-init.py",
+            "seafile-web.py", "nginx.conf", "ca.pem", "web.pem", "web-key.pem",
+            "office-callback-guard.py", "office-ca-bundle.pem") }.mapKeys { (file, _) -> "seafile-$file" }
+    }
+
+    private fun canonicalServiceInputs(originalFiles: Map<String, String>, migrationPassword: String, runtimePassword: String,
+        cachePassword: String, filesHost: String, officeHost: String): Map<String, String> {
+        val files = originalFiles.toMutableMap()
         val original = files.getValue("app.env")
         val runtime = original.lineSequence().filter { it.isNotBlank() }.joinToString("\n", postfix = "\n") { line ->
             when (line.substringBefore('=')) {
@@ -140,7 +154,6 @@ internal object SeafileRuntime {
         require(migration != runtime && !runtime.contains(migrationPassword))
         files["app.env"] = runtime
         files["migration.env"] = migration
-        files["mariadb-ca.pem"] = mariaCa
         files["schema.py"] = files.getValue("schema.py")
             .replace("user='seafile',password=", "user='seafile_migrate',password=")
             .replace("password=os.environ['SEAFILE_MYSQL_DB_PASSWORD'],database=name)",
@@ -148,21 +161,27 @@ internal object SeafileRuntime {
         files["seahub-settings.py"] = files.getValue("seahub-settings.py")
             .replace("'USER':'seafile'", "'USER':'seafile_runtime'")
             .replace("https://office:8443/", "https://$officeHost/")
-            .replace("'HOST':'mariadb','PORT':'3306'", "'HOST':'mariadb','PORT':'3306','OPTIONS':{'ssl':{'ca':'/run/secrets/mariadb-ca.pem'}}")
+            .replace("'OPTIONS':{'charset':'utf8mb4'}", "'OPTIONS':{'charset':'utf8mb4','ssl':{'ca':'/run/secrets/mariadb-ca.pem'}}")
             .replace("ALLOWED_HOSTS=['files','backend','127.0.0.1']", "ALLOWED_HOSTS=['$filesHost','seafile-files','seafile-backend','127.0.0.1']")
             .replace("CSRF_TRUSTED_ORIGINS=['https://files:8443']", "CSRF_TRUSTED_ORIGINS=['https://$filesHost']")
-        files["nginx.conf"] = canonicalNginxConf(files.getValue("nginx.conf"))
         files["seafile.conf"] = files.getValue("seafile.conf") +
             "\n[database]\nssl_ca=/run/secrets/mariadb-ca.pem\nssl_verify_cert=true\n"
-        if (office != null) files["office-callback-guard.py"] = files.getValue("office-callback-guard.py")
-            .replace("url.netloc!='office:8443'", "url.netloc not in ('onlyoffice-front:8443','$officeHost')")
-        files.remove("mariadb.env"); files.remove("cache.conf")
-        files.keys.filterNot { it in setOf("app.env", "migration.env", "mariadb-ca.pem", "seafile.conf",
-            "seahub-settings.py", "users.json", "users.py", "schema.py", "process-init.py",
-            "seafile-web.py", "nginx.conf", "ca.pem", "web.pem", "web-key.pem",
-            "office-callback-guard.py", "office-ca-bundle.pem") }.forEach(files::remove)
-        return files.mapKeys { (file, _) -> if (file == "migration.env") "seafile-migration.env"
-            else "seafile-$file" }
+        files["office-callback-guard.py"]?.let { guard ->
+            files["office-callback-guard.py"] = guard
+                .replace("url.netloc!='office:8443'", "url.netloc not in ('onlyoffice-front:8443','$officeHost')")
+        }
+        return files
+    }
+
+    fun guestSiteInputs(filesHost: String, officeHost: String, hex: (String) -> String): Map<String, String> {
+        val migration = hex("mariadb-seafile-migration")
+        val runtime = hex("mariadb-seafile")
+        val cache = hex("valkey-seafile")
+        val paired = OfficeRuntime.configureSeafile(serviceInputs(runtime, cache, hex("seafile-api-jwt"),
+            hex("seafile-django")), hex("seafile-office-jwt"))
+        // The separate users-init job is fixture enrollment, not native schema installation.
+        return canonicalServiceInputs(paired, migration, runtime, cache, filesHost, officeHost)
+            .mapKeys { (file, _) -> "seafile-$file" }
     }
 
     /** No generic bootstrap stripping: retire precisely the original native schema/users pair. */
@@ -234,6 +253,22 @@ internal object SeafileRuntime {
         return pki() + mapOf(
             "mariadb.env" to "MARIADB_ROOT_PASSWORD=${RuntimePreparation.password()}\nAPP_PASSWORD=$db\n",
             "cache.conf" to "bind 0.0.0.0\nprotected-mode yes\nport 6379\ndir /data\nrequirepass $cache\nsave \"\"\nappendonly no\n",
+            "users.json" to "$users\n",
+            "users.py" to """
+                if not __debug__: raise SystemExit('Optimized Python refused')
+                import json
+                from seaserv import ccnet_api
+                users=json.load(open('/run/secrets/users.json'))
+                for role,password in users.items():
+                    email=role+'@localhost.invalid'
+                    if ccnet_api.get_emailuser(email) is not None: raise SystemExit('Existing user retained; refusing replay')
+                    if ccnet_api.add_emailuser(email,password,1 if role=='owner' else 0,1) != 0: raise SystemExit('Native user creation failed')
+            """.trimIndent() + "\n",
+            "process-init.py" to processInitSource(), "seafile-web.py" to webSource(), "nginx.conf" to nginxConf()) +
+            serviceInputs(db, cache, RuntimePreparation.password(), RuntimePreparation.password())
+    }
+
+    private fun serviceInputs(db: String, cache: String, jwt: String, djangoKey: String) = mapOf(
             "app.env" to """
                 PYTHONDONTWRITEBYTECODE=1
                 HOME=/tmp
@@ -257,7 +292,7 @@ internal object SeafileRuntime {
                 SEAFILE_MYSQL_DB_SEAHUB_DB_NAME=seahub_db
                 SEAFILE_SERVER_HOSTNAME=files:8443
                 SEAFILE_SERVER_PROTOCOL=https
-                JWT_PRIVATE_KEY=${RuntimePreparation.password()}
+                JWT_PRIVATE_KEY=$jwt
                 CACHE_PROVIDER=redis
                 REDIS_HOST=cache
                 REDIS_PORT=6379
@@ -268,17 +303,6 @@ internal object SeafileRuntime {
                 ENABLE_SEAFILE_AI=false
             """.trimIndent() + "\n",
             "seafile.conf" to "[fileserver]\nhost=0.0.0.0\nport=8082\nuse_go_fileserver=true\nmax_upload_size=10\n",
-            "users.json" to "$users\n",
-            "users.py" to """
-                if not __debug__: raise SystemExit('Optimized Python refused')
-                import json
-                from seaserv import ccnet_api
-                users=json.load(open('/run/secrets/users.json'))
-                for role,password in users.items():
-                    email=role+'@localhost.invalid'
-                    if ccnet_api.get_emailuser(email) is not None: raise SystemExit('Existing user retained; refusing replay')
-                    if ccnet_api.add_emailuser(email,password,1 if role=='owner' else 0,1) != 0: raise SystemExit('Native user creation failed')
-            """.trimIndent() + "\n",
             "schema.py" to """
                 if not __debug__: raise SystemExit('Optimized Python refused')
                 import os,shutil,pymysql
@@ -307,7 +331,7 @@ internal object SeafileRuntime {
             """.trimIndent() + "\n",
             "seahub-settings.py" to """
                 import os
-                SECRET_KEY='${RuntimePreparation.password()}'
+                SECRET_KEY='$djangoKey'
                 DATABASES={'default':{'ENGINE':'django.db.backends.mysql','NAME':'seahub_db','USER':'seafile','PASSWORD':os.environ['SEAFILE_MYSQL_DB_PASSWORD'],'HOST':'mariadb','PORT':'3306','OPTIONS':{'charset':'utf8mb4'}}}
                 ALLOWED_HOSTS=['files','backend','127.0.0.1']
                 CSRF_TRUSTED_ORIGINS=['https://files:8443']
@@ -323,9 +347,7 @@ internal object SeafileRuntime {
                 ENABLE_SEADOC=False
                 ENABLE_ONLYOFFICE=False
                 TIME_ZONE='UTC'
-            """.trimIndent() + "\n",
-            "process-init.py" to processInitSource(), "seafile-web.py" to webSource(), "nginx.conf" to nginxConf())
-    }
+            """.trimIndent() + "\n")
 
     fun webSource(): String = SeafileRuntime::class.java.getResource("/runtime/seafile-web.py")!!.readText()
 

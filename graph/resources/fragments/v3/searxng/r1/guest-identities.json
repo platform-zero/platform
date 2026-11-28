@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "search", "authority": "search", "cn": "search", "usage": "server", "dns": ["search", "search.p0.home.arpa"]}
+  ],
+  "outputs": {
+    "searxng-ca.pem": ["ca:search"],
+    "searxng-web-key.pem": ["key:search"],
+    "searxng-web.pem": ["cert:search"]
+  }
+}

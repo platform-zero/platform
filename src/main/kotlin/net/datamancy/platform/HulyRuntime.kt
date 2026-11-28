@@ -115,8 +115,17 @@ internal object HulyRuntime {
         secret: () -> String = { HexFormat.of().formatHex(ByteArray(32).also { SecureRandom().nextBytes(it) }) }
     ): Map<String, String> {
         val secrets = List(9) { secret() }; require(secrets.toSet().size == secrets.size && secrets.all { it.matches(Regex("[a-f0-9]{64}")) })
-        val (db, jwt, objectKey, esBootstrap, esAdmin) = secrets
-        val esApp = secrets[5]; val cr = database(); val es = search()
+        val cr = database(); val es = search()
+        return web() + mapOf("cr-ca.pem" to cr.getValue("ca.pem"), "cr-node.pem" to cr.getValue("node.pem"), "cr-node-key.pem" to cr.getValue("node-key.pem"), "cr-root.pem" to cr.getValue("admin.pem"), "cr-root-key.pem" to cr.getValue("admin-key.pem"),
+            "es-ca.pem" to es.getValue("ca.pem"), "es-node.pem" to es.getValue("node.pem"), "es-node-key.pem" to es.getValue("node-key.pem"), "backend-ca.pem" to (cr.getValue("ca.pem") + es.getValue("ca.pem"))) +
+            serviceInputs(secrets[0], secrets[1], secrets[2], secrets[3], secrets[4], secrets[5]) + mapOf(
+                "bootstrap-users.json" to buildJsonArray { listOf("owner", "reader", "outsider").forEachIndexed { index, id -> add(buildJsonObject { put("email", "$id@localhost.invalid"); put("password", secrets[6 + index]); put("firstName", "Synthetic"); put("lastName", id) }) } }.toString(),
+                "huly-bootstrap.js" to resource("huly-bootstrap.js"), "huly-loopback.cjs" to resource("huly-loopback.cjs"))
+    }
+
+    private fun serviceInputs(db: String, jwt: String, objectKey: String, esBootstrap: String,
+        esAdmin: String, esApp: String, title: String = "Private Huly Fixture",
+        integrationLocation: String = "in this private fixture"): Map<String, String> {
         val dbUrl = "postgresql://huly:$db@cockroach:26257/huly?sslmode=verify-full"
         val storage = "minio|objects?accessKey=p0v3huly&secretKey=$objectKey"
         val common = env("HOME" to "/tmp", "NODE_ENV" to "production", "NODE_EXTRA_CA_CERTS" to "/run/secrets/backend-ca.pem", "SERVER_SECRET" to jwt,
@@ -124,9 +133,6 @@ internal object HulyRuntime {
             "FRONT_URL" to "https://huly:8443", "ACCOUNTS_URL" to "http://account:3000", "MODEL_ENABLED" to "*", "DISABLE_SIGNUP" to "true",
             "OTEL_SDK_DISABLED" to "true", "OTEL_LOGGER_ENABLED" to "false", "ENABLE_CONSOLE" to "false")
         val result = linkedMapOf<String, String>()
-        result.putAll(web())
-        result.putAll(mapOf("cr-ca.pem" to cr.getValue("ca.pem"), "cr-node.pem" to cr.getValue("node.pem"), "cr-node-key.pem" to cr.getValue("node-key.pem"), "cr-root.pem" to cr.getValue("admin.pem"), "cr-root-key.pem" to cr.getValue("admin-key.pem"),
-            "es-ca.pem" to es.getValue("ca.pem"), "es-node.pem" to es.getValue("node.pem"), "es-node-key.pem" to es.getValue("node-key.pem"), "backend-ca.pem" to (cr.getValue("ca.pem") + es.getValue("ca.pem"))))
         result["cockroach.env"] = cockroachEnv()
         result["database.sql"] = "SET CLUSTER SETTING diagnostics.reporting.enabled = false;\nCREATE USER huly WITH PASSWORD '$db';\nCREATE DATABASE huly OWNER huly;\n"
         result["elastic.env"] = elasticEnv()
@@ -176,10 +182,9 @@ internal object HulyRuntime {
         }
         for (id in listOf("account", "workspace", "transactor", "collaborator", "fulltext", "front")) result["$id.env"] = result.getValue("$id.env") + env("STORAGE_CONFIG" to storage)
         result["fulltext.env"] = result.getValue("fulltext.env") + env("FULLTEXT_DB_URL" to "https://huly:$esApp@elastic:9200", "ELASTIC_INDEX_NAME" to "huly_storage_index", "REKONI_URL" to "http://rekoni:4004")
-        result["front.env"] = result.getValue("front.env").lineSequence().filter { it.isNotEmpty() && !it.startsWith("ACCOUNTS_URL=") && !it.startsWith("STATS_URL=") }.joinToString("\n", postfix = "\n") + env("ACCOUNTS_URL" to "https://huly:8443/_accounts", "ACCOUNTS_URL_INTERNAL" to "http://account:3000", "COLLABORATOR_URL" to "wss://huly:8443/_collaborator", "REKONI_URL" to "https://huly:8443/_rekoni", "STATS_URL" to "https://huly:8443/_stats", "UPLOAD_URL" to "/files", "TITLE" to "Private Huly Fixture", "DEFAULT_LANGUAGE" to "en", "DESKTOP_UPDATES_CHANNEL" to "0.7.426", "DISABLED_FEATURES" to "auto-translate,mailboxes", "GMAIL_URL" to "https://huly:8443/_unavailable/gmail", "CALENDAR_URL" to "https://huly:8443/_unavailable/calendar", "TELEGRAM_URL" to "https://huly:8443/_unavailable/telegram")
+        result["front.env"] = result.getValue("front.env").lineSequence().filter { it.isNotEmpty() && !it.startsWith("ACCOUNTS_URL=") && !it.startsWith("STATS_URL=") }.joinToString("\n", postfix = "\n") + env("ACCOUNTS_URL" to "https://huly:8443/_accounts", "ACCOUNTS_URL_INTERNAL" to "http://account:3000", "COLLABORATOR_URL" to "wss://huly:8443/_collaborator", "REKONI_URL" to "https://huly:8443/_rekoni", "STATS_URL" to "https://huly:8443/_stats", "UPLOAD_URL" to "/files", "TITLE" to title, "DEFAULT_LANGUAGE" to "en", "DESKTOP_UPDATES_CHANNEL" to "0.7.426", "DISABLED_FEATURES" to "auto-translate,mailboxes", "GMAIL_URL" to "https://huly:8443/_unavailable/gmail", "CALENDAR_URL" to "https://huly:8443/_unavailable/calendar", "TELEGRAM_URL" to "https://huly:8443/_unavailable/telegram")
         result["kvs.env"] = env("HULY_DB_CONNECTION" to "postgresql://huly:$db@127.0.0.1:26257/huly?sslmode=disable", "HULY_TOKEN_SECRET" to jwt, "RUST_LOG" to "warn", "HOME" to "/tmp")
-        result["bootstrap-users.json"] = buildJsonArray { listOf("owner", "reader", "outsider").forEachIndexed { index, id -> add(buildJsonObject { put("email", "$id@localhost.invalid"); put("password", secrets[6 + index]); put("firstName", "Synthetic"); put("lastName", id) }) } }.toString()
-        for (file in listOf("huly-bootstrap.js", "huly-loopback.cjs", "huly-search-init.js")) result[file] = resource(file)
+        result["huly-search-init.js"] = resource("huly-search-init.js")
         result["huly-timers.cjs"] = timersSource()
         result["huly-kvs-proxy.cjs"] = kvsProxySource()
         result["web.env"] = webEnv()
@@ -204,7 +209,7 @@ internal object HulyRuntime {
               }
               respond @foreign 403
               handle /_unavailable/* {
-                respond "Optional integration not deployed in this private fixture" 503
+                respond "Optional integration not deployed $integrationLocation" 503
               }
               handle_path /_accounts* {
                 reverse_proxy account:3000 {
@@ -305,19 +310,7 @@ internal object HulyRuntime {
         portable: PortablePrivateRoutes? = null
     ): Map<String, String> {
         val publicOrigin = portable?.origin("work") ?: "https://work.datamancy.net"
-        val result = inputs(web, database, search, secret).mapKeys { (name, _) -> "huly-$name" }
-            .mapValues { (name, original) ->
-                when (name) {
-                    // These fixed env files and the timer shim have no peer or route substitutions.
-                    "huly-cockroach.env", "huly-elastic.env", "huly-web.env", "huly-huly-timers.cjs" -> original
-                    "huly-huly-kvs-proxy.cjs" -> canonicalKvsProxySource(original)
-                    "huly-caddyfile" -> scopePeers(original).replace("not header Origin https://huly:8443",
-                        "not header Origin $publicOrigin")
-                    else -> scopePeers(original).replace("https://huly:8443", publicOrigin)
-                        .replace("wss://huly:8443", "wss://${publicOrigin.removePrefix("https://")}")
-                        .replace("QUEUE_CONFIG=huly-redpanda:9092", "QUEUE_CONFIG=127.0.0.1:9092")
-                }
-            }.toMutableMap()
+        val result = scopedInputs(inputs(web, database, search, secret), publicOrigin).toMutableMap()
         val pki = kafkaPki()
         require(pki.keys == setOf("ca.pem", "node.pem", "node-key.pem", "client.pem", "client-key.pem",
             "admin.pem", "admin-key.pem"))
@@ -332,15 +325,71 @@ internal object HulyRuntime {
         result["huly-rp-admin.pem"] = pki.getValue("admin.pem")
         result["huly-rp-admin-key.pem"] = pki.getValue("admin-key.pem")
         result["huly-huly-kafka-bridge.cjs"] = kafkaBridgeSource()
-        for (id in setOf("account", "account-bootstrap", "workspace", "transactor", "collaborator", "rekoni",
-            "fulltext", "front", "stats")) {
-            val name = "huly-$id.env"
-            // account-bootstrap shares account.env; no separate environment file.
-            if (name in result) result[name] = result.getValue(name) + "HULY_KAFKA_BRIDGE=v2\n"
-        }
         result["huly-redpanda.yaml"] = canonicalRedpandaYaml()
         return result
     }
+
+    /** The r1 probes retain two pre-namespace HTTPS peer names. Bind the SAME probes to
+     * the names already used by the canonical service commands, guest DNS and TLS leaves. */
+    fun guestProbe(process: String, probe: List<String>): List<String> {
+        val peer = when (process) {
+            "huly-cockroach" -> "cockroach"
+            "huly-elastic", "huly-elastic-config-init" -> "elastic"
+            else -> return probe
+        }
+        val short = "https://$peer:"
+        require(probe.size == 3 && probe.take(2) == listOf("/bin/sh", "-ec") && short in probe.last())
+        return probe.dropLast(1) + probe.last().replace(short, "https://huly-$peer:")
+    }
+
+    fun guestSiteInputs(publicOrigin: String, hex: (String) -> String): Map<String, String> {
+        val siteFiles = serviceInputs(hex("huly-db"), hex("huly-jwt"), hex("huly-objects"),
+            hex("huly-es-bootstrap"), hex("huly-es-admin"), hex("huly-es-app"), title = "Private Huly",
+            integrationLocation = "at this private site") -
+            setOf("cockroach.env", "elastic.env", "web.env", "huly-timers.cjs", "huly-kvs-proxy.cjs", "redpanda.yaml")
+        return scopedInputs(siteFiles, publicOrigin) + mapOf(
+            "huly-huly-search-init.js" to siteFiles.getValue("huly-search-init.js")
+                .replace("hostname: 'elastic'", "hostname: 'huly-elastic'"),
+            "huly-bootstrap-users.json" to "[]\n",
+            "huly-huly-bootstrap.js" to migrationOnlyBootstrapSource(),
+            "huly-huly-loopback.cjs" to resource("huly-loopback.cjs")
+                .replace("do not expose its temporary signup API", "bind its native migration probe to loopback"))
+    }
+
+    // getRegionInfo already waits for the pinned account server's native migrations.
+    // Keep the same readiness, bounded probe and shutdown checks, but never enable signup.
+    private fun migrationOnlyBootstrapSource(): String {
+        val source = resource("huly-bootstrap.js")
+        val enrollment = "  assert.equal(users.length, 3);"
+        val child = "  const child = spawn("
+        val writes = "    console.log('Native account migrations ready; beginning one-shot synthetic signup.');"
+        val cleanup = "  } finally {"
+        require(enrollment in source && child in source.substringAfter(enrollment) &&
+            writes in source && cleanup in source.substringAfter(writes))
+        return (source.substringBefore(enrollment) + "  assert.deepEqual(users, []);\n" +
+            child + source.substringAfter(child).substringBefore(writes) +
+            cleanup + source.substringAfter(writes).substringAfter(cleanup))
+            .replace("DISABLE_SIGNUP: 'false'", "DISABLE_SIGNUP: 'true'")
+            .replace("TCP readiness alone does not establish this; never spend a signup write's timeout on migrations.",
+                "TCP readiness alone does not establish that migrations completed.")
+            .replace("Three native synthetic identities provisioned; no credentials emitted.", "Native account migrations ready; no accounts enrolled.")
+    }
+
+    private val kafkaClients = setOf("account", "workspace", "transactor", "collaborator", "rekoni", "fulltext", "front", "stats")
+
+    private fun scopedInputs(inputs: Map<String, String>, publicOrigin: String) =
+        inputs.mapKeys { (name, _) -> "huly-$name" }.mapValues { (name, original) ->
+            when (name) {
+                "huly-cockroach.env", "huly-elastic.env", "huly-web.env", "huly-huly-timers.cjs" -> original
+                "huly-huly-kvs-proxy.cjs" -> canonicalKvsProxySource(original)
+                "huly-caddyfile" -> scopePeers(original).replace("not header Origin https://huly:8443",
+                    "not header Origin $publicOrigin")
+                else -> scopePeers(original).replace("https://huly:8443", publicOrigin)
+                    .replace("wss://huly:8443", "wss://${publicOrigin.removePrefix("https://")}")
+                    .replace("QUEUE_CONFIG=huly-redpanda:9092", "QUEUE_CONFIG=127.0.0.1:9092") +
+                    if (name.removePrefix("huly-").removeSuffix(".env") in kafkaClients) "HULY_KAFKA_BRIDGE=v2\n" else ""
+            }
+        }
 
     private fun env(vararg pairs: Pair<String, String>) = pairs.joinToString("\n", postfix = "\n") { (key, value) ->
         require(!value.contains('\n') && !value.contains('\r'))
@@ -351,7 +400,8 @@ internal object HulyRuntime {
     fun elasticEnv(): String = env("ES_PATH_CONF" to "/configuration", "ES_JAVA_OPTS" to "-Xms512m -Xmx512m", "HOME" to "/tmp")
     fun webEnv(): String = "HOME=/tmp\nXDG_DATA_HOME=/tmp/data\nXDG_CONFIG_HOME=/tmp/config\n"
     fun timersSource(): String = resource("huly-timers.cjs")
-    fun kafkaBridgeSource(): String = resource("huly-kafka-bridge.cjs")
+    // Canonical mounts use the short target names; huly-* are source input names only.
+    fun kafkaBridgeSource(): String = resource("huly-kafka-bridge.cjs").replace("/run/secrets/huly-rp-", "/run/secrets/rp-")
     private fun kvsProxySource(): String = resource("huly-kvs-proxy.cjs")
 
     private val peers = listOf("cockroach", "elastic", "objects", "redpanda", "stats", "account", "workspace",

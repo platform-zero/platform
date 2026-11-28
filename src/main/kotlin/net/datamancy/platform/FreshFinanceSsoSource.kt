@@ -14,16 +14,24 @@ internal object FreshFinanceSsoSource {
         val role = id.removeSuffix("-sso")
         require(origin == (routes?.origin(role) ?: "https://$role.datamancy.net"))
         require(secret.matches(Regex("[a-f0-9]{64}")))
-        return buildJsonObject {
-            put("clientId", id); put("enabled", true); put("protocol", "openid-connect")
-            put("publicClient", false); put("secret", secret)
-            put("standardFlowEnabled", true); put("directAccessGrantsEnabled", false)
-            put("serviceAccountsEnabled", false); put("fullScopeAllowed", false)
-            put("redirectUris", buildJsonArray { add("$origin/oauth2/callback") })
-            put("webOrigins", buildJsonArray { add(origin) })
-            put("optionalClientScopes", buildJsonArray { add("groups") })
-            put("attributes", buildJsonObject { put("pkce.code.challenge.method", "S256") })
-        }
+        return IdentityRuntime.browserClient(id, origin, secret, "/oauth2/callback", groups = true)
+    }
+
+    private fun financeSecret(id: String) = when (id) {
+        "firefly-sso" -> "{{p0:hex:oidc-firefly}}"
+        "firefly-importer-sso" -> "{{p0:hex:oidc-firefly-importer}}"
+        else -> error("Unsupported finance browser client: $id")
+    }
+
+    private fun siteOrigin(role: String) = "https://$role.${GuestIdentitySiteInputs.ZONE}"
+
+    fun guestClient(id: String): JsonObject = IdentityRuntime.browserClient(id,
+        siteOrigin(id.removeSuffix("-sso")), financeSecret(id), "/oauth2/callback", groups = true)
+
+    fun guestEnvironment(id: String): String {
+        val role = id.removeSuffix("-sso")
+        return environment(id, siteOrigin(role), financeSecret(id), "{{p0:b64url:oidc-$role-cookie}}",
+            "http://$role:8080/", GuestIdentitySiteInputs.ISSUER)
     }
 
     fun inputs(id: String, origin: String, clientSecret: String, cookieKey: String, upstream: String,
@@ -33,7 +41,11 @@ internal object FreshFinanceSsoSource {
         require(cookieKey.matches(Regex("[a-f0-9]{64}")) && cookieKey != clientSecret &&
             upstream == if (id == "firefly-sso") "http://firefly:8080/" else "http://firefly-importer:8080/")
         val cookie = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(cookieKey))
-        return """
+        return environment(id, origin, clientSecret, cookie, upstream, issuer)
+    }
+
+    private fun environment(id: String, origin: String, clientSecret: String, cookie: String,
+        upstream: String, issuer: String): String = """
             OAUTH2_PROXY_PROVIDER=keycloak-oidc
             OAUTH2_PROXY_OIDC_ISSUER_URL=$issuer
             OAUTH2_PROXY_PROVIDER_CA_FILE=/run/secrets/identity-ca.pem
@@ -66,5 +78,4 @@ internal object FreshFinanceSsoSource {
             OAUTH2_PROXY_REQUEST_LOGGING=false
             OAUTH2_PROXY_AUTH_LOGGING=false
         """.trimIndent() + "\n"
-    }
 }

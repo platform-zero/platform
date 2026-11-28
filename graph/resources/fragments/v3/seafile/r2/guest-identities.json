@@ -1,0 +1,11 @@
+{
+  "identities": [
+    {"id": "seafile-files", "authority": "seafile-files", "cn": "seafile-files", "usage": "server", "dns": ["seafile-files", "files.p0.home.arpa"]}
+  ],
+  "outputs": {
+    "seafile-ca.pem": ["ca:seafile-files"],
+    "seafile-office-ca-bundle.pem": ["ca:seafile-files", "ca:onlyoffice-front"],
+    "seafile-web-key.pem": ["key:seafile-files"],
+    "seafile-web.pem": ["cert:seafile-files"]
+  }
+}

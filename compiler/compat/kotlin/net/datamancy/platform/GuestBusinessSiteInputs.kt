@@ -1,0 +1,92 @@
+package net.datamancy.platform
+
+import kotlinx.serialization.json.Json
+
+/** Off-guest site templates. Only P0SITE may materialize the persistent secret slots. */
+internal object GuestBusinessSiteInputs {
+    private const val DOMAIN = GuestIdentitySiteInputs.ZONE
+    private const val ISSUER = GuestIdentitySiteInputs.ISSUER
+    private const val FINANCE_ORIGIN = "https://firefly.$DOMAIN"
+    private const val IMPORTER_ORIGIN = "https://firefly-importer.$DOMAIN"
+
+    private fun hex(slot: String) = "{{p0:hex:$slot}}"
+    // The marker is unpadded; these native consumers use the padded form of 32 bytes.
+    private fun base64(slot: String) = "{{p0:b64:$slot}}="
+
+    fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
+        require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
+        return buildMap {
+            for (fragment in fragments.sortedBy { it.product }) {
+                val files = when (Triple(fragment.product, fragment.id, fragment.revision)) {
+                    Triple("firefly-iii", "private-firefly-iii", 5) -> financeInputs(fragment)
+                    Triple("bookstack", "private-bookstack", 4) -> BookStackRuntime.guestInputs(
+                        "https://bookstack.$DOMAIN", ISSUER, "base64:${base64("bookstack-app-key")}",
+                        hex("oidc-bookstack"), hex("mariadb-bookstack"))
+                    Triple("erpnext", "private-erpnext", 1) -> ErpNextRuntime.guestInputs(
+                        "https://erp.$DOMAIN", hex("mariadb-erp-migration"), hex("erp-bridge-client"), hex("valkey-erp")) - "erp-source-attestation.json"
+                    else -> emptyMap()
+                }
+                for ((name, bytes) in files) {
+                    require(fragment.inputs.singleOrNull { it.name == name }?.owner == fragment.product &&
+                        !name.endsWith(".pem")) { "Undeclared business site input $name" }
+                    require(put(name, bytes) == null) { "Duplicate business site input $name" }
+                }
+            }
+        }
+    }
+
+    private fun financeInputs(fragment: GraphFragment): Map<String, String> =
+        FireflyCanonical.guestDatabaseInputs(FINANCE_ORIGIN, IMPORTER_ORIGIN, "base64:${base64("firefly-app-key")}",
+            hex("postgres-admin"), hex("firefly-runtime"), hex("firefly-migration")) + mapOf(
+            "firefly-sso.env" to FreshFinanceSsoSource.guestEnvironment("firefly-sso"),
+            "firefly-importer-sso.env" to FreshFinanceSsoSource.guestEnvironment("firefly-importer-sso"),
+            "firefly-importer.env" to FreshFinanceImporterSource.guestInputs("{{p0:uuid:firefly-passport-client}}",
+                base64("firefly-importer-app-key"), IMPORTER_ORIGIN, FINANCE_ORIGIN, ISSUER,
+                hex("firefly-importer-generation"))) + financePolicies(fragment)
+
+    private fun financePolicies(fragment: GraphFragment): Map<String, String> {
+        val base = "/fragments/v3/firefly-iii/r5/"
+        fun literal(name: String): String {
+            val t = fragment.templates.single { it.output == name && it.format == FragmentTemplateFormat.LITERAL }
+            val source = requireNotNull(javaClass.getResourceAsStream(base + t.resource)).use {
+                it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
+            return FragmentTemplates.render(t, source, emptyMap())
+        }
+        val d = '$'
+        val files = mapOf(
+            "finance-native-api.caddyfile" to literal("finance-native-api.caddyfile")
+                .replaceOne("header_up X-Forwarded-Host firefly.datamancy.net", "header_up X-Forwarded-Host firefly.$DOMAIN"),
+            "finance-importersubjects.php" to literal("finance-importersubjects.php")
+                .replaceOne("!preg_match('~^https://auth\\.[a-z0-9.-]+/realms/p0v3${d}~D', ${d}issuer)", "${d}issuer !== '$ISSUER'"),
+            "finance-subjectboundary.php" to literal("finance-subjectboundary.php")
+                .replaceOne("!preg_match('~^https://auth\\.([a-z0-9.-]+)/realms/p0v3${d}~D', ${d}issuer, ${d}match)\n" +
+                    "                || (string) config('importer.url') !== 'https://firefly.'.${d}match[1]",
+                    "${d}issuer !== '$ISSUER'\n                || (string) config('importer.url') !== '$FINANCE_ORIGIN'"),
+            "finance-initialize-policy.php" to literal("finance-initialize-policy.php")
+                .replaceOne("'https://firefly.datamancy.net'", "'$FINANCE_ORIGIN'")
+                .replaceOne("    umask(0077);\n", "    umask(0077);\n" + importerGenerationAdapter()))
+        val deferred = requireNotNull(javaClass.getResourceAsStream(base + "guest-site-templates.json"))
+            .use { Json.decodeFromString<Set<String>>(it.readAllBytes().decodeToString(throwOnInvalidSequence = true)) }
+        require(files.keys == deferred) { "Firefly site policy inventory changed" }
+        return files
+    }
+
+    // Keep RestoreAccessReset's compact generation ABI. The persisted, independent slot gives
+    // each guest importer a stable label, not evidence of restore or Passport client issuance.
+    private fun importerGenerationAdapter(): String {
+        val d = '$'
+        return """
+                ${d}seed = getenv('P0_GUEST_IMPORTER_GENERATION_SEED');
+                if (!is_string(${d}seed) || !preg_match('/^[a-f0-9]{64}${d}/D', ${d}seed)
+                    || getenv('P0V3_GENERATION') !== false
+                    || !putenv('P0V3_GENERATION=q-'.substr(hash('sha256', ${d}seed), 0, 12))) {
+                    throw new RuntimeException('Importer guest generation refused');
+                }
+        """.trimIndent().prependIndent("    ") + "\n"
+    }
+
+    private fun String.replaceOne(from: String, to: String): String {
+        require(split(from).size == 2) { "Canonical business template anchor changed" }
+        return replace(from, to)
+    }
+}

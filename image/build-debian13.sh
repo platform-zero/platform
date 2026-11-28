@@ -42,8 +42,8 @@ rm -f -- "$root/etc/shadow-" "$root/etc/gshadow-"
 install -d -m 0755 "$root/var/lib/p0" "$root/etc/containers/systemd" "$root/usr/share/p0/images"
 if (( ${#units[@]} )); then install -m 0644 -- "${units[@]}" "$root/etc/containers/systemd/"; fi
 if (( ${#images[@]} )); then install -m 0644 -- "${images[@]}" "$root/usr/share/p0/images/"; fi
-install -m 0644 -- "$bundle"/{services.list,volumes.tsv,images.tsv,initializers.tsv,inputs.tsv,site-pki.tsv} "$root/usr/share/p0/"
-if [[ -s $bundle/site-pki.tsv ]]; then
+install -m 0644 -- "$bundle"/{services.list,volumes.tsv,images.tsv,initializers.tsv,inputs.tsv,site-pki.tsv,site-render.tsv} "$root/usr/share/p0/"
+if [[ -s $bundle/site-pki.tsv || -s $bundle/site-render.tsv ]]; then
     for tool in openssl flock; do
         [[ -x $root/usr/bin/$tool ]] || { echo "PKI needs $tool; rebuild the Debian base" >&2; exit 2; }
     done
@@ -53,14 +53,15 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
     case ${source:-site} in
         site|site-pki) continue ;;
         release) dir=release-inputs ;;
-        fresh-env) dir=site-templates ;;
+        fresh-env|site-render) dir=site-templates ;;
         *) echo "unknown input source: $source" >&2; exit 2 ;;
     esac
     [[ $name =~ ^[a-z][a-z0-9.-]{0,79}$ ]] || { echo 'invalid release input name' >&2; exit 2; }
     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
 done < "$bundle/inputs.tsv"
-for helper in prepare-site fresh-env site-pki initializer guest-ready rss-token-handoff; do
+install -D -m 0755 "$here/guest/retired-bootstrap" "$root/usr/libexec/p0/retired-bootstrap"
+for helper in prepare-site fresh-env site-pki site-render site-vapid initializer guest-ready rss-token-handoff; do
     install -D -m 0755 "$here/guest/$helper.sh" "$root/usr/libexec/p0/$helper"
 done
 if [[ -e $bundle/tasks ]]; then
@@ -90,7 +91,9 @@ kernel=${kernels[0]##*/vmlinuz-}
 install -m 0644 "${kernels[0]}" "$live/vmlinuz"
 install -m 0644 "$root/boot/initrd.img-$kernel" "$live/initrd.img"
 # Kernel and initrd are on the boot media, not duplicated in the squashfs.
-env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$live/filesystem.squashfs" -noappend -comp gzip -processors 1 \
+cpus=${P0_SQUASHFS_CPUS:-1}
+[[ $cpus =~ ^([1-9]|1[0-6])$ ]] || { echo 'P0_SQUASHFS_CPUS must be 1..16' >&2; exit 2; }
+env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$live/filesystem.squashfs" -noappend -comp gzip -processors "$cpus" \
     -exit-on-error -mkfs-time "$epoch" -all-time "$epoch" -e boot
 rm -r -- "$root"
 if (( $(stat -c %s "$live/filesystem.squashfs") < 4294967296 )); then

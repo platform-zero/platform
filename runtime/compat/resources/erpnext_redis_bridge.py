@@ -55,15 +55,15 @@ RQ_EMPTY_SHA = hashlib.sha1(RQ_EMPTY).hexdigest().encode()
 
 
 def verify_pinned_image():
-    """Pure readback before networking/listening. The signed source manifest is
-    produced by fixed Kotlin constants, not supplied by an application process.
+    """Pure readback before networking/listening. The release manifest is checked
+    against the selected OCI source, not supplied by an application process.
     A changing tag/latest-release timestamp is never substituted for exact bytes.
     """
     source = Path('/run/secrets/erp-source-attestation.json')
     pinned = json.loads(source.read_text())
     if (set(pinned) != {'frappeVersion', 'rqVersion', 'redisVersion', 'hashes'} or
         pinned['frappeVersion'] != '15.125.0' or pinned['rqVersion'] != '1.15.1' or
-        pinned['redisVersion'] != '4.5.5' or len(pinned['hashes']) != 14):
+        pinned['redisVersion'] != '4.5.5' or len(pinned['hashes']) != 18):
         raise ValueError('Foreign pinned Frappe/RQ source manifest')
     for package, version in [('frappe', '15.125.0'), ('rq', '1.15.1'), ('redis', '4.5.5')]:
         if importlib.metadata.version(package) != version:
@@ -73,7 +73,9 @@ def verify_pinned_image():
     for name, expected in pinned['hashes'].items():
         if (not re.fullmatch(r'[a-f0-9]{64}', expected) or
             name not in {
-                'frappe/installer.py', 'frappe/commands/site.py',
+                'frappe/installer.py', 'frappe/commands/site.py', 'frappe/permissions.py',
+                'frappe/core/doctype/user/user.py', 'frappe/utils/password.py',
+                'frappe/core/doctype/system_settings/system_settings.json',
                 'frappe/utils/redis_wrapper.py', 'frappe/utils/redis_queue.py',
                 'frappe/utils/background_jobs.py', 'frappe/database/__init__.py',
                 'frappe/database/mariadb/database.py', 'frappe/database/db_manager.py',

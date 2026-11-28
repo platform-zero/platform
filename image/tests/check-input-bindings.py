@@ -10,15 +10,17 @@ usage = defaultdict(set)
 sources = {}
 assets = defaultdict(set)
 for file, owner, purpose, consumers, source in csv.reader((bundle/'inputs.tsv').read_text().splitlines(), delimiter='\t'):
-    assert file not in sources and source in ('release', 'fresh-env', 'site-pki', 'site'), file
+    assert file not in sources and source in ('release', 'fresh-env', 'site-pki', 'site-render', 'site'), file
     sources[file] = source
     usage[file] = set(consumers.split(','))
     if source == 'release':
         assets['release-inputs'].add(file)
-    if source == 'fresh-env':
+    if source in ('fresh-env','site-render'):
         assets['site-templates'].add(file)
 pki_rows = list(csv.reader((bundle/'site-pki.tsv').read_text().splitlines(), delimiter='\t'))
-assert sorted(row[2] for row in pki_rows) == sorted(f for f, src in sources.items() if src == 'site-pki')
+assert sorted(row[1] for row in pki_rows if row[0] == 'output') == sorted(f for f, src in sources.items() if src == 'site-pki')
+render = list(csv.reader((bundle/'site-render.tsv').read_text().splitlines(), delimiter='\t'))
+assert sorted(row[0] for row in render) == sorted(f for f, src in sources.items() if src == 'site-render')
 for sub in ('release-inputs', 'site-templates'):
     assert {p.name for p in (bundle/sub).iterdir()} == assets[sub], sub
 for unit in (bundle/'units').glob('*.container'):

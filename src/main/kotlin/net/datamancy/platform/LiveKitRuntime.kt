@@ -83,9 +83,17 @@ internal object LiveKitRuntime {
             apiKey != apiSecret && matrixRegistration.contains("id: p0v3-matrix-rtc") &&
             turnPki.keys == setOf("ca.pem", "web.pem", "web-key.pem") &&
             turnPki.values.all { it.startsWith("-----BEGIN ") })
-        val sealed = mapOf("rtc-turn.pem" to turnPki.getValue("web.pem"),
+        val bootstrap = serverConfig(rtc, apiKey, apiSecret)
+        return mapOf("rtc-turn.pem" to turnPki.getValue("web.pem"),
             "rtc-turn-key.pem" to turnPki.getValue("web-key.pem"),
-            "livekit.yaml" to """
+            "livekit.yaml" to bootstrap,
+            "rtc-authorizer.env" to authorizerEnvironment(matrix, "ws://livekit:7880", apiKey, apiSecret),
+            "rtc-nginx.conf" to canonicalNginxConfig(),
+            "livekit-turn-template.yaml" to turnTemplate(bootstrap))
+    }
+
+    /** The guest boots only the disabled config; the paired file is not an activation path. */
+    internal fun serverConfig(rtc: String, apiKey: String, apiSecret: String, turnEnabled: Boolean = false): String = """
                 port: 7880
                 bind_addresses: [0.0.0.0]
                 development: false
@@ -100,7 +108,7 @@ internal object LiveKitRuntime {
                   stun_servers: []
                   turn_servers: []
                 turn:
-                  enabled: false
+                  enabled: $turnEnabled
                   domain: $rtc
                   udp_port: 3478
                   tls_port: 5349
@@ -118,9 +126,10 @@ internal object LiveKitRuntime {
                 logging:
                   level: warn
                   pion_level: error
-            """.trimIndent() + "\n",
-            "rtc-authorizer.env" to """
-                LIVEKIT_URL=ws://livekit:7880
+            """.trimIndent() + "\n"
+
+    internal fun authorizerEnvironment(matrix: String, livekitUrl: String, apiKey: String, apiSecret: String): String = """
+                LIVEKIT_URL=$livekitUrl
                 LIVEKIT_KEY=$apiKey
                 LIVEKIT_SECRET=$apiSecret
                 LIVEKIT_JWT_BIND=0.0.0.0:8080
@@ -130,11 +139,7 @@ internal object LiveKitRuntime {
                 LIVEKIT_CS_API_URL_OVERRIDES=$matrix=http://synapse:8008
                 LIVEKIT_LOG_LEVEL=warn
                 LIVEKIT_SANITY_CHECK_INTERVAL_SECONDS=15
-            """.trimIndent() + "\n",
-            "rtc-nginx.conf" to canonicalNginxConfig())
-        val template = turnTemplate(sealed.getValue("livekit.yaml"))
-        return sealed + ("livekit-turn-template.yaml" to template)
-    }
+            """.trimIndent() + "\n"
 
     fun canonicalNginxConfig(): String = """
         worker_processes 1;

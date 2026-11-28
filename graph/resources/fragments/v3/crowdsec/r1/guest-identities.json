@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "guard", "authority": "guard", "cn": "guard", "usage": "server", "dns": ["guard"]}
+  ],
+  "outputs": {
+    "crowdsec-ca.pem": ["ca:guard"],
+    "crowdsec-web-key.pem": ["key:guard"],
+    "crowdsec-web.pem": ["cert:guard"]
+  }
+}

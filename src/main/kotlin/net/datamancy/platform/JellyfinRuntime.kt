@@ -38,7 +38,13 @@ internal object JellyfinRuntime {
         PrivateDeployment.validate(fragment)
         return CanonicalProviderFragment("jellyfin", fragment, webNetworks = setOf("media-web"))
     }
-    fun canonicalInputs(): Map<String, String> = inputs().mapKeys { (key, _) -> "jellyfin-$key" }
+    fun canonicalInputs(): Map<String, String> = canonicalize(inputs())
+
+    // The native startup wizard is deliberately left incomplete; no pre-created admin or library.
+    fun guestSiteInputs(): Map<String, String> = canonicalize(configurationInputs())
+
+    private fun canonicalize(source: Map<String, String>): Map<String, String> =
+        source.mapKeys { (key, _) -> "jellyfin-$key" }
     fun coldRestoreFragment(fresh: CanonicalProviderFragment): CanonicalProviderFragment {
         require(fresh.product == "jellyfin" && fresh.spec.store == RuntimeStore.CANONICAL_V2 &&
             fresh.spec.processes.map { it.id }.toSet() == setOf("jellyfin-media-init", "jellyfin") &&
@@ -53,7 +59,11 @@ internal object JellyfinRuntime {
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "jellyfin", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
 
-    fun inputs(): Map<String, String> =
+    fun inputs(): Map<String, String> = configurationInputs().let {
+        it + ("jellyfin.env" to (it.getValue("jellyfin.env") + "P0V3_FIXTURE_PASSWORD=${RuntimePreparation.password()}\n"))
+    }
+
+    private fun configurationInputs(): Map<String, String> =
             mapOf("system.xml" to "<?xml version=\"1.0\" encoding=\"utf-8\"?><ServerConfiguration><IsStartupWizardCompleted>false</IsStartupWizardCompleted><PluginRepositories><RepositoryInfo><Name>Jellyfin Stable</Name><Url>https://repo.jellyfin.org/files/plugin/manifest.json</Url><Enabled>false</Enabled></RepositoryInfo></PluginRepositories><EnableAutomaticRestart>false</EnableAutomaticRestart></ServerConfiguration>\n",
-                "jellyfin.env" to "JELLYFIN_DATA_DIR=/config\nJELLYFIN_CONFIG_DIR=/config/config\nJELLYFIN_LOG_DIR=/config/log\nJELLYFIN_CACHE_DIR=/cache\nJELLYFIN_FFMPEG=/usr/lib/jellyfin-ffmpeg/ffmpeg\nP0V3_FIXTURE_PASSWORD=${RuntimePreparation.password()}\n")
+                "jellyfin.env" to "JELLYFIN_DATA_DIR=/config\nJELLYFIN_CONFIG_DIR=/config/config\nJELLYFIN_LOG_DIR=/config/log\nJELLYFIN_CACHE_DIR=/cache\nJELLYFIN_FFMPEG=/usr/lib/jellyfin-ffmpeg/ffmpeg\n")
 }

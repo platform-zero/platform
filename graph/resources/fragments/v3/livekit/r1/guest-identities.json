@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {"id": "rtc", "authority": "rtc", "cn": "rtc", "usage": "server", "dns": ["rtc", "matrix-rtc.p0.home.arpa"]}
+  ],
+  "outputs": {
+    "rtc-turn-key.pem": ["key:rtc"],
+    "rtc-turn.pem": ["cert:rtc"]
+  }
+}

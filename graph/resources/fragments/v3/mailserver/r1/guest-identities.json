@@ -1,0 +1,8 @@
+{
+  "identities": [
+    {"id": "mail", "authority": "mail", "cn": "mail", "usage": "server", "dns": ["mail"]}
+  ],
+  "outputs": {
+    "mail-ca.pem": ["ca:mail"]
+  }
+}

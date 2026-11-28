@@ -30,18 +30,39 @@ internal object MailRuntime {
     fun runtimeEnvironment(): String =
         "STALWART_HOSTNAME=mail\nSTALWART_PUBLIC_URL=https://mail:8443\nTOKIO_WORKER_THREADS=2\nHOME=/tmp\n" + OFFLINE_HTTP
 
-    fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("mail") }): Map<String, String> {
-        val certificates = pki()
+    internal fun bootstrapEnvironment(recoveryPassword: String): String =
+        "STALWART_RECOVERY_MODE=1\nSTALWART_RECOVERY_ADMIN=admin:$recoveryPassword\nSTALWART_RECOVERY_MODE_LOG_LEVEL=warn\nTOKIO_WORKER_THREADS=2\nHOME=/tmp\n" + OFFLINE_HTTP
+
+    private fun bootstrapScript(): String = requireNotNull(javaClass.getResourceAsStream("/runtime/mail-bootstrap.py"))
+        .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
+
+    internal fun siteBootstrapScript(): String {
+        // Keep native provisioning, response checks and durable fences verbatim.
+        // Narrow the compatibility script's fixture import to the empty directory.
+        val script = bootstrapScript()
+        val start = "    users = json.loads((configuration / 'users.json').read_text()); passwords = {}\n"
+        val end = "    credential = os.environ['STALWART_RECOVERY_ADMIN']\n"
+        val (before, usersAndAfter) = script.split(start).also { require(it.size == 2) }
+        val (_, after) = usersAndAfter.split(end).also { require(it.size == 2) }
+        return before + "    if json.loads((configuration / 'users.json').read_text()) != {}:\n" +
+            "        raise RuntimeError('Site mail initializer requires an empty account directory')\n" +
+            "    passwords = {}\n" + end + after
+    }
+
+    internal fun siteSeed(domain: String, certificate: String, key: String): String =
+        seed(domain, certificate, key, includeFixtureAccounts = false)
+
+    private fun seed(domain: String, certificate: String, key: String, includeFixtureAccounts: Boolean): String {
         fun obj(text: String) = Json.parseToJsonElement(text).jsonObject
         val steps = mutableListOf<JsonObject>()
         fun step(type: String, operation: String, value: JsonObject) { steps += buildJsonObject { put("method", "x:$type/set"); putJsonObject("arguments") { put(operation, value) } } }
         fun update(type: String, text: String) = step(type, "update", buildJsonObject { put("singleton", obj(text)) })
-        step("Domain", "create", obj("""{"domain":{"name":"p0v3.example.org","certificateManagement":{"@type":"Manual"},"dkimManagement":{"@type":"Manual"},"dnsManagement":{"@type":"Manual"}}}"""))
+        step("Domain", "create", obj("""{"domain":{"name":"$domain","certificateManagement":{"@type":"Manual"},"dkimManagement":{"@type":"Manual"},"dnsManagement":{"@type":"Manual"}}}"""))
         step("Certificate", "create", buildJsonObject { putJsonObject("certificate") {
-            putJsonObject("certificate") { put("@type", "Text"); put("value", certificates.getValue("web.pem")) }
-            putJsonObject("privateKey") { put("@type", "Text"); put("secret", certificates.getValue("web-key.pem")) }
+            putJsonObject("certificate") { put("@type", "Text"); put("value", certificate) }
+            putJsonObject("privateKey") { put("@type", "Text"); put("secret", key) }
         } })
-        update("SystemSettings", """{"defaultHostname":"mail.p0v3.example.org","defaultDomainId":"#domain","defaultCertificateId":"#certificate","maxConnections":128,"maxBufferedMemory":67108864,"includeSecrets":false}""")
+        update("SystemSettings", """{"defaultHostname":"mail.$domain","defaultDomainId":"#domain","defaultCertificateId":"#certificate","maxConnections":128,"maxBufferedMemory":67108864,"includeSecrets":false}""")
         for (store in listOf("BlobStore", "InMemoryStore", "SearchStore")) update(store, """{"@type":"Default"}""")
         // Updating the synthesized Disabled default is a no-op and is not persisted in 1.0.1.
         step("Asn", "create", obj("""{"asn":{"@type":"Disabled"}}"""))
@@ -61,8 +82,14 @@ internal object MailRuntime {
                 putJsonObject("bind") { put("0.0.0.0:$port", true) }
             }
         })
+        if (includeFixtureAccounts) steps += fixtureAccounts()
+        return JsonArray(steps).toString()
+    }
+
+    private fun fixtureAccounts(): JsonObject = buildJsonObject {
+        put("method", "x:Account/set")
         val permissions = listOf("authenticate", "emailSend", "emailReceive", "imapAuthenticate", "imapCapability", "imapId", "imapList", "imapLsub", "imapNamespace", "imapSelect", "imapExamine", "imapStatus", "imapSearch", "imapSort", "imapFetch", "imapStore", "imapAppend", "imapCreate", "imapDelete", "imapRename", "imapCopy", "imapMove", "imapExpunge", "imapSubscribe", "imapThread", "imapIdle", "imapEnable", "imapMyRights", "imapAclGet", "imapListRights", "imapMetadataGet", "imapMetadataPrivate")
-        step("Account", "create", buildJsonObject {
+        putJsonObject("arguments") { putJsonObject("create") {
             for (user in listOf("alice", "bob", "outsider")) putJsonObject(user) {
                 put("@type", "User"); put("name", user); put("domainId", "#domain")
                 putJsonObject("credentials") { putJsonObject("0") { put("@type", "Password"); put("secret", "@password:$user") } }
@@ -70,14 +97,19 @@ internal object MailRuntime {
                 putJsonObject("permissions") { put("@type", "Replace"); putJsonObject("enabledPermissions") { permissions.forEach { put(it, true) } } }
                 putJsonObject("quotas") { put("maxDiskQuota", 33554432); put("maxEmails", 100) }
             }
-        })
-        return mapOf("ca.pem" to certificates.getValue("ca.pem"), "mail-seed.json" to JsonArray(steps).toString(),
+        } }
+    }
+
+    fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("mail") }): Map<String, String> {
+        val certificates = pki()
+        return mapOf("ca.pem" to certificates.getValue("ca.pem"), "mail-seed.json" to seed("p0v3.example.org",
+            certificates.getValue("web.pem"), certificates.getValue("web-key.pem"), includeFixtureAccounts = true),
             "mail-store.json" to storeConfig(),
             "generation" to RuntimePreparation.password() + "\n",
             "users.json" to buildJsonObject { listOf("alice", "bob", "outsider").forEach { put(it, RuntimePreparation.password()) } }.toString(),
-            "bootstrap.env" to "STALWART_RECOVERY_MODE=1\nSTALWART_RECOVERY_ADMIN=admin:${RuntimePreparation.password()}\nSTALWART_RECOVERY_MODE_LOG_LEVEL=warn\nTOKIO_WORKER_THREADS=2\nHOME=/tmp\n" + OFFLINE_HTTP,
+            "bootstrap.env" to bootstrapEnvironment(RuntimePreparation.password()),
             "mail.env" to runtimeEnvironment(),
-            "mail-bootstrap.py" to requireNotNull(javaClass.getResourceAsStream("/runtime/mail-bootstrap.py")).bufferedReader().use { it.readText() })
+            "mail-bootstrap.py" to bootstrapScript())
     }
     fun prepare(base: Path = PrivateDeployment.BASE, name: String = "mail", store: RuntimeStore = RuntimeStore.LEGACY): Path = RuntimePreparation.prepare(spec(name).copy(store = store), base) { inputs() }
 }

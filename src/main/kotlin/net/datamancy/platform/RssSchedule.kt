@@ -10,6 +10,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 
+/** Configuration for the native r1 guest publisher, not a release schedule or an enrollment receipt. */
+internal object GuestRssPublisherSource {
+    // The publisher joins mastodon-web, not ingress-control. Use the direct private
+    // backend name and port from the native contract; guest PKI covers that name.
+    fun disabledConfig(): String = buildJsonObject {
+        put("schemaVersion", 1)
+        put("origin", "https://social:8443")
+        put("mode", "disabled")
+        put("feeds", JsonArray(emptyList()))
+    }.toString() + "\n"
+}
+
 /** A release-owned authority, never inferred from PollGate or the presence of bot credentials. */
 internal fun interface RssPublicationAuthority { fun verify() }
 

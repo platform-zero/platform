@@ -1,0 +1,8 @@
+{
+  "identities": [
+    {"id": "mas-signing", "authority": "-", "cn": "mas-signing", "usage": "sign", "dns": []}
+  ],
+  "outputs": {
+    "mas-signing.pem": ["key:mas-signing"]
+  }
+}

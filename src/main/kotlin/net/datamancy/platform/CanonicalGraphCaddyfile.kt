@@ -170,10 +170,42 @@ internal object CanonicalGraphCaddyfile {
         require(spec.fragmentBinding?.portable == routes?.context?.binding)
         routes?.requireSelected(manifest, spec)
         require(manifest.revision in setOf(9, 10) && CanonicalSharedYamlGraph.sharedSourceBinding(spec.fragmentBinding))
+        return routeOwners(manifest, spec.name, { routes?.graphHost(it) ?: it }) { _, route ->
+            require(spec.processes.any { it.id == route.process && !it.oneShot && route.network in it.networks })
+            true
+        }
+    }
+
+    /** Dashboard metadata only. This neither adapts Caddy nor authorizes any route. */
+    fun guestBrowserRoutes(fragments: List<GraphFragment>): List<SiteRouteOwner> {
+        val attachments = CanonicalGuestCompiler.validateClosure(fragments)
+        // Use the actual integrated route declarations, not the host's pending-candidate admission path.
+        val manifest = requireNotNull(javaClass.getResourceAsStream("/fragments/v3/canonical/r10/manifest.yaml")).use {
+            FragmentYaml.decode(it.readAllBytes(), CanonicalSharedManifest.serializer()) }
+        val owners = fragments.flatMap { fragment -> fragment.processes.filterNot { it.oneShot }
+            .map { process -> process.id to (fragment.product to process) } }.toMap()
+        val ingress = owners["caddy"]?.second ?: return emptyList()
+        val ingressNetworks = ingress.networks + attachments[ingress.id].orEmpty()
+        return routeOwners(manifest, "vm", ::guestHost) { module, route ->
+            val processId = route.process ?: return@routeOwners false
+            val network = route.network ?: return@routeOwners false
+            val (owner, process) = owners[processId] ?: return@routeOwners false
+            owner == module.id && route.policy in setOf("APP", "OPEN", "AUTH", "GROUP") &&
+                network in ingressNetworks && network in (process.networks + attachments[process.id].orEmpty())
+        }
+    }
+
+    private fun guestHost(host: String): String = when {
+        host == "datamancy.net" -> GuestIdentitySiteInputs.ZONE
+        host.endsWith(".datamancy.net") -> host.removeSuffix(".datamancy.net") + ".${GuestIdentitySiteInputs.ZONE}"
+        else -> error("Not a canonical route authority: $host")
+    }
+
+    private fun routeOwners(manifest: CanonicalSharedManifest, member: String, host: (String) -> String,
+        selected: (IntegratedOldModule, CanonicalIngressRoute) -> Boolean): List<SiteRouteOwner> {
         val candidates = requireNotNull(manifest.integratedReference).modules.flatMap { module ->
-            module.privateRoutes.mapNotNull { route -> route.process?.let { process ->
-                require(spec.processes.any { it.id == process && !it.oneShot && route.network in it.networks })
-                SiteRouteOwner(routes?.graphHost(route.host) ?: route.host, module.id, "${spec.name}/$process", requireNotNull(route.port))
+            module.privateRoutes.mapNotNull { route -> route.process?.takeIf { selected(module, route) }?.let { process ->
+                SiteRouteOwner(host(route.host), module.id, "$member/$process", requireNotNull(route.port))
             } }
         }
         require(candidates.groupBy { it.host }.values.all { it.distinct().size == 1 })

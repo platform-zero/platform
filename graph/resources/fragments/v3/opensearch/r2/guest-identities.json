@@ -1,0 +1,16 @@
+{
+  "identities": [
+    {"id": "opensearch-node", "authority": "opensearch", "cn": "opensearch", "usage": "node", "dns": ["opensearch"]},
+    {"id": "opensearch-admin", "authority": "opensearch", "cn": "p0v3-admin", "usage": "client", "dns": []},
+    {"id": "opensearch-reader", "authority": "opensearch", "cn": "p0v3-caddy-reader", "usage": "client", "dns": []}
+  ],
+  "outputs": {
+    "opensearch-admin-key.pem": ["key:opensearch-admin"],
+    "opensearch-admin.pem": ["cert:opensearch-admin"],
+    "opensearch-ca.pem": ["ca:opensearch"],
+    "opensearch-node-key.pem": ["key:opensearch-node"],
+    "opensearch-node.pem": ["cert:opensearch-node"],
+    "opensearch-reader-key.pem": ["key:opensearch-reader"],
+    "opensearch-reader.pem": ["cert:opensearch-reader"]
+  }
+}

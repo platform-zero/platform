@@ -17,17 +17,23 @@ internal data class FreshNtfyGrants(val ssoToken: String, val ssoPasswordHash: S
     }
 }
 internal object CanonicalFreshNtfySource {
-    // Historical fresh recipes reproduce their exact original bytes.
-    fun inputs(grants: FreshNtfyGrants): Map<String, String> = mapOf(
-        "ntfy-config.yml" to """
+    private fun closedConfig(origin: String): String = """
             listen-http: ":8080"
-            base-url: "https://ntfy.datamancy.net"
+            base-url: "$origin"
             cache-file: /var/cache/ntfy/cache.db
             attachment-cache-dir: /var/cache/ntfy/attachments
             auth-file: /var/cache/ntfy/auth.db
             auth-default-access: deny-all
             enable-signup: false
             enable-login: false
+        """.trimIndent() + "\n"
+
+    /** No native accounts or tokens are minted by guest template rendering. */
+    fun guestInputs(domain: String): Map<String, String> = mapOf("ntfy-config.yml" to closedConfig("https://ntfy.$domain"))
+
+    // Historical fresh recipes reproduce their exact original bytes.
+    fun inputs(grants: FreshNtfyGrants): Map<String, String> = mapOf(
+        "ntfy-config.yml" to (closedConfig("https://ntfy.datamancy.net") + """
             auth-users:
               - "ntfy-sso:${grants.ssoPasswordHash}:user"
               - "ntfy-publisher:${grants.publisherPasswordHash}:user"
@@ -43,7 +49,7 @@ internal object CanonicalFreshNtfySource {
               - "ntfy-sso:${grants.ssoToken}:Browser OIDC read-only"
               - "ntfy-publisher:${grants.publisherToken}:Alert publisher"
               - "ntfy-owner:${grants.ownerToken}:Native owner topic"
-        """.trimIndent() + "\n")
+        """.trimIndent() + "\n"))
 
     /** New fresh candidate only. Operators enroll additional named native users
      * and their topic ACLs in auth.db; SSO changes never mint ntfy accounts or
@@ -51,15 +57,7 @@ internal object CanonicalFreshNtfySource {
      * not this fresh renderer. Legacy grant custody is not a browser role.
      */
     fun principalBrowserInputs(grants: FreshNtfyGrants, routes: PortablePrivateRoutes? = null): Map<String, String> = mapOf(
-        "ntfy-config.yml" to """
-            listen-http: ":8080"
-            base-url: "${routes?.origin("ntfy") ?: "https://ntfy.datamancy.net"}"
-            cache-file: /var/cache/ntfy/cache.db
-            attachment-cache-dir: /var/cache/ntfy/attachments
-            auth-file: /var/cache/ntfy/auth.db
-            auth-default-access: deny-all
-            enable-signup: false
-            enable-login: false
+        "ntfy-config.yml" to (closedConfig(routes?.origin("ntfy") ?: "https://ntfy.datamancy.net") + """
             auth-users:
               - "ntfy-publisher:${grants.publisherPasswordHash}:user"
               - "ntfy-owner:${grants.ownerPasswordHash}:user"
@@ -71,7 +69,7 @@ internal object CanonicalFreshNtfySource {
             auth-tokens:
               - "ntfy-publisher:${grants.publisherToken}:Alert publisher"
               - "ntfy-owner:${grants.ownerToken}:Native owner topic"
-        """.trimIndent() + "\n")
+        """.trimIndent() + "\n"))
 
     // v2.35's official SPA puts its native credential in a logged WebSocket URL.
     // This bounded page does not load it: it sends a caller token once in a native

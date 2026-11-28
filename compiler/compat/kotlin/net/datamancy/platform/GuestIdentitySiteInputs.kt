@@ -1,0 +1,53 @@
+package net.datamancy.platform
+
+/** Canonical private identity inputs, not a site activation or an enrollment authority.
+ * Only the guest renderer may materialize the named credential slots. */
+internal object GuestIdentitySiteInputs {
+    const val ZONE = "p0.home.arpa"
+    const val ISSUER_ORIGIN = "https://auth.$ZONE"
+    const val ISSUER = "$ISSUER_ORIGIN/realms/p0v3"
+
+    fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
+        val byProduct = fragments.associateBy { it.product }
+        require(byProduct.size == fragments.size) { "Select one revision per product" }
+        fun selected(product: String, id: String, revision: Int) = byProduct[product]?.takeIf {
+            it.id == id && it.revision == revision
+        }
+        val identity = selected("keycloak", "identity-keycloak", 3)
+        val gateway = selected("keycloak-auth-gateway", "private-keycloak-auth-gateway", 1)
+        val mas = selected("matrix-authentication-service", "private-matrix-authentication-service", 3)
+        val bookstack = selected("bookstack", "private-bookstack", 4)
+        val finance = selected("firefly-iii", "private-firefly-iii", 5)
+        val portal = selected("portal", "private-portal", 1)
+        return buildMap {
+            fun own(fragment: GraphFragment, files: Map<String, String>) {
+                val ref = "v3/${fragment.product}/r${fragment.revision}"
+                val sourced = GuestReleaseInputs.forFragment(ref, fragment).keys +
+                    GuestReleaseInputs.privateEnvironmentTemplates(ref).keys
+                for ((name, text) in files) {
+                    if (name in sourced) continue
+                    require(!name.endsWith(".pem") && fragment.inputs.any {
+                        it.owner == fragment.product && it.name == name
+                    }) { "Undeclared identity site input: $name" }
+                    require(put(name, text) == null) { "Duplicate identity site input: $name" }
+                }
+            }
+            if (identity != null) {
+                val clients = buildList {
+                    if (gateway != null) add("p0v3-edge")
+                    if (mas != null) add("matrix-mas")
+                    if (bookstack != null) add("bookstack")
+                    if (finance != null) {
+                        add("firefly-sso")
+                        add("firefly-importer-sso")
+                    }
+                }
+                own(identity, IdentityRuntime.guestInputs(clients))
+                // Business owns both proxy environment files; only their realm clients belong here.
+            }
+            if (portal != null) own(portal, CanonicalPortalSource.guestInputs(fragments))
+            // No caddy.json: the host producer requires controller sockets,
+            // scoped native grants and mounted upstream trust not supplied here.
+        }.toSortedMap()
+    }
+}

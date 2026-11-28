@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "mariadb", "authority": "mariadb", "cn": "mariadb", "usage": "server", "dns": ["mariadb"]}
+  ],
+  "outputs": {
+    "mariadb-ca.pem": ["ca:mariadb"],
+    "mariadb-key.pem": ["key:mariadb"],
+    "mariadb.pem": ["cert:mariadb"]
+  }
+}

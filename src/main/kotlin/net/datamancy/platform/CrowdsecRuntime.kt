@@ -72,7 +72,13 @@ internal object CrowdsecRuntime {
     }
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "crowdsec", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
-    fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("guard") }): Map<String, String> = pki() + mapOf(
+    fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("guard") }): Map<String, String> =
+        pki() + configurationInputs()
+
+    /** Configuration only; the native one-shot owns the machine and bouncer enrollment results. */
+    fun canonicalConfigurationInputs(): Map<String, String> = configurationInputs().mapKeys { (key, _) -> "crowdsec-$key" }
+
+    private fun configurationInputs(): Map<String, String> = mapOf(
         "crowdsec.env" to "SSL_CERT_FILE=/run/secrets/ca.pem\n",
         "crowdsec.yaml" to """
             common:

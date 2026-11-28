@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove private site PKI on blank disk, reboot, and encrypted cold restore, not service readiness."""
+"""Witness PostgreSQL/Forgejo readiness, verified database login and site TLS identity on three boots."""
 import argparse
 import os
 from pathlib import Path
@@ -12,13 +12,13 @@ a = p.parse_args(); os.umask(0o077)
 root, run = a.image.resolve(strict=True), a.run.resolve(); run.mkdir(mode=0o700)
 disk = run/'site.raw'
 with disk.open('xb') as f:
-    f.truncate(256 * 1024**2)
+    f.truncate(4 * 1024**3)
 call(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', '-E', 'root_owner=0:0,root_perms=0700', disk])
 original = digest(root); marker = 'P0-PKI postgres-public-identity='
 observer = Path(__file__).parent/'tests/site-pki-probe.sh'
 def observe(site, phase):
-    return boot(run, root, site, phase, marker, phase, observer=observer, observe_mount=True,
-                memory_mib=3072, boot_seconds=240).split(marker)[-1]
+    return boot(run, root, site, phase, marker, phase, observer=observer,
+                memory_mib=4096, boot_seconds=270).split(marker)[-1]
 
 identity = observe(disk, 'fresh')
 need(len(identity) == 64 and observe(disk, 'reboot') == identity, 'changed site TLS identity')
@@ -32,4 +32,4 @@ call([tool, 'restore', archive, key, restored], timeout=300)
 need(not disk.samefile(restored) and digest(restored) == source, 'not an independent byte-exact restore')
 need(observe(restored, 'restored') == identity, 'restored site identity changed')
 call(['e2fsck', '-fn', restored]); need(digest(root) == original and digest(disk) == source, 'changed root or original site')
-print(f'PASS: offline UEFI site PKI creation, reboot and independent encrypted cold restore; root={original}. Not a database readiness test.')
+print(f'PASS: offline UEFI site PKI creation, reboot and independent encrypted cold restore; native Forgejo and verify-full PostgreSQL login; root={original}.')

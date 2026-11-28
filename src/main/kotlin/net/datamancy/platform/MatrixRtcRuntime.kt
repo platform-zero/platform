@@ -49,7 +49,6 @@ internal object MatrixRtcRuntime {
         val matrix = routes?.host("matrix") ?: "matrix.datamancy.net"
         val rtcOrigin = routes?.origin("matrix-rtc") ?: "https://matrix-rtc.datamancy.net"
         val turn = routes?.host("matrix-rtc") ?: "rtc.datamancy.net"
-        val namespace = matrix.replace(".", "[.]")
         val admin = providerInputs.getValue("postgres-admin.env").lineSequence()
             .single { it.startsWith("PGPASSWORD=") }.substringAfter('=')
         require(providerInputs.getValue("postgres.env").lineSequence()
@@ -65,7 +64,24 @@ internal object MatrixRtcRuntime {
         val signer = KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair().private
         val signingPem = "-----BEGIN PRIVATE KEY-----\n" +
             Base64.getMimeEncoder(64, byteArrayOf(10)).encodeToString(signer.encoded) + "\n-----END PRIVATE KEY-----\n"
-        val registration = """
+        val registration = registrationConfig(matrix, asToken, hsToken)
+        val synapse = SynapseRuntime.canonicalInputs(admin, synapseDb, matrix, routes).toMutableMap()
+        synapse["synapse-homeserver.yaml"] = synapse.getValue("synapse-homeserver.yaml") +
+            delegatedAuthentication(matrixShared) + rtcTransport(rtcOrigin)
+        val mas = MatrixIdentityRuntime.canonicalInputs(admin, masDb, upstreamClientSecret,
+            signingPem, masEncryption, matrixShared, routes)
+        val turnTls = materializers?.tls("rtc", "matrix-rtc") ?: pki(turn)
+        val livekit = LiveKitRuntime.canonicalInputs(livekitKey, livekitSecret, registration, turnTls, routes)
+        val parts = listOf(synapse, mas, MatrixRuntime.canonicalInputs(routes), livekit,
+            mapOf("rtc-registration.yaml" to registration))
+        val names = parts.flatMap { it.keys }
+        require(names.distinct().size == names.size) { "A MatrixRTC input would overwrite a canonical provider/feature secret" }
+        return parts.fold(emptyMap<String, String>()) { result, part -> result + part }
+    }
+
+    internal fun registrationConfig(matrix: String, asToken: String, hsToken: String): String {
+        val namespace = matrix.replace(".", "[.]")
+        return """
             id: p0v3-matrix-rtc
             as_token: '$asToken'
             hs_token: '$hsToken'
@@ -80,12 +96,16 @@ internal object MatrixRtcRuntime {
             io.element.msc4512.proxy_prefix: rtc/livekit
             io.element.msc4512.proxy_url: http://rtc-authorizer:8080
         """.trimIndent() + "\n"
-        val synapse = SynapseRuntime.canonicalInputs(admin, synapseDb, matrix, routes).toMutableMap()
-        synapse["synapse-homeserver.yaml"] = synapse.getValue("synapse-homeserver.yaml") + """
-            matrix_authentication_service:
-              enabled: true
-              endpoint: http://mas:8080/
-              secret: '$matrixShared'
+    }
+
+    internal fun delegatedAuthentication(matrixShared: String): String = """
+        matrix_authentication_service:
+          enabled: true
+          endpoint: http://mas:8080/
+          secret: '$matrixShared'
+    """.trimIndent() + "\n"
+
+    internal fun rtcTransport(rtcOrigin: String): String = """
             app_service_config_files: [/run/secrets/rtc-registration.yaml]
             experimental_features:
               msc4143_enabled: true
@@ -98,16 +118,6 @@ internal object MatrixRtcRuntime {
                 - type: livekit
                   livekit_service_url: $rtcOrigin/livekit/jwt
         """.trimIndent() + "\n"
-        val mas = MatrixIdentityRuntime.canonicalInputs(admin, masDb, upstreamClientSecret,
-            signingPem, masEncryption, matrixShared, routes)
-        val turnTls = materializers?.tls("rtc", "matrix-rtc") ?: pki(turn)
-        val livekit = LiveKitRuntime.canonicalInputs(livekitKey, livekitSecret, registration, turnTls, routes)
-        val parts = listOf(synapse, mas, MatrixRuntime.canonicalInputs(routes), livekit,
-            mapOf("rtc-registration.yaml" to registration))
-        val names = parts.flatMap { it.keys }
-        require(names.distinct().size == names.size) { "A MatrixRTC input would overwrite a canonical provider/feature secret" }
-        return parts.fold(emptyMap<String, String>()) { result, part -> result + part }
-    }
 
     fun spec(inventory: AcquiredInventory, name: String = "matrix-rtc"): PrivateDeploymentSpec {
         val identity = MatrixIdentityRuntime.spec(inventory, name)

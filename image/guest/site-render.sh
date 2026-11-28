@@ -1,0 +1,257 @@
+#!/bin/bash
+# First-boot guest helper. The caller has mounted P0SITE, created inputs/ and
+# determined the site lifecycle. This is not an importer or a rotation tool.
+set +ax
+set -euo pipefail
+shopt -s inherit_errexit nullglob dotglob
+umask 077
+export LC_ALL=C
+
+die() { printf 'p0-site-render: %s\n' "$*" >&2; exit 1; }
+[[ $# == 3 && $EUID == 0 ]] || die 'expected root and arguments: SITE BUNDLE yes|no'
+site=$1 bundle=$2 initialized=$3
+[[ $initialized == yes || $initialized == no ]] || die 'invalid lifecycle'
+# Reject symlink traversal in the supplied roots as well as in our children.
+check_root() {
+    local physical lexical
+    if ! physical=$(realpath -e -- "$1") || ! lexical=$(realpath -es -- "$1") ||
+        [[ ! -d $physical || $physical != "$lexical" ]]; then die 'unsafe site or release root'; fi
+    printf '%s\n' "$physical"
+}
+site=$(check_root "$site"); bundle=$(check_root "$bundle")
+inputs=$site/inputs custody=$site/site-render templates=$bundle/site-templates
+plan=$bundle/site-render.tsv bindings=$bundle/inputs.tsv
+
+present() { [[ -e $1 || -L $1 ]]; }
+single_file() { [[ ! -L $1 && -f $1 && $(stat -c '%h' -- "$1") == 1 ]]; }
+private_file() {
+    if ! single_file "$1" || [[ $(stat -c '%u:%g:%a' -- "$1") != "$2:$3" ]]; then die "missing or unsafe $4"; fi
+}
+private_dir() {
+    [[ ! -L $1 && -d $1 && $(stat -c '%u:%g:%a' -- "$1") == 0:0:700 ]] || die "missing or unsafe $2 directory"
+}
+site_mode=$(stat -c '%a' -- "$site")
+if [[ $(stat -c '%u' -- "$site") != 0 ]] || (( 8#$site_mode & 0022 )); then die 'unsafe site root permissions'; fi
+private_dir "$inputs" inputs
+# Share the inputs inode lock with the PKI helper. No replaceable lockfile.
+exec {lock}<"$inputs"; flock -x "$lock"
+
+# Bash normally skips NULs in read; do not let an invalid TSV normalize to a valid row.
+text_manifest() {
+    local _ignored
+    single_file "$1" || die 'missing or unsafe manifest'
+    if IFS= read -r -d '' _ignored < "$1"; then die 'NUL in manifest'; fi
+}
+text_manifest "$plan"; text_manifest "$bindings"
+declare -A owners modes purposes bound readers slots pem_refs vapid_refs
+names=() slot_names=()
+name_pattern='[a-z][a-z0-9.-]{0,79}'
+id_pattern='(0|[1-9][0-9]{0,9})'
+recipe_row="^($name_pattern)"$'\t'"($id_pattern:$id_pattern)"$'\t(0400|0440)\t(RUNTIME|BOOTSTRAP)$'
+while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ $recipe_row ]] || die 'invalid render recipe row'
+    name=${BASH_REMATCH[1]} owner=${BASH_REMATCH[2]} uid=${BASH_REMATCH[3]} gid=${BASH_REMATCH[4]}
+    mode=${BASH_REMATCH[5]} purpose=${BASH_REMATCH[6]}
+    if [[ ${owners[$name]+present} ]] || (( uid >= 4294967295 || gid >= 4294967295 )); then die "invalid or duplicate recipe: $name"; fi
+    names+=("$name"); owners[$name]=$owner; modes[$name]=${mode#0}; purposes[$name]=$purpose
+done < "$plan"
+input_row="^($name_pattern)"$'\t[a-z][a-z0-9-]{0,39}\t(RUNTIME|BOOTSTRAP)\t[^\t]+\t(site|release|fresh-env|site-pki|site-render)$'
+while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ $input_row ]] || die 'invalid input binding row'
+    name=${BASH_REMATCH[1]} purpose=${BASH_REMATCH[2]} source=${BASH_REMATCH[3]}
+    [[ ! ${bound[$name]+present} ]] || die "duplicate input binding: $name"
+    bound[$name]=$source
+    IFS=$'\t' read -r _ _ _ consumers _ <<< "$line"; readers[$name]=$consumers
+    if [[ $source == site-render ]]; then
+        [[ ${purposes[$name]-} == "$purpose" ]] || die "unbound render input or purpose mismatch: $name"
+    fi
+done < "$bindings"
+for name in "${names[@]}"; do
+    [[ ${bound[$name]-} == site-render ]] || die "undeclared render input: $name"
+done
+if (( ${#names[@]} == 0 )); then
+    ! present "$custody" || die 'stale render custody with empty recipe'
+    exit 0
+fi
+[[ ! -L $templates && -d $templates ]] || die 'missing or unsafe template directory'
+
+# Only the reserved p0 opener is special; ordinary shell, Go templates, etc.
+# pass through literally. Parse before touching custody, then use the same
+# parser to render. NUL-delimited segments preserve even markerless binary
+# bytes; no template or PEM bytes pass through command substitution.
+slot_pattern='[a-z][a-z0-9-]{0,63}'
+marker_prefix='\{\{[[:space:]]*p0'
+marker='^\{\{p0:(hex|b64|b64url|uuid|json-pem|vapid-public|vapid-private):('"$slot_pattern"')\}\}'
+walk_template() {
+    local name=$1 phase=$2 text nul prefix literal token format slot
+    while :; do
+        nul=no
+        if IFS= read -r -d '' text; then nul=yes; elif [[ -z $text ]]; then break; fi
+        while [[ $text =~ $marker_prefix ]]; do
+            prefix=${BASH_REMATCH[0]}
+            literal=${text%%"$prefix"*}
+            text=${text#"$literal"}
+            [[ $text =~ $marker ]] || die "malformed render marker in $name"
+            token=${BASH_REMATCH[0]} format=${BASH_REMATCH[1]} slot=${BASH_REMATCH[2]}
+            if [[ $phase == render ]]; then printf '%s' "$literal"; fi
+            if [[ $format == vapid-* ]]; then
+                [[ ( $name == mastodon.env || $name == mastodon-migrate.env ) && $slot == mastodon ]] || die "foreign VAPID binding in $name"
+                if [[ $phase == collect ]]; then vapid_refs[$format]=1; else "$vapid_helper" "$site" "${format#vapid-}"; fi
+            elif [[ $format == json-pem ]]; then
+                [[ $name == mail-seed.json && ( $slot == mail-cert || $slot == mail-key ) ]] || die "forbidden PEM marker in $name"
+                if [[ $phase == collect ]]; then
+                    pem_refs[$slot]=1
+                else
+                    json_pem "${slot#mail-}" || die 'cannot escape mail PEM'
+                fi
+            elif [[ $phase == collect ]]; then
+                if [[ ! ${slots[$slot]+present} ]]; then slots[$slot]=1; slot_names+=("$slot"); fi
+            else
+                emit_slot "$format" "$slot" || die "cannot encode slot $slot"
+            fi
+            text=${text#"$token"}
+        done
+        if [[ $phase == render ]]; then
+            printf '%s' "$text"
+            if [[ $nul == yes ]]; then printf '\0'; fi
+        fi
+        [[ $nul == yes ]] || break
+    done < "$templates/$name"
+}
+
+slot_hex() { od -An -v -tx1 -- "$1" | tr -d '[:space:]'; }
+emit_slot() {
+    local path=$custody/slots/$2 hex variant
+    case $1 in
+        hex) slot_hex "$path" ;;
+        b64) openssl base64 -A < "$path" | tr -d '=' ;;
+        b64url) openssl base64 -A < "$path" | tr -d '=' | tr '+/' '-_' ;;
+        uuid)
+            hex=$(slot_hex "$path") || return 1
+            [[ $hex =~ ^[a-f0-9]{64}$ ]] || return 1
+            variant=$(( (16#${hex:16:1} & 3) | 8 ))
+            printf '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
+            ;;
+    esac
+}
+
+# Emit JSON string *contents*, not surrounding quotes. PEM text is ASCII.
+json_pem() {
+    local text nul i byte escape
+    while :; do
+        nul=no
+        if IFS= read -r -d '' text; then nul=yes; elif [[ -z $text ]]; then break; fi
+        [[ $text != *[$'\x80'-$'\xff']* ]] || die 'non-ASCII mail PEM'
+        text=${text//\\/\\\\}; text=${text//\"/\\\"}
+        for (( i=1; i<32; i++ )); do
+            printf -v escape '\\u%04x' "$i"
+            printf -v byte '\\%03o' "$i"; printf -v byte '%b' "$byte"
+            text=${text//"$byte"/"$escape"}
+        done
+        printf '%s' "$text"
+        if [[ $nul == yes ]]; then printf '%s' '\u0000'; else break; fi
+    done < "$site/pki/mail/$1.pem"
+}
+
+for name in "${names[@]}"; do
+    single_file "$templates/$name" || die "missing or unsafe template: $name"
+    walk_template "$name" collect
+done
+if [[ ${vapid_refs[vapid-private]+present} || ${vapid_refs[vapid-public]+present} ]]; then
+    [[ ${vapid_refs[vapid-private]+present} && ${vapid_refs[vapid-public]+present} ]] || die 'incomplete VAPID binding'
+    vapid_helper=$(dirname -- "$0")/site-vapid
+    [[ -x $vapid_helper ]] || vapid_helper=$(dirname -- "$0")/site-vapid.sh
+    if ! present "$custody" && present "$site/site-vapid"; then die 'VAPID custody without original render claim'; fi
+fi
+for pem in mail-cert mail-key; do
+    [[ ${pem_refs[$pem]+present} ]] || continue
+    private_dir "$site/pki" PKI; private_dir "$site/pki/mail" mail-PKI
+    path=$site/pki/mail/${pem#mail-}.pem
+    private_file "$path" 0:0 400 "$pem custody"
+    [[ -s $path ]] || die "empty $pem custody"
+    json_pem "${pem#mail-}" >/dev/null
+done
+
+# The directory is a durable claim, even if an attempt stops before it has
+# generated any slots. Completion binds the recipe, templates, PEMs and every
+# slot (including ones used only by retired bootstrap inputs).
+fresh=no
+if ! present "$custody"; then
+    [[ $initialized == no ]] || die 'missing original render custody'
+    for name in "${names[@]}"; do
+        ! present "$inputs/$name" || die "refusing to replace or adopt existing input: $name"
+    done
+    mkdir -m 0700 -- "$custody"; sync -f "$site"
+    mkdir -m 0700 -- "$custody/slots"; fresh=yes
+    for slot in "${slot_names[@]}"; do
+        (set -C; openssl rand 32 > "$custody/slots/$slot")
+        chmod 0400 -- "$custody/slots/$slot"
+    done
+else
+    private_dir "$custody" render-custody
+    private_file "$custody/complete" 0:0 400 'render completion receipt'
+    for path in "$custody/"*; do
+        [[ $path == "$custody/complete" || $path == "$custody/slots" ]] || die 'unexpected entry in render custody'
+    done
+fi
+if [[ ${vapid_refs[vapid-public]+present} ]]; then
+    # An existing render claim owns the original VAPID key even if preparation has
+    # not yet reached site-id (e.g. still waiting for independent site inputs).
+    if [[ $fresh == yes ]]; then "$vapid_helper" "$site" init no; else "$vapid_helper" "$site" init yes; fi
+fi
+private_dir "$custody/slots" render-slots
+for path in "$custody/slots/"*; do
+    slot=${path##*/}
+    [[ $slot =~ ^$slot_pattern$ && ${slots[$slot]+present} ]] || die 'unexpected slot in render custody'
+done
+declare -A slot_digests seen_digests
+for slot in "${slot_names[@]}"; do
+    path=$custody/slots/$slot
+    private_file "$path" 0:0 400 "slot $slot"
+    [[ $(stat -c '%s' -- "$path") == 32 ]] || die "invalid size for slot $slot"
+    digest=$(sha256sum < "$path"); digest=${digest%% *}
+    [[ ! ${seen_digests[$digest]+present} ]] || die 'duplicate slot values in render custody'
+    seen_digests[$digest]=1; slot_digests[$slot]=$digest
+done
+
+# Hash only via stdin (no filenames in the digest, so a whole-site restore can
+# move). The outer digest covers an ordered list of fixed-size inner digests.
+receipt() {
+    printf 'p0-site-render-v1\n'
+    {
+        sha256sum < "$plan"
+        for name in "${names[@]}"; do sha256sum < "$templates/$name"; done
+        for slot in "${slot_names[@]}"; do printf '%s  -\n' "${slot_digests[$slot]}"; done
+        if [[ ${vapid_refs[vapid-public]+present} ]]; then "$vapid_helper" "$site" public | sha256sum; fi
+        for pem in mail-cert mail-key; do
+            if [[ ${pem_refs[$pem]+present} ]]; then sha256sum < "$site/pki/mail/${pem#mail-}.pem"; fi
+        done
+    } | sha256sum
+}
+expected=$(receipt)
+if [[ $fresh == no ]]; then
+    printf '%s\n' "$expected" | cmp -s -- "$custody/complete" - || die 'render recipe or custody differs from original'
+fi
+
+tmp=
+trap 'if [[ -n $tmp ]]; then rm -f -- "$tmp"; fi' EXIT
+for name in "${names[@]}"; do
+    path=$inputs/$name
+    if [[ $fresh == yes ]]; then
+        tmp=$(mktemp -- "$custody/.output.XXXXXXXX")
+        walk_template "$name" render > "$tmp"
+        chmod "${modes[$name]}" -- "$tmp"; chown -- "${owners[$name]}" "$tmp"
+        # Publish only complete files, with final metadata, and never clobber.
+        ln -T -- "$tmp" "$path"; rm -- "$tmp"; tmp=
+    elif [[ $initialized == yes && ${purposes[$name]} == BOOTSTRAP ]] && ! present "$path"; then
+        "$(dirname -- "$0")/retired-bootstrap" "$site" "$bundle" "$name" "${readers[$name]}"
+        continue  # Never recreate completed one-shot inputs.
+    fi
+    private_file "$path" "${owners[$name]}" "${modes[$name]}" "input $name"
+    walk_template "$name" render | cmp -s -- "$path" - || die "input differs from expected bytes: $name"
+done
+if [[ $fresh == yes ]]; then
+    sync -f "$inputs"; sync -f "$custody"
+    (set -C; printf '%s\n' "$expected" > "$custody/complete")
+    chmod 0400 -- "$custody/complete"; sync -f "$custody"
+fi

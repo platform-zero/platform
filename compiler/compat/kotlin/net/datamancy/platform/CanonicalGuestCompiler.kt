@@ -66,7 +66,9 @@ internal object CanonicalGuestCompiler {
             val inventory = AcquiredInventory(1, "acquired", verified)
             val specs = boot.map { fragment ->
                 val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
-                if (fragment.product != "mastodon-rss-publisher") spec else {
+                if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
+                    it.copy(readiness = HulyRuntime.guestProbe(it.id, it.readiness))
+                }) else if (fragment.product != "mastodon-rss-publisher") spec else {
                     // Canonical guests never publish. A byte-exact P0SITE restore is
                     // indistinguishable from a reboot, so use the declared disabled
                     // command on both first start and subsequent starts.
@@ -101,6 +103,21 @@ internal object CanonicalGuestCompiler {
                     Files.writeString(templates.resolve(name), text)
                 }
             }
+            for ((name, text) in GuestOciSiteInputs.forSelection(boot, inventory, images)) {
+                require(releaseInputs.add(name) && name !in freshEnvs) { "Duplicate artifact-derived release input: $name" }
+                Files.writeString(assets.resolve(name), text)
+            }
+            val rendered = GuestSiteRender.plan(boot)
+            val siteRendered = mutableListOf<GuestSiteRender.File>()
+            for (file in rendered) {
+                require(file.name !in releaseInputs && file.name !in freshEnvs) { "Conflicting payload sources for ${file.name}" }
+                if ("{{p0:" !in file.text && file.name.substringAfterLast('.') in setOf("js","cjs","php","sh","py","rb")) {
+                    releaseInputs += file.name; Files.writeString(assets.resolve(file.name),file.text)
+                } else {
+                    siteRendered += file; Files.writeString(templates.resolve(file.name),file.text)
+                }
+            }
+            val siteNames = siteRendered.map { it.name }.toSet()
             val quadlets = if (processes.isEmpty()) GuestQuadlets(emptyMap(), emptyList()) else RuntimeQuadlets.renderGuest(spec, releaseInputs)
             val units = Files.createDirectory(stage.resolve("units"))
             for ((name, text) in quadlets.files) Files.writeString(units.resolve(name), text)
@@ -112,13 +129,14 @@ internal object CanonicalGuestCompiler {
             lines("services.list", quadlets.services)
             lines("images.tsv", verified.map { "${it.reference}\t${it.imageId}" })
             lines("initializers.tsv", quadlets.initializers.map { (unit, identity) -> "$unit\t$identity" })
-            val pki = CanonicalGuestPki.outputs(boot)
-            val pkiNames = pki.map { it.name }.toSet()
-            require(pkiNames.size == pki.size && pkiNames.none { it in releaseInputs || it in freshEnvs })
-            lines("site-pki.tsv", pki.map { it.row() })
+            val pki = CanonicalGuestPki.plan(loaded.filter { it.taskBytes == null }.associate { it.ref to it.fragment })
+            val pkiNames = pki.outputs.map { it.name }.toSet()
+            require(pkiNames.none { it in releaseInputs || it in freshEnvs || it in siteNames })
+            lines("site-pki.tsv", pki.rows())
+            lines("site-render.tsv", siteRendered.map { it.row() })
             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
-                "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; else -> "site" }}"
+                "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; in siteNames -> "site-render"; else -> "site" }}"
             })
             Files.move(stage, output)
         } finally {

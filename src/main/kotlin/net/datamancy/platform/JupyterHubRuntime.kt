@@ -64,18 +64,52 @@ internal object JupyterHubRuntime {
         result["trust.pem"] = certificates.values.joinToString("") { it.getValue("ca.pem") }
         val tokens = users.associateWith { RuntimePreparation.password() }
         val keys = users.associateWith { RuntimePreparation.password() }
-        result["hub-settings.json"] = buildJsonObject {
-            put("proxyToken", RuntimePreparation.password())
-            put("passwords", buildJsonObject { (users + "outsider").forEach { put(it, RuntimePreparation.password()) } })
-            put("servers", buildJsonObject { users.forEach { user -> put(user, buildJsonObject { put("serverToken", tokens.getValue(user)); put("controlKey", keys.getValue(user)) }) } })
-        }.toString() + "\n"
+        result["hub-settings.json"] = settings(RuntimePreparation.password(), tokens, keys,
+            (users + "outsider").associateWith { RuntimePreparation.password() })
         users.forEach { user ->
             result["$user-control"] = keys.getValue(user) + "\n"
-            result["$user.env"] = """
+            result["$user.env"] = workerEnvironment(user, tokens.getValue(user))
+        }
+        result["hub.env"] = controllerEnvironment()
+        result["web.env"] = webEnvironment()
+        result["hub-agent.py"] = resource("hub-agent.py")
+        result["hub-config.py"] = resource("hub-config.py")
+        result["notebook.py"] = workerNotebookConfig()
+        result["caddyfile"] = hubCaddyfile() + users.joinToString("\n") { user -> """
+            https://$user.hub:8443 {
+              tls /run/secrets/web.pem /run/secrets/web-key.pem
+              @foreignOrigin {
+                header Origin *
+                not header Origin https://$user.hub:8443
+              }
+              route {
+                respond @foreignOrigin "Forbidden" 403
+                handle /user/$user/* {
+                  reverse_proxy controller:8000
+                }
+                handle {
+                  respond "Forbidden" 403
+                }
+              }
+            }
+        """.trimIndent() } + "\n"
+        return result
+    }
+
+    private fun settings(proxyToken: String, tokens: Map<String, String>, keys: Map<String, String>,
+        passwords: Map<String, String>): String = buildJsonObject {
+        put("proxyToken", proxyToken)
+        put("passwords", buildJsonObject { passwords.forEach { (user, password) -> put(user, password) } })
+        put("servers", buildJsonObject { users.forEach { user -> put(user, buildJsonObject {
+            put("serverToken", tokens.getValue(user)); put("controlKey", keys.getValue(user))
+        }) } })
+    }.toString() + "\n"
+
+    private fun workerEnvironment(user: String, token: String): String = """
                 HOME=/home/jovyan
                 SSL_CERT_FILE=/run/secrets/trust.pem
                 REQUESTS_CA_BUNDLE=/run/secrets/trust.pem
-                JUPYTERHUB_API_TOKEN=${tokens.getValue(user)}
+                JUPYTERHUB_API_TOKEN=$token
                 JUPYTERHUB_API_URL=https://hub:8443/hub/api
                 JUPYTERHUB_ACTIVITY_URL=https://hub:8443/hub/api/users/$user/activity
                 JUPYTERHUB_BASE_URL=/
@@ -95,13 +129,8 @@ internal object JupyterHubRuntime {
                 JUPYTERHUB_DEFAULT_URL=/lab
                 JUPYTERHUB_DISABLE_USER_CONFIG=1
             """.trimIndent() + "\n"
-        }
-        result["hub.env"] = controllerEnvironment()
-        result["web.env"] = webEnvironment()
-        result["hub-agent.py"] = resource("hub-agent.py")
-        result["hub-config.py"] = resource("hub-config.py")
-        result["notebook.py"] = workerNotebookConfig()
-        result["caddyfile"] = """
+
+    private fun hubCaddyfile(): String = """
             {
               admin off
               auto_https off
@@ -124,25 +153,34 @@ internal object JupyterHubRuntime {
               reverse_proxy controller:8081
             }
         """.trimIndent() + "\n"
-        result["caddyfile"] = result.getValue("caddyfile") + users.joinToString("\n") { user -> """
-            https://$user.hub:8443 {
-              tls /run/secrets/web.pem /run/secrets/web-key.pem
-              @foreignOrigin {
-                header Origin *
-                not header Origin https://$user.hub:8443
-              }
-              route {
-                respond @foreignOrigin "Forbidden" 403
-                handle /user/$user/* {
-                  reverse_proxy controller:8000
-                }
-                handle {
-                  respond "Forbidden" 403
-                }
-              }
+
+    fun guestSiteInputs(notebooks: String, hex: (String) -> String): Map<String, String> {
+        val tokens = users.associateWith { hex("jupyterhub-$it-server") }
+        val keys = users.associateWith { hex("jupyterhub-$it-control") }
+        val source = resource("hub-config.py")
+        val fixtureAuth = "class FixtureAuthenticator(Authenticator):"
+        val spawner = "class FixedContainerSpawner(Spawner):"
+        require(fixtureAuth in source && spawner in source.substringAfter(fixtureAuth))
+        val config = "\"\"\"Native Hub with fixed worker endpoints and closed human authentication.\"\"\"\n" +
+            source.substringAfter('\n').substringBefore(fixtureAuth).replace("import hmac\n", "") +
+            "class ClosedAuthenticator(Authenticator):\n    async def authenticate(self, handler, data):\n        return None\n\n\n" +
+            spawner + source.substringAfter(spawner)
+        return buildMap {
+            put("jupyterhub-hub-config.py", canonicalHubConfig(config, notebooks)
+                .replace("    FixtureAuthenticator.identities = settings['passwords']\n", "")
+                .replace("= FixtureAuthenticator", "= ClosedAuthenticator")
+                .replace("c.Authenticator.allowed_users = set(settings['passwords'])",
+                    "c.Authenticator.allowed_users = set()\n    c.Authenticator.allow_all = False\n    c.Authenticator.allow_existing_users = False"))
+            put("jupyterhub-hub-settings.json", settings(hex("jupyterhub-proxy"), tokens, keys, emptyMap()))
+            put("jupyterhub-hub-agent.py", resource("hub-agent.py")
+                .replace("socket.gethostbyname('controller')", "socket.gethostbyname('hub-controller')"))
+            put("jupyterhub-caddyfile", canonicalCaddyfile(hubCaddyfile(), notebooks))
+            for (worker in users) {
+                put("jupyterhub-$worker-control", keys.getValue(worker) + "\n")
+                put("jupyterhub-$worker.env", canonicalWorkerEnvironment(workerEnvironment(worker, tokens.getValue(worker)), notebooks)
+                    .replace("JUPYTERHUB_HOST=https://hub:8443\n", "JUPYTERHUB_HOST=https://$notebooks\n"))
             }
-        """.trimIndent() } + "\n"
-        return result
+        }
     }
     /** One native Hub and two preallocated, separately owned single-user homes. No shared SQL/cache clone. */
     fun canonicalFragment(inventory: AcquiredInventory, name: String): CanonicalProviderFragment {
@@ -197,27 +235,30 @@ internal object JupyterHubRuntime {
         } else original.getValue("hub-settings.json")
         return ((original + ("hub-settings.json" to settings)).mapKeys { (file, _) -> "jupyterhub-$file" } +
             ("jupyterhub-ca.pem" to requireNotNull(hubCa))).mapValues { (name, content) -> when (name) {
-            "jupyterhub-caddyfile" -> content
-                .replace(Regex("(?m)^\\s*@notebooks path /user /user/\\*\\n\\s*respond @notebooks \\\"Use the isolated notebook origin\\\" 403\\n"), "")
-                .replace("reverse_proxy controller:8081", "reverse_proxy hub-controller:8000 {\n" +
-                    "                header_up Host $notebooks\n" +
-                    "                header_up X-Forwarded-Host $notebooks\n" +
-                    "                header_up X-Forwarded-Proto https\n" +
-                    "              }")
-                .replace("not header Origin https://hub:8443", "not header Origin https://$notebooks")
-            "jupyterhub-hub-config.py" -> (if (onDemandGeneration != null) resource("hub-config-r9.py") else content)
-                .replace("c.JupyterHub.public_url = 'https://hub:8443/'",
-                    "c.JupyterHub.public_url = 'https://$notebooks/'")
-                .replace("c.JupyterHub.subdomain_host = 'https://hub:8443'",
-                    "c.JupyterHub.subdomain_host = ''")
-            "jupyterhub-alice.env", "jupyterhub-bob.env" -> content
-                .replace("https://alice.hub:8443/", "https://$notebooks/")
-                .replace("https://bob.hub:8443/", "https://$notebooks/")
-                .replace("JUPYTERHUB_PUBLIC_HUB_URL=https://hub:8443/hub/",
-                    "JUPYTERHUB_PUBLIC_HUB_URL=https://$notebooks/hub/")
+            "jupyterhub-caddyfile" -> canonicalCaddyfile(content, notebooks)
+            "jupyterhub-hub-config.py" -> canonicalHubConfig(
+                if (onDemandGeneration != null) resource("hub-config-r9.py") else content, notebooks)
+            "jupyterhub-alice.env", "jupyterhub-bob.env" -> canonicalWorkerEnvironment(content, notebooks)
             else -> content
         } }
     }
+
+    private fun canonicalCaddyfile(content: String, notebooks: String) = content
+        .replace(Regex("(?m)^\\s*@notebooks path /user /user/\\*\\n\\s*respond @notebooks \\\"Use the isolated notebook origin\\\" 403\\n"), "")
+        .replace("reverse_proxy controller:8081", "reverse_proxy hub-controller:8000 {\n" +
+            "                header_up Host $notebooks\n" +
+            "                header_up X-Forwarded-Host $notebooks\n" +
+            "                header_up X-Forwarded-Proto https\n" +
+            "              }")
+        .replace("not header Origin https://hub:8443", "not header Origin https://$notebooks")
+
+    private fun canonicalHubConfig(content: String, notebooks: String) = content
+        .replace("c.JupyterHub.public_url = 'https://hub:8443/'", "c.JupyterHub.public_url = 'https://$notebooks/'")
+        .replace("c.JupyterHub.subdomain_host = 'https://hub:8443'", "c.JupyterHub.subdomain_host = ''")
+
+    private fun canonicalWorkerEnvironment(content: String, notebooks: String) = users.fold(content) { env, worker ->
+        env.replace("https://$worker.hub:8443/", "https://$notebooks/")
+    }.replace("JUPYTERHUB_PUBLIC_HUB_URL=https://hub:8443/hub/", "JUPYTERHUB_PUBLIC_HUB_URL=https://$notebooks/hub/")
 
     fun coldRestoreFragment(fresh: CanonicalProviderFragment): CanonicalProviderFragment {
         require(fresh.product == "jupyterhub" && fresh.spec.processes.none { it.oneShot } &&

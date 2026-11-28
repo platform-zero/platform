@@ -52,9 +52,39 @@ internal object FireflyRuntime {
         val key = Base64.getEncoder().encodeToString(java.util.HexFormat.of().parseHex(password()))
         return mapOf("postgres.env" to "POSTGRES_PASSWORD=$postgres\n",
             "database-init.env" to "POSTGRES_PASSWORD=$postgres\nFIREFLY_PASSWORD=$database\n",
-            "firefly.env" to "APP_ENV=production\nAPP_DEBUG=false\nAPP_KEY=base64:$key\nAPP_URL=http://firefly:8080\nSITE_OWNER=fixture@localhost.invalid\nDB_CONNECTION=pgsql\nDB_HOST=postgres\nDB_PORT=5432\nDB_DATABASE=firefly\nDB_USERNAME=firefly\nDB_PASSWORD=$database\nPGSQL_SSL_MODE=disable\nCACHE_STORE=file\nSESSION_DRIVER=file\nCOOKIE_SECURE=false\nCOOKIE_SAMESITE=lax\nAUTHENTICATION_GUARD=web\nMAIL_MAILER=array\nLOG_CHANNEL=stderr\nAPP_LOG_LEVEL=warning\nTZ=UTC\nDEFAULT_LANGUAGE=en_US\nDEFAULT_LOCALE=en_US\nFIREFLY_III_PATH=/var/www/html\nP0V3_FIXTURE_PASSWORD=${password()}\n",
+            "firefly.env" to appEnv("base64:$key", "http://firefly:8080", "fixture@localhost.invalid",
+                "postgres", "firefly", database, tls = false, remoteSubjects = false) +
+                "P0V3_FIXTURE_PASSWORD=${password()}\n",
             "health.php" to healthPhp(), "fpm.conf" to fpmConf(), "nginx.conf" to nginxConf())
     }
+
+    internal fun appEnv(appKey: String, origin: String, siteOwner: String, databaseHost: String,
+        dbUser: String, dbPassword: String, tls: Boolean, remoteSubjects: Boolean): String = """
+        APP_ENV=production
+        APP_DEBUG=false
+        APP_KEY=$appKey
+        APP_URL=$origin
+        SITE_OWNER=$siteOwner
+        DB_CONNECTION=pgsql
+        DB_HOST=$databaseHost
+        DB_PORT=5432
+        DB_DATABASE=firefly
+        DB_USERNAME=$dbUser
+        DB_PASSWORD=$dbPassword
+        PGSQL_SSL_MODE=${if (tls) "verify-full" else "disable"}
+        CACHE_STORE=file
+        SESSION_DRIVER=file
+        COOKIE_SECURE=$tls
+        COOKIE_SAMESITE=lax
+        AUTHENTICATION_GUARD=${if (remoteSubjects) "remote_user_guard" else "web"}
+        MAIL_MAILER=array
+        LOG_CHANNEL=stderr
+        APP_LOG_LEVEL=warning
+        TZ=UTC
+        DEFAULT_LANGUAGE=en_US
+        DEFAULT_LOCALE=en_US
+        FIREFLY_III_PATH=/var/www/html
+    """.trimIndent() + "\n"
 
     fun healthPhp(): String = "<?php http_response_code(200); echo 'ready';\n"
 

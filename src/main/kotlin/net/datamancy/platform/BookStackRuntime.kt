@@ -135,7 +135,49 @@ internal object BookStackRuntime {
             setOf(runtimePassword, migrationPassword, oidcClientSecret, initialAdminPassword).size == 4)
         require(appKey.matches(Regex("base64:[A-Za-z0-9+/]{43}=")) &&
             runCatching { java.util.UUID.fromString(originalOwnerId).toString() == originalOwnerId }.getOrDefault(false))
-        fun env(username: String, password: String) = """
+        fun env(username: String, password: String) = releaseAppEnv(origin, issuer, appKey, oidcClientSecret, username, password)
+        require((freshApi == null && generation == null && outsiderGrant == null) ||
+            (freshApi?.bookstackApiId != null && freshApi.bookstackApiSecret != null &&
+                generation?.matches(Regex("q-[a-f0-9]{12}")) == true &&
+                (outsiderGrant == null || outsiderGrant.subjectUuid != originalOwnerId)))
+        val apiSource = freshApi?.let { FreshBookstackApiSource.inputs(it, outsiderGrant) }.orEmpty()
+        return mapOf("bookstack-runtime.env" to env("bookstack_runtime", runtimePassword),
+            "bookstack-migration.env" to env("bookstack_migrate", migrationPassword) +
+                "P0V3_OWNER_SUB=$originalOwnerId\nP0V3_INITIAL_ADMIN_PASSWORD=$initialAdminPassword\n" +
+                (if (freshApi == null) "" else apiSource.getValue("bookstack-api-grant.env") +
+                    "P0V3_GENERATION=$generation\n"),
+            "bookstack-fpm.conf" to releaseFpmConf(freshApi != null),
+            "bookstack-health.php" to FireflyRuntime.healthPhp(),
+            "bookstack-closed-registration.php" to closedRegistrationPhp(),
+            "bookstack-nginx.conf" to releaseNginxConf(),
+            "bookstack-admin.php" to """
+                <?php
+                require '/app/www/vendor/autoload.php';
+                ${'$'}app = require '/app/www/bootstrap/app.php';
+                ${'$'}app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+                ${'$'}code = Illuminate\Support\Facades\Artisan::call('bookstack:create-admin', [
+                    '--initial' => true, '--email' => 'owner@localhost.invalid', '--name' => 'Original owner',
+                    '--external-auth-id' => getenv('P0V3_OWNER_SUB'),
+                    '--password' => getenv('P0V3_INITIAL_ADMIN_PASSWORD'), '--no-interaction' => true
+                ]);
+                if (${'$'}code !== 0 || BookStack\Users\Models\User::where('email', 'admin@admin.com')->exists()) exit(1);
+            """.trimIndent() + "\n") + (if (freshApi == null) emptyMap() else mapOf(
+            "bookstack-api.php" to apiSource.getValue("bookstack-api.php")))
+    }
+
+    // No initial admin, migration environment, or API grants without real actor enrollment.
+    internal fun guestInputs(origin: String, issuer: String, appKey: String, oidcClientSecret: String,
+        runtimePassword: String): Map<String, String> = mapOf(
+        "bookstack-runtime.env" to releaseAppEnv(origin, issuer, appKey, oidcClientSecret,
+            "bookstack_runtime", runtimePassword),
+        "bookstack-fpm.conf" to releaseFpmConf(identityCa = true))
+
+    private fun releaseFpmConf(identityCa: Boolean): String = FireflyRuntime.fpmConf() + (if (!identityCa) "" else
+        "php_admin_value[curl.cainfo] = /run/secrets/identity-ca.pem\n" +
+            "php_admin_value[openssl.cafile] = /run/secrets/identity-ca.pem\n")
+
+    private fun releaseAppEnv(origin: String, issuer: String, appKey: String, oidcClientSecret: String,
+        username: String, password: String): String = """
             APP_ENV=production
             APP_DEBUG=false
             APP_KEY=$appKey
@@ -162,39 +204,6 @@ internal object BookStackRuntime {
             SESSION_SECURE_COOKIE=true
             APP_TIMEZONE=UTC
         """.trimIndent() + "\n"
-        require((freshApi == null && generation == null && outsiderGrant == null) ||
-            (freshApi?.bookstackApiId != null && freshApi.bookstackApiSecret != null &&
-                generation?.matches(Regex("q-[a-f0-9]{12}")) == true &&
-                (outsiderGrant == null || outsiderGrant.subjectUuid != originalOwnerId)))
-        val apiSource = freshApi?.let { FreshBookstackApiSource.inputs(it, outsiderGrant) }.orEmpty()
-        return mapOf("bookstack-runtime.env" to env("bookstack_runtime", runtimePassword),
-            "bookstack-migration.env" to env("bookstack_migrate", migrationPassword) +
-                "P0V3_OWNER_SUB=$originalOwnerId\nP0V3_INITIAL_ADMIN_PASSWORD=$initialAdminPassword\n" +
-                (if (freshApi == null) "" else apiSource.getValue("bookstack-api-grant.env") +
-                    "P0V3_GENERATION=$generation\n"),
-            // The selected Keycloak issuer at auth.datamancy.net is served by
-            // this generation's private identity leaf, not a public ACME leaf.
-            // Keep its CA separate from MariaDB's explicitly scoped TLS CA.
-            "bookstack-fpm.conf" to FireflyRuntime.fpmConf() + (if (freshApi == null) "" else
-                "php_admin_value[curl.cainfo] = /run/secrets/identity-ca.pem\n" +
-                "php_admin_value[openssl.cafile] = /run/secrets/identity-ca.pem\n"),
-            "bookstack-health.php" to FireflyRuntime.healthPhp(),
-            "bookstack-closed-registration.php" to closedRegistrationPhp(),
-            "bookstack-nginx.conf" to releaseNginxConf(),
-            "bookstack-admin.php" to """
-                <?php
-                require '/app/www/vendor/autoload.php';
-                ${'$'}app = require '/app/www/bootstrap/app.php';
-                ${'$'}app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-                ${'$'}code = Illuminate\Support\Facades\Artisan::call('bookstack:create-admin', [
-                    '--initial' => true, '--email' => 'owner@localhost.invalid', '--name' => 'Original owner',
-                    '--external-auth-id' => getenv('P0V3_OWNER_SUB'),
-                    '--password' => getenv('P0V3_INITIAL_ADMIN_PASSWORD'), '--no-interaction' => true
-                ]);
-                if (${'$'}code !== 0 || BookStack\Users\Models\User::where('email', 'admin@admin.com')->exists()) exit(1);
-            """.trimIndent() + "\n") + (if (freshApi == null) emptyMap() else mapOf(
-            "bookstack-api.php" to apiSource.getValue("bookstack-api.php")))
-    }
 
     fun closedRegistrationPhp(): String = """
         <?php

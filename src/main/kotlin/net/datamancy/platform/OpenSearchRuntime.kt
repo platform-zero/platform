@@ -72,16 +72,12 @@ internal object OpenSearchRuntime {
             }
         require(generated.keys == setOf("ca.pem", "node.pem", "node-key.pem", "admin.pem",
             "admin-key.pem", "reader.pem", "reader-key.pem"))
-        val baseline = canonicalInputs(generated.filterKeys { it !in setOf("reader.pem", "reader-key.pem") })
-        return baseline + mapOf(
-            "opensearch-reader.pem" to generated.getValue("reader.pem"),
-            "opensearch-reader-key.pem" to generated.getValue("reader-key.pem"),
-            "opensearch-roles.yml" to (baseline.getValue("opensearch-roles.yml") +
-                "caddy_reader:\n  cluster_permissions: ['cluster:monitor/main', 'cluster:monitor/health']\n" +
-                "  index_permissions:\n    - index_patterns: ['*']\n      allowed_actions: ['read']\n  tenant_permissions: []\n"),
-            "opensearch-roles-mapping.yml" to (baseline.getValue("opensearch-roles-mapping.yml") +
-                "caddy_reader:\n  users: ['p0v3-caddy-reader']\n"))
+        return (generated + configurationInputs(freshReader = true)).mapKeys { (key, _) -> "opensearch-$key" }
     }
+
+    // Release owns search.env; the site PKI provisioner owns the TLS inputs.
+    fun guestSiteInputs(): Map<String, String> = configurationInputs(freshReader = true)
+        .filterKeys { it != "search.env" }.mapKeys { (key, _) -> "opensearch-$key" }
     fun coldRestoreFragment(fresh: CanonicalProviderFragment): CanonicalProviderFragment {
         require(fresh.product == "opensearch" && fresh.spec.store == RuntimeStore.CANONICAL_V2 &&
             fresh.spec.processes.map { it.id }.toSet() ==
@@ -99,7 +95,16 @@ internal object OpenSearchRuntime {
 
     fun inputs(certificates: Map<String, String>): Map<String, String> {
         require(certificates.keys == setOf("ca.pem", "node.pem", "node-key.pem", "admin.pem", "admin-key.pem"))
-        return certificates + mapOf(
+        return certificates + configurationInputs(freshReader = false)
+    }
+
+    private fun configurationInputs(freshReader: Boolean): Map<String, String> {
+        val readerRole = if (freshReader)
+            "caddy_reader:\n  cluster_permissions: ['cluster:monitor/main', 'cluster:monitor/health']\n" +
+                "  index_permissions:\n    - index_patterns: ['*']\n      allowed_actions: ['read']\n  tenant_permissions: []\n"
+            else ""
+        val readerMapping = if (freshReader) "caddy_reader:\n  users: ['p0v3-caddy-reader']\n" else ""
+        return mapOf(
             "search.env" to runtimeEnv(),
             "admin.env" to "OPENSEARCH_JAVA_HOME=/usr/share/opensearch/jdk\nJAVA_OPTS=-Xms64m -Xmx256m\n",
             "opensearch.yml" to """
@@ -145,8 +150,8 @@ internal object OpenSearchRuntime {
                         authentication_backend:
                           type: noop
             """.trimIndent() + "\n",
-            "roles.yml" to "_meta:\n  type: roles\n  config_version: 2\nnode_health:\n  cluster_permissions: ['cluster:monitor/health']\n  index_permissions: []\n  tenant_permissions: []\n",
-            "roles-mapping.yml" to "_meta:\n  type: rolesmapping\n  config_version: 2\nnode_health:\n  users: ['opensearch']\n",
+            "roles.yml" to "_meta:\n  type: roles\n  config_version: 2\nnode_health:\n  cluster_permissions: ['cluster:monitor/health']\n  index_permissions: []\n  tenant_permissions: []\n" + readerRole,
+            "roles-mapping.yml" to "_meta:\n  type: rolesmapping\n  config_version: 2\nnode_health:\n  users: ['opensearch']\n" + readerMapping,
             "internal-users.yml" to "_meta:\n  type: internalusers\n  config_version: 2\n")
     }
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "opensearch", store: RuntimeStore = RuntimeStore.LEGACY): Path =

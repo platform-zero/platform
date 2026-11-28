@@ -134,29 +134,50 @@ internal object SogoRuntime {
         return web + mapOf(
             "db.pem" to db.getValue("web.pem"), "db-key.pem" to db.getValue("web-key.pem"), "db-ca.pem" to db.getValue("ca.pem"),
             "bootstrap.env" to "PGHOST=database\nPGDATABASE=postgres\nPGUSER=initializer\nPGPASSWORD=$initializer\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/db-ca.pem\nSOGO_PASSWORD=$password\n" + users.entries.joinToString("") { "${it.key.uppercase()}_PASSWORD=${it.value}\n" },
-            "sogo.env" to "HOME=/home/sogo\nUSER=sogo\nLOGNAME=sogo\nTZ=UTC\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/db-ca.pem\nLD_LIBRARY_PATH=/usr/local/lib/sogo:/usr/local/lib:/usr/lib\nLD_PRELOAD=/usr/lib/x86_64-linux-gnu/libssl.so.3\n",
+            "sogo.env" to databaseEnvironment(),
             "web.env" to webEnvironment(),
             "setup.sql" to """
                 \getenv app_password SOGO_PASSWORD
                 \getenv alice ALICE_PASSWORD
                 \getenv bob BOB_PASSWORD
                 \getenv outsider OUTSIDER_PASSWORD
-                CREATE ROLE sogo LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'app_password';
-                CREATE DATABASE sogo;
-                REVOKE CONNECT ON DATABASE sogo FROM PUBLIC;
-                GRANT CONNECT ON DATABASE sogo TO sogo;
-                \connect sogo
-                CREATE EXTENSION pgcrypto;
-                GRANT USAGE, CREATE ON SCHEMA public TO sogo;
-                CREATE TABLE users (c_uid varchar(64) PRIMARY KEY, c_name varchar(64) UNIQUE NOT NULL, c_password text NOT NULL, c_cn varchar(128) NOT NULL, mail varchar(128) NOT NULL);
+            """.trimIndent() + "\n" + databaseSetup(fixturePgcrypto = true) + """
                 INSERT INTO users VALUES
                   ('alice','alice',crypt(:'alice',gen_salt('bf',12)),'Synthetic Alice','alice@$domain'),
                   ('bob','bob',crypt(:'bob',gen_salt('bf',12)),'Synthetic Bob','bob@$domain'),
                   ('outsider','outsider',crypt(:'outsider',gen_salt('bf',12)),'Synthetic Outsider','outsider@$domain');
-                GRANT SELECT ON users TO sogo;
-                ALTER ROLE initializer PASSWORD NULL NOLOGIN;
-            """.trimIndent() + "\n",
-            "sogo.conf" to """
+            """.trimIndent() + "\n" + directoryGrant + "ALTER ROLE initializer PASSWORD NULL NOLOGIN;\n",
+            "sogo.conf" to configuration(password, domain, mailEnabled),
+            "apache.conf" to apacheConfig(mailEnabled))
+    }
+
+    private fun databaseEnvironment(): String =
+        "HOME=/home/sogo\nUSER=sogo\nLOGNAME=sogo\nTZ=UTC\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/db-ca.pem\nLD_LIBRARY_PATH=/usr/local/lib/sogo:/usr/local/lib:/usr/lib\nLD_PRELOAD=/usr/lib/x86_64-linux-gnu/libssl.so.3\n"
+
+    private const val directoryGrant = "GRANT SELECT ON users TO sogo;\n"
+
+    private fun databaseSetup(fixturePgcrypto: Boolean = false): String = """
+        CREATE ROLE sogo LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'app_password';
+        CREATE DATABASE sogo;
+        REVOKE CONNECT ON DATABASE sogo FROM PUBLIC;
+        GRANT CONNECT ON DATABASE sogo TO sogo;
+        \connect sogo
+    """.trimIndent() + "\n" + (if (fixturePgcrypto) "CREATE EXTENSION pgcrypto;\n" else "") + """
+        GRANT USAGE, CREATE ON SCHEMA public TO sogo;
+        CREATE TABLE users (c_uid varchar(64) PRIMARY KEY, c_name varchar(64) UNIQUE NOT NULL, c_password text NOT NULL, c_cn varchar(128) NOT NULL, mail varchar(128) NOT NULL);
+    """.trimIndent() + "\n"
+
+    internal fun siteInputs(postgresAdmin: String, password: String, domain: String, groupware: String): Map<String, String> =
+        mapOf(
+            "sogo-db-admin.env" to "PGHOST=postgres\nPGDATABASE=postgres\nPGUSER=postgres\nPGPASSWORD=$postgresAdmin\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\nSOGO_PASSWORD=$password\n",
+            "sogo-setup.sql" to "\\getenv app_password SOGO_PASSWORD\n" + databaseSetup() + directoryGrant,
+            "sogo.env" to databaseEnvironment() + "SOGO_DB_PASSWORD=$password\n",
+            "sogo.conf" to configuration(password, domain, mailEnabled = true, database = "postgres", cache = "memcached",
+                webHost = groupware, directoryName = "Private directory"),
+            "sogo-apache.conf" to apacheConfig(mailEnabled = true, siteHost = groupware))
+
+    private fun configuration(password: String, domain: String, mailEnabled: Boolean, database: String = "database",
+        cache: String = "cache", webHost: String = "groupware", directoryName: String = "Synthetic directory"): String = """
                 {
                   SOGoTimeZone = "UTC";
                   SOGoLanguage = "English";
@@ -180,27 +201,47 @@ internal object SogoRuntime {
                   SOGoSieveScriptsEnabled = NO;
                   SOGoVacationEnabled = NO;
                   SOGoForwardEnabled = NO;
-                  SOGoMemcachedHost = "cache:11211";
-                  SOGoProfileURL = "postgresql://sogo:$password@database:5432/sogo/sogo_user_profile";
-                  OCSFolderInfoURL = "postgresql://sogo:$password@database:5432/sogo/sogo_folder_info";
-                  OCSSessionsFolderURL = "postgresql://sogo:$password@database:5432/sogo/sogo_sessions_folder";
-                  OCSAdminURL = "postgresql://sogo:$password@database:5432/sogo/sogo_admin";
-                  SOGoUserSources = ({ type = sql; id = directory; displayName = "Synthetic directory"; viewURL = "postgresql://sogo:$password@database:5432/sogo/users"; canAuthenticate = YES; isAddressBook = YES; userPasswordAlgorithm = crypt; });
+                  SOGoMemcachedHost = "$cache:11211";
+                  SOGoProfileURL = "postgresql://sogo:$password@$database:5432/sogo/sogo_user_profile";
+                  OCSFolderInfoURL = "postgresql://sogo:$password@$database:5432/sogo/sogo_folder_info";
+                  OCSSessionsFolderURL = "postgresql://sogo:$password@$database:5432/sogo/sogo_sessions_folder";
+                  OCSAdminURL = "postgresql://sogo:$password@$database:5432/sogo/sogo_admin";
+                  SOGoUserSources = ({ type = sql; id = directory; displayName = "$directoryName"; viewURL = "postgresql://sogo:$password@$database:5432/sogo/users"; canAuthenticate = YES; isAddressBook = YES; userPasswordAlgorithm = crypt; });
                   WOPort = "0.0.0.0:20000";
-                  WOHttpAllowHost = ("127.0.0.1", "groupware");
+                  WOHttpAllowHost = ("127.0.0.1", "$webHost");
                   WOWorkersCount = 1;
                   WOSessionTimeOut = 15;
                   SOGoMaximumPingInterval = 30;
                   SOGoMaximumSyncInterval = 30;
                   SOGoMaximumSyncResponseSize = 1024;
                 }
-            """.trimIndent() + "\n",
-            "apache.conf" to """
+            """.trimIndent() + "\n"
+
+    private fun apacheConfig(mailEnabled: Boolean, siteHost: String? = null): String {
+        val host = siteHost ?: "groupware"
+        val authority = siteHost ?: "groupware:8443"
+        val hostPattern = authority.replace(".", "[.]")
+        // The fragment's native curl uses the internal name. Admit just the existing
+        // SOGo readiness GET from this container, not a second browser origin.
+        val hostChecks = if (siteHost == null) "RewriteCond %{HTTP_HOST} !^$hostPattern${'$'} [NC]\n" +
+            "  RewriteRule ^ - [R=421,L]" else """
+            RewriteCond %{HTTP_HOST} !^$hostPattern${'$'} [NC]
+            RewriteCond %{HTTP_HOST} !^groupware:8443${'$'} [NC]
+            RewriteRule ^ - [R=421,L]
+            RewriteCond %{HTTP_HOST} ^groupware:8443${'$'} [NC]
+            RewriteCond %{REMOTE_ADDR} !^127[.]0[.]0[.]1${'$'}
+            RewriteCond %{REMOTE_ADDR}:%{SERVER_ADDR} !^(.+):\1${'$'}
+            RewriteRule ^ - [R=421,L]
+            RewriteCond %{HTTP_HOST} ^groupware:8443${'$'} [NC]
+            RewriteCond %{REQUEST_METHOD}:%{REQUEST_URI}:%{QUERY_STRING}:%{HTTP:Origin} !^GET:/SOGo/::${'$'}
+            RewriteRule ^ - [R=421,L]
+        """.trimIndent().replace("\n", "\n  ")
+        return """
                 ServerRoot /etc/apache2
                 DefaultRuntimeDir /tmp
                 PidFile /tmp/apache.pid
                 Listen 8443
-                ServerName groupware:8443
+                ServerName $authority
                 LoadModule mpm_event_module /usr/lib/apache2/modules/mod_mpm_event.so
                 LoadModule authz_core_module /usr/lib/apache2/modules/mod_authz_core.so
                 LoadModule authz_host_module /usr/lib/apache2/modules/mod_authz_host.so
@@ -230,10 +271,9 @@ internal object SogoRuntime {
                   SSLCertificateKeyFile /run/secrets/web-key.pem
                   SSLStrictSNIVHostCheck On
                   RewriteEngine On
-                  RewriteCond %{HTTP_HOST} !^groupware:8443${'$'} [NC]
-                  RewriteRule ^ - [R=421,L]
+                  @@HOST_CHECKS@@
                   RewriteCond %{HTTP:Origin} !^${'$'}
-                  RewriteCond %{HTTP:Origin} !^https://groupware:8443${'$'} [NC]
+                  RewriteCond %{HTTP:Origin} !^https://$hostPattern${'$'} [NC]
                   RewriteRule ^ - [F,L]
                   ${if (mailEnabled) "# Private authenticated mail is enabled in this separate composite only" else "RewriteRule ^/SOGo/so/[^/]+/Mail(?:/|${'$'}) - [R=503,L]"}
                   RedirectMatch ^/${'$'} /SOGo/
@@ -252,16 +292,20 @@ internal object SogoRuntime {
                     Require all granted
                   </Directory>
                   RequestHeader unset x-webobjects-remote-user
-                  RequestHeader set x-webobjects-server-port 8443
-                  RequestHeader set x-webobjects-server-name groupware
-                  RequestHeader set x-webobjects-server-url https://groupware:8443
+                  RequestHeader set x-webobjects-server-port ${if (siteHost == null) 8443 else 443}
+                  RequestHeader set x-webobjects-server-name $host
+                  RequestHeader set x-webobjects-server-url https://$authority
                   RequestHeader set x-webobjects-server-protocol HTTP/1.0
                   ProxyPass /SOGo http://sogod:20000/SOGo retry=0 connectiontimeout=5 timeout=60
                   ProxyPassReverse /SOGo http://sogod:20000/SOGo
                 </VirtualHost>
-            """.trimIndent() + "\n"
-        )
+            """.trimIndent().replace("@@HOST_CHECKS@@", hostChecks).let { config ->
+            if (siteHost == null) config else config
+                .replace("<VirtualHost *:8443>\n", "<VirtualHost *:8443>\n  ServerAlias groupware\n")
+                .replace("  ProxyPreserveHost On\n", "  ProxyPreserveHost On\n  RequestHeader set Host $host\n")
+        } + "\n"
     }
+
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "sogo", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
 }

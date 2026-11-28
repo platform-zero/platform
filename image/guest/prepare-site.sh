@@ -136,6 +136,7 @@ if [[ -f /etc/containers/systemd/p0v3-vm-caddy.container ]] &&
 if [[ -f /etc/containers/systemd/p0v3-vm-valkey.container && ! -s $bundle/initializers.tsv ]]; then prepare_valkey; fi
 # Issue fresh identities (or verify their original custody and outputs) before checking readiness.
 /usr/libexec/p0/site-pki "$site" "$bundle" "$initialized"
+/usr/libexec/p0/site-render "$site" "$bundle" "$initialized"
 missing=()
 while IFS=$'\t' read -r file owner purpose consumers source; do
     [[ $file =~ ^[a-z][a-z0-9.-]{0,79}$ && $owner =~ ^[a-z][a-z0-9-]{0,39}$ &&
@@ -143,7 +144,7 @@ while IFS=$'\t' read -r file owner purpose consumers source; do
     case ${source:-site} in
         release) [[ -f $bundle/release-inputs/$file && ! -L $bundle/release-inputs/$file ]] || die "missing release input: $file"; continue ;;
         fresh-env) prepare_fresh_env "$file" ;;
-        site|site-pki) ;;
+        site|site-pki|site-render) ;;
         *) die "unknown source for input $file: $source" ;;
     esac
     # The RSS ledger is an output, not a site seed. Its ordered handoff runs

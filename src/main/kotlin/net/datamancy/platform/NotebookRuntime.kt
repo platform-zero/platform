@@ -53,9 +53,10 @@ internal object NotebookRuntime {
 
     fun inputs(token: () -> String = RuntimePreparation::password): Map<String, String> {
         val secret = token(); require(secret.matches(Regex("[a-f0-9]{64}")))
-        return mapOf("notebook.env" to "HOME=/home/jovyan\nP0V3_NOTEBOOK_TOKEN=$secret\n",
-            "server.py" to serverConfig())
+        return mapOf("notebook.env" to notebookEnvironment(secret), "server.py" to serverConfig())
     }
+
+    fun notebookEnvironment(token: String): String = "HOME=/home/jovyan\nP0V3_NOTEBOOK_TOKEN=$token\n"
 
     fun serverConfig(): String = """
         import os

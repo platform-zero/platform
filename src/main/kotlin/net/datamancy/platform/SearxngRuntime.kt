@@ -48,7 +48,16 @@ internal object SearxngRuntime {
         canonicalInputsAt(materializers.routes.host("search")) { materializers.tls("search","search") }
 
     private fun canonicalInputsAt(host: String,pki: () -> Map<String,String>): Map<String, String> =
-        inputs(pki).mapKeys { (key, _) -> "searxng-$key" }
+        canonicalize(host, inputs(pki))
+
+    /** Render the offline search configuration without issuing any TLS or generating a secret. */
+    fun guestConfigurationInputs(host: String, secretTemplate: String): Map<String, String> {
+        require(Regex("\\{\\{p0:hex:[a-z][a-z0-9]*(?:-[a-z0-9]+)*}}").matches(secretTemplate))
+        return canonicalize(host, configurationInputs(secretTemplate)).filterKeys { it != "searxng-searxng.env" }
+    }
+
+    private fun canonicalize(host: String, inputs: Map<String, String>): Map<String, String> =
+        inputs.mapKeys { (key, _) -> "searxng-$key" }
         .mapValues { (key, value) -> when (key) {
             "searxng-settings.yml" -> {
                 require("base_url: https://search:8443/" in value)
@@ -77,7 +86,10 @@ internal object SearxngRuntime {
 
     fun runtimeEnv(): String = "SEARXNG_SETTINGS_PATH=/run/secrets/settings.yml\n__SEARXNG_SETTINGS_PATH=/run/secrets/settings.yml\nSEARXNG_DATA_PATH=/tmp\nGRANIAN_INTERFACE=wsgi\nGRANIAN_HOST=0.0.0.0\nGRANIAN_PORT=8080\nGRANIAN_WORKERS=1\nPYTHONDONTWRITEBYTECODE=1\n"
 
-    fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("search") }): Map<String, String> = pki() + mapOf(
+    fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("search") }): Map<String, String> =
+        pki() + configurationInputs(RuntimePreparation.password())
+
+    private fun configurationInputs(secret: String): Map<String, String> = mapOf(
         "searxng.env" to runtimeEnv(),
         "settings.yml" to """
             use_default_settings:
@@ -91,7 +103,7 @@ internal object SearxngRuntime {
               formats: [html, json]
               default_lang: en
             server:
-              secret_key: '${RuntimePreparation.password()}'
+              secret_key: '$secret'
               base_url: https://search:8443/
               method: POST
               limiter: false

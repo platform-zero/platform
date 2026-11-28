@@ -1,0 +1,32 @@
+{
+  "identities": [
+    {"id": "huly", "authority": "huly", "cn": "huly", "usage": "server", "dns": ["huly", "work.p0.home.arpa"]},
+    {"id": "huly-cr-node", "authority": "huly-cr", "cn": "node", "usage": "node", "dns": ["huly-cockroach"]},
+    {"id": "huly-cr-root", "authority": "huly-cr", "cn": "root", "usage": "client", "dns": []},
+    {"id": "huly-elastic", "authority": "huly-elastic", "cn": "huly-elastic", "usage": "node", "dns": ["huly-elastic"]},
+    {"id": "huly-rp-node", "authority": "huly-rp", "cn": "huly-redpanda", "usage": "server", "dns": ["huly-redpanda"]},
+    {"id": "huly-rp-client", "authority": "huly-rp", "cn": "huly-kafka", "usage": "client", "dns": []},
+    {"id": "huly-rp-admin", "authority": "huly-rp", "cn": "huly-bootstrap", "usage": "client", "dns": []}
+  ],
+  "outputs": {
+    "huly-backend-ca.pem": ["ca:huly-cr", "ca:huly-elastic", "ca:huly"],
+    "huly-ca.pem": ["ca:huly"],
+    "huly-cr-ca.pem": ["ca:huly-cr"],
+    "huly-cr-node-key.pem": ["key:huly-cr-node"],
+    "huly-cr-node.pem": ["cert:huly-cr-node"],
+    "huly-cr-root-key.pem": ["key:huly-cr-root"],
+    "huly-cr-root.pem": ["cert:huly-cr-root"],
+    "huly-es-ca.pem": ["ca:huly-elastic"],
+    "huly-es-node-key.pem": ["key:huly-elastic"],
+    "huly-es-node.pem": ["cert:huly-elastic"],
+    "huly-rp-admin-key.pem": ["key:huly-rp-admin"],
+    "huly-rp-admin.pem": ["cert:huly-rp-admin"],
+    "huly-rp-ca.pem": ["ca:huly-rp"],
+    "huly-rp-client-key.pem": ["key:huly-rp-client"],
+    "huly-rp-client.pem": ["cert:huly-rp-client"],
+    "huly-rp-node-key.pem": ["key:huly-rp-node"],
+    "huly-rp-node.pem": ["cert:huly-rp-node"],
+    "huly-web-key.pem": ["key:huly"],
+    "huly-web.pem": ["cert:huly"]
+  }
+}

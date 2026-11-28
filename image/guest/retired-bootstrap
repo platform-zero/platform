@@ -1,0 +1,22 @@
+#!/bin/bash
+# Read-only proof that all consumers of a lost/retired bootstrap input completed on this site.
+set -eu
+site=$1 bundle=$2 name=$3 consumers=$4
+fail() { echo "p0-site: missing $name without complete original initializer receipts: ${1:-unknown consumer}" >&2; exit 1; }
+state=$site/initializers
+[[ -d $state && ! -L $state && $(stat -c '%u:%g:%a' -- "$state") == 0:0:700 ]] || fail 'invalid private directory'
+check_file() { [[ -f $1 && ! -L $1 && $(stat -c '%u:%g:%a:%h' -- "$1") == "0:0:$2:1" ]] || fail "missing or unsafe file: $1"; }
+check_file "$state/plan.tsv" 400
+cmp -s -- "$bundle/initializers.tsv" "$state/plan.tsv" || fail 'initializer plan differs from original site'
+IFS=, read -ra ids <<< "$consumers"
+(( ${#ids[@]} )) || fail
+for id in "${ids[@]}"; do
+    [[ $id =~ ^[a-z][a-z0-9-]{0,39}$ ]] || fail
+    unit=p0v3-vm-$id
+    identity=$(awk -F '\t' -v id="$unit" '$1==id {print $2}' "$state/plan.tsv")
+    [[ $identity =~ ^[a-f0-9]{64}$ ]] || fail
+    for suffix in started completed; do
+        path=$state/$unit.$suffix; check_file "$path" 600
+        cmp -s -- "$path" <(printf '%s\n' "$identity") || fail "invalid initializer receipt: $unit.$suffix"
+    done
+done

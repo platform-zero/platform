@@ -48,11 +48,18 @@ internal object HomeAssistantRuntime {
         PrivateDeployment.validate(fragment)
         return CanonicalProviderFragment("homeassistant", fragment, webNetworks = setOf("home-web"))
     }
-    fun canonicalInputs(): Map<String, String> = inputs().mapKeys { (key, _) -> "homeassistant-$key" }
-        .mapValues { (key, value) -> if (key == "homeassistant-configuration.yaml") {
-            require("frontend:\n" in value)
-            value.replace("frontend:\n", "frontend:\npersistent_notification:\n")
-        } else value }
+    fun canonicalInputs(): Map<String, String> = canonicalize(inputs())
+
+    // Onboarding belongs to the native UI. Do not seed test entities, location or a fixture credential.
+    fun guestSiteInputs(): Map<String, String> = canonicalize(configurationInputs(virtualDeviceFixture = false))
+
+    private fun canonicalize(source: Map<String, String>): Map<String, String> =
+        source.mapKeys { (key, _) -> "homeassistant-$key" }.mapValues { (key, value) ->
+            if (key == "homeassistant-configuration.yaml") {
+                require("frontend:\n" in value)
+                value.replace("frontend:\n", "frontend:\npersistent_notification:\n")
+            } else value
+        }
     fun coldRestoreFragment(fresh: CanonicalProviderFragment): CanonicalProviderFragment {
         require(fresh.product == "homeassistant" && fresh.spec.store == RuntimeStore.CANONICAL_V2 &&
             fresh.spec.processes.filter { it.oneShot }.map { it.id } == listOf("homeassistant-config-init") &&
@@ -72,39 +79,50 @@ internal object HomeAssistantRuntime {
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "homeassistant", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
 
-    fun inputs(): Map<String, String> =
-            mapOf("homeassistant.env" to "HOME=/config\nP0V3_FIXTURE_PASSWORD=${RuntimePreparation.password()}\n",
-                "configuration.yaml" to """
-                    homeassistant:
-                      name: Private virtual-device fixture
-                      latitude: 0
-                      longitude: 0
-                      elevation: 0
-                      unit_system: metric
-                      time_zone: UTC
-                      country: GB
-                    frontend:
-                    api:
-                    config:
-                    history:
-                    recorder:
-                    logger:
-                      default: warning
-                    input_boolean:
-                      private_probe:
-                        name: Private trigger
-                      private_result:
-                        name: Private automated result
-                    automation:
-                      - id: p0v3_private_mirror
-                        alias: Private virtual switch automation
-                        triggers:
-                          - trigger: state
-                            entity_id: input_boolean.private_probe
-                            to: "on"
-                        actions:
-                          - action: input_boolean.turn_on
-                            target:
-                              entity_id: input_boolean.private_result
-                """.trimIndent() + "\n")
+    fun inputs(): Map<String, String> = configurationInputs(virtualDeviceFixture = true).let {
+        it + ("homeassistant.env" to (it.getValue("homeassistant.env") +
+            "P0V3_FIXTURE_PASSWORD=${RuntimePreparation.password()}\n"))
+    }
+
+    private fun configurationInputs(virtualDeviceFixture: Boolean): Map<String, String> {
+        val location = if (virtualDeviceFixture) """
+            homeassistant:
+              name: Private virtual-device fixture
+              latitude: 0
+              longitude: 0
+              elevation: 0
+              unit_system: metric
+              time_zone: UTC
+              country: GB
+        """.trimIndent() + "\n" else "homeassistant:\n"
+        val integrations = """
+            frontend:
+            api:
+            config:
+            history:
+            recorder:
+            logger:
+              default: warning
+        """.trimIndent() + "\n"
+        val virtualDevices = if (virtualDeviceFixture) """
+            input_boolean:
+              private_probe:
+                name: Private trigger
+              private_result:
+                name: Private automated result
+            automation:
+              - id: p0v3_private_mirror
+                alias: Private virtual switch automation
+                triggers:
+                  - trigger: state
+                    entity_id: input_boolean.private_probe
+                    to: "on"
+                actions:
+                  - action: input_boolean.turn_on
+                    target:
+                      entity_id: input_boolean.private_result
+        """.trimIndent() + "\n" else ""
+        return mapOf("homeassistant.env" to "HOME=/config\n",
+            "configuration.yaml" to location + integrations + virtualDevices)
+    }
 }

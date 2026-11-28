@@ -25,6 +25,11 @@ internal object MastodonRedisBridgeSource {
             "-config -acl -monitor -migrate -restore -function -module +select +info\n"
     }
 
+    // For a guest release, obtain the rendered SHA1 -> SHA256 map from the exact
+    // selected sealed Mastodon OCI (pinned SUJ Lua templates and shared partials,
+    // with the pinned renderer's expansion rules). Bind it to the selected
+    // manifest and the same generation as the Valkey ACL. Never seed a dummy
+    // digest: the config binds the SHA256 of the exact rendered-scripts JSON.
     fun inputs(ownerGeneration: String, image: AcquiredImage, providerVersion: String,
         renderedScripts: String, frontendPassword: String, backendPassword: String): Map<String, String> {
         require(generation.matches(ownerGeneration) && image.product == "mastodon" &&

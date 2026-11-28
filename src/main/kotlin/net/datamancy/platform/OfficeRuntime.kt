@@ -92,12 +92,8 @@ internal object OfficeRuntime {
             "office-web.pem", "office-web-key.pem", "process-init.py", "ca.pem")
             .associate { file -> "onlyoffice-$file" to generated.getValue(file) }
             .toMutableMap()
-        office["onlyoffice-office.json"] = office.getValue("onlyoffice-office.json")
-            .replace("\"address\":\"files\"", "\"address\":\"$files\"")
-            .replace("\"address\":\"office\"", "\"address\":\"onlyoffice-front\"")
-        office["onlyoffice-office-nginx.conf"] = office.getValue("onlyoffice-office-nginx.conf")
-            .replace("server_name office;", "server_name onlyoffice-front;")
-            .replace("server docservice:8000", "server onlyoffice-docservice:8000")
+        office["onlyoffice-office.json"] = canonicalOfficeConfig(office.getValue("onlyoffice-office.json"), files)
+        office["onlyoffice-office-nginx.conf"] = canonicalNginxConf(office.getValue("onlyoffice-office-nginx.conf"))
         return CanonicalOfficeInputPair(seafile, office)
     }
 
@@ -156,10 +152,33 @@ internal object OfficeRuntime {
     fun logJson(): String = """{"appenders":{"console":{"type":"console"}},"categories":{"default":{"appenders":["console"],"level":"WARN"}}} """
 
     fun inputs(pki: (String) -> Map<String, String> = { PrivateWebPki.generate(it) }): Map<String, String> {
-        val files = SeafileRuntime.inputs { pki("files") }.toMutableMap()
-        val tls = pki("office"); tls.forEach { (key, value) -> files["office-$key"] = value }
-        files["office-ca-bundle.pem"] = files.getValue("ca.pem") + tls.getValue("ca.pem")
+        val seafile = SeafileRuntime.inputs { pki("files") }
+        val tls = pki("office")
         val jwt = RuntimePreparation.password(); val storage = RuntimePreparation.password(); val session = RuntimePreparation.password()
+        return configureSeafile(seafile, jwt) + tls.mapKeys { (file, _) -> "office-$file" } + mapOf(
+            "office-ca-bundle.pem" to (seafile.getValue("ca.pem") + tls.getValue("ca.pem")),
+            "office.env" to serviceEnv(), "office-log.json" to logJson(),
+            "office.json" to officeConfig(jwt, storage, session), "office-nginx.conf" to nginxConf(storage))
+    }
+
+    fun guestSiteInputs(filesHost: String, hex: (String) -> String): Map<String, String> {
+        val storage = hex("onlyoffice-storage")
+        return mapOf(
+            "onlyoffice-office.json" to canonicalOfficeConfig(
+                officeConfig(hex("seafile-office-jwt"), storage, hex("onlyoffice-session")), filesHost),
+            "onlyoffice-office-nginx.conf" to canonicalNginxConf(nginxConf(storage)))
+    }
+
+    private fun canonicalOfficeConfig(content: String, filesHost: String): String = content
+        .replace("\"address\":\"files\"", "\"address\":\"$filesHost\"")
+        .replace("\"address\":\"office\"", "\"address\":\"onlyoffice-front\"")
+
+    private fun canonicalNginxConf(content: String): String = content
+        .replace("server_name office;", "server_name onlyoffice-front;")
+        .replace("server docservice:8000", "server onlyoffice-docservice:8000")
+
+    internal fun configureSeafile(original: Map<String, String>, jwt: String): Map<String, String> {
+        val files = original.toMutableMap()
         files["app.env"] = files.getValue("app.env").replace("/state/conf\n", "/state/conf:/run/secrets\n") + "REQUESTS_CA_BUNDLE=/run/secrets/office-ca-bundle.pem\n"
         files["seahub-settings.py"] = files.getValue("seahub-settings.py").replace("ENABLE_ONLYOFFICE=False", "ENABLE_ONLYOFFICE=True") + """
             ONLYOFFICE_APIJS_URL='https://office:8443/web-apps/apps/api/documents/api.js'
@@ -183,9 +202,10 @@ internal object OfficeRuntime {
             os.sync()
         """.trimIndent() + "\n"
         files["office-callback-guard.py"] = resource("office-callback-guard.py")
-        files["office.env"] = serviceEnv()
-        files["office-log.json"] = logJson()
-        files["office.json"] = """
+        return files
+    }
+
+    private fun officeConfig(jwt: String, storage: String, session: String): String = """
             {"aiSettings":{"enable":false,"allowBrowserProxy":false},"statsd":{"useMetrics":false},
              "log":{"filePath":"/run/office/log.json"},"runtimeConfig":{"filePath":"/state/runtime.json"},
              "storage":{"fs":{"folderPath":"/state/cache/files","secretString":"$storage"}},
@@ -200,7 +220,8 @@ internal object OfficeRuntime {
                "callbackBackoffOptions":{"retries":0}}},
              "FileConverter":{"converter":{"maxprocesscount":0.01,"maxDownloadBytes":10485760,"downloadAttemptMaxCount":1}}}
         """.trimIndent() + "\n"
-        files["office-nginx.conf"] = """
+
+    private fun nginxConf(storage: String): String = """
             worker_processes 1;
             pid /tmp/office-nginx.pid;
             error_log /tmp/office-nginx-error.log warn;
@@ -244,7 +265,6 @@ internal object OfficeRuntime {
               }
             }
         """.trimIndent() + "\n"
-        return files
-    }
+
     private fun resource(name: String) = OfficeRuntime::class.java.getResource("/runtime/$name")!!.readText()
 }

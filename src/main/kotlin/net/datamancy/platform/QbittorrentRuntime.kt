@@ -45,6 +45,9 @@ internal object QbittorrentRuntime {
     }
     fun canonicalInputs(): Map<String, String> = canonicalize(inputs(), fresh = false)
 
+    // This is a release input. Do not emit a site config using only slot substitution:
+    // the native WebUI needs a salted PBKDF2 setting bound to the ingress grant, and
+    // writing [LegalNotice] Accepted=true requires explicit operator approval.
     fun pathOnlyEnv(): String = "HOME=/config\nXDG_CONFIG_HOME=/config\nXDG_DATA_HOME=/config\n"
 
     /** Fresh r9: the application's own PBKDF2 WebUI account and Caddy's native

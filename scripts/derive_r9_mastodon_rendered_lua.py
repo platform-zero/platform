@@ -10,9 +10,39 @@ ROOT=pathlib.Path('/mnt/media/p0-v3/release-bootstrap-anchors/assembly/q-5962a9f
 ARCH=ROOT/'mastodon-script-source.oci.tar'
 OUT=ROOT/'mastodon-rendered-lua-source.json'
 PREFIX='usr/local/bundle/gems/sidekiq-unique-jobs-8.1.0/lib/sidekiq_unique_jobs/lua/'
-PART=re.compile(r'<%=\s*include_partial\s+[\'\"](shared/[a-z_]+\.lua)[\'\"]\s*%>')
-ANY=re.compile(r'<%.*?%>',re.S)
+PART=re.compile(r'''<%=[ \t]*include_partial[ \t]+(['"])(shared/[a-z_]+\.lua)\1[ \t]*%>''')
+LUA_NAME=re.compile(r'(?:shared/)?[a-z_]+\.lua')
 def sha(value):return hashlib.sha256(value).hexdigest()
+
+def rendered_lua_hashes(files):
+ """Render already verified SUJ 8.1.0 source bytes, without any I/O."""
+ scripts=sorted(name for name in files if not name.startswith('shared/'))
+ if not (8<=len(scripts)<=32 and 4<=len(files)-len(scripts)<=24):
+  raise ValueError('Incomplete SUJ Lua source closure')
+ templates={}
+ for name,value in files.items():
+  if not LUA_NAME.fullmatch(name) or not 0<len(value)<=8192 or b'\x00' in value or b'\r' in value:
+   raise ValueError('Unexpected SUJ Lua source file')
+  text=value.decode('utf-8')
+  if '<%' in PART.sub('',text) or any(line.startswith('%') for line in text.split('\n')):
+   raise ValueError('Unreviewed dynamic ERB in pinned Lua')
+  if any(match[2] not in files for match in PART.finditer(text)):
+   raise ValueError('Lua template includes missing pinned file')
+  templates[name]=text
+ def render(name,seen):
+  def include(match):
+   relative=match[2]
+   if relative in seen:return '' # Template memoizes partials per script, before recursion
+   seen.add(relative)
+   return render(relative,seen)
+  return PART.sub(include,templates[name])
+ rows={}
+ for name in scripts:
+  value=render(name,set()).encode('utf-8')
+  rows[hashlib.sha1(value).hexdigest()]=sha(value)
+ if len(rows)!=len(scripts):raise ValueError('Duplicate rendered SUJ SHA1')
+ return rows
+
 def filehash(path):
  h=hashlib.sha256()
  with path.open('rb') as f:
@@ -48,24 +78,7 @@ def main():
        if not re.fullmatch(r'(?:shared/)?[a-z_]+\.lua',name) or item.size>8192 or name in files:
         raise RuntimeError('Ambiguous or unbounded pinned Lua source')
        files[name]=payload.extractfile(item).read()
-  scripts={name for name in files if not name.startswith('shared/')}
-  assert len(scripts) in range(8,33) and len(files)-len(scripts) in range(4,25)
-  def render(name,seen):
-   if name not in files:raise RuntimeError('Lua template includes missing pinned file')
-   text=files[name].decode('utf-8')
-   for match in ANY.finditer(text):
-    if not PART.fullmatch(match.group()):raise RuntimeError('Unreviewed dynamic ERB in pinned Lua')
-   def include(match):
-    relative=match.group(1)
-    if relative in seen:return '' # pinned Template#@partial_templates memoizes per script
-    seen.add(relative)
-    return render(relative,seen)
-   return PART.sub(include,text)
-  rows={}
-  for name in sorted(scripts):
-   value=render(name,set()).encode('utf-8')
-   rows[hashlib.sha1(value).hexdigest()]=sha(value)
-  assert len(rows)==len(scripts)
+  rows=rendered_lua_hashes(files)
   output={'schemaVersion':1,'generation':'q-5962a9fda75b',
    'scope':'source-only-rendered-suj-lua-from-exact-selected-oci-not-native-script-load',
    'archiveSha256':manifest['archiveSha256'],'exportCustodyResultSha256':sha((ROOT/'mastodon-script-export-custody.result.json').read_bytes()),

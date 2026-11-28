@@ -312,8 +312,53 @@ internal object IdentityRuntime {
         if (routes != null) CanonicalPrivateIngressTrust.requireTlsMaterial(tls.getValue("ca.pem"),
             tls.getValue("web.pem"), tls.getValue("web-key.pem"), setOf("keycloak", routes.host("auth")))
         require(tls.keys == setOf("ca.pem", "web.pem", "web-key.pem"))
-        val adminRoles = listOf("manage-users", "view-users", "manage-clients", "view-clients", "manage-realm")
-        val realm = buildJsonObject {
+        val realm = canonicalRealm(clients) {
+            add(buildJsonObject {
+                put("id", originalOwnerId ?: java.util.UUID.randomUUID().toString()); put("username", "owner"); put("enabled", true)
+                originalOwnerId?.let { originalMemberships?.get(it) }?.let { names -> put("groups", buildJsonArray {
+                    names.sorted().forEach { add(it) }
+                }) }
+                // Realm-scoped administration, never master-realm/root authority.
+                put("clientRoles", buildJsonObject { put("realm-management", buildJsonArray {
+                    adminRoles.forEach { add(it) } // `manage-realm` needed only for scoped all-session cold revocation.
+                }) })
+                put("requiredActions", buildJsonArray { add("UPDATE_PASSWORD"); add("CONFIGURE_TOTP") })
+                put("credentials", buildJsonArray { add(buildJsonObject {
+                    put("type", "password"); put("temporary", true); put("value", initial)
+                }) })
+            })
+            if (originalOutsiderId != null) add(buildJsonObject {
+                put("id", originalOutsiderId); put("username", "outsider"); put("enabled", true)
+                originalMemberships?.get(originalOutsiderId)?.let { names -> put("groups", buildJsonArray {
+                    names.sorted().forEach { add(it) }
+                }) }
+                put("requiredActions", buildJsonArray { add("UPDATE_PASSWORD"); add("CONFIGURE_TOTP") })
+                put("credentials", buildJsonArray { add(buildJsonObject {
+                    put("type", "password"); put("temporary", true); put("value", outsiderInitial!!)
+                }) })
+            })
+            if (originalAppNonMemberId != null) add(buildJsonObject {
+                put("id", originalAppNonMemberId); put("username", "app-nonmember"); put("enabled", true)
+                put("groups", buildJsonArray { add("users") })
+                put("requiredActions", buildJsonArray { add("UPDATE_PASSWORD"); add("CONFIGURE_TOTP") })
+                put("credentials", buildJsonArray { add(buildJsonObject {
+                    put("type", "password"); put("temporary", true); put("value", appNonMemberInitial!!)
+                }) })
+            })
+            addAll(serviceAccounts)
+        }
+        return databaseInputs(postgresAdminPassword, migration, runtime, issuerOrigin) + mapOf(
+            "identity-realm.json" to realm.toString(), "identity-ca.pem" to tls.getValue("ca.pem"),
+            "identity-web.pem" to tls.getValue("web.pem"), "identity-web-key.pem" to tls.getValue("web-key.pem"))
+    }
+
+    private val adminRoles = listOf("manage-users", "view-users", "manage-clients", "view-clients", "manage-realm")
+
+    private fun canonicalRealm(clients: JsonArray, groupClients: Set<String> = setOf("p0v3-edge"),
+        users: JsonArrayBuilder.() -> Unit): JsonObject {
+        val clientIds = clients.map { it.jsonObject.getValue("clientId").jsonPrimitive.content }
+        val groupScope = clientIds.any { it in groupClients }
+        return buildJsonObject {
             put("realm", "p0v3"); put("enabled", true); put("sslRequired", "all"); put("registrationAllowed", false)
             // Admin-issued required-action links are bounded to one 30-minute
             // enrollment/recovery window. This is NOT a password expiry claim.
@@ -357,9 +402,9 @@ internal object IdentityRuntime {
                     })
                 })
             }
-            if ("identity-controller" in clientIds || "p0v3-edge" in clientIds) {
+            if ("identity-controller" in clientIds || groupScope) {
                 put("clientScopes", buildJsonArray {
-                    if ("p0v3-edge" in clientIds) add(buildJsonObject {
+                    if (groupScope) add(buildJsonObject {
                         put("name", "groups"); put("protocol", "openid-connect")
                         put("attributes", buildJsonObject {
                             put("include.in.token.scope", "true")
@@ -399,49 +444,56 @@ internal object IdentityRuntime {
             // OLD Caddy's group allowlists and the pinned Keycloak runtime scope
             // refer to these exact names. Declaring the groups grants nobody
             // membership; historical grants require authenticated import.
-            if ("p0v3-edge" in clientIds) put("groups", buildJsonArray {
+            if (groupScope) put("groups", buildJsonArray {
                 for (name in listOf("admins", "operators", "users", "developers", "agents"))
                     add(buildJsonObject { put("name", name) })
             })
             put("clients", clients)
-            put("users", buildJsonArray { add(buildJsonObject {
-                put("id", originalOwnerId ?: java.util.UUID.randomUUID().toString()); put("username", "owner"); put("enabled", true)
-                originalOwnerId?.let { originalMemberships?.get(it) }?.let { names -> put("groups", buildJsonArray {
-                    names.sorted().forEach { add(it) }
-                }) }
-                // Realm-scoped administration, never master-realm/root authority. Required actions precede token issuance.
-                put("clientRoles", buildJsonObject { put("realm-management", buildJsonArray {
-                    adminRoles.forEach { add(it) } // `manage-realm` needed only for scoped all-session cold revocation.
-                }) })
-                put("requiredActions", buildJsonArray { add("UPDATE_PASSWORD"); add("CONFIGURE_TOTP") })
-                put("credentials", buildJsonArray { add(buildJsonObject {
-                    put("type", "password"); put("temporary", true); put("value", initial)
-                }) })
-            }); if (originalOutsiderId != null) add(buildJsonObject {
-                put("id", originalOutsiderId); put("username", "outsider"); put("enabled", true)
-                originalMemberships?.get(originalOutsiderId)?.let { names -> put("groups", buildJsonArray {
-                    names.sorted().forEach { add(it) }
-                }) }
-                put("requiredActions", buildJsonArray { add("UPDATE_PASSWORD"); add("CONFIGURE_TOTP") })
-                put("credentials", buildJsonArray { add(buildJsonObject {
-                    put("type", "password"); put("temporary", true); put("value", outsiderInitial!!)
-                }) })
-            }); if (originalAppNonMemberId != null) add(buildJsonObject {
-                put("id", originalAppNonMemberId); put("username", "app-nonmember"); put("enabled", true)
-                put("groups", buildJsonArray { add("users") })
-                put("requiredActions", buildJsonArray { add("UPDATE_PASSWORD"); add("CONFIGURE_TOTP") })
-                put("credentials", buildJsonArray { add(buildJsonObject {
-                    put("type", "password"); put("temporary", true); put("value", appNonMemberInitial!!)
-                }) })
-            }); addAll(serviceAccounts) })
+            put("users", buildJsonArray(users))
         }
+    }
+
+    /** Empty fresh realm; select only the existing confidential browser clients. */
+    fun guestInputs(clientIds: List<String>): Map<String, String> {
+        require(clientIds.distinct().size == clientIds.size)
+        val zone = GuestIdentitySiteInputs.ZONE
+        val clients = JsonArray(clientIds.map { id ->
+            when (id) {
+                "p0v3-edge" -> CanonicalAuthGatewaySource.guestClient(zone, "{{p0:hex:oidc-gateway}}")
+                "matrix-mas" -> browserClient(id, "https://matrix-auth.$zone", "{{p0:hex:oidc-mas}}",
+                    "/upstream/callback/${MatrixIdentityRuntime.PROVIDER}", explicitNarrowScope = false)
+                "bookstack" -> browserClient(id, "https://bookstack.$zone", "{{p0:hex:oidc-bookstack}}",
+                    "/oidc/callback", pkce = false)
+                "firefly-sso", "firefly-importer-sso" -> FreshFinanceSsoSource.guestClient(id)
+                else -> error("Unsupported guest realm client: $id")
+            }
+        })
+        val realm = canonicalRealm(clients, setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso")) {}
+        return databaseInputs("{{p0:hex:postgres-admin}}", "{{p0:hex:keycloak-migration}}",
+            "{{p0:hex:keycloak-runtime}}", GuestIdentitySiteInputs.ISSUER_ORIGIN) + ("identity-realm.json" to realm.toString())
+    }
+
+    /** Same canonical browser client shape, with client-specific scope and PKCE contracts. */
+    internal fun browserClient(id: String, origin: String, secret: String, callback: String,
+        groups: Boolean = false, pkce: Boolean = true, explicitNarrowScope: Boolean = true): JsonObject = buildJsonObject {
+        put("clientId", id); put("enabled", true); put("protocol", "openid-connect")
+        put("publicClient", false); put("secret", secret)
+        put("standardFlowEnabled", true); put("directAccessGrantsEnabled", false)
+        put("serviceAccountsEnabled", false)
+        if (explicitNarrowScope) put("fullScopeAllowed", false)
+        put("redirectUris", buildJsonArray { add("$origin$callback") })
+        put("webOrigins", buildJsonArray { add(origin) })
+        if (groups) put("optionalClientScopes", buildJsonArray { add("groups") })
+        if (pkce) put("attributes", buildJsonObject { put("pkce.code.challenge.method", "S256") })
+    }
+
+    private fun databaseInputs(postgresAdminPassword: String, migration: String, runtime: String,
+        issuerOrigin: String): Map<String, String> {
         val database = "KC_DB=postgres\nKC_DB_URL=jdbc:postgresql://postgres:5432/keycloak?sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem\n"
         return mapOf(
             "identity-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPGPASSWORD=$postgresAdminPassword\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\nKEYCLOAK_MIGRATION_PASSWORD=$migration\nKEYCLOAK_PASSWORD=$runtime\n",
             "identity-migration.env" to database + "KC_DB_USERNAME=keycloak_migrate\nKC_DB_PASSWORD=$migration\n",
-            "identity-runtime.env" to database + "KC_DB_USERNAME=keycloak\nKC_DB_PASSWORD=$runtime\nKC_HTTP_ENABLED=false\nKC_HOSTNAME=$issuerOrigin\nKC_HTTPS_PORT=8443\nKC_HTTPS_CERTIFICATE_FILE=/run/secrets/identity-web.pem\nKC_HTTPS_CERTIFICATE_KEY_FILE=/run/secrets/identity-web-key.pem\nKC_HTTP_MANAGEMENT_SCHEME=http\n",
-            "identity-realm.json" to realm.toString(), "identity-ca.pem" to tls.getValue("ca.pem"),
-            "identity-web.pem" to tls.getValue("web.pem"), "identity-web-key.pem" to tls.getValue("web-key.pem")
+            "identity-runtime.env" to database + "KC_DB_USERNAME=keycloak\nKC_DB_PASSWORD=$runtime\nKC_HTTP_ENABLED=false\nKC_HOSTNAME=$issuerOrigin\nKC_HTTPS_PORT=8443\nKC_HTTPS_CERTIFICATE_FILE=/run/secrets/identity-web.pem\nKC_HTTPS_CERTIFICATE_KEY_FILE=/run/secrets/identity-web-key.pem\nKC_HTTP_MANAGEMENT_SCHEME=http\n"
         )
     }
 

@@ -56,12 +56,13 @@ internal object MatrixRuntime {
         val mas = routes?.origin("matrix-auth") ?: "https://matrix-auth.datamancy.net"
         val rtc = routes?.origin("matrix-rtc") ?: "https://matrix-rtc.datamancy.net"
         val chat = routes?.host("chat") ?: "chat.datamancy.net"
-        return mapOf(
-            "element-nginx.conf" to canonicalNginxConfig(),
-            "element.json" to """
-                {"default_server_config":{"m.homeserver":{"base_url":"https://$matrix","server_name":"$matrix"},"org.matrix.msc2965.authentication":{"issuer":"$mas/","account":"$mas/account/"},"org.matrix.msc4143.rtc_foci":[{"type":"livekit","livekit_service_url":"$rtc/livekit/jwt"}]},"oidc_static_clients":{"$mas/":{"client_id":"${MatrixIdentityRuntime.ELEMENT_CLIENT}"}},"enable_client_well_known_lookups":true,"disable_custom_urls":true,"disable_guests":true,"disable_3pid_login":true,"brand":"Platform Zero $chat","features":{"feature_group_calls":true,"feature_element_call_video_rooms":true},"integrations_ui_url":"","integrations_rest_url":"","integrations_widgets_urls":[],"bug_report_endpoint_url":null,"default_federate":false}
-            """.trimIndent() + "\n")
+        return mapOf("element-nginx.conf" to canonicalNginxConfig(),
+            "element.json" to elementConfig(matrix, mas, rtc, chat))
     }
+
+    internal fun elementConfig(matrix: String, mas: String, rtc: String, chat: String): String = """
+                {"default_server_config":{"m.homeserver":{"base_url":"https://$matrix","server_name":"$matrix"},"org.matrix.msc2965.authentication":{"issuer":"$mas/","account":"$mas/account/"},"org.matrix.msc4143.rtc_foci":[{"type":"livekit","livekit_service_url":"$rtc/livekit/jwt"}]},"oidc_static_clients":{"$mas/":{"client_id":"${MatrixIdentityRuntime.ELEMENT_CLIENT}"}},"enable_client_well_known_lookups":true,"disable_custom_urls":true,"disable_guests":true,"disable_3pid_login":true,"brand":"Platform Zero $chat","features":{"feature_group_calls":true,"feature_element_call_video_rooms":true},"integrations_ui_url":"","integrations_rest_url":"","integrations_widgets_urls":[],"bug_report_endpoint_url":null,"default_federate":false}
+            """.trimIndent() + "\n"
 
     fun canonicalNginxConfig(): String = """
         worker_processes 1;

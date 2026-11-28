@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "onlyoffice-front", "authority": "onlyoffice-front", "cn": "onlyoffice-front", "usage": "server", "dns": ["onlyoffice-front", "office.p0.home.arpa"]}
+  ],
+  "outputs": {
+    "onlyoffice-office-ca.pem": ["ca:onlyoffice-front"],
+    "onlyoffice-office-web-key.pem": ["key:onlyoffice-front"],
+    "onlyoffice-office-web.pem": ["cert:onlyoffice-front"]
+  }
+}

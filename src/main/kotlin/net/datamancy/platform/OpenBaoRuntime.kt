@@ -33,9 +33,10 @@ internal object OpenBaoRuntime {
     fun runtimeEnv(): String = "BAO_ADDR=https://bao:8200\nBAO_CACERT=/run/secrets/ca.pem\nHOME=/tmp\n"
 
     fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("bao") }): Map<String, String> = pki() + mapOf(
-        "bao.env" to runtimeEnv(),
-        "bao.hcl" to """
-            ui = false
+        "bao.env" to runtimeEnv(), "bao.hcl" to serverConfig())
+
+    fun serverConfig(nativeUi: Boolean = false): String = """
+            ui = $nativeUi
             api_addr = "https://bao:8200"
             cluster_addr = "https://bao:8201"
             log_level = "warn"
@@ -55,5 +56,5 @@ internal object OpenBaoRuntime {
               tls_key_file = "/run/secrets/web-key.pem"
               tls_min_version = "tls12"
             }
-        """.trimIndent() + "\n")
+        """.trimIndent() + "\n"
 }

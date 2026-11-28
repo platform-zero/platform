@@ -136,10 +136,16 @@ internal object MatrixIdentityRuntime {
         } && listOf(postgresAdminPassword, masPassword, upstreamClientSecret, encryptionSecret, matrixSharedSecret).distinct().size == 5 &&
             signingKey.startsWith("-----BEGIN PRIVATE KEY-----\n") && signingKey.endsWith("-----END PRIVATE KEY-----\n") &&
             signingKey.length in 1600..8192)
-        return mapOf(
+        return serverInputs(postgresAdminPassword, masPassword, upstreamClientSecret, encryptionSecret,
+            matrixSharedSecret, origin, issuer, matrix, chat, "owner, reader", "Original Keycloak") +
+            mapOf("mas-runtime.env" to canonicalEnvironment(), "mas-signing.pem" to signingKey)
+    }
+
+    /** No signing material or enrollment is produced by this renderer. */
+    internal fun serverInputs(postgresAdminPassword: String, masPassword: String, upstreamClientSecret: String,
+        encryptionSecret: String, matrixSharedSecret: String, origin: String, issuer: String, matrix: String,
+        chat: String, allowedUsernames: String, providerName: String): Map<String, String> = mapOf(
             "mas-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPOSTGRES_PASSWORD=$postgresAdminPassword\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\nMAS_PASSWORD=$masPassword\n",
-            "mas-runtime.env" to canonicalEnvironment(),
-            "mas-signing.pem" to signingKey,
             "mas.yaml" to """
                 http:
                   public_base: $origin/
@@ -178,7 +184,7 @@ internal object MatrixIdentityRuntime {
                 upstream_oauth2:
                   providers:
                     - id: $PROVIDER
-                      human_name: Original Keycloak
+                      human_name: $providerName
                       issuer: $issuer
                       client_id: matrix-mas
                       client_secret: '$upstreamClientSecret'
@@ -202,9 +208,8 @@ internal object MatrixIdentityRuntime {
                   data:
                     registration:
                       allowed_usernames:
-                        literals: [owner, reader]
+                        literals: [$allowedUsernames]
             """.trimIndent() + "\n")
-    }
 
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "matrix-identity", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }

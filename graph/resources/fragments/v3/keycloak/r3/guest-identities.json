@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "keycloak", "authority": "keycloak", "cn": "keycloak", "usage": "server", "dns": ["keycloak", "auth.p0.home.arpa"]}
+  ],
+  "outputs": {
+    "identity-ca.pem": ["ca:keycloak"],
+    "identity-web-key.pem": ["key:keycloak"],
+    "identity-web.pem": ["cert:keycloak"]
+  }
+}

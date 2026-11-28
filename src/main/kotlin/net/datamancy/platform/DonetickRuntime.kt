@@ -194,10 +194,20 @@ internal object DonetickRuntime {
     fun canonicalPortableInputs(routes: PortablePrivateRoutes, secret: () -> String = RuntimePreparation::password): Map<String,String> =
         canonicalInputsAt(routes.origin("donetick"),secret)
 
-    private fun canonicalInputsAt(origin: String,secret: () -> String): Map<String, String> {
+    private fun canonicalInputsAt(origin: String, secret: () -> String): Map<String, String> {
         val signingKey = secret()
         require(signingKey.matches(Regex("[a-f0-9]{64}")))
-        return mapOf("donetick-runtime.env" to "DT_ENV=selfhosted\nDT_SQLITE_PATH=/donetick-data/donetick.db\n",
+        return servingInputs(origin, signingKey)
+    }
+
+    fun guestSiteInputs(origin: String): Map<String, String> =
+        servingInputs(origin, "{{p0:hex:donetick-jwt}}")
+            .mapKeys { (name, _) -> if (name == "selfhosted.yaml") "donetick-$name" else name } +
+            // The source is inert without an operator-supplied enrollment config and native signup inputs.
+            ("donetick-actor-enroll.sh" to nativeActorEnrollmentSource())
+
+    private fun servingInputs(origin: String, signingKey: String): Map<String, String> =
+        mapOf("donetick-runtime.env" to "DT_ENV=selfhosted\nDT_SQLITE_PATH=/donetick-data/donetick.db\n",
             "selfhosted.yaml" to """
                 name: selfhosted
                 is_done_tick_dot_com: false
@@ -235,7 +245,6 @@ internal object DonetickRuntime {
                   sse_enabled: true
                   allowed_origins: ['$origin']
             """.trimIndent() + "\n")
-    }
 
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "donetick", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) {

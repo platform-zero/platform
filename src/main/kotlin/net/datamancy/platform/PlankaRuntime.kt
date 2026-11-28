@@ -251,12 +251,40 @@ internal object PlankaRuntime {
         }, databaseAccess = compiled.databaseAccess.filterNot { it.consumer in initializers || it.provider in initializers })
             .also { PrivateDeployment.validate(it) }
     }
+    /** Scoped Postgres bootstrap and application configuration only. No DEFAULT_ADMIN_*:
+     * native administrator details and any terms/enrollment are operator inputs. */
+    fun guestSiteInputs(origin: String): Map<String, String> {
+        val admin = "{{p0:hex:postgres-admin}}"
+        val migration = "{{p0:hex:planka-migration}}"
+        val runtime = "{{p0:hex:planka-runtime}}"
+        val appKey = "{{p0:hex:planka-secret-key}}"
+        return mapOf(
+            "planka-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPGPASSWORD=$admin\n" +
+                "PGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\n" +
+                "PLANKA_MIGRATION_PASSWORD=$migration\nPLANKA_RUNTIME_PASSWORD=$runtime\n",
+            "planka-migration.env" to applicationEnvironment(origin, "planka_migrate", migration, appKey, sharedPostgres = true),
+            "planka-runtime.env" to applicationEnvironment(origin, "planka", runtime, appKey, sharedPostgres = true))
+    }
+
+    private fun applicationEnvironment(origin: String, role: String, databasePassword: String, appKey: String,
+        sharedPostgres: Boolean, nativeAdmin: String = ""): String {
+        val ca = if (sharedPostgres) "NODE_EXTRA_CA_CERTS=/run/secrets/postgres-ca.pem\n" else ""
+        val ssl = if (sharedPostgres) "?sslmode=verify-full" else ""
+        val database = "DATABASE_URL=postgresql://$role:$databasePassword@postgres:5432/planka$ssl\n"
+        return "NODE_ENV=production\nLOG_FILE=/tmp/planka.log\nBASE_URL=$origin\n" +
+            (if (sharedPostgres) "SECRET_KEY=$appKey\n$ca$database" else "${database}SECRET_KEY=$appKey\n") +
+            nativeAdmin + "OUTGOING_PROXY=http://127.0.0.1:9\n"
+    }
+
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "planka", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) {
             val postgres = RuntimePreparation.password()
             val database = RuntimePreparation.password()
             mapOf("fixture-terms.md" to FIXTURE_TERMS, "postgres.env" to "POSTGRES_PASSWORD=$postgres\n",
                 "database-init.env" to "POSTGRES_PASSWORD=$postgres\nPLANKA_PASSWORD=$database\n",
-                "planka.env" to "NODE_ENV=production\nLOG_FILE=/tmp/planka.log\nBASE_URL=http://planka:1337\nDATABASE_URL=postgresql://planka:$database@postgres:5432/planka\nSECRET_KEY=${RuntimePreparation.password()}\nDEFAULT_ADMIN_EMAIL=bootstrap@localhost.invalid\nDEFAULT_ADMIN_USERNAME=p0v3_bootstrap\nDEFAULT_ADMIN_NAME=Private bootstrap\nDEFAULT_ADMIN_PASSWORD=${RuntimePreparation.password()}\nOUTGOING_PROXY=http://127.0.0.1:9\n")
+                "planka.env" to applicationEnvironment("http://planka:1337", "planka", database,
+                    RuntimePreparation.password(), sharedPostgres = false,
+                    nativeAdmin = "DEFAULT_ADMIN_EMAIL=bootstrap@localhost.invalid\nDEFAULT_ADMIN_USERNAME=p0v3_bootstrap\n" +
+                        "DEFAULT_ADMIN_NAME=Private bootstrap\nDEFAULT_ADMIN_PASSWORD=${RuntimePreparation.password()}\n"))
         }
 }

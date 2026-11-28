@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "social", "authority": "social", "cn": "social", "usage": "server", "dns": ["social", "social.p0.home.arpa"]}
+  ],
+  "outputs": {
+    "mastodon-ca.pem": ["ca:social"],
+    "mastodon-web-key.pem": ["key:social"],
+    "mastodon-web.pem": ["cert:social"]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "identities": [
+  ],
+  "privateOutputs": ["mastodon-rss-ca.pem"],
+  "outputs": {
+    "mastodon-rss-ca.pem": ["ca:social"]
+  }
+}

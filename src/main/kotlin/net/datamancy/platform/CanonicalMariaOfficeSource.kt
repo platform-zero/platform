@@ -59,15 +59,8 @@ internal object CanonicalMariaOfficeSource {
         }
         val books = BookStackRuntime.releaseInputs(bookstack, bookstackApp, originalOwnerUuid,
             oidcClientSecret, admin, freshApi, generation, outsiderGrant = outsiderGrant, routes = routes)
-        val output = mapOf(
-            "mariadb-bootstrap.env" to "MARIADB_ROOT_PASSWORD=$rootPassword\nMARIADB_HEALTH_PASSWORD=$health\n",
-            "mariadb-health.env" to "MARIADB_HEALTH_PASSWORD=$health\n",
-            "mariadb-seafile-grants.env" to "SEAFILE_MIGRATION_PASSWORD=${seafile.migrationPassword}\n" +
-                "SEAFILE_RUNTIME_PASSWORD=${seafile.runtimePassword}\n",
-            "mariadb-bookstack-grants.env" to "BOOKSTACK_MIGRATION_PASSWORD=${bookstack.migrationPassword}\n" +
-                "BOOKSTACK_RUNTIME_PASSWORD=${bookstack.runtimePassword}\n",
-            "mariadb-erp-grants.env" to "ERP_MIGRATION_PASSWORD=${erp.migrationPassword}\n" +
-                "ERP_RUNTIME_PASSWORD=${erp.runtimePassword}\nERP_CUTOVER_PASSWORD=$cutover\n",
+        val output = databaseInputs(rootPassword, health, seafile.renderValues(), bookstack.renderValues(),
+            erp.renderValues(), cutover) + mapOf(
             "mariadb-ca.pem" to tls.getValue("ca.pem"),
             "mariadb.pem" to tls.getValue("web.pem"),
             "mariadb-key.pem" to tls.getValue("web-key.pem")
@@ -78,4 +71,23 @@ internal object CanonicalMariaOfficeSource {
         }
         return CanonicalMariaOfficeBundle(output, erp, cutover, cacheSeafile)
     }
+
+    internal fun bootstrapEnvironment(root: String, health: String? = null): String =
+        "MARIADB_ROOT_PASSWORD=$root\n" + (health?.let { "MARIADB_HEALTH_PASSWORD=$it\n" } ?: "")
+
+    internal data class GrantValues(val migrationPassword: String, val runtimePassword: String)
+
+    private fun CanonicalMariaCredentialPair.renderValues() = GrantValues(migrationPassword, runtimePassword)
+
+    /** DB provider text projection only: values may be guest markers instead of concrete credentials. */
+    internal fun databaseInputs(root: String, health: String, seafile: GrantValues,
+        bookstack: GrantValues, erp: GrantValues, cutover: String): Map<String, String> = mapOf(
+        "mariadb-bootstrap.env" to bootstrapEnvironment(root, health),
+        "mariadb-health.env" to "MARIADB_HEALTH_PASSWORD=$health\n",
+        "mariadb-seafile-grants.env" to "SEAFILE_MIGRATION_PASSWORD=${seafile.migrationPassword}\n" +
+            "SEAFILE_RUNTIME_PASSWORD=${seafile.runtimePassword}\n",
+        "mariadb-bookstack-grants.env" to "BOOKSTACK_MIGRATION_PASSWORD=${bookstack.migrationPassword}\n" +
+            "BOOKSTACK_RUNTIME_PASSWORD=${bookstack.runtimePassword}\n",
+        "mariadb-erp-grants.env" to "ERP_MIGRATION_PASSWORD=${erp.migrationPassword}\n" +
+            "ERP_RUNTIME_PASSWORD=${erp.runtimePassword}\nERP_CUTOVER_PASSWORD=$cutover\n")
 }

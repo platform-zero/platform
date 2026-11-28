@@ -47,15 +47,19 @@ class CanonicalGuestClosureTest {
     @Test fun `guest PKI is selected from the graph and never guesses private key readers`() {
         val all = fragments()
         val pg = all.single { it.product == "postgres" }
-        assertEquals(listOf("firefly-db-ca.pem", "postgres-ca.pem", "postgres-key.pem", "postgres.pem"),
-            CanonicalGuestPki.outputs(all).map { it.name })
-        assertTrue(CanonicalGuestPki.outputs(all).filter { it.kind == "ca" }.all { it.host == "postgres" && it.reader == "0:0" })
-        assertEquals(listOf("postgres-key.pem", "postgres.pem"), CanonicalGuestPki.outputs(listOf(pg)).map { it.name })
-        assertTrue(CanonicalGuestPki.outputs(all.filter { it.product == "valkey" || it.product == "caddy" }).isEmpty())
+        val refs = Json.parseToJsonElement(Files.readString(Path.of("release/p0-canonical-full.json"))).jsonObject
+            .getValue("fragments").jsonArray.map { it.jsonPrimitive.content }
+        val plan = CanonicalGuestPki.plan(refs.zip(all).toMap()); val files = plan.outputs.associateBy { it.name }
+        assertEquals(all.flatMap { it.inputs }.map { it.name }.filter { it.endsWith(".pem") }.toSet(), files.keys)
+        assertEquals(71, files.values.count { it.purpose == FragmentInputPurpose.RUNTIME })
+        assertEquals(files.getValue("postgres-ca.pem").refs, files.getValue("firefly-db-ca.pem").refs)
+        assertEquals(files.getValue("mastodon-ca.pem").refs, files.getValue("mastodon-rss-ca.pem").refs)
+        assertEquals(listOf("postgres-key.pem", "postgres.pem"), CanonicalGuestPki.plan(mapOf("v2/postgres/r1" to pg)).outputs.map { it.name })
+        assertTrue(CanonicalGuestPki.plan(emptyMap()).rows().isEmpty())
         val server = pg.processes.single { it.id == "postgres" }
         val other = server.copy(id = "other", userId = 1234)
         assertFailsWith<IllegalArgumentException> {
-            CanonicalGuestPki.outputs(listOf(pg.copy(processes = pg.processes + other, inputs = pg.inputs.map {
+            CanonicalGuestPki.plan(mapOf("v2/postgres/r1" to pg.copy(processes = pg.processes + other, inputs = pg.inputs.map {
                 if (server.id in it.consumers) it.copy(consumers = it.consumers + other.id) else it
             })))
         }

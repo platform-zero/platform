@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "groupware", "authority": "groupware", "cn": "groupware", "usage": "server", "dns": ["groupware", "groupware.p0.home.arpa"]}
+  ],
+  "outputs": {
+    "sogo-ca.pem": ["ca:groupware"],
+    "sogo-web-key.pem": ["key:groupware"],
+    "sogo-web.pem": ["cert:groupware"]
+  }
+}

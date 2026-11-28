@@ -122,10 +122,15 @@ internal object SynapseRuntime {
         require(serverName == (routes?.host("matrix") ?: "matrix.datamancy.net") &&
             listOf(postgresAdminPassword, databasePassword).all { it.matches(Regex("[a-f0-9]{64}")) } &&
             postgresAdminPassword != databasePassword)
-        return mapOf(
+        return serverInputs(postgresAdminPassword, databasePassword, serverName) +
+            ("synapse-logging.yaml" to loggingConfig())
+    }
+
+    /** Pure file renderer; the caller binds either validated values or typed site slots. */
+    internal fun serverInputs(postgresAdminPassword: String, databasePassword: String,
+        serverName: String): Map<String, String> = mapOf(
             "synapse-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPOSTGRES_PASSWORD=$postgresAdminPassword\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\nSYNAPSE_PASSWORD=$databasePassword\n",
             "synapse-runtime.env" to "TZ=UTC\nSYNAPSE_DB_PASSWORD=$databasePassword\n",
-            "synapse-logging.yaml" to loggingConfig(),
             "synapse-homeserver.yaml" to """
                 server_name: $serverName
                 public_baseurl: https://$serverName/
@@ -164,7 +169,6 @@ internal object SynapseRuntime {
                 url_preview_enabled: false
                 max_upload_size: 10M
             """.trimIndent() + "\n")
-    }
 
     fun inputs(publicBaseUrl: String = "http://synapse:8008/"): Map<String, String> {
             require(publicBaseUrl in setOf("http://synapse:8008/", "https://element:8443/"))

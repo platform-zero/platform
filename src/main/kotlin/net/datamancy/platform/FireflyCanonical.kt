@@ -100,27 +100,8 @@ internal object FireflyCanonical {
             origin.port == -1 && origin.rawPath.isNullOrEmpty() && origin.query == null && origin.fragment == null)
         // The caller must additionally bind this exact host to its approved site-ownership document.
         val legacy = FireflyRuntime.spec(inventory)
-        // Legacy template filler is deterministic here. Every actual key/credential is supplied by
-        // the canonical owner below; unused provider/fixture inputs are never returned.
-        val generated = FireflyRuntime.inputs { "0".repeat(64) }
-        fun env(user: String, password: String): String = generated.getValue("firefly.env").lineSequence()
-            .filter { it.isNotBlank() && !it.startsWith("P0V3_FIXTURE_PASSWORD=") }
-            .joinToString("\n", postfix = "\n") { line -> when (line.substringBefore('=')) {
-                "APP_KEY" -> "APP_KEY=$appKey"
-                "SITE_OWNER" -> if (includeNativeOnboarding) "SITE_OWNER=owner@localhost.invalid" else line
-                "DB_HOST" -> "DB_HOST=$databaseHost"
-                "DB_USERNAME" -> "DB_USERNAME=$user"
-                "DB_PASSWORD" -> "DB_PASSWORD=$password"
-                "PGSQL_SSL_MODE" -> "PGSQL_SSL_MODE=verify-full"
-                "APP_URL" -> "APP_URL=$publicOrigin"
-                "AUTHENTICATION_GUARD" -> if (freshRemoteSubjects) "AUTHENTICATION_GUARD=remote_user_guard" else line
-                "COOKIE_SECURE" -> "COOKIE_SECURE=true"
-                else -> line
-            } } + "PGSSLROOTCERT=/run/secrets/firefly-db-ca.pem\nPGSSLMODE=verify-full\n" +
-            (if (freshRemoteSubjects) "AUTHENTICATION_GUARD_HEADER=HTTP_X_FORWARDED_USER\n" +
-                "AUTHENTICATION_GUARD_EMAIL=HTTP_X_FORWARDED_EMAIL\n" +
-                "COOKIE_NAME=__Host-firefly_app\n" +
-                "SESSION_DRIVER=file\n" else "")
+        fun env(user: String, password: String): String = databaseAppEnv(appKey, publicOrigin, databaseHost,
+            user, password, includeNativeOnboarding, freshRemoteSubjects)
         val names = mapOf("php" to "firefly-php", "firefly" to "firefly", "firefly-files-init" to "firefly-files-init", "firefly-migrate" to "firefly-migrate")
         val inputs = mutableMapOf(
             "firefly-runtime.env" to env("firefly_runtime", runtimePassword),
@@ -176,12 +157,33 @@ internal object FireflyCanonical {
             all.associate { it.id to "firefly-iii" })
     }
 
+    internal fun guestDatabaseInputs(origin: String, importerOrigin: String, appKey: String, admin: String,
+        runtime: String, migration: String): Map<String, String> = mapOf(
+        "firefly-runtime.env" to databaseAppEnv(appKey, origin, "postgres", "firefly_runtime", runtime, true, true),
+        "firefly-migration.env" to databaseAppEnv(appKey, origin, "postgres", "firefly_migration", migration, true, true),
+        "firefly-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPGPASSWORD=$admin\n" +
+            "PGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\n" +
+            "FIREFLY_RUNTIME_PASSWORD=$runtime\nFIREFLY_MIGRATION_PASSWORD=$migration\n",
+        "firefly-users.php" to nativeUsersScript(freshRemoteSubjects = true, mintImporterClient = true,
+            importerOrigin = importerOrigin)
+    )
+
+    private fun databaseAppEnv(appKey: String, origin: String, host: String, user: String, password: String,
+        onboarding: Boolean, remoteSubjects: Boolean): String = FireflyRuntime.appEnv(appKey, origin,
+        if (onboarding) "owner@localhost.invalid" else "fixture@localhost.invalid", host, user, password,
+        tls = true, remoteSubjects = remoteSubjects) +
+        "PGSSLROOTCERT=/run/secrets/firefly-db-ca.pem\nPGSSLMODE=verify-full\n" +
+        (if (remoteSubjects) "AUTHENTICATION_GUARD_HEADER=HTTP_X_FORWARDED_USER\n" +
+            "AUTHENTICATION_GUARD_EMAIL=HTTP_X_FORWARDED_EMAIL\n" +
+            "COOKIE_NAME=__Host-firefly_app\nSESSION_DRIVER=file\n" else "")
+
     /** Real pinned Firefly v6.7.9 UserRepository::store/Role readback. The image's
      * system:create-first-user is testing-only and prints its password; NEVER use it.
      * Both users have native numeric IDs and one original Keycloak UUID mapping.
      * The protected intent survives any lost ACK; an existing intent is NOT replayed.
      */
-    private fun nativeUsersScript(freshRemoteSubjects: Boolean = false, mintImporterClient: Boolean = false): String {
+    private fun nativeUsersScript(freshRemoteSubjects: Boolean = false, mintImporterClient: Boolean = false,
+        importerOrigin: String = "https://firefly-importer.datamancy.net"): String {
         val d = '$'
         return """
             <?php
@@ -266,13 +268,13 @@ internal object FireflyCanonical {
                 ${d}client->name = 'P0 fresh manual-file importer';
                 ${d}client->secret = null;
                 ${d}client->provider = null;
-                ${d}client->redirect_uris = ['https://firefly-importer.datamancy.net/callback'];
+                ${d}client->redirect_uris = ['$importerOrigin/callback'];
                 ${d}client->grant_types = ['authorization_code'];
                 ${d}client->revoked = false;
                 ${d}client->save();
                 ${d}client = app(Laravel\Passport\Client::class)->newQuery()->find(${d}clientId);
                 if (${d}client === null || ${d}client->confidential() || ${d}client->revoked ||
-                    ${d}client->redirect_uris !== ['https://firefly-importer.datamancy.net/callback'] ||
+                    ${d}client->redirect_uris !== ['$importerOrigin/callback'] ||
                     ${d}client->grant_types !== ['authorization_code'])
                     throw new RuntimeException('Native importer client policy mismatch');
                 """.trimIndent() else ""}

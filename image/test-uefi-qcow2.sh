@@ -70,7 +70,8 @@ fi
 unsquashfs -ll "$squash" var/lib/p0 > "$work/site-listing"
 if grep -q 'squashfs-root/var/lib/p0/' "$work/site-listing"; then echo 'immutable root contains populated P0SITE' >&2; exit 1; fi
 unsquashfs -cat "$squash" usr/libexec/p0/site-pki | cmp "$here/guest/site-pki.sh" -
-for name in services.list volumes.tsv inputs.tsv site-pki.tsv; do
+for helper in site-render site-vapid; do unsquashfs -cat "$squash" "usr/libexec/p0/$helper" | cmp "$here/guest/$helper.sh" -; done
+for name in services.list volumes.tsv inputs.tsv site-pki.tsv site-render.tsv; do
     unsquashfs -cat "$squash" "usr/share/p0/$name" | cmp "$bundle/$name" -
 done
 for dir in release-inputs site-templates; do

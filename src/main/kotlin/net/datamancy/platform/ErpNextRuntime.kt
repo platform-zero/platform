@@ -189,6 +189,21 @@ internal object ErpNextRuntime {
             setOf(pair.migrationPassword, pair.runtimePassword, adminPassword, bridgeClientPassword,
                 grant.ownerPassword, grant.outsiderPassword).size == 6 &&
             generation.matches(Regex("q-[a-f0-9]{12}")))
+        return nativeSiteFiles(pair.migrationPassword, bridgeClientPassword, portable?.origin("erp") ?: "https://erp.datamancy.net") +
+            ("erp-site-bootstrap.env" to "ERP_MIGRATION_PASSWORD=${pair.migrationPassword}\n" +
+                "ERP_RUNTIME_PASSWORD=${pair.runtimePassword}\nERP_ADMIN_PASSWORD=$adminPassword\nERP_GENERATION=$generation\n" +
+                "ERP_OWNER_PASSWORD=${grant.ownerPassword}\nERP_OUTSIDER_PASSWORD=${grant.outsiderPassword}\n" +
+                "PYTHONDONTWRITEBYTECODE=1\n")
+    }
+
+    // No actor credentials, generation approval, or native issuance/cutover receipts.
+    internal fun guestInputs(origin: String, migration: String, bridgeClient: String, bridgeProvider: String): Map<String, String> =
+        nativeSiteFiles(migration, bridgeClient, origin) + mapOf(
+            "erp-bridge.env" to bridgeEnv(bridgeClient, bridgeProvider),
+            "erp-maria-cutover.py" to mariaCutoverSource(),
+            "erp-nginx.conf" to nginxConf(java.net.URI(origin).host, origin))
+
+    private fun nativeSiteFiles(migration: String, bridgeClientPassword: String, origin: String): Map<String, String> {
         val common = buildJsonObject {
             put("db_host", "mariadb"); put("db_port", 3306)
             put("redis_cache", "redis://erp-app:$bridgeClientPassword@erp-redis-bridge:6379/0")
@@ -197,7 +212,7 @@ internal object ErpNextRuntime {
             put("bench_id", "p0v3-erp"); put("socketio_port", 9000)
             put("webserver_host", "backend"); put("webserver_port", 8000)
             put("default_site", SITE); put("serve_default_site", true)
-            put("host_name", portable?.origin("erp") ?: "https://erp.datamancy.net")
+            put("host_name", origin)
             put("disable_telemetry", 1); put("developer_mode", 0); put("server_script_enabled", false)
             // No scheduler daemon exists before the journalled Maria cutover. Once
             // it starts, native scheduled jobs must actually execute, not stay paused.
@@ -205,11 +220,7 @@ internal object ErpNextRuntime {
         }
         return mapOf("erp-common-site.json" to "$common\n",
             "erp-source-attestation.json" to releaseSourceAttestationInput(),
-            "erp-site-bootstrap.env" to "ERP_MIGRATION_PASSWORD=${pair.migrationPassword}\n" +
-                "ERP_RUNTIME_PASSWORD=${pair.runtimePassword}\nERP_ADMIN_PASSWORD=$adminPassword\nERP_GENERATION=$generation\n" +
-                "ERP_OWNER_PASSWORD=${grant.ownerPassword}\nERP_OUTSIDER_PASSWORD=${grant.outsiderPassword}\n" +
-                "PYTHONDONTWRITEBYTECODE=1\n",
-            "erp-maria-client.cnf" to "[client]\nuser=p0_erp\npassword=${pair.migrationPassword}\n" +
+            "erp-maria-client.cnf" to "[client]\nuser=p0_erp\npassword=$migration\n" +
                 "host=mariadb\nport=3306\nssl-ca=/run/secrets/mariadb-ca.pem\nssl-verify-server-cert\n",
             "erp-native-site-install.py" to releaseNativeSiteSource())
     }
@@ -487,9 +498,10 @@ internal object ErpNextRuntime {
         return mapOf("erp-maria-cutover.env" to
             "ERP_MIGRATION_PASSWORD=${pair.migrationPassword}\nERP_RUNTIME_PASSWORD=${pair.runtimePassword}\n" +
                 "ERP_CUTOVER_PASSWORD=$cutoverPassword\nERP_GENERATION=$generation\nPYTHONDONTWRITEBYTECODE=1\n",
-            "erp-maria-cutover.py" to requireNotNull(javaClass.getResource("/runtime/erpnext_maria_cutover.py"))
-                .readText())
+            "erp-maria-cutover.py" to mariaCutoverSource())
     }
+
+    private fun mariaCutoverSource(): String = requireNotNull(javaClass.getResource("/runtime/erpnext_maria_cutover.py")).readText()
 
     fun releaseRedisBridge(inventory: AcquiredInventory, name: String): RuntimeProcess {
         val image = inventory.images.single { it.product == "erpnext" }
@@ -511,9 +523,12 @@ internal object ErpNextRuntime {
     fun releaseRedisBridgeInputs(clientPassword: String, providerPassword: String): Map<String, String> {
         require(clientPassword.matches(Regex("[a-f0-9]{64}")) &&
             providerPassword.matches(Regex("[a-f0-9]{64}")) && clientPassword != providerPassword)
-        return mapOf("erp-bridge.env" to "ERP_CLIENT_PASSWORD=$clientPassword\nERP_PROVIDER_PASSWORD=$providerPassword\n",
+        return mapOf("erp-bridge.env" to bridgeEnv(clientPassword, providerPassword),
             "erp-redis-bridge.py" to releaseRedisBridgeSource())
     }
+
+    private fun bridgeEnv(clientPassword: String, providerPassword: String) =
+        "ERP_CLIENT_PASSWORD=$clientPassword\nERP_PROVIDER_PASSWORD=$providerPassword\n"
 
     /** Packaged ONE reviewed production implementation. The developer-facing
      * platform/scripts entrypoint delegates to this same resource, never a copy.
@@ -572,7 +587,10 @@ internal object ErpNextRuntime {
                     install_app=('erpnext',), set_default=True, force=False)
                 import frappe
                 frappe.destroy()
-            """.trimIndent() + "\n", "nginx.conf" to """
+            """.trimIndent() + "\n", "nginx.conf" to nginxConf("erp", "https://erp:8443"))
+    }
+
+    private fun nginxConf(host: String, origin: String): String = """
                 worker_processes 1;
                 pid /tmp/nginx.pid;
                 error_log /tmp/nginx-error.log warn;
@@ -586,11 +604,11 @@ internal object ErpNextRuntime {
                     uwsgi_temp_path /tmp/uwsgi;
                     scgi_temp_path /tmp/scgi;
                     map ${'$'}http_upgrade ${'$'}connection_upgrade { default upgrade; '' close; }
-                    map ${'$'}http_origin ${'$'}erp_origin { default ${'$'}http_origin; '' https://erp:8443; }
+                    map ${'$'}http_origin ${'$'}erp_origin { default ${'$'}http_origin; '' $origin; }
                     server { listen 8080; location = /healthz { return 200 'ready'; } location / { return 404; } }
                     server {
                         listen 8443 ssl;
-                        server_name erp;
+                        server_name $host;
                         ssl_certificate /run/secrets/web.pem;
                         ssl_certificate_key /run/secrets/web-key.pem;
                         ssl_protocols TLSv1.2 TLSv1.3;
@@ -614,6 +632,5 @@ internal object ErpNextRuntime {
                         }
                     }
                 }
-            """.trimIndent() + "\n")
-    }
+            """.trimIndent() + "\n"
 }

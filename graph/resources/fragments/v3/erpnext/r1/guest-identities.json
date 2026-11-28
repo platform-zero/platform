@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "erp", "authority": "erp", "cn": "erp", "usage": "server", "dns": ["erp"]}
+  ],
+  "outputs": {
+    "erp-ca.pem": ["ca:erp"],
+    "erp-web-key.pem": ["key:erp"],
+    "erp-web.pem": ["cert:erp"]
+  }
+}

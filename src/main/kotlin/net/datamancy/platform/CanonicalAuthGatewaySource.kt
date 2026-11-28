@@ -11,19 +11,20 @@ import kotlinx.serialization.json.*
  */
 internal object CanonicalAuthGatewaySource {
     fun client(secret: String, routes: PortablePrivateRoutes? = null): JsonObject {
-        val gateway = routes?.origin("keycloak-auth") ?: "https://keycloak-auth.datamancy.net"
         require(secret.matches(Regex("[a-f0-9]{64}")))
-        return buildJsonObject {
-            put("clientId", "p0v3-edge"); put("enabled", true); put("protocol", "openid-connect")
-            put("publicClient", false); put("secret", secret)
-            put("standardFlowEnabled", true); put("directAccessGrantsEnabled", false)
-            put("serviceAccountsEnabled", false); put("fullScopeAllowed", false)
-            // OLD configure-runtime.sh attaches its owned groups scope to the
-            // edge client; do not derive app RBAC from preferred_username.
-            put("optionalClientScopes", buildJsonArray { add("groups") })
-            put("redirectUris", buildJsonArray { add("$gateway/oauth2/callback") })
-            put("webOrigins", buildJsonArray { add(gateway) })
-        }
+        return clientAt(secret, routes?.origin("keycloak-auth") ?: "https://keycloak-auth.datamancy.net")
+    }
+
+    private fun clientAt(secret: String, gateway: String): JsonObject = buildJsonObject {
+        put("clientId", "p0v3-edge"); put("enabled", true); put("protocol", "openid-connect")
+        put("publicClient", false); put("secret", secret)
+        put("standardFlowEnabled", true); put("directAccessGrantsEnabled", false)
+        put("serviceAccountsEnabled", false); put("fullScopeAllowed", false)
+        // OLD configure-runtime.sh attaches its owned groups scope to the
+        // edge client; do not derive app RBAC from preferred_username.
+        put("optionalClientScopes", buildJsonArray { add("groups") })
+        put("redirectUris", buildJsonArray { add("$gateway/oauth2/callback") })
+        put("webOrigins", buildJsonArray { add(gateway) })
     }
 
     fun inputs(clientSecret: String, cookieKeyHex: String, sessionPassword: String,
@@ -36,7 +37,30 @@ internal object CanonicalAuthGatewaySource {
             sessionPassword.matches(Regex("[a-f0-9]{64}")) &&
             setOf(clientSecret, cookieKeyHex, sessionPassword).size == 3)
         val cookie = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(cookieKeyHex))
-        return mapOf("auth-gateway.env" to """
+        return environment(issuer, gateway, domain, clientSecret, cookie, sessionPassword)
+    }
+
+    private fun requireTemplate(value: String, encoding: String) {
+        require(Regex("\\{\\{p0:$encoding:[a-z][a-z0-9]*(?:-[a-z0-9]+)*}}").matches(value))
+    }
+
+    /** The realm owner can use this same confidential client template without creating any users. */
+    fun guestClient(domain: String, clientSecret: String): JsonObject {
+        requireTemplate(clientSecret, "hex")
+        return clientAt(clientSecret, "https://keycloak-auth.$domain")
+    }
+
+    fun guestInputs(domain: String, clientSecret: String, cookie: String, sessionPassword: String): Map<String, String> {
+        requireTemplate(clientSecret, "hex")
+        requireTemplate(cookie, "b64url")
+        requireTemplate(sessionPassword, "hex")
+        require(listOf(clientSecret, cookie, sessionPassword).map { it.substringAfterLast(':') }.distinct().size == 3)
+        return environment("https://auth.$domain/realms/p0v3", "https://keycloak-auth.$domain",
+            domain, clientSecret, cookie, sessionPassword)
+    }
+
+    private fun environment(issuer: String, gateway: String, domain: String, clientSecret: String,
+        cookie: String, sessionPassword: String): Map<String, String> = mapOf("auth-gateway.env" to """
             OAUTH2_PROXY_PROVIDER=keycloak-oidc
             OAUTH2_PROXY_OIDC_ISSUER_URL=$issuer
             OAUTH2_PROXY_PROVIDER_CA_FILE=/run/secrets/identity-ca.pem
@@ -66,5 +90,4 @@ internal object CanonicalAuthGatewaySource {
             OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true
             OAUTH2_PROXY_SCOPE=openid profile email groups
         """.trimIndent() + "\n")
-    }
 }

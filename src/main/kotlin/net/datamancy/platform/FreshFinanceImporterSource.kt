@@ -17,7 +17,18 @@ internal object FreshFinanceImporterSource {
         require(publicClientId.matches(Regex("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")) &&
             keyHex.matches(Regex("[a-f0-9]{64}")) && generation.matches(Regex("q-[a-f0-9]{12}")))
         val appKey = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(keyHex))
-        return """
+        return environment(publicClientId, appKey, importerOrigin, fireflyOrigin, issuer, "P0V3_GENERATION=$generation")
+    }
+
+    /** The deferred guest policy adapter converts the persistent site slot to the native
+     * compact recovery label. The client UUID is an intended Passport ID, not enrollment. */
+    internal fun guestInputs(publicClientId: String, appKey: String, importerOrigin: String,
+        fireflyOrigin: String, issuer: String, generationSeed: String): String =
+        environment(publicClientId, appKey, importerOrigin, fireflyOrigin, issuer,
+            "P0_GUEST_IMPORTER_GENERATION_SEED=$generationSeed")
+
+    private fun environment(publicClientId: String, appKey: String, importerOrigin: String,
+        fireflyOrigin: String, issuer: String, generationEnv: String): String = """
             APP_ENV=production
             APP_DEBUG=false
             APP_KEY=base64:$appKey
@@ -27,7 +38,7 @@ internal object FreshFinanceImporterSource {
             VANITY_URL=$fireflyOrigin
             FIREFLY_III_CLIENT_ID=$publicClientId
             FIREFLY_OIDC_ISSUER=$issuer
-            P0V3_GENERATION=$generation
+            $generationEnv
             FIREFLY_III_ACCESS_TOKEN=
             CAN_POST_AUTOIMPORT=false
             CAN_POST_FILES=false
@@ -52,5 +63,4 @@ internal object FreshFinanceImporterSource {
             TRUSTED_PROXIES=**
             TZ=UTC
         """.trimIndent() + "\n"
-    }
 }

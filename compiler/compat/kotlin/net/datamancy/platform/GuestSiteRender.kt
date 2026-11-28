@@ -1,0 +1,42 @@
+package net.datamancy.platform
+
+/** Compose only selected producers. Ownership and modes come from the actual canonical mounts. */
+internal object GuestSiteRender {
+    data class File(val name: String, val text: String, val owner: String, val mode: String, val purpose: FragmentInputPurpose) {
+        fun row() = "$name\t$owner\t$mode\t$purpose"
+    }
+    private val slot = Regex("\\{\\{p0:(hex|uuid|b64|b64url|json-pem|vapid-private|vapid-public):([a-z][a-z0-9-]{0,63})}}")
+    fun plan(fragments: List<GraphFragment>): List<File> {
+        val inputs = fragments.flatMap { it.inputs }.groupBy { it.name }
+        val processes = fragments.flatMap { it.processes }
+        val outputs = mutableMapOf<String,String>()
+        for (producer in listOf(GuestDatabaseInputs::forSelection, GuestCoreSiteInputs::forSelection,
+                GuestAppSiteInputs::forSelection, GuestFederationSiteInputs::forSelection, GuestIdentitySiteInputs::forSelection,
+                GuestBusinessSiteInputs::forSelection, GuestSocialSiteInputs::forSelection, GuestLocalSiteInputs::forSelection)) {
+            for ((name,text) in producer(fragments)) {
+                require(outputs.put(name,text) == null) { "Duplicate site renderer: $name" }
+            }
+        }
+        return outputs.toSortedMap().map { (name,text) ->
+            val uses = inputs[name] ?: error("Renderer for unselected input $name")
+            require(text.isNotBlank() && '\u0000' !in text && "{{p0:" !in text.replace(slot, "") &&
+                !text.contains("BEGIN PRIVATE KEY") && !text.contains(".datamancy.net")) { "Invalid private site template: $name" }
+            require(slot.findAll(text).filter { it.groupValues[1] == "json-pem" }.all {
+                name == "mail-seed.json" && it.groupValues[2] in setOf("mail-cert","mail-key") }) { "Foreign embedded key or certificate in $name" }
+            require(slot.findAll(text).filter { it.groupValues[1].startsWith("vapid-") }.all {
+                name in setOf("mastodon.env","mastodon-migrate.env") && it.groupValues[2] == "mastodon" })
+            val readers = processes.filter { p -> p.files.any { it.file == name } }
+            val uids = readers.map { it.userId }.distinct().sorted()
+            val owner = when (uids.size) {
+                0 -> "0:0" // Podman reads EnvironmentFile as root.
+                1 -> "${uids.single()}:${readers.map { it.groupId }.distinct().singleOrNull() ?: uids.single()}"
+                2 -> { // Isolated, read-only mounts in both containers; never make their shared token world-readable.
+                    val gid = readers.filter { it.userId == uids.last() }.map { it.groupId }.distinct().single(); require(gid > 0)
+                    "${uids.first()}:$gid"
+                }
+                else -> error("No scoped private file mode for $name")
+            }
+            File(name,text,owner,if (uids.size == 2) "0440" else "0400",uses.map { it.purpose }.distinct().single())
+        }
+    }
+}

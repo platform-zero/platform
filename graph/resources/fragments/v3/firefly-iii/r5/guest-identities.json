@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "finance", "authority": "finance", "cn": "finance", "usage": "server", "dns": ["finance", "firefly.p0.home.arpa"]}
+  ],
+  "outputs": {
+    "finance-ingress-ca.pem": ["ca:finance"],
+    "finance-ingress-web-key.pem": ["key:finance"],
+    "finance-ingress-web.pem": ["cert:finance"]
+  }
+}

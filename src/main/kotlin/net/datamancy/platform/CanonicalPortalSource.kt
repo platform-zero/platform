@@ -19,17 +19,31 @@ internal object CanonicalPortalSource {
                     full && (it.host == "datamancy.net" ||
                         it.host.matches(Regex("[a-z0-9-]+\\.[a-z0-9-]+\\.datamancy\\.net")))) &&
                 it.product.matches(Regex("[a-z][a-z0-9-]{0,63}")) })
-        val yaml = buildString {
-            append("- Platform Zero:\n")
-            routes.sortedBy { it.host }.forEach { route ->
-                append("    - ").append(route.product).append(":\n")
-                append("        href: https://").append(route.host).append("/\n")
-                append("        description: Private, owner-controlled route\n")
-            }
-        }
         return mapOf("portal-settings.yaml" to settingsYaml(),
-            "portal-services.yaml" to yaml, "portal-widgets.yaml" to widgetsYaml()) +
-            if (portable == null) emptyMap() else mapOf("portal.env" to
-                "LOG_TARGETS=stdout\nHOMEPAGE_ALLOWED_HOSTS=${portable.host("portal")},portal:3000\n")
+            "portal-services.yaml" to servicesYaml(routes), "portal-widgets.yaml" to widgetsYaml()) +
+            if (portable == null) emptyMap() else mapOf("portal.env" to environment(portable.host("portal")))
+    }
+
+    fun guestInputs(fragments: List<GraphFragment>): Map<String, String> {
+        val routes = CanonicalGraphCaddyfile.guestBrowserRoutes(fragments)
+        val host = "portal.${GuestIdentitySiteInputs.ZONE}"
+        val portalHosts = routes.filter { it.product == "portal" }.map { it.host }
+        require(host in portalHosts && routes.all {
+            it.host == GuestIdentitySiteInputs.ZONE || it.host.endsWith(".${GuestIdentitySiteInputs.ZONE}")
+        })
+        val allowed = listOf(host) + (portalHosts - host)
+        return mapOf("portal-services.yaml" to servicesYaml(routes),
+            "portal.env" to environment(allowed.joinToString(",")))
+    }
+
+    private fun environment(host: String) = "LOG_TARGETS=stdout\nHOMEPAGE_ALLOWED_HOSTS=$host,portal:3000\n"
+
+    private fun servicesYaml(routes: List<SiteRouteOwner>): String = buildString {
+        append("- Platform Zero:\n")
+        routes.sortedBy { it.host }.forEach { route ->
+            append("    - ").append(route.product).append(":\n")
+            append("        href: https://").append(route.host).append("/\n")
+            append("        description: Private, owner-controlled route\n")
+        }
     }
 }

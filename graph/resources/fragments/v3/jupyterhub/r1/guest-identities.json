@@ -1,0 +1,17 @@
+{
+  "identities": [
+    {"id": "jupyterhub-alice", "authority": "jupyterhub-alice", "cn": "alice", "usage": "server", "dns": ["alice", "alice.hub"]},
+    {"id": "jupyterhub-bob", "authority": "jupyterhub-bob", "cn": "bob", "usage": "server", "dns": ["bob", "bob.hub"]},
+    {"id": "jupyterhub-hub", "authority": "jupyterhub-hub", "cn": "hub", "usage": "server", "dns": ["hub", "alice.hub", "bob.hub"]}
+  ],
+  "outputs": {
+    "jupyterhub-alice-web-key.pem": ["key:jupyterhub-alice"],
+    "jupyterhub-alice-web.pem": ["cert:jupyterhub-alice"],
+    "jupyterhub-bob-web-key.pem": ["key:jupyterhub-bob"],
+    "jupyterhub-bob-web.pem": ["cert:jupyterhub-bob"],
+    "jupyterhub-ca.pem": ["ca:jupyterhub-hub"],
+    "jupyterhub-hub-web-key.pem": ["key:jupyterhub-hub"],
+    "jupyterhub-hub-web.pem": ["cert:jupyterhub-hub"],
+    "jupyterhub-trust.pem": ["ca:jupyterhub-alice", "ca:jupyterhub-bob", "ca:jupyterhub-hub"]
+  }
+}

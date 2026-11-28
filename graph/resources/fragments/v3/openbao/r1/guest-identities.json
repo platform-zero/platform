@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"id": "bao", "authority": "bao", "cn": "bao", "usage": "server", "dns": ["bao"]}
+  ],
+  "outputs": {
+    "bao-ca.pem": ["ca:bao"],
+    "bao-web-key.pem": ["key:bao"],
+    "bao-web.pem": ["cert:bao"]
+  }
+}
