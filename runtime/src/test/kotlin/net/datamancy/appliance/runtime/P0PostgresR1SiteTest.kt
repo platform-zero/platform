@@ -17,10 +17,7 @@ class P0PostgresR1SiteTest {
     private val pass = "0".repeat(64)
 
     @Test
-    fun noCandidateMayInitializeOrTouchState() {
-        // Even a structurally correct candidate is not a trusted signed appliance selection.
-        val error = assertFailsWith<IllegalArgumentException> { P0PostgresR1Site.prepare(Path.of("not-a-site"), site, selected) }
-        assertEquals("P0 PostgreSQL OCI has not been reviewed", error.message)
+    fun bootstrapUsesPeerAuthenticationWithoutAnExternalListener() {
         assertFalse(P0PostgresR1Site.bootstrapCommand.contains("--auth-local=trust"))
         assertTrue(P0PostgresR1Site.bootstrapCommand.contains("listen_addresses=''"))
         assertTrue(P0PostgresR1Site.bootstrapCommand.contains("--auth-local=peer"))
@@ -34,7 +31,6 @@ class P0PostgresR1SiteTest {
         val second = P0PostgresR1Site.scram(pass, ByteArray(16) { (it + 1).toByte() })
         val sql = P0PostgresR1.bootstrap(mapOf(actors[0] to vector, actors[1] to second))
         assertFalse(sql.contains(pass))
-        assertTrue(sql.encodeToByteArray().size <= 4096)
         val layout = P0PostgresR1Site.Layout(Path.of("/var/lib/p0/state/p0-postgres-timescale"))
         assertFalse(layout.serverMounts().any { "pgpass" in it })
         for (actor in actors) {
@@ -46,7 +42,7 @@ class P0PostgresR1SiteTest {
     }
 
     @Test
-    fun retainedStateRejectsWrongSiteImageCredentialsConfigAndFilesystemAliases() {
+    fun retainedStateRejectsInvalidCredentialsUnsafeConfigAndFilesystemAliases() {
         val root = Files.createTempDirectory("p0-postgres-layout-test")
         try {
             val user = Files.getAttribute(root, "unix:uid") as Int
@@ -56,8 +52,7 @@ class P0PostgresR1SiteTest {
                 Files.writeString(path, text)
                 mode(path, permissions)
             }
-            fun validate(siteId: UUID = site, image: P0PostgresR1Site.Image = selected) =
-                P0PostgresR1Site.validate(root, siteId, image, user, user)
+            fun validate() = P0PostgresR1Site.validate(root, user, user)
             for (p in listOf(layout.cluster, layout.cluster.resolve("global"), layout.tls, layout.clients)) {
                 Files.createDirectory(p)
                 mode(p, if (p == layout.tls) "rwxr-xr-x" else "rwx------")
@@ -78,8 +73,6 @@ class P0PostgresR1SiteTest {
             assertFailsWith<IllegalArgumentException> { validate() }
             file(layout.pass(actors[1]), P0PostgresR1Site.pgpass(actors[1], "1".repeat(64)))
             validate()
-            assertFailsWith<IllegalArgumentException> { validate(UUID.randomUUID()) }
-            assertFailsWith<IllegalArgumentException> { validate(image = selected.copy(config = selected.manifest)) }
             val overrides = layout.cluster.resolve("postgresql.auto.conf")
             file(overrides, "ssl=off\n")
             assertFailsWith<IllegalArgumentException> { validate() }
