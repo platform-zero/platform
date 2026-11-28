@@ -303,6 +303,35 @@ report_native() {
     printf '%s native qbittorrent-session %s\n' "$prefix" "$state"
 }
 
+report_custody() {
+    local state output rc=0
+    if [[ ${selected[p0v3-vm-bao.service]+yes} ]]; then
+        state=not-ready
+        if [[ ${active[p0v3-vm-bao.service]-} == active ]]; then
+            output=$(timeout 10 podman exec p0v3-vm-bao /usr/bin/bao status -format=json 2>/dev/null) || rc=$?
+            state=unverified
+            if (( rc <= 2 )); then
+                local is_init='"initialized"[[:space:]]*:[[:space:]]*(true|false)' is_sealed='"sealed"[[:space:]]*:[[:space:]]*(true|false)' init sealed
+                if [[ $output =~ $is_init ]]; then init=${BASH_REMATCH[1]}; else init=unknown; fi
+                if [[ $output =~ $is_sealed ]]; then sealed=${BASH_REMATCH[1]}; else sealed=unknown; fi
+                case $init:$sealed in false:true) state=uninitialized-sealed;; true:true) state=initialized-sealed;; true:false) state=initialized-unsealed;; esac
+            fi
+        fi
+        printf '%s custody openbao %s\n' "$prefix" "$state"
+    fi
+    if [[ ${selected[p0v3-vm-mastodon-rss-publisher.service]+yes} ]]; then
+        state=unverified
+        if ! has "$site/inputs/mastodon-rss-tokens.json"; then state=no-handoff
+        elif receipt_valid p0v3-vm-mastodon-rss-feature.service && receipt_valid p0v3-vm-mastodon-rss-account-bootstrap.service &&
+            file_is "$site/inputs/mastodon-rss-tokens.json" 10000:10000:400 &&
+            file_is "$site/volumes/mastodon-bootstrap/rss-tokens.json" 991:991:600 &&
+            cmp -s -- "$site/inputs/mastodon-rss-tokens.json" "$site/volumes/mastodon-bootstrap/rss-tokens.json" &&
+            [[ ${active[p0v3-vm-mastodon-rss-publisher.service]-} == active &&
+                $(timeout 5 podman inspect --format '{{json .Config.Cmd}}' p0v3-vm-mastodon-rss-publisher) == '["-I","/usr/local/libexec/p0-rss/publisher.py","serve-disabled"]' ]]; then state=native-disabled; fi
+        printf '%s custody rss %s\n' "$prefix" "$state"
+    fi
+}
+
 report_files() {
     local name path src state metadata
     files_ok=yes
@@ -376,7 +405,8 @@ main() {
     require_policy=$4
     trap 'final rejected observer-error' ERR
     local disk uuid opts quiet=0 expired=no policy=no kopia=no identity=no
-    local deadline=$((SECONDS + seconds)) next_progress=$SECONDS
+    local deadline=$((SECONDS + seconds)) next_progress=$SECONDS u
+    local -A seen_failure=()
     if ! disk=$(findmnt -nro SOURCE --mountpoint "$site") || [[ ! -b $disk ]] ||
             [[ $(blkid -s LABEL -o value "$disk") != P0SITE || $(findmnt -nro FSTYPE --mountpoint "$site") != ext4 ]] ||
             ! opts=$(findmnt -nro OPTIONS --mountpoint "$site") || [[ ,$opts, != *,rw,* || ,$opts, != *,nodev,* || ,$opts, != *,nosuid,* ]] ||
@@ -392,6 +422,13 @@ main() {
             # Two samples avoid racing between list-jobs and a unit's last state transition.
             ((quiet+=1)); if (( quiet >= 2 )); then break; fi
         else quiet=0; fi
+        # Report terminal states as observed, even if another branch still has a long start job.
+        # The final native snapshot, not this notification, decides the witness outcome.
+        for u in "$prepare" "${units[@]}"; do
+            if [[ ${active[$u]-} == failed && ! ${seen_failure[$u]+yes} ]]; then
+                printf '%s observed %s failed\n' "$prefix" "$u"; seen_failure[$u]=yes
+            fi
+        done
         if (( SECONDS >= next_progress )); then
             printf '%s progress %s %s %s\n' "$prefix" "${active[$prepare]--}" "${active[$appliance]--}" "${#pending[@]}"
             next_progress=$((SECONDS + 30))
@@ -403,6 +440,7 @@ main() {
     report_units
     if [[ $units_ok == yes ]]; then check units ready; else check units incomplete; fi
     report_native
+    report_custody
     report_files
     if commission_ok; then policy=yes; check commissioning ok; else check commissioning invalid; fi
     if file_is "$site/site-id" 0:0:400; then identity=yes; check site-id ok; else check site-id invalid; fi

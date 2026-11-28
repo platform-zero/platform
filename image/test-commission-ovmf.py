@@ -34,9 +34,12 @@ STATE = r'[a-z0-9-]{1,32}'
 ROWS = re.compile(MARK + '(?:' + '|'.join((
     fr'mount ok {UUID}',
     r'selected(?: [0-9]{1,5}){3}',
+    fr'observed {UNIT} failed',
     fr'progress {STATE} {STATE} [0-9]{{1,5}}',
     fr'unit {UNIT} {CLASS}(?: {STATE}){{6}} (?:-|[a-z-]{{1,20}}:[a-z-]{{1,20}}) {STATE}',
     r'executable caddy (?:without-filecap|requires-filecap|unresolved)',
+    r'custody openbao (?:not-ready|unverified|uninitialized-sealed|initialized-sealed|initialized-unsealed)',
+    r'custody rss (?:no-handoff|native-disabled|unverified)',
     r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session) (?:verified|failed|not-ready)',
     fr'trace {UNIT} (?:erp-native-site-install|schema|mastodon-redis-bridge|erp-redis-bridge):[0-9]{{1,5}}',
     fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain|perf-event|async-io|cpu-affinity|rpk-config|cache-access|database|privilege|executable)',
@@ -93,7 +96,7 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
         if outcome == 'ready':
             need(MARK + 'check units ready' in rows and set(units.values()) <= {'ready', 'completed', 'prior-completion'}
                  and set(files.values()) <= {'ok', 'retired'}
-                 and (args.expect_units != 135 or {MARK + 'check kopia manual', MARK + 'native owner-db verified',
+                 and (args.expect_units != 135 or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
                       MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
                       MARK + 'native bookstack-grant verified', MARK + 'native qbittorrent-session verified'} <= set(rows)),
                  f'{phase}: inconsistent readiness evidence; see {output}')
