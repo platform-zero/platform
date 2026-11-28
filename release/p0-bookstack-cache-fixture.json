@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "profile": "p0-debian13-amd64",
+  "services": {
+    "valkey": {
+      "source": "docker.io/valkey/valkey@sha256:a4d999bf67c51f2b4adef2667f2704ae8a7ada37e6e1eddd594044d8a2aac93f",
+      "id": "acfb305644a8fa9c07cf6d3a304e8ef90457bdc14e693f341adf7e2ee459bdf3",
+      "revision": 1,
+      "sha256": "950b68333642270492a1aae5969b15b075193dbd03bb60f237e7793a63e69158"
+    },
+    "mariadb": {
+      "source": "docker.io/library/mariadb@sha256:6c65a843396dc6c78dd0da19eccaa0a91d25d9d26a4c2afcb75010ac3f59f5ea",
+      "id": "72b6ab51626b71b6118295b90c9408e537ff1cfdaa0b35c9930e8c2ee49a47bf",
+      "revision": 1,
+      "sha256": "015f2ee8d591acd2080e13c2d029391b765bba26ad9e048013e1c17844c61141"
+    },
+    "bookstack": {
+      "source": "lscr.io/linuxserver/bookstack@sha256:b7c7030d23f421ec2a64cd16f505ec315d1ed66ce9870bd2c1c4513e38282e28",
+      "id": "5105ec6915afd3f6ed521f4124d9cb064a49600bbc834c2a439634af1fd585f7",
+      "revision": 1,
+      "sha256": "811974abd3c5052304abd52cd340243b6f69e698160ed949e243ba4d43317b1a"
+    },
+    "valkey-app": {
+      "source": "docker.io/valkey/valkey@sha256:a4d999bf67c51f2b4adef2667f2704ae8a7ada37e6e1eddd594044d8a2aac93f",
+      "id": "acfb305644a8fa9c07cf6d3a304e8ef90457bdc14e693f341adf7e2ee459bdf3",
+      "revision": 1,
+      "sha256": "b00747874a321b9b3ade069b116fa9344414d1b12a49ab89de58280c5f07996f"
+    }
+  }
+}

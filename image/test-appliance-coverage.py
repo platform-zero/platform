@@ -30,7 +30,7 @@ assert ledger["compatibilityIdentity"] == {"keykeeper": "private-openbao"}
 sequence = ["selected", "compiled", "booted", "functional", "recoveryTested"]
 profile_paths = ["release/p0-debian13-amd64.json", *sorted(str(p.relative_to(ROOT))
     for pattern in ("p0-appliance-wave*.json", "p0-*-fixture.json") for p in (ROOT / "release").glob(pattern))]
-waves = [load(f"release/p0-appliance-wave{n}.json")["services"] for n in range(1, 10)]
+waves = [load(f"release/p0-appliance-wave{n}.json")["services"] for n in range(1, 11)]
 assert all(before.keys() < after.keys() for before, after in zip(waves, waves[1:]))
 assert waves[6] == waves[5] | load("release/p0-homeassistant-fixture.json")["services"]
 assert waves[7].keys() - waves[6].keys() == {"openbao", "kopia"}
@@ -38,8 +38,14 @@ assert all(waves[7][name] == pin for name, pin in waves[6].items())
 assert waves[8].keys() - waves[7].keys() == {"qbittorrent"}
 assert all(waves[8][name] == pin for name, pin in waves[7].items())
 assert set(load("release/p0-jupyter-notebook-fixture.json")["services"]) == {"jupyter-notebook"}
-assert "jupyter-notebook" not in waves[8] and "jupyterhub" not in waves[8]
+assert "jupyter-notebook" not in waves[8] and "jupyterhub" not in waves[9]
+assert waves[9] == waves[8] | load("release/p0-jupyter-notebook-fixture.json")["services"]
+assert set(load("release/p0-bookstack-cache-fixture.json")["services"]) == {"bookstack", "mariadb", "valkey", "valkey-app"}
 covered = {row["applianceId"]: row.get("graphId", row.get("projectionGraphId")) for row in rows if "applianceId" in row}
+supplemental = {p['id']: (row['product'], p['graphId']) for row in rows for p in row.get('supplementalProjections', [])}
+assert supplemental == {"valkey-app": ("valkey", "appliance-valkey-consumers")}
+assert not covered.keys() & supplemental.keys()
+covered.update({name: graph for name, (_, graph) in supplemental.items()})
 legacy = {"caddy": "private-caddy", "valkey": "shared-valkey-acl"}
 oci_pins = {record["product"]: record for record in load("release/downloaded-candidate-inventory.json")["images"]}
 for path in profile_paths:
@@ -47,7 +53,8 @@ for path in profile_paths:
         graph = Path("graph/appliance/p0-debian13-amd64") / name / f'r{pin["revision"]}'
         fragment = load(graph / "fragment.yaml")
         assert fragment["id"] == name and covered[name] == fragment.get("graphId", legacy.get(name))
-        assert (pin["source"], pin["id"]) == (oci_pins[name]["pinnedImage"], oci_pins[name]["imageId"])
+        artifact = oci_pins[supplemental.get(name, (name, None))[0]]
+        assert (pin["source"], pin["id"]) == (artifact["pinnedImage"], artifact["imageId"])
         assert hashlib.sha256((ROOT / graph / "fragment.yaml").read_bytes()).hexdigest() == pin["sha256"]
         assert all(hashlib.sha256((ROOT / graph / asset).read_bytes()).hexdigest() == expected
                    for asset, expected in fragment["files"].items())

@@ -136,6 +136,31 @@ class SelectionRuntimeTest {
         assertFalse("PublishPort=" in unit || "JUPYTER_TOKEN=" in unit)
     }
 
+    @Test fun bookStackAndCacheReserveOnlyTheirTypedSegments() {
+        val book = ApplianceProcess("/bin/sh", emptyList(), 512, ApplianceSelection.bookstackProbe,
+            state = true, inheritImageEnvironment = false, network = "db", initializer = SiteInitializer.BOOKSTACK_LOCAL_V1)
+        val maria = SelectedService("shared-mariadb", 1, emptyList(), ApplianceProcess("/usr/sbin/mariadbd", emptyList(), 384,
+            ServiceProbe(ProbeKind.MARIADB_TLS, 3306), state = true, network = "db", inheritImageEnvironment = false,
+            initializer = SiteInitializer.MARIADB_TLS_V1))
+        val spec = SelectedService("private-bookstack", 1, listOf("mariadb"), book)
+        val selected = mapOf("bookstack" to spec, "mariadb" to maria)
+        assertEquals(listOf("mariadb", "bookstack"), ApplianceSelection.order(selected))
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected - "mariadb") }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("bookstack" to spec.copy(dependencies = emptyList()))) }
+        for (segment in listOf("db", "cache")) {
+            assertFailsWith<IllegalArgumentException> {
+                ApplianceSelection.order(mapOf("parent" to parent.copy(process = parent.process!!.copy(network = segment))))
+            }
+        }
+        val image = SliceImage(ApplianceSelection.BOOKSTACK_MANIFEST, ApplianceSelection.BOOKSTACK_IMAGE, "a".repeat(64))
+        ApplianceSelection.checkInitializerImage(spec, image)
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
+        val unit = ApplianceSelection.generated("bookstack", spec, image.id)
+        assertTrue("Requires=p0-slice-mariadb.service\n" in unit && "runtime.env:/config/www/.env:ro\n" in unit)
+        assertFalse("migration.env" in unit || "admin-password" in unit || "PublishPort=" in unit)
+    }
+
     @Test fun kopiaIsSignedStatefulOperatorTaskAndNeverADaemon() = fixture {
         val p = ApplianceProcess("/bin/kopia", emptyList(), 384, ServiceProbe(ProbeKind.OPERATOR_TASK, 0),
             state = true, inheritImageEnvironment = false, initializer = SiteInitializer.KOPIA_REPOSITORY_V1)

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "id": "bookstack",
+  "graphId": "private-bookstack",
+  "revision": 1,
+  "dependencies": ["mariadb"],
+  "files": {},
+  "process": {
+    "entrypoint": "/bin/sh", "arguments": [], "memoryMiB": 512,
+    "probe": {"kind": "HTTP_200", "port": 8088, "path": "/login"},
+    "state": true, "network": "db", "inheritImageEnvironment": false, "initializer": "BOOKSTACK_LOCAL_V1"
+  }
+}

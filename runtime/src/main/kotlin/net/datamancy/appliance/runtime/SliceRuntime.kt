@@ -104,6 +104,7 @@ internal interface SliceHost {
     fun checkSite(site: Path)
     fun ownState(state: Path)
     fun prepareInitialized(kind: SiteInitializer, state: Path) { error("guest initializer unavailable: $kind") }
+    fun beforeStartInitialized(kind: SiteInitializer, state: Path) = Unit
     fun readyInitialized(kind: SiteInitializer, state: Path) { error("guest custody probe unavailable: $kind") }
     fun run(vararg args: String)
     fun query(vararg args: String): String?
@@ -359,6 +360,9 @@ internal class SliceRuntime(
         host.run("/usr/bin/systemctl", "daemon-reload")
         for (id in runnable) {
             val service = ApplianceSelection.service(id)
+            bundle.descriptors.getValue(id).process?.initializer?.let { kind ->
+                host.beforeStartInitialized(kind, site.resolve("state").resolve(id))
+            }
             host.run("/usr/bin/systemctl", "start", service)
             bundle.descriptors.getValue(id).process?.let { process ->
                 val initializer = process.initializer
@@ -396,6 +400,13 @@ private object GuestHost : SliceHost {
         SiteInitializer.KOPIA_REPOSITORY_V1 -> KopiaSite.prepare(state)
         SiteInitializer.QBITTORRENT_LOCAL_V1 -> QbittorrentSite.prepare(state)
         SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> NotebookSite.prepare(state)
+        SiteInitializer.VALKEY_CONSUMERS_V1 -> ValkeyConsumers.prepare(state)
+        SiteInitializer.BOOKSTACK_LOCAL_V1 -> BookStackSite.prepare(state)
+        SiteInitializer.CROWDSEC_LOCAL_V1 -> CrowdSecSite.prepare(state)
+    }
+
+    override fun beforeStartInitialized(kind: SiteInitializer, state: Path) {
+        if (kind == SiteInitializer.BOOKSTACK_LOCAL_V1) BookStackSite.migrate(state)
     }
 
     override fun readyInitialized(kind: SiteInitializer, state: Path) = when (kind) {
@@ -410,6 +421,9 @@ private object GuestHost : SliceHost {
         SiteInitializer.KOPIA_REPOSITORY_V1 -> error("operator task has no startup probe")
         SiteInitializer.QBITTORRENT_LOCAL_V1 -> ready("qbittorrent", ApplianceSelection.qbittorrentProbe)
         SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> ready("jupyter-notebook", ApplianceSelection.notebookProbe)
+        SiteInitializer.VALKEY_CONSUMERS_V1 -> ready("valkey-app", ServiceProbe(ProbeKind.VALKEY_ACL, 6379))
+        SiteInitializer.BOOKSTACK_LOCAL_V1 -> ready("bookstack", ApplianceSelection.bookstackProbe)
+        SiteInitializer.CROWDSEC_LOCAL_V1 -> CrowdSecSite.ready(state)
     }
 
     override fun run(vararg args: String) {

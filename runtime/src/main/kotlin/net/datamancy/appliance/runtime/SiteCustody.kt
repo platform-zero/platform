@@ -35,12 +35,15 @@ internal object SiteCustody {
         }
     }
 
-    fun quietCommand(args: List<String>, seconds: Long, capture: Boolean = false, sealedStatus: Boolean = false): String? {
+    fun quietCommand(args: List<String>, seconds: Long, capture: Boolean = false, sealedStatus: Boolean = false,
+                     input: String? = null): String? {
+        val bytes = input?.encodeToByteArray()
+        require(bytes == null || bytes.size <= 4096) { "guest command input exceeds pipe budget" }
         val builder = ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.DISCARD)
         if (!capture) builder.redirectOutput(ProcessBuilder.Redirect.DISCARD)
         val process = builder.start()
-        process.outputStream.close()
         try {
+            process.outputStream.use { if (bytes != null) it.write(bytes) }
             if (!process.waitFor(seconds, TimeUnit.SECONDS)) return null
             if (process.exitValue() != 0 && !(sealedStatus && process.exitValue() == 2)) return null
             return if (capture) process.inputStream.readNBytes(513).takeIf { it.size <= 512 }?.decodeToString() else ""

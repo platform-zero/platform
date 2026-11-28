@@ -4,8 +4,8 @@ import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import net.datamancy.platform.DependencyOrder
 
-@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS, OPENBAO_TLS, OPERATOR_TASK, QBITTORRENT_AUTH }
-@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1, OPENBAO_RAFT_V1, KOPIA_REPOSITORY_V1, QBITTORRENT_LOCAL_V1, JUPYTER_NOTEBOOK_LOCAL_V1 }
+@Serializable enum class ProbeKind { HTTP_200, MEMCACHED_VERSION, MARIADB_TLS, OPENBAO_TLS, OPERATOR_TASK, QBITTORRENT_AUTH, VALKEY_ACL }
+@Serializable enum class SiteInitializer { MARIADB_TLS_V1, DONETICK_LOCAL_V1, SEARXNG_CORPUS_V1, HOMEASSISTANT_LOCAL_V1, OPENBAO_RAFT_V1, KOPIA_REPOSITORY_V1, QBITTORRENT_LOCAL_V1, JUPYTER_NOTEBOOK_LOCAL_V1, VALKEY_CONSUMERS_V1, BOOKSTACK_LOCAL_V1, CROWDSEC_LOCAL_V1 }
 
 @Serializable data class ServiceProbe(val kind: ProbeKind, val port: Int, val path: String = "/") {
     fun checked() = apply {
@@ -16,6 +16,7 @@ import net.datamancy.platform.DependencyOrder
             ProbeKind.MARIADB_TLS -> path == "/" && port == 3306
             ProbeKind.OPENBAO_TLS -> path == "/" && port == 8200
             ProbeKind.OPERATOR_TASK -> path == "/" && port == 0
+            ProbeKind.VALKEY_ACL -> path == "/" && port == 6379
             ProbeKind.QBITTORRENT_AUTH -> path == "/api/v2/app/preferences" && port == 8088
         }) { "unsupported health probe" }
     }
@@ -94,6 +95,24 @@ object ApplianceSelection {
     private val notebookProcess = ApplianceProcess("/opt/conda/bin/jupyter-lab", emptyList(), 768,
         notebookProbe, state = true, inheritImageEnvironment = false, initializer = SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1)
 
+    const val VALKEY_MANIFEST = "sha256:a4d999bf67c51f2b4adef2667f2704ae8a7ada37e6e1eddd594044d8a2aac93f"
+    const val VALKEY_IMAGE = "acfb305644a8fa9c07cf6d3a304e8ef90457bdc14e693f341adf7e2ee459bdf3"
+    private val valkeyAppProcess = ApplianceProcess("/usr/local/bin/valkey-server", emptyList(), 128,
+        ServiceProbe(ProbeKind.VALKEY_ACL, 6379), state = true, network = "cache",
+        inheritImageEnvironment = false, initializer = SiteInitializer.VALKEY_CONSUMERS_V1)
+
+    const val BOOKSTACK_MANIFEST = "sha256:b7c7030d23f421ec2a64cd16f505ec315d1ed66ce9870bd2c1c4513e38282e28"
+    const val BOOKSTACK_IMAGE = "5105ec6915afd3f6ed521f4124d9cb064a49600bbc834c2a439634af1fd585f7"
+    val bookstackProbe = ServiceProbe(ProbeKind.HTTP_200, 8088, "/login")
+    private val bookstackProcess = ApplianceProcess("/bin/sh", emptyList(), 512,
+        bookstackProbe, state = true, network = "db", inheritImageEnvironment = false, initializer = SiteInitializer.BOOKSTACK_LOCAL_V1)
+
+    const val CROWDSEC_MANIFEST = "sha256:2191029f82fce28971706f146cd0cde20a5d39dc9a0ccef7dfffc503d74bc707"
+    const val CROWDSEC_IMAGE = "5b37d0928f5b8600d2a09b1414471f77cbf2615be5e403311e66eb188852b018"
+    private val crowdsecProcess = ApplianceProcess("/usr/local/bin/crowdsec", emptyList(), 384,
+        ServiceProbe(ProbeKind.HTTP_200, 8087, "/health"), state = true,
+        inheritImageEnvironment = false, initializer = SiteInitializer.CROWDSEC_LOCAL_V1)
+
     fun checkInitializerImage(spec: SelectedService, image: SliceImage) {
         if (image.id == KOPIA_IMAGE || image.manifest == KOPIA_MANIFEST) {
             require(operatorTask(spec)) { "reviewed Kopia artifact requires the operator task" }
@@ -107,7 +126,26 @@ object ApplianceSelection {
         if (image.id == NOTEBOOK_IMAGE || image.manifest == NOTEBOOK_MANIFEST) {
             require(spec.process?.initializer == SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1) { "reviewed Notebook artifact requires the local recipe" }
         }
+        if (image.id == VALKEY_IMAGE || image.manifest == VALKEY_MANIFEST) {
+            require((spec.graphId == "shared-valkey-acl" && spec.process == null) ||
+                spec.process?.initializer == SiteInitializer.VALKEY_CONSUMERS_V1) { "reviewed Valkey requires a fixed recipe" }
+        }
+        if (image.id == CROWDSEC_IMAGE || image.manifest == CROWDSEC_MANIFEST) {
+            require(spec.process?.initializer == SiteInitializer.CROWDSEC_LOCAL_V1) { "reviewed CrowdSec artifact requires the offline recipe" }
+        }
+        if (image.id == BOOKSTACK_IMAGE || image.manifest == BOOKSTACK_MANIFEST) {
+            require(spec.process?.initializer == SiteInitializer.BOOKSTACK_LOCAL_V1) { "reviewed BookStack artifact requires the local recipe" }
+        }
         when (spec.process?.initializer) {
+            SiteInitializer.CROWDSEC_LOCAL_V1 -> require(image.id == CROWDSEC_IMAGE && image.manifest == CROWDSEC_MANIFEST) {
+                "CrowdSec recipe requires the reviewed artifact"
+            }
+            SiteInitializer.VALKEY_CONSUMERS_V1 -> require(image.id == VALKEY_IMAGE && image.manifest == VALKEY_MANIFEST) {
+                "networked Valkey recipe requires the reviewed artifact"
+            }
+            SiteInitializer.BOOKSTACK_LOCAL_V1 -> require(image.id == BOOKSTACK_IMAGE && image.manifest == BOOKSTACK_MANIFEST) {
+                "BookStack recipe requires the reviewed artifact"
+            }
             SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> require(image.id == NOTEBOOK_IMAGE && image.manifest == NOTEBOOK_MANIFEST) {
                 "Notebook recipe requires the reviewed artifact"
             }
@@ -174,6 +212,15 @@ object ApplianceSelection {
             if (id == "jupyter-notebook" || spec.graphId == "private-jupyter-notebook") {
                 require(p?.initializer == SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1) { "Notebook identity requires the local recipe" }
             }
+            if (id == "valkey-app" || spec.graphId == "appliance-valkey-consumers") {
+                require(p?.initializer == SiteInitializer.VALKEY_CONSUMERS_V1) { "networked Valkey requires the consumer recipe" }
+            }
+            if (id == "crowdsec" || spec.graphId == "private-crowdsec") {
+                require(p?.initializer == SiteInitializer.CROWDSEC_LOCAL_V1) { "CrowdSec requires the offline recipe" }
+            }
+            if (id == "bookstack" || spec.graphId == "private-bookstack") {
+                require(p?.initializer == SiteInitializer.BOOKSTACK_LOCAL_V1) { "BookStack requires the local recipe" }
+            }
             if (id == "kopia" || spec.graphId == "reference-kopia") require(operatorTask(spec)) { "Kopia requires its operator task" }
             require(spec.dependencies.none { operatorTask(selected.getValue(it)) }) { "cannot depend on an operator task" }
             if (p == null) {
@@ -182,12 +229,17 @@ object ApplianceSelection {
             }
             require(id !in legacy && spec.graphId !in legacy.values)
             require(((executable.matches(p.entrypoint) && p.entrypoint.substringAfterLast('/') !in interpreters) ||
-                p in listOf(donetickProcess, searxngProcess, homeProcess)) &&
+                p in listOf(donetickProcess, searxngProcess, homeProcess, bookstackProcess)) &&
                 p.arguments.size <= 48 && p.arguments.all { argv.matches(it) && ".." !in it } && p.memoryMiB in 32..4096) {
                 "$id: invalid executable, arguments or memory limit"
             }
             require(p.config.size <= 16 && p.config.distinct().size == p.config.size && p.config.all(configName::matches))
             require(p.network == null || validName(p.network))
+            require(when (p.network) {
+                "db" -> p.initializer in setOf(SiteInitializer.MARIADB_TLS_V1, SiteInitializer.BOOKSTACK_LOCAL_V1)
+                "cache" -> p.initializer == SiteInitializer.VALKEY_CONSUMERS_V1
+                else -> true
+            }) { "$id: segment is reserved to typed consumers" }
             require(spec.dependencies.all { p.network != null && selected.getValue(it).process?.network == p.network }) {
                 "$id: dependencies must share its private segment"
             }
@@ -209,7 +261,14 @@ object ApplianceSelection {
                     spec.graphId == "private-qbittorrent" && spec.dependencies.isEmpty()) { "invalid qBittorrent initializer contract" }
                 SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> require(p == notebookProcess && id == "jupyter-notebook" &&
                     spec.graphId == "private-jupyter-notebook" && spec.dependencies.isEmpty()) { "invalid Notebook recipe contract" }
-                null -> require(p.probe.kind !in setOf(ProbeKind.MARIADB_TLS, ProbeKind.OPENBAO_TLS, ProbeKind.OPERATOR_TASK, ProbeKind.QBITTORRENT_AUTH)) {
+                SiteInitializer.CROWDSEC_LOCAL_V1 -> require(p == crowdsecProcess && id == "crowdsec" &&
+                    spec.graphId == "private-crowdsec" && spec.dependencies.isEmpty()) { "invalid CrowdSec offline closure" }
+                SiteInitializer.VALKEY_CONSUMERS_V1 -> require(p == valkeyAppProcess && id == "valkey-app" &&
+                    spec.graphId == "appliance-valkey-consumers" && spec.dependencies.isEmpty()) { "invalid Valkey consumer contract" }
+                SiteInitializer.BOOKSTACK_LOCAL_V1 -> require(p == bookstackProcess && id == "bookstack" &&
+                    spec.graphId == "private-bookstack" && spec.dependencies == listOf("mariadb") &&
+                    selected.getValue("mariadb").process == mariaProcess) { "invalid BookStack closure" }
+                null -> require(p.probe.kind !in setOf(ProbeKind.MARIADB_TLS, ProbeKind.OPENBAO_TLS, ProbeKind.OPERATOR_TASK, ProbeKind.QBITTORRENT_AUTH, ProbeKind.VALKEY_ACL)) {
                     "typed TLS probe requires guest custody"
                 }
             }
@@ -277,6 +336,27 @@ object ApplianceSelection {
                 append("Entrypoint=/usr/bin/bao\nExec=server -config=/bao/server.hcl\n")
             }
             SiteInitializer.KOPIA_REPOSITORY_V1 -> error("operator task has no daemon")
+            SiteInitializer.CROWDSEC_LOCAL_V1 -> {
+                append("Volume=/var/lib/p0/state/crowdsec/config:/p0/config:ro\n")
+                append("Volume=/var/lib/p0/state/crowdsec/logs:/p0/logs:ro\n")
+                append("Volume=/var/lib/p0/state/crowdsec/data:/p0/data:rw\n")
+                append("Entrypoint=/usr/local/bin/crowdsec\nExec=-c /p0/config/config.yaml\n")
+            }
+            SiteInitializer.VALKEY_CONSUMERS_V1 -> {
+                append("Volume=/var/lib/p0/state/valkey-app/data:/data:rw\n")
+                append("Volume=/var/lib/p0/state/valkey-app/users.acl:/p0/users.acl:ro\n")
+                append("Volume=/var/lib/p0/state/valkey-app/server.conf:/p0/server.conf:ro\n")
+                append("Entrypoint=/usr/local/bin/valkey-server\nExec=/p0/server.conf\n")
+            }
+            SiteInitializer.BOOKSTACK_LOCAL_V1 -> {
+                append("Volume=/var/lib/p0/state/bookstack/config:/config:rw\n")
+                append("Volume=/var/lib/p0/state/bookstack/storage:/app/www/storage:rw\n")
+                append("Volume=/var/lib/p0/state/bookstack/cache:/app/www/bootstrap/cache:rw\n")
+                append("Volume=/var/lib/p0/state/bookstack/runtime.env:/config/www/.env:ro\n")
+                append("Volume=/var/lib/p0/state/bookstack/web:/p0/web:ro\n")
+                append("Volume=/var/lib/p0/state/mariadb/tls/ca.pem:/p0/ca.pem:ro\n")
+                append("Entrypoint=/bin/sh\nExec=/p0/web/run\n")
+            }
             SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> {
                 append("Volume=/var/lib/p0/state/jupyter-notebook/work:/p0/work:rw\nVolume=/var/lib/p0/state/jupyter-notebook/token:/p0/token:ro\n")
                 append("Environment=HOME=/tmp\nEnvironment=USER=p0notebook\nEnvironment=PATH=/opt/conda/bin:/usr/bin:/bin\n")

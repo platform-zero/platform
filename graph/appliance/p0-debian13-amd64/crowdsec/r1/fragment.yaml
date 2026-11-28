@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "id": "crowdsec",
+  "graphId": "private-crowdsec",
+  "revision": 1,
+  "dependencies": [],
+  "files": {},
+  "process": {
+    "entrypoint": "/usr/local/bin/crowdsec", "arguments": [], "memoryMiB": 384,
+    "probe": {"kind": "HTTP_200", "port": 8087, "path": "/health"},
+    "state": true, "inheritImageEnvironment": false, "initializer": "CROWDSEC_LOCAL_V1"
+  }
+}

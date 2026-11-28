@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "id": "valkey-app",
+  "graphId": "appliance-valkey-consumers",
+  "revision": 1,
+  "dependencies": [],
+  "files": {},
+  "process": {
+    "entrypoint": "/usr/local/bin/valkey-server", "arguments": [], "memoryMiB": 128,
+    "probe": {"kind": "VALKEY_ACL", "port": 6379},
+    "state": true, "network": "cache", "inheritImageEnvironment": false, "initializer": "VALKEY_CONSUMERS_V1"
+  }
+}

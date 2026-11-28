@@ -90,6 +90,51 @@ internal object MariaSite {
         }
     }
 
+    /** Single fixed schema contract. Socket authority never enters a consumer container. */
+    enum class Consumer(val schema: String) {
+        BOOKSTACK("bookstack");
+        val migrateUser get() = "${schema}_migrate"
+        val runtimeUser get() = "${schema}_runtime"
+    }
+
+    private fun admin(sql: String, capture: Boolean = false): String {
+        val command = listOf("/usr/bin/podman", "exec", "--user=0:0", "-i", "p0-slice-mariadb",
+            "/usr/bin/mariadb", "--no-defaults", "--protocol=socket", "--socket=/tmp/mariadb.sock", "--user=root",
+            "--batch", "--skip-column-names")
+        return checkNotNull(quietCommand(command, 12, capture = capture, input = sql + "\n")) {
+            "MariaDB scoped authority operation failed"
+        }
+    }
+
+    fun register(consumer: Consumer, migrationPassword: String, runtimePassword: String) {
+        check(migrationPassword != runtimePassword)
+        fun verifier(password: String): String {
+            require(password.matches(Regex("[a-f0-9]{64}")))
+            val sha = MessageDigest.getInstance("SHA-1")
+            return "*" + sha.digest(sha.digest(password.encodeToByteArray())).toHexString().uppercase()
+        }
+        val schema = consumer.schema
+        val migrate = consumer.migrateUser
+        val runtime = consumer.runtimeUser
+        check(admin("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='$schema';" +
+            "SELECT COUNT(*) FROM mysql.user WHERE User IN ('$migrate','$runtime');", capture = true) == "0\n0\n") {
+            "refusing to adopt an existing MariaDB schema or principal"
+        }
+        admin("""
+            CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            CREATE USER '$migrate'@'%' IDENTIFIED BY PASSWORD '${verifier(migrationPassword)}' REQUIRE SSL ACCOUNT LOCK;
+            CREATE USER '$runtime'@'%' IDENTIFIED BY PASSWORD '${verifier(runtimePassword)}' REQUIRE SSL;
+            GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON `$schema`.* TO '$migrate'@'%';
+            GRANT SELECT, INSERT, UPDATE, DELETE ON `$schema`.* TO '$runtime'@'%';
+        """.trimIndent())
+    }
+
+    fun withMigration(consumer: Consumer, action: () -> Unit) {
+        val account = "'${consumer.migrateUser}'@'%'"
+        admin("ALTER USER $account ACCOUNT UNLOCK;")
+        try { action() } finally { admin("ALTER USER $account ACCOUNT LOCK;") }
+    }
+
     fun ready(state: Path) {
         checkExisting(state)
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
