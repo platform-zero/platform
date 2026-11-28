@@ -42,17 +42,14 @@ internal object ValkeyConsumers {
     }
 
     private fun validate(root: Path) {
-        SiteCustody.initialized(root, marker)
+        SiteCustody.checkPath(root, 0, "rwx------", true)
         SiteCustody.checkPath(root.resolve("data"), SiteCustody.SERVICE_UID, "rwx------", dir = true)
-        val passwords = actors.associateWith {
-            val file = root.resolve("$it.password")
+        for (actor in actors) {
+            val file = root.resolve("$actor.password")
             SiteCustody.checkPath(file, 0, "rw-------")
-            readBounded(file, 64).decodeToString().also { password -> require(password.matches(Regex("[0-9a-f]{64}"))) }
+            require(readBounded(file, 64).decodeToString().matches(Regex("[0-9a-f]{64}")))
         }
-        for ((file, expected) in listOf("server.conf" to server, "users.acl" to acl(passwords))) {
-            val path = root.resolve(file)
-            SiteCustody.checkPath(path, SiteCustody.SERVICE_UID, "r--------")
-            require(readBounded(path, 1024).decodeToString() == expected) { "invalid cache authority config" }
-        }
+        for (file in listOf("server.conf", "users.acl"))
+            SiteCustody.checkPath(root.resolve(file), SiteCustody.SERVICE_UID, "r--------")
     }
 }

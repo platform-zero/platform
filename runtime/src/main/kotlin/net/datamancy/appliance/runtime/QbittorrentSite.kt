@@ -24,7 +24,7 @@ internal object QbittorrentSite {
     }
 
     private fun validate(work: Path) {
-        SiteCustody.initialized(work, marker)
+        SiteCustody.checkPath(work, 0, "rwx------", true)
         val password = work.resolve("operator-password")
         SiteCustody.checkPath(password, 0, "rw-------")
         require(readBounded(password, 65).decodeToString().matches(Regex("[0-9a-f]{64}\n")))

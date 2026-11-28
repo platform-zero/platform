@@ -10,7 +10,7 @@ internal object DonetickSite {
     private const val uid = SiteCustody.SERVICE_UID
 
     private fun validate(state: Path) {
-        SiteCustody.initialized(state, marker)
+        SiteCustody.checkPath(state, 0, "rwx------", true)
         SiteCustody.checkPath(state.resolve("selfhosted.yaml"), uid, "rw-------")
         val data = state.resolve("data")
         SiteCustody.checkPath(data, uid, "rwx------", true)

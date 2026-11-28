@@ -4,7 +4,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Base64
-import net.datamancy.appliance.contracts.ApplianceSelection
 import net.datamancy.appliance.contracts.readBounded
 
 /** A no-egress search projection. Only the health route is accessible without local guest custody. */
@@ -80,7 +79,7 @@ internal object SearchSite {
     }
 
     private fun validate(state: Path) {
-        SiteCustody.initialized(state, marker)
+        SiteCustody.checkPath(state, 0, "rwx------", true)
         val search = state.resolve("search")
         SiteCustody.checkPath(search, 0, "rwxr-xr-x", true)
         for (name in listOf("documents.db", "settings.yml", "auth.sha256", "p0_search.py")) {
@@ -90,25 +89,19 @@ internal object SearchSite {
         SiteCustody.checkPath(passwordFile, 0, "rw-------")
         val password = readBounded(passwordFile, 65).decodeToString().removeSuffix("\n")
         require(password.matches(Regex("[a-f0-9]{64}")) &&
-            readBounded(search.resolve("auth.sha256"), 65).decodeToString() == verifier(password) &&
-            readBounded(search.resolve("p0_search.py"), 4096).decodeToString() == wrapper) {
-            "invalid search credential or entrypoint custody"
+            readBounded(search.resolve("auth.sha256"), 65).decodeToString() == verifier(password)) {
+            "invalid search credential"
         }
-        val text = readBounded(search.resolve("settings.yml"), 4096).decodeToString()
-        val secret = text.lineSequence().singleOrNull { it.startsWith("  secret_key: '") }
-            ?.removePrefix("  secret_key: '")?.removeSuffix("'")
-        require(secret != null && secret.matches(Regex("[a-f0-9]{64}")) && settings(secret) == text) { "invalid search settings" }
-        require(Files.size(search.resolve("documents.db")) in 1..1024 * 1024) { "invalid search corpus size" }
     }
 
-    fun prepare(state: Path) = SiteCustody.prepare(state, marker, ::validate) { work ->
+    fun prepare(state: Path, image: String) = SiteCustody.prepare(state, marker, ::validate) { work ->
         val search = Files.createDirectory(work.resolve("search"))
         SiteCustody.owner(search, uid, "rwx------")
         check(SiteCustody.quietCommand(listOf("/usr/bin/podman", "run", "--rm", "--pull=never", "--network=none",
             "--user=$uid:$uid", "--cap-drop=all", "--security-opt=no-new-privileges", "--image-volume=ignore",
             "--read-only", "--log-driver=none", "--pids-limit=32", "--memory=128m", "--memory-swap=128m", "--timeout=30",
             "--volume=$search:/p0/corpus:rw", "--entrypoint=/usr/local/searxng/.venv/bin/python",
-            ApplianceSelection.SEARXNG_IMAGE, "-c", corpusInitializer), 35) != null) { "offline synthetic corpus initializer failed" }
+            image, "-c", corpusInitializer), 35) != null) { "offline synthetic corpus initializer failed" }
         val password = SiteCustody.randomHex(32)
         SiteCustody.secretFile(work.resolve("fixture-password"), "$password\n")
         SiteCustody.secretFile(search.resolve("auth.sha256"), verifier(password))

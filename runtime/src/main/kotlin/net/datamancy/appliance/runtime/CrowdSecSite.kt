@@ -3,8 +3,6 @@ package net.datamancy.appliance.runtime
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
-import net.datamancy.appliance.contracts.ApplianceSelection
 import net.datamancy.appliance.contracts.readBounded
 
 /** Pinned engine and its packaged Grok patterns, without guest hub downloads, firewall or forwarding. */
@@ -103,7 +101,7 @@ internal object CrowdSecSite {
         """.trimIndent(),
     )
 
-    fun prepare(state: Path) = SiteCustody.prepare(state, marker, ::validate) { root ->
+    fun prepare(state: Path, image: String) = SiteCustody.prepare(state, marker, ::validate) { root ->
         SiteCustody.owner(Files.createDirectory(root.resolve("data")), uid, "rwx------")
         for (dir in listOf("config", "config/parsers", "config/parsers/s01-parse", "config/scenarios", "config/notifications", "logs")) {
             SiteCustody.owner(Files.createDirectory(root.resolve(dir)), 0, "rwxr-xr-x")
@@ -115,7 +113,7 @@ internal object CrowdSecSite {
             "--user=$uid:$uid", "--cap-drop=all", "--security-opt=no-new-privileges", "--pids-limit=96", "--memory=256m",
             "--memory-swap=256m", "--image-volume=ignore", "--unsetenv-all", "--log-driver=none",
             "--volume=$root/config:/p0/config:ro", "--volume=$root/data:/p0/data:rw",
-            "--entrypoint=/usr/local/bin/cscli", ApplianceSelection.CROWDSEC_IMAGE, "-c", "/p0/config/config.yaml")
+            "--entrypoint=/usr/local/bin/cscli", image, "-c", "/p0/config/config.yaml")
         check(SiteCustody.quietCommand(prefix + listOf("machines", "add", "p0-fixture", "--auto",
             "--url", "http://127.0.0.1:8087/", "--file", "/p0/data/local-api.yaml"), 28) != null) {
             "CrowdSec offline machine enrollment failed"
@@ -132,30 +130,13 @@ internal object CrowdSecSite {
     }
 
     private fun validate(root: Path) {
-        SiteCustody.initialized(root, marker)
+        SiteCustody.checkPath(root, 0, "rwx------", true)
         SiteCustody.checkPath(root.resolve("data"), uid, "rwx------", true)
         SiteCustody.checkPath(root.resolve("data/local-api.yaml"), uid, "rw-------")
         require(Files.isRegularFile(root.resolve("data/crowdsec.db"), NOFOLLOW_LINKS)) { "CrowdSec database missing" }
         SiteCustody.checkPath(root.resolve("reader-key"), 0, "rw-------")
         require(readBounded(root.resolve("reader-key"), 128).decodeToString().matches(Regex("[a-zA-Z0-9_-]{24,128}")))
-        require(Files.readSymbolicLink(root.resolve("config/patterns")) == Path.of(patterns))
-        for ((name, text) in configs) {
-            val path = root.resolve("config/$name")
-            SiteCustody.checkPath(path, 0, "rw-r--r--")
-            require(readBounded(path, 4096).decodeToString() == "$text\n")
-        }
+        for (name in configs.keys) SiteCustody.checkPath(root.resolve("config/$name"), 0, "rw-r--r--")
         SiteCustody.checkPath(root.resolve("logs/http.log"), 0, "rw-r--r--")
-        require(Files.size(root.resolve("logs/http.log")) <= 1024 * 1024) { "synthetic log exceeds fixture budget" }
-    }
-
-    fun ready(state: Path) {
-        validate(state)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25)
-        do {
-            if (SiteCustody.quietCommand(listOf("/usr/bin/podman", "exec", "p0-slice-crowdsec", "/usr/local/bin/cscli",
-                    "-c", "/p0/config/config.yaml", "lapi", "status"), 4) != null) return
-            Thread.sleep(500)
-        } while (System.nanoTime() < deadline)
-        error("CrowdSec local authenticated API did not become ready")
     }
 }

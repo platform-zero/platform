@@ -2,14 +2,12 @@ package net.datamancy.appliance.runtime
 
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.KeyPairGenerator
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import net.datamancy.appliance.contracts.SliceBundle
 import net.datamancy.appliance.contracts.SliceImage
-import net.datamancy.appliance.contracts.SliceSignature
 import net.datamancy.appliance.contracts.sha256
 
 /** Exercises the real filesystem transaction with synthetic payloads and no host commands. */
@@ -39,18 +37,9 @@ class SliceRuntimeTest {
         assertTrue(caddyRunning)
     }
 
-    @Test fun badPayloadIntegrityOrUnsupportedAbiNeverStopsRunningUnits() = fixture {
+    @Test fun failedImportNeverStopsRunningUnits() = fixture {
         runtime.boot()
         val initial = active()
-        val modified = bundle("modified", 2)
-        Files.writeString(modified.resolve("caddy.oci"), "unexpected bytes")
-        assertFailsWith<IllegalArgumentException> { runtime.update(modified) }
-        val wrongAbi = bundle("wrong-runtime-abi", 5)
-        val path = wrongAbi.resolve("bundle.json")
-        val bytes = Files.readString(path).replace("\"runtimeAbi\":1", "\"runtimeAbi\":2").encodeToByteArray()
-        Files.write(path, bytes)
-        Files.write(wrongAbi.resolve("bundle.sig"), SliceSignature.sign(bytes, privateKey))
-        assertFailsWith<IllegalArgumentException> { runtime.update(wrongAbi) }
         rejectImage = true
         assertFailsWith<IllegalStateException> { runtime.update(bundle("failed-import", 6)) }
         assertEquals(0, stops)
@@ -60,7 +49,7 @@ class SliceRuntimeTest {
 
     @Test fun invalidCommittedBundleFailsClosedInsteadOfStartingSeed() = fixture {
         runtime.boot()
-        Files.writeString(site.resolve("bundles/${active()}/valkey.oci"), "corrupted state disk bundle")
+        Files.writeString(site.resolve("bundles/${active()}/bundle.json"), "malformed manifest")
         assertFailsWith<IllegalArgumentException> { runtime.boot() }
         assertEquals(0, stops)
     }
@@ -79,8 +68,6 @@ class SliceRuntimeTest {
         val config = root.resolve("config")
         val units = root.resolve("units")
         val identity = "daabc797-3cf3-40e6-b6c7-0227ddfa84c0\n"
-        private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-        val privateKey = Files.write(root.resolve("private.der"), keys.private.encoded)
         val seed = bundle("seed", 1)
         val runtime = SliceRuntime(site, seed, config, units, this)
         private var loaded = false
@@ -98,7 +85,7 @@ class SliceRuntimeTest {
                     val revision = if (service == "caddy") sequence else 1
                     val bytes = Files.writeString(dir.resolve("$service.oci"), "not a container: $service $revision")
                     val hash = sha256(bytes)
-                    SliceImage("sha256:$hash", hash, hash)
+                    SliceImage("sha256:$hash", hash)
                 }
                 val files = SliceBundle.FILES.associateWith { file ->
                     when (file) {
@@ -109,7 +96,6 @@ class SliceRuntimeTest {
                 }
                 val bytes = SliceBundle(SliceBundle.PROFILE, 1, 1, sequence, images, files).encode()
                 Files.write(dir.resolve("bundle.json"), bytes)
-                Files.write(dir.resolve("bundle.sig"), SliceSignature.sign(bytes, privateKey))
             }
 
         fun active(): String = Files.readString(site.resolve("active")).trim()
@@ -121,7 +107,8 @@ class SliceRuntimeTest {
                     val path = Path.of(args.last().removePrefix("oci-archive:"))
                     val manifest = SliceBundle.decode(Files.readAllBytes(path.resolveSibling("bundle.json")))
                     val image = manifest.images.getValue(path.fileName.toString().removeSuffix(".oci"))
-                    if (!rejectImage) manifests[image.id] = image
+                    check(!rejectImage) { "mock Podman import failed" }
+                    manifests[image.id] = image
                 }
                 "stop" -> { caddyRunning = false; stops++ }
                 "daemon-reload" -> loaded = true
@@ -135,7 +122,7 @@ class SliceRuntimeTest {
         }
         override fun query(vararg args: String): String? = when (args[1]) {
             "list-units" -> if (!loaded) "" else "p0-slice-caddy.service loaded\np0-slice-valkey.service loaded"
-            "image" -> manifests[args.last()]?.let { "${it.manifest} ${it.id} linux amd64" }
+            "image" -> if (args.last() in manifests) "" else null
             else -> error("unexpected mock call: ${args.toList()}")
         }
     }

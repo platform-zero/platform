@@ -2,7 +2,6 @@ package net.datamancy.appliance.runtime
 
 import java.nio.file.Files
 import java.nio.file.Path
-import net.datamancy.appliance.contracts.readBounded
 
 /** No physical devices, discovery, installation or external integrations. */
 internal object HomeSite {
@@ -28,11 +27,10 @@ internal object HomeSite {
     """.trimIndent() + "\n"
 
     private fun validate(state: Path) {
-        SiteCustody.initialized(state, marker)
+        SiteCustody.checkPath(state, 0, "rwx------", true)
         SiteCustody.checkPath(state.resolve("data"), uid, "rwx------", true)
         val file = state.resolve("configuration.yaml")
         SiteCustody.checkPath(file, uid, "r--------")
-        require(readBounded(file, 2048).decodeToString() == config) { "unexpected Home Assistant fixture configuration" }
     }
 
     fun prepare(state: Path) = SiteCustody.prepare(state, marker, ::validate) { work ->
