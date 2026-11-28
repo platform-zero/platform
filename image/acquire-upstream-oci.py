@@ -3,12 +3,50 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
+import tarfile
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+
+
+def preserve_config(archive, source):
+    """OCI conversion can strip Docker's Healthcheck extension. Retain exact source config."""
+    def digest(data):
+        return hashlib.sha256(data).hexdigest()
+
+    def encode(value):
+        return json.dumps(value, separators=(',', ':')).encode()
+
+    with tarfile.open(archive) as inp, tarfile.open(archive.with_suffix('.new'), 'w') as out:
+        def read(name):
+            return inp.extractfile(name).read()
+
+        def emit(name, data):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            out.addfile(info, io.BytesIO(data))
+
+        index = json.loads(read('index.json'))
+        manifest_ref, = index['manifests']
+        old_manifest = 'blobs/' + manifest_ref['digest'].replace(':', '/')
+        manifest = json.loads(read(old_manifest))
+        old_config = 'blobs/' + manifest['config']['digest'].replace(':', '/')
+        if json.loads(read(old_config))['rootfs'] != json.loads(source)['rootfs']:
+            raise ValueError('converted filesystem differs from pinned image')
+        manifest['config'].update(digest='sha256:' + digest(source), size=len(source))
+        encoded = encode(manifest)
+        manifest_ref.update(digest='sha256:' + digest(encoded), size=len(encoded))
+        for member in inp:
+            if member.name not in {'index.json', old_config, old_manifest}:
+                out.addfile(member, inp.extractfile(member) if member.isfile() else None)
+        emit('blobs/sha256/' + digest(source), source)
+        emit('blobs/sha256/' + digest(encoded), encoded)
+        emit('index.json', encode(index))
+    archive.with_suffix('.new').replace(archive)
 
 
 def main():
@@ -43,7 +81,14 @@ def main():
             with tempfile.TemporaryDirectory(dir=args.output, prefix='.fetch-' + name + '-') as tmp:
                 archive = Path(tmp) / 'image.oci'
                 subprocess.run([args.skopeo, '--override-os', 'linux', '--override-arch', 'amd64', 'copy', '--format', 'oci', 'docker://' + ref, 'oci-archive:' + str(archive)], check=True)
-                verify(archive)
+                try:
+                    verify(archive)
+                except ValueError:
+                    source = subprocess.check_output([args.skopeo, '--override-os', 'linux', '--override-arch', 'amd64', 'inspect', '--raw', '--config', 'docker://' + ref])
+                    if hashlib.sha256(source).hexdigest() != record['imageId'].removeprefix('sha256:'):
+                        raise ValueError(f'{name}: upstream config differs from inventory')
+                    preserve_config(archive, source)
+                    verify(archive)
                 os.link(archive, dest)
         print(f'VERIFIED {name} {record["imageId"]}', flush=True)
 
