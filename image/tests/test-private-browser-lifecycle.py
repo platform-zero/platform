@@ -279,6 +279,15 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(order, ['grace', 'shutdown'])
             fsck.assert_not_called()
 
+    def test_only_known_complete_progress_once_no_sensitive_suffix(self):
+        from contextlib import redirect_stdout
+        data = b'P0-BROWSER stage issuer\r\n' * 2 + b'P0-BROWSER stage issuer secret\n' + b'x' * 16384 + b'P0-BROWSER stage relay\n'
+        out, settled = io.StringIO(), threading.Event()
+        with redirect_stdout(out):
+            tr.watch_shutdown(io.BytesIO(data), set(), settled)
+        self.assertEqual(out.getvalue(), 'Guest legacy: issuer\n')
+        self.assertFalse(settled.is_set())
+
     def test_console_marker_uses_complete_records_and_grace_fails_closed(self):
         settled = threading.Event()
         tr.watch_shutdown(io.BytesIO(b'x' * 16384 + tr.INIT_READY + b'\n' + tr.INIT_READY), set(), settled)

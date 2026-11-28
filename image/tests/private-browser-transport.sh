@@ -14,6 +14,9 @@ if (( $# == 5 )); then
     [[ $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[0-9]{1,5}$ ]]
     case $phase in first-use) op=I;; reboot|restore) op=V;; *) exit 1;; esac
 fi
+# Test-only progress vocabulary. Never echo a command, URL, certificate or policy value.
+mark() { printf '\nP0-BROWSER stage %s\n' "$1" > /dev/ttyS0; }
+mark mount
 site=/var/lib/p0
 mountpoint -q "$site"
 [[ $(findmnt -n -o UUID --mountpoint "$site") == "$1" ]]
@@ -55,6 +58,7 @@ if [[ $phase != legacy ]]; then
     ) &
     watcher=$!
 fi
+mark policy
 deadline=$((SECONDS + $2))
 until [[ $(/usr/libexec/p0/site-commission value "$site" owner-login) == labowner &&
          $(/usr/libexec/p0/site-commission value "$site" owner-email) == labowner@p0.invalid ]]; do
@@ -84,7 +88,9 @@ ready() {
             -verify_hostname "$host" -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore) || return 1
     [[ $reply =~ ^HTTP/1\.[01]\ 200 && $reply == *'"issuer":"https://auth.p0.home.arpa/realms/p0v3"'* ]]
 }
+mark issuer
 until ready; do (( SECONDS < deadline )) || exit 1; sleep 1; done
+mark subject
 chmod 0600 -- "$port"
 [[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
 hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
@@ -92,6 +98,7 @@ hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
 variant=$(( (16#${hex:16:1} & 3) | 8 ))
 printf -v subject '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
 if [[ $phase != legacy ]]; then
+    mark custody
     imported=${CREDENTIALS_DIRECTORY:?}/p0-commission-v1
     if [[ $phase == first-use ]]; then
         [[ -f $imported && ! -L $imported ]]
@@ -113,11 +120,13 @@ if [[ $phase != legacy ]]; then
     IFS= read -r site_id < "$site/site-id"
     # Check the served leaf under the site CA and pinned hostname, not a local
     # file that might differ from what the ingress presents.
+    mark certificate
     tls=$(timeout 10 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
         -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null)
     leaf=$(printf '%s\n' "$tls" | openssl x509 -outform DER | sha256sum); leaf=${leaf%% *}
     unset tls
 fi
+mark handoff
 {
     # Non-first-use phases cannot invoke owner-access or open the owner file.
     if [[ $phase == legacy || $phase == first-use ]]; then
@@ -141,6 +150,7 @@ fi
 # Debian essential perl-base; no guest package installs. Wire: !BII header
 # (one ASCII opcode, stream ID, payload length); H/I/V handoff once (ID 0),
 # O open, D data, F half-close, R reset. The client cannot supply an address/command.
+mark relay
 /usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" <<'PERL'
 use strict;
 use warnings;

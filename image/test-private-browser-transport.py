@@ -444,15 +444,22 @@ def new_site(work, site_gib):
     return disk, uuid.decode('ascii')
 
 
-def watch_shutdown(console, evidence, settled):
-    # Never store or print a raw serial line. Only complete bounded records count.
+def watch_shutdown(console, evidence, settled, phase='legacy'):
+    # Never store or print a raw serial line. These fixed progress labels are diagnostic
+    # only, not assertions. Suppress repeats and unknown/torn lines.
+    stages = {b'P0-BROWSER stage ' + name.encode(): name for name in
+              ('mount', 'policy', 'issuer', 'subject', 'custody', 'certificate', 'handoff', 'relay')}
     overlong = False
     for line in iter(lambda: console.readline(16384), b''):
         if not line.endswith(b'\n'):
             overlong = True
             continue
         if not overlong:
-            if line.rstrip(b'\r\n') == INIT_READY:
+            record = line.rstrip(b'\r\n')
+            stage = stages.pop(record, None)
+            if stage is not None:
+                print(f'Guest {phase}: {stage}', flush=True)
+            if record == INIT_READY:
                 settled.set()
             if re.search(rb'Unmounted .*var-lib-p0\.mount.* /var/lib/p0\.', line):
                 evidence.add('site-unmounted')
@@ -630,7 +637,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     ns += (['--cycle-phase', str(custody_root), phase, policy_sha] if phase != 'legacy' else []) + command
     with subprocess.Popen(vm, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as guest:
         evidence, settled = set(), threading.Event()
-        drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence, settled), daemon=True)
+        drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence, settled, phase), daemon=True)
         drain.start()
         grace_started = False
         try:
