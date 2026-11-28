@@ -53,7 +53,6 @@ def proof(work, root, bundle, key):
         with source.open('xb') as out:
             out.truncate(12 * GIB)
         # A disposable data-only ext4 site does not need the default 5% root reserve.
-        # Keep 1% reserved without changing the signed import guard or cold format bound.
         call(['mke2fs', '-q', '-F', '-m', '1', '-t', 'ext4', '-L', 'P0SITE', '-E',
               'root_owner=0:0,root_perms=0700,lazy_itable_init=0,lazy_journal_init=0', '-d', provision, source])
         boot(work, root, source, 'seed-release', admission, memory_mib=4096, boot_seconds=360)

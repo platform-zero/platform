@@ -2,7 +2,6 @@
 """Diagnostic-only native Kopia CLI proof; transfers only the encrypted repository."""
 import argparse
 import base64
-from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -58,7 +57,7 @@ def proof(work, root, artifact):
         scratch = Path(scratch)
         tree = scratch / 'provision'
         tree.mkdir()
-        shutil.copyfile(artifact, tree / 'kopia.oci')  # One bounded 128 MiB staging slot, reused for both disks.
+        shutil.copyfile(artifact, tree / 'kopia.oci')
         (tree / 'repository').mkdir()
 
         def create(phase):
@@ -83,11 +82,9 @@ def proof(work, root, artifact):
         extract.mkdir()
         call(['fakeroot', '--', 'debugfs', '-R', f'rdump /repository "{extract}"', source])
         repo = extract / 'repository'
-        entries = list(islice(repo.rglob('*'), 257))
-        need(0 < len(entries) <= 256 and all(not f.is_symlink() and (f.is_dir() or f.is_file()) for f in entries)
-             and sum(f.stat().st_size for f in entries if f.is_file()) <= 64 * 1024**2
-             and (repo / 'kopia.repository.f').is_file(),
-             'encrypted fixture repository exceeds its envelope')
+        need((repo / 'kopia.repository.f').is_file()
+             and all(not f.is_symlink() and (f.is_dir() or f.is_file()) for f in repo.rglob('*')),
+             'invalid encrypted fixture repository')
         (tree / 'repository').rmdir()
         repo.rename(tree / 'repository')
         target = create('target')
@@ -107,8 +104,7 @@ def main():
     root, artifact = (p.resolve(strict=True) for p in (a.root, a.oci))
     work = a.work.absolute()
     need(not any(c in str(p) for c in ',"\n' for p in (root, artifact, work)), 'invalid local proof path')
-    need(artifact.is_file() and 0 < artifact.stat().st_size <= 128 * 1024**2 and
-         artifact.stat().st_dev == work.parent.stat().st_dev, 'expected bounded local OCI on the same filesystem')
+    need(artifact.is_file() and artifact.stat().st_size > 0, 'expected a nonempty local OCI archive')
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 

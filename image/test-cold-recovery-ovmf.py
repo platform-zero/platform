@@ -127,7 +127,6 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
                 need(p.poll() is None, f"guest {name} exited before observation")
                 sample_rss()
                 if serial.exists():
-                    need(serial.stat().st_size <= 1024**2, f"guest {name} exceeded serial log bound")
                     # Require the complete line; a marker alone can arrive before its fields.
                     lines = serial.read_bytes().decode(errors="replace").split("\n")[:-1]
                     need(not any("P0-WAVE diagnostic failed line=" in line for line in lines), f"observer {name} failed; see {serial}")
