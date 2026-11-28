@@ -1,0 +1,12 @@
+--- a/internal/chore/handler.go
++++ b/internal/chore/handler.go
+@@ -1,5 +1,9 @@
+ 	chore, err := h.choreRepo.GetChore(c, id, currentUser.ID, currentUser.CircleID)
+ 	if err != nil {
++		if errors.Is(err, gorm.ErrRecordNotFound) {
++			c.JSON(http.StatusNotFound, gin.H{"error": "Chore not found"})
++			return
++		}
+ 		logger.Error("Failed to retrieve chore", "error", err, "choreID", id, "userID", currentUser.ID)
+ 		c.JSON(500, gin.H{
+ 			"error": "Failed to retrieve chore",

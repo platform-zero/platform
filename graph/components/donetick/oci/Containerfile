@@ -1,0 +1,21 @@
+# Build from the v0.1.85 backend commit, with the official self-hosted frontend.
+FROM docker.io/library/node:23-alpine AS web
+ADD https://codeload.github.com/donetick/frontend/tar.gz/502d231ff30145199868ebad6e4588573e69cd27 /tmp/frontend.tar.gz
+WORKDIR /src
+RUN tar -xzf /tmp/frontend.tar.gz --strip-components=1 && npm ci && npm run build-selfhosted
+
+FROM docker.io/library/golang:1.24-alpine AS build
+RUN apk add --no-cache patch ca-certificates
+ADD https://codeload.github.com/donetick/donetick/tar.gz/9706cbd2e329b2f788074f61446ff67676654040 /tmp/backend.tar.gz
+COPY get-chore-not-found.patch /tmp/fix.patch
+WORKDIR /src
+RUN tar -xzf /tmp/backend.tar.gz --strip-components=1 && patch --fuzz=0 -p1 -i /tmp/fix.patch && go mod download && go mod verify
+COPY --from=web /src/dist /src/frontend/dist
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false \
+    -ldflags='-s -w -X donetick.com/core/config.Version=v0.1.85-p0.1 -X donetick.com/core/config.Commit=9706cbd2e329b2f788074f61446ff67676654040' \
+    -o /donetick .
+
+FROM docker.io/donetick/donetick@sha256:a1e0a69634b1f8ca83a4a62a00e8187003ac2ce64a3e73dea6e7aba1e77a025d
+COPY --from=build /donetick /donetick
+USER 10000:10000
+ENTRYPOINT ["/donetick"]
