@@ -1,6 +1,6 @@
 # Semantic completion requirements and real runner contract v2
 
-**Implemented and unit-tested contracts, not native qualification. Qualification remains 0/2.** The manifest declares all 57 targets and 107 journey variants: 57 native, 28 browser and 22 Android. The current diagnostic census separates **5 missing exact adapter paths** from **83 incomplete phase declarations**; neither declarations nor related source establish a completed workflow. Missing APK pins remain explicit admission gaps. [Rapid completion](../../platform/docs/rapid-completion.md) records current executed checks and authorizes bounded integration through qualification, without subagents or coverage quotas.
+**Implemented and unit-tested contracts, not native qualification. Qualification remains 0/2.** The manifest declares all 57 targets and 107 journey variants: 57 native, 28 browser and 22 Android. The current diagnostic census separates **5 missing exact adapter paths** from **83 incomplete phase declarations**; neither declarations nor related source establish a completed workflow. Missing APK pins remain explicit admission gaps. [Rapid completion](../../docs/rapid-completion.md) records current executed checks and authorizes bounded integration through qualification, without subagents or coverage quotas.
 
 ## Client classification
 

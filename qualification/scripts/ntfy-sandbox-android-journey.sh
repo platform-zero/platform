@@ -3,6 +3,7 @@
 # Never register as real datamancy.net acceptance or full-stack 2/2 evidence.
 set -euo pipefail
 [[ -n ${P0V3_ANDROID_ADB:-} && -n ${P0V3_ANDROID_SERIAL:-} ]] || exit 2
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 adb="$P0V3_ANDROID_ADB"
 serial="$P0V3_ANDROID_SERIAL"
 app=/mnt/media/p0-v3/cache/android-apks/binwiederhier_ntfy-android-v1.25.2-ntfy-1.25.2-fdroid-release.apk
@@ -12,8 +13,8 @@ signature=$("$sdk/build-tools/36.0.0/apksigner" verify --print-certs "$app" | aw
 [[ "$signature" == 6e145d7ae685eff75468e5067e03a6c3645453343e4e181dac8b6b17ff67489d ]] || exit 1
 curl --noproxy '*' --max-time 3 -fsS http://127.0.0.1:18486/v1/health | grep -q '"healthy":true'
 run_platform() {
-  (cd /home/gerald/p0_v3/platform && JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 \
-    GRADLE_USER_HOME=/mnt/media/p0-v3/cache/gradle-user ./gradlew --offline run --no-daemon --args="module ntfy $*")
+  (cd "$repo" && JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 \
+    GRADLE_USER_HOME=/mnt/media/p0-v3/cache/gradle-user ./gradlew --offline :run --no-daemon --args="module ntfy $*")
 }
 dump_ui() {
   "$adb" -s "$serial" shell uiautomator dump /sdcard/p0v3.xml >/dev/null
