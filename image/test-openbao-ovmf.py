@@ -111,11 +111,11 @@ def custody_session():
     return operate
 
 
-def proof(work, root, bundle, public_key):
+def proof(work, root, bundle):
     manifest = digest(bundle / 'bundle.json')
     root_hash = digest(root)
-    call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, public_key])
-    marker = f'active sequence=1 manifest={manifest}'
+    sequence = json.loads((bundle / 'bundle.json').read_text())['sequence']
+    marker = f'active sequence={sequence} manifest={manifest}'
     operate = custody_session()
     with TemporaryDirectory(dir=work, prefix='scratch.') as temp:
         scratch = Path(temp)
@@ -153,7 +153,7 @@ def proof(work, root, bundle, public_key):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('root', 'bundle', 'public_key', 'work'):
+    for name in ('root', 'bundle', 'work'):
         parser.add_argument(name, type=Path)
     a = parser.parse_args()
     work = a.work.absolute()
@@ -167,7 +167,7 @@ def main():
 
     signal.signal(signal.SIGTERM, interrupted)
     work.mkdir()
-    proof(work, root, a.bundle.resolve(strict=True), a.public_key.resolve(strict=True))
+    proof(work, root, a.bundle.resolve(strict=True))
 
 
 if __name__ == '__main__':

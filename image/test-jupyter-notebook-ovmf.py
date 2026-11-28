@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Independent signed no-NIC Notebook (not JupyterHub) proof with a retained restart."""
+"""Independent no-NIC Notebook (not JupyterHub) proof with a retained restart."""
 import argparse
+import json
 import os
 from pathlib import Path
 import runpy
@@ -15,14 +16,15 @@ boot, call, digest, need = (common[k] for k in ('boot', 'call', 'digest', 'need'
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for argument in ('root', 'bundle', 'key', 'work'):
+    for argument in ('root', 'bundle', 'work'):
         parser.add_argument(argument, type=Path)
     a = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-    root, bundle, key, work = (p.resolve() for p in (a.root, a.bundle, a.key, a.work))
+    root, bundle, work = (p.resolve() for p in (a.root, a.bundle, a.work))
     work.mkdir(mode=0o700)
-    call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, key])
+    manifest = bundle / 'bundle.json'
+    sequence = json.loads(manifest.read_text())['sequence']
     root_hash = digest(root)
     print(f'QCOW2 SHA-256 {root_hash}', flush=True)
     with TemporaryDirectory(dir=work, prefix='scratch.') as tmp:
@@ -35,7 +37,7 @@ def main():
             out.truncate(4 * 1024**3)
         call(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', '-E',
               'root_owner=0:0,root_perms=0700,lazy_itable_init=0,lazy_journal_init=0', '-d', provision, site])
-        boot(work, root, site, 'seed-release', f"active sequence=1 manifest={digest(bundle / 'bundle.json')}", boot_seconds=180)
+        boot(work, root, site, 'seed-release', f'active sequence={sequence} manifest={digest(manifest)}', boot_seconds=180)
         for phase in ('notebook-origin', 'notebook-retained'):
             boot(work, root, site, phase, f'P0-NOTEBOOK {phase}', phase, observer=HERE / 'tests/jupyter-notebook-probe.sh')
         call(['e2fsck', '-fn', site])

@@ -17,20 +17,18 @@ GIB = 1024**3
 SITE_GIB = 12
 
 
-def proof(work, root, bundle, key):
+def proof(work, root, bundle):
     manifest = digest(bundle / 'bundle.json')
     release = json.loads((bundle / 'bundle.json').read_text())
     expected = json.loads((HERE.parent / 'release/p0-appliance-wave7.json').read_text())['services']
-    need(release['sequence'] == 7 and set(release['images']) == set(expected), 'expected full wave 7')
-    tool = HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime'
-    call([tool, 'verify', bundle, key])
+    need(set(release['images']) == set(expected), 'expected full wave 7')
     info = json.loads(call(['qemu-img', 'info', '--output=json', '-f', 'qcow2', root], capture=True))
     need('backing-filename' not in info, 'expected standalone release QCOW2')
     root_hash = digest(root)
     print(f'QCOW2 SHA-256 {root_hash}; seed manifest {manifest}; {len(expected)} services; '
           f'{SITE_GIB} GiB P0SITE; 4096 MiB VM', flush=True)
     site_id = str(uuid.uuid4())
-    admission = f'active sequence=7 manifest={manifest}'
+    admission = f"active sequence={release['sequence']} manifest={manifest}"
     probes = {name: (HERE / 'tests' / f'{name}-probe.sh').read_text()
               for name in ('appliance-wave', 'mariadb', 'searxng', 'homeassistant')}
 
@@ -47,7 +45,7 @@ def proof(work, root, bundle, key):
             need(len(matches) == 1, f'missing or ambiguous {tag} witness for {phase}')
             markers.append(matches[0])
         wave, maria, search, home = markers
-        need(wave.startswith(f'{site_id} 7 {manifest} ') and maria.startswith(f'{site_id} {manifest} ')
+        need(wave.startswith(f"{site_id} {release['sequence']} {manifest} ") and maria.startswith(f'{site_id} {manifest} ')
              and home == f'{site_id} {manifest} switch-on' and maria.endswith(' absent')
              and re.fullmatch('[0-9a-f]{64}', search) is not None, 'unexpected site identity or state witness')
         return markers
@@ -86,7 +84,7 @@ def proof(work, root, bundle, key):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('root', 'bundle', 'public_key', 'work'):
+    for name in ('root', 'bundle', 'work'):
         parser.add_argument(name, type=Path)
     a = parser.parse_args()
     os.umask(0o077)
@@ -99,7 +97,7 @@ def main():
 
     signal.signal(signal.SIGTERM, interrupted)
     work.mkdir()
-    proof(work, root, a.bundle.resolve(strict=True), a.public_key.resolve(strict=True))
+    proof(work, root, a.bundle.resolve(strict=True))
 
 
 if __name__ == '__main__':

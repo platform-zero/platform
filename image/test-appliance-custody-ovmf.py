@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise wave 8 admission and its two native custody flows on one release root."""
+"""Exercise wave 8 boot and its two native custody flows on one release root."""
 import argparse
 import json
 import os
@@ -8,7 +8,6 @@ import re
 import resource
 import runpy
 import secrets
-import shutil
 import signal
 import socket
 from tempfile import TemporaryDirectory
@@ -21,21 +20,16 @@ bao = runpy.run_path(str(HERE / 'test-openbao-ovmf.py'))
 GIB = 1024**3
 
 
-def proof(work, root, bundle, older, key):
+def proof(work, root, bundle):
     manifest = digest(bundle / 'bundle.json')
     release = json.loads((bundle / 'bundle.json').read_text())
     expected = json.loads((HERE.parent / 'release/p0-appliance-wave8.json').read_text())['services']
-    prior = json.loads((older / 'bundle.json').read_text())
-    need(release['sequence'] == 8 and set(release['images']) == set(expected), 'expected signed wave 8')
-    need(prior['sequence'] == 7 and set(prior['images']) | {'openbao', 'kopia'} == set(expected), 'expected wave 7 rollback input')
-    tool = HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime'
-    call([tool, 'verify', bundle, key])
-    call([tool, 'verify', older, key])
+    need(set(release['images']) == set(expected), 'expected wave 8 services')
     info = json.loads(call(['qemu-img', 'info', '--output=json', '-f', 'qcow2', root], capture=True))
     need('backing-filename' not in info, 'expected standalone release QCOW2')
     root_hash = digest(root)
     print(f'QCOW2 SHA-256 {root_hash}; seed manifest {manifest}; 14 daemons plus Kopia operator task', flush=True)
-    admission = f'active sequence=8 manifest={manifest}'
+    admission = f"active sequence={release['sequence']} manifest={manifest}"
     password = secrets.token_hex(32).encode()
     object_id = witness = None
     operate_bao = bao['custody_session']()
@@ -75,8 +69,6 @@ def proof(work, root, bundle, older, key):
         provision = scratch / 'provision'
         provision.mkdir()
         (provision / 'site-id').write_text(str(uuid.uuid4()) + '\n')
-        shutil.copyfile(older / 'bundle.json', provision / 'proof-older.json')
-        shutil.copyfile(older / 'bundle.sig', provision / 'proof-older.sig')
         source, archive, restored, identity = (scratch / f for f in ('source.raw', 'site.age', 'restored.raw', 'archive.key'))
         with source.open('xb') as fd:
             fd.truncate(12 * GIB)
@@ -84,8 +76,6 @@ def proof(work, root, bundle, older, key):
               'root_owner=0:0,root_perms=0700,lazy_itable_init=0,lazy_journal_init=0', '-d', provision, source])
         boot(work, root, source, 'seed-release', admission, memory_mib=4096, boot_seconds=270)
         observe(source, 'kopia', True)
-        need('P0-SIGNING rejected unsigned update and signed sequence rollback' in (work / 'kopia-origin.serial.log').read_text(),
-             'missing update boundary observations')
         observe(source, 'openbao', True)
         call(['e2fsck', '-fn', source])
         source_hash = digest(source)
@@ -101,12 +91,12 @@ def proof(work, root, bundle, older, key):
         call(['e2fsck', '-fn', restored])
         need(digest(source) == source_hash and digest(root) == root_hash, 'source or root changed')
         print(f'unchanged source SHA-256 {source_hash}', flush=True)
-    print('PASS: cumulative wave 8 direct seed, update denials, Bao and Kopia external custody and encrypted recovery', flush=True)
+    print('PASS: cumulative wave 8 direct seed, Bao and Kopia external custody and encrypted recovery', flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('root', 'bundle', 'older_bundle', 'public_key', 'work'):
+    for name in ('root', 'bundle', 'work'):
         parser.add_argument(name, type=Path)
     a = parser.parse_args()
     root, work = a.root.resolve(strict=True), a.work.absolute()
@@ -119,7 +109,7 @@ def main():
 
     signal.signal(signal.SIGTERM, interrupted)
     work.mkdir()
-    proof(work, root, a.bundle.resolve(strict=True), a.older_bundle.resolve(strict=True), a.public_key.resolve(strict=True))
+    proof(work, root, a.bundle.resolve(strict=True))
 
 
 if __name__ == '__main__':

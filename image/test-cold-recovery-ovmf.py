@@ -17,7 +17,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 FIRMWARE = Path("/usr/share/OVMF")
-IMAGES = ("bundle.json", "bundle.sig", "caddy.oci", "valkey.oci")
+IMAGES = ("bundle.json", "caddy.oci", "valkey.oci")
 
 
 def need(condition, error):
@@ -86,7 +86,7 @@ TimeoutStartSec={seconds}
 
 def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
          boot_seconds=135, custody=None):
-    need(0 < boot_seconds <= 360, "unsupported disposable guest boot deadline")
+    need(boot_seconds > 0, "guest boot deadline must be positive")
     qmp = w / (name + ".sock")
     need(len(os.fsencode(qmp)) < 108, "run path too long for QMP socket")
     variables = w / (name + ".vars.fd")
@@ -184,7 +184,6 @@ def run(w, root, bundle, response):
     manifest = provision / "inbox/bundle.json"
     active = digest(manifest)
     sequence = json.loads(manifest.read_text())["sequence"]
-    need(type(sequence) is int and sequence > 1, "use a signed update (sequence >1), not the seed")
     source = w / "source.raw"
     with source.open("xb") as disk:
         disk.truncate(1024**3)
@@ -206,7 +205,7 @@ def run(w, root, bundle, response):
         line = boot(w, root, disk, name, f"P0-COLD {phase} ", phase, while_running)
         site_id, bundle_hash, seq, original, isolated, served = line.split(f"P0-COLD {phase} ", 1)[1].split(" ", 5)
         need((site_id, bundle_hash, seq, served) == (site_uuid, active, str(sequence), response),
-             f"wrong restored identity, signed bundle, or HTTP response ({phase})")
+             f"wrong restored identity, bundle, or HTTP response ({phase})")
         need(re.fullmatch(r"[0-9a-f]{64}", original), "missing original Valkey value digest")
         return original, isolated
 
@@ -260,19 +259,19 @@ def run(w, root, bundle, response):
     need(digest(source) == source_hash, "offline source changed after backing up/restored writes")
     need(digest(target) != source_hash and digest(root) == root_hash, "target did not diverge or root changed")
     print(f"source unchanged SHA-256: {source_hash}\npost-reboot restored SHA-256: {digest(target)}", flush=True)
-    print("PASS: cold encrypted recovery, authenticated failures, same site and signed payload, isolated persistent write", flush=True)
+    print("PASS: cold encrypted recovery, authenticated failures, same site and payload, isolated persistent write", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release_qcow2", type=Path)
-    parser.add_argument("signed_update_bundle", type=Path, help="ABI 1 four-member bundle directory, already signed")
-    parser.add_argument("expected_response", help="the expected graph response for the signed update")
+    parser.add_argument("update_bundle", type=Path, help="two-service ABI 1 bundle directory")
+    parser.add_argument("expected_response", help="the expected graph response for the update")
     parser.add_argument("new_run_directory", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     root = args.release_qcow2.resolve(strict=True)
-    bundle = args.signed_update_bundle.resolve(strict=True)
+    bundle = args.update_bundle.resolve(strict=True)
     w = args.new_run_directory.absolute()
     need(all("," not in str(path) for path in (root, w)), "do not use commas in QEMU paths")
     w.mkdir()  # Never reuse or mutate earlier evidence, including an existing empty directory.

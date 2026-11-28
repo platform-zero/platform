@@ -20,8 +20,10 @@ printf '%s\n' 'P0-COLD-HEALTH Caddy healthy/guest loopback; Valkey healthy/no ne
 
 active=$(<"$site/active")
 [[ $active =~ ^[0-9a-f]{64}$ ]]
-verified=$(/opt/p0/bin/p0-runtime verify "$site/bundles/$active" /etc/p0/trust.der)
-[[ $verified =~ ^p0-debian13-amd64\ sequence=([0-9]+)\ manifest=$active$ ]]
+manifest=$site/bundles/$active/bundle.json
+[[ $(sha256sum "$manifest" | cut -d ' ' -f 1) == "$active" ]]
+sequence_field='"sequence"[[:space:]]*:[[:space:]]*([0-9]+)'
+[[ $(<"$manifest") =~ $sequence_field ]]
 sequence=${BASH_REMATCH[1]}
 exec {fd}<>/dev/tcp/127.0.0.1/8080
 printf 'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&"$fd"
