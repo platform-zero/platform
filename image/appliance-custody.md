@@ -19,15 +19,15 @@ A schema-2 pin can specify `archiveLimitMiB` up to 1536. The compiler signs the 
 
 ## Repeat the focused proof
 
-Follow [the original wave guide](appliance-waves.md) for a pinned base, public trust key, the anonymous OCI acquisition command, and the workspace setup. Acquire the profile's missing archives by its exact `source` pin. Use a new `$out` directory for each run. With existing compatible `$wave1` bundle and image build inputs:
+Follow [the original wave guide](appliance-waves.md) for a base tar, the anonymous OCI acquisition command, and the workspace setup. Acquire the profile's missing archives by its exact `source` pin. Use a new `$out` directory for each run. With existing compatible `$wave1` bundle and image build inputs:
 
 ```sh
 ./gradlew --offline --max-workers=2 :compiler:slice:check :runtime:check :compiler:slice:installDist :runtime:installDist
 python3 image/test-appliance-coverage.py
-image/build-debian13.sh "$base_tar" "$base_sha256" runtime/build/install/p0-runtime \
-    "$wave1/bundle" "$public_key" "$epoch" "$out/updated.qcow2"
+image/build-debian13.sh "$base_tar" runtime/build/install/p0-runtime \
+    "$wave1/bundle" "$epoch" "$out/updated.qcow2"
 image/build-profile.sh bundle release/p0-db-search-fixture.json graph/appliance/p0-debian13-amd64 \
-    "$out/oci" 2 "$key" "$out/db-search"
+    "$out/oci" 2 "$out/db-search"
 python3 image/test-mariadb-ovmf.py "$out/updated.qcow2" "$wave1/bundle" "$out/db-proof" \
     --update "$out/db-search/bundle" --adjunct searxng --site-gib 3
 ```
