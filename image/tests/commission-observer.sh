@@ -124,7 +124,7 @@ unit_class() {
     elif [[ ${initializer[$unit]+yes} ]]; then
         if [[ $state == active && $detail == exited && $res == success &&
               ${code[$unit]--}:${status[$unit]--} == 1:0 ]] && receipt_valid "$unit"; then echo completed
-        elif [[ $state == inactive && $res == exec-condition && $phase =~ ^(reboot|report)$ ]] &&
+        elif [[ $state == inactive && $res == exec-condition && $phase =~ ^(reboot|report|restored)$ ]] &&
                 receipt_valid "$unit"; then echo prior-completion
         elif has "$site/initializers/${unit%.service}.started" || has "$site/initializers/${unit%.service}.completed"; then echo incomplete
         else echo not-run; fi
@@ -139,7 +139,9 @@ unit_class() {
 report_units() {
     local unit class
     units_ok=yes
-    for unit in "$prepare" "$appliance" "${units[@]}"; do
+    # Repeat control-unit rows at the end: boot-status updates can interleave with the first
+    # tty line. The host still requires a complete, schema-checked snapshot of every unit.
+    for unit in "$prepare" "$appliance" "${units[@]}" "$prepare" "$appliance"; do
         class=$(unit_class "$unit")
         printf '%s unit %s %s %s %s %s %s %s %s %s %s\n' "$prefix" "$unit" "$class" \
             "${load[$unit]--}" "${active[$unit]--}" "${sub[$unit]--}" "${result[$unit]--}" \
@@ -195,14 +197,34 @@ verify_owner() {
             exec psql -XqAt -h postgres -U "$KC_DB_USERNAME" -d keycloak -v owner_sub="$1" -v owner_login=labowner -v owner_email=labowner@p0.invalid
         ' probe "$subid" < "$CREDENTIALS_DIRECTORY/p0-keycloak-readback" >/dev/null 2>&1
 }
-verify_issuer() {
-    local ip reply host=auth.p0.home.arpa
+# GET only. The optional header stays in bash and the TLS client's stdin, never its argv.
+edge_get() {
+    local host=$1 ca=$2 path=$3 header=${4-} ip
     ip=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy) || return 1
     [[ $ip =~ ^[0-9.]+$ ]] || return 1
-    reply=$(printf 'GET /realms/p0v3/.well-known/openid-configuration HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n' "$host" |
+    { printf 'GET %s HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n' "$path" "$host"; if [[ -n $header ]]; then printf '%s\r\n' "$header"; fi; printf '\r\n'; } |
         timeout 12 openssl s_client -quiet -ignore_unexpected_eof -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
-        -verify_return_error -CAfile "$site/inputs/identity-ca.pem" 2>/dev/null) || return 1
+        -verify_return_error -CAfile "$ca" 2>/dev/null
+}
+verify_issuer() {
+    local reply
+    reply=$(edge_get auth.p0.home.arpa "$site/inputs/identity-ca.pem" /realms/p0v3/.well-known/openid-configuration) || return 1
     [[ $reply =~ ^HTTP/1\.[01]\ 200 && $reply == *'"issuer":"https://auth.p0.home.arpa/realms/p0v3"'* ]]
+}
+bookstack_edges() {
+    local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt reply token
+    [[ -s $ca ]] || return 1
+    if [[ $1 == denied ]]; then
+        reply=$(edge_get api.bookstack.p0.home.arpa "$ca" '/api/books?count=1') || return 1
+        [[ $reply =~ ^HTTP/1\.[01]\ 403 ]] || return 1
+        reply=$(edge_get qbittorrent-native.p0.home.arpa "$ca" /api/v2/app/version) || return 1
+        [[ $reply =~ ^HTTP/1\.[01]\ 401 ]]
+    else
+        token=$(od -An -v -tx1 "$site/site-render/slots/bookstack-internal" | tr -d '[:space:]') || return 1
+        [[ $token =~ ^[0-9a-f]{64}$ ]] || return 1
+        reply=$(edge_get api.bookstack.p0.home.arpa "$ca" '/api/books?count=1' "X-Internal-Token: $token") || return 1
+        [[ $reply =~ ^HTTP/1\.[01]\ 200 && $reply == *'"data":['* && $reply == *'"total":'* ]]
+    fi
 }
 report_native() {
     local state
@@ -214,6 +236,14 @@ report_native() {
         if verify_issuer; then state=verified; else state=failed; units_ok=no; fi
     else state=not-ready; fi
     printf '%s native issuer-https %s\n' "$prefix" "$state"
+    if [[ ${active[p0v3-vm-caddy.service]-} == active && ${source[bookstack-api.php]+yes} ]]; then
+        if bookstack_edges denied; then state=verified; else state=failed; units_ok=no; fi
+    else state=not-ready; fi
+    printf '%s native anonymous-denial %s\n' "$prefix" "$state"
+    if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-bookstack.service]-} == active ]]; then
+        if bookstack_edges allowed; then state=verified; else state=failed; units_ok=no; fi
+    else state=not-ready; fi
+    printf '%s native bookstack-grant %s\n' "$prefix" "$state"
 }
 
 report_files() {
@@ -252,7 +282,7 @@ commission_ok() {
         unclaimed)
             [[ -x $helper ]] && ! has "$imported" && ! has "$site/commission.policy" &&
                 ! has "$site/inputs/.commission.sha256" && ! has "$site/site-id" && ! has "$site/initializers" ;;
-        commissioned|reboot|report|standalone)
+        commissioned|reboot|report|restored|standalone)
             if [[ $phase == commissioned ]]; then
                 [[ -f $imported ]] && file_is "$site/commission.policy" 0:0:400 &&
                     cmp -s -- "$imported" "$site/commission.policy" || return 1

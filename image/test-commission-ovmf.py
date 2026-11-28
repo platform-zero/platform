@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ovmf_test import boot, call, diagnostics, filtered_console, need
+from ovmf_test import boot, call, diagnostics, digest, filtered_console, need
 
 OBSERVER = Path(__file__).resolve().parent / 'tests/commission-observer.sh'
 CREDENTIAL = 'p0-commission-v1'
@@ -26,7 +26,7 @@ POLICY_PREFIX = b'P0-COMMISSION-V1\nowner-login=labowner\nowner-email=labowner@p
 DISK_BYTES = 96 * 1024**3
 MARK = 'P0-COMMISSION '
 UUID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
-PHASE = r'(?:unclaimed|commissioned|reboot|standalone|report)'
+PHASE = r'(?:unclaimed|commissioned|reboot|restored|standalone|report)'
 NAME = r'[a-z][a-z0-9.-]{0,79}'
 UNIT = r'(?:p0v3-vm-[a-z][a-z0-9-]{0,39}|p0-appliance|p0-site-prepare)\.service'
 CLASS = r'(?:ready|completed|prior-completion|blocked|pending|failed|unavailable|inactive|incomplete|not-run)'
@@ -36,7 +36,7 @@ ROWS = re.compile(MARK + '(?:' + '|'.join((
     r'selected(?: [0-9]{1,5}){3}',
     fr'progress {STATE} {STATE} [0-9]{{1,5}}',
     fr'unit {UNIT} {CLASS}(?: {STATE}){{6}} (?:-|[a-z-]{{1,20}}:[a-z-]{{1,20}}) {STATE}',
-    r'native (?:owner-db|issuer-https) (?:verified|failed|not-ready)',
+    r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant) (?:verified|failed|not-ready)',
     fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain)',
     fr'file {NAME} (?:release|site|fresh-env|site-pki|site-render) (?:ok|missing|unsafe|retired)',
     r'check (?:inputs-directory|commissioning|site-id|kopia) (?:ok|unsafe|invalid|manual|not-selected)',
@@ -90,7 +90,9 @@ def observe(args, root, output, disk, uuid, phase, policy=None):
         if outcome == 'ready':
             need(set(units.values()) <= {'ready', 'completed', 'prior-completion'}
                  and set(files.values()) <= {'ok', 'retired'}
-                 and (args.expect_units != 135 or MARK + 'check kopia manual' in rows),
+                 and (args.expect_units != 135 or {MARK + 'check kopia manual', MARK + 'native owner-db verified',
+                      MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
+                      MARK + 'native bookstack-grant verified'} <= set(rows)),
                  f'{phase}: inconsistent readiness evidence; see {output}')
         else:
             need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
@@ -100,6 +102,7 @@ def observe(args, root, output, disk, uuid, phase, policy=None):
 
 def run_checks(args, root, run, policy):
     root_before = root.stat()
+    root_hash = digest(root) if args.cold_restore else None
     info = json.loads(call(['qemu-img', 'info', '--output=json', '-f', 'qcow2', root], capture=True))
     need('backing-filename' not in info and 'data-file' not in info['format-specific']['data'],
          'expected a standalone release QCOW2 (no backing image or external data file)')
@@ -133,6 +136,18 @@ def run_checks(args, root, run, policy):
             if reboot != 'ready':
                 outcome = reboot
     call(['e2fsck', '-fn', disk], timeout=300)
+    if args.cold_restore and outcome == 'ready':
+        original = digest(disk)
+        key, archive, restored = (output / n for n in ('test-age-key', 'site.age', 'restored.raw'))
+        call(['age-keygen', '-o', key], capture=True)
+        recipient = call(['age-keygen', '-y', key], capture=True).strip()
+        tool = Path(__file__).with_name('cold-site.py')
+        call([tool, 'backup', disk, recipient, archive], timeout=7200)
+        call([tool, 'restore', archive, key, restored], timeout=7200)
+        need(not disk.samefile(restored) and digest(restored) == original, 'restore is not independent and byte-exact')
+        outcome = observe(args, root, output, restored, uuid, 'restored')
+        call(['e2fsck', '-fn', restored], timeout=300)
+        need(digest(disk) == original and digest(root) == root_hash, 'original disk or common image changed')
     root_after = root.stat()
     fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
     need(all(getattr(root_before, key) == getattr(root_after, key) for key in fields), 'release image changed')
@@ -148,6 +163,7 @@ def main():
     parser.add_argument('--accept-disposable-qbt-notice', action='store_true',
                         help='supply accept-notice only for this isolated disposable site; not human consent')
     parser.add_argument('--reboot', action='store_true', help='also observe a credential-free reboot, even if commissioning did not reach readiness')
+    parser.add_argument('--cold-restore', action='store_true', help='after a ready and clean boot, back up the cold disk, independently restore it, boot it without policy and repeat the native checks')
     parser.add_argument('--report-only', action='store_true',
                         help='boot an existing run disk with a read-only observer, without policy injection (normal services still run)')
     parser.add_argument('--expect-units', type=int, default=135, help='exact selected service count (full: 135, plus manual Kopia)')
@@ -181,6 +197,8 @@ def main():
             run.mkdir(mode=0o700)
         fd = os.open(run, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
+            if not args.report_only:
+                os.fchmod(fd, 0o700)  # clear inherited setgid/ACL mask on the newly claimed directory
             meta = os.fstat(fd)
             need(meta.st_uid == os.getuid() and stat.S_IMODE(meta.st_mode) == 0o700, 'run directory must be owner-private')
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
