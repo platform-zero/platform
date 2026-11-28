@@ -10,6 +10,8 @@ import kotlinx.serialization.Serializable
  * Prepared input fingerprints live in a controller-owned environment file; they are not known to
  * offline export. The installer/admission helper must verify that file against original input hashes.
  */
+internal data class GuestQuadlets(val files: Map<String, String>, val services: List<String>)
+
 internal object RuntimeQuadlets {
     fun unit(spec: PrivateDeploymentSpec, process: RuntimeProcess) = "p0v3-${spec.name}-${process.id}"
     fun unit(spec: PrivateDeploymentSpec, process: RuntimeProcess, host: PortableHostRuntime): String {
@@ -39,6 +41,85 @@ internal object RuntimeQuadlets {
     fun render(spec: PrivateDeploymentSpec): RuntimeQuadletBundle = renderBound(spec, null)
     fun render(spec: PrivateDeploymentSpec, host: PortableHostRuntime): RuntimeQuadletBundle = renderBound(spec, host)
 
+    /** Guests use normal Quadlet lifecycle and a site-initialized rootful Podman store. */
+    fun renderGuest(spec: PrivateDeploymentSpec): GuestQuadlets {
+        require(spec.name == "vm" && spec.store == RuntimeStore.CANONICAL_V2 && spec.fragmentBinding == null)
+        require(spec.ingress == null && spec.nativeIngress == null) { "Guest does not support ingress publication" }
+        require(spec.databaseAccess.isEmpty()) { "Guest does not provision database access" }
+        require(spec.unmountedRecoveryVolumes.isEmpty() && spec.volumes.all { it.mappedOwners.isEmpty() }) {
+            "Guest does not support unmounted recovery volumes or explicit owner mappings"
+        }
+        require(spec.processes.none { it.oneShot || it.controlSocketMount != null || it.lateEnvironmentFile != null }) {
+            "Guest does not support initializer jobs, host control sockets or late environment inputs"
+        }
+        // Pure structural validation only; do not open any legacy host bindings.
+        PrivateDeployment.validate(spec, portable = null)
+        val order = DependencyOrder.resolve(spec.processes.associate { it.id to it.dependencies })
+        val files = sortedMapOf<String, String>()
+        fun network(id: String) = "p0v3-${spec.name}-net-$id"
+        for (id in spec.networks) {
+            files["${network(id)}.network"] = "[Network]\nNetworkName=${network(id)}\nInternal=true\n"
+        }
+        for (p in spec.processes) {
+            val unit = unit(spec, p)
+            files["$unit.container"] = buildString {
+                append("[Unit]\nDescription=Platform Zero owned process ${spec.name}/${p.id}\n")
+                for (dep in p.dependencies) {
+                    val service = "p0v3-${spec.name}-$dep.service"
+                    append("Requires=$service\nAfter=$service\n")
+                }
+                for (file in (listOfNotNull(p.environmentFile) + p.files.map { it.file }).distinct()) {
+                    append("AssertPathExists=/var/lib/p0/inputs/$file\n")
+                }
+                // The custom AppArmor profile belongs to the legacy host installation.
+                // Keep the guest engine's default profile and lifecycle.
+                container(spec, p, unit, p.imageId, globals = emptyList(),
+                    networkName = { "${network(it)}.network" }, inputRoot = "/var/lib/p0/inputs",
+                    fileMount = { "Volume=/var/lib/p0/inputs/${it.file}:${it.target}:ro,rprivate" },
+                    volumeMount = { "Volume=/var/lib/p0/volumes/${it.volume}:${it.target}:rw,rprivate" },
+                    args = processArgs(p))
+                service()
+            }
+        }
+        return GuestQuadlets(files, order.map { "p0v3-${spec.name}-$it.service" })
+    }
+
+    private fun processArgs(p: RuntimeProcess) = listOf("--memory=${p.memoryMiB}m", "--pids-limit=512",
+        "--stop-timeout=30", "--image-volume=ignore")
+
+    private fun StringBuilder.container(spec: PrivateDeploymentSpec, p: RuntimeProcess, containerName: String,
+        image: String, globals: List<String>, networkName: (String) -> String, inputRoot: String,
+        fileMount: (RuntimeFile) -> String, volumeMount: (RuntimeMount) -> String,
+        args: List<String>, labels: String = "") {
+        append("[Container]\nImage=$image\nContainerName=$containerName\n")
+        if (globals.isNotEmpty()) append("GlobalArgs=${globals.joinToString(" ")}\n")
+        for (network in p.networks) {
+            val aliases = p.networkAliases.filter { it.network == network }.map { "alias=${it.host}" }
+            append("Network=${networkName(network)}${if (aliases.isEmpty()) "" else ":" + aliases.joinToString(",")}\n")
+        }
+        append("NetworkAlias=${p.id}\nPull=never\nReadOnly=true\nNoNewPrivileges=true\nDropCapability=all\n")
+        append("User=${p.userId}:${p.groupId}\n")
+        p.capabilities.forEach { append("AddCapability=$it\n") }
+        append("Label=io.p0v3.private-deployment=${spec.name}\n")
+        append(labels)
+        p.environmentFile?.let { append("EnvironmentFile=$inputRoot/$it\n") }
+        p.lateEnvironmentFile?.let { append("EnvironmentFile=$inputRoot/$it\n") }
+        p.files.forEach { append("${fileMount(it)}\n") }
+        p.volumes.forEach { append("${volumeMount(it)}\n") }
+        p.controlSocketMount?.let { append("Volume=${it.source}:${it.target}:ro\n") }
+        p.tmpfs.forEach { append("Tmpfs=$it:rw,nosuid,nodev,mode=1777,size=128m\n") }
+        p.entrypoint?.let { append("Entrypoint=${word(it)}\n") }
+        if (p.command.isNotEmpty()) append("Exec=${p.command.joinToString(" ", transform = ::word)}\n")
+        append("PodmanArgs=${args.joinToString(" ")}\n")
+    }
+
+    private fun StringBuilder.service(options: String = "", oneShot: Boolean = false) {
+        append("[Service]\nRestart=no\nTimeoutStartSec=720\nTimeoutStopSec=120\nUMask=0077\n")
+        append(options)
+        append("UnsetEnvironment=CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST PODMAN_HOST CONTAINERS_CONF CONTAINERS_CONF_OVERRIDE CONTAINERS_STORAGE_CONF\n")
+        if (oneShot) append("Type=oneshot\nRemainAfterExit=yes\n")
+    }
+
     private fun renderBound(spec: PrivateDeploymentSpec, host: PortableHostRuntime?): RuntimeQuadletBundle {
         require(spec.fragmentBinding?.portable == host?.context?.binding) { "Quadlet render requires its exact site/run binding" }
         PrivateDeployment.validate(spec, portable = host?.context)
@@ -60,8 +141,7 @@ internal object RuntimeQuadlets {
             val unit = if (host == null) unit(spec, p) else unit(spec, p, host)
             val globals = host?.let(spec.store::globals) ?: listOf("--remote=false", "--module=${spec.store.module}", "--root=${spec.store.graph}",
                 "--runroot=${spec.store.run}", "--network-config-dir=${spec.store.network}")
-            val extra = mutableListOf("--replace=false", "--rm=false", "--memory=${p.memoryMiB}m",
-                "--pids-limit=512", "--stop-timeout=30", "--image-volume=ignore")
+            val extra = (listOf("--replace=false", "--rm=false") + processArgs(p)).toMutableList()
             p.apparmorProfile?.let { extra += "--security-opt=apparmor=$it" }
             if (host != null && portableSocketPeer(p)) extra += portablePeerMapping(p, host)
             files["$unit.container"] = buildString {
@@ -70,32 +150,18 @@ internal object RuntimeQuadlets {
                 // lifecycle drop-in. Only the complete installed bundle clears this condition.
                 append("ConditionPathExists=!/\n")
                 // No Requires=/After= application edges: the controller waits for actual readiness.
-                append("[Container]\nImage=${p.image}\nContainerName=${name(spec, p.id)}\n")
-                append("GlobalArgs=${globals.joinToString(" ")}\n")
-                for (network in p.networks) {
-                    val aliases = p.networkAliases.filter { it.network == network }.map { "alias=${it.host}" }
-                    append("Network=${name(spec, network)}${if (aliases.isEmpty()) "" else ":" + aliases.joinToString(",")}\n")
-                }
-                append("NetworkAlias=${p.id}\nPull=never\nReadOnly=true\nNoNewPrivileges=true\nDropCapability=all\n")
-                append("User=${p.userId}:${p.groupId}\n")
-                p.capabilities.forEach { append("AddCapability=$it\n") }
-                append("Label=io.p0v3.private-deployment=${spec.name}\n")
-                append("Label=io.p0v3.runtime-fingerprint=${'$'}{P0_RUNTIME_FINGERPRINT}\n")
-                if (p.oneShot) append("Label=io.p0v3.initializer-intent=${'$'}{P0_INITIALIZER_INTENT}\n")
-                p.environmentFile?.let { append("EnvironmentFile=${root.resolve(it)}\n") }
-                p.lateEnvironmentFile?.let { append("EnvironmentFile=${root.resolve(it)}\n") }
-                p.files.forEach { append("Secret=${name(spec, "file-${it.file}")},type=mount,target=${it.target},uid=${p.userId},gid=${p.groupId},mode=0400\n") }
-                p.volumes.forEach { append("Volume=${name(spec, "volume-${it.volume}")}:${it.target}:U\n") }
-                p.controlSocketMount?.let { append("Volume=${it.source}:${it.target}:ro\n") }
-                p.tmpfs.forEach { append("Tmpfs=$it:rw,nosuid,nodev,mode=1777,size=128m\n") }
-                p.entrypoint?.let { append("Entrypoint=${word(it)}\n") }
-                if (p.command.isNotEmpty()) append("Exec=${p.command.joinToString(" ", transform = ::word)}\n")
-                append("PodmanArgs=${extra.joinToString(" ")}\n")
-                append("[Service]\nRestart=no\nTimeoutStartSec=720\nTimeoutStopSec=120\nUMask=0077\n")
-                append("Environment=JAVA_HOME=${host?.javaHome ?: "/usr/lib/jvm/java-21-openjdk-amd64"}\n")
-                append("EnvironmentFile=${root.resolve(if (p.oneShot) "runtime.quadlet-${p.id}.env" else "runtime.quadlet.env")}\n")
-                append("UnsetEnvironment=CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST PODMAN_HOST CONTAINERS_CONF CONTAINERS_CONF_OVERRIDE CONTAINERS_STORAGE_CONF\n")
-                if (p.oneShot) append("Type=oneshot\nRemainAfterExit=yes\n")
+                container(spec, p, name(spec, p.id), p.image, globals,
+                    networkName = { name(spec, it) }, inputRoot = root.toString(),
+                    fileMount = { "Secret=${name(spec, "file-${it.file}")},type=mount,target=${it.target},uid=${p.userId},gid=${p.groupId},mode=0400" },
+                    volumeMount = { "Volume=${name(spec, "volume-${it.volume}")}:${it.target}:U" },
+                    args = extra, labels = buildString {
+                        append("Label=io.p0v3.runtime-fingerprint=${'$'}{P0_RUNTIME_FINGERPRINT}\n")
+                        if (p.oneShot) append("Label=io.p0v3.initializer-intent=${'$'}{P0_INITIALIZER_INTENT}\n")
+                    })
+                service(buildString {
+                    append("Environment=JAVA_HOME=${host?.javaHome ?: "/usr/lib/jvm/java-21-openjdk-amd64"}\n")
+                    append("EnvironmentFile=${root.resolve(if (p.oneShot) "runtime.quadlet-${p.id}.env" else "runtime.quadlet.env")}\n")
+                }, p.oneShot)
             }
             // The generated default Stop/Post remove containers. Installation without these exact
             // drop-ins is forbidden; they must also be audited in effective systemd configuration.

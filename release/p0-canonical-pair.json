@@ -1,0 +1,4 @@
+{
+  "schemaVersion": 1,
+  "fragments": ["v3/caddy/r1", "v3/valkey/r2"]
+}

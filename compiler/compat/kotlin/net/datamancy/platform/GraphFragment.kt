@@ -116,12 +116,38 @@ import kotlinx.serialization.Serializable
         return this
     }
 
+    /** Pure partial graph for composition/inspection. It is not registered for execution. */
+    fun project(inventory: AcquiredInventory, member: String, phase: FragmentPhase): CanonicalProviderFragment {
+        require(inventory.schemaVersion == 1 && inventory.images.map { it.product }.distinct().size == inventory.images.size)
+        val byArtifact = artifacts.associateWith { id -> inventory.images.single { it.product == id }.also {
+            require(it.os == "linux" && it.architecture == "amd64" &&
+                it.selectedManifestDigest.matches(Regex("sha256:[a-f0-9]{64}")) &&
+                it.imageId.matches(Regex("[a-f0-9]{64}")) &&
+                it.pinnedImage.matches(Regex("[a-z0-9.-]+/[a-zA-Z0-9/_.-]+@sha256:[a-f0-9]{64}")) &&
+                it.pinnedImage.endsWith("@${it.selectedManifestDigest}"))
+        } }
+        val graph = phase(phase)
+        val bound = graph.processes.map { id -> processes.single { it.id == id }.let { p ->
+            val cold = graph.processOverrides[id]
+            p.copy(command = cold?.command ?: p.command + graph.additionalArguments.getOrDefault(id, emptyList()),
+                entrypoint = cold?.entrypoint ?: p.entrypoint,
+                environmentFile = if (cold?.clearEnvironmentFile == true) null else p.environmentFile)
+                .bind(byArtifact.getValue(p.artifact), graph.dependencies.getValue(id))
+        } }
+        val unmounted = volumes.map { it.id }.toSet() - bound.flatMap { it.volumes }.map { it.volume }.toSet()
+        require(phase == FragmentPhase.RESTORE || unmounted.isEmpty())
+        val spec = PrivateDeploymentSpec(name = member, volumes = volumes, processes = bound,
+            networks = networks, databaseAccess = graph.databaseAccess, store = RuntimeStore.CANONICAL_V2,
+            unmountedRecoveryVolumes = unmounted)
+        return CanonicalProviderFragment(product, spec, providerNetworks.mapValues { it.value.toSet() }, webNetworks.toSet())
+    }
+
     companion object {
         fun lint(bytes: ByteArray): GraphFragment = FragmentYaml.decode(bytes, serializer()).validate()
     }
 }
 
-/** Only classpath/hash-bound fragments can project into runtime types. No public file-to-runtime path. */
+/** Classpath/hash-bound fragments used by legacy recipe and host binding paths. */
 internal class PackagedGraphFragment private constructor(
     private val definitionBytes: ByteArray, private val hashes: Map<String, String>,
     private val templates: Map<String, String>, private val retainedResources: Map<String, ByteArray>) {
@@ -142,33 +168,8 @@ internal class PackagedGraphFragment private constructor(
         } }
     }
 
-    /** Pure partial graph for composition/inspection. It is deliberately NOT registered for execution. */
-    fun project(inventory: AcquiredInventory, member: String, phase: FragmentPhase): CanonicalProviderFragment {
-        val definition = this.definition
-        require(inventory.schemaVersion == 1 && inventory.images.map { it.product }.distinct().size == inventory.images.size)
-        val byArtifact = definition.artifacts.associateWith { id -> inventory.images.single { it.product == id }.also {
-            require(it.os == "linux" && it.architecture == "amd64" &&
-                it.selectedManifestDigest.matches(Regex("sha256:[a-f0-9]{64}")) &&
-                it.imageId.matches(Regex("[a-f0-9]{64}")) &&
-                it.pinnedImage.matches(Regex("[a-z0-9.-]+/[a-zA-Z0-9/_.-]+@sha256:[a-f0-9]{64}")) &&
-                it.pinnedImage.endsWith("@${it.selectedManifestDigest}"))
-        } }
-        val graph = definition.phase(phase)
-        val processes = graph.processes.map { id -> definition.processes.single { it.id == id }.let { p ->
-            val cold = graph.processOverrides[id]
-            p.copy(command = cold?.command ?: p.command + graph.additionalArguments.getOrDefault(id, emptyList()),
-                entrypoint = cold?.entrypoint ?: p.entrypoint,
-                environmentFile = if (cold?.clearEnvironmentFile == true) null else p.environmentFile)
-                .bind(byArtifact.getValue(p.artifact), graph.dependencies.getValue(id))
-        } }
-        val unmounted = definition.volumes.map { it.id }.toSet() - processes.flatMap { it.volumes }.map { it.volume }.toSet()
-        require(phase == FragmentPhase.RESTORE || unmounted.isEmpty())
-        val spec = PrivateDeploymentSpec(name = member, volumes = definition.volumes, processes = processes,
-            networks = definition.networks, databaseAccess = graph.databaseAccess, store = RuntimeStore.CANONICAL_V2,
-            unmountedRecoveryVolumes = unmounted)
-        return CanonicalProviderFragment(definition.product, spec,
-            definition.providerNetworks.mapValues { it.value.toSet() }, definition.webNetworks.toSet())
-    }
+    fun project(inventory: AcquiredInventory, member: String, phase: FragmentPhase): CanonicalProviderFragment =
+        definition.project(inventory, member, phase)
 
     companion object {
         private val path = Regex("[a-z][a-z0-9-]{0,39}/r[1-9][0-9]*/fragment.yaml")

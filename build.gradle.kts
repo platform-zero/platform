@@ -26,6 +26,18 @@ dependencies {
 }
 
 application { mainClass.set("net.datamancy.platform.MainKt") }
+
+// Reuse the packaged graph and compatibility renderer already built by the root project.
+tasks.register<JavaExec>("compileCanonicalGuest") {
+    group = "distribution"
+    description = "Generate the standalone canonical VM bundle from local OCI archives"
+    mainClass.set("net.datamancy.platform.CompileCanonicalGuest")
+    classpath = sourceSets.main.get().runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    val arguments = listOf("canonicalSelection", "canonicalOciDir", "canonicalOutputDir")
+        .map { providers.gradleProperty(it) } + providers.gradleProperty("canonicalSkopeo").orElse("skopeo")
+    doFirst { setArgs(arguments.map { it.get() }) }
+}
 // Keep archive metadata/order from changing the candidate identity on an unchanged rebuild.
 tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
