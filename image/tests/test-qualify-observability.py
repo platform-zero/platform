@@ -362,11 +362,11 @@ finish_ready
             def call(cmd, **kwargs):
                 if cmd[0] == 'qemu-img':
                     return '{"format-specific":{"data":{}}}'
-                if cmd[0] == 'blkid':
+                if cmd[0] == '/usr/sbin/blkid':
                     return '00000000-0000-0000-0000-000000000000\n'
                 if cmd[0] == 'age-keygen':
                     return 'synthetic-public-recipient\n'
-                if cmd[0] == 'e2fsck':
+                if cmd[0] == '/usr/sbin/e2fsck':
                     events.append(('fsck', cmd[-1]))
                 if Path(cmd[0]).name == 'cold-site.py':
                     events.append((cmd[1], kwargs.get('failure')))
