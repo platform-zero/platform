@@ -11,8 +11,30 @@ case $mode in
 esac
 SECONDS=0
 absent=0
+first=yes
 while ((SECONDS < 180)); do
-    if [[ $mode == exec ]]; then
+    if [[ $mode == exec && $unit == p0v3-vm-valkey ]]; then
+        # Distinguish waiting to enter the container from the real probe rejecting.
+        # Only our fixed stage markers reach the parent; never capture CLI replies,
+        # passwords, probe argv or engine stderr. Keep the same command and deadline.
+        start=$SECONDS
+        rc=0
+        marker=$(timeout 5 podman exec "$unit" /bin/sh -c '
+            printf "entered\n"
+            if "$@" >/dev/null 2>&1; then printf "passed\n"; else printf "rejected\n"; exit 1; fi
+        ' probe "$@" 2>/dev/null) || rc=$?
+        if [[ $marker == $'entered\npassed' && $rc == 0 ]]; then exit 0; fi
+        if [[ $first == yes ]]; then
+            case "$rc:$marker" in
+                124:) result=deadline-before-entry;;
+                124:entered|124:$'entered\npassed'|124:$'entered\nrejected') result=deadline-after-entry;;
+                1:$'entered\nrejected') result=native-probe-rejected;;
+                *) result=engine-or-exec-error;;
+            esac
+            printf 'p0 valkey first-probe %s %ds\n' "$result" "$((SECONDS-start))" >&2
+            first=no
+        fi
+    elif [[ $mode == exec ]]; then
         if timeout 5 podman exec "$unit" "$@" >/dev/null 2>&1; then exit 0; fi
     else
         addresses=$(timeout 5 podman inspect --type container --format '{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}' "$unit" 2>/dev/null) || addresses=

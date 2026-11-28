@@ -464,6 +464,10 @@ finish_ready
             lines += [host.MARK + 'custody rss native-disabled']
             lines += [host.MARK + 'native ' + kind + ' verified' for kind in ('owner-db', 'issuer-https', 'anonymous-denial',
                       'bookstack-grant', 'qbittorrent-session', 'erp-serving-cutover', 'portal-login-redirect')]
+            if scenario != 'missing-valkey':
+                lines.append(host.MARK + 'native valkey-acl verified')
+            if scenario == 'conflicting-valkey':
+                lines.append(host.MARK + 'native valkey-acl failed')
             observation = row(stage or 'fresh', boot_id)
             if scenario == 'replacement':
                 observation = row(stage, boot_id, oracle(NEW_BOOT))
@@ -501,7 +505,7 @@ finish_ready
             _, reboot = see('reboot', fresh=fresh)
             _, restored = see('restored', fresh=fresh, reboot=reboot)
             self.assertEqual(restored.oracle, fresh.oracle)
-            for scenario in ('failed', 'missing', 'replacement', 'replay', 'duplicate-unit', 'duplicate-row',
+            for scenario in ('failed', 'missing', 'replacement', 'replay', 'missing-valkey', 'conflicting-valkey', 'duplicate-unit', 'duplicate-row',
                              'malformed-row', 'out-of-order', 'duplicate-final'):
                 with self.subTest(scenario=scenario), self.assertRaises((RuntimeError, ValueError)):
                     see('restored', fresh=fresh, reboot=reboot)

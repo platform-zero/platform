@@ -8,7 +8,20 @@ cat > "$w/podman" <<'ENGINE'
 #!/bin/bash
 set -eu
 case $1 in
-    exec) echo 'sensitive dummy output' >&2; [[ $SCENARIO == ready || $SCENARIO == transient && -e $COUNT ]];;
+    exec) echo 'sensitive dummy output' >&2
+        if [[ $2 == p0v3-vm-valkey ]]; then
+            shift 2
+            if [[ ! -f $COUNT ]]; then
+                touch "$COUNT"
+                case $SCENARIO in
+                    deadline-before) exit 124;;
+                    deadline-after) printf 'entered\n'; exit 124;;
+                    engine-error) exit 125;;
+                esac
+            fi
+            exec "$@"
+        fi
+        [[ $SCENARIO == ready || $SCENARIO == transient && -e $COUNT ]];;
     inspect) case $SCENARIO in exited) echo 'exited 17';; *) exit 125;; esac;;
     container) [[ $2 == exists ]] || exit 125; if [[ $SCENARIO == transient ]]; then touch "$COUNT"; exit 125; fi; exit 1;;
     *) exit 125;;
@@ -25,4 +38,19 @@ if probe exited; then exit 1; fi
 grep -Fxq "p0 readiness: $unit exited before its native probe (exit 17)" "$w/observed"; [[ $(wc -l < "$w/observed") == 1 ]]
 if probe removed; then exit 1; fi
 grep -Fxq "p0 readiness: $unit removed before its native probe" "$w/observed"; [[ $(wc -l < "$w/observed") == 1 ]]
-echo 'PASS: native success, transient lookup, terminal exit, and confirmed removal without sensitive probe output.'
+unit=p0v3-vm-valkey
+# Exercise the real marker wrapper (native probe succeeds, fails, or the engine times out).
+for test in ready: deadline-before:deadline-before-entry deadline-after:deadline-after-entry engine-error:engine-or-exec-error rejected:native-probe-rejected; do
+    rm -f "$COUNT" "$COUNT.native"
+    export SCENARIO=${test%:*}
+    # shellcheck disable=SC2016 # exercise expansion by the child probe
+    timeout 5 bash "$ready" "$unit" exec /bin/sh -c '
+        echo sensitive-native-output; echo sensitive-native-error >&2
+        if [ "$SCENARIO" = rejected ] && [ ! -e "$COUNT.native" ]; then touch "$COUNT.native"; exit 1; fi
+    ' >"$w/observed" 2>&1
+    if [[ $SCENARIO == ready ]]; then [[ ! -s $w/observed ]]; else
+        [[ $(wc -l < "$w/observed") == 1 ]]
+        grep -Exq "p0 valkey first-probe ${test#*:} [0-9]+s" "$w/observed"
+    fi
+done
+echo 'PASS: native success, transient lookup, terminal states and bounded Valkey probe stages without sensitive output.'

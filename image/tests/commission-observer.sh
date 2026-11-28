@@ -321,6 +321,40 @@ check_caddy_binary() {
     else state=unresolved; fi
     printf '%s executable caddy %s\n' "$prefix" "$state"
 }
+# Boot-relative monotonic milliseconds, never native logs. Zero means not reached.
+report_valkey_start() {
+    local u=p0v3-vm-valkey.service prep main ready line
+    prep=$(systemctl show -p ActiveEnterTimestampMonotonic --value p0-site-prepare.service) || return 0
+    main=$(systemctl show -p ExecMainStartTimestampMonotonic --value "$u") || return 0
+    ready=$(systemctl show -p ActiveEnterTimestampMonotonic --value "$u") || return 0
+    if [[ $prep =~ ^[0-9]{1,16}$ && $main =~ ^[0-9]{1,16}$ && $ready =~ ^[0-9]{1,16}$ ]]; then
+        printf '%s valkey clocks-ms %d %d %d\n' "$prefix" "$((prep/1000))" "$((main/1000))" "$((ready/1000))"
+    fi
+    # Query the exact public marker only; do not allow arbitrary journal text on the UART.
+    line=$(timeout 5 journalctl -q -b -u "$u" --no-pager -o cat -n 1 --grep='^p0 valkey first-probe (deadline-before-entry|deadline-after-entry|native-probe-rejected|engine-or-exec-error) [0-9]{1,6}s$') || return 0
+    if [[ $line =~ ^p0\ valkey\ first-probe\ (deadline-before-entry|deadline-after-entry|native-probe-rejected|engine-or-exec-error)\ ([0-9]{1,6})s$ ]]; then
+        printf '%s valkey first-probe %s %s\n' "$prefix" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    fi
+}
+
+# The scoped health user may PING, not read a key; an anonymous PING must not work.
+# No state creation (also safe on RESTORE), password arguments, or native replies on the UART.
+verify_valkey_acl() {
+    # shellcheck disable=SC2016 # expand the credential only inside the selected container
+    timeout -k 1 20 podman --remote=false exec p0v3-vm-valkey /bin/sh -ec '
+        unset REDISCLI_AUTH VALKEYCLI_AUTH
+        cli() { valkey-cli -e -h 127.0.0.1 --raw "$@"; }
+        rc=0; reply=$(cli PING 2>&1) || rc=$?
+        [ "$rc" = 1 ] && [ "$reply" = "NOAUTH Authentication required." ] || exit 1
+        export REDISCLI_AUTH="${VALKEY_HEALTH_PASSWORD:?}"
+        reply=$(cli --user health PING 2>&1) && [ "$reply" = PONG ] || exit 1
+        rc=0; reply=$(cli --user health GET p0-readiness-never-written 2>&1) || rc=$?
+        [ "$rc" = 1 ] || exit 1
+        case "$reply" in *"
+"*) exit 1;; "NOPERM "*) ;; *) exit 1;; esac
+    ' >/dev/null 2>&1
+}
+
 native_record() {
     if [[ $2 != verified ]]; then native_complete=no; fi
     printf '%s native %s %s\n' "$prefix" "$1" "$2"
@@ -330,6 +364,14 @@ report_native() {
     local state
     auth_ok=yes
     native_complete=yes
+    if [[ ${selected[p0v3-vm-valkey.service]+yes} ]]; then
+        if [[ $valkey_pending == yes ]]; then report_valkey_start; fi
+        state=not-ready
+        if [[ ${active[p0v3-vm-valkey.service]-} == active ]]; then
+            if verify_valkey_acl; then state=verified; else state=failed; auth_ok=no; fi
+        fi
+        native_record valkey-acl "$state"
+    fi
     if [[ ${active[p0v3-vm-firefly-native-api.service]-} == failed ]]; then check_caddy_binary; fi
     if [[ ${active[p0v3-vm-keycloak.service]-} == active && $require_policy == yes ]]; then
         if verify_owner; then state=verified; else state=failed; auth_ok=no; fi
@@ -509,6 +551,7 @@ main() {
     local disk uuid opts quiet=0 expired=no policy=no kopia=no identity=no
     local deadline=$((SECONDS + seconds)) next_progress=$SECONDS u
     local -A seen_failure=()
+    local valkey_pending=yes
     if ! disk=$(findmnt -nro SOURCE --mountpoint "$site") || [[ ! -b $disk ]] ||
             [[ $(blkid -s LABEL -o value "$disk") != P0SITE || $(findmnt -nro FSTYPE --mountpoint "$site") != ext4 ]] ||
             ! opts=$(findmnt -nro OPTIONS --mountpoint "$site") || [[ ,$opts, != *,rw,* || ,$opts, != *,nodev,* || ,$opts, != *,nosuid,* ]] ||
@@ -531,6 +574,10 @@ main() {
                 printf '%s observed %s failed\n' "$prefix" "$u"; seen_failure[$u]=yes
             fi
         done
+        if [[ $valkey_pending == yes && ${active[$prepare]-} == active &&
+              ${active[p0v3-vm-valkey.service]-} =~ ^(active|failed)$ ]]; then
+            report_valkey_start; valkey_pending=no
+        fi
         if (( SECONDS >= next_progress )); then
             printf '%s progress %s %s %s\n' "$prefix" "${active[$prepare]--}" "${active[$appliance]--}" "${#pending[@]}"
             next_progress=$((SECONDS + 30))

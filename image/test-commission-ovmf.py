@@ -46,7 +46,9 @@ ROWS = re.compile(MARK + '(?:' + '|'.join((
     r'executable caddy (?:without-filecap|requires-filecap|unresolved)',
     r'custody openbao (?:not-ready|unverified|uninitialized-sealed|initialized-sealed|initialized-unsealed)',
     r'custody rss (?:no-handoff|native-disabled|unverified)',
-    r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session|erp-serving-cutover|portal-login-redirect) (?:verified|failed|not-ready)',
+    r'valkey clocks-ms(?: [0-9]{1,13}){3}',
+    r'valkey first-probe (?:deadline-before-entry|deadline-after-entry|native-probe-rejected|engine-or-exec-error) [0-9]{1,6}',
+    r'native (?:valkey-acl|owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session|erp-serving-cutover|portal-login-redirect) (?:verified|failed|not-ready)',
     fr'trace {UNIT} (?:erp-native-site-install|schema|mastodon-redis-bridge|erp-redis-bridge):[0-9]{{1,5}}',
     fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain|perf-event|async-io|cpu-affinity|rpk-config|cache-access|database|privilege|executable)',
     fr'file {NAME} (?:release|site|fresh-env|site-pki|site-render) (?:ok|missing|unsafe|retired)',
@@ -153,6 +155,9 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
              and len(units) == args.expect_units + 2 and {'p0-site-prepare.service', 'p0-appliance.service'} <= units.keys(),
              f'{phase}: incomplete or mismatched evidence; see {output}')
         if outcome == 'ready':
+            if args.expect_units == 135 or 'p0v3-vm-valkey.service' in units:
+                need([row for row in rows if row.startswith(MARK + 'native valkey-acl ')] ==
+                     [MARK + 'native valkey-acl verified'], f'{phase}: missing or inconsistent Valkey ACL evidence')
             need(MARK + 'check units ready' in rows and set(units.values()) <= {'ready', 'completed', 'prior-completion'}
                  and initializer_continuity(units, int(plans[0][1]), phase)
                  and set(files.values()) <= {'ok', 'retired'}
@@ -354,6 +359,11 @@ class WitnessTests(unittest.TestCase):
         final = MARK + 'final commissioned rejected not-ready'
         unit = MARK + 'unit p0v3-vm-caddy.service blocked loaded inactive dead success 0 0 - dependency'
         self.assertEqual(project(f'\x1b[0m[    3.4012] p0-cold-observer[71]: {unit}'), unit)
+        for row in ('valkey clocks-ms 12000 13000 13200', 'valkey first-probe deadline-before-entry 5',
+                    'native valkey-acl verified'):
+            self.assertEqual(project(MARK + row), MARK + row)
+            self.assertIsNone(project(MARK + row + ' do-not-log'))
+        self.assertIsNone(project(MARK + 'valkey first-probe native-stderr 1'))
         self.assertIsNone(project(unit + ' DATABASE_PASSWORD=do-not-log'))
         self.assertIsNone(project('application[88]: ' + final))
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as fake_serial:
@@ -457,6 +467,35 @@ raise SystemExit({int(case == 'nonzero')})
                     self.assertEqual((out / 'unclaimed.console.log').read_text().splitlines(),
                                      ['P0-TRANSPORT site-unmounted', 'P0-TRANSPORT system-power-off'])
                 self.assertTrue(all('DO-NOT-LOG' not in f.read_text() for f in out.iterdir()))
+
+    def test_valkey_observer_requires_two_server_denials_and_exact_authenticated_pong(self):
+        # A successful GET returning a string beginning NOPERM is not an error reply.
+        with tempfile.TemporaryDirectory() as tmp:
+            cli = Path(tmp) / 'valkey-cli'
+            cli.write_text('''#!/bin/sh
+[ "$1 $2 $3 $4" = '-e -h 127.0.0.1 --raw' ] || exit 9; shift 4
+case "$*" in
+    PING) [ -z "${REDISCLI_AUTH+x}" ] && [ "$CASE" != anonymous ] || { echo PONG; exit 0; }
+        echo 'NOAUTH Authentication required.'; exit 1;;
+    '--user health PING') [ "$REDISCLI_AUTH" = fixture ] || exit 9
+        [ "$CASE" != wrong-pong ] || { echo 'DO NOT LOG'; exit 0; }; echo PONG; exit 0;;
+    '--user health GET p0-readiness-never-written') echo 'NOPERM test denial'
+        case "$CASE" in readable) exit 0;; multiline) echo 'DO NOT LOG';; esac; exit 1;;
+esac
+exit 9
+''')
+            cli.chmod(0o700)
+            program = r'''
+source "$1"; export CASE=$3 PATH="$2:$PATH" VALKEY_HEALTH_PASSWORD=fixture REDISCLI_AUTH=inherited
+# Run only the exact observer command in the simulated container.
+timeout() { [[ "$1 $2 $3" == '-k 1 20' ]] || return 9; shift 3; "$@"; }
+podman() { [[ "$1 $2 $3" == '--remote=false exec p0v3-vm-valkey' ]] || return 9; shift 3; "$@"; }
+verify_valkey_acl
+'''
+            for case in ('valid', 'anonymous', 'wrong-pong', 'readable', 'multiline'):
+                observed = subprocess.run(['bash', '-c', program, 'test', OBSERVER, tmp, case], capture_output=True)
+                self.assertEqual((observed.returncode, observed.stdout, observed.stderr),
+                                 (int(case != 'valid'), b'', b''), case)
 
     def test_qbt_observer_requires_a_revocable_native_session(self):
         # A public dummy slot and fixed protocol transcripts exercise the observer, not the service.
