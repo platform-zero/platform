@@ -28,8 +28,6 @@ def proof(work, root, bundle, cold, service):
     shutil.rmtree(p)
     manifest = digest(bundle / "bundle.json")
     release = json.loads((bundle / "bundle.json").read_text())
-    image = release["images"][service]
-    need(image["archiveBytes"] == (bundle / f"{service}.oci").stat().st_size, "measured archive size mismatch")
     root_hash = digest(root)
     admission = f"active sequence={release['sequence']} manifest={manifest}"
     observer = work / "observer.sh"

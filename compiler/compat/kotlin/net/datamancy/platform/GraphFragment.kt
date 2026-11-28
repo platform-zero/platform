@@ -463,7 +463,7 @@ internal class PackagedGraphFragment private constructor(
             return requireNotNull(index.generatedCaddyfileSha256)
         }
         private fun resource(path: String): ByteArray = requireNotNull(PackagedGraphFragment::class.java.getResourceAsStream(path)).use {
-            it.readNBytes(FragmentYaml.MAX_BYTES + 1).also { bytes -> require(bytes.size <= FragmentYaml.MAX_BYTES) }
+            it.readAllBytes()
         }
     }
 }

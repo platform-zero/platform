@@ -15,7 +15,7 @@ import kotlinx.serialization.Serializable
 internal object FragmentLint {
     fun inspect(path: Path): FragmentLintReport {
         require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "Fragment lint requires a regular non-symlink file" }
-        val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(FragmentYaml.MAX_BYTES + 1) }
+        val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readAllBytes() }
         val fragment = GraphFragment.lint(bytes)
         return FragmentLintReport(sourceSha256 = ReleaseLocks.sha256(bytes), fragment = fragment.id,
             revision = fragment.revision, product = fragment.product,

@@ -41,11 +41,6 @@ private data class LocalBundle(
     }
 }
 
-internal fun reportSlice(path: Path) {
-    val release = LocalBundle(path)
-    println("${release.bundle.profile} sequence=${release.bundle.sequence} manifest=${release.id}")
-}
-
 internal fun stageSeed(source: Path, output: Path) {
     require(!Files.exists(output, NOFOLLOW_LINKS)) { "seed output already exists" }
     val release = LocalBundle(source)

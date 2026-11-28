@@ -13,7 +13,7 @@ import net.datamancy.appliance.contracts.SliceImage
 fun main(args: Array<String>) = compileSlice(args, ::materializeArchive)
 
 internal fun compileSlice(args: Array<String>, materialize: (Path, Path) -> Unit) {
-    require(args.size == 5 || args.size == 6) { "usage: p0-slice-compiler PROFILE GRAPH_ROOT OCI_DIR SEQUENCE OUTPUT_DIR" }
+    require(args.size == 5) { "usage: p0-slice-compiler PROFILE GRAPH_ROOT OCI_DIR SEQUENCE OUTPUT_DIR" }
     val (profile, graph, ociDir, rawSequence) = args
     val sequence = rawSequence.toLong()
     val output = Path.of(args.last()).toAbsolutePath()

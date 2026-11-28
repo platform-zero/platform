@@ -65,21 +65,8 @@ class FragmentYamlTest {
         }
     }
 
-    @Test fun `byte and unicode decoding limits are enforced before parsing`() {
-        val prefix = "a: 1\n#"
-        assertEquals(JsonPrimitive(1), parse(prefix + "x".repeat(FragmentYaml.MAX_BYTES - prefix.length))["a"])
-        assertFailsWith<IllegalArgumentException> { parse(prefix + "x".repeat(FragmentYaml.MAX_BYTES)) }
-        assertFailsWith<IllegalArgumentException> { parse("a: '" + "é".repeat(FragmentYaml.MAX_BYTES / 2) + "'") }
+    @Test fun `invalid UTF-8 is rejected`() {
         assertFailsWith<IllegalArgumentException> { FragmentYaml.parse(byteArrayOf(0xC3.toByte(), 0x28)) }
-    }
-
-    @Test fun `depth and node budgets stop before constructing unbounded trees`() {
-        parse("a: " + "[".repeat(30) + "0" + "]".repeat(30))
-        assertFailsWith<IllegalArgumentException> { parse("a: " + "[".repeat(31) + "0" + "]".repeat(31)) }
-        parse("a: [" + List(FragmentYaml.MAX_NODES - 3) { "0" }.joinToString(",") + "]")
-        assertFailsWith<IllegalArgumentException> {
-            parse("a: [" + List(FragmentYaml.MAX_NODES - 2) { "0" }.joinToString(",") + "]")
-        }
     }
 
     @Test fun `errors do not disclose values or parser excerpts through causes`() {

@@ -17,9 +17,9 @@ These fixtures have no public listeners. Caddy retains guest loopback; other dae
 
 ## ABI and state
 
-The checked `p0-debian13-amd64.json` profile still emits byte-compatible ABI 1 bundles. Schema-2 profiles emit ABI 2, including the entire typed selection and dependency closure inside the bundle manifest. The compiler and runtime use the same deterministic renderer; runtime rejects an unexpected generated unit/network, artifact, or file. Typed process recipes admit non-root image executables, bounded direct argv, read-only config, and a fixed per-service state slot, not shell commands, host paths, environment assignments, or arbitrary unit/Podman directives. Startup/update performs bounded in-namespace protocol checks before committing the site pointer. These are readiness checks, not continuous typed service health monitoring.
+`p0-debian13-amd64.json` selects ABI 1. Schema-2 profiles emit ABI 2 and include the typed selection and dependencies in the manifest. The compiler renders the files off-guest. The guest uses those files directly: it imports images, prepares service state and starts the units in dependency order. It does not re-render the selection or wait for a separate protocol probe before updating the active pointer.
 
-A new ABI-2-seeded root uses an independent native overlay OCI cache on ext4 `P0SITE`; ABI-1-seeded roots keep VFS. Historical VFS is never opened as an overlay store. The cache is not authoritative state. Keep `/var/lib/p0/state`, the ownership records, bundle slots, and site UUID on `P0SITE`. Stateful owners must remain present with the same image and data contract on update; replacing them needs an explicit migration. Stateless services can be removed. The runtime can admit ABI 1 on a new root, but does not allow downgrading an already admitted ABI 2 site through update. Never try an ABI-2 site on an old runtime.
+A new ABI-2-seeded root uses an independent native overlay OCI cache on ext4 `P0SITE`; ABI-1-seeded roots keep VFS. Historical VFS is never opened as an overlay store. The cache is not authoritative state. Keep `/var/lib/p0/state`, bundle slots, and the site UUID on `P0SITE`. An update does not check whether an application can use the previous version's data. If a service changes its data format, handle the migration and keep a restorable backup.
 
 ## Repeat the local proof
 

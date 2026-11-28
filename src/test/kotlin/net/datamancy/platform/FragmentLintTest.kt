@@ -27,7 +27,7 @@ class FragmentLintTest {
         } finally { Files.deleteIfExists(path); Files.delete(root) }
     }
 
-    @Test fun `CLI refuses linked invalid and oversized inputs without exposing content`() {
+    @Test fun `CLI refuses linked and invalid inputs without exposing content`() {
         val root = Files.createTempDirectory("fragment-lint-negative-")
         val path = root.resolve("bad.yaml"); val link = root.resolve("link.yaml")
         try {
@@ -39,8 +39,6 @@ class FragmentLintTest {
                 assertTrue(output.isEmpty())
                 assertFalse(errors.single().contains("never-disclose-this-value"))
             }
-            Files.write(path, ByteArray(FragmentYaml.MAX_BYTES + 1) { 32 })
-            assertFails { FragmentLint.inspect(path) }
         } finally { Files.deleteIfExists(link); Files.deleteIfExists(path); Files.delete(root) }
     }
 }
