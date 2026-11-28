@@ -34,8 +34,8 @@ internal fun compileSlice(args: Array<String>, materialize: (Path, Path) -> Unit
         val file = Path.of(ociDir, "$name.oci")
         require(Files.isRegularFile(file, NOFOLLOW_LINKS)) { "missing or invalid OCI archive: $file" }
         Files.size(file).also {
-            require(it in 1..(pin.archiveLimitMiB?.times(SliceBundle.MIB) ?: SliceBundle.MAX_OCI)) {
-                "archive exceeds the explicit profile bound: $name"
+            require(it > 0 && (pin.archiveLimitMiB == null || it <= pin.archiveLimitMiB * SliceBundle.MIB)) {
+                "empty archive or explicit profile bound exceeded: $name"
             }
         }
     }
@@ -92,7 +92,7 @@ private fun checkImage(dir: Path, expectedManifest: String, expectedId: String, 
         require(digest.matches(Regex("sha256:[0-9a-f]{64}"))) { "invalid blob descriptor" }
         val file = dir.resolve(digest.removePrefix("sha256:"))
         val size = descriptor.getValue("size").jsonPrimitive.long
-        require(size in 1..SliceBundle.MAX_LARGE_OCI && Files.isRegularFile(file, NOFOLLOW_LINKS) && Files.size(file) == size &&
+        require(size > 0 && Files.isRegularFile(file, NOFOLLOW_LINKS) && Files.size(file) == size &&
             "sha256:${sha256(file, size)}" == digest) { "OCI blob checksum or size mismatch: $digest" }
         return file
     }

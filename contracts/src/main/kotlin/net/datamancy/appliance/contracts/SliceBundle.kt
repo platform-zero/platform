@@ -20,10 +20,8 @@ data class SliceImage(
     // Both absent for legacy archives. A measured policy carries exact input bytes and bounded expanded layer bytes.
     val archiveBytes: Long? = null, val expandedBytes: Long? = null,
 ) {
-    val archiveLimit get() = archiveBytes ?: SliceBundle.MAX_OCI
-
     fun checkArchiveSize(size: Long) {
-        require(size in 1..archiveLimit && (archiveBytes == null || size == archiveBytes)) { "invalid OCI archive size" }
+        require(size > 0 && (archiveBytes == null || size == archiveBytes)) { "invalid OCI archive size" }
     }
 }
 
@@ -82,7 +80,6 @@ data class SliceBundle(
         const val SIGNATURE = "bundle.sig"
         const val MAX_MANIFEST = 1024 * 1024
         const val MIB = 1024L * 1024
-        const val MAX_OCI = 512 * MIB
         const val MAX_LARGE_OCI = 1536 * MIB
         const val MAX_EXPANDED_OCI = 6144 * MIB
         val SERVICES = setOf("caddy", "valkey")

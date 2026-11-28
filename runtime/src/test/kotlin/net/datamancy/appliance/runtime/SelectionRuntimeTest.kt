@@ -199,6 +199,7 @@ class SelectionRuntimeTest {
         val selected = release(1, mapOf("parent" to parent))
         val name = "parent"
         val image = selected.images.getValue(name)
+        image.checkArchiveSize(1024 * SliceBundle.MIB)
         val measured = image.copy(archiveBytes = 6, expandedBytes = 200)
         assertEquals(measured, selected.copy(images = mapOf(name to measured)).checked().images.getValue(name))
         measured.checkArchiveSize(6)
