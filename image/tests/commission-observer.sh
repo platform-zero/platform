@@ -169,6 +169,16 @@ report_units() {
                 msg ~ /out.of.memory|oom.killed|cannot allocate memory/ {f["memory"]=1}
                 msg ~ /invalid (value|option|config)|unknown (flag|option|field)|parsing|validation error|syntax error/ {f["configuration"]=1}
                 msg ~ /not initialized|uninitialized|not bootstrapped/ {f["uninitialized"]=1}
+                msg ~ /perf_event_open/ {f["perf-event"]=1}
+                msg ~ /io_uring|io_setup|asynchronous i\/o|aio-max-nr/ {f["async-io"]=1}
+                msg ~ /sched_setaffinity|unable to pin|invalid cpu set/ {f["cpu-affinity"]=1}
+                msg ~ /rpk\.yaml|error loading.*rpk config/ {f["rpk-config"]=1}
+                msg ~ /oomkilled|cannot fit|std::bad_alloc/ {f["memory"]=1}
+                msg ~ /noauth|wrongpass|noperm|redis::commanderror|denied.*redis key/ {f["cache-access"]=1}
+                msg ~ /sqlstate|activerecord::|pymysql\.err|programmingerror|operationalerror/ {f["database"]=1}
+                msg ~ /does not own|must be owner|insufficientprivilege|insufficient privilege/ {f["privilege"]=1}
+                msg ~ /invalid option|unrecognized option|unrecognised option|no such option/ {f["configuration"]=1}
+                msg ~ /exec format error|executable file not found|exec: permission denied|exec.*operation not permitted/ {f["executable"]=1}
                 msg ~ /uncertain|refusing replay|incomplete original/ {f["uncertain"]=1}
                 END {for (reason in f) print "P0-COMMISSION reason", unit, reason; for (loc in locations) print "P0-COMMISSION trace", unit, loc}
             '

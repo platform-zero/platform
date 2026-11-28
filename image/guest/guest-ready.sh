@@ -10,6 +10,7 @@ case $mode in
     *) exit 2 ;;
 esac
 SECONDS=0
+absent=0
 while ((SECONDS < 180)); do
     if [[ $mode == exec ]]; then
         if timeout 5 podman exec "$unit" "$@" >/dev/null 2>&1; then exit 0; fi
@@ -26,6 +27,18 @@ while ((SECONDS < 180)); do
             ' probe "$ip" "$@" 2>/dev/null; then exit 0; fi
         done <<<"$addresses"
     fi
+    # ExecStartPost is watching this particular Quadlet start, not a replacement. A dead or
+    # auto-removed container cannot become ready. Never emit native stderr, DSNs or probe argv.
+    state=$(timeout 5 podman inspect --type container --format '{{.State.Status}} {{.State.ExitCode}}' "$unit" 2>/dev/null) || state=''
+    if [[ $state =~ ^(exited|stopped|dead)\ ([0-9]{1,3})$ ]]; then
+        printf 'p0 readiness: %s exited before its native probe (exit %s)\n' "$unit" "${BASH_REMATCH[2]}" >&2; exit 1
+    fi
+    status=0
+    if [[ -z $state ]]; then timeout 5 podman container exists "$unit" >/dev/null 2>&1 || status=$?; fi
+    if (( status == 1 )); then
+        ((absent+=1))
+        if (( absent >= 3 )); then printf 'p0 readiness: %s removed before its native probe\n' "$unit" >&2; exit 1; fi
+    else absent=0; fi
     sleep 2
 done
 printf 'p0 readiness timed out: %s\n' "$unit" >&2

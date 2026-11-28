@@ -39,7 +39,7 @@ ROWS = re.compile(MARK + '(?:' + '|'.join((
     r'executable caddy (?:without-filecap|requires-filecap|unresolved)',
     r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session) (?:verified|failed|not-ready)',
     fr'trace {UNIT} (?:erp-native-site-install|schema|mastodon-redis-bridge|erp-redis-bridge):[0-9]{{1,5}}',
-    fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain)',
+    fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain|perf-event|async-io|cpu-affinity|rpk-config|cache-access|database|privilege|executable)',
     fr'file {NAME} (?:release|site|fresh-env|site-pki|site-render) (?:ok|missing|unsafe|retired)',
     r'check units (?:ready|incomplete)',
     r'check (?:inputs-directory|commissioning|site-id|kopia) (?:ok|unsafe|invalid|manual|not-selected)',
