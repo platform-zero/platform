@@ -1,0 +1,22 @@
+# Full-5 private VM witness
+
+**Result:** the compiled 42-entry appliance reached native readiness on fresh install, reboot and an independent encrypted restore. This is **not** a pass for the 88 applicable application variants.
+
+- Product revision: `750b6e7`; standalone Debian 13 UEFI root QCOW2 SHA-256 `40e2c559037f25fa611779f11aecb68b47fd639cc5f07e6327aae50911d4a2a0`.
+- Test: `image/test-commission-ovmf.py` on QEMU/KVM with OVMF, `-nic none`, read-only release and a new 96 GiB ext4 P0SITE. The same fresh disk first refused startup without explicit commissioning policy. Neither later boot had a commissioning policy injected.
+
+| Phase | Daemons ready | Initializers | Runtime files verified | Failed / blocked |
+|---|---:|---|---:|---:|
+| Commissioned | 79 | 56 completed | 305 | 0 / 0 |
+| Reboot | 79 | 56 prior completions; none replayed | 305 | 0 / 0 |
+| Independent restore | 79 | 56 prior completions; none replayed | 305 | 0 / 0 |
+
+All three serving phases verified the original commissioned owner in Keycloak’s DB, private CA/hostname issuer discovery, anonymous denial, an authorized BookStack API read, qBittorrent login/version/logout with rejected cookie replay, the ERP serving endpoint and scoped TLS database cutover, and the portal redirect to the private Keycloak PKCE login. That redirect is **not** an authenticated portal session. The Mastodon RSS handoff was present and the publisher disabled. Native OpenBao was intentionally uninitialized/sealed; Kopia remained manual.
+
+The recovery witness cold-encrypted the stopped disk to an age recipient. A wrong identity failed without publishing a restore; the correct identity produced an independent single-link, byte-exact raw disk; restoring to an occupied name was refused. Only the independent disk and read-only release were attached on the recovery boot. Clean shutdown, offline `e2fsck -fn`, and unchanged source and root hashes were required for the final PASS. No claim about a restored application's own data follows solely from those filesystem checks.
+
+## Application qualification is separate
+
+The first sandboxed Chromium attempt reached Keycloak’s native TOTP setup on a **different blank disposable site**. It failed before recording a successful enrollment: the selected Keycloak 26.8.1 theme distinguishes its hidden form value from the Base32 manual entry key. The original intent was preserved and not replayed. The revised guest runner uses the native manual setup link and requires original-subject UserInfo and anonymous denial, not just a successful form submission. A successful install, reboot or restore in the table above does not demonstrate those browser assertions.
+
+See [the per-product gaps](guest-journey-gaps.md) and `qualification/scripts/guest-case-inventory.py --json` for the exact unqualified app assertions. In particular, no Android run, authenticated portal journey, initialized OpenBao workflow, or Prometheus historical-sample comparison was part of this witness. No operator login, password, device or MFA was used. The private run directory and its disks, keys and browser fixtures are not release artifacts.
