@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+from runpy import run_path
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
@@ -65,6 +66,25 @@ class Offline(unittest.TestCase):
 
     def load(self, root):
         return compare.load(root, root.name, self.recipe)
+
+    def test_worker_output_requires_the_artifact_not_its_evidence(self):
+        unpack = run_path(str(Path(__file__).with_name('run-worker.py')))['unpack_candidate']
+        tar_path = self.tmp / 'candidate.tar'
+        for idx, names in enumerate([['./postgres-timescale.oci', './extra-note'], ['./build.log']]):
+            with tarfile.open(tar_path, 'w') as tar:
+                for name in names:
+                    payload = b'fixture'
+                    member = tarfile.TarInfo(name)
+                    member.size = len(payload)
+                    tar.addfile(member, io.BytesIO(payload))
+            out = self.tmp / f'output-{idx}'
+            if idx == 0:
+                unpack(tar_path, out)
+                self.assertEqual([out / 'postgres-timescale.oci'], list(out.iterdir()))
+                self.assertEqual(payload, (out / 'postgres-timescale.oci').read_bytes())
+            else:
+                with self.assertRaisesRegex(SystemExit, 'no OCI archive'):
+                    unpack(tar_path, out)
 
     def test_matching_candidate_never_admits(self):
         result = compare.compare(self.load(self.fixture('worker-a')), self.load(self.fixture('worker-b')))

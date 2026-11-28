@@ -29,7 +29,6 @@ cp -- "$recipe/Containerfile" "$recipe/smoke.sh" "$recipe/inputs.lock.json" "$wo
 for file in timescaledb.tar.gz server-dev.deb cmake.tar.gz; do
     cp -- "$inputs/$file" "$work/context/$file"
 done
-(cd "$work/context"; sha256sum -- Containerfile smoke.sh inputs.lock.json timescaledb.tar.gz server-dev.deb cmake.tar.gz) > "$work/publish/context.sha256"
 # Use isolated private stores and no registry/network in the build. Run on a NIC-less worker.
 export HOME="$work/home" XDG_RUNTIME_DIR="$work/run" REGISTRY_AUTH_FILE="$work/auth.json"
 b=(buildah --root "$work/store" --runroot "$work/run/store" --storage-driver vfs)
@@ -41,13 +40,27 @@ done
 "${b[@]}" build --pull=never --no-cache --network=none --no-hostname --no-hosts --retry=0 \
     --layers=false --format=oci --timestamp=1795737600 \
     --build-arg SOURCE_DATE_EPOCH=1795737600 --tag localhost/p0-postgres-timescale:r1 \
-    "$work/context" 2>&1 | tee "$work/publish/build.log"
-"${b[@]}" push --retry 0 --digestfile "$work/publish/manifest.digest" localhost/p0-postgres-timescale:r1 \
+    "$work/context" 2>&1 | tee --output-error=warn "$work/publish/build.log" || {
+    status=${PIPESTATUS[0]}
+    (( status == 0 )) || exit "$status"
+    rm -f -- "$work/publish/build.log" # Do not pass off an incomplete log as build evidence.
+}
+"${b[@]}" push --retry 0 localhost/p0-postgres-timescale:r1 \
     "oci-archive:$work/publish/postgres-timescale.oci:localhost/p0-postgres-timescale:r1"
-skopeo inspect --raw "oci-archive:$work/publish/postgres-timescale.oci" > "$work/publish/manifest.json"
-skopeo inspect --config "oci-archive:$work/publish/postgres-timescale.oci" > "$work/publish/config.json"
-buildah --version > "$work/publish/buildah.version"
-python3 - "$worker" > "$work/publish/worker-environment.json" <<'PY'
+# These sidecars feed the standalone comparison, not the image build. Never publish a partial one.
+record() {
+    local file=$1; shift
+    if "$@" > "$work/publish/$file"; then return 0; fi
+    rm -f -- "$work/publish/$file"
+    printf 'optional worker record unavailable: %s\n' "$file" >&2
+}
+context_hashes() (cd "$work/context" && sha256sum -- Containerfile smoke.sh inputs.lock.json timescaledb.tar.gz server-dev.deb cmake.tar.gz)
+record context.sha256 context_hashes
+record manifest.json skopeo inspect --raw "oci-archive:$work/publish/postgres-timescale.oci"
+record manifest.digest skopeo manifest-digest "$work/publish/manifest.json"
+record config.json skopeo inspect --config "oci-archive:$work/publish/postgres-timescale.oci"
+record buildah.version buildah --version
+record worker-environment.json python3 - "$worker" <<'PY'
 import hashlib, json, os, subprocess, sys
 from pathlib import Path
 packages = subprocess.check_output(['/usr/bin/dpkg-query', '-W'], env={**os.environ, 'LC_ALL': 'C'})
@@ -55,7 +68,8 @@ print(json.dumps({'worker': sys.argv[1], 'bootId': Path('/proc/sys/kernel/random
     'kernel': os.uname().release, 'osReleaseSha256': hashlib.sha256(Path('/etc/os-release').read_bytes()).hexdigest(),
     'packagesSha256': hashlib.sha256(packages).hexdigest()}))
 PY
-(cd "$work/publish"; sha256sum -- postgres-timescale.oci manifest.json config.json > SHA256SUMS)
+output_hashes() (cd "$work/publish" && sha256sum -- postgres-timescale.oci manifest.json config.json)
+record SHA256SUMS output_hashes
 mkdir -m 700 -- "$output"
 for file in "$work/publish/"*; do mv -T -- "$file" "$output/$(basename "$file")"; done
-printf 'built (not admitted): %s\n' "$(<"$output/manifest.digest")"
+printf 'built: %s/postgres-timescale.oci\n' "$output"

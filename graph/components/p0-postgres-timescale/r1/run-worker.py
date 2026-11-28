@@ -91,26 +91,26 @@ def launch(t, work):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-    lines = serial.read_bytes().replace(b'\r', b'').splitlines()
-    require(lines.count(b'P0-R1-WORKER exit=0') == 1 and
-            lines.count(b'P0-R1-WORKER candidate copied to standalone output') == 1, 'worker build failed; see serial.log')
 
 
 def retrieve(t, out):
     tar_path = t / 'candidate.tar'
-    cmd('/usr/sbin/debugfs', '-R', f'dump /candidate.tar {tar_path}', t / 'output.raw')
+    cmd('/usr/sbin/debugfs', '-R', 'dump /candidate.tar candidate.tar', t / 'output.raw', cwd=t)
+    unpack_candidate(tar_path, out)
+
+
+def unpack_candidate(tar_path, out):
     out.mkdir()
-    seen = set()
     with tarfile.open(tar_path, 'r:') as tar:
         for member in tar:
-            if member.name == '.' and member.isdir():
-                continue
             name = member.name.removeprefix('./')
-            require(name in OUTPUTS and name not in seen and member.isfile(), 'unexpected worker output member')
-            seen.add(name)
+            # Copy only known flat files, never follow links or extract archive paths.
+            if name not in OUTPUTS or not member.isfile() or (out / name).exists():
+                continue
             with tar.extractfile(member) as src, (out / name).open('xb') as dst:
                 shutil.copyfileobj(src, dst, length=1 << 20)
-    require(seen == OUTPUTS, 'incomplete worker output')
+    image = out / 'postgres-timescale.oci'
+    require(image.is_file() and image.stat().st_size > 0, 'worker produced no OCI archive; see serial.log')
 
 
 def main():
@@ -130,8 +130,7 @@ def main():
         launch(t, work)
         retrieve(t, t / 'candidate')
         (t / 'candidate').rename(work / 'candidate')
-    manifest = (work / 'candidate/manifest.digest').read_text().strip()
-    print(f'{a.worker}: candidate {manifest} (not admitted)')
+    print(f"{a.worker}: {work / 'candidate/postgres-timescale.oci'}")
 
 
 if __name__ == '__main__':

@@ -25,6 +25,8 @@ apt=(apt-get -o Dir::Etc::SourceList=/run/p0-worker.sources.list -o Dir::Etc::So
 "${apt[@]}" update
 "${apt[@]}" -y --no-install-recommends install buildah skopeo crun
 bash /input/recipe/build-on-worker.sh "$(</input/worker)" /input/oci /scratch/candidate
-tar -C /scratch/candidate -cf /output/candidate.tar -- .
+# QEMU can power off cleanly even after a guest error. Publish only the completed tar.
+tar -C /scratch/candidate -cf /output/.candidate.tar.tmp -- .
+sync -f /output/.candidate.tar.tmp
+mv -T /output/.candidate.tar.tmp /output/candidate.tar
 sync -f /output
-printf '%s\n' 'P0-R1-WORKER candidate copied to standalone output'
