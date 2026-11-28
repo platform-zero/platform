@@ -1,0 +1,24 @@
+{
+  "images": [
+    {
+      "product": "keycloak-auth-gateway",
+      "pinnedImage": "quay.io/oauth2-proxy/oauth2-proxy@sha256:aa0bd8dd5ab0c78e4c91c92755ad573a5f92241f88138b4141b8ec803463b4fd",
+      "imageId": "a78fd7675a4a867ee263da1eda1c7db5193fae4a155325385d458d2d5b31cf93"
+    },
+    {
+      "product": "portal",
+      "pinnedImage": "ghcr.io/gethomepage/homepage@sha256:a0b71c8e757298d02560186bab9fbe3fc2d375c523a62cc1019177b37e48aa28",
+      "imageId": "6b93c79b827f3891dd0c50e4b092b4f243026418965ae144a6d5c4a570127c3b"
+    },
+    {
+      "product": "firefly-importer",
+      "pinnedImage": "docker.io/fireflyiii/data-importer@sha256:2627644321afdcb52b49b258126bfe98312c2f93a709cc3a07c90327854e6aa2",
+      "imageId": "4e3281b5f29ab7d6606b99b7920b95974a513805352d9450ae2e95cc84f017b1"
+    },
+    {
+      "product": "firefly-sso",
+      "pinnedImage": "quay.io/oauth2-proxy/oauth2-proxy@sha256:8caf464e485b9cad9ff02aaed4a48e6aef358cc968065e1b1716e920c1ac5f5c",
+      "imageId": "30d8ea3bc709881cb7da48b11d01f2cea7938a06447e69f75591d3e03b0775e1"
+    }
+  ]
+}
