@@ -1,6 +1,12 @@
 # Canonical guest boot and site inputs
 
-The image contains exact local OCI archives, Quadlets, and an `inputs.tsv` inventory at `/usr/share/p0`. Each row names the input, its owning product, its purpose (`RUNTIME` or `BOOTSTRAP`), and its consuming processes. This inventory is not a credential producer. The full image requires reviewed site-specific inputs in `/var/lib/p0/inputs`: provision fresh credentials, TLS material, and component settings with the ownership/mode needed by their declared consumers. Keep credentials out of the immutable bundle. The small standalone Caddy/Valkey selection has its own built-in defaults; those are not full-stack bindings.
+The image contains local OCI archives, generated Quadlets and `/usr/share/p0/inputs.tsv`. Each row names an input, its owning product, its purpose (`RUNTIME` or `BOOTSTRAP`), its consuming processes, and its source:
+
+- `release`: the off-guest compiler imports site-independent bytes from the selected canonical fragment or a shared component renderer. The unit reads `/usr/share/p0/release-inputs/NAME` directly, including for environment files. Nothing is copied onto `P0SITE` and a stale site file cannot shadow release content.
+- `fresh-env`: the root contains only `/usr/share/p0/site-templates/NAME`. On a new site the guest generates an independent 32-byte secret for each `{{P0_NEW_HEX32}}` slot and privately publishes the complete file once at `/var/lib/p0/inputs/NAME`. The engine reads that file. Reboot/restore preserves it; a missing file on an initialized site is not regenerated. This mechanism is for independent, service-local values (Grafana), **not** for cross-service grants.
+- `site`: site configuration, PKI, shared credentials, enrollment outputs and unresolved route/policy inputs remain site-owned. The small standalone Caddy/Valkey defaults are not full-stack bindings. The full selection still needs additional provisioning before it can start on a blank disk.
+
+No archived generator, host mounts, historical identity values or placeholder credentials are installed. `graph/resources/fragments/v3/firefly-iii/r5/guest-site-templates.json` identifies four otherwise literal policies that embed historical origin/realm assumptions; they remain site-owned until the private issuer/routes are bound consistently. Existing full-site initializer plans are not migrated by this change.
 
 Quadlets order startup using declared process edges and database provider readiness, rather than the order of filenames or the order services are listed. A daemon does not finish its start job until its native readiness probe passes. An initializer must exit successfully before its dependents can start.
 

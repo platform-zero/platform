@@ -53,8 +53,12 @@ internal object FireflyRuntime {
         return mapOf("postgres.env" to "POSTGRES_PASSWORD=$postgres\n",
             "database-init.env" to "POSTGRES_PASSWORD=$postgres\nFIREFLY_PASSWORD=$database\n",
             "firefly.env" to "APP_ENV=production\nAPP_DEBUG=false\nAPP_KEY=base64:$key\nAPP_URL=http://firefly:8080\nSITE_OWNER=fixture@localhost.invalid\nDB_CONNECTION=pgsql\nDB_HOST=postgres\nDB_PORT=5432\nDB_DATABASE=firefly\nDB_USERNAME=firefly\nDB_PASSWORD=$database\nPGSQL_SSL_MODE=disable\nCACHE_STORE=file\nSESSION_DRIVER=file\nCOOKIE_SECURE=false\nCOOKIE_SAMESITE=lax\nAUTHENTICATION_GUARD=web\nMAIL_MAILER=array\nLOG_CHANNEL=stderr\nAPP_LOG_LEVEL=warning\nTZ=UTC\nDEFAULT_LANGUAGE=en_US\nDEFAULT_LOCALE=en_US\nFIREFLY_III_PATH=/var/www/html\nP0V3_FIXTURE_PASSWORD=${password()}\n",
-            "health.php" to "<?php http_response_code(200); echo 'ready';\n",
-            "fpm.conf" to """
+            "health.php" to healthPhp(), "fpm.conf" to fpmConf(), "nginx.conf" to nginxConf())
+    }
+
+    fun healthPhp(): String = "<?php http_response_code(200); echo 'ready';\n"
+
+    fun fpmConf(): String = """
                 [global]
                 pid = /tmp/php-fpm.pid
                 error_log = /proc/self/fd/2
@@ -68,8 +72,9 @@ internal object FireflyRuntime {
                 catch_workers_output = yes
                 php_admin_flag[log_errors] = on
                 php_admin_value[error_log] = /proc/self/fd/2
-            """.trimIndent() + "\n",
-            "nginx.conf" to """
+            """.trimIndent() + "\n"
+
+    fun nginxConf(): String = """
                 worker_processes 1;
                 pid /tmp/nginx.pid;
                 error_log /tmp/nginx-error.log warn;
@@ -106,8 +111,8 @@ internal object FireflyRuntime {
                         location ~ /\. { deny all; }
                     }
                 }
-            """.trimIndent() + "\n")
-    }
+            """.trimIndent() + "\n"
+
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "firefly", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
 }

@@ -117,7 +117,6 @@ internal object HulyRuntime {
         val secrets = List(9) { secret() }; require(secrets.toSet().size == secrets.size && secrets.all { it.matches(Regex("[a-f0-9]{64}")) })
         val (db, jwt, objectKey, esBootstrap, esAdmin) = secrets
         val esApp = secrets[5]; val cr = database(); val es = search()
-        fun env(vararg pairs: Pair<String, String>) = pairs.joinToString("\n", postfix = "\n") { (key, value) -> require(!value.contains('\n') && !value.contains('\r')); "$key=$value" }
         val dbUrl = "postgresql://huly:$db@cockroach:26257/huly?sslmode=verify-full"
         val storage = "minio|objects?accessKey=p0v3huly&secretKey=$objectKey"
         val common = env("HOME" to "/tmp", "NODE_ENV" to "production", "NODE_EXTRA_CA_CERTS" to "/run/secrets/backend-ca.pem", "SERVER_SECRET" to jwt,
@@ -128,9 +127,9 @@ internal object HulyRuntime {
         result.putAll(web())
         result.putAll(mapOf("cr-ca.pem" to cr.getValue("ca.pem"), "cr-node.pem" to cr.getValue("node.pem"), "cr-node-key.pem" to cr.getValue("node-key.pem"), "cr-root.pem" to cr.getValue("admin.pem"), "cr-root-key.pem" to cr.getValue("admin-key.pem"),
             "es-ca.pem" to es.getValue("ca.pem"), "es-node.pem" to es.getValue("node.pem"), "es-node-key.pem" to es.getValue("node-key.pem"), "backend-ca.pem" to (cr.getValue("ca.pem") + es.getValue("ca.pem"))))
-        result["cockroach.env"] = env("HOME" to "/tmp", "GOMAXPROCS" to "2", "COCKROACH_SKIP_ENABLING_DIAGNOSTIC_REPORTING" to "true")
+        result["cockroach.env"] = cockroachEnv()
         result["database.sql"] = "SET CLUSTER SETTING diagnostics.reporting.enabled = false;\nCREATE USER huly WITH PASSWORD '$db';\nCREATE DATABASE huly OWNER huly;\n"
-        result["elastic.env"] = env("ES_PATH_CONF" to "/configuration", "ES_JAVA_OPTS" to "-Xms512m -Xmx512m", "HOME" to "/tmp")
+        result["elastic.env"] = elasticEnv()
         result["elastic-bootstrap.env"] = result.getValue("elastic.env") + env("ES_BOOTSTRAP_PASSWORD" to esBootstrap)
         result["search-init.env"] = "HOME=/tmp\n"
         result["search-bootstrap.json"] = buildJsonObject { put("bootstrap", esBootstrap); put("admin", esAdmin); put("application", esApp) }.toString()
@@ -180,8 +179,10 @@ internal object HulyRuntime {
         result["front.env"] = result.getValue("front.env").lineSequence().filter { it.isNotEmpty() && !it.startsWith("ACCOUNTS_URL=") && !it.startsWith("STATS_URL=") }.joinToString("\n", postfix = "\n") + env("ACCOUNTS_URL" to "https://huly:8443/_accounts", "ACCOUNTS_URL_INTERNAL" to "http://account:3000", "COLLABORATOR_URL" to "wss://huly:8443/_collaborator", "REKONI_URL" to "https://huly:8443/_rekoni", "STATS_URL" to "https://huly:8443/_stats", "UPLOAD_URL" to "/files", "TITLE" to "Private Huly Fixture", "DEFAULT_LANGUAGE" to "en", "DESKTOP_UPDATES_CHANNEL" to "0.7.426", "DISABLED_FEATURES" to "auto-translate,mailboxes", "GMAIL_URL" to "https://huly:8443/_unavailable/gmail", "CALENDAR_URL" to "https://huly:8443/_unavailable/calendar", "TELEGRAM_URL" to "https://huly:8443/_unavailable/telegram")
         result["kvs.env"] = env("HULY_DB_CONNECTION" to "postgresql://huly:$db@127.0.0.1:26257/huly?sslmode=disable", "HULY_TOKEN_SECRET" to jwt, "RUST_LOG" to "warn", "HOME" to "/tmp")
         result["bootstrap-users.json"] = buildJsonArray { listOf("owner", "reader", "outsider").forEachIndexed { index, id -> add(buildJsonObject { put("email", "$id@localhost.invalid"); put("password", secrets[6 + index]); put("firstName", "Synthetic"); put("lastName", id) }) } }.toString()
-        for (file in listOf("huly-bootstrap.js", "huly-loopback.cjs", "huly-search-init.js", "huly-timers.cjs", "huly-kvs-proxy.cjs")) result[file] = resource(file)
-        result["web.env"] = "HOME=/tmp\nXDG_DATA_HOME=/tmp/data\nXDG_CONFIG_HOME=/tmp/config\n"
+        for (file in listOf("huly-bootstrap.js", "huly-loopback.cjs", "huly-search-init.js")) result[file] = resource(file)
+        result["huly-timers.cjs"] = timersSource()
+        result["huly-kvs-proxy.cjs"] = kvsProxySource()
+        result["web.env"] = webEnv()
         result["caddyfile"] = """
             {
               admin off
@@ -304,18 +305,15 @@ internal object HulyRuntime {
         portable: PortablePrivateRoutes? = null
     ): Map<String, String> {
         val publicOrigin = portable?.origin("work") ?: "https://work.datamancy.net"
-        val peers = listOf("cockroach", "elastic", "objects", "redpanda", "stats", "account", "workspace",
-            "transactor", "collaborator", "rekoni", "fulltext", "front", "kvs")
         val result = inputs(web, database, search, secret).mapKeys { (name, _) -> "huly-$name" }
             .mapValues { (name, original) ->
-                val scoped = peers.fold(original) { content, peer -> content.replace("$peer:", "huly-$peer:") }
-                    .replace("minio|objects?", "minio|huly-objects?")
                 when (name) {
-                    "huly-huly-kvs-proxy.cjs" -> scoped.replace("host: 'cockroach'", "host: 'huly-cockroach'")
-                        .replace("servername: 'cockroach'", "servername: 'huly-cockroach'")
-                    "huly-caddyfile" -> scoped.replace("not header Origin https://huly:8443",
+                    // These fixed env files and the timer shim have no peer or route substitutions.
+                    "huly-cockroach.env", "huly-elastic.env", "huly-web.env", "huly-huly-timers.cjs" -> original
+                    "huly-huly-kvs-proxy.cjs" -> canonicalKvsProxySource(original)
+                    "huly-caddyfile" -> scopePeers(original).replace("not header Origin https://huly:8443",
                         "not header Origin $publicOrigin")
-                    else -> scoped.replace("https://huly:8443", publicOrigin)
+                    else -> scopePeers(original).replace("https://huly:8443", publicOrigin)
                         .replace("wss://huly:8443", "wss://${publicOrigin.removePrefix("https://")}")
                         .replace("QUEUE_CONFIG=huly-redpanda:9092", "QUEUE_CONFIG=127.0.0.1:9092")
                 }
@@ -333,14 +331,41 @@ internal object HulyRuntime {
         result["huly-rp-client-key.pem"] = pki.getValue("client-key.pem")
         result["huly-rp-admin.pem"] = pki.getValue("admin.pem")
         result["huly-rp-admin-key.pem"] = pki.getValue("admin-key.pem")
-        result["huly-huly-kafka-bridge.cjs"] = resource("huly-kafka-bridge.cjs")
+        result["huly-huly-kafka-bridge.cjs"] = kafkaBridgeSource()
         for (id in setOf("account", "account-bootstrap", "workspace", "transactor", "collaborator", "rekoni",
             "fulltext", "front", "stats")) {
             val name = "huly-$id.env"
             // account-bootstrap shares account.env; no separate environment file.
             if (name in result) result[name] = result.getValue(name) + "HULY_KAFKA_BRIDGE=v2\n"
         }
-        result["huly-redpanda.yaml"] = """
+        result["huly-redpanda.yaml"] = canonicalRedpandaYaml()
+        return result
+    }
+
+    private fun env(vararg pairs: Pair<String, String>) = pairs.joinToString("\n", postfix = "\n") { (key, value) ->
+        require(!value.contains('\n') && !value.contains('\r'))
+        "$key=$value"
+    }
+
+    fun cockroachEnv(): String = env("HOME" to "/tmp", "GOMAXPROCS" to "2", "COCKROACH_SKIP_ENABLING_DIAGNOSTIC_REPORTING" to "true")
+    fun elasticEnv(): String = env("ES_PATH_CONF" to "/configuration", "ES_JAVA_OPTS" to "-Xms512m -Xmx512m", "HOME" to "/tmp")
+    fun webEnv(): String = "HOME=/tmp\nXDG_DATA_HOME=/tmp/data\nXDG_CONFIG_HOME=/tmp/config\n"
+    fun timersSource(): String = resource("huly-timers.cjs")
+    fun kafkaBridgeSource(): String = resource("huly-kafka-bridge.cjs")
+    private fun kvsProxySource(): String = resource("huly-kvs-proxy.cjs")
+
+    private val peers = listOf("cockroach", "elastic", "objects", "redpanda", "stats", "account", "workspace",
+        "transactor", "collaborator", "rekoni", "fulltext", "front", "kvs")
+
+    private fun scopePeers(original: String): String = peers.fold(original) { content, peer ->
+        content.replace("$peer:", "huly-$peer:")
+    }.replace("minio|objects?", "minio|huly-objects?")
+
+    fun canonicalKvsProxySource(original: String = kvsProxySource()): String = scopePeers(original)
+        .replace("host: 'cockroach'", "host: 'huly-cockroach'")
+        .replace("servername: 'cockroach'", "servername: 'huly-cockroach'")
+
+    fun canonicalRedpandaYaml(): String = """
             redpanda:
               data_directory: /state
               node_id: 0
@@ -366,9 +391,7 @@ internal object HulyRuntime {
               storage_min_free_bytes: 16777216
               default_topic_replications: 1
               default_topic_partitions: 1
-        """.trimIndent() + "\n"
-        return result
-    }
+    """.trimIndent() + "\n"
 
     /** Explicit original-state projection; retain Kafka offsets, Cockroach identities, object IDs and search index. */
     fun coldRestoreFragment(fresh: CanonicalProviderFragment): CanonicalProviderFragment {

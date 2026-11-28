@@ -523,6 +523,8 @@ internal object ErpNextRuntime {
         .getResource("/runtime/erpnext_redis_bridge.py")?.readText()
         ?: error("Missing fixed packaged ERP Redis bridge")
 
+    fun serviceEnv(): String = "PYTHONDONTWRITEBYTECODE=1\nHOME=/home/frappe\n"
+
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "erpnext", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
     fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("erp") }): Map<String, String> {
@@ -535,11 +537,11 @@ internal object ErpNextRuntime {
             put("host_name", "https://erp:8443"); put("disable_telemetry", 1); put("developer_mode", 0)
             put("server_script_enabled", false); put("pause_scheduler", 1)
         }
-        return pki() + mapOf("process-init.py" to ErpNextRuntime::class.java.getResource("/runtime/process-init.py")!!.readText(),
+        return pki() + mapOf("process-init.py" to processInitSource(),
             "mariadb.env" to "MARIADB_ROOT_PASSWORD=${RuntimePreparation.password()}\nINSTALLER_PASSWORD=$installer\n",
             "installer.env" to "INSTALLER_PASSWORD=$installer\n",
             "bootstrap.env" to "INSTALLER_PASSWORD=$installer\nADMIN_PASSWORD=${RuntimePreparation.password()}\nSITE_DB_PASSWORD=${RuntimePreparation.password()}\nPYTHONDONTWRITEBYTECODE=1\n",
-            "erp.env" to "PYTHONDONTWRITEBYTECODE=1\nHOME=/home/frappe\n",
+            "erp.env" to serviceEnv(),
             "cache.conf" to redis(cache, false), "queue.conf" to redis(queue, true), "common-site.json" to "$common\n",
             "site-config.py" to """
                 import os, json

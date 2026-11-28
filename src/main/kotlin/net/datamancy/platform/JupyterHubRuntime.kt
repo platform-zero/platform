@@ -34,6 +34,27 @@ internal object JupyterHubRuntime {
         )
         return PrivateDeploymentSpec(name = name, volumes = (users + "hub").map { RuntimeVolume(it, 1000) }, processes = processes).also { PrivateDeployment.validate(it) }
     }
+    fun controllerEnvironment(): String =
+        "HOME=/tmp\nSSL_CERT_FILE=/run/secrets/trust.pem\nNODE_EXTRA_CA_CERTS=/run/secrets/trust.pem\n"
+
+    fun webEnvironment(): String = "HOME=/tmp\nXDG_DATA_HOME=/tmp/data\nXDG_CONFIG_HOME=/tmp/config\n"
+
+    fun workerNotebookConfig(): String = """
+        c = get_config()
+        c.ServerApp.ip = "0.0.0.0"
+        c.ServerApp.port = 8888
+        c.ServerApp.port_retries = 0
+        c.ServerApp.root_dir = "/home/jovyan/work"
+        c.ServerApp.open_browser = False
+        c.ServerApp.certfile = "/run/secrets/web.pem"
+        c.ServerApp.keyfile = "/run/secrets/web-key.pem"
+        c.ServerApp.allow_unauthenticated_access = False
+        c.ServerApp.disable_check_xsrf = False
+        c.ServerApp.terminals_enabled = False
+        c.ServerApp.log_level = "WARN"
+        c.LabApp.extension_manager = "readonly"
+    """.trimIndent() + "\n"
+
     fun inputs(pki: (String) -> Map<String, String> = { PrivateWebPki.generate(it, if (it == "hub") listOf("hub", "alice.hub", "bob.hub") else listOf(it, "$it.hub")) }): Map<String, String> {
         val result = linkedMapOf<String, String>()
         val certificates = (users + "hub").associateWith(pki)
@@ -75,25 +96,11 @@ internal object JupyterHubRuntime {
                 JUPYTERHUB_DISABLE_USER_CONFIG=1
             """.trimIndent() + "\n"
         }
-        result["hub.env"] = "HOME=/tmp\nSSL_CERT_FILE=/run/secrets/trust.pem\nNODE_EXTRA_CA_CERTS=/run/secrets/trust.pem\n"
-        result["web.env"] = "HOME=/tmp\nXDG_DATA_HOME=/tmp/data\nXDG_CONFIG_HOME=/tmp/config\n"
+        result["hub.env"] = controllerEnvironment()
+        result["web.env"] = webEnvironment()
         result["hub-agent.py"] = resource("hub-agent.py")
         result["hub-config.py"] = resource("hub-config.py")
-        result["notebook.py"] = """
-            c = get_config()
-            c.ServerApp.ip = "0.0.0.0"
-            c.ServerApp.port = 8888
-            c.ServerApp.port_retries = 0
-            c.ServerApp.root_dir = "/home/jovyan/work"
-            c.ServerApp.open_browser = False
-            c.ServerApp.certfile = "/run/secrets/web.pem"
-            c.ServerApp.keyfile = "/run/secrets/web-key.pem"
-            c.ServerApp.allow_unauthenticated_access = False
-            c.ServerApp.disable_check_xsrf = False
-            c.ServerApp.terminals_enabled = False
-            c.ServerApp.log_level = "WARN"
-            c.LabApp.extension_manager = "readonly"
-        """.trimIndent() + "\n"
+        result["notebook.py"] = workerNotebookConfig()
         result["caddyfile"] = """
             {
               admin off

@@ -1,0 +1,6 @@
+[
+  "finance-native-api.caddyfile",
+  "finance-initialize-policy.php",
+  "finance-subjectboundary.php",
+  "finance-importersubjects.php"
+]

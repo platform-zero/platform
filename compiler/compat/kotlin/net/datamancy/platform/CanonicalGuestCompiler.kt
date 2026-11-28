@@ -18,7 +18,7 @@ internal object CanonicalGuestCompiler {
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
-    private data class Definition(val fragment: GraphFragment, val taskBytes: ByteArray? = null)
+    private data class Definition(val ref: String, val fragment: GraphFragment, val taskBytes: ByteArray? = null)
     private val fragmentPath = Regex("v[23]/([a-z][a-z0-9-]{0,39})/r([1-9][0-9]*)")
 
     private fun load(ref: String): Definition {
@@ -33,7 +33,7 @@ internal object CanonicalGuestCompiler {
         val task = CanonicalGuestCompiler::class.java.getResourceAsStream("/fragments/$ref/task.json")
             ?.use { it.readAllBytes() }
         require((fragment.product == "kopia") == (task != null)) { "Missing or unsupported manual task: $ref" }
-        return Definition(fragment, task)
+        return Definition(ref, fragment, task)
     }
 
     fun compile(selectionFile: Path, ociDir: Path, output: Path, skopeo: String) {
@@ -85,7 +85,23 @@ internal object CanonicalGuestCompiler {
             val spec = PrivateDeploymentSpec(name = "vm", store = RuntimeStore.CANONICAL_V2, processes = processes,
                 volumes = specs.flatMap { it.volumes }, networks = specs.flatMap { it.networks }.distinct(),
                 databaseAccess = specs.flatMap { it.databaseAccess })
-            val quadlets = if (processes.isEmpty()) GuestQuadlets(emptyMap(), emptyList()) else RuntimeQuadlets.renderGuest(spec)
+            val releaseInputs = sortedSetOf<String>()
+            val assets = Files.createDirectory(stage.resolve("release-inputs"))
+            val templates = Files.createDirectory(stage.resolve("site-templates"))
+            val freshEnvs = sortedSetOf<String>()
+            for (definition in loaded.filter { it.taskBytes == null }) {
+                for ((name, content) in GuestReleaseInputs.forFragment(definition.ref, definition.fragment)) {
+                    require(releaseInputs.add(name)) { "Duplicate release input: $name" }
+                    Files.writeString(assets.resolve(name), content)
+                }
+                for ((name, text) in GuestReleaseInputs.privateEnvironmentTemplates(definition.ref)) {
+                    val f = definition.fragment
+                    require(f.inputs.any { it.name == name && it.owner == f.product } && f.processes.any { it.environmentFile == name })
+                    require(name !in releaseInputs && freshEnvs.add(name)) { "Duplicate site template for $name" }
+                    Files.writeString(templates.resolve(name), text)
+                }
+            }
+            val quadlets = if (processes.isEmpty()) GuestQuadlets(emptyMap(), emptyList()) else RuntimeQuadlets.renderGuest(spec, releaseInputs)
             val units = Files.createDirectory(stage.resolve("units"))
             for ((name, text) in quadlets.files) Files.writeString(units.resolve(name), text)
             fun lines(name: String, rows: List<String>) = Files.writeString(stage.resolve(name),
@@ -98,7 +114,7 @@ internal object CanonicalGuestCompiler {
             lines("initializers.tsv", quadlets.initializers.map { (unit, identity) -> "$unit\t$identity" })
             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
-                "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",") }"
+                "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; else -> "site" }}"
             })
             Files.move(stage, output)
         } finally {

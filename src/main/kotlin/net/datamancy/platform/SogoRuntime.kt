@@ -122,6 +122,8 @@ internal object SogoRuntime {
                 users.entries.joinToString("") { "${it.key.uppercase()}_PASSWORD=${it.value}\n" })
     }
 
+    fun webEnvironment(): String = "HOME=/tmp\nTZ=UTC\n"
+
     fun inputs(users: Map<String, String> = listOf("alice", "bob", "outsider").associateWith { RuntimePreparation.password() },
         mailEnabled: Boolean = false,
         pki: (String) -> Map<String, String> = { PrivateWebPki.generate(it) }): Map<String, String> {
@@ -133,7 +135,7 @@ internal object SogoRuntime {
             "db.pem" to db.getValue("web.pem"), "db-key.pem" to db.getValue("web-key.pem"), "db-ca.pem" to db.getValue("ca.pem"),
             "bootstrap.env" to "PGHOST=database\nPGDATABASE=postgres\nPGUSER=initializer\nPGPASSWORD=$initializer\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/db-ca.pem\nSOGO_PASSWORD=$password\n" + users.entries.joinToString("") { "${it.key.uppercase()}_PASSWORD=${it.value}\n" },
             "sogo.env" to "HOME=/home/sogo\nUSER=sogo\nLOGNAME=sogo\nTZ=UTC\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/db-ca.pem\nLD_LIBRARY_PATH=/usr/local/lib/sogo:/usr/local/lib:/usr/lib\nLD_PRELOAD=/usr/lib/x86_64-linux-gnu/libssl.so.3\n",
-            "web.env" to "HOME=/tmp\nTZ=UTC\n",
+            "web.env" to webEnvironment(),
             "setup.sql" to """
                 \getenv app_password SOGO_PASSWORD
                 \getenv alice ALICE_PASSWORD

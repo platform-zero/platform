@@ -151,8 +151,7 @@ internal object SeafileRuntime {
             .replace("'HOST':'mariadb','PORT':'3306'", "'HOST':'mariadb','PORT':'3306','OPTIONS':{'ssl':{'ca':'/run/secrets/mariadb-ca.pem'}}")
             .replace("ALLOWED_HOSTS=['files','backend','127.0.0.1']", "ALLOWED_HOSTS=['$filesHost','seafile-files','seafile-backend','127.0.0.1']")
             .replace("CSRF_TRUSTED_ORIGINS=['https://files:8443']", "CSRF_TRUSTED_ORIGINS=['https://$filesHost']")
-        files["nginx.conf"] = files.getValue("nginx.conf").replace("server_name files;", "server_name seafile-files;")
-            .replace("backend:8082", "seafile-backend:8082").replace("backend:8000", "seafile-backend:8000")
+        files["nginx.conf"] = canonicalNginxConf(files.getValue("nginx.conf"))
         files["seafile.conf"] = files.getValue("seafile.conf") +
             "\n[database]\nssl_ca=/run/secrets/mariadb-ca.pem\nssl_verify_cert=true\n"
         if (office != null) files["office-callback-guard.py"] = files.getValue("office-callback-guard.py")
@@ -325,9 +324,16 @@ internal object SeafileRuntime {
                 ENABLE_ONLYOFFICE=False
                 TIME_ZONE='UTC'
             """.trimIndent() + "\n",
-            "process-init.py" to SeafileRuntime::class.java.getResource("/runtime/process-init.py")!!.readText(),
-            "seafile-web.py" to SeafileRuntime::class.java.getResource("/runtime/seafile-web.py")!!.readText(),
-            "nginx.conf" to """
+            "process-init.py" to processInitSource(), "seafile-web.py" to webSource(), "nginx.conf" to nginxConf())
+    }
+
+    fun webSource(): String = SeafileRuntime::class.java.getResource("/runtime/seafile-web.py")!!.readText()
+
+    fun canonicalNginxConf(original: String = nginxConf()): String = original
+        .replace("server_name files;", "server_name seafile-files;")
+        .replace("backend:8082", "seafile-backend:8082").replace("backend:8000", "seafile-backend:8000")
+
+    private fun nginxConf(): String = """
                 worker_processes 1;
                 pid /tmp/nginx.pid;
                 error_log /tmp/nginx-error.log warn;
@@ -362,6 +368,7 @@ internal object SeafileRuntime {
                     }
                 }
             """.trimIndent() + "\n"
-        )
-    }
 }
+
+internal fun processInitSource(): String =
+    SeafileRuntime::class.java.getResource("/runtime/process-init.py")!!.readText()

@@ -131,37 +131,39 @@ internal object LiveKitRuntime {
                 LIVEKIT_LOG_LEVEL=warn
                 LIVEKIT_SANITY_CHECK_INTERVAL_SECONDS=15
             """.trimIndent() + "\n",
-            "rtc-nginx.conf" to """
-                worker_processes 1;
-                pid /tmp/nginx.pid;
-                error_log /tmp/nginx-error.log warn;
-                events { worker_connections 512; }
-                http {
-                  access_log off;
-                  map ${'$'}http_upgrade ${'$'}connection_upgrade { default upgrade; '' close; }
-                  server {
-                    listen 8080;
-                    location = /healthz { return 200 'ready'; }
-                    location = /fixture { default_type text/html; return 200 '<!doctype html><title>RTC test harness</title>'; }
-                    location = /livekit/jwt/sfu/get { proxy_pass http://rtc-authorizer:8080/sfu/get; }
-                    location = /livekit/jwt/get_token { proxy_pass http://rtc-authorizer:8080/get_token; }
-                    location = /livekit/jwt/delegate_delayed_leave { proxy_pass http://rtc-authorizer:8080/delegate_delayed_leave; }
-                    location /livekit/sfu/ {
-                      proxy_pass http://livekit:7880/;
-                      proxy_http_version 1.1;
-                      proxy_set_header Host ${'$'}http_host;
-                      proxy_set_header Upgrade ${'$'}http_upgrade;
-                      proxy_set_header Connection ${'$'}connection_upgrade;
-                      proxy_buffering off;
-                      proxy_read_timeout 120s;
-                    }
-                    location / { return 404; }
-                  }
-                }
-            """.trimIndent() + "\n")
+            "rtc-nginx.conf" to canonicalNginxConfig())
         val template = turnTemplate(sealed.getValue("livekit.yaml"))
         return sealed + ("livekit-turn-template.yaml" to template)
     }
+
+    fun canonicalNginxConfig(): String = """
+        worker_processes 1;
+        pid /tmp/nginx.pid;
+        error_log /tmp/nginx-error.log warn;
+        events { worker_connections 512; }
+        http {
+          access_log off;
+          map ${'$'}http_upgrade ${'$'}connection_upgrade { default upgrade; '' close; }
+          server {
+            listen 8080;
+            location = /healthz { return 200 'ready'; }
+            location = /fixture { default_type text/html; return 200 '<!doctype html><title>RTC test harness</title>'; }
+            location = /livekit/jwt/sfu/get { proxy_pass http://rtc-authorizer:8080/sfu/get; }
+            location = /livekit/jwt/get_token { proxy_pass http://rtc-authorizer:8080/get_token; }
+            location = /livekit/jwt/delegate_delayed_leave { proxy_pass http://rtc-authorizer:8080/delegate_delayed_leave; }
+            location /livekit/sfu/ {
+              proxy_pass http://livekit:7880/;
+              proxy_http_version 1.1;
+              proxy_set_header Host ${'$'}http_host;
+              proxy_set_header Upgrade ${'$'}http_upgrade;
+              proxy_set_header Connection ${'$'}connection_upgrade;
+              proxy_buffering off;
+              proxy_read_timeout 120s;
+            }
+            location / { return 404; }
+          }
+        }
+    """.trimIndent() + "\n"
 
     /** The sealed effective template is NOT an active credential and NEVER starts the SFU.
      * Only the typed A02 actuator may mount its rendered config + cert/key as three

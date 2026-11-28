@@ -61,14 +61,18 @@ internal object MastodonRedisBridgeSource {
             put("renderedScriptsFileSha256", scriptHash)
             put("scriptJournalDirectory", "/var/lib/mastodon-redis-bridge")
         }
-        val source = requireNotNull(javaClass.getResource("/runtime/mastodon_redis_bridge.py"))
-            .readText(StandardCharsets.UTF_8)
-        require(source.startsWith("#!/usr/bin/env python3\n") &&
-            source.contains("Only the bridge-backend ACL may SELECT DB1"))
-        return mapOf("mastodon-redis-bridge.py" to source,
+        return mapOf("mastodon-redis-bridge.py" to bridgeSource(),
             "mastodon-redis-bridge.json" to configuration.toString() + "\n",
             "mastodon-bridge-scripts.json" to renderedScripts,
             "mastodon-bridge-backend.token" to backendPassword + "\n",
             "mastodon-bridge-frontend.token" to frontendPassword + "\n")
+    }
+
+    fun bridgeSource(): String {
+        val source = requireNotNull(javaClass.getResource("/runtime/mastodon_redis_bridge.py"))
+            .readText(StandardCharsets.UTF_8)
+        require(source.startsWith("#!/usr/bin/env python3\n") &&
+            source.contains("Only the bridge-backend ACL may SELECT DB1"))
+        return source
     }
 }

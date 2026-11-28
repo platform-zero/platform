@@ -45,6 +45,8 @@ internal object QbittorrentRuntime {
     }
     fun canonicalInputs(): Map<String, String> = canonicalize(inputs(), fresh = false)
 
+    fun pathOnlyEnv(): String = "HOME=/config\nXDG_CONFIG_HOME=/config\nXDG_DATA_HOME=/config\n"
+
     /** Fresh r9: the application's own PBKDF2 WebUI account and Caddy's native
      * Basic gate MUST derive from the same issued password. Do not generate a
      * second random credential in the generic legacy config producer. */
@@ -55,7 +57,7 @@ internal object QbittorrentRuntime {
         val generated = inputs(nativePassword, salt)
         // The daemon reads only the hashed native config; never leak the raw
         // ingress password through its runtime environment file.
-        return canonicalize(generated + ("qbittorrent.env" to "HOME=/config\nXDG_CONFIG_HOME=/config\nXDG_DATA_HOME=/config\n"), fresh = true)
+        return canonicalize(generated + ("qbittorrent.env" to pathOnlyEnv()), fresh = true)
     }
     private fun canonicalize(source: Map<String, String>, fresh: Boolean): Map<String, String> = source
         .mapKeys { (key, _) -> "qbittorrent-$key" }
@@ -83,7 +85,7 @@ internal object QbittorrentRuntime {
 
     private fun inputs(password: String, salt: ByteArray): Map<String, String> {
             require(password.matches(Regex("[a-f0-9]{64}")) && salt.size == 16)
-            return mapOf("qbittorrent.env" to "HOME=/config\nXDG_CONFIG_HOME=/config\nXDG_DATA_HOME=/config\nP0V3_QBIT_PASSWORD=$password\n",
+            return mapOf("qbittorrent.env" to (pathOnlyEnv() + "P0V3_QBIT_PASSWORD=$password\n"),
                 "qbittorrent.conf" to """
                     [LegalNotice]
                     Accepted=true

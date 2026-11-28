@@ -1400,15 +1400,10 @@ internal object CanonicalSharedYamlGraph {
                 "DEFAULT_ADMIN_EMAIL=bootstrap@localhost.invalid\nDEFAULT_ADMIN_USERNAME=p0v3_bootstrap\n" +
                 "DEFAULT_ADMIN_NAME=Private bootstrap\nDEFAULT_ADMIN_PASSWORD=$bootstrap\n",
             "planka-runtime.env" to application("planka", runtime),
-            "planka-database.js" to "module.exports = { datastores: { default: { ssl: { rejectUnauthorized: true, ca: require('fs').readFileSync('/run/secrets/postgres-ca.pem') } } } };\n",
+            "planka-database.js" to CanonicalLocalServiceInputs.plankaDatabase,
             "fixture-terms.md" to PlankaRuntime.FIXTURE_TERMS,
             "mariadb-bootstrap.env" to "MARIADB_ROOT_PASSWORD=$mariaRoot\n",
-            "grafana-runtime.env" to "GF_SECURITY_ADMIN_USER=p0v3_private_operator\n" +
-                "GF_SECURITY_ADMIN_PASSWORD=$grafanaPassword\nGF_SECURITY_SECRET_KEY=$grafanaSecret\n" +
-                "GF_SERVER_HTTP_ADDR=0.0.0.0\nGF_SERVER_ROOT_URL=http://grafana:3000\n" +
-                "GF_USERS_ALLOW_SIGN_UP=false\nGF_AUTH_ANONYMOUS_ENABLED=false\n" +
-                "GF_ANALYTICS_REPORTING_ENABLED=false\nGF_ANALYTICS_CHECK_FOR_UPDATES=false\n" +
-                "GF_PLUGINS_CHECK_FOR_UPDATES=false\nGF_PLUGINS_PREINSTALL_DISABLED=true\n"
+            "grafana-runtime.env" to CanonicalLocalServiceInputs.grafanaEnvironment(grafanaPassword, grafanaSecret)
         ) + identity + literals.toMap() +
             (if (candidateRevision == 10) PlankaRuntime.freshActorEnrollmentInputs(
                 requireNotNull(freshPlankaActorGrant), bootstrap) else emptyMap()) +

@@ -1,0 +1,44 @@
+package net.datamancy.platform
+
+import kotlinx.serialization.json.Json
+
+/** Only site-independent output may go in the replaceable root. Never call full
+ * site generators here (their maps include credentials, PKI and enrollment state). */
+internal object GuestReleaseInputs {
+    // These are secret-free env *templates*, not concrete environment files. Each
+    // marker is a fresh independent value; never use this for shared provider grants.
+    fun privateEnvironmentTemplates(ref: String): Map<String, String> = when (ref) {
+        "v3/grafana/r2" -> mapOf("grafana-runtime.env" to CanonicalLocalServiceInputs.grafanaEnvironment(
+            "{{P0_NEW_HEX32}}", "{{P0_NEW_HEX32}}"))
+        else -> emptyMap()
+    }
+
+    fun forFragment(ref: String, fragment: GraphFragment): Map<String, String> {
+        val base = "/fragments/$ref/"
+        val literals = fragment.templates.filter { it.format == FragmentTemplateFormat.LITERAL }
+        // Some historical literal files embed an origin/issuer policy: they need
+        // a site rendering, even though they take no parameters in the old ABI.
+        val siteBound = javaClass.getResourceAsStream(base + "guest-site-templates.json")?.use {
+            Json.decodeFromString<Set<String>>(it.readAllBytes().decodeToString())
+        }.orEmpty()
+        require(literals.map { it.output }.containsAll(siteBound)) { "Unknown site template in $ref" }
+        return buildMap {
+            fun addOutput(name: String, bytes: String) {
+                require(fragment.inputs.any { it.name == name && it.owner == fragment.product }) {
+                    "$ref does not own release input $name"
+                }
+                require(put(name, bytes) == null) { "Duplicate release producer for $name" }
+            }
+            for (template in literals.filterNot { it.output in siteBound }) {
+                val text = requireNotNull(javaClass.getResourceAsStream(base + template.resource)) {
+                    "Missing template resource: $ref/${template.resource}"
+                }.use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
+                addOutput(template.output, FragmentTemplates.render(template, text, emptyMap()))
+            }
+            if (ref == "v3/planka/r2") addOutput("planka-database.js", CanonicalLocalServiceInputs.plankaDatabase)
+            for (provider in listOf(GuestStaticCore::inputs, GuestStaticApps::inputs, GuestStaticFederation::inputs)) {
+                for ((name, bytes) in provider(fragment.product, fragment.revision)) addOutput(name, bytes)
+            }
+        }
+    }
+}

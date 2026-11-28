@@ -135,7 +135,6 @@ internal object BookStackRuntime {
             setOf(runtimePassword, migrationPassword, oidcClientSecret, initialAdminPassword).size == 4)
         require(appKey.matches(Regex("base64:[A-Za-z0-9+/]{43}=")) &&
             runCatching { java.util.UUID.fromString(originalOwnerId).toString() == originalOwnerId }.getOrDefault(false))
-        val templates = FireflyRuntime.inputs { "0".repeat(64) }
         fun env(username: String, password: String) = """
             APP_ENV=production
             APP_DEBUG=false
@@ -176,20 +175,12 @@ internal object BookStackRuntime {
             // The selected Keycloak issuer at auth.datamancy.net is served by
             // this generation's private identity leaf, not a public ACME leaf.
             // Keep its CA separate from MariaDB's explicitly scoped TLS CA.
-            "bookstack-fpm.conf" to templates.getValue("fpm.conf") + (if (freshApi == null) "" else
+            "bookstack-fpm.conf" to FireflyRuntime.fpmConf() + (if (freshApi == null) "" else
                 "php_admin_value[curl.cainfo] = /run/secrets/identity-ca.pem\n" +
                 "php_admin_value[openssl.cafile] = /run/secrets/identity-ca.pem\n"),
-            "bookstack-health.php" to templates.getValue("health.php"),
-            "bookstack-closed-registration.php" to """
-                <?php
-                use BookStack\Facades\Theme;
-                use BookStack\Theming\ThemeEvents;
-                Theme::listen(ThemeEvents::AUTH_PRE_REGISTER, function () { return false; });
-            """.trimIndent() + "\n",
-            "bookstack-nginx.conf" to templates.getValue("nginx.conf")
-                .replace("/var/www/html/public", "/app/www/public")
-                .replace("server_name firefly", "server_name bookstack")
-                .replace("php:9000", "bookstack-php:9000"),
+            "bookstack-health.php" to FireflyRuntime.healthPhp(),
+            "bookstack-closed-registration.php" to closedRegistrationPhp(),
+            "bookstack-nginx.conf" to releaseNginxConf(),
             "bookstack-admin.php" to """
                 <?php
                 require '/app/www/vendor/autoload.php';
@@ -205,17 +196,29 @@ internal object BookStackRuntime {
             "bookstack-api.php" to apiSource.getValue("bookstack-api.php")))
     }
 
+    fun closedRegistrationPhp(): String = """
+        <?php
+        use BookStack\Facades\Theme;
+        use BookStack\Theming\ThemeEvents;
+        Theme::listen(ThemeEvents::AUTH_PRE_REGISTER, function () { return false; });
+    """.trimIndent() + "\n"
+
+    private fun nginxConf(): String = FireflyRuntime.nginxConf()
+        .replace("/var/www/html/public", "/app/www/public")
+        .replace("server_name firefly", "server_name bookstack")
+
+    fun releaseNginxConf(): String = nginxConf().replace("php:9000", "bookstack-php:9000")
+
     fun inputs(): Map<String, String> {
         val root = RuntimePreparation.password()
         val database = RuntimePreparation.password()
         val key = Base64.getEncoder().encodeToString(java.util.HexFormat.of().parseHex(RuntimePreparation.password()))
         val env = "APP_ENV=production\nAPP_DEBUG=false\nAPP_KEY=base64:$key\nAPP_URL=http://bookstack:8080\nDB_HOST=mariadb\nDB_PORT=3306\nDB_DATABASE=bookstack\nDB_USERNAME=bookstack\nDB_PASSWORD=$database\nMAIL_DRIVER=array\nSTORAGE_TYPE=local_secure_restricted\nLOG_CHANNEL=stderr\nAUTH_METHOD=standard\nSESSION_SECURE_COOKIE=false\nAPP_TIMEZONE=UTC\n"
-        val web = FireflyRuntime.inputs()
         return mapOf("mariadb.env" to "MARIADB_ROOT_PASSWORD=$root\n",
             "database-init.env" to "MARIADB_ROOT_PASSWORD=$root\nBOOKSTACK_DB_PASSWORD=$database\n",
             "bookstack.env" to env, "admin.env" to env + "P0V3_FIXTURE_PASSWORD=${RuntimePreparation.password()}\n",
-            "fpm.conf" to web.getValue("fpm.conf"), "health.php" to web.getValue("health.php"),
-            "nginx.conf" to web.getValue("nginx.conf").replace("/var/www/html/public", "/app/www/public").replace("server_name firefly", "server_name bookstack"),
+            "fpm.conf" to FireflyRuntime.fpmConf(), "health.php" to FireflyRuntime.healthPhp(),
+            "nginx.conf" to nginxConf(),
             "admin.php" to """
                 <?php
                 require '/app/www/vendor/autoload.php';

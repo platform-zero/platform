@@ -151,6 +151,10 @@ internal object OfficeRuntime {
     }
 
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "files-office", store: RuntimeStore = RuntimeStore.LEGACY): Path = RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
+    fun serviceEnv(): String = "NODE_ENV=production-linux\nNODE_CONFIG_DIR=/etc/onlyoffice/documentserver:/run/office\nNODE_DISABLE_COLORS=1\nNODE_EXTRA_CA_CERTS=/run/secrets/ca.pem\nHOME=/tmp\nPKG_NATIVE_CACHE_PATH=/tmp/pkg\nLD_LIBRARY_PATH=$ROOT/server/FileConverter/bin\nPYTHONDONTWRITEBYTECODE=1\n"
+
+    fun logJson(): String = """{"appenders":{"console":{"type":"console"}},"categories":{"default":{"appenders":["console"],"level":"WARN"}}} """
+
     fun inputs(pki: (String) -> Map<String, String> = { PrivateWebPki.generate(it) }): Map<String, String> {
         val files = SeafileRuntime.inputs { pki("files") }.toMutableMap()
         val tls = pki("office"); tls.forEach { (key, value) -> files["office-$key"] = value }
@@ -179,8 +183,8 @@ internal object OfficeRuntime {
             os.sync()
         """.trimIndent() + "\n"
         files["office-callback-guard.py"] = resource("office-callback-guard.py")
-        files["office.env"] = "NODE_ENV=production-linux\nNODE_CONFIG_DIR=/etc/onlyoffice/documentserver:/run/office\nNODE_DISABLE_COLORS=1\nNODE_EXTRA_CA_CERTS=/run/secrets/ca.pem\nHOME=/tmp\nPKG_NATIVE_CACHE_PATH=/tmp/pkg\nLD_LIBRARY_PATH=$ROOT/server/FileConverter/bin\nPYTHONDONTWRITEBYTECODE=1\n"
-        files["office-log.json"] = """{"appenders":{"console":{"type":"console"}},"categories":{"default":{"appenders":["console"],"level":"WARN"}}} """
+        files["office.env"] = serviceEnv()
+        files["office-log.json"] = logJson()
         files["office.json"] = """
             {"aiSettings":{"enable":false,"allowBrowserProxy":false},"statsd":{"useMetrics":false},
              "log":{"filePath":"/run/office/log.json"},"runtimeConfig":{"filePath":"/state/runtime.json"},

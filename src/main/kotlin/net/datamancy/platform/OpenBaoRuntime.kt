@@ -30,8 +30,10 @@ internal object OpenBaoRuntime {
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "openbao", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
 
+    fun runtimeEnv(): String = "BAO_ADDR=https://bao:8200\nBAO_CACERT=/run/secrets/ca.pem\nHOME=/tmp\n"
+
     fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("bao") }): Map<String, String> = pki() + mapOf(
-        "bao.env" to "BAO_ADDR=https://bao:8200\nBAO_CACERT=/run/secrets/ca.pem\nHOME=/tmp\n",
+        "bao.env" to runtimeEnv(),
         "bao.hcl" to """
             ui = false
             api_addr = "https://bao:8200"

@@ -34,8 +34,10 @@ internal object CaddyRuntime {
         }).also { PrivateDeployment.validate(it) }
     }
 
+    fun runtimeEnv(): String = "XDG_DATA_HOME=/data\nXDG_CONFIG_HOME=/config\nHOME=/tmp\n"
+
     fun inputs(): Map<String, String> = mapOf(
-        "caddy.env" to "XDG_DATA_HOME=/data\nXDG_CONFIG_HOME=/config\nHOME=/tmp\n",
+        "caddy.env" to runtimeEnv(),
         "caddy.json" to """{"admin":{"listen":"127.0.0.1:2019"},"storage":{"module":"file_system","root":"/data/caddy"},"apps":{"http":{"servers":{}}}}""" + "\n")
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "caddy",
         store: RuntimeStore = RuntimeStore.LEGACY): Path = RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base, ::inputs)

@@ -43,7 +43,8 @@ internal object RuntimeQuadlets {
     fun render(spec: PrivateDeploymentSpec, host: PortableHostRuntime): RuntimeQuadletBundle = renderBound(spec, host)
 
     /** Guests use normal Quadlet lifecycle and a site-initialized rootful Podman store. */
-    fun renderGuest(spec: PrivateDeploymentSpec): GuestQuadlets {
+    fun renderGuest(spec: PrivateDeploymentSpec, releaseInputs: Set<String> = emptySet()): GuestQuadlets {
+        fun inputPath(file: String) = if (file in releaseInputs) "/usr/share/p0/release-inputs/$file" else "/var/lib/p0/inputs/$file"
         require(spec.name == "vm" && spec.store == RuntimeStore.CANONICAL_V2 && spec.fragmentBinding == null)
         require(spec.ingress == null && spec.nativeIngress == null) { "Guest does not support ingress publication" }
         require(spec.unmountedRecoveryVolumes.isEmpty() && spec.volumes.all { it.mappedOwners.isEmpty() }) {
@@ -84,12 +85,12 @@ internal object RuntimeQuadlets {
                     val service = "p0v3-${spec.name}-$dep.service"
                     append("Requires=$service\nAfter=$service\n")
                 }
-                if (!p.oneShot) for (file in inputs) append("AssertPathExists=/var/lib/p0/inputs/$file\n")
+                for (file in inputs) if (!p.oneShot || file in releaseInputs) append("AssertPathExists=${inputPath(file)}\n")
                 // The custom AppArmor profile belongs to the legacy host installation.
                 // Keep the guest engine's default profile and lifecycle.
                 container(spec, p, unit, p.imageId, globals = emptyList(),
-                    networkName = { "${network(it)}.network" }, inputRoot = "/var/lib/p0/inputs",
-                    fileMount = { "Volume=/var/lib/p0/inputs/${it.file}:${it.target}:ro,rprivate" },
+                    networkName = { "${network(it)}.network" }, envPath = ::inputPath,
+                    fileMount = { "Volume=${inputPath(it.file)}:${it.target}:ro,rprivate" },
                     volumeMount = { "Volume=/var/lib/p0/volumes/${it.volume}:${it.target}:rw,rprivate" },
                     args = processArgs(p))
                 service(if (p.id == rssEnrollment) "ExecStartPre=/usr/libexec/p0/rss-token-handoff\n"
@@ -105,8 +106,11 @@ internal object RuntimeQuadlets {
                 val identity = ReleaseLocks.sha256((source + inputs.joinToString("\n")).toByteArray())
                 initializers[unit] = identity
                 val initializer = "/usr/libexec/p0/initializer"
+                // Only site inputs can be retired after bootstrap. Release inputs are
+                // immutable and asserted by the unit before recording an attempt.
+                val siteArgs = inputs.filterNot { it in releaseInputs }.joinToString("") { " $it" }
                 source + "ExecCondition=$initializer check $unit $identity\n" +
-                    "ExecStartPre=$initializer begin $unit $identity${inputs.joinToString("") { " $it" }}\n" +
+                    "ExecStartPre=$initializer begin $unit $identity$siteArgs\n" +
                     "ExecStartPost=$initializer complete $unit $identity\n"
             }
         }
@@ -117,7 +121,7 @@ internal object RuntimeQuadlets {
         "--stop-timeout=30", "--image-volume=ignore")
 
     private fun StringBuilder.container(spec: PrivateDeploymentSpec, p: RuntimeProcess, containerName: String,
-        image: String, globals: List<String>, networkName: (String) -> String, inputRoot: String,
+        image: String, globals: List<String>, networkName: (String) -> String, envPath: (String) -> String,
         fileMount: (RuntimeFile) -> String, volumeMount: (RuntimeMount) -> String,
         args: List<String>, labels: String = "") {
         append("[Container]\nImage=$image\nContainerName=$containerName\n")
@@ -131,8 +135,8 @@ internal object RuntimeQuadlets {
         p.capabilities.forEach { append("AddCapability=$it\n") }
         append("Label=io.p0v3.private-deployment=${spec.name}\n")
         append(labels)
-        p.environmentFile?.let { append("EnvironmentFile=$inputRoot/$it\n") }
-        p.lateEnvironmentFile?.let { append("EnvironmentFile=$inputRoot/$it\n") }
+        p.environmentFile?.let { append("EnvironmentFile=${envPath(it)}\n") }
+        p.lateEnvironmentFile?.let { append("EnvironmentFile=${envPath(it)}\n") }
         p.files.forEach { append("${fileMount(it)}\n") }
         p.volumes.forEach { append("${volumeMount(it)}\n") }
         p.controlSocketMount?.let { append("Volume=${it.source}:${it.target}:ro\n") }
@@ -180,7 +184,7 @@ internal object RuntimeQuadlets {
                 append("ConditionPathExists=!/\n")
                 // No Requires=/After= application edges: the controller waits for actual readiness.
                 container(spec, p, name(spec, p.id), p.image, globals,
-                    networkName = { name(spec, it) }, inputRoot = root.toString(),
+                    networkName = { name(spec, it) }, envPath = { "$root/$it" },
                     fileMount = { "Secret=${name(spec, "file-${it.file}")},type=mount,target=${it.target},uid=${p.userId},gid=${p.groupId},mode=0400" },
                     volumeMount = { "Volume=${name(spec, "volume-${it.volume}")}:${it.target}:U" },
                     args = extra, labels = buildString {

@@ -43,7 +43,19 @@ install -d -m 0755 "$root/var/lib/p0" "$root/etc/containers/systemd" "$root/usr/
 if (( ${#units[@]} )); then install -m 0644 -- "${units[@]}" "$root/etc/containers/systemd/"; fi
 if (( ${#images[@]} )); then install -m 0644 -- "${images[@]}" "$root/usr/share/p0/images/"; fi
 install -m 0644 -- "$bundle"/{services.list,volumes.tsv,images.tsv,initializers.tsv,inputs.tsv} "$root/usr/share/p0/"
-for helper in prepare-site initializer guest-ready rss-token-handoff; do
+# Copy only files the compiler bound to the release root. Never embed a site directory.
+while IFS=$'\t' read -r name _owner _purpose _consumers source; do
+    case ${source:-site} in
+        site) continue ;;
+        release) dir=release-inputs ;;
+        fresh-env) dir=site-templates ;;
+        *) echo "unknown input source: $source" >&2; exit 2 ;;
+    esac
+    [[ $name =~ ^[a-z][a-z0-9.-]{0,79}$ ]] || { echo 'invalid release input name' >&2; exit 2; }
+    [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
+    install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+done < "$bundle/inputs.tsv"
+for helper in prepare-site fresh-env initializer guest-ready rss-token-handoff; do
     install -D -m 0755 "$here/guest/$helper.sh" "$root/usr/libexec/p0/$helper"
 done
 if [[ -e $bundle/tasks ]]; then

@@ -114,6 +114,9 @@ internal object SynapseRuntime {
             dependencies = daemon.dependencies.filterNot(retired::contains)))))
     }
 
+    fun loggingConfig(): String =
+        "version: 1\nhandlers:\n  console:\n    class: logging.StreamHandler\n    stream: ext://sys.stdout\nroot:\n  level: WARNING\n  handlers: [console]\ndisable_existing_loggers: false\n"
+
     fun canonicalInputs(postgresAdminPassword: String, databasePassword: String,
         serverName: String = "matrix.datamancy.net", routes: PortablePrivateRoutes? = null): Map<String, String> {
         require(serverName == (routes?.host("matrix") ?: "matrix.datamancy.net") &&
@@ -122,7 +125,7 @@ internal object SynapseRuntime {
         return mapOf(
             "synapse-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPOSTGRES_PASSWORD=$postgresAdminPassword\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\nSYNAPSE_PASSWORD=$databasePassword\n",
             "synapse-runtime.env" to "TZ=UTC\nSYNAPSE_DB_PASSWORD=$databasePassword\n",
-            "synapse-logging.yaml" to "version: 1\nhandlers:\n  console:\n    class: logging.StreamHandler\n    stream: ext://sys.stdout\nroot:\n  level: WARNING\n  handlers: [console]\ndisable_existing_loggers: false\n",
+            "synapse-logging.yaml" to loggingConfig(),
             "synapse-homeserver.yaml" to """
                 server_name: $serverName
                 public_baseurl: https://$serverName/
@@ -172,7 +175,7 @@ internal object SynapseRuntime {
                 "postgres.env" to "POSTGRES_PASSWORD=$pg\n",
                 "database-init.env" to "POSTGRES_PASSWORD=$pg\nSYNAPSE_PASSWORD=$db\n",
                 "synapse.env" to "P0V3_REGISTRATION_SECRET=$registration\nP0V3_FIXTURE_PASSWORD=${RuntimePreparation.password()}\n",
-                "logging.yaml" to "version: 1\nhandlers:\n  console:\n    class: logging.StreamHandler\n    stream: ext://sys.stdout\nroot:\n  level: WARNING\n  handlers: [console]\ndisable_existing_loggers: false\n",
+                "logging.yaml" to loggingConfig(),
                 "homeserver.yaml" to """
                     server_name: matrix.private.invalid
                     public_baseurl: $publicBaseUrl

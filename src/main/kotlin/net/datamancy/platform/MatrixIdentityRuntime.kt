@@ -118,6 +118,9 @@ internal object MatrixIdentityRuntime {
         put("attributes", buildJsonObject { put("pkce.code.challenge.method", "S256") })
     }
 
+    // MAS verifies the selected issuer through its own CA mount, not public ACME.
+    fun canonicalEnvironment(): String = "RUST_LOG=mas=warn\nSSL_CERT_FILE=/run/secrets/identity-ca.pem\n"
+
     /** The caller passes ONE credential pair both to this original MAS config and the
      * A05 canonical Keycloak client before either input map is persisted.
      */
@@ -135,9 +138,7 @@ internal object MatrixIdentityRuntime {
             signingKey.length in 1600..8192)
         return mapOf(
             "mas-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPOSTGRES_PASSWORD=$postgresAdminPassword\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\nMAS_PASSWORD=$masPassword\n",
-            // The selected r9 Keycloak issuer has a generation-issued ingress leaf,
-            // not public ACME. MAS verifies that exact issuer through its own CA mount.
-            "mas-runtime.env" to "RUST_LOG=mas=warn\nSSL_CERT_FILE=/run/secrets/identity-ca.pem\n",
+            "mas-runtime.env" to canonicalEnvironment(),
             "mas-signing.pem" to signingKey,
             "mas.yaml" to """
                 http:

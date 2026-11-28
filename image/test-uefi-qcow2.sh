@@ -67,8 +67,14 @@ if grep -Eq '/(shadow|gshadow)-$' "$work/etc-listing"; then
     echo 'stock account database backup unexpectedly shipped' >&2
     exit 1
 fi
-for name in services.list volumes.tsv; do
+for name in services.list volumes.tsv inputs.tsv; do
     unsquashfs -cat "$squash" "usr/share/p0/$name" | cmp "$bundle/$name" -
+done
+for dir in release-inputs site-templates; do
+    for file in "$bundle/$dir"/*; do
+        [[ -f $file ]] || continue
+        unsquashfs -cat "$squash" "usr/share/p0/$dir/${file##*/}" | cmp "$file" -
+    done
 done
 for file in "$bundle"/units/*; do
     unsquashfs -cat "$squash" "etc/containers/systemd/${file##*/}" | cmp "$file" -

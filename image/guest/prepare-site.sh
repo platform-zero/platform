@@ -51,23 +51,8 @@ container_owner() {
 # Publish complete input files atomically; never replace an existing site input.
 tmp=
 trap 'if [[ -n $tmp ]]; then rm -f -- "$tmp"; fi' EXIT
-install_site_file() {
-    local path=$1 owner=$2
-    [[ ! -L $path ]] || die "unexpected symlink: $path"
-    if [[ ! -e $path ]]; then
-        tmp=$(mktemp -- "${path%/*}/.init.XXXXXXXX")
-        tee "$tmp" >/dev/null
-        chmod 0400 "$tmp"
-        chown "$owner" "$tmp"
-        ln -T -- "$tmp" "$path"
-        rm -f -- "$tmp"
-        tmp=
-    fi
-    [[ -f $path ]] || die "invalid site file: $path"
-    chmod 0400 "$path"
-    chown "$owner" "$path"
-}
-install_input() { install_site_file "$inputs/$1" "$2"; }
+# shellcheck source=image/guest/fresh-env.sh
+source /usr/libexec/p0/fresh-env
 
 ensure_credential() {
     local name=$1 key=$2 value path=$inputs/$1
@@ -144,15 +129,21 @@ valkey_acl() {
     printf 'user health reset on #%s -@all +ping\n' "$(printf '%s' "$1" | acl_hash)"
     printf 'user app reset on #%s ~p0:* -@all +get +set\n' "$(printf '%s' "$2" | acl_hash)"
 }
-# Only the small standalone defaults are synthesized here. The full guest
-# requires operator inputs; do not provision a placeholder ingress or ACL.
+# Full-profile edge and cache bindings require their real providers. Do not
+# substitute standalone ingress/ACL defaults for unprovisioned shared grants.
 if [[ -f /etc/containers/systemd/p0v3-vm-caddy.container ]] &&
     ! grep -q '^identity-web-key\.pem[[:space:]]' "$bundle/inputs.tsv"; then prepare_caddy; fi
 if [[ -f /etc/containers/systemd/p0v3-vm-valkey.container && ! -s $bundle/initializers.tsv ]]; then prepare_valkey; fi
 missing=()
-while IFS=$'\t' read -r file owner purpose consumers; do
+while IFS=$'\t' read -r file owner purpose consumers source; do
     [[ $file =~ ^[a-z][a-z0-9.-]{0,79}$ && $owner =~ ^[a-z][a-z0-9-]{0,39}$ &&
        ( $purpose == RUNTIME || $purpose == BOOTSTRAP ) && -n $consumers ]] || die 'invalid input row in canonical bundle'
+    case ${source:-site} in
+        release) [[ -f $bundle/release-inputs/$file && ! -L $bundle/release-inputs/$file ]] || die "missing release input: $file"; continue ;;
+        fresh-env) prepare_fresh_env "$file" ;;
+        site) ;;
+        *) die "unknown source for input $file: $source" ;;
+    esac
     # The RSS ledger is an output, not a site seed. Its ordered handoff runs
     # between native issuance and adoption. A restored daemon still asserts it.
     if [[ $file == mastodon-rss-tokens.json && $owner == mastodon-rss-publisher &&
@@ -160,7 +151,7 @@ while IFS=$'\t' read -r file owner purpose consumers; do
     # Completed one-shots never require their retired bootstrap inputs.
     if [[ $purpose == RUNTIME && ( ! -f $inputs/$file || -L $inputs/$file ) ]]; then missing+=("$file"); fi
 done < "$bundle/inputs.tsv"
-(( ${#missing[@]} == 0 )) || die "missing operator site inputs: ${missing[*]}"
+(( ${#missing[@]} == 0 )) || die "unprovisioned runtime site inputs: ${missing[*]}"
 
 if [[ -f $bundle/tasks/kopia.json ]]; then private_dir "$site/kopia-staging" 0 0; fi
 if [[ -s $bundle/initializers.tsv ]]; then

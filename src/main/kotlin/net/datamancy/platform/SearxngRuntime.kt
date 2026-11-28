@@ -75,8 +75,10 @@ internal object SearxngRuntime {
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "searxng", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }
 
+    fun runtimeEnv(): String = "SEARXNG_SETTINGS_PATH=/run/secrets/settings.yml\n__SEARXNG_SETTINGS_PATH=/run/secrets/settings.yml\nSEARXNG_DATA_PATH=/tmp\nGRANIAN_INTERFACE=wsgi\nGRANIAN_HOST=0.0.0.0\nGRANIAN_PORT=8080\nGRANIAN_WORKERS=1\nPYTHONDONTWRITEBYTECODE=1\n"
+
     fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("search") }): Map<String, String> = pki() + mapOf(
-        "searxng.env" to "SEARXNG_SETTINGS_PATH=/run/secrets/settings.yml\n__SEARXNG_SETTINGS_PATH=/run/secrets/settings.yml\nSEARXNG_DATA_PATH=/tmp\nGRANIAN_INTERFACE=wsgi\nGRANIAN_HOST=0.0.0.0\nGRANIAN_PORT=8080\nGRANIAN_WORKERS=1\nPYTHONDONTWRITEBYTECODE=1\n",
+        "searxng.env" to runtimeEnv(),
         "settings.yml" to """
             use_default_settings:
               engines:

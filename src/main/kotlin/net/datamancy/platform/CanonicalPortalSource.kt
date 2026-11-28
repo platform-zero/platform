@@ -5,6 +5,10 @@ package net.datamancy.platform
  * Acquired Homepage and an authenticated ingress are separate admission gates.
  */
 internal object CanonicalPortalSource {
+    fun settingsYaml(): String = "title: Platform Zero\nheaderStyle: clean\n" +
+        "hideVersion: true\nshowStats: false\n"
+    fun widgetsYaml(): String = "[]\n"
+
     fun inputs(routes: List<SiteRouteOwner>, approved: Set<String>, selectedR9: Boolean = false,
         portable: PortablePrivateRoutes? = null): Map<String, String> {
         val full = portable == null && (selectedR9 || CanonicalSharedYamlGraph.manifest().revision == 9)
@@ -23,9 +27,8 @@ internal object CanonicalPortalSource {
                 append("        description: Private, owner-controlled route\n")
             }
         }
-        return mapOf("portal-settings.yaml" to "title: Platform Zero\nheaderStyle: clean\n" +
-            "hideVersion: true\nshowStats: false\n",
-            "portal-services.yaml" to yaml, "portal-widgets.yaml" to "[]\n") +
+        return mapOf("portal-settings.yaml" to settingsYaml(),
+            "portal-services.yaml" to yaml, "portal-widgets.yaml" to widgetsYaml()) +
             if (portable == null) emptyMap() else mapOf("portal.env" to
                 "LOG_TARGETS=stdout\nHOMEPAGE_ALLOWED_HOSTS=${portable.host("portal")},portal:3000\n")
     }

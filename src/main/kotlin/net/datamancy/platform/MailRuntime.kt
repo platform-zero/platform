@@ -21,6 +21,15 @@ internal object MailRuntime {
                 readiness = listOf("/usr/bin/curl", "--fail", "--silent", "--max-time", "5", "--cacert", "/run/secrets/ca.pem", "https://mail:8443/healthz/live"))
         )).also { PrivateDeployment.validate(it) }
     }
+    // Native recovery inserts a WebUI before the API is available. Deny its HTTP fetch
+    // at a closed loopback proxy, then disable that exact built-in object before serving.
+    private const val OFFLINE_HTTP = "HTTP_PROXY=http://127.0.0.1:9\nHTTPS_PROXY=http://127.0.0.1:9\nALL_PROXY=http://127.0.0.1:9\nNO_PROXY=127.0.0.1,localhost,mail\n"
+
+    fun storeConfig(): String = """{"@type":"RocksDb","path":"/data/store","poolWorkers":2}"""
+
+    fun runtimeEnvironment(): String =
+        "STALWART_HOSTNAME=mail\nSTALWART_PUBLIC_URL=https://mail:8443\nTOKIO_WORKER_THREADS=2\nHOME=/tmp\n" + OFFLINE_HTTP
+
     fun inputs(pki: () -> Map<String, String> = { PrivateWebPki.generate("mail") }): Map<String, String> {
         val certificates = pki()
         fun obj(text: String) = Json.parseToJsonElement(text).jsonObject
@@ -62,15 +71,12 @@ internal object MailRuntime {
                 putJsonObject("quotas") { put("maxDiskQuota", 33554432); put("maxEmails", 100) }
             }
         })
-        // Native recovery inserts a WebUI before the API is available. Deny its HTTP fetch
-        // at a closed loopback proxy, then disable that exact built-in object before serving.
-        val offlineHttp = "HTTP_PROXY=http://127.0.0.1:9\nHTTPS_PROXY=http://127.0.0.1:9\nALL_PROXY=http://127.0.0.1:9\nNO_PROXY=127.0.0.1,localhost,mail\n"
         return mapOf("ca.pem" to certificates.getValue("ca.pem"), "mail-seed.json" to JsonArray(steps).toString(),
-            "mail-store.json" to """{"@type":"RocksDb","path":"/data/store","poolWorkers":2}""",
+            "mail-store.json" to storeConfig(),
             "generation" to RuntimePreparation.password() + "\n",
             "users.json" to buildJsonObject { listOf("alice", "bob", "outsider").forEach { put(it, RuntimePreparation.password()) } }.toString(),
-            "bootstrap.env" to "STALWART_RECOVERY_MODE=1\nSTALWART_RECOVERY_ADMIN=admin:${RuntimePreparation.password()}\nSTALWART_RECOVERY_MODE_LOG_LEVEL=warn\nTOKIO_WORKER_THREADS=2\nHOME=/tmp\n" + offlineHttp,
-            "mail.env" to "STALWART_HOSTNAME=mail\nSTALWART_PUBLIC_URL=https://mail:8443\nTOKIO_WORKER_THREADS=2\nHOME=/tmp\n" + offlineHttp,
+            "bootstrap.env" to "STALWART_RECOVERY_MODE=1\nSTALWART_RECOVERY_ADMIN=admin:${RuntimePreparation.password()}\nSTALWART_RECOVERY_MODE_LOG_LEVEL=warn\nTOKIO_WORKER_THREADS=2\nHOME=/tmp\n" + OFFLINE_HTTP,
+            "mail.env" to runtimeEnvironment(),
             "mail-bootstrap.py" to requireNotNull(javaClass.getResourceAsStream("/runtime/mail-bootstrap.py")).bufferedReader().use { it.readText() })
     }
     fun prepare(base: Path = PrivateDeployment.BASE, name: String = "mail", store: RuntimeStore = RuntimeStore.LEGACY): Path = RuntimePreparation.prepare(spec(name).copy(store = store), base) { inputs() }

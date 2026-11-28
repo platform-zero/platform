@@ -95,10 +95,12 @@ internal object OpenSearchRuntime {
         PrivateDeployment.validate(cold)
         return fresh.copy(spec = cold)
     }
+    fun runtimeEnv(): String = "OPENSEARCH_PATH_CONF=/config\nOPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m\nDISABLE_INSTALL_DEMO_CONFIG=true\n"
+
     fun inputs(certificates: Map<String, String>): Map<String, String> {
         require(certificates.keys == setOf("ca.pem", "node.pem", "node-key.pem", "admin.pem", "admin-key.pem"))
         return certificates + mapOf(
-            "search.env" to "OPENSEARCH_PATH_CONF=/config\nOPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m\nDISABLE_INSTALL_DEMO_CONFIG=true\n",
+            "search.env" to runtimeEnv(),
             "admin.env" to "OPENSEARCH_JAVA_HOME=/usr/share/opensearch/jdk\nJAVA_OPTS=-Xms64m -Xmx256m\n",
             "opensearch.yml" to """
                 cluster.name: p0v3-private-search

@@ -76,6 +76,8 @@ internal object FireflyCanonical {
         return FireflyCanonicalProjection(shape.processes, shape.volumes, shape.processOwners)
     }
 
+    fun nginxConf(): String = FireflyRuntime.nginxConf().replace("php:9000", "firefly-php:9000")
+
     /** Both roles/database must already exist; migration role owns schema, runtime role never owns it. */
     fun fragment(inventory: AcquiredInventory, postgresProcessId: String, databaseHost: String,
                  runtimePassword: String, migrationPassword: String, caPem: String, appKey: String,
@@ -123,8 +125,8 @@ internal object FireflyCanonical {
             "firefly-runtime.env" to env("firefly_runtime", runtimePassword),
             "firefly-migration.env" to env("firefly_migration", migrationPassword),
             "firefly-db-ca.pem" to caPem,
-            "firefly-fpm.conf" to generated.getValue("fpm.conf"), "firefly-health.php" to generated.getValue("health.php"),
-            "firefly-nginx.conf" to generated.getValue("nginx.conf").replace("php:9000", "firefly-php:9000")
+            "firefly-fpm.conf" to FireflyRuntime.fpmConf(), "firefly-health.php" to FireflyRuntime.healthPhp(),
+            "firefly-nginx.conf" to nginxConf()
         )
         val processes = legacy.processes.filter { it.id in names }.map { p ->
             val base = p.copy(id = names.getValue(p.id),
