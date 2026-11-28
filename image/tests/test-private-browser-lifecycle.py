@@ -389,6 +389,21 @@ class Lifecycle(unittest.TestCase):
                 self.assertEqual(out.getvalue(), 'Guest legacy: issuer\n')
                 self.assertEqual(err.getvalue(), SAMPLE_REPORT if rc and not disabled else '')
 
+    def test_readiness_does_not_open_the_engine_while_site_prepares(self):
+        src = tr.GUEST.read_text()
+        ready = src[src.index('\nready() {'):src.index('\n# Diagnostics only:')]
+        marker = self.work / 'engine-opened'
+        script = '''set -eu
+        timeout() { [[ $* == '5 systemctl is-active --quiet p0-site-prepare.service' ]] || exit 71; return 3; }
+        identity_ip() { touch "$MARKER"; return 1; }
+        port=/dev/null; ca=$0
+        ''' + ready + '\nready && exit 72; exit 0'
+        ca = self.work / 'public-test-ca'
+        ca.write_text('synthetic')
+        subprocess.run(['bash', '-c', script, str(ca)], check=True,
+                       env=dict(os.environ, MARKER=str(marker)), timeout=5)
+        self.assertFalse(marker.exists())
+
     def test_guest_issuer_sample_projects_only_fixed_fields(self):
         guest = tr.GUEST.read_text()
         helpers = guest[guest.index('initializer_plan() {'):guest.index('\nwatcher=')]
@@ -399,6 +414,9 @@ class Lifecycle(unittest.TestCase):
         state.mkdir()
         state.chmod(0o700)
         one, two, extra = 'a' * 64, 'b' * 64, 'c' * 64
+        storage = self.work / 'oci-canonical/overlay-images'
+        storage.mkdir(parents=True)
+        (storage / 'images.json').write_text('[]')
         manifest = bundle / 'images.tsv'
         manifest.write_text(f'one.oci\t{one}\ntwo.oci\t{two}\n')
         plan = f'p0v3-vm-one\t{one}\np0v3-vm-two\t{two}\n'
@@ -414,6 +432,7 @@ class Lifecycle(unittest.TestCase):
         stubs = r'''
         timeout() {
             if [[ $1 == -k ]]; then shift 3; else shift; fi
+            if [[ $1 == podman && -v NO_ENGINE ]]; then touch "$NO_ENGINE"; return 1; fi
             case "$1:$3" in
                 systemctl:--no-pager) printf '%s\n' "$STATUS";;
                 podman:images) printf '%s' "$IMAGES";;
@@ -445,9 +464,16 @@ class Lifecycle(unittest.TestCase):
 
         prefix = b'\nP0-BROWSER issuer-v1 sample 1 '
         self.assertEqual(sample(), prefix + b'failed-timeout 1/2 1/0/2 present yes verified 5xx ready\n')
+        engine_marker = self.work / 'unexpected-engine-open'
         self.assertEqual(sample(STATUS='ActiveState=activating', IMAGES=one, HTTP='HTTP/1.1 2000 BAD\r\n',
-                                KC_LINE='HTTP/1.1 2000 BAD\r'),
+                                KC_LINE='HTTP/1.1 2000 BAD\r', NO_ENGINE=str(engine_marker)),
                          prefix + b'activating -/2 1/0/2 present yes verified none unconfirmed\n')
+        self.assertFalse(engine_marker.exists())
+        (storage / 'images.json').unlink()
+        self.assertEqual(sample(NO_ENGINE=str(engine_marker)),
+                         prefix + b'failed-timeout -/2 1/0/2 present yes verified 5xx unconfirmed\n')
+        self.assertFalse(engine_marker.exists())
+        (storage / 'images.json').write_text('[]')
         (state / 'plan.tsv').unlink()
         manifest.write_text(f'one.oci\t{one}')  # torn manifest must not produce a count
         self.assertEqual(sample(STATUS='ActiveState=active', HTTP='HTTP/1.1 200 OK\r\n'),

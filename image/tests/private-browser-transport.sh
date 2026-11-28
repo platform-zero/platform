@@ -113,6 +113,9 @@ http_class() {
 ready() {
     local reply
     caddy=unknown network=unknown tls=unknown http=none
+    # Even an inspect opens the local engine. The observer must not race the
+    # service that initializes its storage or imports the release archives.
+    timeout 5 systemctl is-active --quiet p0-site-prepare.service || return 1
     [[ -c $port && -f $ca && ! -L $ca && -s $ca && $(stat -c %s "$ca") -le 8192 ]] || return 1
     ip=$(identity_ip p0v3-vm-caddy) || return 1
     caddy=present network=no
@@ -133,7 +136,7 @@ trace_images() {
     local -A local_ids=()
     [[ -f $pins && ! -L $pins && $(stat -c %s -- "$pins") -le 16384 ]] || return 1
     # Append a non-LF sentinel to preserve framing through command substitution.
-    if listing=$(timeout -k 1 4 podman --remote=false images --all --no-trunc --format '{{.ID}}' | head -c 65537 && printf .) &&
+    if [[ $2 == yes ]] && listing=$(timeout -k 1 4 podman --remote=false images --all --no-trunc --format '{{.ID}}' | head -c 65537 && printf .) &&
         (( ${#listing} <= 65537 )) && [[ $listing == . || $listing == *$'\n.' ]]; then
         while IFS= read -r id; do
             [[ $id == . ]] && break
@@ -171,7 +174,7 @@ trace_initializers() {
     printf '%s/%s/%s' "$started" "$completed" "$total"
 }
 trace_sample() {
-    local status line prepare=unknown result=unknown images initializers kc=unconfirmed addr rc=0
+    local status line prepare=unknown result=unknown images initializers kc=unconfirmed addr rc=0 engine=no
     local exact_200='^HTTP/1\.[01] 200 [ -~]*'$'\r$'
     if status=$(timeout -k 1 3 systemctl show --no-pager -p ActiveState,Result p0-site-prepare.service); then
         while IFS= read -r line; do
@@ -185,14 +188,20 @@ trace_sample() {
         done <<< "$status"
         if [[ $prepare == failed && $result == timeout ]]; then prepare=failed-timeout; fi
     fi
-    images=$(trace_images /usr/share/p0/images.tsv) || images=-/-
+    case $prepare in
+        active|failed|failed-timeout)
+            [[ ! -L $site/oci-canonical && -d $site/oci-canonical/overlay-images &&
+               ! -L $site/oci-canonical/overlay-images && -s $site/oci-canonical/overlay-images/images.json &&
+               ! -L $site/oci-canonical/overlay-images/images.json ]] && engine=yes;;
+    esac
+    images=$(trace_images /usr/share/p0/images.tsv "$engine") || images=-/-
     initializers=$(trace_initializers /usr/share/p0 "$site/initializers") || initializers=-/-/-
-    if [[ $caddy == unknown ]]; then
+    if [[ $engine == yes && $caddy == unknown ]]; then
         timeout -k 1 3 podman --remote=false container exists p0v3-vm-caddy || rc=$?
         case $rc in 0) caddy=present;; 1) caddy=missing;; esac
     fi
     # Management endpoint, not the proxied issuer. No exec inside the container.
-    if addr=$(identity_ip p0v3-vm-keycloak) && private_ipv4 "$addr" &&
+    if [[ $engine == yes ]] && addr=$(identity_ip p0v3-vm-keycloak) && private_ipv4 "$addr" &&
         timeout -k 1 3 bash -c '
             exec 3<>"/dev/tcp/$1/9000" || exit 1
             printf "GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 || exit 1
