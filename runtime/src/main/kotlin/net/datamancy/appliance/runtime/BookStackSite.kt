@@ -171,6 +171,7 @@ internal object BookStackSite {
             require(owned) { "BookStack migration marker without schema custody" }
             return
         }
+        MariaSite.ready(root.parent.resolve("mariadb")) // The migration actually uses the authenticated database.
         if (!owned) {
             MariaSite.register(consumer, credentials(root, "migration", consumer.migrateUser).first,
                 credentials(root, "runtime", consumer.runtimeUser).first)

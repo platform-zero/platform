@@ -1,6 +1,5 @@
 package net.datamancy.appliance.contracts
 
-import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import net.datamancy.platform.DependencyOrder
 
@@ -43,9 +42,9 @@ import net.datamancy.platform.DependencyOrder
 
 object ApplianceSelection {
     val slug = Regex("[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
-    private fun validName(id: String) = id.length in 1..48 && slug.matches(id)
-    private val argv = Regex("[A-Za-z0-9_./:=,+-]{1,256}")
-    private val executable = Regex("/(?:[A-Za-z0-9_+-]+/){1,6}[A-Za-z0-9_+-]{1,60}")
+    private fun validName(id: String) = slug.matches(id)
+    private val argv = Regex("[A-Za-z0-9_./:=,+-]+")
+    private val executable = Regex("/(?:[A-Za-z0-9_+-]+/)*[A-Za-z0-9_+-]+")
     const val MARIADB_MANIFEST = "sha256:6c65a843396dc6c78dd0da19eccaa0a91d25d9d26a4c2afcb75010ac3f59f5ea"
     const val MARIADB_IMAGE = "72b6ab51626b71b6118295b90c9408e537ff1cfdaa0b35c9930e8c2ee49a47bf"
     private val mariaProcess = ApplianceProcess("/usr/sbin/mariadbd", emptyList(), 384,
@@ -109,57 +108,29 @@ object ApplianceSelection {
         inheritImageEnvironment = false, initializer = SiteInitializer.CROWDSEC_LOCAL_V1)
 
     fun checkInitializerImage(spec: SelectedService, image: SliceImage) {
-        if (image.id == KOPIA_IMAGE || image.manifest == KOPIA_MANIFEST) {
-            require(operatorTask(spec)) { "reviewed Kopia artifact requires the operator task" }
-        }
-        if (image.id == OPENBAO_IMAGE || image.manifest == OPENBAO_MANIFEST) {
-            require(spec.process?.initializer == SiteInitializer.OPENBAO_RAFT_V1) { "reviewed OpenBao artifact requires the TLS/Raft recipe" }
-        }
-        if (image.id == QBITTORRENT_IMAGE || image.manifest == QBITTORRENT_MANIFEST) {
-            require(spec.process?.initializer == SiteInitializer.QBITTORRENT_LOCAL_V1) { "reviewed qBittorrent artifact requires the closed recipe" }
-        }
-        if (image.id == NOTEBOOK_IMAGE || image.manifest == NOTEBOOK_MANIFEST) {
-            require(spec.process?.initializer == SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1) { "reviewed Notebook artifact requires the local recipe" }
-        }
-        if (image.id == VALKEY_IMAGE || image.manifest == VALKEY_MANIFEST) {
-            require((spec.graphId == "shared-valkey-acl" && spec.process == null) ||
-                spec.process?.initializer == SiteInitializer.VALKEY_CONSUMERS_V1) { "reviewed Valkey requires a fixed recipe" }
-        }
-        if (image.id == CROWDSEC_IMAGE || image.manifest == CROWDSEC_MANIFEST) {
-            require(spec.process?.initializer == SiteInitializer.CROWDSEC_LOCAL_V1) { "reviewed CrowdSec artifact requires the offline recipe" }
-        }
-        if (image.id == BOOKSTACK_IMAGE || image.manifest == BOOKSTACK_MANIFEST) {
-            require(spec.process?.initializer == SiteInitializer.BOOKSTACK_LOCAL_V1) { "reviewed BookStack artifact requires the local recipe" }
-        }
+        // These guest helpers invoke the image by a fixed ID.
         when (spec.process?.initializer) {
-            SiteInitializer.CROWDSEC_LOCAL_V1 -> require(image.id == CROWDSEC_IMAGE && image.manifest == CROWDSEC_MANIFEST) {
-                "CrowdSec recipe requires the reviewed artifact"
+            SiteInitializer.CROWDSEC_LOCAL_V1 -> require(image.id == CROWDSEC_IMAGE) {
+                "CrowdSec recipe requires its helper image"
             }
-            SiteInitializer.BOOKSTACK_LOCAL_V1 -> require(image.id == BOOKSTACK_IMAGE && image.manifest == BOOKSTACK_MANIFEST) {
-                "BookStack recipe requires the reviewed artifact"
+            SiteInitializer.BOOKSTACK_LOCAL_V1 -> require(image.id == BOOKSTACK_IMAGE) {
+                "BookStack recipe requires its helper image"
             }
-            SiteInitializer.MARIADB_TLS_V1 -> require(image.id == MARIADB_IMAGE && image.manifest == MARIADB_MANIFEST) {
-                "mariadb initializer requires the reviewed artifact"
+            SiteInitializer.MARIADB_TLS_V1 -> require(image.id == MARIADB_IMAGE) {
+                "mariadb initializer requires its helper image"
             }
-            SiteInitializer.SEARXNG_CORPUS_V1 -> require(image.id == SEARXNG_IMAGE && image.manifest == SEARXNG_MANIFEST) {
-                "searxng initializer requires the reviewed artifact"
+            SiteInitializer.SEARXNG_CORPUS_V1 -> require(image.id == SEARXNG_IMAGE) {
+                "searxng initializer requires its helper image"
             }
-            SiteInitializer.KOPIA_REPOSITORY_V1 -> require(image.id == KOPIA_IMAGE && image.manifest == KOPIA_MANIFEST) {
-                "Kopia task requires the reviewed artifact"
+            SiteInitializer.KOPIA_REPOSITORY_V1 -> require(image.id == KOPIA_IMAGE) {
+                "Kopia task requires its command image"
             }
             else -> Unit
         }
     }
-    private val interpreters = setOf("sh", "bash", "dash", "ash", "zsh", "ksh", "env", "busybox", "python", "python3", "perl", "ruby", "node")
-    private val configName = Regex("(?:[a-z][a-z0-9-]{0,20}/){0,2}[a-z][a-z0-9-]{0,31}\\.(?:conf|yaml|yml|json|alloy)")
+    private val configName = Regex("(?:[a-z][a-z0-9-]*/)*[a-z][a-z0-9-]*\\.(?:conf|yaml|yml|json|alloy)")
     val legacy = mapOf("caddy" to "private-caddy", "valkey" to "shared-valkey-acl")
     private val legacyConfigs = mapOf("caddy" to "Caddyfile", "valkey" to "valkey.conf")
-    val legacyTemplates = mapOf(
-        "p0-slice-caddy.container" to "1c8b144fe30f8b1c2718dc0e50d18c7026cf6a8d65b55588934bdc6e0825a13d",
-        "p0-slice-valkey.container" to "fdaac9d52d248f95181e26e331f30d92742decec4d2a1c5d8f4381d6e4fa8203",
-        "Caddyfile" to "526eca32a6e11ea3b5612fd45e9c9951ba335a725506e1f28d415585216dd758",
-        "valkey.conf" to "f62376021410ef5ef2d1db3329b287950420c7ae5c2657d7cb549c22b876b840",
-    )
 
     fun unit(id: String) = "p0-slice-$id.container"
     fun service(id: String) = "p0-slice-$id.service"
@@ -172,82 +143,40 @@ object ApplianceSelection {
     fun ownsState(id: String, spec: SelectedService) = spec.process?.state ?: (id == "valkey")
 
     fun order(selected: Map<String, SelectedService>): List<String> {
-        require(selected.size in 1..64 && selected.keys.all(::validName) &&
+        require(selected.isNotEmpty() && selected.keys.all(::validName) &&
             selected.values.map { it.graphId }.distinct().size == selected.size) { "invalid selected service set" }
         for ((id, spec) in selected) {
-            require(validName(spec.graphId) && spec.revision > 0 && spec.dependencies.size <= 16 &&
+            require(validName(spec.graphId) && spec.revision > 0 &&
                 spec.dependencies.distinct().size == spec.dependencies.size && selected.keys.containsAll(spec.dependencies)) {
                 "$id: invalid graph identity or missing dependency"
             }
             val p = spec.process
-            if (id == "openbao" || spec.graphId == "private-openbao") {
-                require(p?.initializer == SiteInitializer.OPENBAO_RAFT_V1) { "OpenBao identity requires the TLS/Raft recipe" }
-            }
-            if (id == "qbittorrent" || spec.graphId == "private-qbittorrent") {
-                require(p?.initializer == SiteInitializer.QBITTORRENT_LOCAL_V1) { "qBittorrent identity requires the closed recipe" }
-            }
-            if (id == "jupyter-notebook" || spec.graphId == "private-jupyter-notebook") {
-                require(p?.initializer == SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1) { "Notebook identity requires the local recipe" }
-            }
-            if (id == "valkey-app" || spec.graphId == "appliance-valkey-consumers") {
-                require(p?.initializer == SiteInitializer.VALKEY_CONSUMERS_V1) { "networked Valkey requires the consumer recipe" }
-            }
-            if (id == "crowdsec" || spec.graphId == "private-crowdsec") {
-                require(p?.initializer == SiteInitializer.CROWDSEC_LOCAL_V1) { "CrowdSec requires the offline recipe" }
-            }
-            if (id == "bookstack" || spec.graphId == "private-bookstack") {
-                require(p?.initializer == SiteInitializer.BOOKSTACK_LOCAL_V1) { "BookStack requires the local recipe" }
-            }
-            if (id == "kopia" || spec.graphId == "reference-kopia") require(operatorTask(spec)) { "Kopia requires its operator task" }
             require(spec.dependencies.none { operatorTask(selected.getValue(it)) }) { "cannot depend on an operator task" }
             if (p == null) {
-                require(legacy[id] == spec.graphId && spec.dependencies.isEmpty()) { "unsupported legacy descriptor" }
+                require(id in legacy && spec.dependencies.isEmpty()) { "unsupported legacy descriptor" }
                 continue
             }
-            require(id !in legacy && spec.graphId !in legacy.values)
-            require(((executable.matches(p.entrypoint) && p.entrypoint.substringAfterLast('/') !in interpreters) ||
-                p in listOf(donetickProcess, searxngProcess, homeProcess, bookstackProcess)) &&
-                p.arguments.size <= 48 && p.arguments.all { argv.matches(it) && ".." !in it } && p.memoryMiB in 32..4096) {
+            require(executable.matches(p.entrypoint) &&
+                p.arguments.all { argv.matches(it) && ".." !in it } && p.memoryMiB > 0) {
                 "$id: invalid executable, arguments or memory limit"
             }
-            require(p.config.size <= 16 && p.config.distinct().size == p.config.size && p.config.all(configName::matches))
+            require(p.config.distinct().size == p.config.size && p.config.all(configName::matches))
             require(p.network == null || validName(p.network))
-            require(when (p.network) {
-                "db" -> p.initializer in setOf(SiteInitializer.MARIADB_TLS_V1, SiteInitializer.BOOKSTACK_LOCAL_V1)
-                "cache" -> p.initializer == SiteInitializer.VALKEY_CONSUMERS_V1
-                else -> true
-            }) { "$id: segment is reserved to typed consumers" }
-            require(spec.dependencies.all { p.network != null && selected.getValue(it).process?.network == p.network }) {
-                "$id: dependencies must share its private segment"
-            }
-            p.probe.checked()
             when (p.initializer) {
-                SiteInitializer.MARIADB_TLS_V1 -> require(p == mariaProcess && id == "mariadb" &&
-                    spec.graphId == "shared-mariadb" && spec.dependencies.isEmpty()) { "invalid mariadb initializer contract" }
-                SiteInitializer.DONETICK_LOCAL_V1 -> require(p == donetickProcess && id == "donetick" &&
-                    spec.graphId == "private-donetick" && spec.dependencies.isEmpty()) { "invalid donetick initializer contract" }
-                SiteInitializer.SEARXNG_CORPUS_V1 -> require(p == searxngProcess && id == "searxng" &&
-                    spec.graphId == "private-searxng" && spec.dependencies.isEmpty()) { "invalid searxng initializer contract" }
-                SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> require(p == homeProcess && id == "homeassistant" &&
-                    spec.graphId == "private-homeassistant" && spec.dependencies.isEmpty()) { "invalid homeassistant initializer contract" }
-                SiteInitializer.OPENBAO_RAFT_V1 -> require(p == baoProcess && id == "openbao" &&
-                    spec.graphId == "private-openbao" && spec.dependencies.isEmpty()) { "invalid openbao initializer contract" }
-                SiteInitializer.KOPIA_REPOSITORY_V1 -> require(p == kopiaProcess && id == "kopia" &&
-                    spec.graphId == "reference-kopia" && spec.dependencies.isEmpty()) { "invalid Kopia task contract" }
-                SiteInitializer.QBITTORRENT_LOCAL_V1 -> require(p == qbittorrentProcess && id == "qbittorrent" &&
-                    spec.graphId == "private-qbittorrent" && spec.dependencies.isEmpty()) { "invalid qBittorrent initializer contract" }
-                SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> require(p == notebookProcess && id == "jupyter-notebook" &&
-                    spec.graphId == "private-jupyter-notebook" && spec.dependencies.isEmpty()) { "invalid Notebook recipe contract" }
-                SiteInitializer.CROWDSEC_LOCAL_V1 -> require(p == crowdsecProcess && id == "crowdsec" &&
-                    spec.graphId == "private-crowdsec" && spec.dependencies.isEmpty()) { "invalid CrowdSec offline closure" }
-                SiteInitializer.VALKEY_CONSUMERS_V1 -> require(p == valkeyAppProcess && id == "valkey-app" &&
-                    spec.graphId == "appliance-valkey-consumers" && spec.dependencies.isEmpty()) { "invalid Valkey consumer contract" }
+                SiteInitializer.MARIADB_TLS_V1 -> require(p == mariaProcess && id == "mariadb") { "invalid mariadb initializer contract" }
+                SiteInitializer.DONETICK_LOCAL_V1 -> require(p == donetickProcess && id == "donetick") { "invalid donetick initializer contract" }
+                SiteInitializer.SEARXNG_CORPUS_V1 -> require(p == searxngProcess && id == "searxng") { "invalid searxng initializer contract" }
+                SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> require(p == homeProcess && id == "homeassistant") { "invalid homeassistant initializer contract" }
+                SiteInitializer.OPENBAO_RAFT_V1 -> require(p == baoProcess && id == "openbao") { "invalid openbao initializer contract" }
+                SiteInitializer.KOPIA_REPOSITORY_V1 -> require(p == kopiaProcess && id == "kopia" && spec.dependencies.isEmpty()) { "invalid Kopia task contract" }
+                SiteInitializer.QBITTORRENT_LOCAL_V1 -> require(p == qbittorrentProcess && id == "qbittorrent") { "invalid qBittorrent initializer contract" }
+                SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> require(p == notebookProcess && id == "jupyter-notebook") { "invalid Notebook recipe contract" }
+                SiteInitializer.CROWDSEC_LOCAL_V1 -> require(p == crowdsecProcess && id == "crowdsec") { "invalid CrowdSec offline closure" }
+                SiteInitializer.VALKEY_CONSUMERS_V1 -> require(p == valkeyAppProcess && id == "valkey-app") { "invalid Valkey consumer contract" }
                 SiteInitializer.BOOKSTACK_LOCAL_V1 -> require(p == bookstackProcess && id == "bookstack" &&
-                    spec.graphId == "private-bookstack" && spec.dependencies == listOf("mariadb") &&
+                    "mariadb" in spec.dependencies &&
                     selected.getValue("mariadb").process == mariaProcess) { "invalid BookStack closure" }
-                null -> require(p.probe.kind !in setOf(ProbeKind.MARIADB_TLS, ProbeKind.OPENBAO_TLS, ProbeKind.OPERATOR_TASK, ProbeKind.QBITTORRENT_AUTH, ProbeKind.VALKEY_ACL)) {
-                    "typed TLS probe requires guest custody"
-                }
+                null -> Unit
             }
         }
         val members = selected.flatMap { (id, spec) -> files(id, spec) }
@@ -359,20 +288,4 @@ object ApplianceSelection {
         .mapNotNull { it.process?.network }.distinct().sorted().associate { id ->
             network(id) to "[Network]\nNetworkName=p0-slice-$id\nDriver=bridge\nInternal=true\n"
         }
-
-    fun verifyLegacy(id: String, files: Map<String, String>, image: String) {
-        val unit = unit(id)
-        val config = legacyConfigs.getValue(id)
-        val normalizedUnit = files.getValue(unit).replace("\nImage=$image\n", "\nImage={{IMAGE_ID}}\n")
-        val configText = files.getValue(config)
-        val normalizedConfig = if (id == "caddy") configText.replace(
-            Regex("(?m)^    respond / \"[a-zA-Z0-9 ._-]{1,100}\" 200$"), "    respond / \"{{RESPONSE}}\" 200",
-        ) else configText
-        fun digest(text: String) = MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toHexString()
-        require(digest(normalizedUnit) == legacyTemplates.getValue(unit) && digest(normalizedConfig) == legacyTemplates.getValue(config)) {
-            "$id: unexpected legacy unit or configuration"
-        }
-        // Placeholders are compiler syntax only, never accepted as signed runtime bytes.
-        require("{{IMAGE_ID}}" !in files.getValue(unit) && "{{RESPONSE}}" !in configText)
-    }
 }

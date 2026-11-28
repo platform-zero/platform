@@ -15,23 +15,12 @@ internal object DonetickSite {
         val data = state.resolve("data")
         SiteCustody.checkPath(data, uid, "rwx------", true)
         val db = data.resolve("donetick.db")
-        val admitted = state.resolve("admitted")
-        if (Files.exists(admitted, NOFOLLOW_LINKS)) {
-            SiteCustody.checkPath(admitted, 0, "rw-------")
-            requireDatabase(db)
-        } else if (Files.exists(db, NOFOLLOW_LINKS)) requireDatabase(db)
+        if (Files.exists(db, NOFOLLOW_LINKS)) requireDatabase(db)
     }
 
     private fun requireDatabase(db: Path) {
-        require(Files.isRegularFile(db, NOFOLLOW_LINKS) && Files.size(db) > 0 &&
+        require(Files.isRegularFile(db, NOFOLLOW_LINKS) &&
             Files.getAttribute(db, "unix:uid", NOFOLLOW_LINKS) == uid) { "missing or invalid DoneTick database" }
-    }
-
-    fun admit(state: Path) {
-        requireDatabase(state.resolve("data/donetick.db"))
-        val admitted = state.resolve("admitted")
-        if (!Files.exists(admitted, NOFOLLOW_LINKS)) SiteCustody.secretFile(admitted, "ready\n")
-        validate(state)
     }
 
     fun prepare(state: Path) = SiteCustody.prepare(state, marker, ::validate) { work ->

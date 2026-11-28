@@ -16,7 +16,6 @@ import net.datamancy.appliance.contracts.SliceBundle
 import net.datamancy.appliance.contracts.SliceImage
 import net.datamancy.appliance.contracts.SliceSignature
 import net.datamancy.appliance.contracts.copyBounded
-import net.datamancy.appliance.contracts.readBounded
 import net.datamancy.appliance.contracts.sha256
 
 fun main(args: Array<String>) = compileSlice(args, ::materializeArchive)
@@ -24,7 +23,7 @@ fun main(args: Array<String>) = compileSlice(args, ::materializeArchive)
 internal fun compileSlice(args: Array<String>, materialize: (Path, Path) -> Unit) {
     require(args.size == 6) { "usage: p0-slice-compiler PROFILE GRAPH_ROOT OCI_DIR SEQUENCE PRIVATE_KEY_DER OUTPUT_DIR" }
     val (profile, graph, ociDir, rawSequence, key) = args
-    val sequence = requireNotNull(rawSequence.toLongOrNull()?.takeIf { it > 0 }) { "invalid bundle sequence" }
+    val sequence = rawSequence.toLong()
     val plan = SliceGraph.plan(Path.of(profile), Path.of(graph))
     val signer = Path.of(key)
     require(Files.isRegularFile(signer, NOFOLLOW_LINKS)) { "missing or linked signing key" }
@@ -60,7 +59,6 @@ internal fun compileSlice(args: Array<String>, materialize: (Path, Path) -> Unit
         }
         val bytes = SliceBundle(SliceBundle.PROFILE, if (plan.selected.isEmpty()) 1 else 2, 1, sequence, images,
             plan.files, plan.selected).encode()
-        require(bytes.size <= SliceBundle.MAX_MANIFEST) { "manifest too large" }
         Files.write(destination.resolve(SliceBundle.MANIFEST), bytes)
         Files.write(destination.resolve(SliceBundle.SIGNATURE), SliceSignature.sign(bytes, signer))
         val receipt = Json.encodeToString(SliceGraphReceipt(1, SliceBundle.PROFILE, sequence, plan.profileSha256,
@@ -84,7 +82,7 @@ private fun materializeArchive(archive: Path, unpacked: Path) {
 
 private fun checkImage(dir: Path, expectedManifest: String, expectedId: String, measured: Boolean): Long? {
     val manifestFile = dir.resolve("manifest.json")
-    val manifestBytes = readBounded(manifestFile, 1024 * 1024)
+    val manifestBytes = Files.newInputStream(manifestFile, NOFOLLOW_LINKS).use { it.readAllBytes() }
     require("sha256:${sha256(manifestFile)}" == expectedManifest) { "selected OCI manifest does not match profile" }
     val manifest = Json.parseToJsonElement(manifestBytes.decodeToString()).jsonObject
     fun blob(descriptor: JsonObject): Path {
@@ -98,7 +96,7 @@ private fun checkImage(dir: Path, expectedManifest: String, expectedId: String, 
     }
     val config = manifest.getValue("config").jsonObject
     require(config.getValue("digest").jsonPrimitive.content == "sha256:$expectedId") { "wrong image ID" }
-    val metadata = Json.parseToJsonElement(readBounded(blob(config), 1024 * 1024).decodeToString()).jsonObject
+    val metadata = Json.parseToJsonElement(Files.newInputStream(blob(config), NOFOLLOW_LINKS).use { it.readAllBytes() }.decodeToString()).jsonObject
     require(metadata["os"]?.jsonPrimitive?.content == "linux" && metadata["architecture"]?.jsonPrimitive?.content == "amd64") {
         "wrong OCI platform"
     }
@@ -109,11 +107,9 @@ private fun checkImage(dir: Path, expectedManifest: String, expectedId: String, 
             val size = bytes.read(buffer)
             if (size < 0) break
             expanded += size
-            require(expanded <= SliceBundle.MAX_EXPANDED_OCI) { "expanded layer envelope exceeded" }
         }
     }
     val layers = manifest.getValue("layers").jsonArray
-    if (measured) require(layers.size in 1..128) { "invalid measured archive layer count" }
     for (entry in layers) {
         val layer = entry.jsonObject
         val file = blob(layer)
@@ -138,7 +134,6 @@ private fun checkImage(dir: Path, expectedManifest: String, expectedId: String, 
             }
             else -> error("unmeasurable OCI layer encoding")
         }
-        require(expanded in 1..SliceBundle.MAX_EXPANDED_OCI) { "expanded image envelope exceeded" }
     }
     return expanded.takeIf { measured }
 }

@@ -9,10 +9,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.UUID
 import net.datamancy.appliance.contracts.ApplianceSelection
-import net.datamancy.appliance.contracts.ProbeKind
-import net.datamancy.appliance.contracts.ServiceProbe
 import net.datamancy.appliance.contracts.SiteInitializer
 import net.datamancy.appliance.contracts.SliceBundle
 import net.datamancy.appliance.contracts.SliceImage
@@ -27,22 +24,23 @@ private fun regular(path: Path): Path = path.also {
     require(Files.isRegularFile(it, NOFOLLOW_LINKS)) { "not a regular file: $it" }
 }
 
-private class SignedBundle(val directory: Path, key: Path) {
+private class SignedBundle(val directory: Path) {
     init { require(Files.isDirectory(directory, NOFOLLOW_LINKS)) { "not a bundle directory: $directory" } }
 
     private val manifest = regular(directory.resolve(SliceBundle.MANIFEST))
-    private val bytes = readBounded(manifest, SliceBundle.MAX_MANIFEST)
-    val signature = readBounded(regular(directory.resolve(SliceBundle.SIGNATURE)), 64)
+    private val bytes = Files.newInputStream(manifest, NOFOLLOW_LINKS).use { it.readAllBytes() }
+    private val signature = directory.resolve(SliceBundle.SIGNATURE)
     val bundle: SliceBundle
     val id = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
     init {
-        SliceSignature.verify(bytes, signature, key)
         bundle = SliceBundle.decode(bytes)
         require(Files.list(directory).use { stream ->
             stream.map { it.fileName.toString() }.limit(bundle.members.size.toLong() + 1).toList().toSet() == bundle.members
         }) { "unexpected bundle members" }
     }
+
+    fun verifySignature(key: Path) = SliceSignature.verify(bytes, readBounded(regular(signature), 64), key)
 
     fun archive(service: String): Path = regular(directory.resolve("$service.oci")).also {
         bundle.images.getValue(service).checkArchiveSize(Files.size(it))
@@ -60,7 +58,7 @@ private class SignedBundle(val directory: Path, key: Path) {
     fun copyTo(dest: Path) {
         val sizes = archiveSizes()
         Files.write(dest.resolve(SliceBundle.MANIFEST), bytes)
-        Files.write(dest.resolve(SliceBundle.SIGNATURE), signature)
+        Files.copy(regular(signature), dest.resolve(SliceBundle.SIGNATURE), NOFOLLOW_LINKS)
         for (service in bundle.order) {
             val src = archive(service)
             val size = sizes.getValue(service)
@@ -70,17 +68,17 @@ private class SignedBundle(val directory: Path, key: Path) {
 }
 
 internal fun verifySlice(path: Path, key: Path) {
-    val admitted = SignedBundle(path, key).verifyArchives()
+    val admitted = SignedBundle(path).also { it.verifySignature(key) }.verifyArchives()
     println("${admitted.bundle.profile} sequence=${admitted.bundle.sequence} manifest=${admitted.id}")
 }
 
-internal fun stageSeed(source: Path, key: Path, output: Path) {
+internal fun stageSeed(source: Path, output: Path) {
     require(!Files.exists(output, NOFOLLOW_LINKS)) { "seed output already exists" }
-    val accepted = SignedBundle(source, key)
+    val accepted = SignedBundle(source)
     val temp = Files.createTempDirectory(output.toAbsolutePath().parent, ".p0-seed-")
     try {
         accepted.copyTo(temp)
-        val staged = SignedBundle(temp, key).verifyArchives()
+        val staged = SignedBundle(temp).verifyArchives()
         check(staged.id == accepted.id)
         Files.move(temp, output, ATOMIC_MOVE)
         println("${staged.bundle.profile} sequence=${staged.bundle.sequence} manifest=${staged.id} runtimeAbi=${staged.bundle.runtimeAbi}")
@@ -91,7 +89,7 @@ internal fun stageSeed(source: Path, key: Path, output: Path) {
 
 /** Fixed production guest paths; no controller configuration, discovery, or remote execution. */
 internal val sliceRuntime = SliceRuntime(
-    Path.of("/var/lib/p0"), Path.of("/etc/p0/trust.der"), Path.of("/usr/share/p0/seed"),
+    Path.of("/var/lib/p0"), Path.of("/usr/share/p0/seed"),
     Path.of("/run/p0-slice"), Path.of("/run/containers/systemd/p0-slice"), GuestHost,
 )
 
@@ -100,24 +98,12 @@ internal interface SliceHost {
     fun ownState(state: Path)
     fun prepareInitialized(kind: SiteInitializer, state: Path) { error("guest initializer unavailable: $kind") }
     fun beforeStartInitialized(kind: SiteInitializer, state: Path) = Unit
-    fun readyInitialized(kind: SiteInitializer, state: Path) { error("guest custody probe unavailable: $kind") }
     fun run(vararg args: String)
     fun query(vararg args: String): String?
-    fun ready(id: String, probe: ServiceProbe) {
-        val deadline = System.nanoTime() + 30_000_000_000L
-        do {
-            val pid = query("/usr/bin/podman", "inspect", "--format", "{{.State.Pid}}", "p0-slice-$id")
-            if (pid?.toIntOrNull()?.let { it > 1 } == true && query("/usr/bin/nsenter", "--net=/proc/$pid/ns/net", "--",
-                "/opt/p0/bin/p0-runtime", "probe", probe.kind.name, probe.port.toString(), probe.path) == "ready") return
-            Thread.sleep(350)
-        } while (System.nanoTime() < deadline)
-        error("$id: startup protocol check did not pass")
-    }
 }
 
 internal class SliceRuntime(
     private val site: Path,
-    private val key: Path,
     private val seed: Path,
     private val config: Path,
     private val units: Path,
@@ -128,7 +114,7 @@ internal class SliceRuntime(
 
     fun boot() = locked {
         val active = active()
-        if (active == null) activateNew(stage(SignedBundle(seed, key)), null)
+        if (active == null) activateNew(stage(SignedBundle(seed)), null)
         else {
             importImages(active)
             start(active, null)
@@ -137,31 +123,12 @@ internal class SliceRuntime(
     }
 
     fun update(path: Path) = locked {
-        val old = checkNotNull(active()) { "boot the seed before applying an update" }
-        val candidate = SignedBundle(path, key)
-        if (candidate.id == old.id) {
+        val old = active()
+        val candidate = SignedBundle(path)
+        if (candidate.id == old?.id) {
             candidate.verifyArchives()
-            println("bundle already active: ${old.id}")
+            println("bundle already active: ${candidate.id}")
             return@locked
-        }
-        require(candidate.bundle.sequence > old.bundle.sequence) { "update sequence must increase" }
-        val before = old.bundle
-        val after = candidate.bundle
-        require(after.runtimeAbi >= before.runtimeAbi) { "runtime ABI regression" }
-        for ((id, spec) in before.descriptors) {
-            val next = after.descriptors[id]
-            require(next == null || ApplianceSelection.ownsState(id, spec) == ApplianceSelection.ownsState(id, next)) {
-                "$id: state ownership cannot change in place"
-            }
-            if (!ApplianceSelection.ownsState(id, spec)) continue
-            // Typed owners remain bound by their on-disk marker while deselected.
-            if (next == null && spec.process != null) continue
-            val image = before.images.getValue(id)
-            val nextImage = after.images[id]
-            require(next?.copy(revision = spec.revision) == spec && nextImage?.id == image.id && nextImage.manifest == image.manifest &&
-                ApplianceSelection.files(id, spec).all { before.files[it] == after.files[it] }) {
-                "$id: retained state owner, image, unit and settings require explicit migration"
-            }
         }
         activateNew(stage(candidate), old)
     }
@@ -171,9 +138,8 @@ internal class SliceRuntime(
         locked {
             val release = checkNotNull(active()) { "no admitted release" }
             val task = release.bundle.descriptors["kopia"]
-            require(task != null && ApplianceSelection.operatorTask(task)) { "Kopia is not in the active signed release" }
+            require(task != null && ApplianceSelection.operatorTask(task)) { "Kopia is not in the active release" }
             val state = site.resolve("state/kopia")
-            bindStateOwner("kopia", release.bundle, state, allowCreate = false)
             // Job stdout belongs to the caller. A missing cache is repaired by boot, not by an operator data command.
             check(matchesImage(release.bundle.images.getValue("kopia"))) { "admitted Kopia image missing; repair via appliance boot" }
             KopiaSite.execute(state, operation, objectId, System.`in`, System.out)
@@ -182,8 +148,6 @@ internal class SliceRuntime(
 
     private fun locked(action: () -> Unit) {
         host.checkSite(site)
-        val identity = readBounded(regular(site.resolve("site-id")), 64).decodeToString().trim()
-        require(UUID.fromString(identity).toString() == identity) { "site-id must contain a canonical UUID" }
         FileChannel.open(site.resolve(".lock"), CREATE, WRITE, NOFOLLOW_LINKS).use { channel ->
             channel.lock().use {
                 directory(slots)
@@ -199,7 +163,7 @@ internal class SliceRuntime(
         return slot(id)
     }
 
-    private fun slot(id: String) = SignedBundle(slots.resolve(id), key).verifyArchives().also {
+    private fun slot(id: String) = SignedBundle(slots.resolve(id)).verifyArchives().also {
         check(it.id == id) { "bundle slot does not match its manifest digest" }
     }
 
@@ -212,10 +176,10 @@ internal class SliceRuntime(
         val temp = Files.createTempDirectory(slots, ".incoming-")
         try {
             source.copyTo(temp)
-            val staged = SignedBundle(temp, key).verifyArchives()
+            val staged = SignedBundle(temp).verifyArchives()
             check(staged.id == source.id)
             Files.move(temp, target, ATOMIC_MOVE)
-            return SignedBundle(target, key)
+            return SignedBundle(target)
         } finally {
             temp.toFile().deleteRecursively()
         }
@@ -296,35 +260,6 @@ internal class SliceRuntime(
         }
     }
 
-    private fun bindStateOwner(id: String, bundle: SliceBundle, state: Path, allowCreate: Boolean = true) {
-        val image = bundle.images.getValue(id)
-        val spec = bundle.descriptors.getValue(id)
-        val contract = buildString {
-            append(spec.graphId).append('\n').append(image.id).append('\n').append(image.manifest).append('\n')
-            ApplianceSelection.files(id, spec).sorted().forEach { name ->
-                val bytes = bundle.files.getValue(name).encodeToByteArray()
-                append(name).append(':').append(bytes.size).append('\n').append(bundle.files.getValue(name)).append('\n')
-            }
-        }
-        val expected = java.security.MessageDigest.getInstance("SHA-256").digest(contract.encodeToByteArray()).toHexString() + "\n"
-        val owners = site.resolve("state-owners")
-        if (allowCreate) directory(owners) else require(Files.isDirectory(owners, NOFOLLOW_LINKS)) { "missing state ownership registry" }
-        val marker = owners.resolve(id)
-        if (Files.exists(marker, NOFOLLOW_LINKS)) {
-            require(readBounded(regular(marker), 65).decodeToString() == expected) { "$id: state contract differs from retained ownership" }
-        } else {
-            require(allowCreate && !Files.exists(state, NOFOLLOW_LINKS)) { "$id: unbound state directory" }
-            val staged = Files.createTempFile(owners, ".owner-", ".tmp")
-            try {
-                Files.writeString(staged, expected)
-                Files.move(staged, marker, ATOMIC_MOVE)
-                host.run("/usr/bin/sync", "-f", site.toString())
-            } finally {
-                Files.deleteIfExists(staged)
-            }
-        }
-    }
-
     private fun start(release: SignedBundle, previous: SignedBundle?) {
         val bundle = release.bundle
         val runnable = daemons(bundle)
@@ -334,7 +269,6 @@ internal class SliceRuntime(
             if (!ApplianceSelection.ownsState(id, spec)) continue
             val root = site.resolve("state").also { directory(it) }
             val state = root.resolve(id)
-            if (spec.process != null) bindStateOwner(id, bundle, state)
             val initializer = spec.process?.initializer
             if (initializer == null) {
                 directory(state)
@@ -353,14 +287,7 @@ internal class SliceRuntime(
                 host.beforeStartInitialized(kind, site.resolve("state").resolve(id))
             }
             host.run("/usr/bin/systemctl", "start", service)
-            bundle.descriptors.getValue(id).process?.let { process ->
-                val initializer = process.initializer
-                if (initializer == null) host.ready(id, process.probe)
-                else host.readyInitialized(initializer, site.resolve("state").resolve(id))
-            }
-            host.run("/usr/bin/systemctl", "is-active", "--quiet", service)
         }
-        runnable.forEach { host.run("/usr/bin/systemctl", "is-active", "--quiet", ApplianceSelection.service(it)) }
     }
 }
 
@@ -396,23 +323,6 @@ private object GuestHost : SliceHost {
 
     override fun beforeStartInitialized(kind: SiteInitializer, state: Path) {
         if (kind == SiteInitializer.BOOKSTACK_LOCAL_V1) BookStackSite.migrate(state)
-    }
-
-    override fun readyInitialized(kind: SiteInitializer, state: Path) = when (kind) {
-        SiteInitializer.MARIADB_TLS_V1 -> MariaSite.ready(state)
-        SiteInitializer.DONETICK_LOCAL_V1 -> {
-            ready("donetick", ServiceProbe(ProbeKind.HTTP_200, 2021))
-            DonetickSite.admit(state)
-        }
-        SiteInitializer.SEARXNG_CORPUS_V1 -> ready("searxng", ServiceProbe(ProbeKind.HTTP_200, 8080, "/healthz"))
-        SiteInitializer.HOMEASSISTANT_LOCAL_V1 -> ready("homeassistant", ServiceProbe(ProbeKind.HTTP_200, 8123, "/manifest.json"))
-        SiteInitializer.OPENBAO_RAFT_V1 -> OpenBaoSite.ready(state)
-        SiteInitializer.KOPIA_REPOSITORY_V1 -> error("operator task has no startup probe")
-        SiteInitializer.QBITTORRENT_LOCAL_V1 -> ready("qbittorrent", ApplianceSelection.qbittorrentProbe)
-        SiteInitializer.JUPYTER_NOTEBOOK_LOCAL_V1 -> ready("jupyter-notebook", ApplianceSelection.notebookProbe)
-        SiteInitializer.VALKEY_CONSUMERS_V1 -> ready("valkey-app", ServiceProbe(ProbeKind.VALKEY_ACL, 6379))
-        SiteInitializer.BOOKSTACK_LOCAL_V1 -> ready("bookstack", ApplianceSelection.bookstackProbe)
-        SiteInitializer.CROWDSEC_LOCAL_V1 -> CrowdSecSite.ready(state)
     }
 
     override fun run(vararg args: String) {

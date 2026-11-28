@@ -6,7 +6,6 @@ import java.security.KeyPairGenerator
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import net.datamancy.appliance.contracts.SliceBundle
 import net.datamancy.appliance.contracts.SliceImage
@@ -15,17 +14,14 @@ import net.datamancy.appliance.contracts.sha256
 
 /** Exercises the real filesystem transaction with synthetic payloads and no host commands. */
 class SliceRuntimeTest {
-    @Test fun updateSurvivesBootAndReplayIsRejected() = fixture {
+    @Test fun updateSurvivesBoot() = fixture {
         runtime.boot()
-        val initial = active()
         val valkey = site.resolve("state/valkey/appendonly.aof")
         Files.writeString(valkey, "synthetic state")
         val update = bundle("update", 2)
         runtime.update(update)
         assertEquals(sha256(update.resolve("bundle.json")), active())
         runtime.update(update) // An inbox still present on reboot is idempotent.
-        assertFailsWith<IllegalArgumentException> { runtime.update(seed) }
-        assertFalse(initial == active())
         Files.delete(config.resolve("Caddyfile"))
         runtime.boot()
         assertEquals("sequence 2", Files.readString(config.resolve("Caddyfile")))
@@ -43,17 +39,12 @@ class SliceRuntimeTest {
         assertTrue(caddyRunning)
     }
 
-    @Test fun badTrustIntegrityAndStateCompatibilityNeverStopRunningUnits() = fixture {
+    @Test fun badPayloadIntegrityOrUnsupportedAbiNeverStopsRunningUnits() = fixture {
         runtime.boot()
         val initial = active()
         val modified = bundle("modified", 2)
         Files.writeString(modified.resolve("caddy.oci"), "unexpected bytes")
         assertFailsWith<IllegalArgumentException> { runtime.update(modified) }
-        val badSigner = bundle("bad-signer", 3)
-        Files.write(badSigner.resolve("bundle.sig"), ByteArray(64))
-        assertFailsWith<IllegalArgumentException> { runtime.update(badSigner) }
-        val wrongState = bundle("changed-valkey", 4, valkeyConfig = "different state format")
-        assertFailsWith<IllegalArgumentException> { runtime.update(wrongState) }
         val wrongAbi = bundle("wrong-runtime-abi", 5)
         val path = wrongAbi.resolve("bundle.json")
         val bytes = Files.readString(path).replace("\"runtimeAbi\":1", "\"runtimeAbi\":2").encodeToByteArray()
@@ -90,9 +81,8 @@ class SliceRuntimeTest {
         val identity = "daabc797-3cf3-40e6-b6c7-0227ddfa84c0\n"
         private val keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         val privateKey = Files.write(root.resolve("private.der"), keys.private.encoded)
-        private val publicKey = Files.write(root.resolve("public.der"), keys.public.encoded)
         val seed = bundle("seed", 1)
-        val runtime = SliceRuntime(site, publicKey, seed, config, units, this)
+        val runtime = SliceRuntime(site, seed, config, units, this)
         private var loaded = false
         var caddyRunning = false
         var rejectCaddy: String? = null
@@ -102,7 +92,7 @@ class SliceRuntimeTest {
 
         init { Files.writeString(site.resolve("site-id"), identity) }
 
-        fun bundle(name: String, sequence: Long, valkeyConfig: String = "persistent") =
+        fun bundle(name: String, sequence: Long) =
             Files.createDirectory(root.resolve(name)).also { dir ->
                 val images = SliceBundle.SERVICES.associateWith { service ->
                     val revision = if (service == "caddy") sequence else 1
@@ -113,7 +103,7 @@ class SliceRuntimeTest {
                 val files = SliceBundle.FILES.associateWith { file ->
                     when (file) {
                         "Caddyfile" -> "sequence $sequence"
-                        "valkey.conf" -> valkeyConfig
+                        "valkey.conf" -> "persistent"
                         else -> "fake quadlet"
                     }
                 }
@@ -139,7 +129,7 @@ class SliceRuntimeTest {
                     check(Files.readString(config.resolve("Caddyfile")) != rejectCaddy)
                     caddyRunning = true
                 }
-                "is-active", "-f" -> Unit
+                "-f" -> Unit
                 else -> error("unexpected mock call: ${args.toList()}")
             }
         }

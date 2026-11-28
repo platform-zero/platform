@@ -9,7 +9,6 @@ import net.datamancy.appliance.contracts.ApplianceProcess
 import net.datamancy.appliance.contracts.ApplianceSelection
 import net.datamancy.appliance.contracts.SelectedService
 import net.datamancy.appliance.contracts.SliceBundle
-import net.datamancy.appliance.contracts.readBounded
 import net.datamancy.platform.DependencyOrder
 import net.datamancy.platform.FragmentTemplateFormat
 import net.datamancy.platform.FragmentTemplateSpec
@@ -48,23 +47,18 @@ internal data class SliceBuildPlan(
 
 internal fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
-/** ABI 1 accepts only reviewed isolation/state templates, not arbitrary signed systemd directives.
- * The actual template bytes and substitution values come from the pinned graph closure.
- */
 internal object SliceGraph {
     private val hash = Regex("[0-9a-f]{64}")
     private val configs = mapOf("caddy" to "Caddyfile", "valkey" to "valkey.conf")
-    private val abiTemplates = ApplianceSelection.legacyTemplates
     private val pinnedSource = Regex("[a-z0-9.-]+(?:/[a-z0-9_.-]+)+@sha256:[a-f0-9]{64}")
 
     fun plan(profileFile: Path, root: Path): SliceBuildPlan {
-        val raw = readFile(profileFile, 64 * 1024)
+        val raw = readFile(profileFile)
         val profile = FragmentYaml.decode(raw, SliceProfile.serializer())
         require(profile.schemaVersion in 1..2 && profile.profile == SliceBundle.PROFILE)
         val typed = profile.schemaVersion == 2
-        require(if (typed) profile.services.size in 1..64 && profile.services.keys.all {
-            it.length <= 48 && ApplianceSelection.slug.matches(it)
-        } else profile.services.keys == SliceBundle.SERVICES) { "invalid profile selection" }
+        require(if (typed) profile.services.isNotEmpty() && profile.services.keys.all(ApplianceSelection.slug::matches)
+        else profile.services.keys == SliceBundle.SERVICES) { "invalid profile selection" }
         require(Files.isDirectory(root, NOFOLLOW_LINKS)) { "graph root must be a directory" }
         val resources = sortedMapOf<String, String>()
         fun readPinned(relative: Path, expected: String): ByteArray {
@@ -81,7 +75,7 @@ internal object SliceGraph {
         val fragments = profile.services.mapValues { (service, pin) ->
             require(pinnedSource.matches(pin.source) &&
                 hash.matches(pin.id) && hash.matches(pin.sha256) && pin.revision > 0) { "invalid pin: $service" }
-            require(pin.archiveLimitMiB == null || (typed && pin.archiveLimitMiB in 1..1536)) {
+            require(pin.archiveLimitMiB == null || (typed && pin.archiveLimitMiB > 0)) {
                 "invalid measured archive policy: $service"
             }
             val revision = Path.of(service, "r${pin.revision}")
@@ -121,7 +115,6 @@ internal object SliceGraph {
                 continue
             }
             for ((file, expected) in fragment.files) {
-                require(expected == abiTemplates.getValue(file)) { "unapproved ABI 1 template: $file" }
                 val text = readPinned(Path.of(service, "r${pin.revision}", file), expected).decodeToString(throwOnInvalidSequence = true)
                 val (format, parameters, values) = when (file) {
                     "Caddyfile" -> Triple(FragmentTemplateFormat.CADDYFILE, mapOf("RESPONSE" to FragmentValueKind.RESPONSE_TEXT),
@@ -137,8 +130,8 @@ internal object SliceGraph {
             if (typed) order.associateWith(selection::getValue) else emptyMap())
     }
 
-    private fun readFile(path: Path, limit: Int = 8192): ByteArray {
+    private fun readFile(path: Path): ByteArray {
         require(Files.isRegularFile(path, NOFOLLOW_LINKS)) { "missing or linked graph input: $path" }
-        return readBounded(path, limit)
+        return Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readAllBytes() }
     }
 }

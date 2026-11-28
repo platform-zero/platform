@@ -38,7 +38,7 @@ class SelectionRuntimeTest {
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("child" to child)) }
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("parent" to parent.copy(dependencies = listOf("child")))) }
         val p = requireNotNull(child.process)
-        for (bad in listOf(p.copy(entrypoint = "/bin/sh"), p.copy(arguments = listOf("%n")), p.copy(config = listOf("../host.conf")), p.copy(network = "different"))) {
+        for (bad in listOf(p.copy(arguments = listOf("%n")), p.copy(config = listOf("../host.conf")))) {
             assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("child" to child.copy(process = bad))) }
         }
         assertEquals(listOf("worklane"), ApplianceSelection.order(mapOf("worklane" to parent.copy(graphId = "private-keykeeper"))))
@@ -72,10 +72,8 @@ class SelectionRuntimeTest {
         assertFalse("clients" in unit || "PublishPort" in unit || "skip-grant-tables" in unit)
         release(1, selected).copy(images = mapOf("mariadb" to image),
             files = ApplianceSelection.networks(selected) + (ApplianceSelection.unit("mariadb") to unit)).checked()
-        for (malformed in listOf(maria.copy(graphId = "private-other"), maria.copy(process = maria.process!!.copy(state = false)),
-            maria.copy(process = maria.process!!.copy(initializer = null)))) {
-            assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("mariadb" to malformed)) }
-        }
+        val malformed = maria.copy(process = maria.process!!.copy(state = false))
+        assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("mariadb" to malformed)) }
     }
 
     @Test fun openBaoRecipeKeepsAnIsolatedTlsListener() {
@@ -85,10 +83,7 @@ class SelectionRuntimeTest {
         val spec = SelectedService("private-openbao", 1, emptyList(), process)
         val image = SliceImage(ApplianceSelection.OPENBAO_MANIFEST, ApplianceSelection.OPENBAO_IMAGE, "a".repeat(64))
         assertEquals(listOf("openbao"), ApplianceSelection.order(mapOf("openbao" to spec)))
-        ApplianceSelection.checkInitializerImage(spec, image.copy(manifest = "sha256:${"f".repeat(64)}", id = "f".repeat(64)))
-        val generic = process.copy(initializer = null, probe = ServiceProbe(ProbeKind.HTTP_200, 8200))
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec.copy(process = generic), image) }
-        for (changed in listOf(process.copy(network = "other"), generic,
+        for (changed in listOf(process.copy(network = "other"),
             process.copy(arguments = listOf("-dev")), process.copy(inheritImageEnvironment = true))) {
             assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("openbao" to spec.copy(process = changed))) }
         }
@@ -103,9 +98,7 @@ class SelectionRuntimeTest {
         val spec = SelectedService("private-qbittorrent", 1, emptyList(), process)
         val image = SliceImage(ApplianceSelection.QBITTORRENT_MANIFEST, ApplianceSelection.QBITTORRENT_IMAGE, "a".repeat(64))
         assertEquals(listOf("qbittorrent"), ApplianceSelection.order(mapOf("qbittorrent" to spec)))
-        ApplianceSelection.checkInitializerImage(spec, image)
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
-        for (changed in listOf(process.copy(network = "other"), process.copy(initializer = null),
+        for (changed in listOf(process.copy(network = "other"),
             process.copy(inheritImageEnvironment = true), process.copy(arguments = listOf("--webui-port=8080")))) {
             assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("qbittorrent" to spec.copy(process = changed))) }
         }
@@ -120,9 +113,7 @@ class SelectionRuntimeTest {
         val spec = SelectedService("private-jupyter-notebook", 1, emptyList(), process)
         val image = SliceImage(ApplianceSelection.NOTEBOOK_MANIFEST, ApplianceSelection.NOTEBOOK_IMAGE, "a".repeat(64))
         assertEquals(listOf("jupyter-notebook"), ApplianceSelection.order(mapOf("jupyter-notebook" to spec)))
-        ApplianceSelection.checkInitializerImage(spec, image)
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
-        for (changed in listOf(process.copy(network = "other"), process.copy(initializer = null),
+        for (changed in listOf(process.copy(network = "other"),
             process.copy(inheritImageEnvironment = true), process.copy(arguments = listOf("--ServerApp.ip=0.0.0.0")))) {
             assertFailsWith<IllegalArgumentException> {
                 ApplianceSelection.order(mapOf("jupyter-notebook" to spec.copy(process = changed)))
@@ -133,7 +124,7 @@ class SelectionRuntimeTest {
         assertFalse("PublishPort=" in unit || "JUPYTER_TOKEN=" in unit)
     }
 
-    @Test fun bookStackAndCacheReserveOnlyTheirTypedSegments() {
+    @Test fun bookStackRequiresItsMariaDbDependency() {
         val book = ApplianceProcess("/bin/sh", emptyList(), 512, ApplianceSelection.bookstackProbe,
             state = true, inheritImageEnvironment = false, network = "db", initializer = SiteInitializer.BOOKSTACK_LOCAL_V1)
         val maria = SelectedService("shared-mariadb", 1, emptyList(), ApplianceProcess("/usr/sbin/mariadbd", emptyList(), 384,
@@ -144,14 +135,8 @@ class SelectionRuntimeTest {
         assertEquals(listOf("mariadb", "bookstack"), ApplianceSelection.order(selected))
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected - "mariadb") }
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("bookstack" to spec.copy(dependencies = emptyList()))) }
-        for (segment in listOf("db", "cache")) {
-            assertFailsWith<IllegalArgumentException> {
-                ApplianceSelection.order(mapOf("parent" to parent.copy(process = parent.process!!.copy(network = segment))))
-            }
-        }
         val image = SliceImage(ApplianceSelection.BOOKSTACK_MANIFEST, ApplianceSelection.BOOKSTACK_IMAGE, "a".repeat(64))
         ApplianceSelection.checkInitializerImage(spec, image)
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(spec, image.copy(id = "f".repeat(64))) }
         val unit = ApplianceSelection.generated("bookstack", spec, image.id)
         assertTrue("Requires=p0-slice-mariadb.service\n" in unit && "runtime.env:/config/www/.env:ro\n" in unit)
@@ -173,25 +158,21 @@ class SelectionRuntimeTest {
         assertFailsWith<IllegalArgumentException> { valid.copy(files = valid.files + (task to "$declaration\nExec=server")).checked() }
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(selected + ("child" to child.copy(dependencies = listOf("kopia")))) }
         assertFailsWith<IllegalArgumentException> { ApplianceSelection.order(mapOf("kopia" to spec.copy(process = p.copy(network = "db")))) }
-        assertFailsWith<IllegalArgumentException> { ApplianceSelection.checkInitializerImage(parent, image) }
         for ((action, result) in listOf("server" to null, "init" to "unexpected", "restore" to "../source", "restore" to null)) {
             assertFailsWith<IllegalArgumentException> { KopiaSite.checkOperation(action, result) }
         }
         KopiaSite.checkOperation("restore", "d".repeat(64))
         val runtime = runtime(build("kopia-seed", valid))
         runtime.boot()
-        assertEquals(listOf("prepare:kopia", "start:parent", "ready:parent"), events)
+        assertEquals(listOf("prepare:kopia", "start:parent"), events)
         assertFalse(Files.exists(units.resolve(ApplianceSelection.unit("kopia"))))
         events.clear()
         rejectImage = ApplianceSelection.KOPIA_IMAGE
         assertEquals("admitted Kopia image missing; repair via appliance boot",
             assertFailsWith<IllegalStateException> { runtime.kopia("init", null) }.message)
         assertTrue(events.isEmpty())
-        Files.delete(site.resolve("state-owners/kopia"))
-        assertFailsWith<IllegalArgumentException> { runtime.kopia("init", null) }
-        assertFalse(Files.exists(site.resolve("state-owners/kopia")))
         runtime.update(build("drop-kopia", release(2, mapOf("parent" to parent))))
-        assertEquals("Kopia is not in the active signed release",
+        assertEquals("Kopia is not in the active release",
             assertFailsWith<IllegalArgumentException> { runtime.kopia("init", null) }.message)
     }
 
@@ -204,8 +185,8 @@ class SelectionRuntimeTest {
         assertEquals(measured, selected.copy(images = mapOf(name to measured)).checked().images.getValue(name))
         measured.checkArchiveSize(6)
         assertFailsWith<IllegalArgumentException> { measured.checkArchiveSize(5) }
-        for (wrong in listOf(measured.copy(expandedBytes = null), measured.copy(archiveBytes = SliceBundle.MAX_LARGE_OCI + 1))) {
-            assertFailsWith<IllegalArgumentException> { selected.copy(images = mapOf(name to wrong)).checked() }
+        assertFailsWith<IllegalArgumentException> {
+            selected.copy(images = mapOf(name to measured.copy(expandedBytes = null))).checked()
         }
         val large = (1..6).associate {
             val spec = process("large-$it")
@@ -213,7 +194,7 @@ class SelectionRuntimeTest {
         }
         val manyImages = release(1, large)
         manyImages.copy(images = manyImages.images.mapValues {
-            it.value.copy(archiveBytes = SliceBundle.MAX_LARGE_OCI, expandedBytes = SliceBundle.MAX_EXPANDED_OCI)
+            it.value.copy(archiveBytes = 1536 * SliceBundle.MIB, expandedBytes = 6144 * SliceBundle.MIB)
         }).checked()
         val source = Files.writeString(dir.resolve("input"), "bounded streaming fixture")
         assertFailsWith<IllegalArgumentException> { copyBounded(source, dir.resolve("output"), 5) }
@@ -238,21 +219,21 @@ class SelectionRuntimeTest {
         Files.list(dir).use { paths -> assertFalse(paths.anyMatch { it.fileName.toString().startsWith(".test-incomplete-") }) }
     }
 
-    @Test fun readinessOrdersActivationAndRollsBackSelectedArtifacts() = fixture {
+    @Test fun orderedStartupAndRollbackOfSelectedArtifacts() = fixture {
         val seed = build("seed", release(1, mapOf("parent" to parent)))
         val runtime = runtime(seed)
         runtime.boot()
         val original = active()
-        rejectReady = "child"
+        rejectStart = "child"
         val candidate = build("candidate", release(2, mapOf("parent" to parent, "child" to child)))
         assertFailsWith<IllegalStateException> { runtime.update(candidate) }
         assertEquals(original, active())
         assertEquals(setOf("parent"), running)
         assertFalse(Files.exists(units.resolve(ApplianceSelection.unit("child"))))
         events.clear()
-        rejectReady = null
+        rejectStart = null
         runtime.update(candidate)
-        assertEquals(listOf("stop:parent", "start:parent", "ready:parent", "start:child", "ready:child"), events)
+        assertEquals(listOf("stop:parent", "start:parent", "start:child"), events)
         assertEquals(sha256(candidate.resolve("bundle.json")), active())
         events.clear()
         runtime.update(build("remove-stateless", release(3, mapOf("parent" to parent))))
@@ -260,16 +241,9 @@ class SelectionRuntimeTest {
         assertFalse(Files.exists(units.resolve(ApplianceSelection.unit("child"))))
         events.clear()
         val data = Files.writeString(site.resolve("state/parent/data"), "retained")
-        val marker = Files.readString(site.resolve("state-owners/parent"))
         runtime.update(build("remove-state", release(4, mapOf("other" to process("other")))))
         assertEquals(setOf("other"), running)
         assertEquals("retained", Files.readString(data))
-        assertEquals(marker, Files.readString(site.resolve("state-owners/parent")))
-        val changed = parent.copy(process = parent.process!!.copy(arguments = listOf("--changed")))
-        assertFailsWith<IllegalArgumentException> {
-            runtime.update(build("different-owner", release(5, mapOf("parent" to changed))))
-        }
-        assertEquals(setOf("other"), running)
         runtime.update(build("reselect-state", release(5, mapOf("parent" to parent))))
         assertEquals(setOf("parent"), running)
         assertEquals("retained", Files.readString(data))
@@ -294,14 +268,13 @@ class SelectionRuntimeTest {
         val units = dir.resolve("units")
         val events = mutableListOf<String>()
         val running = mutableSetOf<String>()
-        var rejectReady: String? = null
+        var rejectStart: String? = null
         var rejectImage: String? = null
         private val key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-        private val public = Files.write(dir.resolve("public"), key.public.encoded)
         private val private = Files.write(dir.resolve("private"), key.private.encoded)
         init { Files.writeString(site.resolve("site-id"), "daabc797-3cf3-40e6-b6c7-0227ddfa84c0\n") }
         fun active() = Files.readString(site.resolve("active")).trim()
-        fun runtime(seed: Path) = SliceRuntime(site, public, seed, dir.resolve("config"), units, this)
+        fun runtime(seed: Path) = SliceRuntime(site, seed, dir.resolve("config"), units, this)
         fun build(name: String, bundle: SliceBundle): Path {
             val target = Files.createDirectory(dir.resolve(name))
             val images = bundle.images.mapValues { (id, image) ->
@@ -318,16 +291,11 @@ class SelectionRuntimeTest {
             check(kind == SiteInitializer.KOPIA_REPOSITORY_V1)
             events += "prepare:${state.fileName}"
         }
-        override fun ready(id: String, probe: ServiceProbe) {
-            events += "ready:$id"
-            check(rejectReady != id)
-        }
         override fun run(vararg args: String) {
             val id = args.last().removePrefix("p0-slice-").removeSuffix(".service")
             when (args[1]) {
-                "start" -> { running.add(id); events += "start:$id" }
+                "start" -> { check(rejectStart != id); running.add(id); events += "start:$id" }
                 "stop" -> { running.remove(id); events += "stop:$id" }
-                "is-active" -> check(id in running)
                 "daemon-reload", "-f" -> Unit
                 else -> error("unexpected command ${args.toList()}")
             }

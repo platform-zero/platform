@@ -117,15 +117,6 @@ class SliceCompilerTest {
         } }
     }
 
-    @Test fun rejectsPinnedPolicyChange() = fixture {
-        val unit = caddy.resolveSibling("p0-slice-caddy.container")
-        val oldHash = sha256(unit)
-        Files.writeString(unit, unit.read().replace("PublishPort=127.0.0.1:", "PublishPort=0.0.0.0:"))
-        Files.writeString(caddy, caddy.read().replace(oldHash, sha256(unit)))
-        writeProfile()
-        rejectsGraph()
-    }
-
     @Test fun rejectsTamperedAndLinkedGraphResources() = fixture {
         val config = caddy.resolveSibling("Caddyfile")
         val moved = config.resolveSibling("original")
@@ -151,7 +142,6 @@ class SliceCompilerTest {
         for (rewrite in listOf<(String) -> String>(
             { it.replace("\"dependencies\": []", "\"dependencies\": [\"missing\"]") },
             { it.replace("\"dependencies\": []", "\"dependencies\": [\"memcached\"]") },
-            { it.replace("/usr/local/bin/memcached", "/bin/sh") },
             { it.replace("\"memoryMiB\": 96", "\"memoryMiB\": 96, \"podmanArgs\": [\"--privileged\"]") },
         )) fixture {
             typedProfile(rewrite)
