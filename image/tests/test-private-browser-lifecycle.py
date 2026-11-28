@@ -395,6 +395,16 @@ class Lifecycle(unittest.TestCase):
                 os.close(master)
                 os.close(slave)
 
+    def test_cold_copy_refuses_insufficient_space_before_key_or_archive(self):
+        source = self.work / 'source.raw'
+        with source.open('xb') as stream:
+            stream.truncate(1024**3)
+        with patch.object(tr.shutil, 'disk_usage', return_value=SimpleNamespace(free=1024**3)), \
+                patch.object(tr, 'quiet') as invoke, self.assertRaisesRegex(tr.TransportError, 'insufficient free space'):
+            tr.cold_copy(self.work, source, 30)
+        invoke.assert_not_called()
+        self.assertFalse((self.work / 'recovery.key').exists())
+
     @unittest.skipUnless(all(shutil.which(tool) for tool in ('age', 'age-keygen', '/usr/sbin/mke2fs', '/usr/sbin/e2fsck')),
                          'cold tools missing')
     def test_real_cold_helper_on_tiny_offline_ext4(self):

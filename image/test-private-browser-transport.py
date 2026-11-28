@@ -430,7 +430,7 @@ def policy(notice):
 
 
 def new_site(work, site_gib):
-    require(64 <= site_gib <= 96, 'expected 64 to 96 GiB for the full disposable site')
+    require(48 <= site_gib <= 96, 'expected 48 to 96 GiB for the full disposable site')
     disk = work / 'site.raw'
     with disk.open('xb') as stream:
         stream.truncate(site_gib * 1024**3)
@@ -519,6 +519,11 @@ def cold_command(arguments, error, timeout):
 def cold_copy(work, source, timeout):
     key, archive, restored = (work / name for name in ('recovery.key', 'site.age', 'restored.raw'))
     require(all(absent(path) for path in (key, archive, restored)), 'cold artifact path already exists')
+    # age streams the whole logical disk, including holes; a raw restore allocates it too.
+    # Avoid starting a known-impossible recovery. This is an estimate, not a reservation.
+    size = source.stat().st_size
+    require(shutil.disk_usage(work).free >= 2 * size + max(16 * 1024**2, size // 100),
+            'insufficient free space for a full encrypted archive and independent restore')
     quiet(['age-keygen', '-o', key], 'cannot create a disposable recovery identity')
     recipient = quiet(['age-keygen', '-y', key], 'cannot derive the disposable age recipient', capture=True).strip()
     require(re.fullmatch(rb'age1[0-9a-z]{58}', recipient), 'invalid disposable age recipient')
@@ -704,7 +709,7 @@ def main():
         parser.add_argument('--boot-seconds', type=int, default=1800)
         parser.add_argument('--runner-seconds', type=int, default=300)
         parser.add_argument('--shutdown-seconds', type=int, default=180)
-        parser.add_argument('--site-gib', type=int, default=DEFAULT_SITE_GIB, choices=range(64, 97), metavar='64..96')
+        parser.add_argument('--site-gib', type=int, default=DEFAULT_SITE_GIB, choices=range(48, 97), metavar='48..96')
         parser.add_argument('--lifecycle', action='store_true', help='run the pinned three-phase Keycloak witness')
         parser.add_argument('--chromium-sha256')
         parser.add_argument('--playwright-module', type=Path)
