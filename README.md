@@ -1,35 +1,12 @@
-# Platform Zero v3 — platform
+# Platform Zero
 
-This Kotlin repository contains the authoritative product graph, typed assembly,
-owned runtime lifecycle, qualification integration and local backup/restore machinery.
-Source implementation and historical component evidence are not full-stack qualification.
+The product graph is in `graph/resources/fragments/`. The Debian VM is a deployment target of the canonical graph compiler, not a separate catalog of service implementations.
 
-## Source and specifications
+- [Build and boot the canonical VM pair](image/README.md) — off-guest selection and rendering, UEFI QCOW2 root and separate `P0SITE` disk.
+- [Cold backup and restore](image/cold-recovery.md).
+- `compiler/compat/`, `compiler/graph-core/`, `graph/planning/`, `runtime/compat/` and `src/`: shared graph and controller source, including the canonical fragment-to-process and Quadlet rendering paths. The guest does not compile graphs.
+- `graph/components/`: OCI recipes and native [OpenBao operator examples](graph/components/openbao/README.md).
+- `qualification/`: separate [full-stack Acceptance suite](qualification/README.md). A two-service VM smoke is not full-stack qualification.
+- [Retired slice evidence](docs/history/retired-vm-slice/README.md): the old parallel service catalog, compiler, ABI bundles, and guest JVM runtime are no longer the VM build path.
 
-- `graph/`: authoritative resources, component OCI recipes and native OpenBao examples.
-- `compiler/`: off-guest compiler; `compiler/slice/` builds the selected appliance bundle.
-- `contracts/`: unit and bundle formats.
-- `runtime/`: starts and updates the selected services inside the guest.
-- [`image/`](image/README.md): Debian 13 UEFI QCOW2 assembly and separate site disk.
-- `qualification/`: standalone Acceptance suite and historical release evidence; not a prerequisite for the appliance.
-- The root build still assembles the legacy controller from `src/` and `*/compat/`; it is not the appliance guest runtime.
-- `release/`: selected source inventories and provenance; not proof of native readiness.
-- [OpenBao secrets UI and CLI](graph/components/openbao/README.md): native access model, policy examples and offline checks. No standalone Keykeeper checkout is required.
-- [Qualification interface documentation](qualification/docs/automated-qualification.md).
-- [Historical completion navigation](docs/rapid-completion.md).
-- [Historical blocker navigation](docs/operator-blockers.md).
-
-## Validation
-
-The source suite and live integration tasks are separate. Select the live tasks explicitly when you want to exercise a VM.
-
-Do not execute examples from historical documents as an active runbook. Preserve
-uncertain results, original artifact bytes and current ownership. Documentation and test flags do not grant runtime permission.
-
-## Historical README
-
-The previous README is preserved byte-for-byte in
-[the historical archive](docs/history/workspace-hygiene-20261118/platform-README.md).
-Its “current/latest”, missing-feature claims, fleet counts and command examples are
-old checkpoint context, not current tasks. Relative links in that verbatim archive
-retain their original `platform/` base.
+The older controller distribution and its historical release/activation records are distinct from VM deployment. See [historical navigation](docs/rapid-completion.md); previous results do not grant execution or deployment authority.

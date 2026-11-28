@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # Offline structure and reproducibility check only. The payload is deliberately not bootable Linux.
 set -euo pipefail
-[[ $# == 1 ]] || { echo 'usage: test-uefi-qcow2.sh RUNTIME_DIST' >&2; exit 2; }
-runtime=$1
+[[ $# == 1 ]] || { echo 'usage: test-uefi-qcow2.sh CANONICAL_BUNDLE_DIR' >&2; exit 2; }
+bundle=$(realpath -- "$1")
 export LC_ALL=C TZ=UTC
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 root=$work/base
-seed=$work/seed
-install -d "$root/etc" "$root/boot" "$root/dev" "$seed"
+install -d "$root/etc/containers" "$root/etc/systemd/system" "$root/boot" "$root/dev"
 printf 'ID=debian\nVERSION_ID=13\n' > "$root/etc/os-release"
 printf 'synthetic kernel\n' > "$root/boot/vmlinuz-fixture"
 printf 'synthetic initrd\n' > "$root/boot/initrd.img-fixture"
@@ -37,25 +36,8 @@ with tarfile.open(sys.argv[1], 'a') as archive:
         entry.mode, entry.size = 0, len(data)
         archive.addfile(entry, io.BytesIO(data))
 PY
-python3 - "$seed" <<'PY'
-import hashlib
-import json
-import pathlib
-import sys
-
-seed = pathlib.Path(sys.argv[1])
-images = {}
-for name in ('caddy', 'valkey'):
-    payload = f'synthetic {name} archive'.encode()
-    (seed / f'{name}.oci').write_bytes(payload)
-    digest = hashlib.sha256(payload).hexdigest()
-    images[name] = dict(id=digest, manifest=f'sha256:{digest}', archiveSha256=digest)
-files = dict.fromkeys(('Caddyfile', 'valkey.conf', 'p0-slice-caddy.container', 'p0-slice-valkey.container'), 'fixture')
-(seed / 'bundle.json').write_text(json.dumps(dict(profile='p0-debian13-amd64', runtimeAbi=1, stateAbi=1,
-                                                  sequence=1, images=images, files=files)))
-PY
 assemble() {
-    "$here/build-debian13.sh" "$work/base.tar" "$runtime" "$seed" 1767225600 "$1"
+    "$here/build-debian13.sh" "$work/base.tar" "$bundle" 1767225600 "$1"
 }
 assemble "$work/first.qcow2"
 sleep 2 # FAT timestamps have two-second resolution; don't hide accidental wall-clock timestamps.
@@ -85,8 +67,12 @@ if grep -Eq '/(shadow|gshadow)-$' "$work/etc-listing"; then
     echo 'stock account database backup unexpectedly shipped' >&2
     exit 1
 fi
-unsquashfs -cat "$squash" usr/share/p0/seed/bundle.json > "$work/bundle.json"
-cmp "$seed/bundle.json" "$work/bundle.json"
+for name in services.list volumes.tsv; do
+    unsquashfs -cat "$squash" "usr/share/p0/$name" | cmp "$bundle/$name" -
+done
+for file in "$bundle"/units/*; do
+    unsquashfs -cat "$squash" "etc/containers/systemd/${file##*/}" | cmp "$file" -
+done
 unsquashfs -ll "$squash" dev/null > "$work/listing"
 grep -E '^crw.*root/root.*1, *3.*squashfs-root/dev/null$' "$work/listing"
 # Check that the rootless tar-to-squashfs pipeline preserved owner IDs and Linux capabilities.
