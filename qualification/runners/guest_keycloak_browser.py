@@ -64,6 +64,21 @@ UUID = r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}'
 SEED = r'[A-Z2-7]{16,128}'
 HELPER_SHA = '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045'
 MAX_JSON = 64 * 1024
+BROWSER_FAILURE_STAGES = {
+    'otp-input': 'native TOTP input',
+    'enroll-submit': 'native TOTP enrollment submit',
+    'password-submit': 'native required password change submit',
+    'remaining-action': 'native required action after TOTP enrollment submit',
+    'otp-submit': 'native TOTP sign-in submit',
+    'token-exchange': 'native account-console token response wait',
+    'token-status': 'native account-console token response status',
+    'account-return': 'native account-console return URL',
+    'token-body': 'native account-console bearer response',
+    'owner-close': 'native owner context close',
+    'anonymous-login': 'untouched account-console login required',
+    'anonymous-field': 'untouched login username empty',
+    'browser-close': 'native browser shutdown',
+}
 
 
 def require(test):
@@ -311,6 +326,8 @@ const account = issuer + '/account/';
 const oidc = issuer + '/protocol/openid-connect/';
 const submit = 'input[type=submit], button[type=submit]';
 const need = (value) => { if (!value) throw new Error('browser contract refused'); };
+// The parent aborts without persisting this packet unless its ID is allowlisted.
+let failureStage;
 const emit = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 const receive = async () => JSON.parse((await input.next()).value);
 const only = (query, name, value) => query.getAll(name).length === 1 && query.get(name) === value;
@@ -368,12 +385,14 @@ async function run() {
         await form.locator('input[name=password]').fill(password);
         await form.locator(submit).first().click();
         async function otpInput(f, field, message) {
+            failureStage = 'otp-input';
             emit(message);
             // Parent will not send an enrollment OTP until the native seed is durable.
             const {otp} = await receive();
             need(/^[0-9]{6}$/.test(otp));
             await f.locator('input[name=' + field + ']').fill(otp);
         }
+        let submitStage = 'otp-submit';
         if (replacement !== null) {
             // The realm decides required-action priority. Require each native form exactly once;
             // never repeat a POST if a validation error redisplays a consumed action.
@@ -384,6 +403,7 @@ async function run() {
                 const id = await next.getAttribute('id');
                 need(!seen.has(id)); seen.add(id);
                 if (id === 'kc-passwd-update-form') {
+                    submitStage = 'password-submit';
                     form = await formFor(page, '#' + id, 'required-action', 'UPDATE_PASSWORD');
                     await form.locator('input[name=password-new]').fill(replacement);
                     await form.locator('input[name=password-confirm]').fill(replacement);
@@ -405,27 +425,40 @@ async function run() {
                     const seed = (await key.innerText()).replace(/\s+/g, '').toUpperCase();
                     need(/^[A-Z2-7]{16,128}$/.test(seed));
                     await otpInput(form, 'totp', {seed});
+                    submitStage = 'enroll-submit';
                 }
-                if (step === 0) await form.locator(submit).first().click();
+                if (step === 0) {
+                    failureStage = submitStage;
+                    await form.locator(submit).first().click();
+                    if (submitStage === 'enroll-submit') failureStage = 'remaining-action';
+                }
             }
         } else {
             form = await formFor(page, '#kc-otp-login-form', 'authenticate');
             await otpInput(form, 'otp', {otpPrompt: true});
         }
         // The stock account console redeems its own authorization code.
+        failureStage = submitStage;
         const [reply] = await Promise.all([
             page.waitForResponse(r => r.url() === oidc + 'token' && r.request().method() === 'POST', {timeout: 30000}),
-            form.locator(submit).first().click()
+            form.locator(submit).first().click().then(() => { failureStage = 'token-exchange'; })
         ]);
+        failureStage = 'token-status';
         need(reply.status() === 200);
+        failureStage = 'account-return';
         await page.waitForURL(url => url.href.split('#', 1)[0] === account, {timeout: 30000});
+        failureStage = 'token-body';
         const token = await reply.json();
         need(token.token_type.toLowerCase() === 'bearer' && typeof token.access_token === 'string');
+        failureStage = 'owner-close';
         await ctx.close();
+        failureStage = 'anonymous-login';
         const anonymous = await context(browser);
         const denied = await loginForm(await anonymous.newPage());
+        failureStage = 'anonymous-field';
         need(await denied.locator('input[name=username]').inputValue() === '');
         await anonymous.close();
+        failureStage = 'browser-close';
         return {bearer: token.access_token};
     } finally {
         await browser.close();
@@ -433,7 +466,12 @@ async function run() {
 }
 run().then(value => {
     process.stdout.write(JSON.stringify(value) + '\n', () => process.exit(0));
-}).catch(() => process.exit(1));
+}).catch(() => {
+    if (mode === 'login' && failureStage !== undefined) {
+        // Do not serialize an exception, URL, form field, or response.
+        process.stdout.write(JSON.stringify({failureStage}) + '\n', () => process.exit(1));
+    } else process.exit(1);
+});
 '''
 
 
@@ -490,9 +528,15 @@ def browser_journey(module, browser, helper, password, replacement, seed, preser
             preserve_seed(seed)
         else:
             require(prompt == {'otpPrompt': True})
+        stage[0] = 'local authenticator code'
+        code = helper.totp(seed, 'sha256')
+        stage[0] = 'local authenticator handoff'
+        pipe.send({'otp': code})
         stage[0] = 'native TOTP and anonymous browser denial'
-        pipe.send({'otp': helper.totp(seed, 'sha256')})
         result = pipe.receive(timeout=125)
+        if set(result) == {'failureStage'} and isinstance(result['failureStage'], str):
+            # Never copy text supplied by the child into the diagnostic record.
+            stage[0] = BROWSER_FAILURE_STAGES.get(result['failureStage'], stage[0])
         require(set(result) == {'bearer'} and isinstance(result['bearer'], str))
         return result['bearer']
 

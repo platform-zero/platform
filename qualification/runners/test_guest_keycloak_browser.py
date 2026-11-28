@@ -182,6 +182,35 @@ class HostOnlyTests(unittest.TestCase):
         helper.totp.assert_not_called()
         pipe.send.assert_called_once_with({'username': runner.LOGIN, 'password': INITIAL, 'replacement': REPLACEMENT})
 
+    def test_post_handoff_failures_record_only_allowlisted_local_stage(self):
+        from contextlib import nullcontext
+
+        fallback = 'native TOTP and anonymous browser denial'
+        for packet, expected in (
+            ({'failureStage': 'remaining-action'}, 'native required action after TOTP enrollment submit'),
+            ({'failureStage': 'token-exchange'}, 'native account-console token response wait'),
+            ({'failureStage': 'token-status'}, 'native account-console token response status'),
+            ({'failureStage': 'account-return'}, 'native account-console return URL'),
+            ({'failureStage': 'anonymous-login'}, 'untouched account-console login required'),
+            ({'failureStage': 'dummy untrusted child text'}, fallback),
+            ({'failureStage': ['token-exchange']}, fallback),
+            ({'failureStage': 'token-exchange', 'bearer': 'dummy'}, fallback),
+        ):
+            with self.subTest(packet=packet):
+                stage = ['']
+                pipe = Mock()
+                pipe.receive.side_effect = [{'seed': DUMMY_SEED}, packet]
+                preserve = Mock()
+                helper = Mock()
+                helper.totp.return_value = '123456'
+                with patch.object(runner, 'browser_pipe', return_value=nullcontext(pipe)):
+                    with self.assertRaisesRegex(RuntimeError, '^guest Keycloak contract refused$'):
+                        runner.browser_journey('unused', 'unused', helper, INITIAL, REPLACEMENT, None, preserve, stage)
+                self.assertEqual(stage, [expected])
+                preserve.assert_called_once_with(DUMMY_SEED)
+                helper.totp.assert_called_once_with(DUMMY_SEED, 'sha256')
+                self.assertEqual(pipe.send.call_count, 2)  # credentials and one OTP; no retry
+
     def test_browser_pipe_framing_offline(self):
         with subprocess.Popen(['/usr/bin/node', '-e', 'process.stdin.once("data", () => '
                                'process.stdout.write("{\\\"unit\\\":1}\\n{\\\"unit\\\":2}\\n"))'],
