@@ -1,5 +1,7 @@
 # `p0-postgres-timescale/r1` (new appliance product)
 
+The gated appliance path was superseded. See [the closeout checkpoint](checkpoint.md) for actual worker evidence and carry-forward items.
+
 This provider is **not** the canonical historical `postgres-timescale/r4` OCI. No historical graph, artifact, receipts or consumers were repinned. This product uses PostgreSQL 17.11 and **Apache-only** TimescaleDB 2.31.0. The shared library and SQL are compiled with telemetry disabled; Timescale License features, including the old smoke's continuous aggregate/policy expectations, are out of scope. Reuse is limited to the audited pg_config/CMake/preload/hypertable portions of the historical build. No compatibility or physical data adoption is implied.
 
 | Stage | Status |
@@ -8,7 +10,7 @@ This provider is **not** the canonical historical `postgres-timescale/r4` OCI. N
 | Public input acquisition | Passed from a new empty directory, without the lab OCI cache or prior receipts. |
 | OCI build / SQL smoke | Not run. No new output digest. |
 | Two independent clean outputs compared | Not run. Offline verifier passed synthetic positive, mismatch and tampering cases. |
-| Appliance VM and encrypted cold restore | Not run; existing VM memory preflight refused. |
+| Appliance VM and encrypted cold restore | Not run. Debian worker media booted, but no candidate build completed. |
 | Signed appliance admission or dependent opt-in | None. |
 
 ## Immutable closure and licensing
