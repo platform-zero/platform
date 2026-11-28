@@ -17,7 +17,6 @@ internal object FragmentTemplates {
     private val atom = Regex("[a-z][a-z0-9_]{0,62}")
 
     fun validate(spec: FragmentTemplateSpec, text: String) {
-        require(text.length <= FragmentYaml.MAX_BYTES)
         when (spec.format) {
             FragmentTemplateFormat.INI -> require(FragmentValueKind.RESPONSE_TEXT !in spec.parameters.values)
             FragmentTemplateFormat.LITERAL -> require(spec.parameters.isEmpty() && spec.constants.isEmpty())
@@ -37,7 +36,7 @@ internal object FragmentTemplates {
         require(values.keys == spec.parameters.keys) { "Template input closure mismatch" }
         spec.parameters.forEach { (key, kind) ->
             require(when (kind) {
-                FragmentValueKind.RESPONSE_TEXT -> values.getValue(key).matches(Regex("[a-zA-Z0-9 ._-]{1,100}"))
+                FragmentValueKind.RESPONSE_TEXT -> values.getValue(key).matches(Regex("[a-zA-Z0-9 ._-]+"))
                 FragmentValueKind.HEX64 -> values.getValue(key).matches(Regex("[a-f0-9]{64}"))
                 FragmentValueKind.BASE64_32 -> runCatching {
                     val raw = java.util.Base64.getDecoder().decode(values.getValue(key))

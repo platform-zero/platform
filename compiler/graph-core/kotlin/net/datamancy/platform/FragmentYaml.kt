@@ -14,7 +14,7 @@ import org.snakeyaml.engine.v2.nodes.Tag
 import org.snakeyaml.engine.v2.schema.JsonSchema
 
 /** Syntax only. No constructors, includes, environment lookup or runtime authority.
- * Walk bounded parser events rather than composing an unbounded/alias-bearing object graph.
+ * Read parser events without composing an alias-bearing object graph.
  * Errors deliberately omit parser excerpts and values: offline inputs may contain secrets.
  */
 internal object FragmentYaml {
@@ -25,16 +25,15 @@ internal object FragmentYaml {
     private val json = Json { ignoreUnknownKeys = false; isLenient = false; coerceInputValues = false }
 
     fun parse(bytes: ByteArray): JsonObject = sanitized {
-        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES)
         val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
         val settings = LoadSettings.builder().setSchema(schema).setAllowDuplicateKeys(false)
-            .setAllowRecursiveKeys(false).setMaxAliasesForCollections(0).setCodePointLimit(MAX_BYTES).build()
+            .setAllowRecursiveKeys(false).setCodePointLimit(Int.MAX_VALUE).build()
         val reader = Reader(Parse(settings).parseString(text).iterator())
         reader.expect(Event.ID.StreamStart)
         val start = reader.expect(Event.ID.DocumentStart) as DocumentStartEvent
         require(start.tags.isEmpty() && start.specVersion.isEmpty)
-        val root = reader.node(1)
+        val root = reader.node()
         reader.expect(Event.ID.DocumentEnd)
         reader.expect(Event.ID.StreamEnd)
         require(!reader.events.hasNext())
@@ -52,12 +51,10 @@ internal object FragmentYaml {
 
     private class Reader(val events: Iterator<Event>) {
         private var lookahead: Event? = null
-        private var nodes = 0
         private fun peek(): Event = lookahead ?: events.next().also { lookahead = it }
         private fun take(): Event = peek().also { lookahead = null }
         fun expect(id: Event.ID): Event = take().also { require(it.eventId == id) }
-        fun node(depth: Int): JsonElement {
-            require(depth <= MAX_DEPTH && ++nodes <= MAX_NODES)
+        fun node(): JsonElement {
             val event = take()
             if (event is NodeEvent) require(event.anchor.isEmpty)
             if (event is CollectionStartEvent) require(event.tag.isEmpty)
@@ -65,16 +62,16 @@ internal object FragmentYaml {
                 Event.ID.MappingStart -> {
                     val fields = linkedMapOf<String, JsonElement>()
                     while (peek().eventId != Event.ID.MappingEnd) {
-                        val key = node(depth + 1) as? JsonPrimitive ?: throw IllegalArgumentException()
+                        val key = node() as? JsonPrimitive ?: throw IllegalArgumentException()
                         require(key.isString && key.content != "<<" && key.content !in fields)
-                        fields[key.content] = node(depth + 1)
+                        fields[key.content] = node()
                     }
                     expect(Event.ID.MappingEnd)
                     JsonObject(fields)
                 }
                 Event.ID.SequenceStart -> {
                     val values = mutableListOf<JsonElement>()
-                    while (peek().eventId != Event.ID.SequenceEnd) values.add(node(depth + 1))
+                    while (peek().eventId != Event.ID.SequenceEnd) values.add(node())
                     expect(Event.ID.SequenceEnd)
                     JsonArray(values)
                 }
