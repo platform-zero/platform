@@ -265,6 +265,31 @@ verify_qbt() {
     reply=$(edge_get "$host" "$ca" /api/v2/app/version "$header") || return 1
     [[ $reply =~ ^HTTP/1\.[01]\ 403 ]]
 }
+verify_erp() {
+    # Test the real Nginx -> Frappe route, not the static healthz. The private upstream cert is for `erp`.
+    local ip reply pong='^\{[[:space:]]*"message"[[:space:]]*:[[:space:]]*"pong"[[:space:]]*\}$'
+    ip=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-erp-web"}}{{.IPAddress}}{{end}}' p0v3-vm-erp) || return 1
+    [[ $ip =~ ^[0-9.]+$ ]] || return 1
+    reply=$(printf 'GET /api/method/ping HTTP/1.0\r\nHost: erp.p0.home.arpa\r\nConnection: close\r\n\r\n' |
+        timeout 12 openssl s_client -quiet -ignore_unexpected_eof -connect "$ip:8443" -servername erp -verify_hostname erp \
+          -verify_return_error -CAfile "$site/inputs/erp-ca.pem" 2>/dev/null) || return 1
+    [[ $reply =~ ^HTTP/1\.[01]\ 200 && ${reply#*$'\r\n\r\n'} =~ $pong ]] || return 1
+    # Read-only native SQL from the serving backend, using its normal protected site config.
+    # No retired login is retried; no SQL, grants, credentials or exception text leave the probe.
+    timeout 20 podman exec -i p0v3-vm-backend /home/frappe/frappe-bench/env/bin/python - >/dev/null 2>&1 <<'PY'
+import os, frappe
+os.chdir('/home/frappe/frappe-bench/sites')
+frappe.init(site='erp.private.invalid', sites_path=os.getcwd()); frappe.connect()
+try:
+    assert frappe.db.sql('SELECT CURRENT_USER(), DATABASE()')[0] == ('p0_erp@%', 'p0_erp')
+    assert frappe.db.sql("SHOW SESSION STATUS LIKE 'Ssl_cipher'")[0][1]
+    rows = sorted(r[0] for r in frappe.db.sql('SHOW GRANTS'))
+    assert len(rows) == 2 and rows[0].startswith('GRANT SELECT, INSERT, UPDATE, DELETE ON `p0_erp`.* TO ') and rows[1].startswith('GRANT USAGE ON *.* TO ')
+    assert not any('WITH GRANT OPTION' in r for r in rows)
+finally:
+    frappe.destroy()
+PY
+}
 check_caddy_binary() {
     # A version-only child, no network/volume/secret, with the selected API UID and original image ID.
     # A tagged effective file capability can cause EPERM before Caddy reads any configuration.
@@ -301,6 +326,10 @@ report_native() {
         if verify_qbt; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
     printf '%s native qbittorrent-session %s\n' "$prefix" "$state"
+    if [[ ${active[p0v3-vm-erp.service]-} == active && ${active[p0v3-vm-backend.service]-} == active ]]; then
+        if verify_erp; then state=verified; else state=failed; auth_ok=no; fi
+    else state=not-ready; fi
+    printf '%s native erp-serving-cutover %s\n' "$prefix" "$state"
 }
 
 report_custody() {

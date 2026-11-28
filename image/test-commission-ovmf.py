@@ -40,7 +40,7 @@ ROWS = re.compile(MARK + '(?:' + '|'.join((
     r'executable caddy (?:without-filecap|requires-filecap|unresolved)',
     r'custody openbao (?:not-ready|unverified|uninitialized-sealed|initialized-sealed|initialized-unsealed)',
     r'custody rss (?:no-handoff|native-disabled|unverified)',
-    r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session) (?:verified|failed|not-ready)',
+    r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session|erp-serving-cutover) (?:verified|failed|not-ready)',
     fr'trace {UNIT} (?:erp-native-site-install|schema|mastodon-redis-bridge|erp-redis-bridge):[0-9]{{1,5}}',
     fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain|perf-event|async-io|cpu-affinity|rpk-config|cache-access|database|privilege|executable)',
     fr'file {NAME} (?:release|site|fresh-env|site-pki|site-render) (?:ok|missing|unsafe|retired)',
@@ -98,7 +98,8 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
                  and set(files.values()) <= {'ok', 'retired'}
                  and (args.expect_units != 135 or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
                       MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
-                      MARK + 'native bookstack-grant verified', MARK + 'native qbittorrent-session verified'} <= set(rows)),
+                      MARK + 'native bookstack-grant verified', MARK + 'native qbittorrent-session verified',
+                      MARK + 'native erp-serving-cutover verified'} <= set(rows)),
                  f'{phase}: inconsistent readiness evidence; see {output}')
         else:
             need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
