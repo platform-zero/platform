@@ -5,7 +5,6 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.Base64
 import java.util.HexFormat
-import net.datamancy.appliance.contracts.readBounded
 
 /** Independently authenticated local BookStack. Do not supply an OIDC issuer or publish its listener. */
 internal object BookStackSite {
@@ -129,19 +128,14 @@ internal object BookStackSite {
         SiteCustody.checkPath(root.resolve("web"), 0, "rwxr-xr-x", dir = true)
         web.keys.forEach { name -> SiteCustody.checkPath(root.resolve("web/$name"), uid, "r--------") }
         SiteCustody.checkPath(root.resolve("admin-password"), uid, "r--------")
-        require(readBounded(root.resolve("admin-password"), 64).decodeToString().matches(Regex("[a-f0-9]{64}")))
-        val migrate = credentials(root, "migration")
-        val runtime = credentials(root, "runtime")
-        require(migrate.first != runtime.first && migrate.second == runtime.second)
+        for (name in listOf("migration.env", "runtime.env")) SiteCustody.checkPath(root.resolve(name), uid, "r--------")
     }
 
-    private fun credentials(root: Path, role: String): Pair<String, String> {
+    private fun password(root: Path, role: String): String {
         val path = root.resolve("$role.env")
         SiteCustody.checkPath(path, uid, "r--------")
         val raw = Files.readString(path)
-        val password = requireNotNull(Regex("(?m)^DB_PASSWORD=([0-9a-f]{64})$").find(raw)).groupValues[1]
-        val key = requireNotNull(Regex("(?m)^APP_KEY=base64:([A-Za-z0-9+/]{43}=)$").find(raw)).groupValues[1]
-        return password to key
+        return requireNotNull(Regex("(?m)^DB_PASSWORD=([0-9a-f]{64})$").find(raw)).groupValues[1]
     }
 
     private fun mark(root: Path, label: String) {
@@ -161,7 +155,7 @@ internal object BookStackSite {
         val owned = marked(root, "schema-owned")
         MariaSite.ready(root.parent.resolve("mariadb"), mariadbImage) // The migration actually uses the authenticated database.
         if (!owned) {
-            MariaSite.register(consumer, credentials(root, "migration").first, credentials(root, "runtime").first)
+            MariaSite.register(consumer, password(root, "migration"), password(root, "runtime"))
             mark(root, "schema-owned")
         }
         val ca = root.parent.resolve("mariadb/tls/ca.pem")

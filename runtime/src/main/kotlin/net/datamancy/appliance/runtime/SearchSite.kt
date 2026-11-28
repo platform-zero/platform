@@ -4,7 +4,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Base64
-import net.datamancy.appliance.contracts.readBounded
 
 /** A no-egress search projection. Only the health route is accessible without local guest custody. */
 internal object SearchSite {
@@ -87,11 +86,6 @@ internal object SearchSite {
         }
         val passwordFile = state.resolve("fixture-password")
         SiteCustody.checkPath(passwordFile, 0, "rw-------")
-        val password = readBounded(passwordFile, 65).decodeToString().removeSuffix("\n")
-        require(password.matches(Regex("[a-f0-9]{64}")) &&
-            readBounded(search.resolve("auth.sha256"), 65).decodeToString() == verifier(password)) {
-            "invalid search credential"
-        }
     }
 
     fun prepare(state: Path, image: String) = SiteCustody.prepare(state, marker, ::validate) { work ->

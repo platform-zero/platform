@@ -2,7 +2,6 @@ package net.datamancy.appliance.runtime
 
 import java.nio.file.Files
 import java.nio.file.Path
-import net.datamancy.appliance.contracts.readBounded
 
 internal object NotebookSite {
     private const val marker = "jupyter-notebook-local-v1\n"
@@ -20,6 +19,5 @@ internal object NotebookSite {
         SiteCustody.checkPath(state.resolve("work"), SiteCustody.SERVICE_UID, "rwx------", dir = true)
         val token = state.resolve("token")
         SiteCustody.checkPath(token, SiteCustody.SERVICE_UID, "r--------")
-        require(readBounded(token, 64).decodeToString().matches(Regex("[0-9a-f]{64}")))
     }
 }

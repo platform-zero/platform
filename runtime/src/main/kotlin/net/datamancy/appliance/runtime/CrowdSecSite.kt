@@ -3,7 +3,6 @@ package net.datamancy.appliance.runtime
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import net.datamancy.appliance.contracts.readBounded
 
 /** Pinned engine and its packaged Grok patterns, without guest hub downloads, firewall or forwarding. */
 internal object CrowdSecSite {
@@ -135,7 +134,6 @@ internal object CrowdSecSite {
         SiteCustody.checkPath(root.resolve("data/local-api.yaml"), uid, "rw-------")
         require(Files.isRegularFile(root.resolve("data/crowdsec.db"), NOFOLLOW_LINKS)) { "CrowdSec database missing" }
         SiteCustody.checkPath(root.resolve("reader-key"), 0, "rw-------")
-        require(readBounded(root.resolve("reader-key"), 128).decodeToString().matches(Regex("[a-zA-Z0-9_-]{24,128}")))
         for (name in configs.keys) SiteCustody.checkPath(root.resolve("config/$name"), 0, "rw-r--r--")
         SiteCustody.checkPath(root.resolve("logs/http.log"), 0, "rw-r--r--")
     }

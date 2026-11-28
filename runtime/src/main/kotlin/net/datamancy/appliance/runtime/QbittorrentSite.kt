@@ -6,7 +6,6 @@ import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
-import net.datamancy.appliance.contracts.readBounded
 
 internal object QbittorrentSite {
     private const val marker = "qbittorrent-local-v1\n"
@@ -27,7 +26,6 @@ internal object QbittorrentSite {
         SiteCustody.checkPath(work, 0, "rwx------", true)
         val password = work.resolve("operator-password")
         SiteCustody.checkPath(password, 0, "rw-------")
-        require(readBounded(password, 65).decodeToString().matches(Regex("[0-9a-f]{64}\n")))
         listOf("profile", "profile/qBittorrent", "downloads").forEach {
             SiteCustody.checkPath(work.resolve(it), SiteCustody.SERVICE_UID, "rwx------", dir = true)
         }

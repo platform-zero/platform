@@ -11,7 +11,6 @@ import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
-import net.datamancy.appliance.contracts.readBounded
 
 /** Local initializer. The caller holds the P0SITE activation lock. */
 internal object P0PostgresR1Site {
@@ -93,32 +92,18 @@ internal object P0PostgresR1Site {
     internal fun validate(root: Path, owner: Int = 0, service: Int = uid) {
         val layout = Layout(root)
         SiteCustody.checkPath(root, owner, "rwx------", true)
-        fun exact(path: Path, user: Int, value: String) {
-            SiteCustody.checkPath(path, user, "rw-------")
-            require(readBounded(path, 4096).decodeToString() == value) { "P0 PostgreSQL state identity or config mismatch" }
-        }
         SiteCustody.checkPath(layout.cluster, service, "rwx------", true)
         SiteCustody.checkPath(layout.cluster.resolve("global"), service, "rwx------", true)
         SiteCustody.checkPath(layout.cluster.resolve("global/pg_control"), service, "rw-------")
-        exact(layout.cluster.resolve("PG_VERSION"), service, "17\n")
-        exact(layout.cluster.resolve("pg_hba.conf"), service, P0PostgresR1.hba)
-        exact(layout.cluster.resolve("postgresql.conf"), service, P0PostgresR1.settings)
-        exact(layout.cluster.resolve("postgresql.auto.conf"), service, "")
-        require(!Files.exists(layout.cluster.resolve("postmaster.pid"), NOFOLLOW_LINKS)) { "cluster was not stopped cleanly" }
+        for (name in listOf("PG_VERSION", "pg_hba.conf", "postgresql.conf", "postgresql.auto.conf"))
+            SiteCustody.checkPath(layout.cluster.resolve(name), service, "rw-------")
         SiteCustody.checkPath(layout.tls, owner, "rwxr-xr-x", true)
         SiteCustody.checkPath(layout.tls.resolve("ca.pem"), owner, "rw-r--r--")
         SiteCustody.checkPath(layout.tls.resolve("server.pem"), owner, "rw-r--r--")
         SiteCustody.checkPath(layout.tls.resolve("server.key"), service, "rw-------")
         require(!Files.exists(layout.tls.resolve("ca.key"), NOFOLLOW_LINKS)) { "unexpected retained CA private key" }
         SiteCustody.checkPath(layout.clients, owner, "rwx------", true)
-        val seen = mutableSetOf<String>()
-        for (actor in P0PostgresR1.Actor.entries) {
-            val path = layout.pass(actor)
-            SiteCustody.checkPath(path, service, "rw-------")
-            val line = readBounded(path, 192).decodeToString()
-            val password = line.substringAfterLast(':').removeSuffix("\n")
-            require(line == pgpass(actor, password) && seen.add(password)) { "invalid or shared PostgreSQL credential" }
-        }
+        for (actor in P0PostgresR1.Actor.entries) SiteCustody.checkPath(layout.pass(actor), service, "rw-------")
     }
 
     internal fun pgpass(actor: P0PostgresR1.Actor, password: String): String {

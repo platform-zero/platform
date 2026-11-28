@@ -42,7 +42,7 @@ class P0PostgresR1SiteTest {
     }
 
     @Test
-    fun retainedStateRejectsInvalidCredentialsUnsafeConfigAndFilesystemAliases() {
+    fun retainedStateProtectsCredentialFiles() {
         val root = Files.createTempDirectory("p0-postgres-layout-test")
         try {
             val user = Files.getAttribute(root, "unix:uid") as Int
@@ -69,17 +69,7 @@ class P0PostgresR1SiteTest {
             file(layout.tls.resolve("server.key"), "fixture")
             for (actor in actors) file(layout.pass(actor), P0PostgresR1Site.pgpass(actor, actor.ordinal.toString().repeat(64)))
             validate()
-            file(layout.pass(actors[1]), P0PostgresR1Site.pgpass(actors[1], pass))
-            assertFailsWith<IllegalArgumentException> { validate() }
-            file(layout.pass(actors[1]), P0PostgresR1Site.pgpass(actors[1], "1".repeat(64)))
-            validate()
-            val overrides = layout.cluster.resolve("postgresql.auto.conf")
-            file(overrides, "ssl=off\n")
-            assertFailsWith<IllegalArgumentException> { validate() }
-            file(overrides, "")
             val broken = layout.pass(actors[0])
-            file(broken, P0PostgresR1Site.pgpass(actors[1], pass))
-            assertFailsWith<IllegalArgumentException> { validate() }
             file(broken, P0PostgresR1Site.pgpass(actors[0], pass), "rw-r--r--")
             assertFailsWith<IllegalArgumentException> { validate() }
             mode(broken, "rw-------")

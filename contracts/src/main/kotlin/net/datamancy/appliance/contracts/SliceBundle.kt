@@ -45,10 +45,6 @@ data class SliceBundle(
     }
 }
 
-fun readBounded(path: Path, size: Int): ByteArray = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(size + 1) }.also {
-    require(it.size <= size) { "oversized input: $path" }
-}
-
 fun sha256(path: Path): String {
     val digest = MessageDigest.getInstance("SHA-256")
     Files.newInputStream(path, NOFOLLOW_LINKS).use { stream ->

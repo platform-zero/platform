@@ -3,7 +3,6 @@ package net.datamancy.appliance.runtime
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import net.datamancy.appliance.contracts.readBounded
 
 /** A separate store. The legacy valkey unit, volume, listener and ABI are untouched. */
 internal object ValkeyConsumers {
@@ -47,7 +46,6 @@ internal object ValkeyConsumers {
         for (actor in actors) {
             val file = root.resolve("$actor.password")
             SiteCustody.checkPath(file, 0, "rw-------")
-            require(readBounded(file, 64).decodeToString().matches(Regex("[0-9a-f]{64}")))
         }
         for (file in listOf("server.conf", "users.acl"))
             SiteCustody.checkPath(root.resolve(file), SiteCustody.SERVICE_UID, "r--------")
