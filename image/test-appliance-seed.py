@@ -34,23 +34,24 @@ def preflight(parent, *, proof_gib=PROOF_GIB):
     free = require_space(parent, proof_gib)
     print(f'host available={free} bytes; disk reserve={RESERVE_GIB} GiB; '
           f'concurrent proof budget={proof_gib} GiB', flush=True)
+    def swap_io():
+        return {name: int(value) for name, value in (line.split() for line in Path('/proc/vmstat').read_text().splitlines()
+                if line.startswith(('pswpin ', 'pswpout ')))}
+
+    before = swap_io()
+    time.sleep(2)
+    after = swap_io()
     mem = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
     def kib(field):
         return int(mem[field].split()[0])
 
-    def swap_io():
-        return tuple(line for line in Path('/proc/vmstat').read_text().splitlines()
-                     if line.startswith(('pswpin ', 'pswpout ')))
-
-    before = swap_io()
-    time.sleep(2)
     idle = kib('SwapTotal') - kib('SwapFree')
     pressure = Path('/proc/pressure/memory').read_text().splitlines()
-    # Swap occupancy can persist long after pressure ends; report it, do not gate on it.
-    need(kib('MemAvailable') >= 8 * 1024**2
-         and len(before) == 2 and swap_io() == before
-         and len(pressure) == 2 and all('avg10=0.00 ' in line for line in pressure),
-         'need 8 GiB available memory, no observed swap I/O or recent memory pressure')
+    # Admission measurements detect current contention. Occupancy is telemetry, not evidence of I/O.
+    need(kib('MemAvailable') >= 8 * 1024**2, f'need 8 GiB available memory; MemAvailable={kib("MemAvailable")} KiB')
+    need(len(before) == 2 and after == before, f'need no observed swap I/O; counters {before} -> {after}')
+    need(len(pressure) == 2 and all('avg10=0.00 ' in line for line in pressure),
+         f'need no recent memory pressure; PSI={pressure}')
     print(f'host MemAvailable={kib("MemAvailable")} KiB; idle swap={idle} KiB; no observed swap I/O', flush=True)
 
 
