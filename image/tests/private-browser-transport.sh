@@ -7,10 +7,10 @@ umask 077
 export LC_ALL=C
 exec </dev/null >/dev/null 2>&1
 ulimit -c 0
-[[ $EUID == 0 && ( $# == 2 || $# == 5 ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && $6 == searxng ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
-if (( $# == 5 )); then
+if (( $# >= 5 )); then
     [[ $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[0-9]{1,5}$ ]]
     case $phase in first-use) op=I;; reboot|restore) op=V;; *) exit 1;; esac
 fi
@@ -150,6 +150,38 @@ mark handoff
 # Debian essential perl-base; no guest package installs. Wire: !BII header
 # (one ASCII opcode, stream ID, payload length); H/I/V handoff once (ID 0),
 # O open, D data, F half-close, R reset. The client cannot supply an address/command.
+# Opt-in lifecycle only: P/0 immediately follows I/V with three DER leaf
+# hashes (issuer, gateway, app), then one public Caddy CA. The pinned r10
+# generated-caddy.json uses internal issuance for gateway and app, but
+# mounts identity-web.pem for the issuer. Never try alternate authorities.
+public_pins=()
+if [[ ${6:-} == searxng ]]; then
+    root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+    end=$((SECONDS + 120))
+    until [[ -f $root && ! -L $root && -s $root && $(stat -c %s -- "$root") -le 8192 ]]; do
+        (( SECONDS < end )) || exit 1
+        sleep 1
+    done
+    cp -- "$root" "$private/caddy-ca.pem"
+    printf '%s\n' "$leaf" > "$private/public-pins"
+    for name in keycloak-auth.p0.home.arpa websearch.p0.home.arpa; do
+        until chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$name" \
+            -verify_hostname "$name" -verify_return_error -CAfile "$private/caddy-ca.pem" \
+            -no-CApath -no-CAstore </dev/null); do
+            (( SECONDS < end )) || exit 1
+            sleep 2
+        done
+        # verify_hostname alone can accept a wildcard or a CN.
+        printf '%s\n' "$chain" | openssl x509 -noout -ext subjectAltName |
+            tail -n +2 | tr ',' '\n' | awk -v san="DNS:$name" '$1 == san { found=1 } END { exit !found }'
+        pin=$(printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum)
+        [[ ${pin%% *} =~ ^[a-f0-9]{64}$ ]]
+        printf '%s\n' "${pin%% *}" >> "$private/public-pins"
+        unset chain
+    done
+    cat -- "$private/caddy-ca.pem" >> "$private/public-pins"
+    public_pins=("$private/public-pins")
+fi
 # Only classify messages from the selected container for this boot. Do not copy the
 # journal out: OAuth events may include session IDs, redirect URIs and client data.
 # These labels are diagnostics, never success assertions.
@@ -167,7 +199,7 @@ mark handoff
     done
 ) &
 mark relay
-/usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" <<'PERL'
+/usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" "${public_pins[@]}" <<'PERL'
 use strict;
 use warnings;
 use Fcntl qw(F_GETFL F_SETFL O_NONBLOCK);
@@ -176,7 +208,7 @@ use IO::Select;
 use IO::Socket::INET;
 use Socket qw(SHUT_WR);
 $SIG{PIPE} = 'IGNORE';
-my ($port, $ip, $handoff, $kind) = @ARGV;
+my ($port, $ip, $handoff, $kind, $public_pins) = @ARGV;
 $kind //= 'H'; # legacy raw PTY test
 my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/,
               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
@@ -211,6 +243,15 @@ sub take {
     die unless defined($data) && length($data) <= $chunk &&
         $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/;
     emit($kind, 0, $data);
+}
+if (defined $public_pins) {
+    die unless $kind eq 'I' || $kind eq 'V';
+    open my $in, '<:raw', $public_pins or die;
+    unlink $public_pins or die;
+    my $data = do {local $/; <$in>};
+    die unless defined($data) && length($data) <= $chunk &&
+        $data =~ /\A(?:[a-f0-9]{64}\n){3}-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n?\z/;
+    emit('P', 0, $data);
 }
 my $read = IO::Select->new($wire);
 my $write = IO::Select->new();

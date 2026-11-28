@@ -48,6 +48,21 @@ python3 image/test-private-browser-transport.py "$root_image" "$new_cycle_run" \
 
 If the source volume cannot also hold a full encrypted disk and independent restore, `--new-recovery-dir /absolute/private-parent/new-name` keeps only those recovery artifacts on a separate filesystem. The existing parent must be owned and mode `0700`, and the destination must not already exist. Treat it as sensitive: it includes the test recovery key and restored site.
 
+For a **new full guest** only, add `--searxng --runner-seconds 420` to the lifecycle command above. This does not replace the named Keycloak witness or introduce a command override. It adds an independent browser budget per boot and runs the SearXNG journey over the same relay, only after checking that phase's Keycloak witness. Omitting the flag keeps the original `H`/`I`/`V` handoffs and lifecycle behavior. Use an immutable, reviewed checkout and trusted local Chromium and Playwright installations; the opt-in path pins the first-party Python and Node runner closure and preserves the standalone Keycloak pin.
+
+- The compiler's `CanonicalGraphCaddyfile.guestPolicyTemplate()` selects the pinned `canonical/r10/generated-caddy.json`. `GuestIngressInputs` rebases the hosts and retains the `internal` issuer policy for `keycloak-auth` and `websearch`; `auth` is in the mounted-leaf set (`identity-web.pem`) and excluded from automatic issuance. The opt-in observer sends one bounded public frame after `I`/`V`: exact leaf DER hashes for those three served TLS names and the Caddy local public CA for the first two. It does not substitute that CA for the original identity CA. The browser runner preflights the fixed SNI names using the assigned CA, exact DNS SAN and DER pin before browser admission, then uses isolated NSS trust without a TLS bypass. Direct issuer requests recheck the pinned leaf before sending HTTP. Pins and CA bytes must match the first boot on reboot and restore.
+- The browser enters the real `websearch` GROUP route (not the `search` OpenSearch host), uses the enrolled owner's password and native TOTP via the stock gateway, and verifies the original identity with issuer UserInfo. It submits the native `otter` search and checks both visible title/link pairs, CSV refusal via GET and POST, and anonymous search redirection to a clean Keycloak login. It does not follow result links or test a signed-in non-group user. The original-results record stores a digest, not URLs or query traffic. Preserve all run material privately; a failed intent is not replayable.
+- Checked SearXNG records do not substitute for initializer settlement, clean shutdown, filesystem checks or independent cold restore. Historical QClient binding remains `not-established`; this is not an A12 or full-stack qualification result.
+
+Offline regression and synthetic browser tests (no VM):
+
+```sh
+bash image/tests/private-browser-searxng/run-local.sh "$short_private_scratch" \
+  "$chromium_elf" "$playwright_module" "$chromium_sha256"
+```
+
+Run this as the unprivileged owner. The harness uses a private loopback-only namespace and hides host `/tmp` and `/run`. The synthetic install/reboot/restore labels exercise TLS, a SQLite FTS fixture, sandboxed Chromium and evidence admission; they are **not** guest boots, real Keycloak/Caddy/SearXNG service checks or disk restores.
+
 ## Run and verify
 
 Boot the UEFI QCOW2 read-only with OVMF and a separate writable, partitionless ext4 raw disk labelled `P0SITE`. Use a **fresh** disposable disk for this pair, not a previous ABI slice or a production site's disk. No migration from old ABI storage is claimed. Keep the OCI cache, graph-declared volumes and site inputs on the site disk. On first boot the guest provisions private service inputs, including distinct random Valkey health and application credentials. No secrets are part of the root release or compiled bundle. This pair has no published port, credential in QEMU arguments, or public ingress. The HTTP request in the smoke test is made inside Caddy's container.

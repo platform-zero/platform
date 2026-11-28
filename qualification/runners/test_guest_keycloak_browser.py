@@ -269,6 +269,24 @@ for (const [name, invalid] of Object.entries({...base, redirect_uri:account + 'o
                     with self.assertRaises(RuntimeError):
                         runner.readback(trust, SITE, bearer)
 
+    def test_userinfo_failure_stage_never_contains_server_text_or_claims(self):
+        expected = {'sub': SUBJECT, 'preferred_username': runner.LOGIN, 'email': runner.EMAIL}
+        for responses, label in (
+            ([(403, b'untrusted response')], 'owner UserInfo HTTP 403'),
+            ([(200, b'{}')], 'owner UserInfo subject absent'),
+            ([(200, json.dumps({**expected, 'sub': 'untrusted subject'}).encode())], 'owner UserInfo subject mismatch'),
+            ([(200, json.dumps({'sub': SUBJECT}).encode())], 'owner UserInfo username absent'),
+            ([(200, json.dumps({**expected, 'email': 'untrusted email'}).encode())], 'owner UserInfo email mismatch'),
+            ([(200, json.dumps(expected).encode()), (200, b'untrusted')], 'anonymous UserInfo denial status'),
+            ([(200, json.dumps(expected).encode()), (403, SUBJECT.encode())], 'anonymous UserInfo identity disclosure'),
+        ):
+            stage = ['']
+            with self.subTest(label=label), patch.object(runner, 'native_get', side_effect=responses) as get:
+                with self.assertRaises(RuntimeError):
+                    runner.readback(object(), SITE, 'unit-bearer', stage)
+                self.assertEqual(get.call_count, len(responses))
+                self.assertEqual(stage, [label])
+
     def test_reviewed_helper_totp_known_sha256_vector(self):
         helper = runner.browser_helper()
         with patch.object(helper.time, 'time', return_value=59):

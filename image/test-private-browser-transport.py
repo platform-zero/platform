@@ -36,7 +36,9 @@ Keep the tree, run directory, Chromium and Playwright outside /tmp and /run,
 which are hidden by private tmpfs mounts in the browser namespace.
 The run contains disposable credentials, disk data and the recovery key; protect
 all of it. On failure retain intent and discard the site; never replay first-use.
-This is a Keycloak lifecycle witness, not full-stack qualification.
+Add --searxng to --lifecycle to also check the private SearXNG GROUP route
+in each boot, after the unchanged Keycloak witness. Neither witness establishes
+historical QClient binding or full-stack qualification.
 """
 
 import argparse
@@ -80,10 +82,24 @@ HANDOFF = {'legacy': b'H', 'first-use': b'I', 'reboot': b'V', 'restore': b'V'}
 HEX = rb'[a-f0-9]{64}'
 INIT_READY = b'P0-BROWSER native-initializers-settled'
 RUNNER = GUEST.parents[2] / 'qualification/runners/guest_keycloak_browser.py'
-RUNNER_SHA256 = 'd9a70fc833fb4f56ba31e22f1771c3170724187ccc9a6b2e4616716a21f7e9f2'
+RUNNER_SHA256 = 'bc63f8b237cf0867b985533267bce092a3aeef65b6ef1577fefaf26d11bb895b'
 COLD_TOOL = GUEST.parents[1] / 'cold-site.py'
 CREDENTIALS = ('replacement.txt', 'enrolled-totp.json')
 SITE_INPUTS = ('site.json', 'identity-ca.pem')
+SEARCH_PHASE = dict(zip(PHASES, ('install', 'reboot', 'restore')))
+SEARCH_HOSTS = (HOST, 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa')
+SEARCH_PIN_SECONDS = 140  # includes the guest's bounded TLS issuance wait
+SEARCH_RUNNER = RUNNER.with_name('guest_searxng.py')
+# Complete first-party executable closure (the Keycloak script, including its
+# embedded Node driver, retains the standalone lifecycle pin above).
+SEARCH_CODE = {
+    'guest_searxng.py': 'cd3de0de7d5f470d39795c82168ab9fc1f2bd86f0edf921c3c5897f8d4c8d013',
+    # Early admission uses the same transitive pin that Keycloak checks at runtime.
+    'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
+    'guest_https_relay.py': '22e2e1e978d05f74fa8cc34b29c327aba613e13fc3348161648bdaef8ebca6e6',
+    'guest_searxng.cjs': '8fe604ee91cfa5c3296bee91d2bcf7e92a0778a221713ed7c83db522208bffb7',
+    'guest_multi_origin.cjs': 'db25dc8e6a951d097e301b7d3d6619ddc0169c4eb24a1e7a216e6bae70e51215',
+}
 
 
 class TransportError(RuntimeError):
@@ -233,6 +249,69 @@ def fixture_fingerprints(work, phases):
             {name: sha(private_read(work / 'keycloak' / name)) for name in files})
 
 
+def accept_search_pins(root, phase, op, sid, data):
+    fields = data.split(b'\n', 3)
+    require(phase in PHASES and (op, sid) == (b'P', 0) and len(fields) == 4 and
+            all(re.fullmatch(HEX, pin) for pin in fields[:3]) and
+            len(fields[3]) <= 8192 and re.fullmatch(CERT, fields[3]), 'invalid SearXNG public pins frame')
+    caddy_ca = fields[3]
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        ctx.load_verify_locations(cadata=caddy_ca.decode('ascii'))
+    except ssl.SSLError:
+        raise TransportError('invalid SearXNG public CA') from None
+    require(ctx.cert_store_stats() == {'x509': 1, 'crl': 0, 'x509_ca': 1}, 'expected one public Caddy CA')
+    custody = json.loads(private_read(root / 'site-custody.json'))
+    identity_ca = private_read(root / 'keycloak/identity-ca.pem')
+    require(fields[0].decode() == custody['leafDerSha256'] and sha(identity_ca) == custody['site']['caSha256'],
+            'SearXNG issuer disagrees with original handoff')
+    endpoints = {host: {'authority': authority, 'caSha256': sha(ca), 'leafDerSha256': pin.decode()}
+                 for host, authority, ca, pin in zip(SEARCH_HOSTS, ('identity', 'caddy', 'caddy'),
+                                                     (identity_ca, caddy_ca, caddy_ca), fields)}
+    projection = record({'schemaVersion': 1, 'siteId': custody['siteId'], 'policySha256': custody['policySha256'],
+                         'subject': custody['site']['subject'], 'endpoints': endpoints})
+    records = root / 'searxng'
+    if phase == 'first-use':
+        records.mkdir(mode=0o700)
+        records.chmod(0o700)
+        private_file(records / 'caddy-ca.pem', caddy_ca)
+        private_file(records / 'relay-origins.json', projection)
+    else:
+        st = records.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700 and
+                private_read(records / 'caddy-ca.pem') == caddy_ca and
+                private_read(records / 'relay-origins.json') == projection, 'original SearXNG public pins changed')
+    witness_fresh(records, SEARCH_PHASE[phase])
+
+
+def search_fingerprints(root, phases):
+    records = root / 'searxng'
+    phases = tuple(SEARCH_PHASE[p] for p in phases)
+    require(all(absent(records / (p + '.failure-stage')) for p in phases), 'failed SearXNG phase')
+    names = ['caddy-ca.pem', 'relay-origins.json']
+    if phases:
+        names += ['source-oracle.json'] + [p + ext for p in phases for ext in ('.intent.json', '.result.json')]
+    return tuple(sha(private_read(records / name)) for name in names)
+
+
+def admit_search_code():
+    for path, expected in [(RUNNER, RUNNER_SHA256),
+                           *((SEARCH_RUNNER.with_name(name), pin) for name, pin in SEARCH_CODE.items())]:
+        require(path.is_file() and path.resolve(strict=True) == path and digest(path) == expected,
+                'expected the pinned SearXNG runner closure and Keycloak helper')
+
+
+def search_command(root, phase, native, operation):
+    admit_search_code()
+    require(phase in SEARCH_PHASE and len(native) == 13 and
+            native[:7] == ['/usr/bin/python3', '-IB', str(RUNNER), '--fixture', str(FIXTURE_ALIAS), '--phase', phase] and
+            native[7::2] == ['--chromium', '--chromium-sha256', '--playwright-module'],
+            'expected the named Keycloak lifecycle command')
+    return ['/usr/bin/python3', '-IB', str(SEARCH_RUNNER), operation, '--phase', SEARCH_PHASE[phase],
+            '--records', str(root / 'searxng'), '--fixture', str(FIXTURE_ALIAS if operation == 'run' else root / 'keycloak'),
+            '--keycloak-helper', str(RUNNER), '--keycloak-helper-sha256', RUNNER_SHA256, *native[7:]]
+
+
 async def frame(reader):
     op, stream, size = HEADER.unpack(await reader.readexactly(HEADER.size))
     require(size <= CHUNK, 'oversized virtio frame')
@@ -373,14 +452,18 @@ async def connect(path, seconds):
 
 
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False):
+    if searxng:
+        require(phase in PHASES and custody_root is not None, 'SearXNG requires a new named lifecycle')
+        search_command(custody_root, phase, command, 'run')  # before accepting credentials
     namespace_setup(work, outer_net)
     rx, tx = await connect(work / 'browser.sock', boot_budget)
     bridge = Bridge(rx, tx)
     receiver = runner_wait = None
     try:
         try:
-            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget)
+            # The opt-in observer collects pins before opening the handoff stream.
+            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
         require(op == HANDOFF[phase] and sid == 0, 'unexpected guest handoff kind')
@@ -390,6 +473,15 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             witness_fresh(fixture, phase)
         handoff(data, root, phase, policy_sha)
         del data
+        if searxng:
+            try:
+                pins = await asyncio.wait_for(frame(rx), 5)
+            except (TimeoutError, asyncio.IncompleteReadError):
+                raise TransportError('missing SearXNG public pins frame') from None
+            accept_search_pins(root, phase, *pins)
+            index = PHASES.index(phase)
+            before = search_fingerprints(root, PHASES[:index])
+            original_owner = fixture_fingerprints(root, PHASES[:index]) if index else None
         if phase != 'legacy':
             paths = (root / 'site-custody.json', *(fixture / n for n in (*SITE_INPUTS, 'replacement.txt')))
             sealed = tuple(sha(private_read(path)) for path in paths)
@@ -411,6 +503,26 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             require(runner_wait.result() == 0, 'browser runner failed; inspect its redacted result record')
             if phase != 'legacy':
                 require(sealed == tuple(sha(private_read(path)) for path in paths), 'named runner changed its inputs')
+            if searxng:
+                if phase == 'first-use':
+                    (fixture / 'initial.txt').unlink()
+                checked_witness(root, phase)
+                if original_owner is not None:
+                    require(original_owner == fixture_fingerprints(root, PHASES[:index]), 'named runner changed original owner custody')
+                owner = fixture_fingerprints(root, PHASES[:index + 1])
+                require(before == search_fingerprints(root, PHASES[:index]), 'named runner changed SearXNG inputs')
+                extra = search_command(root, phase, command, 'run')
+                proc = await asyncio.create_subprocess_exec(
+                    'unshare', '-U', '--map-user=1000', '--map-group=1000',
+                    'setpriv', '--no-new-privs', '--', *extra,
+                    cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                runner_wait = asyncio.create_task(proc.wait())
+                done, _ = await asyncio.wait((runner_wait, receiver, bridge.failure), timeout=runner_budget,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                require(runner_wait in done and receiver not in done and bridge.failure not in done and
+                        runner_wait.result() == 0, 'SearXNG browser failed, timed out or lost its relay')
+                require(owner == fixture_fingerprints(root, PHASES[:index + 1]) and absent(fixture / 'initial.txt') and
+                        before == search_fingerprints(root, PHASES[:index]), 'SearXNG changed original custody')
     finally:
         for task in (receiver, runner_wait):
             if task is not None:
@@ -545,7 +657,8 @@ def cold_copy(work, source, timeout):
 def cycle(args, image, browser, work, source, uuid, commission):
     root_id, root_hash = file_identity(image), digest(image)
     policy_sha = sha(commission)
-    prior = None
+    prior = search_prior = None
+    searxng = getattr(args, 'searxng', False)
     for index, phase in enumerate(PHASES):
         try:
             disk = source
@@ -560,6 +673,8 @@ def cycle(args, image, browser, work, source, uuid, commission):
             phase_dir.mkdir(mode=0o700)
             if prior is not None:
                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture changed before boot')
+            if search_prior is not None:
+                require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed before boot')
             witness_fresh(work / 'keycloak', phase)
             run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                       command, phase=phase, custody_root=work, policy_sha=policy_sha)
@@ -567,6 +682,11 @@ def cycle(args, image, browser, work, source, uuid, commission):
             if prior is not None:
                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture or prior evidence changed')
             prior = fixture_fingerprints(work, PHASES[:index + 1])
+            if searxng:
+                quiet(search_command(work, phase, command, 'check'), 'invalid SearXNG checked result', timeout=30)
+                if search_prior is not None:
+                    require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed')
+                search_prior = search_fingerprints(work, PHASES[:index + 1])
             require(file_identity(image) == root_id, 'release image changed')
             if phase == 'restore':
                 require(file_identity(source) == source_id and digest(source) == source_hash and digest(image) == root_hash,
@@ -574,6 +694,8 @@ def cycle(args, image, browser, work, source, uuid, commission):
             private_file(phase_dir / 'verified.json', record({'phase': phase, 'namedBrowserWitness': True,
                          'identityMatched': True, 'nativeInitializersSettled': True, 'policyInjected': index == 0,
                          'cleanShutdown': True, 'offlineFsck': True,
+                         **({'searxngGroupRouteWitness': True, 'historicalQClientBinding': 'not-established'}
+                            if searxng else {}),
                          **({'independentAuthenticatedByteExactRestore': True, 'sourceAndRootUnchanged': True}
                             if phase == 'restore' else {})}))
         except TransportError as exc:
@@ -581,6 +703,8 @@ def cycle(args, image, browser, work, source, uuid, commission):
         except Exception:
             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
+    if searxng:
+        print('Verified SearXNG guest journeys; historical QClient binding not established.')
 
 
 def launch(args, command):
@@ -605,6 +729,8 @@ def launch(args, command):
     if args.lifecycle:
         runner_command(args, browser, 'first-use')  # admit before touching a disk
         require(digest(browser) == args.chromium_sha256, 'selected Chromium SHA-256 did not match')
+        if getattr(args, 'searxng', False):
+            admit_search_code()
     require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
     require(1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 65536 and
             1 <= args.boot_seconds <= 14400 and 1 <= args.runner_seconds <= 14400 and
@@ -641,18 +767,28 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
           '-drive', f'if=virtio,format=qcow2,readonly=on,file={image}', '-drive', f'if=virtio,format=raw,file={disk}',
           '-device', 'virtio-serial-pci,id=browser_bus', '-chardev', f'socket,id=browser,path={serial},server=on,wait=off',
           '-device', 'virtserialport,bus=browser_bus.0,chardev=browser,name=p0.disposable.browser']
+    searxng = getattr(args, 'searxng', False)
+    require(not searxng or phase in PHASES, 'SearXNG requires a new named lifecycle')
     observer_seconds = args.boot_seconds + args.runner_seconds + 180
     observer_args = (args.boot_seconds,)
     if phase != 'legacy':
         observer_seconds += args.init_grace_seconds
+        if searxng:
+            observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
+        if searxng:
+            observer_args += ('searxng',)
     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
                       public_credentials={'p0-commission-v1': commission} if commission is not None else {},
                       import_credentials=('p0-commission-v1',) if commission is not None else ())
     ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
           sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
-    ns += (['--cycle-phase', str(custody_root), phase, policy_sha] if phase != 'legacy' else []) + command
+    if phase != 'legacy':
+        ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
+        if searxng:
+            ns += ['--searxng']
+    ns += command
     with subprocess.Popen(vm, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as guest:
         evidence, settled = set(), threading.Event()
         drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence, settled, phase), daemon=True)
@@ -705,6 +841,9 @@ def main():
             if command[:1] == ['--cycle-phase']:
                 root, phase, policy_sha, *command = command[1:]
                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
+                if command[:1] == ['--searxng']:
+                    options['searxng'] = True
+                    command = command[1:]
             asyncio.run(isolated(Path(work), net, Path(browser), int(boot), int(runner), command, **options))
             return 0
         class Parser(argparse.ArgumentParser):
@@ -724,6 +863,7 @@ def main():
         parser.add_argument('--shutdown-seconds', type=int, default=180)
         parser.add_argument('--site-gib', type=int, default=DEFAULT_SITE_GIB, choices=range(48, 97), metavar='48..96')
         parser.add_argument('--lifecycle', action='store_true', help='run the pinned three-phase Keycloak witness')
+        parser.add_argument('--searxng', action='store_true', help='also witness private SearXNG in the new guest lifecycle')
         parser.add_argument('--new-recovery-dir', type=Path, help='optional NEW directory under an owned mode-0700 parent for the encrypted archive, key and independent restore')
         parser.add_argument('--chromium-sha256')
         parser.add_argument('--playwright-module', type=Path)
@@ -732,6 +872,7 @@ def main():
         argv = sys.argv[1:]
         cut = argv.index('--') if '--' in argv else len(argv)
         args, command = parser.parse_args(argv[:cut]), argv[cut + 1:]
+        require(not args.searxng or args.lifecycle, 'SearXNG requires --lifecycle')
         if args.lifecycle:
             require(cut == len(argv) and args.chromium_sha256 and args.playwright_module,
                     'lifecycle requires Chromium SHA-256 and Playwright, and accepts no runner command')

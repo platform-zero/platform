@@ -1,0 +1,169 @@
+"""Offline opt-in boundary tests. No guest, real credentials or external sockets."""
+import asyncio
+from contextlib import asynccontextmanager
+import importlib.util
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import subprocess
+import sys
+import tempfile
+import tty
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'image'))
+spec = importlib.util.spec_from_file_location('transport', ROOT / 'image/test-private-browser-transport.py')
+tr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tr)
+
+
+class Integration(unittest.TestCase):
+    def test_requires_lifecycle_before_touching_inputs(self):
+        child = subprocess.run([sys.executable, '-B', tr.__file__, 'unused', 'unused', '--searxng',
+                                '--planka-notice', 'unused', '--browser', 'unused', '--', '/usr/bin/true'],
+                               capture_output=True)
+        self.assertEqual(child.returncode, 1)
+        self.assertIn(b'SearXNG requires --lifecycle', child.stderr)
+        self.assertEqual(child.stdout, b'')
+
+    def test_actual_compiler_adapter_authorities_and_group(self):
+        base = ROOT / 'graph/resources/fragments/v3/canonical/r10'
+        config = json.loads((base / 'generated-caddy.json').read_bytes())['apps']
+        internal, mounted = config['tls']['automation']['policies']
+        self.assertEqual(internal['issuers'], [{'module': 'internal'}])
+        for label in ('keycloak-auth', 'websearch'):
+            self.assertIn(label + '.datamancy.net', internal['subjects'])
+            self.assertNotIn(label + '.datamancy.net', mounted['subjects'])
+        self.assertIn('auth.datamancy.net', mounted['subjects'])
+        self.assertIn('/run/secrets/identity-web.pem',
+                      [cert['certificate'] for cert in config['tls']['certificates']['load_files']])
+        # This manifest is JSON-compatible; no external YAML dependency.
+        manifest = json.loads((base / 'manifest.yaml').read_bytes())
+        [route] = [r for m in manifest['integratedReference']['modules'] for r in m.get('privateRoutes', [])
+                   if r['host'] == 'websearch.datamancy.net']
+        self.assertEqual((route['policy'], route['groups'], route['process']), ('GROUP', 'admins|operators|agents', 'searxng-web'))
+
+    def test_every_first_party_executable_is_pinned(self):
+        tr.admit_search_code()
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            for source in (tr.RUNNER, *(tr.SEARCH_RUNNER.with_name(n) for n in tr.SEARCH_CODE)):
+                (root / source.name).write_bytes(source.read_bytes())
+            with patch.object(tr, 'RUNNER', root / tr.RUNNER.name), patch.object(tr, 'SEARCH_RUNNER', root / tr.SEARCH_RUNNER.name):
+                tr.admit_search_code()
+                for name in (tr.RUNNER.name, *tr.SEARCH_CODE):
+                    path = root / name
+                    raw = path.read_bytes()
+                    path.write_bytes(raw + b'\n')
+                    with self.assertRaisesRegex(tr.TransportError, 'pinned SearXNG runner closure'):
+                        tr.admit_search_code()
+                    path.write_bytes(raw)
+                    alias = path.with_suffix('.real')
+                    path.rename(alias)
+                    path.symlink_to(alias)
+                    with self.assertRaises(tr.TransportError):
+                        tr.admit_search_code()
+                    path.unlink()
+                    alias.rename(path)
+
+    def test_default_wire_has_no_prelude_opt_in_appends_after_I_or_V(self):
+        script = tr.GUEST.read_bytes().split(b"<<'PERL'\n", 1)[1].rsplit(b'\nPERL\n', 1)[0]
+        cert = b'-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n'
+        subject = b'12345678-1234-4abc-abcd-123456789abc\n'
+        pin = b'a' * 64 + b'\n'
+        prelude = pin * 3 + cert
+        for phase in tr.HANDOFF:
+            kind = tr.HANDOFF[phase]
+            if phase == 'legacy':
+                payload = pin + subject + cert
+            else:
+                payload = (pin if phase == 'first-use' else b'') + subject + pin * 2 + subject + cert
+            for opted in (False, True):
+                with self.subTest(phase=phase, opted=opted), tempfile.TemporaryDirectory() as directory:
+                    handoff = Path(directory) / 'handoff'
+                    handoff.write_bytes(payload)
+                    pins = Path(directory) / 'pins'
+                    pins.write_bytes(prelude)
+                    expected = tr.HEADER.pack(kind, 0, len(payload)) + payload
+                    if opted and phase != 'legacy':
+                        expected += tr.HEADER.pack(b'P', 0, len(prelude)) + prelude
+                    master, slave = pty.openpty()
+                    try:
+                        tty.setraw(slave)
+                        with subprocess.Popen(['perl', '-', os.ttyname(slave), '127.0.0.1', handoff, kind.decode(),
+                                               *([pins] if opted else [])], stdin=subprocess.PIPE,
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+                            try:
+                                child.stdin.write(script)
+                                child.stdin.close()
+                                got = b''
+                                while len(got) < len(expected):
+                                    self.assertTrue(select.select([master], [], [], 2)[0])
+                                    got += os.read(master, 16384)
+                                self.assertEqual(got, expected)
+                                self.assertFalse(select.select([master], [], [], 0.05)[0])
+                                if opted and phase == 'legacy':
+                                    self.assertNotEqual(child.wait(timeout=2), 0)
+                            finally:
+                                child.kill()
+                                child.wait()
+                    finally:
+                        os.close(master)
+                        os.close(slave)
+
+
+class WorkerOrder(unittest.IsolatedAsyncioTestCase):
+    async def test_search_only_after_checked_named_witness(self):
+        for opted, checked in [(False, False), (True, False), (True, True)]:
+            with self.subTest(opted=opted, checked=checked), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                (work / 'keycloak').mkdir()
+                (work / 'keycloak/initial.txt').touch()
+                events = []
+                native, extra = ['/native'], ['/extra']
+                failure = asyncio.get_running_loop().create_future()
+                async def receive():
+                    await asyncio.Future()
+
+                bridge = SimpleNamespace(failure=failure, close=AsyncMock(), accept=Mock(), receive=receive)
+
+                @asynccontextmanager
+                async def listener(*_, **__):
+                    yield SimpleNamespace(sockets=[SimpleNamespace(getsockname=lambda: (tr.LOOP, tr.PORT))])
+
+                def verify(*_):
+                    events.append('verified')
+                    self.assertFalse((work / 'keycloak/initial.txt').exists())
+                    if not checked:
+                        raise tr.TransportError('named witness rejected')
+
+                async def spawn(*argv, **_):
+                    events.append(argv[-1])
+                    return SimpleNamespace(wait=AsyncMock(return_value=0))
+
+                wire = AsyncMock(side_effect=[(b'I', 0, b''), (b'P', 0, b'')])
+                with patch.multiple(tr, namespace_setup=Mock(), connect=AsyncMock(return_value=(None, None)),
+                                    Bridge=Mock(return_value=bridge), frame=wire, handoff=Mock(),
+                                    runner_env=Mock(return_value={}), private_read=Mock(return_value=b''),
+                                    fixture_fingerprints=Mock(return_value=()), search_fingerprints=Mock(return_value=()),
+                                    accept_search_pins=Mock(), search_command=Mock(return_value=extra),
+                                    checked_witness=Mock(side_effect=verify)), \
+                     patch.object(tr.asyncio, 'start_server', AsyncMock(side_effect=listener)), patch.object(tr.asyncio, 'create_subprocess_exec', spawn):
+                    result = tr.isolated(work, 'unused', work / 'unused', 2, 2, native,
+                                         custody_root=work, phase='first-use', searxng=opted)
+                    if opted and not checked:
+                        with self.assertRaisesRegex(tr.TransportError, 'named witness rejected'):
+                            await result
+                    else:
+                        await result
+                    self.assertEqual(wire.await_count, 1 + opted)
+                    self.assertEqual(events, ['/native'] + (['verified'] if opted else []) + (['/extra'] if checked else []))
+
+
+if __name__ == '__main__':
+    unittest.main()

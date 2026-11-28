@@ -304,15 +304,29 @@ def issuer_discovery(trust):
     }.items()))
 
 
-def readback(trust, site, bearer):
+def readback(trust, site, bearer, stage=None):
+    if stage is None:
+        stage = ['']
+    # One request per principal. Persist only a fixed failing predicate, never
+    # the UserInfo document, identity fields, error description or bearer.
+    stage[0] = 'owner UserInfo HTTPS response'
     status, raw = native_get(trust, USERINFO, bearer)
+    if status != 200 and status in TOKEN_STATUSES:
+        stage[0] = f'owner UserInfo HTTP {status}'
     require(status == 200)
+    stage[0] = 'owner UserInfo JSON object'
     info = read_json(raw)
-    require(all(info.get(key) == value for key, value in {
-        'sub': site['subject'], 'preferred_username': LOGIN, 'email': EMAIL,
-    }.items()))
+    require(isinstance(info, dict))
+    for key, value, label in (('sub', site['subject'], 'subject'), ('preferred_username', LOGIN, 'username'),
+                              ('email', EMAIL, 'email')):
+        stage[0] = f'owner UserInfo {label} absent' if key not in info else f'owner UserInfo {label} mismatch'
+        require(info.get(key) == value)
+    stage[0] = 'anonymous UserInfo HTTPS response'
     status, raw = native_get(trust, USERINFO)
-    require(status in (401, 403) and all(value.encode() not in raw for value in (site['subject'], LOGIN, EMAIL)))
+    stage[0] = 'anonymous UserInfo denial status'
+    require(status in (401, 403))
+    stage[0] = 'anonymous UserInfo identity disclosure'
+    require(all(value.encode() not in raw for value in (site['subject'], LOGIN, EMAIL)))
 
 
 def empty_nss(databases):
@@ -625,7 +639,7 @@ def execute(root, fd, phase, browser, browser_sha, module, stage):
             stage[0] = 'native browser login'
             bearer = browser_journey(module, browser, helper, *creds, preserve, stage)
             stage[0] = 'credentialed and anonymous native readback'
-            readback(trust, site, bearer)
+            readback(trust, site, bearer, stage)
     stage[0] = 'result'
     save(helper, root, fd, phase + '.result.json', result_for(intent, intent_sha))
 
