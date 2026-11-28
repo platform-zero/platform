@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline lifecycle tests: no VM, container engine, Chromium, or network."""
 import base64
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
@@ -38,6 +38,11 @@ SUBJECT = b'12345678-1234-4abc-abcd-123456789abc'
 POLICY = b'public offline test notice'
 INITIAL = b'a' * 64
 LEAF = b'b' * 64
+ISSUER = b'P0-BROWSER stage issuer\n'
+SAMPLE = b'P0-BROWSER issuer-v1 sample 1 activating 3/7 1/0/4 present yes verified 5xx unconfirmed'
+SAMPLE_REPORT = ('Guest issuer wait sample 1: prepare=activating images-present/selected=3/7 '
+                 'init-started/completed/selected=1/0/4 caddy=present identity-web-ip=yes '
+                 'discovery-tls=verified discovery-http=5xx keycloak=unconfirmed\n')
 
 
 class Lifecycle(unittest.TestCase):
@@ -66,12 +71,12 @@ class Lifecycle(unittest.TestCase):
         (self.fixture / 'initial.txt').unlink()
         return ca
 
-    def fake_runner_records(self, phase):
+    def fake_runner_records(self, phase, account_ui=False):
         # Write using the real independent producer's contract; no browser invocation.
         with runner.fixture(self.fixture) as fd:
             site, _ = runner.site_inputs(fd)
             helper = runner.browser_helper()
-            intent = runner.intent_for(site, phase)
+            intent = runner.intent_for(site, phase, account_ui)
             intent_sha = runner.save(helper, self.fixture, fd, f'{phase}.intent.json', intent)
             if phase == 'first-use':
                 runner.save(helper, self.fixture, fd, 'enrolled-totp.json',
@@ -114,12 +119,35 @@ class Lifecycle(unittest.TestCase):
         with self.assertRaises(tr.TransportError):
             tr.witness_fresh(self.fixture, 'reboot')
 
+    def test_opt_in_demands_mode_bound_intent_and_both_dom_checks(self):
+        self.prepare_first_use()
+        self.fake_runner_records('first-use')
+        with self.assertRaises(tr.TransportError):
+            tr.checked_witness(self.work, 'first-use', account_ui=True)
+        self.fake_runner_records('reboot', account_ui=True)
+        tr.checked_witness(self.work, 'reboot', account_ui=True)
+        with self.assertRaises(tr.TransportError):
+            tr.checked_witness(self.work, 'reboot')
+        path = self.fixture / 'reboot.result.json'
+        result = json.loads(path.read_bytes())
+        for flag in ('ownerAccountUiRendered', 'anonymousAccountUiDenied'):
+            altered = {**result, 'checks': {k: v for k, v in result['checks'].items() if k != flag}}
+            path.write_bytes(tr.record(altered))
+            with self.assertRaises(tr.TransportError):
+                tr.checked_witness(self.work, 'reboot', account_ui=True)
+
     def test_runner_pin_and_phase_arguments(self):
         options = SimpleNamespace(chromium_sha256='a' * 64, playwright_module=self.work)
         for phase in tr.PHASES:
             cmd = tr.runner_command(options, Path('/usr/bin/chromium'), phase)
             self.assertEqual(cmd[:3], ['/usr/bin/python3', '-IB', str(tr.RUNNER)])
             self.assertEqual(cmd[cmd.index('--phase') + 1], phase)
+            options.account_ui_readback = True
+            strict = tr.runner_command(options, Path('/usr/bin/chromium'), phase)
+            self.assertEqual(strict, cmd + [tr.ACCOUNT_UI])
+            self.assertEqual(tr.search_command(self.work, phase, strict, 'run'),
+                             tr.search_command(self.work, phase, cmd, 'run'))
+            options.account_ui_readback = False
         with patch.object(tr, 'RUNNER_SHA256', 'f' * 64), self.assertRaises(tr.TransportError):
             tr.runner_command(options, Path('/usr/bin/chromium'), 'reboot')
 
@@ -267,6 +295,7 @@ class Lifecycle(unittest.TestCase):
                 unit = next(a.partition('service=')[2] for a in argv if 'extra-unit.p0-cold-observe.service=' in a)
                 decoded = base64.b64decode(unit)
                 self.assertEqual(b'ImportCredential=p0-commission-v1' in decoded, phase == 'first-use')
+                self.assertEqual(b' issuer-trace\n' in decoded, phase == 'first-use')
 
     def test_failed_worker_still_waits_for_init_before_powerdown(self):
         args = SimpleNamespace(memory_mib=512, cpus=1, boot_seconds=20, runner_seconds=20,
@@ -284,6 +313,145 @@ class Lifecycle(unittest.TestCase):
                              policy_sha=tr.sha(POLICY))
             self.assertEqual(order, ['grace', 'shutdown'])
             fsck.assert_not_called()
+
+    def issuer_console(self, data):
+        trace, evidence, settled = tr.IssuerTrace(), set(), threading.Event()
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            tr.watch_shutdown(io.BytesIO(data), evidence, settled, 'first-use', trace)
+            self.assertEqual(err.getvalue(), '')  # parser itself is silent
+            trace.report_failure()
+        self.assertEqual(evidence, set())
+        self.assertFalse(settled.is_set())
+        self.assertNotIn('issuer-v1', out.getvalue())
+        return err.getvalue()
+
+    def test_issuer_trace_exact_projection_and_bounded_history(self):
+        self.assertEqual(self.issuer_console(ISSUER + SAMPLE + b'\r\n' + tr.ISSUER_TIMEOUT + b'\n'),
+                         SAMPLE_REPORT + 'Guest issuer wait: timed out\n')
+        second = b'P0-BROWSER issuer-v1 sample 2 failed-timeout -/128 -/-/4 missing unknown unknown none ready'
+        last = SAMPLE.replace(b'sample 1 activating', b'sample 128 active')
+        result = self.issuer_console(ISSUER + SAMPLE + b'\n' + second + b'\n' + SAMPLE + b'\n' + last + b'\n' + last + b'\n')
+        self.assertEqual(result,
+                         'Guest issuer wait sample 2: prepare=failed-timeout images-present/selected=-/128 '
+                         'init-started/completed/selected=-/-/4 caddy=missing identity-web-ip=unknown '
+                         'discovery-tls=unknown discovery-http=none keycloak=ready\n' +
+                         SAMPLE_REPORT.replace('sample 1:', 'sample 128:').replace('prepare=activating', 'prepare=active'))
+        self.assertEqual(self.issuer_console(ISSUER + tr.ISSUER_TIMEOUT + b'\n' + SAMPLE + b'\n'),
+                         'Guest issuer wait: timed out\n')
+
+    def test_issuer_trace_rejects_mixed_torn_and_out_of_range_lines(self):
+        for bad in (SAMPLE, SAMPLE + b'\r', SAMPLE + b'\r\r\n', SAMPLE[:-1] + b'\n',
+                    SAMPLE.replace(b'present', b'10.0.0.1') + b'\n',
+                    SAMPLE.replace(b'issuer-v1', b'issuer-v2') + b'\n',
+                    SAMPLE.replace(b' 1 ', b' 01 ') + b'\n', SAMPLE.replace(b' 1 ', b' 129 ') + b'\n',
+                    SAMPLE.replace(b'3/7', b'8/7') + b'\n', SAMPLE.replace(b'3/7', b'0/129') + b'\n',
+                    SAMPLE.replace(b'3/7', b'0/-') + b'\n', SAMPLE.replace(b'1/0/4', b'1/-/4') + b'\n',
+                    SAMPLE.replace(b'5xx', b'2000') + b'\n', SAMPLE.replace(b'verified', b'unknown') + b'\n',
+                    SAMPLE.replace(b'present', b'missing') + b'\n',
+                    b'journal prefix ' + SAMPLE + b'\n', SAMPLE + b' secret\n',
+                    SAMPLE + b' System Power Off\n', b'System Power Off ' + SAMPLE + b'\n',
+                    SAMPLE + b' Unmounted var-lib-p0.mount - /var/lib/p0.\n',
+                    SAMPLE + b'\r' + tr.INIT_READY + b'\n', SAMPLE + b'\x00\n',
+                    b'x' * 16384 + SAMPLE + b'\n', SAMPLE + b'x' * 16384 + b'\n', tr.ISSUER_TIMEOUT,
+                    tr.ISSUER_TIMEOUT + b' System Power Off\n'):
+            with self.subTest(bad=bad[:160]):
+                self.assertEqual(self.issuer_console(ISSUER + bad), '')
+        self.assertEqual(self.issuer_console(SAMPLE + b'\n' + ISSUER), '')
+        self.assertEqual(self.issuer_console(ISSUER + SAMPLE + b'\nP0-BROWSER stage subject\n' + SAMPLE + b'\n'), '')
+        self.assertEqual(self.issuer_console(ISSUER + b'x' * 16384 + SAMPLE + b'\n' + SAMPLE + b'\n'), SAMPLE_REPORT)
+
+    def test_issuer_trace_failure_only_and_opt_out(self):
+        args = SimpleNamespace(memory_mib=512, cpus=1, boot_seconds=20, runner_seconds=20,
+                               init_grace_seconds=1, shutdown_seconds=1)
+        for rc, disabled in ((0, False), (1, False), (1, True)):
+            with self.subTest(rc=rc, disabled=disabled):
+                args.no_issuer_trace = disabled
+                serial = ISSUER + SAMPLE + b'\nUnmounted var-lib-p0.mount - /var/lib/p0.\nSystem Power Off\n'
+                guest = SimpleNamespace(stdout=io.BytesIO(serial), poll=lambda: None)
+                witness = SimpleNamespace(returncode=rc, poll=lambda: rc)
+                procs = [unittest.mock.MagicMock(__enter__=lambda *_, p=proc: p) for proc in (guest, witness)]
+                out, err = io.StringIO(), io.StringIO()
+                with patch.object(tr.shutil, 'copyfile'), patch.object(tr.subprocess, 'Popen', side_effect=procs) as popen, \
+                        patch.object(tr, 'stop'), patch.object(tr, 'fsck') as fsck, redirect_stdout(out), redirect_stderr(err):
+                    call = lambda: tr.run_phase(args, self.work / 'root.qcow2', Path('/chromium'), self.work,
+                                                self.work / 'site.raw', PID.decode(), POLICY, ['/synthetic'])
+                    if rc:
+                        with self.assertRaisesRegex(tr.TransportError, 'private browser witness failed'):
+                            call()
+                        fsck.assert_not_called()
+                    else:
+                        call()
+                        fsck.assert_called_once()
+                    vm = popen.call_args_list[0].args[0]
+                unit = next(a.partition('service=')[2] for a in vm if 'extra-unit.p0-cold-observe.service=' in a)
+                self.assertEqual(b' issuer-trace\n' in base64.b64decode(unit), not disabled)
+                self.assertEqual(out.getvalue(), 'Guest legacy: issuer\n')
+                self.assertEqual(err.getvalue(), SAMPLE_REPORT if rc and not disabled else '')
+
+    def test_guest_issuer_sample_projects_only_fixed_fields(self):
+        guest = tr.GUEST.read_text()
+        helpers = guest[guest.index('initializer_plan() {'):guest.index('\nwatcher=')]
+        probe = guest[guest.index('identity_ip() {'):guest.index('\nmark issuer')]
+        probe = probe.replace('/usr/share/p0', '"$BUNDLE"').replace(' > /dev/ttyS0', '')
+        bundle, state = self.work / 'bundle', self.work / 'initializers'
+        bundle.mkdir()
+        state.mkdir()
+        state.chmod(0o700)
+        one, two, extra = 'a' * 64, 'b' * 64, 'c' * 64
+        manifest = bundle / 'images.tsv'
+        manifest.write_text(f'one.oci\t{one}\ntwo.oci\t{two}\n')
+        plan = f'p0v3-vm-one\t{one}\np0v3-vm-two\t{two}\n'
+        (bundle / 'initializers.tsv').write_text(plan)
+        (state / 'plan.tsv').write_text(plan)
+        (state / 'plan.tsv').chmod(0o400)
+        receipt = state / 'p0v3-vm-one.started'
+        receipt.write_text(one + '\n')
+        receipt.chmod(0o600)
+        wrong = state / 'p0v3-vm-two.completed'
+        wrong.write_text(extra + '\n')
+        wrong.chmod(0o600)
+        stubs = r'''
+        timeout() {
+            if [[ $1 == -k ]]; then shift 3; else shift; fi
+            case "$1:$3" in
+                systemctl:--no-pager) printf '%s\n' "$STATUS";;
+                podman:images) printf '%s' "$IMAGES";;
+                podman:container) return 1;;
+                podman:inspect) printf '10.5.6.7\n';;
+                bash:*) [[ $KC_LINE =~ ${!#} ]];;
+                *) exit 99;;
+            esac
+        }
+        stat() {
+            local format=${2//%u:%g/0:0}
+            shift 2
+            /usr/bin/stat -c "$format" "$@"
+        }
+        '''
+        def sample(**changes):
+            env = dict(os.environ, BUNDLE=str(bundle), site=str(self.work), STATUS='ActiveState=failed\nResult=timeout',
+                       IMAGES=f'sha256:{one}\n{one}\n{extra}\n', HTTP='HTTP/1.1 503 text\r\nraw body',
+                       KC_LINE='HTTP/1.1 200 OK\r')
+            env.update(changes)
+            script = 'set -euo pipefail\nexport LC_ALL=C\n' + stubs + helpers + '\n' + probe + '''
+            caddy=present network=yes tls=verified http=none
+            http_class "$HTTP"
+            trace_sample 1
+            '''
+            result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, check=True, timeout=5)
+            self.assertEqual(result.stderr, b'')
+            return result.stdout
+
+        prefix = b'\nP0-BROWSER issuer-v1 sample 1 '
+        self.assertEqual(sample(), prefix + b'failed-timeout 1/2 1/0/2 present yes verified 5xx ready\n')
+        self.assertEqual(sample(STATUS='ActiveState=activating', IMAGES=one, HTTP='HTTP/1.1 2000 BAD\r\n',
+                                KC_LINE='HTTP/1.1 2000 BAD\r'),
+                         prefix + b'activating -/2 1/0/2 present yes verified none unconfirmed\n')
+        (state / 'plan.tsv').unlink()
+        manifest.write_text(f'one.oci\t{one}')  # torn manifest must not produce a count
+        self.assertEqual(sample(STATUS='ActiveState=active', HTTP='HTTP/1.1 200 OK\r\n'),
+                         prefix + b'active -/- -/-/2 present yes verified 200 ready\n')
 
     def test_only_known_complete_progress_once_no_sensitive_suffix(self):
         from contextlib import redirect_stdout

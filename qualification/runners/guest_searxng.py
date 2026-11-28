@@ -38,8 +38,10 @@ def record(data):
 
 def original_owner(identity, fd, site, *, enrolled):
     identity.absent(fd, 'initial.txt', 'first-use.failure-stage')
-    intent = identity.intent_for(site, 'first-use')
     raw = identity.private(fd, 'first-use.intent.json')
+    # Both predecessor contracts are exact; the transport enforces its selected mode.
+    intent = identity.intent_for(site, 'first-use',
+                                 identity.read_json(raw).get('accountUiReadback') is True)
     digest = identity.sha(raw)
     need(raw == record(intent) and identity.private(fd, 'first-use.result.json') ==
          record(identity.result_for(intent, digest)))

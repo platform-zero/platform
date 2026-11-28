@@ -171,9 +171,10 @@ def site_inputs(fd):
     return site, ca
 
 
-def intent_for(site, phase):
+def intent_for(site, phase, account_ui=False):
     return {'schemaVersion': 1, 'phase': phase, 'issuer': ISSUER,
-            **{key: site[key] for key in ('subject', 'ownerLogin', 'ownerEmail', 'caSha256')}}
+            **{key: site[key] for key in ('subject', 'ownerLogin', 'ownerEmail', 'caSha256')},
+            **({'accountUiReadback': True} if account_ui else {})}
 
 
 def result_for(intent, intent_sha):
@@ -181,11 +182,13 @@ def result_for(intent, intent_sha):
     return {**intent, 'intentSha256': intent_sha, 'evidence': 'native-chromium',
             'checks': {'tlsSiteCa': True, 'credentialedUserinfo': True, 'anonymousUserinfoDenied': True,
                        'anonymousLoginRequired': True,
+                       **({'ownerAccountUiRendered': True, 'anonymousAccountUiDenied': True}
+                          if intent.get('accountUiReadback') is True else {}),
                        **({'requiredPasswordChange': True, 'nativeTotpEnrollment': True} if first else
                           {'freshPasswordAndTotpSignIn': True})}}
 
 
-def credentials(fd, site, phase):
+def credentials(fd, site, phase, account_ui=False):
     absent(fd, phase + '.intent.json', phase + '.result.json')
     password = private(fd, 'replacement.txt').decode('ascii')
     require(re.fullmatch(HEX + '\n', password))
@@ -198,7 +201,7 @@ def credentials(fd, site, phase):
         return initial[1], password, None
     # Never load the retired credential on reboot/restore. Require the original
     # successful witness, not just the existence of password and TOTP files.
-    original = intent_for(site, 'first-use')
+    original = intent_for(site, 'first-use', account_ui)
     raw = private(fd, 'first-use.intent.json')
     require(read_json(raw) == original and
             read_json(private(fd, 'first-use.result.json')) == result_for(original, sha(raw)))
@@ -356,6 +359,29 @@ function accountQuery(q, account) {
         challenges.length === 1 && /^[A-Za-z0-9_-]{43}$/.test(challenges[0]);
 }
 '''
+ACCOUNT_DOM = r'''
+// Evaluate only fixed predicates on the live DOM. No values leave the page.
+function ownerProfile({account, username, email}) {
+    const visible = el => el.getBoundingClientRect().width > 0 &&
+        el.getBoundingClientRect().height > 0 && getComputedStyle(el).visibility === 'visible';
+    return location.href === account && !!document.querySelector('[data-testid="page-heading"]') &&
+        [...document.forms].some(form => [['username', username], ['email', email]].every(([name, value]) => {
+            const fields = form.querySelectorAll(`input[name="${name}"]:not([type="hidden"])`);
+            return fields.length === 1 && visible(fields[0]) && fields[0].value === value;
+        }));
+}
+function anonymousDisclosure({username, email}) {
+    const text = document.body.innerText.toLowerCase();
+    return [username, email].some(value => text.includes(value.toLowerCase()) ||
+        [...document.querySelectorAll('input')].some(input => input.value.toLowerCase().includes(value.toLowerCase())));
+}
+'''
+ACCOUNT_UI_OUTCOMES = {
+    'rendered': 'native account UI rendered',
+    'profile-401': 'native account profile API unauthorized',
+    'profile-403': 'native account profile API forbidden',
+    'not-rendered': 'native account UI original controls not rendered',
+}
 BROWSER_DRIVER = r'''
 'use strict';
 const [modulePath, binary, mode, issuer] = process.argv.slice(1);
@@ -394,7 +420,7 @@ async function formFor(page, selector, action, execution) {
         (execution === undefined || only(target.searchParams, 'execution', execution)));
     return form;
 }
-''' + ACCOUNT_QUERY_GUARD + r'''
+''' + ACCOUNT_QUERY_GUARD + ACCOUNT_DOM + r'''
 async function loginForm(page) {
     await page.goto(account, {waitUntil: 'domcontentloaded', timeout: 30000});
     await page.waitForURL(url => permitted(url.href) && url.pathname === new URL(oidc + 'auth').pathname,
@@ -420,7 +446,15 @@ async function run() {
             throw new Error('unexpected prior Chromium trust');
         }
         need(mode === 'login');
-        const {username, password, replacement} = await receive();
+        const {username, password, replacement, email} = await receive();
+        const dom = {account, username, email};
+        let profileStatus;
+        if (email !== undefined) page.on('response', response => {
+            const url = new URL(response.url());
+            if (url.origin === realm.origin && url.pathname === new URL(account).pathname &&
+                only(url.searchParams, 'userProfileMetadata', 'true') && response.request().method() === 'GET' &&
+                response.request().resourceType() === 'fetch') profileStatus = response.status();
+        });
         let form = await loginForm(page);
         await form.locator('input[name=username]').fill(username);
         await form.locator('input[name=password]').fill(password);
@@ -502,16 +536,27 @@ async function run() {
         failureStage = 'token-body';
         const token = await reply.json();
         need(token.token_type.toLowerCase() === 'bearer' && typeof token.access_token === 'string');
+        let ownerUi;
+        if (email !== undefined) {
+            // Do not navigate elsewhere, fetch a substitute profile or retry authentication.
+            const rendered = await page.waitForFunction(ownerProfile, dom, {timeout: 12000})
+                .then(handle => handle.dispose().then(() => true), () => false);
+            ownerUi = rendered && profileStatus === 200 ? 'rendered' :
+                profileStatus === 401 ? 'profile-401' : profileStatus === 403 ? 'profile-403' : 'not-rendered';
+        }
         failureStage = 'owner-close';
         await ctx.close();
         failureStage = 'anonymous-login';
         const anonymous = await context(browser);
-        const denied = await loginForm(await anonymous.newPage());
+        const anonymousPage = await anonymous.newPage();
+        const denied = await loginForm(anonymousPage);
         failureStage = 'anonymous-field';
         need(await denied.locator('input[name=username]').inputValue() === '');
+        const anonymousUi = email === undefined ? undefined :
+            await anonymousPage.evaluate(anonymousDisclosure, dom) ? 'disclosed' : 'denied';
         await anonymous.close();
         failureStage = 'browser-close';
-        return {bearer: token.access_token};
+        return {bearer: token.access_token, ownerUi, anonymousUi};
     } finally {
         await browser.close();
     }
@@ -569,9 +614,10 @@ def browser_pipe(module, browser, mode):
             raise
 
 
-def browser_journey(module, browser, helper, password, replacement, seed, preserve_seed, stage):
+def browser_journey(module, browser, helper, password, replacement, seed, preserve_seed, stage, account_ui=False):
     with browser_pipe(module, browser, 'login') as pipe:
-        pipe.send({'username': LOGIN, 'password': password, 'replacement': replacement})
+        pipe.send({'username': LOGIN, 'password': password, 'replacement': replacement,
+                   **({'email': EMAIL} if account_ui else {})})
         prompt = pipe.receive(timeout=130)
         if replacement is not None:
             stage[0] = 'TOTP custody'
@@ -587,14 +633,25 @@ def browser_journey(module, browser, helper, password, replacement, seed, preser
         stage[0] = 'native TOTP and anonymous browser denial'
         result = pipe.receive(timeout=125)
         stage[0] = failure_label(result, stage[0])
-        require(set(result) == {'bearer'} and isinstance(result['bearer'], str))
-        return result['bearer']
+        expected = {'bearer', 'ownerUi', 'anonymousUi'} if account_ui else {'bearer'}
+        require(set(result) == expected and isinstance(result['bearer'], str))
+        if account_ui:
+            require(isinstance(result['ownerUi'], str) and result['ownerUi'] in ACCOUNT_UI_OUTCOMES and
+                    result['anonymousUi'] in ('denied', 'disclosed'))
+        return result
 
 
-def execute(root, fd, phase, browser, browser_sha, module, stage):
+def require_account_ui(result, stage):
+    stage[0] = 'native anonymous account UI identity disclosure'
+    require(result['anonymousUi'] == 'denied')
+    stage[0] = ACCOUNT_UI_OUTCOMES[result['ownerUi']]
+    require(result['ownerUi'] == 'rendered')
+
+
+def execute(root, fd, phase, browser, browser_sha, module, stage, account_ui=False):
     stage[0] = 'fixture'
     site, ca = site_inputs(fd)
-    creds = credentials(fd, site, phase)
+    creds = credentials(fd, site, phase, account_ui)
     require(browser.is_absolute() and browser.resolve(strict=True) == browser and browser.is_file() and
             re.fullmatch(HEX, browser_sha) and os.access(browser, os.X_OK))
     with browser.open('rb') as stream:
@@ -602,7 +659,7 @@ def execute(root, fd, phase, browser, browser_sha, module, stage):
         stream.seek(0)
         require(hashlib.file_digest(stream, 'sha256').hexdigest() == browser_sha)
     helper = browser_helper()
-    intent = intent_for(site, phase)
+    intent = intent_for(site, phase, account_ui)
     # Profiles, NSS and short Chromium sockets live on the transport's private /tmp tmpfs.
     # Only the fixture, original intent, credentials and results belong on durable storage.
     with tempfile.TemporaryDirectory(prefix='p0b-', dir='/tmp') as temp:
@@ -637,9 +694,11 @@ def execute(root, fd, phase, browser, browser_sha, module, stage):
                      {'seed': seed, 'firstUseIntentSha256': intent_sha})
 
             stage[0] = 'native browser login'
-            bearer = browser_journey(module, browser, helper, *creds, preserve, stage)
+            result = browser_journey(module, browser, helper, *creds, preserve, stage, account_ui)
             stage[0] = 'credentialed and anonymous native readback'
-            readback(trust, site, bearer, stage)
+            readback(trust, site, result['bearer'], stage)
+            if account_ui:
+                require_account_ui(result, stage)
     stage[0] = 'result'
     save(helper, root, fd, phase + '.result.json', result_for(intent, intent_sha))
 
@@ -658,6 +717,8 @@ def main():
     parser.add_argument('--chromium-sha256', required=True, help='independently selected ELF byte SHA256')
     parser.add_argument('--playwright-module', type=Path, required=True,
                         help='canonical directory of existing trusted Node Playwright (>=1.48)')
+    parser.add_argument('--account-ui-readback', action='store_true',
+                        help='require stock owner profile controls and fresh-context DOM denial in every phase')
     args = parser.parse_args()
     os.umask(0o077)
     stage = ['local admission']
@@ -672,7 +733,8 @@ def main():
         with fixture(args.fixture) as fd:
             absent(fd, args.phase + '.intent.json', args.phase + '.result.json', args.phase + '.failure-stage')
             try:
-                execute(args.fixture, fd, args.phase, args.chromium, args.chromium_sha256, args.playwright_module, stage)
+                execute(args.fixture, fd, args.phase, args.chromium, args.chromium_sha256,
+                        args.playwright_module, stage, args.account_ui_readback)
             except (Exception, KeyboardInterrupt):
                 # The offline transport discards runner stderr. Retain only the fixed local stage,
                 # never a browser error, request URL, form field, cookie, userinfo or TOTP value.

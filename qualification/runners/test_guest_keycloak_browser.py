@@ -168,6 +168,78 @@ for (const [name, invalid] of Object.entries({...base, redirect_uri:account + 'o
 '''
         subprocess.run(['/usr/bin/node', '-e', guard], check=True, timeout=10)
 
+    def test_stock_dom_predicates_reject_shell_wrong_values_and_hidden_controls(self):
+        script = runner.ACCOUNT_DOM + r'''
+const assert = require('node:assert/strict');
+const dom = {account: 'https://fixture.invalid/account/', username: 'original', email: 'owner@fixture.invalid'};
+const field = (value, hidden = false) => ({value, getBoundingClientRect: () => ({width: 10, height: hidden ? 0 : 10})});
+const login = field(dom.username), mail = field(dom.email);
+let fields = {'input[name="username"]:not([type="hidden"])': [login],
+              'input[name="email"]:not([type="hidden"])': [mail]};
+global.location = {href: dom.account};
+global.getComputedStyle = () => ({visibility: 'visible'});
+global.document = {forms: [], body: {innerText: 'Sign in'}, querySelector: () => ({}), querySelectorAll: () => []};
+assert.equal(ownerProfile(dom), false);
+document.forms = [{querySelectorAll: selector => fields[selector]}];
+assert.equal(ownerProfile(dom), true);
+location.href += 'elsewhere';
+assert.equal(ownerProfile(dom), false);
+location.href = dom.account;
+fields['input[name="username"]:not([type="hidden"])'] = [field('another')];
+assert.equal(ownerProfile(dom), false);
+fields['input[name="username"]:not([type="hidden"])'] = [field(dom.username, true)];
+assert.equal(ownerProfile(dom), false);
+fields['input[name="username"]:not([type="hidden"])'] = [login, login];
+assert.equal(ownerProfile(dom), false);
+assert.equal(anonymousDisclosure(dom), false);
+document.querySelectorAll = () => [mail];
+assert.equal(anonymousDisclosure(dom), true);
+document.querySelectorAll = () => [];
+document.body.innerText = dom.username.toUpperCase();
+assert.equal(anonymousDisclosure(dom), true);
+'''
+        subprocess.run(['/usr/bin/node', '-e', script], check=True, timeout=10)
+
+    def test_dom_mode_requires_exact_predecessor_and_both_dom_predicates(self):
+        intent = runner.intent_for(SITE, 'first-use', True)
+        raw = self.put('first-use.intent.json', intent).read_bytes()
+        self.put('first-use.result.json', runner.result_for(intent, runner.sha(raw)))
+        self.put('enrolled-totp.json', {'seed': DUMMY_SEED, 'firstUseIntentSha256': runner.sha(raw)})
+        (self.root / 'initial.txt').unlink()
+        with runner.fixture(self.root) as fd:
+            self.assertEqual(runner.credentials(fd, SITE, 'reboot', True), (REPLACEMENT, None, DUMMY_SEED))
+            with self.assertRaises(RuntimeError):
+                runner.credentials(fd, SITE, 'reboot')
+        for owner in runner.ACCOUNT_UI_OUTCOMES:
+            for anonymous in ('denied', 'disclosed'):
+                packet = {'ownerUi': owner, 'anonymousUi': anonymous}
+                if owner == 'rendered' and anonymous == 'denied':
+                    runner.require_account_ui(packet, [''])
+                else:
+                    with self.subTest(packet=packet), self.assertRaises(RuntimeError):
+                        runner.require_account_ui(packet, [''])
+
+    def test_opt_in_refusal_runs_native_readback_but_does_not_commit_result(self):
+        from contextlib import nullcontext
+
+        binary = self.put('binary', b'\x7fELF offline test only', mode=0o700)
+        stage = ['']
+        packet = {'bearer': 'offline-only', 'ownerUi': 'profile-401', 'anonymousUi': 'denied'}
+        with runner.fixture(self.root) as fd, \
+                patch.object(runner, 'bind_namespace'), patch.object(runner, 'trust_context'), \
+                patch.object(runner, 'local_command'), patch.object(runner, 'issuer_discovery'), \
+                patch.object(runner, 'empty_nss'), patch.object(runner, 'install_ca'), \
+                patch.object(runner, 'browser_pipe', return_value=nullcontext(Mock(**{'receive.return_value': {'untrusted': True}}))), \
+                patch.object(runner, 'browser_journey', return_value=packet) as browser, \
+                patch.object(runner, 'readback') as readback:
+            with self.assertRaises(RuntimeError):
+                runner.execute(self.root, fd, 'first-use', binary, runner.sha(binary.read_bytes()), self.root, stage, True)
+            self.assertIs(browser.call_args.args[-1], True)
+            self.assertEqual(readback.call_args.args[1:3], (SITE, 'offline-only'))
+            self.assertEqual(stage, ['native account profile API unauthorized'])
+            self.assertTrue((self.root / 'first-use.intent.json').exists())
+            self.assertFalse((self.root / 'first-use.result.json').exists())
+
     def test_real_offline_ca_trust_preparation_without_connections(self):
         ca = self.root / 'isolated-ca.pem'
         key = self.root / 'ephemeral-key.pem'

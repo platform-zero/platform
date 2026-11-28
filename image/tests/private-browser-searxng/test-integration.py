@@ -119,13 +119,14 @@ class Integration(unittest.TestCase):
 
 class WorkerOrder(unittest.IsolatedAsyncioTestCase):
     async def test_search_only_after_checked_named_witness(self):
-        for opted, checked in [(False, False), (True, False), (True, True)]:
-            with self.subTest(opted=opted, checked=checked), tempfile.TemporaryDirectory() as directory:
+        for opted, checked, strict in [(False, False, False), (True, False, False), (True, True, False),
+                                      (True, False, True), (True, True, True)]:
+            with self.subTest(opted=opted, checked=checked, strict=strict), tempfile.TemporaryDirectory() as directory:
                 work = Path(directory)
                 (work / 'keycloak').mkdir()
                 (work / 'keycloak/initial.txt').touch()
                 events = []
-                native, extra = ['/native'], ['/extra']
+                native, extra = ['/native'] + ([tr.ACCOUNT_UI] if strict else []), ['/extra']
                 failure = asyncio.get_running_loop().create_future()
                 async def receive():
                     await asyncio.Future()
@@ -136,14 +137,17 @@ class WorkerOrder(unittest.IsolatedAsyncioTestCase):
                 async def listener(*_, **__):
                     yield SimpleNamespace(sockets=[SimpleNamespace(getsockname=lambda: (tr.LOOP, tr.PORT))])
 
-                def verify(*_):
+                def verify(*_, account_ui):
+                    self.assertIs(account_ui, strict)
                     events.append('verified')
                     self.assertFalse((work / 'keycloak/initial.txt').exists())
                     if not checked:
                         raise tr.TransportError('named witness rejected')
 
                 async def spawn(*argv, **_):
-                    events.append(argv[-1])
+                    actual = list(argv[argv.index('--') + 1:])
+                    self.assertIn(actual, (native, extra))
+                    events.append(actual[0])
                     return SimpleNamespace(wait=AsyncMock(return_value=0))
 
                 wire = AsyncMock(side_effect=[(b'I', 0, b''), (b'P', 0, b'')])

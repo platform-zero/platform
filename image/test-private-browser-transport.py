@@ -39,6 +39,11 @@ all of it. On failure retain intent and discard the site; never replay first-use
 Add --searxng to --lifecycle to also check the private SearXNG GROUP route
 in each boot, after the unchanged Keycloak witness. Neither witness establishes
 historical QClient binding or full-stack qualification.
+
+Fresh first-use only: after a prolonged issuer wait, collect bounded, redacted
+stage samples. On failure before the subject stage, show the last two accepted
+samples and any guest issuer timeout on stderr. No new success output or raw
+console files; use --no-issuer-trace to disable sampling.
 """
 
 import argparse
@@ -82,7 +87,8 @@ HANDOFF = {'legacy': b'H', 'first-use': b'I', 'reboot': b'V', 'restore': b'V'}
 HEX = rb'[a-f0-9]{64}'
 INIT_READY = b'P0-BROWSER native-initializers-settled'
 RUNNER = GUEST.parents[2] / 'qualification/runners/guest_keycloak_browser.py'
-RUNNER_SHA256 = 'bc63f8b237cf0867b985533267bce092a3aeef65b6ef1577fefaf26d11bb895b'
+ACCOUNT_UI = '--account-ui-readback'
+RUNNER_SHA256 = 'a1529fcb790562ffcd903c877ba8ac447fe414877deb464647746c73fbc9b4be'
 COLD_TOOL = GUEST.parents[1] / 'cold-site.py'
 CREDENTIALS = ('replacement.txt', 'enrolled-totp.json')
 SITE_INPUTS = ('site.json', 'identity-ca.pem')
@@ -93,7 +99,7 @@ SEARCH_RUNNER = RUNNER.with_name('guest_searxng.py')
 # Complete first-party executable closure (the Keycloak script, including its
 # embedded Node driver, retains the standalone lifecycle pin above).
 SEARCH_CODE = {
-    'guest_searxng.py': 'cd3de0de7d5f470d39795c82168ab9fc1f2bd86f0edf921c3c5897f8d4c8d013',
+    'guest_searxng.py': '56e013b0c050af1dc4d5b80b852625125e084b65f480ab6cc29e733902f6fe21',
     # Early admission uses the same transitive pin that Keycloak checks at runtime.
     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
     'guest_https_relay.py': '22e2e1e978d05f74fa8cc34b29c327aba613e13fc3348161648bdaef8ebca6e6',
@@ -203,7 +209,8 @@ def runner_command(args, browser, phase):
     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
             'expected the pinned guest Keycloak browser runner')
     return ['/usr/bin/python3', '-IB', str(RUNNER), '--fixture', str(FIXTURE_ALIAS), '--phase', phase,
-            '--chromium', str(browser), '--chromium-sha256', args.chromium_sha256, '--playwright-module', str(module)]
+            '--chromium', str(browser), '--chromium-sha256', args.chromium_sha256, '--playwright-module', str(module),
+            *([ACCOUNT_UI] if getattr(args, 'account_ui_readback', False) else [])]
 
 
 def witness_fresh(fixture, phase):
@@ -211,7 +218,7 @@ def witness_fresh(fixture, phase):
             'browser phase already attempted')
 
 
-def checked_witness(work, phase):
+def checked_witness(work, phase, account_ui=False):
     fixture = work / 'keycloak'
     st = fixture.lstat()
     require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700 and
@@ -221,9 +228,12 @@ def checked_witness(work, phase):
     require(private_read(fixture / 'site.json') == record(site) and
             sha(private_read(fixture / 'identity-ca.pem')) == site['caSha256'], 'browser fixture identity changed')
     intent = {'schemaVersion': 1, 'phase': phase, 'issuer': f'https://{HOST}/realms/p0v3',
-              **{k: site[k] for k in ('subject', 'ownerLogin', 'ownerEmail', 'caSha256')}}
+              **{k: site[k] for k in ('subject', 'ownerLogin', 'ownerEmail', 'caSha256')},
+              **({'accountUiReadback': True} if account_ui else {})}
     expected = {'tlsSiteCa': True, 'credentialedUserinfo': True, 'anonymousUserinfoDenied': True,
                 'anonymousLoginRequired': True}
+    if account_ui:
+        expected.update(ownerAccountUiRendered=True, anonymousAccountUiDenied=True)
     if phase == 'first-use':
         expected.update(requiredPasswordChange=True, nativeTotpEnrollment=True)
     else:
@@ -303,6 +313,7 @@ def admit_search_code():
 
 def search_command(root, phase, native, operation):
     admit_search_code()
+    native = native[:-1] if native[-1:] == [ACCOUNT_UI] else native
     require(phase in SEARCH_PHASE and len(native) == 13 and
             native[:7] == ['/usr/bin/python3', '-IB', str(RUNNER), '--fixture', str(FIXTURE_ALIAS), '--phase', phase] and
             native[7::2] == ['--chromium', '--chromium-sha256', '--playwright-module'],
@@ -506,7 +517,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             if searxng:
                 if phase == 'first-use':
                     (fixture / 'initial.txt').unlink()
-                checked_witness(root, phase)
+                checked_witness(root, phase, account_ui=command[-1:] == [ACCOUNT_UI])
                 if original_owner is not None:
                     require(original_owner == fixture_fingerprints(root, PHASES[:index]), 'named runner changed original owner custody')
                 owner = fixture_fingerprints(root, PHASES[:index + 1])
@@ -556,7 +567,67 @@ def new_site(work, site_gib):
     return disk, uuid.decode('ascii')
 
 
-def watch_shutdown(console, evidence, settled, phase='legacy'):
+ISSUER_TRACE = b'P0-BROWSER issuer-'
+ISSUER_TIMEOUT = b'P0-BROWSER issuer-v1 timeout'
+COUNT = rb'(?:0|[1-9][0-9]{0,2}|-)'
+ISSUER_SAMPLE = re.compile(
+    rb'P0-BROWSER issuer-v1 sample ([1-9][0-9]{0,2}) '
+    rb'(active|activating|inactive|failed|failed-timeout|unknown) '
+    + COUNT + rb'/' + COUNT + rb' ' + COUNT + rb'/' + COUNT + rb'/' + COUNT
+    + rb' (present|missing|unknown) (yes|no|unknown) (verified|unconfirmed|unknown) '
+    rb'(200|[1-5]xx|none) (ready|unconfirmed)')
+
+
+class IssuerTrace:
+    """Diagnostic projection only; never contributes transport or shutdown evidence."""
+
+    def __init__(self):
+        self.waiting = False
+        self.timed_out = False
+        self.samples = ()
+        self.last = 0
+
+    def accept(self, record):
+        if not self.waiting or self.timed_out or len(record) > 160:
+            return
+        if record == ISSUER_TIMEOUT:
+            self.timed_out = True
+            return
+        if not ISSUER_SAMPLE.fullmatch(record):
+            return
+        _, _, _, seq, prepare, images, initializers, caddy, ip, tls, http, kc = record.split(b' ')
+        seq = int(seq)
+        if not self.last < seq <= 128:
+            return
+        if not self.counts(images) or not self.counts(initializers):
+            return
+        if ((ip != b'unknown' and caddy != b'present') or
+                (ip == b'yes') != (tls != b'unknown') or (http != b'none' and tls != b'verified')):
+            return
+        self.last = seq
+        self.samples = (*self.samples[-1:], (seq, prepare, images, initializers, caddy, ip, tls, http, kc))
+
+    @staticmethod
+    def counts(group):
+        parts = group.split(b'/')
+        *counts, total = [None if part == b'-' else int(part) for part in parts]
+        if all(n is None for n in counts):
+            return total is None or total <= 128
+        return total is not None and total <= 128 and all(n is not None and n <= total for n in counts)
+
+    def report_failure(self):
+        if not self.waiting:
+            return
+        for seq, *values in self.samples:
+            labels = ('prepare', 'images-present/selected', 'init-started/completed/selected',
+                      'caddy', 'identity-web-ip', 'discovery-tls', 'discovery-http', 'keycloak')
+            fields = ' '.join(f'{label}={value.decode("ascii")}' for label, value in zip(labels, values))
+            print(f'Guest issuer wait sample {seq}: {fields}', file=sys.stderr)
+        if self.timed_out:
+            print('Guest issuer wait: timed out', file=sys.stderr)
+
+
+def watch_shutdown(console, evidence, settled, phase='legacy', issuer_trace=None):
     # Never store or print a raw serial line. These fixed progress labels are diagnostic
     # only, not assertions. Suppress repeats and unknown/torn lines.
     stages = {b'P0-BROWSER stage ' + name.encode(): name for name in
@@ -569,9 +640,20 @@ def watch_shutdown(console, evidence, settled, phase='legacy'):
             overlong = True
             continue
         if not overlong:
-            record = line.rstrip(b'\r\n')
+            record = line.removesuffix(b'\n').removesuffix(b'\r')
+            # Quarantine any mixed line containing the trace namespace, even
+            # with diagnostics disabled; never feed it to shutdown matching.
+            if ISSUER_TRACE in record:
+                if issuer_trace is not None:
+                    issuer_trace.accept(record)
+                continue
             stage = stages.pop(record, None)
             if stage is not None:
+                if issuer_trace is not None:
+                    if stage == 'issuer':
+                        issuer_trace.waiting = True
+                    elif stage in ('subject', 'custody', 'certificate', 'handoff', 'relay'):
+                        issuer_trace.waiting = False
                 print(f'Guest {phase}: {stage}', flush=True)
             if record == INIT_READY:
                 settled.set()
@@ -659,6 +741,7 @@ def cycle(args, image, browser, work, source, uuid, commission):
     policy_sha = sha(commission)
     prior = search_prior = None
     searxng = getattr(args, 'searxng', False)
+    account_ui = getattr(args, 'account_ui_readback', False)
     for index, phase in enumerate(PHASES):
         try:
             disk = source
@@ -678,7 +761,7 @@ def cycle(args, image, browser, work, source, uuid, commission):
             witness_fresh(work / 'keycloak', phase)
             run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                       command, phase=phase, custody_root=work, policy_sha=policy_sha)
-            checked_witness(work, phase)
+            checked_witness(work, phase, account_ui=account_ui)
             if prior is not None:
                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture or prior evidence changed')
             prior = fixture_fingerprints(work, PHASES[:index + 1])
@@ -694,6 +777,7 @@ def cycle(args, image, browser, work, source, uuid, commission):
             private_file(phase_dir / 'verified.json', record({'phase': phase, 'namedBrowserWitness': True,
                          'identityMatched': True, 'nativeInitializersSettled': True, 'policyInjected': index == 0,
                          'cleanShutdown': True, 'offlineFsck': True,
+                         **({'keycloakAccountUiWitness': True} if account_ui else {}),
                          **({'searxngGroupRouteWitness': True, 'historicalQClientBinding': 'not-established'}
                             if searxng else {}),
                          **({'independentAuthenticatedByteExactRestore': True, 'sourceAndRootUnchanged': True}
@@ -778,6 +862,10 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         observer_args += (phase, policy_sha, observer_seconds)
         if searxng:
             observer_args += ('searxng',)
+    issuer_trace = None
+    if phase in ('legacy', 'first-use') and not getattr(args, 'no_issuer_trace', False):
+        observer_args += ('issuer-trace',)
+        issuer_trace = IssuerTrace()
     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
                       public_credentials={'p0-commission-v1': commission} if commission is not None else {},
                       import_credentials=('p0-commission-v1',) if commission is not None else ())
@@ -791,7 +879,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     ns += command
     with subprocess.Popen(vm, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as guest:
         evidence, settled = set(), threading.Event()
-        drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence, settled, phase), daemon=True)
+        drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence, settled, phase, issuer_trace), daemon=True)
         drain.start()
         grace_started = False
         try:
@@ -818,6 +906,10 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
                 finally:
                     with suppress(OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                         stop(guest, qmp, args.shutdown_seconds)
+            if issuer_trace is not None:
+                with suppress(OSError):
+                    drain.join(1)
+                    issuer_trace.report_failure()
             raise
         else:
             stop(guest, qmp, args.shutdown_seconds)
@@ -859,10 +951,12 @@ def main():
         parser.add_argument('--cpus', type=int, default=8)
         parser.add_argument('--memory-mib', type=int, default=32768)
         parser.add_argument('--boot-seconds', type=int, default=1800)
+        parser.add_argument('--no-issuer-trace', action='store_true', help='disable redacted fresh-site issuer wait diagnostics')
         parser.add_argument('--runner-seconds', type=int, default=300)
         parser.add_argument('--shutdown-seconds', type=int, default=180)
         parser.add_argument('--site-gib', type=int, default=DEFAULT_SITE_GIB, choices=range(48, 97), metavar='48..96')
         parser.add_argument('--lifecycle', action='store_true', help='run the pinned three-phase Keycloak witness')
+        parser.add_argument(ACCOUNT_UI, action='store_true', help='require stock Keycloak profile DOM readback in the lifecycle')
         parser.add_argument('--searxng', action='store_true', help='also witness private SearXNG in the new guest lifecycle')
         parser.add_argument('--new-recovery-dir', type=Path, help='optional NEW directory under an owned mode-0700 parent for the encrypted archive, key and independent restore')
         parser.add_argument('--chromium-sha256')
@@ -873,6 +967,7 @@ def main():
         cut = argv.index('--') if '--' in argv else len(argv)
         args, command = parser.parse_args(argv[:cut]), argv[cut + 1:]
         require(not args.searxng or args.lifecycle, 'SearXNG requires --lifecycle')
+        require(not args.account_ui_readback or args.lifecycle, 'Account UI readback requires --lifecycle')
         if args.lifecycle:
             require(cut == len(argv) and args.chromium_sha256 and args.playwright_module,
                     'lifecycle requires Chromium SHA-256 and Playwright, and accepts no runner command')

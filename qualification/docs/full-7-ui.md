@@ -4,7 +4,9 @@ The read-only UEFI QCOW2 SHA-256 is `98ef9e085e16cd7b92759fd1c4b7621c86da01bdbbf
 
 ## Appliance Playwright
 
-A new, independent site booted in the no-NIC VM for the external Chromium/Playwright Keycloak lifecycle. The transient observer reported `mount`, `policy` and `issuer` (waiting for verified discovery). These labels do not mean a browser received a credential or authenticated. Only a completed, checked witness with the original subject can establish a phase; an encrypted disk copy alone does not establish restored sign-in. The older [Full-6 run](full-6-ui.md) did not complete first-use.
+The Full-7 Keycloak VM attempt **exited 1 before browser handoff**. The transient observer on the new independent site reported `mount`, `policy` and `issuer` (waiting for verified discovery), never `subject` or `handoff`. There is no first-use intent or result. No password or TOTP was entered, no reboot/restore sign-in was attempted, and the separate SearXNG lifecycle did not start. The original disk is retained. The guest did not carry the later issuer-wait trace, so these labels cannot distinguish site preparation, Caddy networking, TLS and issuer readiness. Do not attribute the failure to the realm change or reuse the disk. The older [Full-6 run](full-6-ui.md) did reach the browser and failed later.
+
+**Stock account UI, separate component trial:** Full-7’s corrected UserInfo predicates passed for first use and for a fresh sign-in with the same password/TOTP; the stock S256 token POST returned 200 both times. The account console’s own Personal Info request returned **401** and its profile fields did not render. The original owner lacks the account-role assignment needed for the resolved `account` audience. The later role check was not reached. A fresh anonymous context required login and displayed neither owner value. No role or audience was granted to obtain a pass. The optional `--lifecycle --account-ui-readback` binds the DOM checks into the intent and checked result, so the basic identity witness cannot be relabelled as a rendered account profile.
 
 ## Component Playwright: private gateway before SearXNG
 

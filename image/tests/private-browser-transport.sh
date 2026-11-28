@@ -7,6 +7,11 @@ umask 077
 export LC_ALL=C
 exec </dev/null >/dev/null 2>&1
 ulimit -c 0
+trace=no
+if [[ ${!#} == issuer-trace ]]; then
+    trace=yes
+    set -- "${@:1:$#-1}"
+fi
 [[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && $6 == searxng ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
@@ -14,6 +19,7 @@ if (( $# >= 5 )); then
     [[ $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[0-9]{1,5}$ ]]
     case $phase in first-use) op=I;; reboot|restore) op=V;; *) exit 1;; esac
 fi
+[[ $trace == no || $phase == legacy || $phase == first-use ]]
 # Test-only progress vocabulary. Never echo a command, URL, certificate or policy value.
 mark() { printf '\nP0-BROWSER stage %s\n' "$1" > /dev/ttyS0; }
 mark mount
@@ -29,15 +35,12 @@ settled() {
     timeout 5 systemctl is-active --quiet p0-site-prepare.service || return 1
     [[ -f $bundle/initializers.tsv ]] || return 1
     [[ -s $bundle/initializers.tsv ]] || return 0
-    [[ -d $state && ! -L $state && $(stat -c '%u:%g:%a' -- "$state") == 0:0:700 &&
-       -f $state/plan.tsv && ! -L $state/plan.tsv && $(stat -c '%u:%g:%a:%h' -- "$state/plan.tsv") == 0:0:400:1 ]] || return 1
-    cmp -s -- "$bundle/initializers.tsv" "$state/plan.tsv" || return 1
+    initializer_plan "$bundle" "$state" || return 1
     while IFS=$'\t' read -r unit identity; do
         [[ $unit =~ ^p0v3-vm-[a-z][a-z0-9-]{0,39}$ && $identity =~ ^[a-f0-9]{64}$ ]] || return 1
         for suffix in started completed; do
             path=$state/$unit.$suffix
-            [[ -f $path && ! -L $path && $(stat -c '%u:%g:%a:%h:%s' -- "$path") == 0:0:600:1:65 &&
-               $(<"$path") == "$identity" ]] || return 1
+            initializer_stamp "$path" "$identity" || return 1
         done
         status=$(timeout 5 systemctl show --no-pager -p ActiveState,SubState,Result "$unit.service") || return 1
         if [[ $phase == first-use ]]; then
@@ -47,6 +50,15 @@ settled() {
             grep -Fxq ActiveState=inactive <<< "$status" && grep -Fxq Result=exec-condition <<< "$status" || return 1
         fi
     done < "$state/plan.tsv"
+}
+initializer_plan() {
+    local bundle=$1 state=$2
+    [[ -d $state && ! -L $state && $(stat -c '%u:%g:%a' -- "$state") == 0:0:700 &&
+       -f $state/plan.tsv && ! -L $state/plan.tsv && $(stat -c '%u:%g:%a:%h' -- "$state/plan.tsv") == 0:0:400:1 ]] &&
+        cmp -s -- "$bundle/initializers.tsv" "$state/plan.tsv"
+}
+initializer_stamp() {
+    [[ -f $1 && ! -L $1 && $(stat -c '%u:%g:%a:%h:%s' -- "$1") == 0:0:600:1:65 && $(<"$1") == "$2" ]]
 }
 watcher=
 if [[ $phase != legacy ]]; then
@@ -73,23 +85,143 @@ sub=$site/site-render/slots/site-owner-sub
 private=$(mktemp -d /run/p0-browser.XXXXXXXX)
 trap 'rm -rf -- "$private"; if [[ -n $watcher ]]; then wait "$watcher" || :; fi' EXIT
 
+identity_ip() {
+    timeout 5 podman --remote=false inspect --type container --format \
+        '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-web"}}{{.IPAddress}}{{end}}' "$1"
+}
+private_ipv4() {
+    local octet a b c d
+    [[ $1 =~ ^(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3})$ ]] || return 1
+    IFS=. read -r a b c d <<< "$1"
+    for octet in "$a" "$b" "$c" "$d"; do (( 10#$octet <= 255 )) || return 1; done
+}
+# Classify only a complete, exact HTTP/1.x status line, never headers or body.
+http_class() {
+    local line=${1:0:512}
+    local pattern='^HTTP/1\.[01] ([1-5][0-9]{2}) [ -~]*'$'\r$'
+    [[ $line == *$'\r\n'* ]] || return 0
+    line=${line%%$'\n'*}
+    if [[ $line =~ $pattern ]]; then
+        case ${BASH_REMATCH[1]} in
+            200) http=200;;
+            *) http=${BASH_REMATCH[1]:0:1}xx;;
+        esac
+    fi
+}
 # Readiness probes only the fixed Caddy container on its private identity network.
 # Validate the actual TLS chain and hostname before accepting the one-time handoff.
 ready() {
-    local reply octet a b c d
+    local reply
+    caddy=unknown network=unknown tls=unknown http=none
     [[ -c $port && -f $ca && ! -L $ca && -s $ca && $(stat -c %s "$ca") -le 8192 ]] || return 1
-    ip=$(timeout 5 podman --remote=false inspect --type container --format \
-        '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy) || return 1
-    [[ $ip =~ ^(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3})$ ]] || return 1
-    IFS=. read -r a b c d <<< "$ip"
-    for octet in "$a" "$b" "$c" "$d"; do (( 10#$octet <= 255 )) || return 1; done
+    ip=$(identity_ip p0v3-vm-caddy) || return 1
+    caddy=present network=no
+    private_ipv4 "$ip" || return 1
+    network=yes tls=unconfirmed
     reply=$(printf 'GET /realms/p0v3/.well-known/openid-configuration HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n' "$host" |
         timeout 10 openssl s_client -quiet -ignore_unexpected_eof -connect "$ip:443" -servername "$host" \
             -verify_hostname "$host" -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore) || return 1
+    if [[ $trace == yes ]]; then tls=verified; http_class "$reply"; fi
     [[ $reply =~ ^HTTP/1\.[01]\ 200 && $reply == *'"issuer":"https://auth.p0.home.arpa/realms/p0v3"'* ]]
 }
+
+# Diagnostics only: provide fixed tokens to the existing serial filter. Count
+# exact pins from the selected immutable manifest, not tags or archive files.
+trace_images() {
+    local pins=$1 row listing id total=0 present=0
+    local pattern=$'^[a-z][a-z0-9-]{0,39}\\.oci\t([a-f0-9]{64})$'
+    local -A local_ids=()
+    [[ -f $pins && ! -L $pins && $(stat -c %s -- "$pins") -le 16384 ]] || return 1
+    # Append a non-LF sentinel to preserve framing through command substitution.
+    if listing=$(timeout -k 1 4 podman --remote=false images --all --no-trunc --format '{{.ID}}' | head -c 65537 && printf .) &&
+        (( ${#listing} <= 65537 )) && [[ $listing == . || $listing == *$'\n.' ]]; then
+        while IFS= read -r id; do
+            [[ $id == . ]] && break
+            id=${id#sha256:}
+            if [[ ! $id =~ ^[a-f0-9]{64}$ ]]; then listing=; break; fi
+            local_ids[$id]=1
+        done <<< "$listing"
+    else
+        listing=
+    fi
+    while IFS= read -r row; do
+        [[ $row =~ $pattern ]] && (( ++total <= 128 )) || return 1
+        id=${BASH_REMATCH[1]}
+        if [[ ${local_ids[$id]-} ]]; then (( ++present )); fi
+    done < "$pins"
+    [[ -z $row ]] || return 1
+    [[ -n $listing ]] || present=-
+    printf '%s/%s' "$present" "$total"
+}
+trace_initializers() {
+    local bundle=$1 state=$2 pins=$1/initializers.tsv row unit id total=0 started=0 completed=0 plan=no
+    local pattern=$'^(p0v3-vm-[a-z][a-z0-9-]{0,39})\t([a-f0-9]{64})$'
+    [[ -f $pins && ! -L $pins && $(stat -c %s -- "$pins") -le 16384 ]] || return 1
+    if [[ -s $pins ]] && initializer_plan "$bundle" "$state"; then plan=yes; fi
+    while IFS= read -r row; do
+        [[ $row =~ $pattern ]] && (( ++total <= 128 )) || return 1
+        unit=${BASH_REMATCH[1]} id=${BASH_REMATCH[2]}
+        if [[ $plan == yes ]]; then
+            if initializer_stamp "$state/$unit.completed" "$id"; then (( ++completed )); fi
+            if initializer_stamp "$state/$unit.started" "$id"; then (( ++started )); fi
+        fi
+    done < "$pins"
+    [[ -z $row ]] || return 1
+    if (( total > 0 )) && [[ $plan == no ]]; then started=- completed=-; fi
+    printf '%s/%s/%s' "$started" "$completed" "$total"
+}
+trace_sample() {
+    local status line prepare=unknown result=unknown images initializers kc=unconfirmed addr rc=0
+    local exact_200='^HTTP/1\.[01] 200 [ -~]*'$'\r$'
+    if status=$(timeout -k 1 3 systemctl show --no-pager -p ActiveState,Result p0-site-prepare.service); then
+        while IFS= read -r line; do
+            case $line in
+                ActiveState=active) prepare=active;;
+                ActiveState=activating) prepare=activating;;
+                ActiveState=failed) prepare=failed;;
+                ActiveState=inactive) prepare=inactive;;
+                Result=timeout) result=timeout;;
+            esac
+        done <<< "$status"
+        if [[ $prepare == failed && $result == timeout ]]; then prepare=failed-timeout; fi
+    fi
+    images=$(trace_images /usr/share/p0/images.tsv) || images=-/-
+    initializers=$(trace_initializers /usr/share/p0 "$site/initializers") || initializers=-/-/-
+    if [[ $caddy == unknown ]]; then
+        timeout -k 1 3 podman --remote=false container exists p0v3-vm-caddy || rc=$?
+        case $rc in 0) caddy=present;; 1) caddy=missing;; esac
+    fi
+    # Management endpoint, not the proxied issuer. No exec inside the container.
+    if addr=$(identity_ip p0v3-vm-keycloak) && private_ipv4 "$addr" &&
+        timeout -k 1 3 bash -c '
+            exec 3<>"/dev/tcp/$1/9000" || exit 1
+            printf "GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 || exit 1
+            IFS= read -r -t 2 -n 512 line <&3 && [[ ${#line} -lt 512 && $line =~ $2 ]]
+        ' bash "$addr" "$exact_200"; then kc=ready; fi
+    printf '\nP0-BROWSER issuer-v1 sample %s %s %s %s %s %s %s %s %s\n' \
+        "$1" "$prepare" "$images" "$initializers" "$caddy" "$network" "$tls" "$http" "$kc" > /dev/ttyS0
+}
 mark issuer
-until ready; do (( SECONDS < deadline )) || exit 1; sleep 1; done
+sample_at=$((SECONDS + 60))
+# Short budgets can sample before 60s, but never extend the issuer deadline.
+if (( sample_at > deadline - 25 )); then sample_at=$((deadline - 25)); fi
+sample=0 sample_pid=
+until ready; do
+    if (( SECONDS >= deadline )); then
+        if [[ $trace == yes ]]; then printf '\nP0-BROWSER issuer-v1 timeout\n' > /dev/ttyS0 || :; fi
+        exit 1
+    fi
+    if [[ $trace == yes ]] && (( SECONDS >= sample_at && sample < 128 )) &&
+        { [[ -z $sample_pid ]] || ! kill -0 "$sample_pid" 2>/dev/null; }; then
+        trace_sample "$((++sample))" &
+        sample_pid=$!
+        sample_at=$((SECONDS + 120))
+        if (( sample_at > deadline - 25 && SECONDS < deadline - 45 )); then
+            sample_at=$((deadline - 25))
+        fi
+    fi
+    sleep 1
+done
 mark subject
 chmod 0600 -- "$port"
 [[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
