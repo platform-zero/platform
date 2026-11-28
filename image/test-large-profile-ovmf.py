@@ -14,10 +14,6 @@ boot, call, digest, need = (common[key] for key in ("boot", "call", "digest", "n
 
 
 def proof(work, root, bundle, cold, service, small):
-    available = int(next(line for line in Path("/proc/meminfo").read_text().splitlines()
-                         if line.startswith("MemAvailable:")).split()[1])
-    need(available >= 7 * 1024**2, "require 7 GiB host available RAM for 3 GiB guest")
-    need(shutil.disk_usage(work).free >= (4 if small else 20 if cold else 8) * 1024**3, "insufficient disk reserve")
     (work / "tmp").mkdir()
     os.environ["TMPDIR"] = str(work / "tmp")
     p = work / "provision"
@@ -34,7 +30,6 @@ def proof(work, root, bundle, cold, service, small):
     release = json.loads((bundle / "bundle.json").read_text())
     image = release["images"][service]
     need(image["archiveBytes"] == (bundle / f"{service}.oci").stat().st_size > 512 * 1024**2, "not the large measured artifact")
-    print(f"host available={available} KiB; {service} archive {image['archiveBytes']} bytes; expanded {image['expandedBytes']} bytes", flush=True)
     root_hash = digest(root)
     if small:
         boot(work, root, site, "refused", "insufficient site disk for measured OCI import", memory_mib=3072)

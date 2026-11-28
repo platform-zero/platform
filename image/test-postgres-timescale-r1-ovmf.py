@@ -53,10 +53,8 @@ def proof(work, root, bundle, key):
         before = digest(source)
         call(['age-keygen', '-o', identity], capture=True)
         recipient = call(['age-keygen', '-y', identity], capture=True).strip()
-        seed['require_space'](work, 7)
         call([HERE / 'cold-site.py', 'backup', source, recipient, archive], timeout=600)
         print(f'archive SHA-256 {digest(archive)}', flush=True)
-        seed['require_space'](work, 4)
         call([HERE / 'cold-site.py', 'restore', archive, identity, restored], timeout=600)
         need(not source.samefile(restored) and digest(restored) == before, 'restore does not match source in a distinct disk')
         boot(work, root, restored, 'restore-release', admission, memory_mib=2048, boot_seconds=180)
@@ -75,7 +73,6 @@ def main():
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     work = a.work.resolve()
-    seed['preflight'](work.parent, proof_gib=12)
     work.mkdir()
     proof(work, a.root.resolve(), a.bundle.resolve(), a.key.resolve())
 

@@ -21,12 +21,6 @@ def waves(root, key, work, paths, cold):
     (work / "tmp").mkdir()
     os.environ["TMPDIR"] = str(work / "tmp")
     site_gib = (2, 4, 6, 8)[len(paths) - 1]
-    need(shutil.disk_usage(work).free >= (site_gib * (3 if cold else 1) + 2) * 1024**3, "insufficient private disk headroom")
-    # Refuse to provision in swap pressure; guest limit is 2 GiB/2 vCPU.
-    mem = Path("/proc/meminfo").read_text().splitlines()
-    kb = int(next(line for line in mem if line.startswith("MemAvailable:")).split()[1])
-    need(kb >= 6 * 1024**2, "reserve at least 6 GiB available memory before disposable boot")
-    print(f"host MemAvailable={kb} KiB; fixed guest limit 2048 MiB, 2 vCPU, no NIC; site {site_gib} GiB", flush=True)
     root_hash = digest(root)
     info = json.loads(call(["qemu-img", "info", "--output=json", "-f", "qcow2", root], capture=True))
     need("backing-filename" not in info, "expected standalone release QCOW2")

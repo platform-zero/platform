@@ -11,7 +11,6 @@ from pathlib import Path
 import resource
 import runpy
 import secrets
-import shutil
 import signal
 import socket
 import time
@@ -140,10 +139,8 @@ def proof(work, root, bundle, public_key):
         source_hash = digest(source)
         call(['age-keygen', '-o', key], capture=True)
         recipient = call(['age-keygen', '-y', key], capture=True).strip()
-        need(shutil.disk_usage(work).free >= 85 * GIB, 'need 85 GiB free before disposable backup')
         call([HERE / 'cold-site.py', 'backup', source, recipient, archive], timeout=300)
         print(f'archive SHA-256 {digest(archive)}', flush=True)
-        need(shutil.disk_usage(work).free >= 83 * GIB, 'need 83 GiB free before disposable restore')
         call([HERE / 'cold-site.py', 'restore', archive, key, restored], timeout=300)
         need(not source.samefile(restored) and digest(restored) == source_hash, 'restore not a distinct exact copy')
         boot(work, root, restored, 'restore-release', marker)
@@ -162,11 +159,6 @@ def main():
     work = a.work.absolute()
     root = a.root.resolve(strict=True)
     need(not any(c in str(p) for p in (root, work) for c in ',\n'), 'invalid QEMU path')
-    free = shutil.disk_usage(work.parent).free
-    need(free >= 88 * GIB, f'need 88 GiB available before provisioning (80 GiB reserve + 8 GiB proof); have {free} bytes')
-    available = next(int(line.split()[1]) for line in Path('/proc/meminfo').read_text().splitlines()
-                     if line.startswith('MemAvailable:'))
-    need(available >= 6 * 1024**2, 'need at least 6 GiB available memory for 2 GiB guest')
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 

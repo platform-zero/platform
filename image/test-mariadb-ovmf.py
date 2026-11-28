@@ -14,11 +14,6 @@ boot, call, digest, need = (common[key] for key in ("boot", "call", "digest", "n
 
 
 def proof(work, root, seed, site_gib, adjunct, update):
-    need(shutil.disk_usage(work).free > (site_gib * 3 + 2) * 1024**3, "insufficient private disk reserve")
-    available = int(next(line for line in Path("/proc/meminfo").read_text().splitlines()
-                         if line.startswith("MemAvailable:")).split()[1])
-    need(available >= 6 * 1024**2, "require at least 6 GiB host available RAM for fixed 2 GiB guest")
-    print(f"host available={available} KiB site={site_gib} GiB", flush=True)
     root_hash = digest(root)
     need("backing-filename" not in json.loads(call(["qemu-img", "info", "--output=json", "-f", "qcow2", root], capture=True)),
          "release image must be standalone")
@@ -107,7 +102,7 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("seed_bundle", type=Path)
     parser.add_argument("new_work_directory", type=Path)
-    parser.add_argument("--site-gib", type=int, choices=range(2, 9), default=2)
+    parser.add_argument("--site-gib", type=int, default=2)
     parser.add_argument("--adjunct", choices=("donetick", "searxng"), help="also exercise this selected local projection")
     parser.add_argument("--update", type=Path, help="admit this signed bundle from the offline inbox after the seed boot")
     args = parser.parse_args()

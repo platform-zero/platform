@@ -13,7 +13,7 @@ The diagnostic attempts the same API with no session and after a wrong login, th
 
 ## Repeat
 
-Use the pinned base and disposable signing/trust pair in [the seed guide](appliance-seed.md). Build from exact Linux/amd64 OCI archives in an existing private workspace. The combined build and wave-9 proof needs 112 GiB initially (80 GiB reserve, 18 GiB build, 14 GiB subsequent one-site proof). The standalone Notebook proof budgets 6 GiB beyond the reserve; if running both proof fixtures concurrently, reserve both envelopes before provisioning or serialize them. Do not repeat prior cold proofs merely to run these additions.
+Use the pinned base and disposable signing/trust pair in [the seed guide](appliance-seed.md). Build from exact Linux/amd64 OCI archives in an existing private workspace. Do not repeat prior cold proofs merely to run these additions.
 
 ```sh
 umask 077

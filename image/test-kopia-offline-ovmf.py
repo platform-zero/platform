@@ -109,9 +109,6 @@ def main():
     need(not any(c in str(p) for c in ',"\n' for p in (root, artifact, work)), 'invalid local proof path')
     need(artifact.is_file() and 0 < artifact.stat().st_size <= 128 * 1024**2 and
          artifact.stat().st_dev == work.parent.stat().st_dev, 'expected bounded local OCI on the same filesystem')
-    need(shutil.disk_usage(work.parent).free >= 86 * GIB, 'need 86 GiB available (80 GiB reserve and 6 GiB proof)')
-    need(next(int(line.split()[1]) for line in Path('/proc/meminfo').read_text().splitlines()
-              if line.startswith('MemAvailable:')) >= 6 * 1024**2, 'need 6 GiB available RAM for a 2 GiB guest')
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 

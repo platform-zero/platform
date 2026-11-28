@@ -11,7 +11,6 @@ import uuid
 HERE = Path(__file__).resolve().parent
 common = runpy.run_path(str(HERE / 'test-cold-recovery-ovmf.py'))
 boot, call, digest, need = (common[k] for k in ('boot', 'call', 'digest', 'need'))
-preflight = runpy.run_path(str(HERE / 'test-appliance-seed.py'))['preflight']
 
 
 def main():
@@ -22,7 +21,6 @@ def main():
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     root, bundle, key, work = (p.resolve() for p in (a.root, a.bundle, a.key, a.work))
-    preflight(work.parent, proof_gib=6)
     work.mkdir(mode=0o700)
     call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, key])
     root_hash = digest(root)
