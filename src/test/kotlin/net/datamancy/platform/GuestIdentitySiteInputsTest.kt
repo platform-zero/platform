@@ -41,6 +41,27 @@ class GuestIdentitySiteInputsTest {
         assertFalse(links.any { "-native." in it || "keycloak-auth." in it })
     }
 
+    @Test fun `guest portal mounts inert release defaults and checks native loopback health`() {
+        val ref = "v3/portal/r1"
+        val selected = selection()
+        val source = selected.getValue(ref)
+        val guest = GuestPortalWiring.project(source)
+        val original = source.processes.single()
+        val portal = guest.processes.single()
+        val defaults = mapOf("bookmarks" to "[]\n", "docker" to "{}\n", "kubernetes" to "{}\n", "proxmox" to "{}\n")
+        assertEquals(GuestReleaseInputs.forFragment(ref, source) + defaults.mapKeys { "portal-${it.key}.yaml" },
+            GuestReleaseInputs.forFragment(ref, guest))
+        assertEquals(original.copy(files = original.files + defaults.keys.map { RuntimeFile("portal-$it.yaml", "/app/config/$it.yaml") }), portal)
+        val runtime = RuntimeProcess("portal", "example", "0".repeat(64), 1000, readinessHttpPort = portal.readinessHttpPort, readinessHttpPath = portal.readinessHttpPath)
+        val check = GuestPortalWiring.probe(runtime)
+        assertEquals(null, check.readinessHttpPort)
+        assertEquals(listOf("/usr/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/healthcheck"), check.readiness)
+        assertEquals(source.install, guest.install)
+        assertEquals(source.restore, guest.restore)
+        assertEquals(GuestIdentitySiteInputs.forSelection(selected.values.toList()),
+            GuestIdentitySiteInputs.forSelection(selected.values.map(GuestPortalWiring::project)))
+    }
+
     @Test fun `realm binds only selected browser clients without delegated administration`() {
         val fragments = selection().values.toList()
         val templates = GuestIdentitySiteInputs.forSelection(fragments)

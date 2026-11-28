@@ -10,6 +10,7 @@ closed, including metadata, Lua and SELECT. No fallback Redis service is started
 """
 if not __debug__:
     raise SystemExit('Optimized Python forbidden before Mastodon broker imports/effects')
+import fcntl
 import hashlib
 import hmac
 import json
@@ -19,6 +20,7 @@ import select
 import socket
 import stat
 import sys
+import tempfile
 import threading
 
 VERSION = ('mastodon-4.7.4', 'sidekiq-8.1.6', 'sidekiq-unique-jobs-8.1.0', 'sidekiq-scheduler-6.0.2')
@@ -381,10 +383,7 @@ def reply(sock, text):
     sock.sendall(b'-ERR ' + text + b'\r\n')
 
 
-def bounded_info(upstream, version, protocol):
-    """ioredis ready-check needs loading:0. Read native state but never expose
-    provider-wide key counts, client IDs, source addresses or peer databases.
-    """
+def provider_info(upstream, version, protocol):
     upstream.sendall(frame((b'INFO',)))
     marker, value, _ = read_frame(upstream)
     # Native Valkey uses a RESP3 verbatim text frame even for bare INFO;
@@ -405,6 +404,22 @@ def bounded_info(upstream, version, protocol):
     exactly(b'redis_version', REDIS_COMPAT_VERSION)
     exactly(b'loading', b'0')
     exactly(b'role', b'master')
+    return marker, prefix, lines
+
+
+def provider_lifetime(upstream, version, protocol):
+    # Sample on the authenticated *load connection*. A provider restart cannot
+    # move this TCP connection to the new process. Never expose its run_id.
+    _, _, lines = provider_info(upstream, version, protocol)
+    ids = [line[7:] for line in lines if line.startswith(b'run_id:')]
+    if len(ids) != 1 or not re.fullmatch(rb'[0-9a-f]{40}', ids[0]):
+        raise ValueError('Unproved native provider lifetime')
+    return ids[0]
+
+
+def bounded_info(upstream, version, protocol):
+    """Expose only the existing pinned ready-check response."""
+    marker, prefix, _ = provider_info(upstream, version, protocol)
     public = prefix + PUBLIC_INFO
     return marker + str(len(public)).encode() + b'\r\n' + public + b'\r\n'
 
@@ -458,37 +473,77 @@ class Bridge:
                 journal_stat.st_uid != os.getuid() or stat.S_IMODE(journal_stat.st_mode) != 0o700):
             raise ValueError('Unprotected native script intent ledger')
         self.active = threading.BoundedSemaphore(MAX_CLIENTS)
-        self.scriptLock = threading.Lock()
 
-    def script_load(self, upstream, argv):
-        sha = hashlib.sha1(argv[2]).hexdigest()
-        # The script cache is provider-global, but only this one APPROVED SHA may
-        # be queried. Lost ACK is reconciled by read-only SCRIPT EXISTS; never
-        # repeat a possibly attempted SCRIPT LOAD into the shared provider.
-        with self.scriptLock:
-            intent = os.path.join(self.journal, self.profile.generation.decode() + '-' + sha + '.intent')
-            if not os.path.exists(intent):
-                descriptor = os.open(intent, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-                with os.fdopen(descriptor, 'wb') as output:
-                    output.write(hashlib.sha256(argv[2]).hexdigest().encode() + b'\n')
-                    output.flush(); os.fsync(output.fileno())
-                parent = os.open(self.journal, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                try: os.fsync(parent)
-                finally: os.close(parent)
-                upstream.sendall(frame(argv))
-                marker, value, _ = read_frame(upstream)
-                # Valkey 7.2.15 sends the digest as a bulk string in both protocols.
-                if marker != b'$' or value != sha.encode():
-                    raise ValueError('Uncertain native SUJ/Sidekiq script load')
-            else:
-                data = private(intent, 128)
-                if data != hashlib.sha256(argv[2]).hexdigest().encode() + b'\n':
+    @staticmethod
+    def script_exists(upstream, sha):
+        upstream.sendall(frame((b'SCRIPT', b'EXISTS', sha)))
+        _, _, observed = read_frame(upstream)
+        if observed == b'*1\r\n:1\r\n': return True
+        if observed == b'*1\r\n:0\r\n': return False
+        raise ValueError('Unproved native script cache state')
+
+    def script_state(self, parent, path, state, lifetime):
+        # An attempt is durable before sending. A completion is atomic, so a
+        # crash while recording it leaves either pending or a proved success.
+        fd, temp = tempfile.mkstemp(prefix='.script-state-', dir=self.journal)
+        try:
+            with os.fdopen(fd, 'wb') as output:
+                output.write(state + b' ' + lifetime + b'\n')
+                output.flush(); os.fsync(output.fileno())
+            os.replace(temp, path)
+            os.fsync(parent)
+        finally:
+            try: os.unlink(temp)
+            except FileNotFoundError: pass
+
+    def script_load(self, upstream, argv, protocol):
+        sha = hashlib.sha1(argv[2]).hexdigest().encode()
+        digest = hashlib.sha256(argv[2]).hexdigest().encode() + b'\n'
+        result = b'$40\r\n' + sha + b'\r\n'
+        stem = os.path.join(self.journal, self.profile.generation.decode() + '-' + sha.decode())
+        intent, state_path = stem + '.intent', stem + '.lifetime'
+        parent = os.open(self.journal, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            # Serialize across connection threads and bridge processes sharing
+            # this named volume. Keep the legacy intent permanently, including
+            # for rollback to a bridge that cannot prove a provider lifetime.
+            fcntl.flock(parent, fcntl.LOCK_EX)
+            try: old_digest = private(intent, 128)
+            except FileNotFoundError: old_digest = None
+            try: old_state = private(state_path, 128)
+            except FileNotFoundError: old_state = None
+            last = None
+            if old_state is not None:
+                last = re.fullmatch(rb'(pending|observed) ([a-f0-9]{40})\n', old_state)
+                if not last or old_digest is None:
+                    raise ValueError('Invalid native script lifetime state')
+            if old_digest is not None:
+                if old_digest != digest:
                     raise ValueError('Native script intent changed')
-            upstream.sendall(frame((b'SCRIPT', b'EXISTS', sha.encode())))
-            _, _, observed = read_frame(upstream)
-            if observed != b'*1\r\n:1\r\n':
-                raise ValueError('Native script cache uncertain; no SCRIPT LOAD replay')
-            return b'$40\r\n' + sha.encode() + b'\r\n'
+                if self.script_exists(upstream, sha):
+                    # An existing entry is usable, but a read-back alone cannot
+                    # turn a legacy or uncertain attempt into a reload grant.
+                    return result
+                if last is None or last[1] != b'observed':
+                    raise ValueError('Native script cache uncertain; no SCRIPT LOAD replay')
+            lifetime = provider_lifetime(upstream, self.version, protocol)
+            if last is not None and lifetime == last[2]:
+                raise ValueError('Native script missing in same provider lifetime')
+            if old_digest is None:
+                fd = os.open(intent, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, 'wb') as output:
+                    output.write(digest)
+                    output.flush(); os.fsync(output.fileno())
+            self.script_state(parent, state_path, b'pending', lifetime)
+            upstream.sendall(frame(argv))
+            marker, value, _ = read_frame(upstream)
+            # Valkey 7.2.15 sends the digest as a bulk string in both protocols.
+            if marker != b'$' or value != sha or not self.script_exists(upstream, sha):
+                raise ValueError('Uncertain native SUJ/Sidekiq script load')
+            self.script_state(parent, state_path, b'observed', lifetime)
+            return result
+        finally:
+            os.close(parent)
 
     def backend(self):
         upstream = socket.create_connection(self.address, timeout=5)
@@ -544,7 +599,7 @@ class Bridge:
                     client.sendall(b'+OK\r\n'); continue
                 action = self.profile.check(argv)
                 if action == 'SCRIPT':
-                    client.sendall(self.script_load(upstream, argv)); continue
+                    client.sendall(self.script_load(upstream, argv, protocol)); continue
                 if action == 'INFO':
                     client.sendall(bounded_info(upstream, self.version, protocol)); continue
                 upstream.sendall(frame(self.profile.backend_args(action, argv)))

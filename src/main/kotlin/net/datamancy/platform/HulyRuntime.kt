@@ -367,8 +367,9 @@ internal object HulyRuntime {
         val child = "  const child = spawn("
         val writes = "    console.log('Native account migrations ready; beginning one-shot synthetic signup.');"
         val cleanup = "  } finally {"
+        val invocation = "main().catch("
         require(enrollment in source && child in source.substringAfter(enrollment) &&
-            writes in source && cleanup in source.substringAfter(writes))
+            writes in source && cleanup in source.substringAfter(writes) && invocation in source)
         return (source.substringBefore(enrollment) + "  assert.deepEqual(users, []);\n" +
             child + source.substringAfter(child).substringBefore(writes) +
             cleanup + source.substringAfter(writes).substringAfter(cleanup))
@@ -376,6 +377,9 @@ internal object HulyRuntime {
             .replace("TCP readiness alone does not establish this; never spend a signup write's timeout on migrations.",
                 "TCP readiness alone does not establish that migrations completed.")
             .replace("Three native synthetic identities provisioned; no credentials emitted.", "Native account migrations ready; no accounts enrolled.")
+            // The Kafka preload is owned by this parent, not by the native account child.
+            // Keep it alive through native shutdown, then close it on success or failure.
+            .replace(invocation, "main().finally(() => require('/run/secrets/huly-kafka-bridge.cjs').stopBootstrap()).catch(")
     }
 
     private val kafkaClients = setOf("account", "workspace", "transactor", "collaborator", "rekoni", "fulltext", "front", "stats")

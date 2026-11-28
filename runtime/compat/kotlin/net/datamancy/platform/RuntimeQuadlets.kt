@@ -149,7 +149,7 @@ internal object RuntimeQuadlets {
         p.files.forEach { append("${fileMount(it)}\n") }
         p.volumes.forEach { append("${volumeMount(it)}\n") }
         p.controlSocketMount?.let { append("Volume=${it.source}:${it.target}:ro\n") }
-        p.tmpfs.forEach { append("Tmpfs=$it:rw,nosuid,nodev,mode=1777,size=128m\n") }
+        p.tmpfs.forEach { append("Tmpfs=$it:${p.tmpfsOptions(it)}\n") }
         p.entrypoint?.let { append("Entrypoint=${word(it)}\n") }
         if (p.command.isNotEmpty()) append("Exec=${p.command.joinToString(" ", transform = ::word)}\n")
         append("PodmanArgs=${args.joinToString(" ")}\n")

@@ -68,6 +68,8 @@ internal object GuestBusinessSiteInputs {
             "finance-native-api.caddyfile" to literal("finance-native-api.caddyfile")
                 .replaceOne("header_up X-Forwarded-Host firefly.datamancy.net", "header_up X-Forwarded-Host firefly.$DOMAIN"),
             "finance-importersubjects.php" to literal("finance-importersubjects.php")
+                // Pinned importer 2.3.5 also declares these four disabled providers. Only file may be enabled.
+                .replaceOne("'lunchflow', 'eb', 'akahu'", "'lunchflow', 'obg', 'eb', 'teller', 'fints', 'basiq', 'akahu'")
                 .replaceOne("!preg_match('~^https://auth\\.[a-z0-9.-]+/realms/p0v3${d}~D', ${d}issuer)", "${d}issuer !== '$ISSUER'"),
             "finance-subjectboundary.php" to literal("finance-subjectboundary.php")
                 .replaceOne("!preg_match('~^https://auth\\.([a-z0-9.-]+)/realms/p0v3${d}~D', ${d}issuer, ${d}match)\n" +

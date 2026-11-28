@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const net = require('node:net');
 const tls = require('node:tls');
+const { once } = require('node:events');
 const { isMainThread } = require('node:worker_threads');
 const MAX_CLIENTS = 64;
 const HANDSHAKE_MS = 5000;
@@ -78,12 +79,22 @@ function start() {
   server.on('error', () => { process.exit(1); });
   server.listen({ host: '127.0.0.1', port: 9092, exclusive: true });
   process.env.HULY_KAFKA_BRIDGE_ROOT_PID = String(process.pid);
-  return server;
+  return async function close() {
+    // A validation failure can reach cleanup before the deferred bind completes.
+    if (!server.listening) await once(server, 'listening');
+    const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    for (const client of active) client.destroy();
+    await closed;
+  };
 }
 
+const isBootstrap = process.argv[1] === '/run/secrets/huly-bootstrap.js';
 const allowedScript = process.argv[1] === '/usr/src/app/bundle.js' ||
-  process.argv[1] === '/app/bundle.js' ||
-  process.argv[1] === '/run/secrets/huly-bootstrap.js';
-if (allowedScript && isMainThread && !process.env.HULY_KAFKA_BRIDGE_ROOT_PID) start();
+  process.argv[1] === '/app/bundle.js' || isBootstrap;
+let stopBootstrap;
+if (allowedScript && isMainThread && !process.env.HULY_KAFKA_BRIDGE_ROOT_PID) {
+  const close = start();
+  if (isBootstrap) stopBootstrap = close;
+}
 // Forked children inherit the root PID marker; Worker threads do not bind again.
-module.exports = { bridge, material, start, PEM, MAX_CLIENTS };
+module.exports = { bridge, material, start, stopBootstrap, PEM, MAX_CLIENTS };

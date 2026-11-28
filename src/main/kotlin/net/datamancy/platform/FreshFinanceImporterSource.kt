@@ -55,6 +55,9 @@ internal object FreshFinanceImporterSource {
             LOG_OUTPUT_LEVEL=warn
             LOG_CHANNEL=stderr
             AUTORUN_ENABLED=false
+            DISABLE_DEFAULT_CONFIG=true
+            S6_READ_ONLY_ROOT=1
+            APP_CONFIG_CACHE=/run/firefly-importer-config.php
             IS_DOCKER=true
             SESSION_DRIVER=file
             SESSION_LIFETIME=15

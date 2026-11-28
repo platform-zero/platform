@@ -197,7 +197,7 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
 
     def test_info_requires_native_and_compat_versions_and_sanitizes(self):
         native = (b'redis_version:7.2.4\r\nvalkey_version:7.2.15\r\nloading:0\r\n'
-                  b'role:master\r\n# Keyspace\r\ndb0:keys=42\r\n')
+                  b'role:master\r\nrun_id:' + b'a'*40 + b'\r\n# Keyspace\r\ndb0:keys=42\r\n')
 
         def observed(protocol, marker, info):
             consumer, provider = socket.socketpair()
@@ -214,6 +214,7 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
             self.assertIn(b'redis_version:7.2.4', safe)
             self.assertNotIn(b'valkey_version', safe)
             self.assertNotIn(b'db0:', safe)
+            self.assertNotIn(b'run_id:', safe)
             for changed in (native.replace(b'7.2.15', b'7.2.16'), native.replace(b'7.2.4', b'7.2.15'),
                             native.replace(b'loading:0', b'loading:1'), native.replace(b'role:master', b'role:slave'),
                             native + b'valkey_version:7.2.15\r\n'):
@@ -243,32 +244,136 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
         for operation in ([b'SELECT', b'1'], [b'SELECT', b'0', b'1'], [b'SELECT', b'-1']):
             with self.assertRaises(ValueError): bridge.virtual_select(operation)
 
-    def test_script_load_lost_ack_readback_never_resends_global_script(self):
-        class Native:
-            def __init__(self, response):
-                self.replies = bytearray(response); self.sent = []
-            def sendall(self, value): self.sent.append(value)
-            def recv(self, count):
-                result = self.replies[:count]; del self.replies[:count]
-                return bytes(result)
-        sha = self.sha.encode()
-        with tempfile.TemporaryDirectory() as directory:
-            broker = bridge.Bridge.__new__(bridge.Bridge)
-            broker.profile = self.profile(); broker.journal = directory
-            broker.scriptLock = threading.Lock()
-            reply = b'$40\r\n' + sha + b'\r\n'
-            first = Native(reply + b'*1\r\n:1\r\n')
-            self.assertEqual(broker.script_load(first, [b'SCRIPT', b'LOAD', self.lua]), reply)
-            self.assertEqual(first.sent, [bridge.frame((b'SCRIPT', b'LOAD', self.lua)),
-                                          bridge.frame((b'SCRIPT', b'EXISTS', sha))])
-            lost = Native(b'*1\r\n:1\r\n')
-            self.assertEqual(broker.script_load(lost, [b'SCRIPT', b'LOAD', self.lua]), reply)
-            self.assertEqual(lost.sent, [bridge.frame((b'SCRIPT', b'EXISTS', sha))])
-            for invalid in (b'*1\r\n:0\r\n', b'*1\r\n$1\r\n1\r\n'):
-                missing = Native(invalid)
-                with self.assertRaises(ValueError):
-                    broker.script_load(missing, [b'SCRIPT', b'LOAD', self.lua])
-                self.assertEqual(missing.sent, [bridge.frame((b'SCRIPT', b'EXISTS', sha))])
+    class Native:
+        def __init__(self, response, before_send=lambda _: None):
+            self.replies = bytearray(response); self.sent = []; self.before_send = before_send
+        def sendall(self, value): self.before_send(value); self.sent.append(value)
+        def recv(self, count):
+            result = self.replies[:count]; del self.replies[:count]
+            return bytes(result)
+        def close(self): pass
+
+    present = b'*1\r\n:1\r\n'
+    absent = b'*1\r\n:0\r\n'
+    a, b, c = b'a'*40, b'b'*40, b'c'*40
+
+    def info(self, lifetime, protocol=b'3'):
+        payload = (b'redis_version:7.2.4\r\nvalkey_version:7.2.15\r\nloading:0\r\n'
+                   b'role:master\r\nrun_id:' + lifetime + b'\r\n')
+        marker = b'$'
+        if protocol==b'3': marker, payload = b'=', b'txt:'+payload
+        return marker + str(len(payload)).encode() + b'\r\n' + payload + b'\r\n'
+
+    def journal_fixture(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        broker = bridge.Bridge.__new__(bridge.Bridge)
+        broker.profile = self.profile(); broker.journal = directory.name; broker.version = bridge.VALKEY_VERSION
+        stem = Path(broker.journal, self.generation+'-'+self.sha)
+        self.intent, self.state = stem.with_suffix('.intent'), stem.with_suffix('.lifetime')
+        self.load = [b'SCRIPT', b'LOAD', self.lua]
+        self.exists = bridge.frame((b'SCRIPT', b'EXISTS', self.sha.encode()))
+        self.load_frame = bridge.frame(self.load)
+        self.info_frame = bridge.frame((b'INFO',))
+        self.ack = b'$40\r\n' + self.sha.encode() + b'\r\n'
+        return broker
+
+    def test_observed_first_load_only_reloads_in_a_distinct_proved_lifetime(self):
+        broker = self.journal_fixture()
+        def before(value):
+            if value == self.load_frame:
+                self.assertEqual(self.state.read_bytes(), b'pending ' + self.a + b'\n')
+                self.assertEqual(self.intent.read_bytes(), hashlib.sha256(self.lua).hexdigest().encode() + b'\n')
+        first = self.Native(self.info(self.a) + self.ack + self.present, before)
+        self.assertEqual(self.ack, broker.script_load(first, self.load, b'3'))
+        self.assertEqual(self.state.read_bytes(), b'observed ' + self.a + b'\n')
+        self.assertEqual(first.sent, [self.info_frame, self.load_frame, self.exists])
+        inode = self.intent.stat().st_ino
+        hit = self.Native(self.present)
+        self.assertEqual(self.ack, broker.script_load(hit, self.load, b'3'))
+        self.assertEqual(hit.sent, [self.exists])
+        for response in (self.absent + self.info(self.a), self.absent + self.info(b'bad'),
+                         self.absent + self.info(self.b+b'\r\nrun_id:'+self.a),
+                         self.absent + self.info(self.b).replace(b'7.2.15', b'7.2.16'),
+                         b'*1\r\n$1\r\n0\r\n'):
+            native = self.Native(response)
+            with self.assertRaises(ValueError): broker.script_load(native, self.load, b'3')
+            self.assertNotIn(self.load_frame, native.sent)
+            self.assertEqual(self.state.read_bytes(), b'observed ' + self.a + b'\n')
+        # The same protocol branch is also exercised via genuine RESP3 in the native fixture.
+        new = self.Native(self.absent + self.info(self.b, b'2') + self.ack + self.present)
+        self.assertEqual(self.ack, broker.script_load(new, self.load, b'2'))
+        self.assertEqual(new.sent, [self.exists, self.info_frame, self.load_frame, self.exists])
+        self.assertEqual(self.intent.stat().st_ino, inode)
+        self.assertEqual(self.state.read_bytes(), b'observed ' + self.b + b'\n')
+
+    def test_lost_ack_or_readback_never_becomes_a_reload_grant(self):
+        for observation in ('no-ack', 'no-readback', 'negative-readback'):
+            with self.subTest(observation=observation):
+                broker = self.journal_fixture()
+                suffix = {'no-ack': b'', 'no-readback': self.ack,
+                          'negative-readback': self.ack + self.absent}[observation]
+                first = self.Native(self.info(self.a) + suffix)
+                with self.assertRaises((ValueError, EOFError)): broker.script_load(first, self.load, b'3')
+                self.assertIn(self.load_frame, first.sent)
+                self.assertEqual(self.state.read_bytes(), b'pending ' + self.a + b'\n')
+                hit = self.Native(self.present)
+                self.assertEqual(self.ack, broker.script_load(hit, self.load, b'3'))
+                missing = self.Native(self.absent + self.info(self.b))
+                with self.assertRaises(ValueError): broker.script_load(missing, self.load, b'3')
+                self.assertEqual(missing.sent, [self.exists])
+                self.assertEqual(self.state.read_bytes(), b'pending ' + self.a + b'\n')
+
+    def test_lost_ack_on_reload_invalidates_the_previous_observation(self):
+        broker = self.journal_fixture()
+        broker.script_load(self.Native(self.info(self.a) + self.ack + self.present), self.load, b'3')
+        lost = self.Native(self.absent + self.info(self.b))
+        with self.assertRaises(EOFError): broker.script_load(lost, self.load, b'3')
+        self.assertEqual(self.state.read_bytes(), b'pending ' + self.b + b'\n')
+        third = self.Native(self.absent + self.info(self.c))
+        with self.assertRaises(ValueError): broker.script_load(third, self.load, b'3')
+        self.assertEqual(third.sent, [self.exists])
+
+    def test_legacy_intent_present_can_be_read_but_never_authorizes_reload(self):
+        broker = self.journal_fixture()
+        self.intent.write_bytes(hashlib.sha256(self.lua).hexdigest().encode() + b'\n'); self.intent.chmod(0o600)
+        self.assertEqual(self.ack, broker.script_load(self.Native(self.present), self.load, b'3'))
+        missing = self.Native(self.absent + self.info(self.b))
+        with self.assertRaises(ValueError): broker.script_load(missing, self.load, b'3')
+        self.assertEqual(missing.sent, [self.exists]); self.assertFalse(self.state.exists())
+
+    def test_no_load_before_durable_pending_or_if_journal_corrupt(self):
+        broker = self.journal_fixture()
+        native = self.Native(self.info(self.a) + self.ack + self.present)
+        with patch.object(bridge.os, 'fsync', side_effect=(None, None, OSError('directory fsync failed'))):
+            with self.assertRaises(OSError): broker.script_load(native, self.load, b'3')
+        self.assertEqual(native.sent, [self.info_frame]); self.assertEqual(self.state.read_bytes(), b'pending ' + self.a + b'\n')
+        self.state.write_bytes(b'corrupt\n')
+        bad = self.Native(self.present)
+        with self.assertRaises(ValueError): broker.script_load(bad, self.load, b'3')
+        self.assertFalse(bad.sent)
+
+    def test_application_write_eof_and_evalsha_noscript_are_not_replayed(self):
+        for argv, upstream_reply in (([b'SET', b'cache:test', b'data'], b''),
+                                     ([b'EVALSHA', self.sha.encode(), b'1', b'uniquejobs:a'],
+                                      b'-NOSCRIPT fixture cache miss\r\n')):
+            with self.subTest(command=argv[0]):
+                broker = self.journal_fixture()
+                broker.frontendSecret = b'invented'; broker.active = threading.BoundedSemaphore(1)
+                broker.active.acquire()
+                upstream = self.Native(upstream_reply)
+                cli, backend = socket.socketpair()
+                cli.settimeout(2)
+                with cli, patch.object(broker, 'backend', return_value=upstream) as connect:
+                    thread = threading.Thread(target=broker.session, args=(backend,)); thread.start()
+                    cli.sendall(bridge.frame((b'AUTH', b'mastodon', b'invented')) + bridge.frame(argv))
+                    self.assertEqual((b'+', b'OK'), bridge.read_frame(cli)[:2])
+                    _, _, reply = bridge.read_frame(cli)
+                    self.assertEqual(upstream_reply or b'-ERR unapproved native Mastodon Redis operation\r\n', reply)
+                    cli.shutdown(socket.SHUT_RDWR); thread.join(2)
+                    self.assertFalse(thread.is_alive()); connect.assert_called_once_with()
+                self.assertEqual(upstream.sent, [bridge.frame(argv)])
+                self.assertFalse(self.intent.exists()); self.assertFalse(self.state.exists())
 
     def test_resp_wire_is_bounded_and_roundtrips_binary_native_lua(self):
         receiver, sender = socket.socketpair()

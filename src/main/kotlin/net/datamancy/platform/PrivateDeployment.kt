@@ -46,6 +46,11 @@ import kotlinx.serialization.json.*
     /** Result-bound per-process host env created after a declared native issuer, never
      * included in sealed preparation hashes. Unit admission rechecks its result. */
     @EncodeDefault(EncodeDefault.Mode.NEVER) val lateEnvironmentFile: String? = null)
+/** Importer's s6 needs executable, service-owned /run, not Podman's root-owned default. */
+internal fun RuntimeProcess.tmpfsOptions(target: String): String =
+    if (id == "firefly-importer" && target == "/run") "rw,nosuid,nodev,exec,mode=0755,size=16m,U"
+    else "rw,nosuid,nodev,mode=1777,size=128m"
+
 /** Logical network writer; provider storage ownership is not application schema ownership. */
 @Serializable data class RuntimeDatabaseAccess(val consumer: String, val provider: String, val volume: String,
     val database: String, val principal: String, val credentialFile: String, val network: String)
@@ -851,7 +856,7 @@ internal class PrivateDeployment(private val base: Path, private val commands: R
         args += resourceLabels
         proc.apparmorProfile?.let { args += "--security-opt=apparmor=$it" }
         proc.capabilities.forEach { args += "--cap-add=$it" }
-        proc.tmpfs.forEach { args += "--tmpfs=$it:rw,nosuid,nodev,mode=1777,size=128m" }
+        proc.tmpfs.forEach { args += "--tmpfs=$it:${proc.tmpfsOptions(it)}" }
         proc.volumes.forEach { args += "--volume=${name(pin.spec, "volume-${it.volume}")}:${it.target}:U" }
         proc.files.forEach { args += "--secret=${name(pin.spec, "file-${it.file}")},type=mount,target=${it.target},uid=${proc.userId},gid=${proc.groupId},mode=0400" }
         files.forEach { file -> args += "--secret=${name(pin.spec, "turn-$revision-$file")},type=mount,target=/run/turn-revisions/$revision/$file,uid=${proc.userId},gid=${proc.groupId},mode=0400" }
@@ -1298,7 +1303,7 @@ internal class PrivateDeployment(private val base: Path, private val commands: R
                 if (p.id == "caddy") spec.ingress?.let { ingress ->
                     listOf(80, 443).forEach { port -> args += "--publish=${ingress.listenAddress}:$port:$port/tcp" }
                 }
-                p.tmpfs.forEach { args += "--tmpfs=$it:rw,nosuid,nodev,mode=1777,size=128m" }
+                p.tmpfs.forEach { args += "--tmpfs=$it:${p.tmpfsOptions(it)}" }
                 p.volumes.forEach { args += "--volume=${name(spec, "volume-${it.volume}")}:${it.target}:U" }
                 p.files.forEach { args += "--secret=${name(spec, "file-${it.file}")},type=mount,target=${it.target},uid=${p.userId},gid=${p.groupId},mode=0400" }
                 p.environmentFile?.let { args += "--env-file=${root.resolve(it)}" }

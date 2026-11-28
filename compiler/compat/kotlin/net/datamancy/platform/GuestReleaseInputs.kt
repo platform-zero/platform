@@ -33,13 +33,16 @@ internal object GuestReleaseInputs {
                 val text = requireNotNull(javaClass.getResourceAsStream(base + template.resource)) {
                     "Missing template resource: $ref/${template.resource}"
                 }.use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
-                addOutput(template.output, FragmentTemplates.render(template, text, emptyMap()))
+                val bytes = FragmentTemplates.render(template, text, emptyMap())
+                addOutput(template.output, if (ref == "v3/firefly-iii/r5" && template.output == "finance-bootstrap-app.php")
+                    GuestFireflyImporterWiring.bindLaravelKey(bytes) else bytes)
             }
             if (ref == "v3/planka/r2") {
                 addOutput("planka-database.js", CanonicalLocalServiceInputs.plankaDatabase)
                 addOutput("planka-enroll.js", PlankaRuntime.guestEnrollmentSource())
             }
             if (ref == "v3/donetick/r3") addOutput("donetick-actor-enroll.sh", DonetickRuntime.guestActorEnrollmentSource())
+            for ((name, bytes) in GuestPortalWiring.releaseInputs(fragment)) addOutput(name, bytes)
             for (provider in listOf(GuestStaticCore::inputs, GuestStaticApps::inputs, GuestStaticFederation::inputs)) {
                 for ((name, bytes) in provider(fragment.product, fragment.revision)) addOutput(name, bytes)
             }

@@ -41,7 +41,9 @@ internal object CanonicalGuestCompiler {
         require(selected.schemaVersion == 1 && selected.fragments.isNotEmpty() &&
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
         val source = selected.fragments.sorted().map(::load)
-        val wired = GuestIngressWiring.project(source.filter { it.taskBytes == null }.map { GuestErpWiring.project(it.fragment) }).associateBy { it.product }
+        val wired = GuestIngressWiring.project(source.filter { it.taskBytes == null }.map {
+            GuestPortalWiring.project(GuestFireflyImporterWiring.project(GuestErpWiring.project(it.fragment)))
+        }).associateBy { it.product }
         val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
         val definitions = loaded.map { it.fragment }
         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
@@ -68,7 +70,8 @@ internal object CanonicalGuestCompiler {
             val inventory = AcquiredInventory(1, "acquired", verified)
             val specs = boot.map { fragment ->
                 val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
-                if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
+                if (fragment.id == "private-portal" && fragment.revision == 1) spec.copy(processes = listOf(GuestPortalWiring.probe(spec.processes.single())))
+                else if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
                     if (it.id in setOf("huly-redpanda", "huly-redpanda-acl")) HulyGuestRedpanda.project(it)
                     else it.copy(readiness = HulyRuntime.guestProbe(it.id, it.readiness))
                 }) else if (fragment.id == "private-seafile" && fragment.revision == 2) spec.copy(processes = spec.processes.map {

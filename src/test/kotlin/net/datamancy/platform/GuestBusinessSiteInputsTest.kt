@@ -101,6 +101,22 @@ class GuestBusinessSiteInputsTest {
         assertContains(site.getValue("finance-native-api.caddyfile"), "request_header -Cookie")
     }
 
+    @Test fun `importer keeps original service identity and stores generated supervision state only in tmpfs`() {
+        val ref = "v3/firefly-iii/r5"
+        val original = load(ref); val guest = GuestFireflyImporterWiring.project(original)
+        val before = original.processes.single { it.id == "firefly-importer" }
+        assertEquals(before.copy(tmpfs = listOf("/tmp", "/run"), files = before.files + RuntimeFile("finance-importer-nginx.conf", "/etc/nginx/nginx.conf")),
+            guest.processes.single { it.id == before.id })
+        assertEquals(original.install, guest.install); assertEquals(original.restore, guest.restore)
+        val release = GuestReleaseInputs.forFragment(ref, guest)
+        assertContains(release.getValue("finance-bootstrap-hook.sh"), "#!/bin/sh\n")
+        assertContains(release.getValue("finance-importer-nginx.conf"), "access_log off;")
+        assertContains(release.getValue("finance-bootstrap-app.php"), "set('app.key', env('APP_KEY'))")
+        val site = GuestBusinessSiteInputs.forSelection(listOf(guest))
+        assertContains(site.getValue("firefly-importer.env"), "S6_READ_ONLY_ROOT=1\nAPP_CONFIG_CACHE=/run/firefly-importer-config.php\n")
+        assertContains(site.getValue("finance-importersubjects.php"), "!== (\$provider === 'file')")
+    }
+
     @Test fun `office templates match provider grants and keep script and source evidence separate`() {
         val site = outputs()
         val books = site.getValue("bookstack-runtime.env")
