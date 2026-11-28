@@ -78,8 +78,7 @@
       "source": "ghcr.io/home-assistant/home-assistant@sha256:21935614df6d9f24f680a1ef749f0570d2d6b7936c606c0a44253ae875865c04",
       "id": "8e7d93e48bed8980ec6924f8620928efa3bf981e3d33aa3be047944f37c6cd3a",
       "revision": 1,
-      "sha256": "53c036a9a64e3a8df491545ae73ec13489d7931cc6fa56dd9c605f8020961e25",
-      "archiveLimitMiB": 704
+      "sha256": "53c036a9a64e3a8df491545ae73ec13489d7931cc6fa56dd9c605f8020961e25"
     }
   }
 }

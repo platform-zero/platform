@@ -7,11 +7,11 @@ Source implementation and historical component evidence are not full-stack quali
 ## Source and specifications
 
 - `graph/`: authoritative resources, component OCI recipes and native OpenBao examples.
-- `compiler/`: off-guest full-selection compiler; `compiler/slice/` separately compiles and signs the Debian 13 Caddy/Valkey slice.
-- `contracts/`: separate unit-interchange and signed appliance-bundle contracts.
-- `runtime/`: guest slice admission and update, with the legacy inspect command; no graph or qualifier dependency.
-- [`image/`](image/README.md): Debian 13 BIOS QCOW2 root assembly, separate site disk, and signed bundle update instructions.
-- `qualification/`: external Acceptance build with its own release criteria.
+- `compiler/`: off-guest compiler; `compiler/slice/` builds the selected appliance bundle.
+- `contracts/`: unit and bundle formats.
+- `runtime/`: starts and updates the selected services inside the guest.
+- [`image/`](image/README.md): Debian 13 UEFI QCOW2 assembly and separate site disk.
+- `qualification/`: standalone Acceptance suite and historical release evidence; not a prerequisite for the appliance.
 - The root build still assembles the legacy controller from `src/` and `*/compat/`; it is not the appliance guest runtime.
 - `release/`: selected source inventories and provenance; not proof of native readiness.
 - [OpenBao secrets UI and CLI](graph/components/openbao/README.md): native access model, policy examples and offline checks. No standalone Keykeeper checkout is required.
@@ -21,9 +21,7 @@ Source implementation and historical component evidence are not full-stack quali
 
 ## Validation
 
-The default source suite must remain host-independent. Live read-only and effectful tests require separate
-explicit task selection, opt-in, declared context and current authorization; leaked
-integration flags must not enable them in ordinary `test`/`check`.
+The source suite and live integration tasks are separate. Select the live tasks explicitly when you want to exercise a VM.
 
 Do not execute examples from historical documents as an active runbook. Preserve
 uncertain results, original artifact bytes and current ownership. Documentation and test flags do not grant runtime permission.
