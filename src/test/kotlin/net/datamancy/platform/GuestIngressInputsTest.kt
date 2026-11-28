@@ -78,6 +78,17 @@ class GuestIngressInputsTest {
             assertFalse(old in text, "Unexpected historical or unsafe input: $old")
     }
 
+    @Test fun keycloakProxyKeepsPublicHttpAuthorityAndPrivateTlsIdentity() {
+        val proxy = nodes(site("auth")).single { it["handler"] == JsonPrimitive("reverse_proxy") }
+        assertEquals(setOf("keycloak:8443"), dialed(proxy))
+        assertEquals(JsonArray(listOf(JsonPrimitive("auth.${GuestIdentitySiteInputs.ZONE}"))),
+            proxy.obj("headers").obj("request").obj("set")["Host"])
+        val tls = proxy.obj("transport").obj("tls")
+        assertEquals(JsonPrimitive("keycloak"), tls["server_name"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("/run/secrets/identity-ca.pem"))), tls.obj("ca")["pem_files"])
+        assertFalse("insecure_skip_verify" in tls)
+    }
+
     @Test fun nativeGrantsAreNarrowTemplatesAndNotActorFixtures() {
         val qbit = nodes(site("qbittorrent-native")).single { it["handler"] == JsonPrimitive("authentication") }
             .obj("providers").obj("http_basic")

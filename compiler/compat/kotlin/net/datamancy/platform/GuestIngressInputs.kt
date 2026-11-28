@@ -73,7 +73,8 @@ internal object GuestIngressInputs {
             require(originalHosts.add(name))
             val route = byHost.getValue(name)
             val dial = route.process?.let { "$it:${route.port}" }
-            val guestShape = rebase(shape).jsonObject
+            val issuerHost = host(name).takeIf { dial == "keycloak:8443" }
+            val guestShape = rebase(shape, issuerHost).jsonObject
             val replacement = when (route.special) {
                 // There is no host controller, broker socket, or operator callback.
                 // Do not deny the auth gateway or any selected application.
@@ -199,9 +200,19 @@ internal object GuestIngressInputs {
 
     private fun host(name: String) = CanonicalGraphCaddyfile.guestHost(name)
     // Only rebase the byte-verified adapter tree; never rewrite arbitrary site values.
-    private fun rebase(value: JsonElement): JsonElement = when (value) {
+    private fun rebase(value: JsonElement, issuerHost: String? = null): JsonElement = when (value) {
         is JsonObject -> {
-            val fields = value.mapValues { rebase(it.value) }
+            val fields = value.mapValues { rebase(it.value, issuerHost) }.toMutableMap()
+            if (issuerHost != null && fields["handler"] == JsonPrimitive("reverse_proxy")) {
+                require(fields["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive("keycloak:8443")))))
+                // Preserve the issuer's HTTP authority for Keycloak's origin check. The
+                // separate HTTPS transport still verifies the private upstream as keycloak.
+                val headers = fields["headers"]?.jsonObject ?: obj()
+                val request = headers["request"]?.jsonObject ?: obj()
+                val set = request["set"]?.jsonObject ?: obj()
+                require(set.keys.none { it.equals("Host", ignoreCase = true) })
+                fields["headers"] = headers.with("request", request.with("set", set.with("Host", strings(issuerHost))))
+            }
             val trustedFiles = fields["root_ca_pem_files"]
             if (trustedFiles == null) JsonObject(fields) else {
                 require("ca" !in fields && "insecure_skip_verify" !in fields)
@@ -209,7 +220,7 @@ internal object GuestIngressInputs {
                     "pem_files" to trustedFiles)))
             }
         }
-        is JsonArray -> JsonArray(value.map(::rebase))
+        is JsonArray -> JsonArray(value.map { rebase(it, issuerHost) })
         is JsonPrimitive -> if (value.isString) JsonPrimitive(value.content.replace("datamancy.net", GuestIdentitySiteInputs.ZONE)) else value
     }
     private fun descendants(value: JsonElement): Sequence<JsonObject> = when (value) {
