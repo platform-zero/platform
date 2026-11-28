@@ -1,0 +1,84 @@
+#!/bin/bash
+# Run only by the canonical guest operator. Password arrives on stdin, never in argv.
+set -Eeuo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+unset CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST PODMAN_HOST CONTAINERS_CONF CONTAINERS_CONF_OVERRIDE CONTAINERS_STORAGE_CONF
+image=3033ab0726ec64ff091d7f584f52987390e59eb7d30ca16bd36fcdc34c58ad96
+site=/var/lib/p0
+repo=$site/volumes/kopia-repository
+staging=$site/kopia-staging
+fail() { printf 'kopia-task: %s\n' "$*" >&2; exit 1; }
+usage() { fail 'usage: kopia-task init|status|list|verify|snapshot EXPORT|restore OBJECT DEST (password on stdin)'; }
+name() { [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$ ]]; }
+private_dir() { [[ -d $1 && ! -L $1 && $(stat -c '%u:%g:%a' -- "$1") == "$2" ]]; }
+no_mounts() {
+    findmnt --noheadings --raw --output TARGET | awk -v path="$1" '
+        $0 == path || index($0, path "/") == 1 { found=1 } END { exit found }
+    '
+}
+[[ $EUID == 0 ]] && mountpoint -q "$site" || fail 'canonical guest site required'
+private_dir "$site/volumes" 0:0:700 && private_dir "$repo" 10000:10000:700 && no_mounts "$repo" || fail 'repository volume not provisioned or contains a mount'
+[[ $# -gt 0 ]] || usage
+op=$1; shift
+case $op in
+    init|status|list|verify) [[ $# == 0 ]] || usage ;;
+    snapshot) [[ $# == 1 ]] && name "$1" || usage ;;
+    restore) [[ $# == 2 && $1 =~ ^[a-z0-9]{20,100}$ ]] && name "$2" || usage ;;
+    *) usage ;;
+esac
+exec 9>/run/p0-kopia-task.lock
+flock -n 9 || fail 'another operator task is running'
+if [[ $op == init ]]; then
+    [[ -z $(find "$repo" -mindepth 1 -maxdepth 1 -print -quit) ]] || fail 'repository is not empty'
+else
+    [[ -f $repo/kopia.repository.f && ! -L $repo/kopia.repository.f ]] || fail 'no repository; explicit init required on a new site'
+fi
+work=$(mktemp -d /run/p0-kopia.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+chmod 0711 "$work"
+install -d -m 0700 -o 10000 -g 10000 -- "$work/config"
+mode=ro; mounts=()
+case $op in
+    init) mode=rw ;;
+    snapshot|restore)
+        private_dir "$staging" 0:0:700 || fail 'root-owned 0700 staging directory required'
+        if [[ $op == snapshot ]]; then
+            export_path=$staging/$1
+            [[ -d $export_path && ! -L $export_path ]] && no_mounts "$export_path" || fail 'export must be an unmounted directory'
+            # The root operator supplies a quiesced export, not a live application tree.
+            [[ -z $(find "$export_path" -xdev \( ! -type d ! -type f -o -type f -links +1 \) -print -quit) ]] || fail 'export contains special files or hard links'
+            mode=rw
+            mounts+=("--volume=$export_path:/export:ro,rprivate")
+        else
+            dest=$staging/$2
+            mkdir -m 0700 -- "$dest" || fail 'restore destination must be new'
+            chown 10000:10000 -- "$dest"
+            mounts+=("--volume=$dest:/restore:rw,rprivate")
+        fi ;;
+esac
+IFS= read -r -s -n 129 password && [[ ${#password} -ge 16 && ${#password} -le 128 ]] || fail 'expected one 16–128 character repository password'
+kopia() {
+    printf '%s\n' "$password" | timeout 3600 podman run --interactive --rm --pull=never --network=none --user=10000:10000 \
+        --read-only --cap-drop=all --security-opt=no-new-privileges --image-volume=ignore \
+        --pids-limit=128 --memory=384m --memory-swap=384m --log-driver=none --entrypoint=/bin/sh \
+        --volume="$repo:/repository:$mode,rprivate" --volume="$work/config:/config:rw,rprivate" \
+        "${mounts[@]}" "$image" -ec '
+            IFS= read -r KOPIA_PASSWORD
+            export KOPIA_PASSWORD HOME=/tmp KOPIA_CACHE_DIRECTORY=/tmp/cache KOPIA_CHECK_FOR_UPDATES=false
+            export KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=false
+            exec /bin/kopia --config-file=/config/repository.config --disable-file-logging "$@"
+        ' sh "$@" 9>&- 2>"$work/native-error"
+}
+if [[ $op != init ]]; then
+    flags=(); [[ $mode == rw ]] || flags+=(--readonly)
+    kopia repository connect filesystem --path=/repository "${flags[@]}" >/dev/null || fail 'native repository connection refused'
+fi
+case $op in
+    init) kopia repository create filesystem --path=/repository >/dev/null ;;
+    status) kopia repository status ;;
+    snapshot) kopia snapshot create --json /export ;;
+    list) kopia snapshot list --all --json ;;
+    verify) kopia snapshot verify --verify-files-percent=100 ;;
+    restore) kopia snapshot restore --no-overwrite-files --skip-owners "$1" /restore/recovered ;;
+esac || fail 'native Kopia operation failed'

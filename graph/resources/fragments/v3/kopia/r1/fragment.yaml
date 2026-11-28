@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "id": "manual-kopia",
+  "revision": 1,
+  "product": "kopia",
+  "artifacts": ["kopia"],
+  "networks": ["kopia-isolated"],
+  "volumes": [{"id": "kopia-repository", "userId": 10000}],
+  "inputs": [],
+  "processes": [{
+    "id": "kopia", "artifact": "kopia", "userId": 10000,
+    "entrypoint": "/bin/kopia",
+    "command": ["--config-file=/tmp/kopia/repository.config", "--disable-file-logging", "repository", "status"],
+    "volumes": [{"volume": "kopia-repository", "target": "/repository"}],
+    "memoryMiB": 384,
+    "networks": ["kopia-isolated"]
+  }],
+  "install": {"processes": ["kopia"], "dependencies": {"kopia": []}},
+  "restore": {"processes": ["kopia"], "dependencies": {"kopia": []}}
+}

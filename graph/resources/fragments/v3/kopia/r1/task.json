@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "kopia",
+  "lifecycle": "manual",
+  "entrypoint": "/usr/libexec/p0/kopia-task",
+  "artifact": "kopia",
+  "imageConfigId": "3033ab0726ec64ff091d7f584f52987390e59eb7d30ca16bd36fcdc34c58ad96",
+  "repositoryVolume": "kopia-repository",
+  "network": "none",
+  "operations": ["init", "status", "snapshot", "list", "verify", "restore"]
+}

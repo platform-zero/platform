@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 2,
+  "id": "private-mastodon-rss-publisher",
+  "revision": 1,
+  "product": "mastodon-rss-publisher",
+  "artifacts": ["mastodon-rss-publisher"],
+  "providers": ["mastodon"],
+  "networks": ["mastodon-rss-state-only", "mastodon-web"],
+  "providerNetworks": {"mastodon": ["mastodon-web"]},
+  "providerProcesses": {"mastodon": ["mastodon-rss-feature", "social"]},
+  "volumes": [{"id": "mastodon-rss-state", "userId": 10000}],
+  "inputs": [
+    {"name": "mastodon-rss-ca.pem", "owner": "mastodon-rss-publisher", "purpose": "RUNTIME", "consumers": ["mastodon-rss-account-bootstrap", "mastodon-rss-publisher"]},
+    {"name": "mastodon-rss-config.json", "owner": "mastodon-rss-publisher", "purpose": "RUNTIME", "consumers": ["mastodon-rss-account-bootstrap", "mastodon-rss-publisher"]},
+    {"name": "mastodon-rss-tokens.json", "owner": "mastodon-rss-publisher", "purpose": "RUNTIME", "consumers": ["mastodon-rss-account-bootstrap", "mastodon-rss-publisher"]}
+  ],
+  "processes": [
+    {
+      "id": "mastodon-rss-state-init", "artifact": "mastodon-rss-publisher", "userId": 10000,
+      "entrypoint": "/usr/local/bin/python3", "command": ["-I", "/usr/local/libexec/p0-rss/publisher.py", "init"],
+      "oneShot": true, "networks": ["mastodon-rss-state-only"], "memoryMiB": 96,
+      "volumes": [{"volume": "mastodon-rss-state", "target": "/var/lib/p0-rss"}]
+    },
+    {
+      "id": "mastodon-rss-account-bootstrap", "artifact": "mastodon-rss-publisher", "userId": 10000,
+      "entrypoint": "/usr/local/bin/python3", "command": ["-I", "/usr/local/libexec/p0-rss/publisher.py", "enroll"],
+      "oneShot": true, "networks": ["mastodon-web"], "memoryMiB": 128,
+      "volumes": [{"volume": "mastodon-rss-state", "target": "/var/lib/p0-rss"}],
+      "files": [
+        {"file": "mastodon-rss-ca.pem", "target": "/run/secrets/p0-rss-ca.pem"},
+        {"file": "mastodon-rss-config.json", "target": "/run/secrets/p0-rss-config.json"},
+        {"file": "mastodon-rss-tokens.json", "target": "/run/secrets/p0-rss-tokens.json"}
+      ]
+    },
+    {
+      "id": "mastodon-rss-publisher", "artifact": "mastodon-rss-publisher", "userId": 10000,
+      "entrypoint": "/usr/local/bin/python3", "command": ["-I", "/usr/local/libexec/p0-rss/publisher.py", "serve"],
+      "readiness": ["/usr/local/bin/python3", "-I", "/usr/local/libexec/p0-rss/publisher.py", "health"],
+      "networks": ["mastodon-web"], "memoryMiB": 160,
+      "volumes": [{"volume": "mastodon-rss-state", "target": "/var/lib/p0-rss"}],
+      "files": [
+        {"file": "mastodon-rss-ca.pem", "target": "/run/secrets/p0-rss-ca.pem"},
+        {"file": "mastodon-rss-config.json", "target": "/run/secrets/p0-rss-config.json"},
+        {"file": "mastodon-rss-tokens.json", "target": "/run/secrets/p0-rss-tokens.json"}
+      ]
+    }
+  ],
+  "install": {
+    "processes": ["mastodon-rss-state-init", "mastodon-rss-account-bootstrap", "mastodon-rss-publisher"],
+    "dependencies": {
+      "mastodon-rss-state-init": [],
+      "mastodon-rss-account-bootstrap": ["mastodon-rss-state-init", "mastodon-rss-feature", "social"],
+      "mastodon-rss-publisher": ["mastodon-rss-account-bootstrap"]
+    }
+  },
+  "restore": {
+    "processes": ["mastodon-rss-publisher"],
+    "dependencies": {"mastodon-rss-publisher": ["social"]},
+    "processOverrides": {
+      "mastodon-rss-publisher": {"command": ["-I", "/usr/local/libexec/p0-rss/publisher.py", "serve-disabled"]}
+    }
+  }
+}
