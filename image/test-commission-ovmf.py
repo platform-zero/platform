@@ -192,8 +192,8 @@ def run_checks(args, root, run, policy):
         output = run
         with disk.open('xb') as stream:
             stream.truncate(DISK_BYTES)
-        call(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', '-E', 'root_owner=0:0,root_perms=0700', disk])
-    uuid = call(['blkid', '-p', '-s', 'UUID', '-o', 'value', disk], capture=True).strip()
+        call(['/usr/sbin/mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', '-E', 'root_owner=0:0,root_perms=0700', disk])
+    uuid = call(['/usr/sbin/blkid', '-p', '-s', 'UUID', '-o', 'value', disk], capture=True).strip()
     need(re.fullmatch(UUID, uuid), 'invalid P0SITE UUID')
     fresh = reboot = None
     if args.report_only:
@@ -211,7 +211,7 @@ def run_checks(args, root, run, policy):
             reboot_outcome, reboot = observe(args, root, output, disk, uuid, 'reboot', fresh=fresh)
             if reboot_outcome != 'ready':
                 outcome = reboot_outcome
-    call(['e2fsck', '-fn', disk], timeout=300)
+    call(['/usr/sbin/e2fsck', '-fn', disk], timeout=300)
     if args.cold_restore and outcome == 'ready':
         original = digest(disk)
         key, archive, restored = (output / n for n in ('test-age-key', 'site.age', 'restored.raw'))
@@ -228,7 +228,7 @@ def run_checks(args, root, run, policy):
         need(not disk.samefile(restored) and restored.stat().st_nlink == 1 and digest(restored) == original,
              'restore is not independent and byte-exact')
         outcome, _ = observe(args, root, output, restored, uuid, 'restored', fresh=fresh, reboot=reboot)
-        call(['e2fsck', '-fn', restored], timeout=300)
+        call(['/usr/sbin/e2fsck', '-fn', restored], timeout=300)
         need(digest(disk) == original and digest(root) == root_hash, 'original disk or common image changed')
     root_after = root.stat()
     fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
