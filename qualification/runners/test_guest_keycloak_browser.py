@@ -182,6 +182,15 @@ class HostOnlyTests(unittest.TestCase):
         helper.totp.assert_not_called()
         pipe.send.assert_called_once_with({'username': runner.LOGIN, 'password': INITIAL, 'replacement': REPLACEMENT})
 
+    def test_token_post_reports_only_closed_http_and_oauth_categories(self):
+        label = runner.failure_label
+        f = 'fallback'
+        self.assertEqual(label({'tokenStatus': 400, 'oauthError': 'invalid_grant'}, f),
+                         'native account-console token response 400 invalid_grant')
+        for bad in ({'tokenStatus': 200, 'oauthError': 'other'}, {'tokenStatus': 400, 'oauthError': 'untrusted'},
+                    {'tokenStatus': 400, 'oauthError': 'other', 'extra': 'sensitive'}):
+            self.assertEqual(label(bad, f), f)
+
     def test_post_handoff_failures_record_only_allowlisted_local_stage(self):
         from contextlib import nullcontext
 

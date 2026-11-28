@@ -150,6 +150,22 @@ mark handoff
 # Debian essential perl-base; no guest package installs. Wire: !BII header
 # (one ASCII opcode, stream ID, payload length); H/I/V handoff once (ID 0),
 # O open, D data, F half-close, R reset. The client cannot supply an address/command.
+# Only classify messages from the selected container for this boot. Do not copy the
+# journal out: OAuth events may include session IDs, redirect URIs and client data.
+# These labels are diagnostics, never success assertions.
+(
+    journalctl -b -f -q -n 0 -o cat CONTAINER_NAME=p0v3-vm-keycloak | while IFS= read -r line; do
+        case $line in
+            *'permission denied for table '*|*'permission denied for sequence '*) mark kc-db-permission;;
+            *'Read-only file system'*) mark kc-readonly;;
+            *'type="CODE_TO_TOKEN_ERROR"'*'error="invalid_code"'*) mark kc-invalid-code;;
+            *'type="CODE_TO_TOKEN_ERROR"'*'error="invalid_client_credentials"'*) mark kc-invalid-client;;
+            *'type="CODE_TO_TOKEN_ERROR"'*) mark kc-token-error;;
+            *'org.keycloak.services.error.KeycloakErrorHandler'*|*'KC-SERVICES'*'Failed to'*) mark kc-service-error;;
+            *'PSQLException:'*) mark kc-postgres-error;;
+        esac
+    done
+) &
 mark relay
 /usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" <<'PERL'
 use strict;

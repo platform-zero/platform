@@ -150,6 +150,12 @@ class Lifecycle(unittest.TestCase):
                 tr.launch(args, [])
             fresh.assert_not_called()
             run.rmdir()
+            args.new_recovery_dir = self.work / 'already-exists'
+            args.new_recovery_dir.mkdir(mode=0o700)
+            with self.assertRaisesRegex(tr.TransportError, 'new canonical path'):
+                tr.launch(args, [])
+            fresh.assert_not_called()
+            args.new_recovery_dir = None
             tr.launch(args, [])
             fresh.assert_called_once_with(run, 64)
             self.assertEqual(lifecycle.call_args.args[3:6], (run, run / 'site.raw', PID.decode()))

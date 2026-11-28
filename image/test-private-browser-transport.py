@@ -80,7 +80,7 @@ HANDOFF = {'legacy': b'H', 'first-use': b'I', 'reboot': b'V', 'restore': b'V'}
 HEX = rb'[a-f0-9]{64}'
 INIT_READY = b'P0-BROWSER native-initializers-settled'
 RUNNER = GUEST.parents[2] / 'qualification/runners/guest_keycloak_browser.py'
-RUNNER_SHA256 = 'a2d307bb4d25536d211155368ecec0cf49ee462654e2bce47e7e094e86b6748c'
+RUNNER_SHA256 = 'f7c585f8c5941670ca9722d171ed0998999f98d4107ca2e70e3e64b4c8e58b45'
 COLD_TOOL = GUEST.parents[1] / 'cold-site.py'
 CREDENTIALS = ('replacement.txt', 'enrolled-totp.json')
 SITE_INPUTS = ('site.json', 'identity-ca.pem')
@@ -448,7 +448,9 @@ def watch_shutdown(console, evidence, settled, phase='legacy'):
     # Never store or print a raw serial line. These fixed progress labels are diagnostic
     # only, not assertions. Suppress repeats and unknown/torn lines.
     stages = {b'P0-BROWSER stage ' + name.encode(): name for name in
-              ('mount', 'policy', 'issuer', 'subject', 'custody', 'certificate', 'handoff', 'relay')}
+              ('mount', 'policy', 'issuer', 'subject', 'custody', 'certificate', 'handoff', 'relay',
+               'kc-db-permission', 'kc-readonly', 'kc-invalid-code', 'kc-invalid-client', 'kc-token-error',
+               'kc-service-error', 'kc-postgres-error')}
     overlong = False
     for line in iter(lambda: console.readline(16384), b''):
         if not line.endswith(b'\n'):
@@ -548,7 +550,11 @@ def cycle(args, image, browser, work, source, uuid, commission):
         try:
             disk = source
             if phase == 'restore':
-                disk, source_id, source_hash = cold_copy(work, source, args.cold_seconds)
+                recovery = getattr(args, 'new_recovery_dir', None) or work
+                if recovery != work:
+                    recovery.mkdir(mode=0o700, exist_ok=False)
+                    recovery.chmod(0o700)
+                disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
             command = runner_command(args, browser, phase)
             phase_dir = work / phase
             phase_dir.mkdir(mode=0o700)
@@ -589,6 +595,13 @@ def launch(args, command):
     require(all(not any(c in str(p) for c in ',\n\r') for p in (image, work)) and
             all(len(os.fsencode(p / 'browser.sock')) < 108 for p in dirs),
             'QEMU path is too long or contains a reserved character')
+    recovery = getattr(args, 'new_recovery_dir', None)
+    if recovery is not None:
+        require(args.lifecycle and recovery.is_absolute() and recovery.resolve() == recovery and
+                not any(c in str(recovery) for c in ',\n\r') and not recovery.is_relative_to(work) and
+                absent(recovery) and recovery.parent.is_dir() and recovery.parent.stat().st_uid == os.getuid() and
+                stat.S_IMODE(recovery.parent.stat().st_mode) == 0o700,
+                'recovery requires a new canonical path under a private owned parent')
     if args.lifecycle:
         runner_command(args, browser, 'first-use')  # admit before touching a disk
         require(digest(browser) == args.chromium_sha256, 'selected Chromium SHA-256 did not match')
@@ -711,6 +724,7 @@ def main():
         parser.add_argument('--shutdown-seconds', type=int, default=180)
         parser.add_argument('--site-gib', type=int, default=DEFAULT_SITE_GIB, choices=range(48, 97), metavar='48..96')
         parser.add_argument('--lifecycle', action='store_true', help='run the pinned three-phase Keycloak witness')
+        parser.add_argument('--new-recovery-dir', type=Path, help='optional NEW directory under an owned mode-0700 parent for the encrypted archive, key and independent restore')
         parser.add_argument('--chromium-sha256')
         parser.add_argument('--playwright-module', type=Path)
         parser.add_argument('--init-grace-seconds', type=int, default=600)

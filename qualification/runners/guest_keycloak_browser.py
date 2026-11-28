@@ -81,6 +81,22 @@ BROWSER_FAILURE_STAGES = {
 }
 
 
+# Never persist a response body, description, request parameters or arbitrary server text.
+TOKEN_STATUSES = (400, 401, 403, 429, 500, 502, 503, 504)
+TOKEN_ERRORS = ('invalid_request', 'invalid_client', 'invalid_grant', 'unauthorized_client',
+                'unsupported_grant_type', 'invalid_scope', 'server_error', 'unknown_error', 'other')
+
+
+def failure_label(packet, fallback):
+    if set(packet) == {'tokenStatus', 'oauthError'}:
+        status, error = packet['tokenStatus'], packet['oauthError']
+        if type(status) is int and status in TOKEN_STATUSES and error in TOKEN_ERRORS:
+            return f'native account-console token response {status} {error}'
+    if set(packet) == {'failureStage'} and isinstance(packet['failureStage'], str):
+        return BROWSER_FAILURE_STAGES.get(packet['failureStage'], fallback)
+    return fallback
+
+
 def require(test):
     if not test:
         raise RuntimeError('guest Keycloak contract refused')
@@ -444,7 +460,18 @@ async function run() {
             form.locator(submit).first().click().then(() => { failureStage = 'token-exchange'; })
         ]);
         failureStage = 'token-status';
-        need(reply.status() === 200);
+        if (reply.status() !== 200) {
+            // Only classify a bounded OAuth error on the very same POST. Never replay it.
+            let oauthError = 'other';
+            const length = Number(reply.headers()['content-length']);
+            if (length > 0 && length <= 4096 && reply.headers()['content-type']?.startsWith('application/json')) {
+                const error = await reply.json().catch(() => ({}));
+                if (['invalid_request', 'invalid_client', 'invalid_grant', 'unauthorized_client',
+                     'unsupported_grant_type', 'invalid_scope', 'server_error', 'unknown_error'].includes(error?.error))
+                    oauthError = error.error;
+            }
+            return {tokenStatus: reply.status(), oauthError};
+        }
         failureStage = 'account-return';
         await page.waitForURL(url => url.href.split('#', 1)[0] === account, {timeout: 30000});
         failureStage = 'token-body';
@@ -534,9 +561,7 @@ def browser_journey(module, browser, helper, password, replacement, seed, preser
         pipe.send({'otp': code})
         stage[0] = 'native TOTP and anonymous browser denial'
         result = pipe.receive(timeout=125)
-        if set(result) == {'failureStage'} and isinstance(result['failureStage'], str):
-            # Never copy text supplied by the child into the diagnostic record.
-            stage[0] = BROWSER_FAILURE_STAGES.get(result['failureStage'], stage[0])
+        stage[0] = failure_label(result, stage[0])
         require(set(result) == {'bearer'} and isinstance(result['bearer'], str))
         return result['bearer']
 

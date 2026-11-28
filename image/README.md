@@ -46,6 +46,8 @@ python3 image/test-private-browser-transport.py "$root_image" "$new_cycle_run" \
   --lifecycle --site-gib 64 --chromium-sha256 "$chromium_sha256" --playwright-module "$playwright_module"
 ```
 
+If the source volume cannot also hold a full encrypted disk and independent restore, `--new-recovery-dir /absolute/private-parent/new-name` keeps only those recovery artifacts on a separate filesystem. The existing parent must be owned and mode `0700`, and the destination must not already exist. Treat it as sensitive: it includes the test recovery key and restored site.
+
 ## Run and verify
 
 Boot the UEFI QCOW2 read-only with OVMF and a separate writable, partitionless ext4 raw disk labelled `P0SITE`. Use a **fresh** disposable disk for this pair, not a previous ABI slice or a production site's disk. No migration from old ABI storage is claimed. Keep the OCI cache, graph-declared volumes and site inputs on the site disk. On first boot the guest provisions private service inputs, including distinct random Valkey health and application credentials. No secrets are part of the root release or compiled bundle. This pair has no published port, credential in QEMU arguments, or public ingress. The HTTP request in the smoke test is made inside Caddy's container.
