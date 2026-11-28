@@ -20,6 +20,8 @@ Run `python3 qualification/scripts/guest-case-inventory.py` from the product che
 
 For this appliance run the [fresh-site/reboot/cold-restore witness](../image/README.md) and the appropriate native, real-browser and client journeys against **disposable** site state. A case written for the old controller's origins, accounts or resource acquisition is not VM coverage until run with the actual private VM bindings. Never use the operator's account, MFA device, or production credentials to fill those gaps.
 
+The JSON inventory includes the exact install and restore assertion lists per variant. [Guest journey prerequisites and gaps](docs/guest-journey-gaps.md) explains which transports, identities, native predecessors and clients are still needed product by product. Neither document is a pass ledger.
+
 ## Test categories
 
 Java 21 `test`/`check` are

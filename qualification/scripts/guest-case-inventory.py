@@ -52,7 +52,8 @@ def report(selection, manifest, suite):
                 raise ValueError('runner file outside suite')
             if not (suite / path).is_file():
                 missing.append(path)
-        products[name]['cases'].append({'key': '--'.join(key), 'declaredPhases': phases,
+        products[name]['cases'].append({'key': '--'.join(key), 'adapter': row.get('adapter'), 'declaredPhases': phases,
+                                       'installAssertions': row['assertions'], 'restoreAssertions': row['restoreAssertions'],
                                        'missingFiles': sorted(set(missing))})
     rows = [row for p in products.values() for row in p['cases']]
     return {'kind': 'declarations-only', 'selectionSha256': hashlib.sha256(originals[0]).hexdigest(),

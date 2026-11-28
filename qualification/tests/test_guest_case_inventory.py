@@ -24,14 +24,18 @@ class GuestCaseInventory(unittest.TestCase):
             d = Path(tmp); selection, manifest = d/'selection', d/'manifest'
             selection.write_text(json.dumps({'schemaVersion': 1, 'fragments': ['v3/example/r1','v3/other/r1']}))
             base = dict(serviceId='example', journey='workflow', surface='WEB', variant='BROWSER',
-                        runner='runner', adapter='adapter', runnerFiles=['asset'], implementedPhases=['INSTALL','RESTORE'])
+                        runner='runner', adapter='adapter', runnerFiles=['asset'], implementedPhases=['INSTALL','RESTORE'],
+                        assertions=['made-original'], restoreAssertions=['read-original'])
             (d/'runner').touch(); (d/'adapter').touch()
             def check(row):
                 manifest.write_text(json.dumps(dict(schemaVersion=2, targets=[{'serviceId':'example'}], cases=[row])))
                 return inv.report(selection, manifest, d)
             r = check(base)
             self.assertEqual((r['matched'], r['variants'], r['bothPhasesWithFiles']), (1, 1, 0))
-            self.assertEqual(r['products']['example']['cases'][0]['missingFiles'], ['asset'])
+            variant = r['products']['example']['cases'][0]
+            self.assertEqual(variant['missingFiles'], ['asset'])
+            self.assertEqual((variant['adapter'], variant['installAssertions'], variant['restoreAssertions']),
+                             ('adapter', ['made-original'], ['read-original']))
             self.assertEqual(r['products']['other']['cases'], [])
             (d/'asset').touch(); self.assertEqual(check(dict(base, implementedPhases=[]))['bothPhasesWithFiles'], 0)
             self.assertEqual(check(base)['bothPhasesWithFiles'], 1)
