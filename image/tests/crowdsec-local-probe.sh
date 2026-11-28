@@ -30,7 +30,7 @@ request() {
 }
 watched=198.51.100.19
 benign=198.51.100.20
-query=/v1/decisions?ip=$watched
+query="/v1/decisions?ip=$watched"
 request GET "$query"
 [[ $status == 403 ]]
 request GET "$query" 00000000000000000000000000000000
