@@ -1,6 +1,7 @@
 """The inventory reports declarations (including missing coverage), never test passes."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -18,6 +19,15 @@ class GuestCaseInventory(unittest.TestCase):
         self.assertEqual(sorted(p['ref'] for p in r['products'].values()), sorted(selected))
         self.assertIn('keykeeper', r['otherManifestTargets'])
         self.assertTrue(all(v['key'].startswith('openbao--') for v in r['products']['openbao']['cases']))
+
+    def test_selected_phase_entrypoints_are_directly_executable(self):
+        selected = inv.report(inv.SELECTION, inv.MANIFEST, inv.SUITE)['products']
+        rows = json.loads(inv.MANIFEST.read_bytes())['cases']
+        for row in rows:
+            if row['serviceId'] in selected and row['implementedPhases']:
+                for name in (row['runner'], row['adapter']):
+                    with self.subTest(case=(row['serviceId'], row['variant']), file=name):
+                        self.assertTrue(os.access(inv.SUITE / name, os.X_OK), name)
 
     def test_missing_runner_phase_and_undeclared_product_are_not_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
