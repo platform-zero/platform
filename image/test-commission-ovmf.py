@@ -150,8 +150,14 @@ def run_checks(args, root, run, policy):
         recipient = call(['age-keygen', '-y', key], capture=True).strip()
         tool = Path(__file__).with_name('cold-site.py')
         call([tool, 'backup', disk, recipient, archive], timeout=7200)
+        wrong_key = output / 'wrong-test-age-key'
+        call(['age-keygen', '-o', wrong_key], capture=True)
+        call([tool, 'restore', archive, wrong_key, restored], failure='age failed', timeout=300)
+        need(not restored.exists(), 'wrong identity published a restored site')
         call([tool, 'restore', archive, key, restored], timeout=7200)
-        need(not disk.samefile(restored) and digest(restored) == original, 'restore is not independent and byte-exact')
+        call([tool, 'restore', archive, key, restored], failure='output already exists', timeout=300)
+        need(not disk.samefile(restored) and restored.stat().st_nlink == 1 and digest(restored) == original,
+             'restore is not independent and byte-exact')
         outcome = observe(args, root, output, restored, uuid, 'restored')
         call(['e2fsck', '-fn', restored], timeout=300)
         need(digest(disk) == original and digest(root) == root_hash, 'original disk or common image changed')
