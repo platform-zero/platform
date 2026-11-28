@@ -20,6 +20,11 @@ cat_record not-accepted > "$w/not-accepted"; refuse 'site not commissioned' comm
 [[ ! -e $site/commission.policy && ! -e $site/inputs/.commission.sha256 ]]
 sed 's/owner-login=labowner/owner-login=not.allowed/' "$w/record" > "$w/invalid"; refuse 'owner login must' commission < "$w/invalid"
 printf '\000' >> "$w/invalid"; refuse 'NUL' commission < "$w/invalid"
+# Missing BOTH commissioning files is not permission to claim original identities or volumes.
+mkdir -p "$site/volumes/postgres" "$site/pki"
+refuse 'missing or unsafe' commission < "$w/record"; rmdir "$site/pki"
+printf x > "$site/volumes/postgres/prior-data"; refuse 'missing or unsafe' commission < "$w/record"
+rm "$site/volumes/postgres/prior-data"; [[ ! -e $site/commission.policy && ! -e $site/inputs/.commission.sha256 ]]
 commission < "$w/record"; commission < "$w/record"; "$lib/site-commission" verify "$site"
 sed 's/labowner/newowner/g' "$w/record" > "$w/other"; refuse 'different owner' commission < "$w/other"
 [[ $(stat -c '%a:%h' "$site/commission.policy") == 400:1 ]]

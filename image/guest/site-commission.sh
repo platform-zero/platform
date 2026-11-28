@@ -34,8 +34,23 @@ validate() {
     if tail -n +5 -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
     tail -n +5 -- "$1" | grep -aE '[^[:space:]]' >/dev/null || fail 'missing Planka terms text'
 }
+has_site_history() {
+    local marker
+    for marker in "$site/site-id" "$site/site-render" "$site/site-vapid" "$site/pki" "$site/initializers" "$inputs/.pki-started"; do
+        if exists "$marker"; then return 0; fi
+    done
+    if exists "$site/volumes"; then
+        [[ -d $site/volumes && ! -L $site/volumes ]] || return 0
+        # Empty volume mountpoints precede commissioning; payload does not.
+        marker=$(find "$site/volumes" -mindepth 1 -maxdepth 1 ! -type d -print -quit) || return 0
+        [[ -z $marker ]] || return 0
+        marker=$(find "$site/volumes" -mindepth 2 -maxdepth 2 -print -quit) || return 0
+        [[ -z $marker ]] || return 0
+    fi
+    return 1
+}
 verify() {
-    if ! exists "$claim" && ! exists "$policy" && ! exists "$site/site-id" && ! exists "$site/site-render"; then
+    if ! exists "$claim" && ! exists "$policy" && ! has_site_history; then
         fail 'site is unclaimed: provide the local owner, Planka notice and qBittorrent decision with p0-commission-v1 or site-commission enroll'
     fi
     if ! file "$claim" || ! file "$policy"; then fail 'original site commissioning record is missing or unsafe; restore it, do not re-enroll'; fi
@@ -49,7 +64,7 @@ if [[ $1 == enroll ]]; then
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
     if grep -Fxq qbt-legal "$requirements" && [[ $legal != true ]]; then fail 'selected qBittorrent requires the operator to accept its legal notice; site not commissioned'; fi
-    if exists "$claim" || exists "$policy" || exists "$site/site-id" || exists "$site/site-render"; then
+    if exists "$claim" || exists "$policy" || has_site_history; then
         verify; cmp -s -- "$policy" "$tmp" || fail 'refusing a different owner, notice or policy on an existing site'; exit 0
     fi
     sha256sum < "$tmp" > "$stamp"; chmod 0400 "$tmp" "$stamp"
