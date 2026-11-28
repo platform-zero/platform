@@ -137,8 +137,10 @@ unit_class() {
 }
 
 report_units() {
-    local unit class
+    local unit class want=completed
     units_ok=yes
+    initializers_ok=yes
+    if [[ $phase == reboot || $phase == restored ]]; then want=prior-completion; fi
     # Repeat control-unit rows at the end: boot-status updates can interleave with the first
     # tty line. The host still requires a complete, schema-checked snapshot of every unit.
     for unit in "$prepare" "$appliance" "${units[@]}" "$prepare" "$appliance"; do
@@ -147,6 +149,7 @@ report_units() {
             "${load[$unit]--}" "${active[$unit]--}" "${sub[$unit]--}" "${result[$unit]--}" \
             "${code[$unit]--}" "${status[$unit]--}" "${pending[$unit]--}" "${job[$unit]--}"
         case $class in ready|completed|prior-completion) ;; *) units_ok=no;; esac
+        if [[ ${initializer[$unit]+yes} && $class != "$want" ]]; then initializers_ok=no; fi
         if [[ $class == failed || $class == incomplete ]]; then
             # Classify inside the guest. Raw diagnostics may contain DSNs, native tokens
             # or even rendered commands; never forward log lines to the host.
@@ -319,42 +322,49 @@ check_caddy_binary() {
     else state=unresolved; fi
     printf '%s executable caddy %s\n' "$prefix" "$state"
 }
+native_record() {
+    if [[ $2 != verified ]]; then native_complete=no; fi
+    printf '%s native %s %s\n' "$prefix" "$1" "$2"
+}
+
 report_native() {
     local state
     auth_ok=yes
+    native_complete=yes
     if [[ ${active[p0v3-vm-firefly-native-api.service]-} == failed ]]; then check_caddy_binary; fi
     if [[ ${active[p0v3-vm-keycloak.service]-} == active && $require_policy == yes ]]; then
         if verify_owner; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
-    printf '%s native owner-db %s\n' "$prefix" "$state"
+    native_record owner-db "$state"
     if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-keycloak.service]-} == active ]]; then
         if verify_issuer; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
-    printf '%s native issuer-https %s\n' "$prefix" "$state"
+    native_record issuer-https "$state"
     if [[ ${active[p0v3-vm-caddy.service]-} == active && ${source[bookstack-api.php]+yes} ]]; then
         if bookstack_edges denied; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
-    printf '%s native anonymous-denial %s\n' "$prefix" "$state"
+    native_record anonymous-denial "$state"
     if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-bookstack.service]-} == active ]]; then
         if bookstack_edges allowed; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
-    printf '%s native bookstack-grant %s\n' "$prefix" "$state"
+    native_record bookstack-grant "$state"
     if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-qbittorrent.service]-} == active ]]; then
         if verify_qbt; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
-    printf '%s native qbittorrent-session %s\n' "$prefix" "$state"
+    native_record qbittorrent-session "$state"
     if [[ ${active[p0v3-vm-erp.service]-} == active && ${active[p0v3-vm-backend.service]-} == active ]]; then
         if verify_erp; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
-    printf '%s native erp-serving-cutover %s\n' "$prefix" "$state"
+    native_record erp-serving-cutover "$state"
     if [[ ${active[p0v3-vm-portal.service]-} == active && ${active[p0v3-vm-auth-gateway.service]-} == active ]]; then
         if verify_portal_login_redirect; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
-    printf '%s native portal-login-redirect %s\n' "$prefix" "$state"
+    native_record portal-login-redirect "$state"
 }
 
 report_custody() {
     local state output rc=0
+    rss_ok=no
     if [[ ${selected[p0v3-vm-bao.service]+yes} ]]; then
         state=not-ready
         if [[ ${active[p0v3-vm-bao.service]-} == active ]]; then
@@ -378,6 +388,7 @@ report_custody() {
             cmp -s -- "$site/inputs/mastodon-rss-tokens.json" "$site/volumes/mastodon-bootstrap/rss-tokens.json" &&
             [[ ${active[p0v3-vm-mastodon-rss-publisher.service]-} == active &&
                 $(timeout 5 podman inspect --format '{{json .Config.Cmd}}' p0v3-vm-mastodon-rss-publisher) == '["-I","/usr/local/libexec/p0-rss/publisher.py","serve-disabled"]' ]]; then state=native-disabled; fi
+        if [[ $state == native-disabled ]]; then rss_ok=yes; fi
         printf '%s custody rss %s\n' "$prefix" "$state"
     fi
 }
@@ -447,11 +458,46 @@ manual_kopia_ok() {
         dir_is "$site/kopia-staging" 0:0:700
 }
 
+observe_history() {
+    [[ -n ${CREDENTIALS_DIRECTORY-} ]] || return 1
+    local script=$CREDENTIALS_DIRECTORY/p0-observability held_file=$CREDENTIALS_DIRECTORY/p0-observability-held
+    local -a words
+    local stage held row
+    local oracle='[1-9][0-9]{9}-[a-f0-9]{32}-[a-f0-9]{64}'
+    [[ -r $script ]] || return 1
+    case $phase in
+        commissioned) ! has "$held_file" || return 1; stage=fresh; words=(fresh);;
+        reboot|restored)
+            stage=$phase
+            # A canonical public commitment plus exactly one LF (109 bytes).
+            [[ -r $held_file ]] || return 1
+            if IFS= read -r -d '' -n 110 held < "$held_file"; then return 1; fi
+            [[ $held == *$'\n' ]] || return 1
+            held=${held%$'\n'}
+            [[ $held =~ ^$oracle$ ]] || return 1
+            words=("$stage" "$held");;
+        *) return 1;;
+    esac
+    row=$(env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin timeout -k 2 105 /bin/bash "$script" "${words[@]}" 2>/dev/null) || return 1
+    [[ $row =~ ^P0-OBSERVABILITY\ prometheus-historical-samples\ partial\ $stage\ ($oracle)\ [a-f0-9]{32}$ &&
+       ( $stage == fresh || ${BASH_REMATCH[1]} == "$held" ) ]] || return 1
+    printf '%s\n' "$row"
+}
+
+finish_ready() {
+    if [[ $auth_ok != yes ]]; then final rejected native-check-failed
+    elif [[ -n $history ]] &&
+        ! { [[ $history == prometheus-history && $expected == 135 && $require_policy == yes &&
+               $native_complete == yes && $initializers_ok == yes && $rss_ok == yes ]] && observe_history; }; then
+        final rejected prometheus-history-failed
+    else final ready native-systemd; fi
+}
+
 main() {
     # The observer's stderr could contain command errors with site data; all
     # diagnostics are explicitly emitted as structured stdout records instead.
     exec 2>/dev/null
-    phase=$1; local seconds=$2 expected=$3
+    phase=$1; local seconds=$2 expected=$3 history=${5-}
     require_policy=$4
     trap 'final rejected observer-error' ERR
     local disk uuid opts quiet=0 expired=no policy=no kopia=no identity=no
@@ -508,7 +554,7 @@ main() {
             final unclaimed site-is-unclaimed
         else final rejected expected-unclaimed; fi
     elif [[ $units_ok == yes && $files_ok == yes && $policy == yes && $kopia == yes && $identity == yes ]]; then
-        if [[ $auth_ok == yes ]]; then final ready native-systemd; else final rejected native-check-failed; fi
+        finish_ready
     else final rejected not-ready; fi
 }
 

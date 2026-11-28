@@ -4,11 +4,13 @@
 import argparse
 import base64
 import fcntl
+from functools import cache, partial
 import json
 import os
 from pathlib import Path
 import re
 import resource
+import runpy
 import stat
 import subprocess
 import sys
@@ -21,6 +23,10 @@ from ovmf_test import boot, call, diagnostics, digest, filtered_console, need
 OBSERVER = Path(__file__).resolve().parent / 'tests/commission-observer.sh'
 CREDENTIAL = 'p0-commission-v1'
 IDENTITY_QUERY = 'p0-keycloak-readback'
+HISTORY_SCRIPT = 'p0-observability'
+HISTORY_HELD = 'p0-observability-held'
+HISTORY_ALLOWANCE = 110  # guest timeout 105s + 2s kill grace + final projection
+HISTORY_PHASES = {'commissioned': 'fresh', 'reboot': 'reboot', 'restored': 'restored'}
 QUERY = OBSERVER.parents[2] / 'src/test/resources/actors/keycloak-commission-readback.sql'
 POLICY_PREFIX = b'P0-COMMISSION-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=accept-notice\n'
 DISK_BYTES = 96 * 1024**3
@@ -49,13 +55,26 @@ ROWS = re.compile(MARK + '(?:' + '|'.join((
     fr'final {PHASE} (?:ready native-systemd|unclaimed site-is-unclaimed|timeout pending-jobs|'
     r'rejected (?:mount-error|manifest-error|observer-error|selection-mismatch|expected-unclaimed|not-ready|native-check-failed))',
 )) + ')')
+HISTORY_REJECT = re.compile(MARK + r'final (?:commissioned|reboot|restored) rejected prometheus-history-failed')
 CONSOLE_PREFIX = re.compile(r'^\s*(?:\[\s*[0-9]+\.[0-9]+\]\s*)?(?:p0-cold-observer\[[0-9]+\]: )?')
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 
 
-def project(line):
+@cache
+def history_schema():
+    return runpy.run_path(str(OBSERVER.with_name('qualify-observability-evidence.py')))
+
+
+def project(line, *, history=None):
     """Drop everything except the observer's fixed schema; never write raw serial."""
     text = CONSOLE_PREFIX.sub('', ANSI.sub('', line), count=1)
+    if history is not None:
+        if HISTORY_REJECT.fullmatch(text):
+            return text
+        if text.startswith(history['PREFIX']):
+            # Keep a fixed rejection sentinel, not the malformed payload. A malformed
+            # row alongside a valid one must not disappear and turn into a pass.
+            return history['project'](text) or history['PREFIX'] + 'invalid'
     return text if ROWS.fullmatch(text) else None
 
 
@@ -93,16 +112,35 @@ def initializer_continuity(units, count, phase):
     return forbidden not in units.values() and sum(value == expected for value in units.values()) == count
 
 
-def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='raw'):
+def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='raw', fresh=None, reboot=None):
     # Unclaimed should finish promptly; leave time for firmware/initrd separately.
     seconds = min(120, args.seconds) if phase == 'unclaimed' else args.seconds
     marker = f'{MARK}final {phase} '
+    credentials = {IDENTITY_QUERY: QUERY.read_bytes(), **({CREDENTIAL: policy} if policy is not None else {})}
+    imports = (CREDENTIAL, IDENTITY_QUERY)
+    words = (seconds, args.expect_units, 'no' if args.without_commission else 'yes')
+    serial_project, allowance, history = project, 0, None
+    stage = HISTORY_PHASES.get(phase) if args.prometheus_history else None
+    if stage:
+        history = history_schema()
+        need((policy is not None and fresh is None and reboot is None) if stage == 'fresh' else
+             (policy is None and isinstance(fresh, history['Evidence']) and fresh.phase == 'fresh' and
+              ((stage == 'reboot' and reboot is None) or
+               (stage == 'restored' and isinstance(reboot, history['Evidence']) and reboot.phase == 'reboot'
+                and reboot.oracle == fresh.oracle and reboot.boot_id != fresh.boot_id))),
+             'missing or inconsistent host-held Prometheus history custody')
+        credentials[HISTORY_SCRIPT] = OBSERVER.with_name('qualify-observability.sh').read_bytes()
+        imports += (HISTORY_SCRIPT,)
+        if stage != 'fresh':
+            credentials[HISTORY_HELD] = (fresh.oracle + '\n').encode('ascii')
+            imports += (HISTORY_HELD,)
+        words += ('prometheus-history',)
+        serial_project, allowance = partial(project, history=history), HISTORY_ALLOWANCE
     evidence = boot(output, root, disk, phase, marker, phase, observer=OBSERVER,
-                    memory_mib=args.memory_mib, cpus=args.cpus, boot_seconds=seconds + 120,
-                    shutdown_seconds=args.shutdown_seconds, observer_seconds=seconds + 90,
-                    independent=True, serial_project=project, site_format=site_format, import_credentials=(CREDENTIAL, IDENTITY_QUERY),
-                    observer_args=(seconds, args.expect_units, 'no' if args.without_commission else 'yes'),
-                    public_credentials={IDENTITY_QUERY: QUERY.read_bytes(), **({CREDENTIAL: policy} if policy is not None else {})})
+                    memory_mib=args.memory_mib, cpus=args.cpus, boot_seconds=seconds + 120 + allowance,
+                    shutdown_seconds=args.shutdown_seconds, observer_seconds=seconds + 90 + allowance,
+                    independent=True, serial_project=serial_project, site_format=site_format, import_credentials=imports,
+                    observer_args=words, public_credentials=credentials)
     rows = (output / f'{phase}.serial.log').read_text().splitlines()
     need([line for line in rows if line.startswith(MARK + 'mount ')] == [f'{MARK}mount ok {uuid}'],
          f'{phase}: missing or wrong P0SITE mount witness; see {output}')
@@ -126,7 +164,15 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
         else:
             need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
                  f'{phase}: missing native rejection evidence; see {output}')
-    return outcome
+    observed = None
+    if stage:
+        need(evidence == marker + 'ready native-systemd', f'{phase}: Prometheus history or readiness failed; see {output}')
+        observed = history['readback'](rows, stage, fresh=fresh, reboot=reboot)
+        finals = [i for i, line in enumerate(rows) if line.startswith(MARK + 'final ')]
+        history_at = next(i for i, line in enumerate(rows) if line.startswith(history['PREFIX']))
+        need(len(finals) == 1 and history_at < finals[0] and rows[finals[0]] == evidence,
+             f'{phase}: unordered or duplicated final observation; see {output}')
+    return outcome, observed
 
 
 def run_checks(args, root, run, policy):
@@ -149,21 +195,22 @@ def run_checks(args, root, run, policy):
         call(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', '-E', 'root_owner=0:0,root_perms=0700', disk])
     uuid = call(['blkid', '-p', '-s', 'UUID', '-o', 'value', disk], capture=True).strip()
     need(re.fullmatch(UUID, uuid), 'invalid P0SITE UUID')
+    fresh = reboot = None
     if args.report_only:
         need((run / 'site.uuid').read_text().strip() == uuid, 'report disk does not match this run')
-        outcome = observe(args, root, output, disk, uuid, 'report')
+        outcome, _ = observe(args, root, output, disk, uuid, 'report')
     else:
         (run / 'site.uuid').write_text(uuid + '\n')
         if args.without_commission:
-            outcome = observe(args, root, output, disk, uuid, 'standalone')
+            outcome, _ = observe(args, root, output, disk, uuid, 'standalone')
         else:
-            first = observe(args, root, output, disk, uuid, 'unclaimed')
+            first, _ = observe(args, root, output, disk, uuid, 'unclaimed')
             need(first == 'unclaimed', f'expected the release to report "site is unclaimed", got {first}; see {run}')
-            outcome = observe(args, root, output, disk, uuid, 'commissioned', policy)
+            outcome, fresh = observe(args, root, output, disk, uuid, 'commissioned', policy)
         if args.reboot:
-            reboot = observe(args, root, output, disk, uuid, 'reboot')
-            if reboot != 'ready':
-                outcome = reboot
+            reboot_outcome, reboot = observe(args, root, output, disk, uuid, 'reboot', fresh=fresh)
+            if reboot_outcome != 'ready':
+                outcome = reboot_outcome
     call(['e2fsck', '-fn', disk], timeout=300)
     if args.cold_restore and outcome == 'ready':
         original = digest(disk)
@@ -180,7 +227,7 @@ def run_checks(args, root, run, policy):
         call([tool, 'restore', archive, key, restored], failure='output already exists', timeout=300)
         need(not disk.samefile(restored) and restored.stat().st_nlink == 1 and digest(restored) == original,
              'restore is not independent and byte-exact')
-        outcome = observe(args, root, output, restored, uuid, 'restored')
+        outcome, _ = observe(args, root, output, restored, uuid, 'restored', fresh=fresh, reboot=reboot)
         call(['e2fsck', '-fn', restored], timeout=300)
         need(digest(disk) == original and digest(root) == root_hash, 'original disk or common image changed')
     root_after = root.stat()
@@ -188,6 +235,8 @@ def run_checks(args, root, run, policy):
     need(all(getattr(root_before, key) == getattr(root_after, key) for key in fields), 'release image changed')
     need(outcome == 'ready', f'site did not reach readiness ({outcome}); evidence: {output}')
     print(f'PASS: {args.expect_units} selected systemd units; P0SITE UUID {uuid}; evidence: {output}', flush=True)
+    if args.prometheus_history:
+        print('PARTIAL: Prometheus self-scrape history matched on fresh, reboot and independent cold restore', flush=True)
 
 
 def main():
@@ -199,6 +248,8 @@ def main():
                         help='supply accept-notice only for this isolated disposable site; not human consent')
     parser.add_argument('--reboot', action='store_true', help='also observe a credential-free reboot, even if commissioning did not reach readiness')
     parser.add_argument('--cold-restore', action='store_true', help='after a ready and clean boot, back up the cold disk, independently restore it, boot it without policy and repeat the native checks')
+    parser.add_argument('--prometheus-history', action='store_true',
+                        help='require the partial Prometheus history check on a new full commissioning, reboot and cold restore')
     parser.add_argument('--report-only', action='store_true',
                         help='boot an existing run disk with a read-only observer, without policy injection (normal services still run)')
     parser.add_argument('--expect-units', type=int, default=135, help='exact selected service count (full: 135, plus manual Kopia)')
@@ -211,6 +262,9 @@ def main():
     if not (1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 32768 and 1 <= args.seconds <= 86400
             and 1 <= args.shutdown_seconds <= 3600 and 1 <= args.expect_units <= 135):
         parser.error('out-of-range CPU, memory, time or unit count')
+    if args.prometheus_history and (args.expect_units != 135 or not args.reboot or not args.cold_restore
+                                    or args.report_only or args.without_commission):
+        parser.error('--prometheus-history requires a new full commissioning with --reboot and --cold-restore')
     if args.without_commission and args.expect_units == 135:
         parser.error('full profile requires commissioning')
     if args.report_only and args.reboot:
