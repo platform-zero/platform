@@ -136,6 +136,53 @@ internal object CanonicalSharedYamlGraph {
     fun manifest(): CanonicalSharedManifest = validateManifest(FragmentYaml.decode(
         PackagedGraphFragment.v3Manifest().first, CanonicalSharedManifest.serializer()))
 
+    /** Guest ingress uses the pinned route declarations, never the adapted historical fixture. */
+    internal fun guestIngressSource(): CanonicalSharedManifest {
+        val (manifest, pins) = PackagedGraphFragment.pendingV3R10()
+        require(pins.getValue("canonical/r10/index.yaml") ==
+            "219b83a99f5c9c0da853c17f5b6f7559772efd19f9822db3a264dc60ca1d192f") {
+            "Guest ingress requires the reviewed r10 route index"
+        }
+        return NativeBaoCandidate.manifest(validateManifest(manifest))
+    }
+
+    /** Source input to the exact secret basename used by the shared ingress renderer. */
+    private val approvedFrontCa = mapOf("jupyterhub" to ("jupyterhub-ca.pem" to "hub-ca.pem"),
+        "huly" to ("huly-ca.pem" to "huly-ca.pem"),
+        "mastodon" to ("mastodon-ca.pem" to "mastodon-ca.pem"),
+        "erpnext" to ("erp-ca.pem" to "erp-ca.pem"),
+        "sogo" to ("sogo-ca.pem" to "sogo-ca.pem"),
+        "seafile" to ("seafile-ca.pem" to "seafile-ca.pem"),
+        "onlyoffice" to ("onlyoffice-office-ca.pem" to "onlyoffice-ca.pem"),
+        "opensearch" to ("opensearch-ca.pem" to "opensearch-ca.pem"),
+        "keykeeper" to ("keeper-ca.pem" to "keeper-ca.pem"))
+    internal val identityIngressCa = RuntimeFile("identity-ca.pem", "/run/secrets/identity-ca.pem")
+
+    internal fun caddyWebNetwork(network: String) = network.endsWith("-web")
+
+    internal fun caddyUpstreamCa(owner: GraphFragment, endpoint: FragmentProcess, target: String): RuntimeFile {
+        val mount = if (owner.product == "keycloak") identityIngressCa else {
+            val (file, basename) = approvedFrontCa.getValue(owner.product)
+            RuntimeFile(file, "/run/secrets/$basename")
+        }
+        require(mount.target == "/run/secrets/$target" && !endpoint.oneShot && endpoint in owner.processes &&
+            endpoint.files.any { it.file == mount.file } &&
+            owner.inputs.any { it.name == mount.file && it.owner == owner.product &&
+                it.purpose == FragmentInputPurpose.RUNTIME && endpoint.id in it.consumers } &&
+            mount.file in owner.exportedInputs) {
+            "Ingress upstream trust must be the selected endpoint's approved CA at /run/secrets/$target"
+        }
+        return mount
+    }
+
+    /** Known container-to-front calls, not wildcard DNS on each application network. */
+    internal val privateIngressCallerAliases = listOf(
+        RuntimeNetworkAlias("seafile-web", "office.datamancy.net"),
+        RuntimeNetworkAlias("onlyoffice-web", "files.datamancy.net"),
+        RuntimeNetworkAlias("firefly-importer-web", "firefly.datamancy.net"),
+        RuntimeNetworkAlias("bookstack-web", "bookstack.datamancy.net")
+    )
+
     /** Offline source closure against the independent, unactivated r8 index.
      * This cannot select a runtime graph or confer native admission. */
     fun pendingR8Source(): Map<String, Int> {
@@ -796,19 +843,11 @@ internal object CanonicalSharedYamlGraph {
         // The single shared Caddy may trust only selected, exactly exported
         // original private upstream CAs. These mounts bind the SAME generation
         // bytes as each native HTTPS frontend, not newly generated proxy CAs.
-        val approvedFrontCa = mapOf("jupyterhub" to ("jupyterhub-ca.pem" to "hub-ca.pem"),
-            "huly" to ("huly-ca.pem" to "huly-ca.pem"),
-            "mastodon" to ("mastodon-ca.pem" to "mastodon-ca.pem"),
-            "erpnext" to ("erp-ca.pem" to "erp-ca.pem"),
-            "sogo" to ("sogo-ca.pem" to "sogo-ca.pem"),
-            "seafile" to ("seafile-ca.pem" to "seafile-ca.pem"),
-            "onlyoffice" to ("onlyoffice-office-ca.pem" to "onlyoffice-ca.pem"),
-            "opensearch" to ("opensearch-ca.pem" to "opensearch-ca.pem"),
-            "keykeeper" to ("keeper-ca.pem" to "keeper-ca.pem")) +
+        val approvedCa = approvedFrontCa +
             (if (candidate != null) mapOf("firefly-iii" to
                 ("finance-ingress-ca.pem" to "finance-ingress-ca.pem")) else emptyMap())
-        val caddyCa = declared.filter { it.product in approvedFrontCa }.map { owner ->
-            val (file, target) = approvedFrontCa.getValue(owner.product)
+        val caddyCa = declared.filter { it.product in approvedCa }.map { owner ->
+            val (file, target) = approvedCa.getValue(owner.product)
             require(file in owner.exportedInputs && owner.inputs.any { input ->
                 input.name == file && input.owner == owner.product &&
                     input.purpose == FragmentInputPurpose.RUNTIME &&
@@ -820,30 +859,21 @@ internal object CanonicalSharedYamlGraph {
             require(identity.inputs.any { input -> input.name == "identity-ca.pem" &&
                 input.owner == "keycloak" && input.purpose == FragmentInputPurpose.RUNTIME &&
                 input.consumers.any { id -> identity.processes.single { it.id == id }.oneShot.not() } })
-            listOf(RuntimeFile("identity-ca.pem", "/run/secrets/identity-ca.pem"))
+            listOf(identityIngressCa)
         } else emptyList()
-        val r9SiteLeaves = if (candidate != null) listOf(
-            Triple("onlyoffice", "onlyoffice-office-web.pem", "office-web.pem"),
-            Triple("onlyoffice", "onlyoffice-office-web-key.pem", "office-web-key.pem"),
-            Triple("seafile", "seafile-web.pem", "files-web.pem"),
-            Triple("seafile", "seafile-web-key.pem", "files-web-key.pem"),
-            Triple("huly", "huly-web.pem", "work-web.pem"),
-            Triple("huly", "huly-web-key.pem", "work-web-key.pem"),
-            Triple("sogo", "sogo-web.pem", "groupware-web.pem"),
-            Triple("sogo", "sogo-web-key.pem", "groupware-web-key.pem"),
-            Triple("firefly-iii", "finance-ingress-web.pem", "finance-ingress-web.pem"),
-            Triple("firefly-iii", "finance-ingress-web-key.pem", "finance-ingress-web-key.pem")
-        ).map { (product,file,target) ->
-            val owner = declared.single { it.product == product }
-            require(owner.inputs.any { input -> input.name == file && input.owner == product &&
-                input.purpose == FragmentInputPurpose.RUNTIME && input.consumers.any { id ->
-                    owner.processes.single { it.id == id }.files.any { mounted -> mounted.file == file }
-                } }) { "Fresh site leaf must be the selected app's own runtime certificate" }
-            RuntimeFile(file, "/run/secrets/$target")
-        } else emptyList()
+        val r9SiteLeaves = if (candidate != null) CanonicalPrivateIngressTrust.frontLeaves
+            .filterNot { it.product == "keycloak" }.flatMap { front ->
+                val owner = declared.single { it.product == front.product }
+                front.files.onEach { file ->
+                    require(owner.inputs.any { input -> input.name == file.file && input.owner == front.product &&
+                        input.purpose == FragmentInputPurpose.RUNTIME && input.consumers.any { id ->
+                            owner.processes.single { it.id == id }.files.any { it.file == file.file }
+                        } }) { "Fresh site leaf must be the selected app's own runtime certificate" }
+                }
+            } else emptyList()
         val r9IngressNetworks = if (candidate != null) requireNotNull(manifest.integratedReference)
             .modules.flatMap { it.privateRoutes }.mapNotNull { route -> route.network?.takeIf {
-                network -> network.endsWith("-web") && network != "identity-web"
+                network -> caddyWebNetwork(network) && network != "identity-web"
             } }.toSet().also { networks ->
                 require(networks.size <= 64 && networks.all { network ->
                     network in (base.networks + projected.flatMap { it.spec.networks }) &&
@@ -852,12 +882,7 @@ internal object CanonicalSharedYamlGraph {
                         }
                 }) { "An r9 route cannot attach Caddy to a private data network" }
             } else emptySet()
-        val r9CallerAliases = if (candidate != null) listOf(
-            RuntimeNetworkAlias("seafile-web","office.datamancy.net"),
-            RuntimeNetworkAlias("onlyoffice-web","files.datamancy.net"),
-            RuntimeNetworkAlias("firefly-importer-web","firefly.datamancy.net"),
-            RuntimeNetworkAlias("bookstack-web","bookstack.datamancy.net")
-        ).also { aliases ->
+        val r9CallerAliases = if (candidate != null) privateIngressCallerAliases.also { aliases ->
             require(aliases.all { alias -> alias.network in r9IngressNetworks &&
                 requireNotNull(manifest.integratedReference).modules.any { module ->
                     module.privateRoutes.any { it.host == alias.host }

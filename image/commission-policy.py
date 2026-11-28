@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Create a nonsecret first-boot commissioning record. Never takes a password, token, key or script."""
+import argparse
+import base64
+import os
+from pathlib import Path
+import re
+import stat
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--owner-login', required=True)
+    p.add_argument('--owner-email', required=True)
+    p.add_argument('--planka-notice', type=Path, required=True, help='operator-provided UTF-8 plain text; no HTML or control characters')
+    p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
+    p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
+    p.add_argument('output', type=Path, help='new file in a trusted local directory')
+    a = p.parse_args()
+    if not re.fullmatch('[a-z][a-z0-9]{2,23}', a.owner_login) or a.owner_login in {
+            'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off'}:
+        p.error('choose a non-reserved login of 3..24 lowercase letters/digits, starting with a letter')
+    if len(a.owner_email) > 128 or not re.fullmatch(r'[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*@[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+', a.owner_email):
+        p.error('invalid private-site owner email')
+    with os.fdopen(os.open(a.planka_notice, os.O_NOFOLLOW|os.O_RDONLY|os.O_NONBLOCK), 'rb') as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            p.error('notice must be a regular file')
+        terms = f.read(49153)
+    if not terms.strip() or len(terms) > 49152 or re.search(rb'[\x00-\x09\x0b-\x1f\x7f<>]', terms):
+        p.error('supply bounded nonempty plain-text notice without HTML')
+    terms.decode('utf-8', errors='strict')
+    legal = 'accept-notice' if a.accept_qbittorrent_notice else 'not-accepted'
+    record = f'P0-COMMISSION-V1\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n'.encode('ascii') + terms
+    if len(record) > 49152:
+        p.error('record too large')
+    if a.smbios:
+        record = b'type=11,value=io.systemd.credential.binary:p0-commission-v1=' + base64.b64encode(record)
+        if len(record) >= 65500:
+            p.error('SMBIOS record too large')
+    # Link a completed temporary inode; neither errors nor races may replace an existing file.
+    import tempfile
+    with tempfile.NamedTemporaryFile(dir=a.output.parent, prefix='.commission-', delete=False) as f:
+        tmp = f.name
+        try:
+            f.write(record); f.flush(); os.fsync(f.fileno()); os.link(tmp, a.output)
+        finally:
+            os.unlink(tmp)
+
+
+if __name__ == '__main__':
+    main()

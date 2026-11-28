@@ -134,6 +134,16 @@ valkey_acl() {
 if [[ -f /etc/containers/systemd/p0v3-vm-caddy.container ]] &&
     ! grep -q '^identity-web-key\.pem[[:space:]]' "$bundle/inputs.tsv"; then prepare_caddy; fi
 if [[ -f /etc/containers/systemd/p0v3-vm-valkey.container && ! -s $bundle/initializers.tsv ]]; then prepare_valkey; fi
+# Only an explicit local choice may start actor/consent-bound provisioning. The optional
+# firmware credential carries nonsecret site policy, never a password or private key.
+if [[ -s $bundle/site-policy.list ]]; then
+    provided=${CREDENTIALS_DIRECTORY:-/run/credentials/p0-site-prepare.service}/p0-commission-v1
+    if [[ -e $provided || -L $provided ]]; then
+        [[ -f $provided && ! -L $provided ]] || die 'unsafe commissioning policy credential'
+        /usr/libexec/p0/site-commission enroll "$site" "$bundle/site-policy.list" < "$provided"
+    fi
+    /usr/libexec/p0/site-commission verify "$site"
+fi
 # Issue fresh identities (or verify their original custody and outputs) before checking readiness.
 /usr/libexec/p0/site-pki "$site" "$bundle" "$initialized"
 /usr/libexec/p0/site-render "$site" "$bundle" "$initialized"

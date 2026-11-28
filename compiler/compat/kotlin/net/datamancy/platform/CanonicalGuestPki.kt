@@ -14,7 +14,11 @@ internal object CanonicalGuestPki {
         val dns: List<String> = emptyList()) {
         fun row() = "identity\t$id\t$authority\t$cn\t$usage\t${dns.joinToString(",").ifEmpty { "-" }}"
     }
-    @Serializable private data class Recipe(val identities: List<Identity> = emptyList(), val outputs: Map<String,List<String>> = emptyMap(), val privateOutputs: Set<String> = emptySet())
+    @Serializable private data class Recipe(val identities: List<Identity> = emptyList(),
+        val outputs: Map<String,List<String>> = emptyMap(), val privateOutputs: Set<String> = emptySet(),
+        // Explicit additional readers of the same site identity, emitted only when the graph
+        // asks for the scoped Caddy mount. The regular service copies retain their owners.
+        val ingressAliases: Map<String,List<String>> = emptyMap())
     data class Output(val name: String, val refs: List<String>, val reader: String, val purpose: FragmentInputPurpose) {
         fun row() = "output\t$name\t${refs.joinToString(",")}\t$reader\t$purpose"
     }
@@ -51,8 +55,20 @@ internal object CanonicalGuestPki {
                 (!h.contains('.') || h.endsWith(".p0.home.arpa") || h in setOf("alice.hub","bob.hub")) }) { "Invalid private SAN for $id: $dns" }
             require(dns.isEmpty() == (usage == "client" || usage == "sign"))
         }
-        val outputs = recipes.flatMap { (ref,r) -> r.outputs.map { (name, sources) ->
-            val uses = inputs.getValue(name); val f = selected.getValue(ref)
+        val selectedRecipes = recipes.mapValues { (ref,r) ->
+            val f = selected.getValue(ref)
+            val copies = CanonicalPrivateIngressTrust.frontLeaves.filter { it.product == f.product }
+                .flatMap { it.guestCopies.entries }.associate { (original, alias) -> alias to original }
+            require(r.outputs.keys.containsAll(r.privateOutputs) && r.ingressAliases.keys.none { it in r.outputs } &&
+                r.ingressAliases.all { (name, sources) ->
+                    copies[name]?.let { r.outputs[it] == sources } == true
+                }) { "Invalid scoped ingress copy in $ref" }
+            val selectedCopies = r.ingressAliases.filterKeys { it in inputs }
+            require(selectedCopies.isEmpty() || selectedCopies.keys == copies.keys) { "Incomplete Caddy leaf/key pair in $ref" }
+            r.copy(outputs = r.outputs + selectedCopies, ingressAliases = selectedCopies)
+        }
+        val outputs = selectedRecipes.flatMap { (ref,r) -> r.outputs.map { (name, sources) ->
+            val f = selected.getValue(ref); val uses = inputs.getValue(name)
             require(name.endsWith(".pem") && uses.all { it.owner == f.product } && sources.isNotEmpty() && sources.distinct() == sources)
             val readers = processes.filter { p -> p.files.any { it.file == name } }
             require(readers.map { it.id }.toSet() == uses.flatMap { it.consumers }.toSet())
@@ -65,8 +81,14 @@ internal object CanonicalGuestPki {
                     else -> error("Unknown identity reference $value")
                 }
             }
-            require(r.outputs.keys.containsAll(r.privateOutputs))
-            val reader = if (name in r.privateOutputs || sources.first().startsWith("key:")) {
+            if (name in r.ingressAliases) {
+                val front = CanonicalPrivateIngressTrust.frontLeaves.single { it.product == f.product }
+                val target = front.files.single { front.guestCopies[it.file] == name }.target
+                require(readers.singleOrNull()?.let { p -> p.id == "caddy" && p.userId == 1000 && p.groupId == 1000 &&
+                    !p.oneShot && p.files.contains(RuntimeFile(name, target)) } == true &&
+                    uses.all { it.purpose == FragmentInputPurpose.RUNTIME }) { "Wrong Caddy ingress reader for $name" }
+            }
+            val reader = if (name in r.privateOutputs || name in r.ingressAliases || sources.first().startsWith("key:")) {
                 val uid = readers.map { it.userId }.distinct().single(); val gid = readers.map { it.groupId }.distinct().singleOrNull() ?: uid
                 "$uid:$gid"
             } else "0:0"

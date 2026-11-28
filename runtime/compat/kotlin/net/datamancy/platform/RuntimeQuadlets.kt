@@ -54,7 +54,7 @@ internal object RuntimeQuadlets {
             "Guest does not support host control sockets or late environment inputs"
         }
         // Pure structural validation only; do not open any legacy host bindings.
-        PrivateDeployment.validate(spec, portable = null)
+        PrivateDeployment.validateGuest(spec)
         val rssEnrollment = "mastodon-rss-account-bootstrap"
         if (spec.processes.any { it.id == rssEnrollment }) {
             val enroll = spec.processes.single { it.id == rssEnrollment }
@@ -88,12 +88,7 @@ internal object RuntimeQuadlets {
                 for (file in inputs) if (!p.oneShot || file in releaseInputs) append("AssertPathExists=${inputPath(file)}\n")
                 // The custom AppArmor profile belongs to the legacy host installation.
                 // Keep the guest engine's default profile and lifecycle.
-                // The structural check above validates canonical aliases. Relocate only their DNS suffix
-                // at guest emission; do not change host-runtime validation or expose the private zone.
-                val guest = p.copy(networkAliases = p.networkAliases.map { a ->
-                    require(a.host.endsWith(".datamancy.net")); a.copy(host = a.host.removeSuffix(".datamancy.net") + ".p0.home.arpa")
-                })
-                container(spec, guest, unit, p.imageId, globals = emptyList(),
+                container(spec, p, unit, p.imageId, globals = emptyList(),
                     networkName = { "${network(it)}.network" }, envPath = ::inputPath,
                     fileMount = { "Volume=${inputPath(it.file)}:${it.target}:ro,rprivate" },
                     volumeMount = { "Volume=/var/lib/p0/volumes/${it.volume}:${it.target}:rw,rprivate" },

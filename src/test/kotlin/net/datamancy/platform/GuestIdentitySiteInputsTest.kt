@@ -40,7 +40,7 @@ class GuestIdentitySiteInputsTest {
         assertFalse(links.any { "-native." in it || "keycloak-auth." in it })
     }
 
-    @Test fun `realm binds only selected browser clients without people or delegated administration`() {
+    @Test fun `realm binds only selected browser clients without delegated administration`() {
         val fragments = selection().values.toList()
         val templates = GuestIdentitySiteInputs.forSelection(fragments)
         val core = GuestCoreSiteInputs.forSelection(fragments)
@@ -50,7 +50,7 @@ class GuestIdentitySiteInputsTest {
         assertEquals(JsonPrimitive("p0v3"), realm["realm"])
         assertEquals(JsonPrimitive("all"), realm["sslRequired"])
         assertEquals(JsonPrimitive(false), realm["registrationAllowed"])
-        assertTrue(realm.getValue("users").jsonArray.isEmpty())
+        assertEquals(1, realm.getValue("users").jsonArray.size)
         assertFalse("clientScopeMappings" in realm)
         val clients = realm.getValue("clients").jsonArray.map { it.jsonObject }
             .associateBy { it.getValue("clientId").jsonPrimitive.content }
@@ -86,6 +86,48 @@ class GuestIdentitySiteInputsTest {
         }
     }
 
+    @Test fun `one commissioned subject has only native account enrollment and explicit product membership`() {
+        val keycloak = selection().getValue("v3/keycloak/r3")
+        val render = GuestSiteRender.plan(listOf(keycloak)).single { it.name == "identity-realm.json" }
+        assertEquals("1000:0", render.owner)
+        assertEquals("0400", render.mode)
+        assertEquals(FragmentInputPurpose.BOOTSTRAP, render.purpose)
+        val job = keycloak.processes.single { it.id == "identity-realm-init" }
+        assertTrue(job.oneShot)
+        assertEquals(listOf("import", "--optimized", "--file=/run/secrets/identity-realm.json"), job.command)
+        val realm = Json.parseToJsonElement(render.text).jsonObject
+        fun strings(vararg values: String) = JsonArray(values.map(::JsonPrimitive))
+        val owner = realm.getValue("users").jsonArray.single().jsonObject
+        assertEquals("{{p0:uuid:site-owner-sub}}", owner.getValue("id").jsonPrimitive.content)
+        assertEquals("{{p0:policy:owner-login}}", owner.getValue("username").jsonPrimitive.content)
+        assertEquals("{{p0:policy:owner-email}}", owner.getValue("email").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(true), owner["enabled"])
+        assertEquals(JsonPrimitive(false), owner["emailVerified"])
+        assertEquals(strings("/operators", "/users"), owner["groups"])
+        assertEquals(setOf("operators", "users"), realm.getValue("groups").jsonArray.map {
+            it.jsonObject.getValue("name").jsonPrimitive.content
+        }.toSet())
+        assertTrue(owner.keys.intersect(setOf("clientRoles", "realmRoles", "serviceAccountClientId")).isEmpty())
+        assertEquals(strings("UPDATE_PASSWORD", "CONFIGURE_TOTP"), owner["requiredActions"])
+        val providers = realm.getValue("requiredActions").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("UPDATE_PASSWORD", "CONFIGURE_TOTP"), providers.map { it.getValue("alias").jsonPrimitive.content })
+        assertTrue(providers.all { it["enabled"] == JsonPrimitive(true) })
+        assertEquals(buildJsonObject {
+            put("type", "password"); put("temporary", true); put("value", "{{p0:hex:keycloak-owner-password}}")
+        }, owner.getValue("credentials").jsonArray.single())
+        assertEquals(JsonPrimitive(false), realm["resetPasswordAllowed"])
+        assertEquals(JsonPrimitive(true), realm["bruteForceProtected"])
+    }
+
+    @Test fun `DB and Forgejo pair has no dependency on owner commissioning`() {
+        val selected = selection()
+        val pair = listOf(selected.getValue("v2/postgres/r1"), selected.getValue("v2/forgejo/r5"))
+        assertTrue(GuestIdentitySiteInputs.forSelection(pair).isEmpty())
+        val plan = GuestSiteRender.plan(pair)
+        assertTrue(plan.any { it.name == "forgejo-runtime.env" })
+        assertTrue(plan.none { "{{p0:policy:" in it.text || "site-owner-sub" in it.text })
+    }
+
     @Test fun `minimal selection has no foreign clients and preserves database privilege separation`() {
         val selected = selection()
         val templates = GuestIdentitySiteInputs.forSelection(listOf(selected.getValue("v2/postgres/r1"),
@@ -101,10 +143,11 @@ class GuestIdentitySiteInputsTest {
         assertContains(admin, "PGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\n")
         assertContains(admin, "KEYCLOAK_MIGRATION_PASSWORD={{p0:hex:keycloak-migration}}\n")
         assertContains(admin, "KEYCLOAK_PASSWORD={{p0:hex:keycloak-runtime}}\n")
-        assertContains(migration, "KC_DB_USERNAME=keycloak_migrate\nKC_DB_PASSWORD={{p0:hex:keycloak-migration}}\n")
+        assertContains(migration, "KC_DB_USERNAME=keycloak_migrate\nKC_DB_PASSWORD={{p0:hex:keycloak-migration}}\nKC_OVERRIDE=false\n")
         assertContains(runtime, "KC_DB_USERNAME=keycloak\nKC_DB_PASSWORD={{p0:hex:keycloak-runtime}}\n")
         assertContains(runtime, "KC_HTTP_ENABLED=false\nKC_HOSTNAME=https://auth.p0.home.arpa\n")
-        assertFalse("KC_BOOTSTRAP_ADMIN" in runtime || "keycloak-migration" in runtime)
+        assertFalse("KC_OVERRIDE" in runtime || "keycloak-migration" in runtime)
+        assertTrue(listOf(admin, migration, runtime).none { "KC_BOOTSTRAP_ADMIN" in it || "keycloak-owner-password" in it })
         assertTrue(listOf(migration, runtime).all { "sslmode=verify-full&sslrootcert=/run/secrets/postgres-ca.pem" in it })
     }
 }

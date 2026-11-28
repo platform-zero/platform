@@ -355,7 +355,7 @@ internal object IdentityRuntime {
     private val adminRoles = listOf("manage-users", "view-users", "manage-clients", "view-clients", "manage-realm")
 
     private fun canonicalRealm(clients: JsonArray, groupClients: Set<String> = setOf("p0v3-edge"),
-        users: JsonArrayBuilder.() -> Unit): JsonObject {
+        commissionedGroups: Set<String> = emptySet(), users: JsonArrayBuilder.() -> Unit): JsonObject {
         val clientIds = clients.map { it.jsonObject.getValue("clientId").jsonPrimitive.content }
         val groupScope = clientIds.any { it in groupClients }
         return buildJsonObject {
@@ -444,16 +444,18 @@ internal object IdentityRuntime {
             // OLD Caddy's group allowlists and the pinned Keycloak runtime scope
             // refer to these exact names. Declaring the groups grants nobody
             // membership; historical grants require authenticated import.
-            if (groupScope) put("groups", buildJsonArray {
-                for (name in listOf("admins", "operators", "users", "developers", "agents"))
-                    add(buildJsonObject { put("name", name) })
+            if (groupScope || commissionedGroups.isNotEmpty()) put("groups", buildJsonArray {
+                val names = if (groupScope) listOf("admins", "operators", "users", "developers", "agents")
+                    else commissionedGroups.sorted()
+                for (name in names) add(buildJsonObject { put("name", name) })
             })
             put("clients", clients)
             put("users", buildJsonArray(users))
         }
     }
 
-    /** Empty fresh realm; select only the existing confidential browser clients. */
+    /** Fresh private realm and its one locally commissioned owner. Built-in account
+     * management handles the human password/TOTP actions; no fixture/controller grants. */
     fun guestInputs(clientIds: List<String>): Map<String, String> {
         require(clientIds.distinct().size == clientIds.size)
         val zone = GuestIdentitySiteInputs.ZONE
@@ -468,9 +470,27 @@ internal object IdentityRuntime {
                 else -> error("Unsupported guest realm client: $id")
             }
         })
-        val realm = canonicalRealm(clients, setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso")) {}
-        return databaseInputs("{{p0:hex:postgres-admin}}", "{{p0:hex:keycloak-migration}}",
-            "{{p0:hex:keycloak-runtime}}", GuestIdentitySiteInputs.ISSUER_ORIGIN) + ("identity-realm.json" to realm.toString())
+        // These are product-access memberships, not realm-management client roles.
+        val ownerGroups = setOf("operators", "users")
+        val realm = canonicalRealm(clients, setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso"), ownerGroups) {
+            add(buildJsonObject {
+                put("id", GuestIdentitySiteInputs.OWNER_SUBJECT)
+                put("username", "{{p0:policy:owner-login}}")
+                put("email", "{{p0:policy:owner-email}}")
+                put("enabled", true); put("emailVerified", false)
+                put("groups", buildJsonArray { ownerGroups.sorted().forEach { add("/$it") } })
+                put("requiredActions", buildJsonArray { add("UPDATE_PASSWORD"); add("CONFIGURE_TOTP") })
+                put("credentials", buildJsonArray { add(buildJsonObject {
+                    put("type", "password"); put("temporary", true); put("value", "{{p0:hex:keycloak-owner-password}}")
+                }) })
+            })
+        }
+        val inputs = databaseInputs("{{p0:hex:postgres-admin}}", "{{p0:hex:keycloak-migration}}",
+            "{{p0:hex:keycloak-runtime}}", GuestIdentitySiteInputs.ISSUER_ORIGIN)
+        // Keycloak 26's import command defaults to replacing an existing realm.
+        // Keep the pinned command/graph and set its import-only --override option via env.
+        return inputs + ("identity-migration.env" to (inputs.getValue("identity-migration.env") + "KC_OVERRIDE=false\n")) +
+            ("identity-realm.json" to realm.toString())
     }
 
     /** Same canonical browser client shape, with client-specific scope and PKCE contracts. */

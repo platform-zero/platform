@@ -5,6 +5,7 @@ RequiresMountsFor=/var/lib/p0
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+ImportCredential=p0-commission-v1
 ExecStart=/usr/libexec/p0/prepare-site
 TimeoutStartSec=30min
 StandardError=journal+console

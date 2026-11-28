@@ -1,11 +1,12 @@
 package net.datamancy.platform
 
-/** Canonical private identity inputs, not a site activation or an enrollment authority.
- * Only the guest renderer may materialize the named credential slots. */
+/** Canonical private identity templates. Only P0SITE can commission the owner and
+ * materialize the shared subject and independent native credential slots. */
 internal object GuestIdentitySiteInputs {
     const val ZONE = "p0.home.arpa"
     const val ISSUER_ORIGIN = "https://auth.$ZONE"
     const val ISSUER = "$ISSUER_ORIGIN/realms/p0v3"
+    const val OWNER_SUBJECT = "{{p0:uuid:site-owner-sub}}"
 
     fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
         val byProduct = fragments.associateBy { it.product }
@@ -46,8 +47,7 @@ internal object GuestIdentitySiteInputs {
                 // Business owns both proxy environment files; only their realm clients belong here.
             }
             if (portal != null) own(portal, CanonicalPortalSource.guestInputs(fragments))
-            // No caddy.json: the host producer requires controller sockets,
-            // scoped native grants and mounted upstream trust not supplied here.
+            // Ingress owns caddy.json. This realm does not grant host controller roles.
         }.toSortedMap()
     }
 }

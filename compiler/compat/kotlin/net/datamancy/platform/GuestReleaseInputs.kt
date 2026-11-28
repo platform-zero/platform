@@ -35,7 +35,11 @@ internal object GuestReleaseInputs {
                 }.use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
                 addOutput(template.output, FragmentTemplates.render(template, text, emptyMap()))
             }
-            if (ref == "v3/planka/r2") addOutput("planka-database.js", CanonicalLocalServiceInputs.plankaDatabase)
+            if (ref == "v3/planka/r2") {
+                addOutput("planka-database.js", CanonicalLocalServiceInputs.plankaDatabase)
+                addOutput("planka-enroll.js", PlankaRuntime.guestEnrollmentSource())
+            }
+            if (ref == "v3/donetick/r3") addOutput("donetick-actor-enroll.sh", DonetickRuntime.guestActorEnrollmentSource())
             for (provider in listOf(GuestStaticCore::inputs, GuestStaticApps::inputs, GuestStaticFederation::inputs)) {
                 for ((name, bytes) in provider(fragment.product, fragment.revision)) addOutput(name, bytes)
             }

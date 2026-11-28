@@ -45,10 +45,16 @@ internal object QbittorrentRuntime {
     }
     fun canonicalInputs(): Map<String, String> = canonicalize(inputs(), fresh = false)
 
-    // This is a release input. Do not emit a site config using only slot substitution:
-    // the native WebUI needs a salted PBKDF2 setting bound to the ingress grant, and
-    // writing [LegalNotice] Accepted=true requires explicit operator approval.
+    // Kept separate as a release input; no raw WebUI credential in the daemon env.
     fun pathOnlyEnv(): String = "HOME=/config\nXDG_CONFIG_HOME=/config\nXDG_DATA_HOME=/config\n"
+
+    fun guestSiteInputs(domain: String): Map<String, String> = mapOf(
+        "qbittorrent-qbittorrent.conf" to configuration(
+            username = "{{p0:policy:owner-login}}",
+            passwordSetting = "{{p0:qbt-pbkdf:qbt-native}}",
+            legalNotice = "{{p0:policy:qbt-legal}}",
+            // Quote the QSettings string: semicolons outside quotes start an INI comment.
+            serverDomains = "\"qbittorrent;qbittorrent.$domain;qbittorrent-native.$domain\""))
 
     /** Fresh r9: the application's own PBKDF2 WebUI account and Caddy's native
      * Basic gate MUST derive from the same issued password. Do not generate a
@@ -87,34 +93,36 @@ internal object QbittorrentRuntime {
         ByteArray(16).also { SecureRandom().nextBytes(it) })
 
     private fun inputs(password: String, salt: ByteArray): Map<String, String> {
-            require(password.matches(Regex("[a-f0-9]{64}")) && salt.size == 16)
-            return mapOf("qbittorrent.env" to (pathOnlyEnv() + "P0V3_QBIT_PASSWORD=$password\n"),
-                "qbittorrent.conf" to """
-                    [LegalNotice]
-                    Accepted=true
-                    [AutoRun]
-                    enabled=false
-                    program=
-                    [BitTorrent]
-                    Session\DefaultSavePath=/downloads/
-                    Session\DHTEnabled=false
-                    Session\PeXEnabled=false
-                    Session\LSDEnabled=false
-                    Session\Port=6881
-                    [Preferences]
-                    Connection\UPnP=false
-                    Connection\PortRangeMin=6881
-                    Downloads\SavePath=/downloads/
-                    WebUI\Address=*
-                    WebUI\Port=8080
-                    WebUI\Username=p0v3-fixture
-                    WebUI\Password_PBKDF2="${passwordSetting(password, salt)}"
-                    WebUI\LocalHostAuth=true
-                    WebUI\AuthSubnetWhitelistEnabled=false
-                    WebUI\CSRFProtection=true
-                    WebUI\ClickjackingProtection=true
-                    WebUI\HostHeaderValidation=true
-                    WebUI\ServerDomains=qbittorrent
-                """.trimIndent() + "\n")
+        require(password.matches(Regex("[a-f0-9]{64}")) && salt.size == 16)
+        return mapOf("qbittorrent.env" to (pathOnlyEnv() + "P0V3_QBIT_PASSWORD=$password\n"),
+            "qbittorrent.conf" to configuration("p0v3-fixture", passwordSetting(password, salt), "true", "qbittorrent"))
     }
+
+    private fun configuration(username: String, passwordSetting: String, legalNotice: String, serverDomains: String): String = """
+        [LegalNotice]
+        Accepted=$legalNotice
+        [AutoRun]
+        enabled=false
+        program=
+        [BitTorrent]
+        Session\DefaultSavePath=/downloads/
+        Session\DHTEnabled=false
+        Session\PeXEnabled=false
+        Session\LSDEnabled=false
+        Session\Port=6881
+        [Preferences]
+        Connection\UPnP=false
+        Connection\PortRangeMin=6881
+        Downloads\SavePath=/downloads/
+        WebUI\Address=*
+        WebUI\Port=8080
+        WebUI\Username=$username
+        WebUI\Password_PBKDF2="$passwordSetting"
+        WebUI\LocalHostAuth=true
+        WebUI\AuthSubnetWhitelistEnabled=false
+        WebUI\CSRFProtection=true
+        WebUI\ClickjackingProtection=true
+        WebUI\HostHeaderValidation=true
+        WebUI\ServerDomains=$serverDomains
+    """.trimIndent() + "\n"
 }

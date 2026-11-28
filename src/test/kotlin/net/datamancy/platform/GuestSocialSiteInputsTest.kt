@@ -17,11 +17,11 @@ class GuestSocialSiteInputsTest {
         val chosen = listOf(mastodon, publisher)
         val files = GuestSocialSiteInputs.forSelection(chosen)
         assertEquals(setOf("mastodon-db-admin.env", "mastodon.env", "mastodon-migrate.env", "mastodon-streaming.env",
-            "mastodon-nginx.conf", "rss-accounts.json", "rss-bootstrap.rb", "mastodon-rss-config.json"), files.keys)
+            "mastodon-nginx.conf", "mastodon-fresh-users.rb", "rss-accounts.json", "rss-bootstrap.rb", "mastodon-rss-config.json"), files.keys)
         val issuer = files.getValue("rss-bootstrap.rb")
         assertTrue("Account.find_local('rss_observer')" in issuer && "Follow.create!" in issuer)
         assertTrue("scopes: 'read:accounts', expires_in: nil" in issuer && "'publicationEnabled' => false" in issuer)
-        assertFalse("mastodon-rss-tokens.json" in files || "mastodon-fresh-users.rb" in files)
+        assertFalse("mastodon-rss-tokens.json" in files)
         assertEquals(files, GuestSocialSiteInputs.forSelection(chosen.reversed()))
         assertEquals(files - setOf("rss-bootstrap.rb", "mastodon-rss-config.json"), GuestSocialSiteInputs.forSelection(listOf(mastodon)))
         assertTrue(GuestSocialSiteInputs.forSelection(listOf(fragment("v3/mastodon/r4"))).isEmpty())
@@ -82,7 +82,30 @@ class GuestSocialSiteInputsTest {
         val slots = secretKeys.map(runtime::getValue) + admin.values + stream.getValue("REDIS_PASSWORD")
         assertEquals(8, slots.toSet().size)
         assertTrue(slots.all { it.matches(Regex("\\{\\{p0:hex:[a-z][a-z0-9-]+}}")) })
-        assertTrue("mastodon-fresh-users.rb" !in files && "rss-bootstrap.rb" !in files)
+        assertTrue("rss-bootstrap.rb" !in files)
+        assertTrue(files.filterKeys { it.endsWith(".env") }.values.none { "mastodon-owner-password" in it })
+    }
+
+    @Test fun `Mastodon commissioning is one scoped native owner job separate from RSS`() {
+        val mastodon = fragment("v3/mastodon/r5")
+        val job = mastodon.processes.single { it.id == "mastodon-fresh-users" }
+        assertTrue(job.oneShot)
+        assertEquals("/run/secrets/mastodon-fresh-users.rb", job.command.last())
+        val render = GuestSiteRender.plan(listOf(mastodon)).single { it.name == "mastodon-fresh-users.rb" }
+        assertEquals("991:991", render.owner)
+        assertEquals("0400", render.mode)
+        assertEquals(FragmentInputPurpose.BOOTSTRAP, render.purpose)
+        val script = render.text
+        assertContains(script, "'{{p0:policy:owner-login}}'")
+        assertContains(script, "'{{p0:policy:owner-email}}'")
+        assertContains(script, "'{{p0:hex:mastodon-owner-password}}'")
+        assertContains(script, "login.tr('-', '_')")
+        assertContains(script, "!username.start_with?('rss_')")
+        assertContains(script, "Account.find_local(username) || User.exists?")
+        assertContains(script, "Setting.registrations_mode == 'none'")
+        assertContains(script, "user.save!(context: :p0_commission_owner)")
+        assertContains(script, "native.role.everyone? && native.functional? && native.valid_password?(password)")
+        assertFalse("agreement:" in script || "puts" in script || "Mastodon::CLI" in script)
     }
 
     @Test fun `native publisher has exactly the disabled schema and no selection or ledger`() {

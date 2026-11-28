@@ -2,8 +2,8 @@ package net.datamancy.platform
 
 /** Off-guest templates only. GuestCoreSiteInputs binds the bridge tokens and shared
  * Valkey ACL; guest PKI binds the HTTPS leaf and the publisher's copy of its CA.
- * Site rendering supplies the native VAPID pair. The publisher token ledger is
- * a native initializer output, never a site seed.
+ * Site rendering supplies VAPID and the commissioned owner's private bootstrap
+ * scalars. The publisher token ledger is a native initializer output, never a site seed.
  */
 internal object GuestSocialSiteInputs {
     fun forSelection(fragments: List<GraphFragment>): Map<String, String> {

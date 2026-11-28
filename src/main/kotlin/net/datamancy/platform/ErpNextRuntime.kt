@@ -190,18 +190,28 @@ internal object ErpNextRuntime {
                 grant.ownerPassword, grant.outsiderPassword).size == 6 &&
             generation.matches(Regex("q-[a-f0-9]{12}")))
         return nativeSiteFiles(pair.migrationPassword, bridgeClientPassword, portable?.origin("erp") ?: "https://erp.datamancy.net") +
-            ("erp-site-bootstrap.env" to "ERP_MIGRATION_PASSWORD=${pair.migrationPassword}\n" +
-                "ERP_RUNTIME_PASSWORD=${pair.runtimePassword}\nERP_ADMIN_PASSWORD=$adminPassword\nERP_GENERATION=$generation\n" +
-                "ERP_OWNER_PASSWORD=${grant.ownerPassword}\nERP_OUTSIDER_PASSWORD=${grant.outsiderPassword}\n" +
-                "PYTHONDONTWRITEBYTECODE=1\n")
+            ("erp-site-bootstrap.env" to bootstrapEnvironment(pair.migrationPassword, pair.runtimePassword,
+                adminPassword, generation, "ERP_OWNER_PASSWORD=${grant.ownerPassword}\nERP_OUTSIDER_PASSWORD=${grant.outsiderPassword}\n"))
     }
 
-    // No actor credentials, generation approval, or native issuance/cutover receipts.
+    // Keep the expected source pins available to the separate selected-OCI verifier.
+    // They must NOT be published by the site renderer as an attestation.
     internal fun guestInputs(origin: String, migration: String, bridgeClient: String, bridgeProvider: String): Map<String, String> =
         nativeSiteFiles(migration, bridgeClient, origin) + mapOf(
+            "erp-native-site-install.py" to nativeSiteSource(siteOwner = true),
             "erp-bridge.env" to bridgeEnv(bridgeClient, bridgeProvider),
-            "erp-maria-cutover.py" to mariaCutoverSource(),
+            "erp-maria-cutover.py" to guestMariaCutoverSource(),
             "erp-nginx.conf" to nginxConf(java.net.URI(origin).host, origin))
+
+    internal fun guestBootstrapInputs(migration: String, runtime: String, cutover: String, admin: String,
+        ownerPassword: String, ownerLogin: String, ownerEmail: String, generation: String): Map<String, String> = mapOf(
+        "erp-site-bootstrap.env" to bootstrapEnvironment(migration, runtime, admin, generation,
+            "ERP_OWNER_LOGIN=$ownerLogin\nERP_OWNER_EMAIL=$ownerEmail\nERP_OWNER_PASSWORD=$ownerPassword\n"),
+        "erp-maria-cutover.env" to cutoverEnvironment(migration, runtime, cutover, generation))
+
+    private fun bootstrapEnvironment(migration: String, runtime: String, admin: String, generation: String, actors: String) =
+        "ERP_MIGRATION_PASSWORD=$migration\nERP_RUNTIME_PASSWORD=$runtime\n" +
+            "ERP_ADMIN_PASSWORD=$admin\nERP_GENERATION=$generation\n${actors}PYTHONDONTWRITEBYTECODE=1\n"
 
     private fun nativeSiteFiles(migration: String, bridgeClientPassword: String, origin: String): Map<String, String> {
         val common = buildJsonObject {
@@ -225,7 +235,32 @@ internal object ErpNextRuntime {
             "erp-native-site-install.py" to releaseNativeSiteSource())
     }
 
-    fun releaseNativeSiteSource(): String = """
+    fun releaseNativeSiteSource(): String = nativeSiteSource(siteOwner = false)
+
+    private fun nativeSiteSource(siteOwner: Boolean): String {
+        val ownerBinding = if (siteOwner) """
+            owner_email = os.environ['ERP_OWNER_EMAIL']
+            assert_owner = os.environ['ERP_OWNER_LOGIN']
+            require(re.fullmatch(r'[a-z0-9][a-z0-9-]*', assert_owner) and assert_owner not in ('administrator', 'guest') and
+                re.fullmatch(r'[A-Za-z0-9._+%-]+@[A-Za-z0-9.-]+', owner_email), 'Foreign ERP commissioned owner')
+        """.trimIndent() else """
+            owner_email = '$FRESH_OWNER_EMAIL'
+            outsider_email = '$FRESH_OUTSIDER_EMAIL'
+            assert_owner = '$FRESH_OWNER'
+            assert_outsider = '$FRESH_OUTSIDER'
+        """.trimIndent()
+        val outsiderReadback = if (siteOwner) "" else """
+            require(check_password(outsider_email, outsider_password) == outsider_email and
+                frappe.get_doc('User', outsider_email).username == assert_outsider and role not in frappe.get_roles(outsider_email),
+                'ERP native outsider login/readback refused')
+            for doctype in ('Customer', 'Journal Entry'):
+                for permission in ('read', 'create'):
+                    require(not frappe.has_permission(doctype, permission, user=outsider_email,
+                        raise_exception=False), 'ERP outsider reached original business scope')
+        """.trimIndent()
+        // Both shapes use the same pinned install, DB checks and cutover binding.
+        // Emit only the selected actor shape; the private-site script cannot enroll a fixture outsider.
+        return """
         #!/usr/bin/env python3
         if not __debug__:
             raise SystemExit('Optimized Python refused before imports or effects')
@@ -298,11 +333,12 @@ internal object ErpNextRuntime {
             runtime = os.environ['ERP_RUNTIME_PASSWORD']
             admin = os.environ['ERP_ADMIN_PASSWORD']
             owner_password = os.environ['ERP_OWNER_PASSWORD']
-            outsider_password = os.environ['ERP_OUTSIDER_PASSWORD']
+            ${if (siteOwner) "" else "outsider_password = os.environ['ERP_OUTSIDER_PASSWORD']"}
             generation = os.environ['ERP_GENERATION']
-            require(all(re.fullmatch(r'[a-f0-9]{64}', s) for s in
-                (migration, runtime, admin, owner_password, outsider_password)) and
-                len({migration, runtime, admin, owner_password, outsider_password}) == 5 and
+${ownerBinding.prependIndent("            ")}
+            passwords = (migration, runtime, admin, owner_password${if (siteOwner) "" else ", outsider_password"})
+            require(all(re.fullmatch(r'[a-f0-9]{64}', s) for s in passwords) and
+                len(set(passwords)) == len(passwords) and
                 re.fullmatch(r'q-[a-f0-9]{12}', generation),
                 'Foreign sealed ERP site credential or generation')
             require(SITES.is_dir() and not SITES.is_symlink() and not any(SITES.iterdir()) and
@@ -328,7 +364,8 @@ internal object ErpNextRuntime {
                 'migrationSha256': hashlib.sha256(migration.encode()).hexdigest(),
                 'runtimeSha256': hashlib.sha256(runtime.encode()).hexdigest(),
                 'ownerSha256': hashlib.sha256(owner_password.encode()).hexdigest(),
-                'outsiderSha256': hashlib.sha256(outsider_password.encode()).hexdigest(), 'attempted': True}))
+                ${if (siteOwner) "'ownerUser': assert_owner, 'ownerEmail': owner_email," else
+                    "'outsiderSha256': hashlib.sha256(outsider_password.encode()).hexdigest(),"} 'attempted': True}))
             exclusive(SITES / 'apps.txt', b'frappe\nerpnext\n')
             common = Path('/run/secrets/erp-common-site.json').read_bytes()
             conf = json.loads(common)
@@ -373,19 +410,16 @@ internal object ErpNextRuntime {
             require(bool(get_encryption_key()), 'Native Frappe encryption key was not generated')
             # Same original site-install intent: no second bootstrap or retryable
             # mutation. The site administrator remains installer-only; only these
-            # two non-admin users are released for original APP-host workflows.
+            # authorized non-admin accounts can use original APP-host workflows.
             frappe.set_user('Administrator')
             from frappe.permissions import add_permission, update_permission_property
             from frappe.utils.password import check_password, update_password
             role = '$FRESH_LEDGER_ROLE'
-            owner_email = '$FRESH_OWNER_EMAIL'
-            outsider_email = '$FRESH_OUTSIDER_EMAIL'
-            assert_owner = '$FRESH_OWNER'
-            assert_outsider = '$FRESH_OUTSIDER'
+            actors = ((assert_owner, owner_email, owner_password, 'System User'),${if (siteOwner) "" else
+                " (assert_outsider, outsider_email, outsider_password, 'Website User')"})
             require(not frappe.db.exists('Role', role) and
-                not any(frappe.db.exists('User', email) for email in (owner_email, outsider_email)) and
-                not any(frappe.db.exists('User', {'username': name}) for name in
-                    (assert_owner, assert_outsider)) and frappe.get_meta('Journal Entry').is_submittable,
+                not any(frappe.db.exists('User', email) or frappe.db.exists('User', {'username': name})
+                    for name, email, _, _ in actors) and frappe.get_meta('Journal Entry').is_submittable,
                 'Foreign ERP actor, role or ledger DocType')
             created_role = frappe.get_doc({'doctype': 'Role', 'role_name': role,
                 'desk_access': 1}).insert(ignore_permissions=True)
@@ -402,17 +436,15 @@ internal object ErpNextRuntime {
                 add_permission(doctype, role)
                 for permission in allowed:
                     update_permission_property(doctype, role, 0, permission, 1)
-            # Keycloak's selected username is owner/outsider, while Frappe stores
-            # User.name as email. Enable Frappe's native, scoped username login.
+            # Frappe stores User.name as email. Enable native username login without
+            # sharing the owner password with the identity provider.
             frappe.db.set_single_value('System Settings', 'allow_login_using_user_name', 1)
             # The real bench scheduler/worker start only after Maria cutover.
             # Frappe also consults System Settings, not just pause_scheduler.
             frappe.db.set_single_value('System Settings', 'enable_scheduler', 1)
-            for username, email, password, user_type in (
-                (assert_owner, owner_email, owner_password, 'System User'),
-                (assert_outsider, outsider_email, outsider_password, 'Website User')):
+            for username, email, password, user_type in actors:
                 user = frappe.get_doc({'doctype': 'User', 'email': email,
-                    'username': username, 'first_name': 'Fresh ERP ' + username,
+                    'username': username, 'first_name': ${if (siteOwner) "username" else "'Fresh ERP ' + username"},
                     'enabled': 1, 'user_type': user_type, 'send_welcome_email': 0})
                 user.flags.no_welcome_mail = True
                 if username == assert_owner:
@@ -426,21 +458,18 @@ internal object ErpNextRuntime {
             require(native_jobs and any(str(job.method).startswith('frappe.') for job in native_jobs) and
                 frappe.db.get_single_value('System Settings', 'enable_scheduler') in (1, '1'),
                 'Fresh ERP has no enabled native Frappe scheduler source')
+            native_owner = frappe.get_doc('User', owner_email)
+            native_roles = set(frappe.get_roles(owner_email))
             require(frappe.db.get_single_value('System Settings', 'allow_login_using_user_name') in (1, '1') and
                 check_password(owner_email, owner_password) == owner_email and
-                check_password(outsider_email, outsider_password) == outsider_email and
-                frappe.get_doc('User', owner_email).username == assert_owner and
-                frappe.get_doc('User', outsider_email).username == assert_outsider and
-                role in frappe.get_roles(owner_email) and role not in frappe.get_roles(outsider_email),
+                native_owner.enabled and native_owner.username == assert_owner and native_owner.user_type == 'System User' and
+                role in native_roles and not {'System Manager', 'Accounts Manager'} & native_roles,
                 'ERP native actor login/readback refused')
             for doctype, allowed in rights.items():
                 for permission in allowed:
                     require(frappe.has_permission(doctype, permission, user=owner_email,
                         raise_exception=False), 'ERP scoped owner permission absent')
-            for doctype in ('Customer', 'Journal Entry'):
-                for permission in ('read', 'create'):
-                    require(not frappe.has_permission(doctype, permission, user=outsider_email,
-                        raise_exception=False), 'ERP outsider reached original business scope')
+${outsiderReadback.prependIndent("            ")}
             for doctype in ('GL Entry', 'Company', 'Account', 'Scheduled Job Log'):
                 for permission in ('create', 'write', 'submit', 'delete'):
                     require(not frappe.has_permission(doctype, permission, user=owner_email,
@@ -462,11 +491,11 @@ internal object ErpNextRuntime {
             exclusive(RECEIPT, canonical({'generation': generation, 'database': DB, 'site': SITE,
                 'originalAdminId': 'Administrator', 'runtimeConfigSha256': hashlib.sha256(canonical(target)).hexdigest(),
                 'nativeApps': ['erpnext', 'frappe'], 'cutoverPending': True,
-                'ownerUser': '$FRESH_OWNER', 'ownerEmail': '$FRESH_OWNER_EMAIL',
-                'outsiderUser': '$FRESH_OUTSIDER', 'outsiderEmail': '$FRESH_OUTSIDER_EMAIL',
+                'ownerUser': assert_owner, 'ownerEmail': owner_email,
+                ${if (siteOwner) "" else "'outsiderUser': assert_outsider, 'outsiderEmail': outsider_email,"}
                 'ledgerRole': '$FRESH_LEDGER_ROLE', 'schedulerEnabled': True}))
-        main()
-    """.trimIndent() + "\n"
+    """.trimIndent() + "\n" + (if (siteOwner) guardedMain("ERP native site installation") else "main()\n")
+    }
 
     /** The one shared Valkey speaks Frappe v15.125.0 / RQ v1.15.1 native keys, not
      * fabricated app:erpnext:* keys. Only this fixed authenticated bridge may join
@@ -495,13 +524,32 @@ internal object ErpNextRuntime {
         require(generation.matches(Regex("q-[a-f0-9]{12}")) &&
             cutoverPassword.matches(Regex("[a-f0-9]{64}")) &&
             cutoverPassword !in setOf(pair.migrationPassword, pair.runtimePassword))
-        return mapOf("erp-maria-cutover.env" to
-            "ERP_MIGRATION_PASSWORD=${pair.migrationPassword}\nERP_RUNTIME_PASSWORD=${pair.runtimePassword}\n" +
-                "ERP_CUTOVER_PASSWORD=$cutoverPassword\nERP_GENERATION=$generation\nPYTHONDONTWRITEBYTECODE=1\n",
-            "erp-maria-cutover.py" to mariaCutoverSource())
+        return mapOf("erp-maria-cutover.env" to cutoverEnvironment(pair.migrationPassword, pair.runtimePassword,
+            cutoverPassword, generation), "erp-maria-cutover.py" to mariaCutoverSource())
     }
 
+    private fun cutoverEnvironment(migration: String, runtime: String, cutover: String, generation: String) =
+        "ERP_MIGRATION_PASSWORD=$migration\nERP_RUNTIME_PASSWORD=$runtime\n" +
+            "ERP_CUTOVER_PASSWORD=$cutover\nERP_GENERATION=$generation\nPYTHONDONTWRITEBYTECODE=1\n"
+
     private fun mariaCutoverSource(): String = requireNotNull(javaClass.getResource("/runtime/erpnext_maria_cutover.py")).readText()
+
+    private fun guestMariaCutoverSource(): String {
+        val source = mariaCutoverSource()
+        val entrypoint = "if __name__ == '__main__':\n    main()\n"
+        require(source.endsWith(entrypoint)) { "Canonical ERP cutover entrypoint changed" }
+        return source.removeSuffix(entrypoint) + guardedMain("ERP Maria cutover")
+    }
+
+    // Exceptions from native libraries can contain SQL text/credentials. The
+    // durable intent (if any) is retained, and this wrapper never reports success.
+    private fun guardedMain(label: String) = """
+        if __name__ == '__main__':
+            try:
+                main()
+            except Exception:
+                raise SystemExit('$label failed; inspect retained state before recovery') from None
+    """.trimIndent() + "\n"
 
     fun releaseRedisBridge(inventory: AcquiredInventory, name: String): RuntimeProcess {
         val image = inventory.images.single { it.product == "erpnext" }

@@ -1,0 +1,120 @@
+package net.datamancy.platform
+
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class GuestIngressWiringTest {
+    private fun sources(): Map<String, GraphFragment> = Json.parseToJsonElement(
+        Files.readString(Path.of("release/p0-canonical-full.json"))).jsonObject.getValue("fragments").jsonArray
+        .map { it.jsonPrimitive.content }.associateWith { ref ->
+            checkNotNull(javaClass.getResourceAsStream("/fragments/$ref/fragment.yaml")).use {
+                GraphFragment.lint(it.readAllBytes())
+            }
+        }
+
+    @Test fun `full guest projection owns declared upstream edges and no extra data networks`() {
+        val source = sources().values.toList()
+        val graph = GuestIngressWiring.project(source)
+        val caddy = graph.single { it.product == "caddy" }.processes.single()
+        val routes = GuestIngressWiring.selectedManifest(graph)!!.integratedReference!!.modules.flatMap { module ->
+            module.privateRoutes.map { module.id to it }
+        }
+        val attached = CanonicalGuestCompiler.validateClosure(graph.filterNot { it.product == "kopia" })
+        val native = routes.filter { it.second.process != null }
+        assertTrue(native.size > 35)
+        assertEquals(source.single { it.product == "caddy" }.networks.toSet() + native.map { it.second.network!! },
+            caddy.networks.toSet())
+        for ((owner, route) in native) {
+            val peer = graph.single { it.product == owner }.processes.single { it.id == route.process }
+            assertTrue(route.network in peer.networks && route.network in caddy.networks && !peer.oneShot)
+        }
+        assertEquals(setOf("guard-data"), (attached.getValue("caddy") + caddy.networks)
+            .filterNot { it.endsWith("-web") || it == "ingress-control" }.toSet()) // existing CrowdSec peer
+        assertTrue(routes.none { it.second.special in GuestIngressWiring.unselectedControls ||
+            it.first in setOf("keykeeper", "openbao", "kopia") })
+        assertTrue(routes.any { it.second.special == "auth-gateway" })
+        assertEquals(source.single { it.product == "openbao" }, graph.single { it.product == "openbao" })
+        assertEquals(source.map { it.install to it.restore }, graph.map { it.install to it.restore })
+        assertEquals(source.flatMap { it.processes }.map { it.id }, graph.flatMap { it.processes }.map { it.id })
+        assertEquals(graph, GuestIngressWiring.project(graph))
+    }
+
+    @Test fun `TLS mounts resolve exact CA targets and cross UID copies are caddy only`() {
+        val source = sources()
+        val projected = GuestIngressWiring.project(source.values.toList())
+        val caddy = projected.single { it.product == "caddy" }.processes.single()
+        val files = caddy.files.toSet()
+        val mounts = mapOf(
+            "jupyterhub-ca.pem" to "hub-ca.pem", "onlyoffice-office-ca.pem" to "onlyoffice-ca.pem",
+            "identity-ca.pem" to "identity-ca.pem", "seafile-ca.pem" to "seafile-ca.pem",
+            "sogo-ca.pem" to "sogo-ca.pem", "huly-ca.pem" to "huly-ca.pem", "erp-ca.pem" to "erp-ca.pem",
+            "opensearch-ca.pem" to "opensearch-ca.pem", "mastodon-ca.pem" to "mastodon-ca.pem"
+        )
+        assertEquals(mounts.map { (input, target) -> RuntimeFile(input, "/run/secrets/$target") }.toSet(),
+            files.filter { it.file.endsWith("-ca.pem") }.toSet())
+        val plan = CanonicalGuestPki.plan(source.keys.zip(projected).toMap())
+        val outputs = plan.outputs.associateBy { it.name }
+        for (front in CanonicalPrivateIngressTrust.frontLeaves) {
+            val owner = projected.single { it.product == front.product }
+            val mountsForHost = front.guestFiles(owner, caddy)
+            assertTrue(files.containsAll(mountsForHost))
+            val leaf = outputs.getValue(mountsForHost.first().file).refs.single().substringAfter(':')
+            assertTrue(GuestIngressWiring.guestHost(front.hostname) in plan.identities.single { it.id == leaf }.dns)
+        }
+        for ((base, uid) in mapOf("sogo" to 994, "finance-ingress" to 33)) {
+            for (suffix in listOf("web.pem", "web-key.pem")) {
+                val original = outputs.getValue("$base-$suffix")
+                val scoped = outputs.getValue("$base-caddy-$suffix")
+                assertEquals(original.refs, scoped.refs)
+                assertEquals("1000:1000", scoped.reader) // site-pki publishes non-root readers at 0400
+                assertFalse(caddy.files.any { it.file == original.name })
+            }
+            assertEquals("$uid:$uid", outputs.getValue("$base-web-key.pem").reader)
+        }
+    }
+
+    @Test fun `partial identity plus search has only issuer DNS and its selected trust`() {
+        val source = sources().values.toList()
+        val partial = source.filter { it.product in setOf("postgres", "keycloak", "opensearch", "caddy") }
+        val projected = GuestIngressWiring.project(partial)
+        CanonicalGuestCompiler.validateClosure(projected)
+        val caddy = projected.single { it.product == "caddy" }.processes.single()
+        assertEquals(setOf("ingress-control", "identity-web", "opensearch-web"), caddy.networks.toSet())
+        assertEquals(listOf(RuntimeNetworkAlias("identity-web", "auth.p0.home.arpa")), caddy.networkAliases)
+        assertEquals(setOf("identity-ca.pem", "opensearch-ca.pem"),
+            caddy.files.map { it.file }.filter { it.endsWith("-ca.pem") }.toSet())
+        val noCaddy = source.filterNot { it.product == "caddy" }
+        assertEquals(noCaddy, GuestIngressWiring.project(noCaddy))
+        assertNull(GuestIngressWiring.selectedManifest(noCaddy))
+        val full = GuestIngressWiring.project(source)
+        val names = full.single { it.product == "caddy" }.processes.single().networkAliases.toSet()
+        assertEquals(setOf(RuntimeNetworkAlias("identity-web", "auth.p0.home.arpa"),
+            RuntimeNetworkAlias("seafile-web", "office.p0.home.arpa"),
+            RuntimeNetworkAlias("onlyoffice-web", "files.p0.home.arpa"),
+            RuntimeNetworkAlias("firefly-importer-web", "firefly.p0.home.arpa"),
+            RuntimeNetworkAlias("bookstack-web", "bookstack.p0.home.arpa")), names)
+        assertTrue(full.single { it.product == "seafile" }.processes.single { it.id == "seafile-backend" }
+            .networks.contains("seafile-web"))
+    }
+
+    @Test fun `rejects undeclared web peers and unexported upstream trust`() {
+        val source = sources().values.toList()
+        val search = source.single { it.product == "opensearch" }
+        assertFailsWith<IllegalArgumentException> {
+            GuestIngressWiring.project(source - search + search.copy(webNetworks = emptyList()))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GuestIngressWiring.project(source - search + search.copy(exportedInputs = search.exportedInputs - "opensearch-ca.pem"))
+        }
+    }
+}

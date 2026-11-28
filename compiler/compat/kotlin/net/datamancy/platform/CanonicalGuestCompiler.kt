@@ -40,7 +40,9 @@ internal object CanonicalGuestCompiler {
         val selected = Json.decodeFromString<Selection>(Files.readString(selectionFile))
         require(selected.schemaVersion == 1 && selected.fragments.isNotEmpty() &&
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
-        val loaded = selected.fragments.sorted().map(::load)
+        val source = selected.fragments.sorted().map(::load)
+        val wired = GuestIngressWiring.project(source.filter { it.taskBytes == null }.map { it.fragment }).associateBy { it.product }
+        val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
         val definitions = loaded.map { it.fragment }
         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
         val attachments = validateClosure(boot)
@@ -68,7 +70,18 @@ internal object CanonicalGuestCompiler {
                 val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
                 if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
                     it.copy(readiness = HulyRuntime.guestProbe(it.id, it.readiness))
-                }) else if (fragment.product != "mastodon-rss-publisher") spec else {
+                }) else if (fragment.id == "private-mastodon-shared-redis-bridge" && fragment.revision == 5) {
+                    // r5's two Rails runners retained Bundler's arguments after switching the entrypoint to tini.
+                    // Reuse the daemon's actual launcher for those runners; never invoke a shell builtin as argv[0].
+                    val daemon = spec.processes.single { it.id == "mastodon" }; val launcher = daemon.command.take(2)
+                    require(daemon.entrypoint == "/usr/bin/tini" && launcher == listOf("--", "/usr/local/bundle/bin/bundle"))
+                    spec.copy(processes = spec.processes.map { p ->
+                        if (p.id !in setOf("mastodon-fresh-users", "mastodon-rss-feature")) p else {
+                            require(p.oneShot && p.entrypoint == daemon.entrypoint && p.command.take(3) == listOf("exec", "rails", "runner"))
+                            p.copy(command = launcher + p.command)
+                        }
+                    })
+                } else if (fragment.product != "mastodon-rss-publisher") spec else {
                     // Canonical guests never publish. A byte-exact P0SITE restore is
                     // indistinguishable from a reboot, so use the declared disabled
                     // command on both first start and subsequent starts.
@@ -80,7 +93,9 @@ internal object CanonicalGuestCompiler {
                 }
             }
             val processes = specs.flatMap { it.processes }.map { p ->
-                p.copy(networks = (p.networks + attachments[p.id].orEmpty()).distinct(), capabilities =
+                p.copy(networks = (p.networks + attachments[p.id].orEmpty()).distinct(), networkAliases = p.networkAliases.map { alias ->
+                    if (alias.host.endsWith(".datamancy.net")) alias.copy(host = GuestIngressWiring.guestHost(alias.host)) else alias
+                }, capabilities =
                     (p.capabilities + selected.imageFileCapabilities[p.id].orEmpty()).distinct())
             }
             require(processes.map { it.id }.containsAll(selected.imageFileCapabilities.keys)) { "Capability binding for unselected process" }
@@ -134,6 +149,7 @@ internal object CanonicalGuestCompiler {
             require(pkiNames.none { it in releaseInputs || it in freshEnvs || it in siteNames })
             lines("site-pki.tsv", pki.rows())
             lines("site-render.tsv", siteRendered.map { it.row() })
+            lines("site-policy.list", GuestSiteRender.policyFields(siteRendered))
             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
                 "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; in siteNames -> "site-render"; else -> "site" }}"
@@ -187,7 +203,12 @@ internal object CanonicalGuestCompiler {
                 if (networks.isNotEmpty()) {
                     val endpoints = realProcesses.filter { !it.oneShot && it.id in (explicit ?: listOf(provider)) }
                     require(endpoints.isNotEmpty()) { "Provider network for ${f.product} has no $provider daemon to attach" }
-                    for (endpoint in endpoints) attachments.getOrPut(endpoint.id, ::linkedSetOf).addAll(networks)
+                    for (endpoint in endpoints) {
+                        // Ingress declares multiple routes of the same owner. It may meet each on
+                        // its existing web network; it must not mesh all that owner's backends.
+                        val scoped = if (f.id == "private-caddy" && f.revision == 3) networks.intersect(endpoint.networks.toSet()) else networks
+                        attachments.getOrPut(endpoint.id, ::linkedSetOf).addAll(scoped)
+                    }
                 }
             }
             val own = f.install.processes.toSet()

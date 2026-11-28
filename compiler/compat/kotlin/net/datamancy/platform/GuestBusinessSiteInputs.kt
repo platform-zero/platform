@@ -8,6 +8,11 @@ internal object GuestBusinessSiteInputs {
     private const val ISSUER = GuestIdentitySiteInputs.ISSUER
     private const val FINANCE_ORIGIN = "https://firefly.$DOMAIN"
     private const val IMPORTER_ORIGIN = "https://firefly-importer.$DOMAIN"
+    private const val OWNER_SUB = GuestIdentitySiteInputs.OWNER_SUBJECT
+    private const val OWNER_LOGIN = "{{p0:policy:owner-login}}"
+    private const val OWNER_EMAIL = "{{p0:policy:owner-email}}"
+    private const val GENERATION = "q-{{p0:hex12:site-generation}}"
+    private const val IMPORTER_CLIENT = "{{p0:uuid:firefly-passport-client}}"
 
     private fun hex(slot: String) = "{{p0:hex:$slot}}"
     // The marker is unpadded; these native consumers use the padded form of 32 bytes.
@@ -21,9 +26,14 @@ internal object GuestBusinessSiteInputs {
                     Triple("firefly-iii", "private-firefly-iii", 5) -> financeInputs(fragment)
                     Triple("bookstack", "private-bookstack", 4) -> BookStackRuntime.guestInputs(
                         "https://bookstack.$DOMAIN", ISSUER, "base64:${base64("bookstack-app-key")}",
-                        hex("oidc-bookstack"), hex("mariadb-bookstack"))
+                        hex("oidc-bookstack"), hex("mariadb-bookstack"), hex("mariadb-bookstack-migration"),
+                        OWNER_LOGIN, OWNER_EMAIL, OWNER_SUB, GENERATION,
+                        "p0v3-{{p0:hex32:bookstack-api-id}}", hex("bookstack-api-secret"))
                     Triple("erpnext", "private-erpnext", 1) -> ErpNextRuntime.guestInputs(
-                        "https://erp.$DOMAIN", hex("mariadb-erp-migration"), hex("erp-bridge-client"), hex("valkey-erp")) - "erp-source-attestation.json"
+                        "https://erp.$DOMAIN", hex("mariadb-erp-migration"), hex("erp-bridge-client"), hex("valkey-erp"))
+                        .minus("erp-source-attestation.json") + ErpNextRuntime.guestBootstrapInputs(
+                        hex("mariadb-erp-migration"), hex("mariadb-erp"), hex("mariadb-erp-cutover"),
+                        hex("erp-administrator"), hex("erp-owner-password"), OWNER_LOGIN, OWNER_EMAIL, GENERATION)
                     else -> emptyMap()
                 }
                 for ((name, bytes) in files) {
@@ -37,10 +47,11 @@ internal object GuestBusinessSiteInputs {
 
     private fun financeInputs(fragment: GraphFragment): Map<String, String> =
         FireflyCanonical.guestDatabaseInputs(FINANCE_ORIGIN, IMPORTER_ORIGIN, "base64:${base64("firefly-app-key")}",
-            hex("postgres-admin"), hex("firefly-runtime"), hex("firefly-migration")) + mapOf(
+            hex("postgres-admin"), hex("firefly-runtime"), hex("firefly-migration"),
+            OWNER_EMAIL, OWNER_SUB, ISSUER, GENERATION, IMPORTER_CLIENT) + mapOf(
             "firefly-sso.env" to FreshFinanceSsoSource.guestEnvironment("firefly-sso"),
             "firefly-importer-sso.env" to FreshFinanceSsoSource.guestEnvironment("firefly-importer-sso"),
-            "firefly-importer.env" to FreshFinanceImporterSource.guestInputs("{{p0:uuid:firefly-passport-client}}",
+            "firefly-importer.env" to FreshFinanceImporterSource.guestInputs(IMPORTER_CLIENT,
                 base64("firefly-importer-app-key"), IMPORTER_ORIGIN, FINANCE_ORIGIN, ISSUER,
                 hex("firefly-importer-generation"))) + financePolicies(fragment)
 

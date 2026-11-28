@@ -42,7 +42,7 @@ rm -f -- "$root/etc/shadow-" "$root/etc/gshadow-"
 install -d -m 0755 "$root/var/lib/p0" "$root/etc/containers/systemd" "$root/usr/share/p0/images"
 if (( ${#units[@]} )); then install -m 0644 -- "${units[@]}" "$root/etc/containers/systemd/"; fi
 if (( ${#images[@]} )); then install -m 0644 -- "${images[@]}" "$root/usr/share/p0/images/"; fi
-install -m 0644 -- "$bundle"/{services.list,volumes.tsv,images.tsv,initializers.tsv,inputs.tsv,site-pki.tsv,site-render.tsv} "$root/usr/share/p0/"
+install -m 0644 -- "$bundle"/{services.list,volumes.tsv,images.tsv,initializers.tsv,inputs.tsv,site-pki.tsv,site-render.tsv,site-policy.list} "$root/usr/share/p0/"
 if [[ -s $bundle/site-pki.tsv || -s $bundle/site-render.tsv ]]; then
     for tool in openssl flock; do
         [[ -x $root/usr/bin/$tool ]] || { echo "PKI needs $tool; rebuild the Debian base" >&2; exit 2; }
@@ -60,8 +60,14 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
 done < "$bundle/inputs.tsv"
+if grep -Eq '^(caddy\.json|qbittorrent-qbittorrent\.conf)[[:space:]]' "$bundle/site-render.tsv"; then
+    # Verifiers use Debian's libxcrypt and OpenSSL. Compile off guest; no compiler or secrets in its root.
+    [[ $(uname -m) == x86_64 && -e $root/usr/lib/x86_64-linux-gnu/libcrypt.so.1 && -e $root/usr/lib/x86_64-linux-gnu/libcrypto.so.3 ]] || { echo 'native verifier needs Debian amd64 libcrypt1 and libssl3' >&2; exit 2; }
+    cc -std=c11 -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wall -Wextra -Werror -Wl,-z,relro,-z,now -o "$work/site-password" "$here/guest/site-password.c" -lcrypt -lcrypto
+    install -D -m 0755 "$work/site-password" "$root/usr/libexec/p0/site-password"
+fi
 install -D -m 0755 "$here/guest/retired-bootstrap" "$root/usr/libexec/p0/retired-bootstrap"
-for helper in prepare-site fresh-env site-pki site-render site-vapid initializer guest-ready rss-token-handoff; do
+for helper in prepare-site fresh-env site-commission owner-access site-pki site-render site-vapid initializer guest-ready rss-token-handoff; do
     install -D -m 0755 "$here/guest/$helper.sh" "$root/usr/libexec/p0/$helper"
 done
 if [[ -e $bundle/tasks ]]; then

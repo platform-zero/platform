@@ -32,9 +32,9 @@ class GuestAppSiteInputsTest {
             GuestReleaseInputs.privateEnvironmentTemplates(ref).keys }.toSet()
         val owned = fragments.filter { it.product in apps }.flatMap { f -> f.inputs.filter { it.owner == f.product } }
         val unresolved = owned.filterNot { it.name.endsWith(".pem") || it.name in static }
-        assertEquals(unresolved.map { it.name }.toSet() - setOf("seafile-users.json", "seafile-users.py"), result.keys)
+        assertEquals(unresolved.map { it.name }.toSet(), result.keys)
         assertEquals(FragmentInputPurpose.entries.toSet(), owned.filter { it.name in result }.map { it.purpose }.toSet())
-        val slot = Regex("\\{\\{p0:hex:[a-z][a-z0-9]*(?:-[a-z0-9]+)*}}")
+        val slot = Regex("\\{\\{p0:(?:hex:[a-z][a-z0-9]*(?:-[a-z0-9]+)*|policy:owner-email)}}")
         for ((name, text) in result) {
             assertFalse("{{p0:" in text.replace(slot, ""), name)
             assertFalse(Regex("[a-f0-9]{64}|\\.datamancy\\.net|localhost\\.invalid|-----BEGIN ").containsMatchIn(text), name)
@@ -100,6 +100,26 @@ class GuestAppSiteInputsTest {
         assertContains(agent, "socket.gethostbyname('hub-controller')")
         assertContains(agent, "Control peer denied")
         assertContains(agent, "if not self.authorized():")
+    }
+
+    @Test fun `Seafile commissions only its owner and keeps the executable independent of site policy`() {
+        val seafile = selection().getValue("v3/seafile/r2")
+        val inputs = GuestAppSiteInputs.forSelection(listOf(seafile))
+        val job = seafile.processes.single { it.id == "seafile-users-init" }
+        assertTrue(job.oneShot)
+        assertEquals("/run/secrets/users.py", job.command.last())
+        val owner = Json.parseToJsonElement(inputs.getValue("seafile-users.json")).jsonObject
+            .mapValues { it.value.jsonPrimitive.content }
+        assertEquals(mapOf("email" to "{{p0:policy:owner-email}}", "password" to "{{p0:hex:seafile-owner-password}}"), owner)
+        assertTrue(inputs.filterKeys { it != "seafile-users.json" }.values.none { "seafile-owner-password" in it || "p0:policy:" in it })
+        val script = inputs.getValue("seafile-users.py")
+        assertFalse("{{p0:" in script)
+        assertContains(script, "api.add_emailuser(email, password, 0, 1)")
+        assertContains(script, "api.validate_emailuser(email, password) != 0")
+        val render = GuestSiteRender.plan(listOf(seafile)).single { it.name == "seafile-users.json" }
+        assertEquals("1000:1000", render.owner)
+        assertEquals("0400", render.mode)
+        assertEquals(FragmentInputPurpose.BOOTSTRAP, render.purpose)
     }
 
     @Test fun `Seafile and OnlyOffice share scoped credentials and preserve native guards`() {

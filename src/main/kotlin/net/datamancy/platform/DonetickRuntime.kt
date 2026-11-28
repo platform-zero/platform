@@ -200,11 +200,80 @@ internal object DonetickRuntime {
         return servingInputs(origin, signingKey)
     }
 
-    fun guestSiteInputs(origin: String): Map<String, String> =
-        servingInputs(origin, "{{p0:hex:donetick-jwt}}")
-            .mapKeys { (name, _) -> if (name == "selfhosted.yaml") "donetick-$name" else name } +
-            // The source is inert without an operator-supplied enrollment config and native signup inputs.
-            ("donetick-actor-enroll.sh" to nativeActorEnrollmentSource())
+    fun guestSiteInputs(origin: String): Map<String, String> {
+        val serving = servingInputs(origin, "{{p0:hex:donetick-jwt}}")
+        val config = serving.getValue("selfhosted.yaml")
+        val environment = serving.getValue("donetick-runtime.env")
+        val signup = buildJsonObject {
+            put("username", "{{p0:policy:owner-login}}")
+            put("email", "{{p0:policy:owner-email}}")
+            put("displayName", "{{p0:policy:owner-login}}")
+            put("password", "{{p0:hex:donetick-owner}}")
+        }
+        return mapOf(
+            "donetick-runtime.env" to environment,
+            "donetick-selfhosted.yaml" to config,
+            "donetick-actor-enroll.env" to environment + "P0V3_GENERATION=q-{{p0:hex12:site-generation}}\n",
+            "donetick-actor-enroll.yaml" to config.replace("is_user_creation_disabled: true\n", "is_user_creation_disabled: false\n"),
+            "donetick-owner-signup.json" to "$signup\n",
+            // Keep the graph's two historical mounts. An array cannot bind to Donetick's
+            // signup object; these are disabled inputs, not alternative actor grants.
+            "donetick-outsider-signup.json" to "[]\n",
+            "donetick-app-nonmember-signup.json" to "[]\n")
+    }
+
+    /** Release script for the commissioned site only. The historical fixture
+     * runner above is a different authorization contract. */
+    fun guestActorEnrollmentSource(): String = """
+        #!/bin/sh
+        set -eu
+        umask 077
+        fail() { echo 'Donetick site-owner enrollment did not complete; inspect original state before recovery' >&2; exit 1; }
+        case "${'$'}{P0V3_GENERATION:-}" in
+            q-????????????) case "${'$'}{P0V3_GENERATION#q-}" in *[!a-f0-9]*) fail;; esac ;;
+            *) fail;;
+        esac
+        root=/donetick-data
+        owner=/run/secrets/donetick-owner-signup.json
+        test -d "${'$'}root" && test ! -L "${'$'}root" && test -s "${'$'}owner" || fail
+        for disabled in /run/secrets/donetick-outsider-signup.json /run/secrets/donetick-app-nonmember-signup.json; do
+            test "${'$'}(busybox cat "${'$'}disabled")" = '[]' || fail
+        done
+        for db in "${'$'}root"/donetick.db "${'$'}root"/donetick.db-wal "${'$'}root"/donetick.db-shm "${'$'}root"/donetick.db-journal; do
+            test ! -e "${'$'}db" && test ! -L "${'$'}db" || fail
+        done
+        # An attempted-effect fence, never a completion receipt. No retry across generations.
+        mkdir "${'$'}root/.site-owner-enrollment-attempted" || fail
+        sync
+        /donetick >/dev/null 2>&1 & server=${'$'}!
+        trap 'kill "${'$'}server" 2>/dev/null || :; wait "${'$'}server" 2>/dev/null || :' EXIT
+        trap 'exit 1' HUP INT TERM
+        api=http://127.0.0.1:2021/api/v1
+        ready=0
+        for n in ${'$'}(busybox seq 60); do
+            kill -0 "${'$'}server" 2>/dev/null || fail
+            if busybox wget -q -Y off -T 2 -O /dev/null "${'$'}api/health"; then ready=1; break; fi
+            sleep 1
+        done
+        test "${'$'}ready" -eq 1 || fail
+        post() {
+            # The native binder ignores signup-only fields at login. Neither the
+            # password nor the returned JWT goes through argv, env or the journal.
+            busybox wget -q -Y off -T 15 --header='Content-Type: application/json' \
+                --post-file="${'$'}owner" -O "${'$'}1" "${'$'}api/${'$'}2"
+        }
+        post /dev/null auth/ || fail
+        reply=${'$'}(post - auth/login) || fail
+        printf '%s' "${'$'}reply" | busybox grep -Eq '"(token|access_token)":[[:space:]]*"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"' || fail
+        unset reply
+        kill "${'$'}server" || fail
+        status=0
+        wait "${'$'}server" || status=${'$'}?
+        trap - EXIT HUP INT TERM
+        case ${'$'}status in 0|143) ;; *) fail;; esac
+        test -s "${'$'}root/donetick.db" || fail
+        sync
+    """.trimIndent() + "\n"
 
     private fun servingInputs(origin: String, signingKey: String): Map<String, String> =
         mapOf("donetick-runtime.env" to "DT_ENV=selfhosted\nDT_SQLITE_PATH=/donetick-data/donetick.db\n",

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -52,9 +53,21 @@ def powerdown(path):
                         break
 
 
-def diagnostics(phase, observer, seconds=60, observe_mount=False):
-    ordering = ('Requires=var-lib-p0.mount\nAfter=var-lib-p0.mount p0-site-prepare.service' if observe_mount
-                else 'Requires=p0-appliance.service\nAfter=p0-appliance.service')
+def diagnostics(phase, observer, seconds=60, observe_mount=False, *, observer_args=(),
+                independent=False, public_credentials=None, import_credentials=()):
+    arguments = (phase, *map(str, observer_args))
+    need(all(re.fullmatch(r'[a-zA-Z0-9_-]+', arg) for arg in arguments), 'invalid observer argument')
+    public_credentials = public_credentials or {}
+    # Only public, disposable test data may be encoded into QEMU argv/SMBIOS.
+    need(all(re.fullmatch(r'p0-[a-z0-9-]+', key) and key != 'p0-cold-script'
+             for key in (*public_credentials, *import_credentials)), 'invalid test credential name')
+    imports = ''.join(f'ImportCredential={key}\n' for key in import_credentials)
+    if independent:
+        ordering = 'Wants=var-lib-p0.mount\nAfter=var-lib-p0.mount'
+    elif observe_mount:
+        ordering = 'Requires=var-lib-p0.mount\nAfter=var-lib-p0.mount p0-site-prepare.service'
+    else:
+        ordering = 'Requires=p0-appliance.service\nAfter=p0-appliance.service'
     unit = f'''[Unit]
 Description=Disposable guest observer
 ConditionPathExists=!/etc/initrd-release
@@ -62,39 +75,101 @@ ConditionPathExists=!/etc/initrd-release
 [Service]
 Type=oneshot
 LoadCredential=p0-cold-script
-ExecStart=/bin/bash %d/p0-cold-script {phase}
+{imports}ExecStart=/bin/bash %d/p0-cold-script {' '.join(arguments)}
+SyslogIdentifier=p0-cold-observer
 StandardOutput=journal+console
 StandardError=journal+console
 TimeoutStartSec={seconds}
 '''
     values = {'systemd.extra-unit.p0-cold-observe.service': unit.encode(),
               'systemd.unit-dropin.multi-user.target': b'[Unit]\nWants=p0-cold-observe.service\n',
-              'p0-cold-script': observer.read_bytes()}
+              'p0-cold-script': observer.read_bytes(), **public_credentials}
     args = []
     for name, value in values.items():
         args += ['-smbios', f'type=11,value=io.systemd.credential.binary:{name}={base64.b64encode(value).decode()}']
     return args
 
 
-def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048, boot_seconds=150, observe_mount=False):
+_UNMOUNT = re.compile(r'Unmounted .*var-lib-p0\.mount.* /var/lib/p0\.')
+
+
+def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, project):
+    """Drain serial without ever writing unprojected guest console bytes to disk."""
+    evidence = None
+    unmounted = powered_off = False
+    pending = b''
+    overlong = False
+    deadline = time.monotonic() + boot_seconds
+    with serial.open('x', buffering=1) as log:
+        while time.monotonic() < deadline:
+            if not select.select([p.stdout], [], [], min(0.25, max(0, deadline - time.monotonic())))[0]:
+                continue
+            data = os.read(p.stdout.fileno(), 65536)
+            if not data:
+                break
+            # Only complete, bounded records may match. Discard the rest of an
+            # overlong line, not just its prefix.
+            parts = data.split(b'\n')
+            for part in parts[:-1]:
+                if not overlong and len(pending) + len(part) <= 16384:
+                    line = (pending + part).decode(errors='replace').rstrip('\r')
+                    if _UNMOUNT.search(line):
+                        log.write('P0-TRANSPORT site-unmounted\n'); unmounted = True
+                    if 'System Power Off' in line:
+                        log.write('P0-TRANSPORT system-power-off\n'); powered_off = True
+                    projected = project(line)
+                    if projected is not None:
+                        log.write(projected + '\n')
+                        if evidence is None and projected.startswith(marker):
+                            evidence = projected
+                            powerdown(qmp)
+                            deadline = time.monotonic() + shutdown_seconds
+                pending = b''
+                overlong = False
+            pending += parts[-1]
+            if len(pending) > 16384:
+                pending = b''
+                overlong = True
+    need(evidence is not None, f'guest exited or timed out before observation: {serial}')
+    need(p.wait(timeout=max(1, deadline - time.monotonic())) == 0, 'unclean QEMU shutdown')
+    # If the mount failed, there is nothing to unmount; the caller still rejects
+    # the missing mount witness. Do not mistake a failed mount for a dirty disk.
+    need(powered_off and (unmounted or evidence.endswith(' mount-error')), f'missing clean shutdown: {serial}')
+    return evidence
+
+
+def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
+         boot_seconds=150, observe_mount=False, *, cpus=2, observer_seconds=60, observer_args=(),
+         independent=False, public_credentials=None, import_credentials=(), serial_project=None,
+         shutdown_seconds=35):
     qmp = w / (name + '.sock')
     need(len(os.fsencode(qmp)) < 108, 'run path too long for QMP socket')
     variables = w / (name + '.vars.fd')
     shutil.copyfile(FIRMWARE / 'OVMF_VARS_4M.fd', variables)
     serial = w / (name + '.serial.log')
     args = ['qemu-system-x86_64', '-name', 'p0-canonical-' + name, '-nodefaults', '-machine', 'q35,accel=kvm',
-            '-cpu', 'host', '-m', str(memory_mib), '-smp', '2', '-display', 'none', '-monitor', 'none', '-nic', 'none',
-            '-qmp', f'unix:{qmp},server=on,wait=off', '-serial', f'file:{serial}',
+            '-cpu', 'host', '-m', str(memory_mib), '-smp', str(cpus), '-display', 'none', '-monitor', 'none', '-nic', 'none',
+            '-qmp', f'unix:{qmp},server=on,wait=off', '-serial', 'stdio' if serial_project else f'file:{serial}',
             '-drive', f'if=pflash,format=raw,readonly=on,file={FIRMWARE / "OVMF_CODE_4M.fd"}',
             '-drive', f'if=pflash,format=raw,file={variables}',
             '-drive', f'if=virtio,format=qcow2,readonly=on,file={root}', '-drive', f'if=virtio,format=raw,file={disk}']
     if phase:
-        args += diagnostics(phase, observer, observe_mount=observe_mount)
-    (w / (name + '.command.json')).write_text(json.dumps(args, indent=2) + '\n')
+        args += diagnostics(phase, observer, observer_seconds, observe_mount, observer_args=observer_args,
+                            independent=independent, public_credentials=public_credentials,
+                            import_credentials=import_credentials)
+    need(not (serial_project and while_running), 'filtered boot does not support a live callback')
+    recorded = ['='.join(arg.split('=', 3)[:3]) + '=<omitted>'
+                if serial_project and arg.startswith('type=11,value=io.systemd.credential.')
+                else arg for arg in args]
+    (w / (name + '.command.json')).write_text(json.dumps(recorded, indent=2) + '\n')
     print(f'boot {name} ({"observer" if phase else "release only"}): {serial}', flush=True)
     with (w / (name + '.qemu.log')).open('xb') as errors:
-        p = subprocess.Popen(args, stdout=errors, stderr=errors)
+        p = subprocess.Popen(args, stdout=subprocess.PIPE if serial_project else errors, stderr=errors)
         try:
+            if serial_project:
+                evidence = filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, serial_project)
+                print(evidence, flush=True)
+                return evidence
             deadline = time.monotonic() + boot_seconds
             while time.monotonic() < deadline:
                 need(p.poll() is None, f'QEMU exited before observation: {serial}')
@@ -111,15 +186,24 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
             if while_running:
                 while_running()
             powerdown(qmp)
-            need(p.wait(timeout=35) == 0, 'unclean QEMU shutdown')
+            need(p.wait(timeout=shutdown_seconds) == 0, 'unclean QEMU shutdown')
             log = serial.read_text(errors='replace')
-            need(re.search(r'Unmounted .*var-lib-p0\.mount.* /var/lib/p0\.', log) and 'System Power Off' in log,
+            need(_UNMOUNT.search(log) and 'System Power Off' in log,
                  f'missing clean site unmount and shutdown: {serial}')
         finally:
             if p.poll() is None:
                 try:
                     powerdown(qmp)
-                    p.wait(timeout=10)
+                    if serial_project:
+                        # Even on observation failure, drain the console (without
+                        # saving it) so ACPI shutdown cannot block on a full pipe.
+                        deadline = time.monotonic() + shutdown_seconds
+                        while remaining := max(0, deadline - time.monotonic()):
+                            if not select.select([p.stdout], [], [], remaining)[0] or not os.read(p.stdout.fileno(), 65536):
+                                break
+                        p.wait(timeout=max(0, deadline - time.monotonic()))
+                    else:
+                        p.wait(timeout=10)
                 except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
                     p.terminate()
                     try:
@@ -127,6 +211,8 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
                     except subprocess.TimeoutExpired:
                         p.kill()
                         p.wait()
+            if p.stdout is not None:
+                p.stdout.close()
             qmp.unlink(missing_ok=True)
     print(evidence, flush=True)
     return evidence

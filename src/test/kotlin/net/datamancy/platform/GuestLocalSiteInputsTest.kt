@@ -19,7 +19,7 @@ class GuestLocalSiteInputsTest {
             GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/$ref/fragment.yaml")))
         }
 
-    @Test fun `full selection emits deterministic owned templates without release overlap or enrollment claims`() {
+    @Test fun `full selection emits deterministic owned templates without release overlap or embedded actors`() {
         val selected = selected()
         val fragments = selected.values.toList()
         val outputs = GuestLocalSiteInputs.forSelection(fragments)
@@ -27,10 +27,13 @@ class GuestLocalSiteInputsTest {
         assertEquals(setOf(
             "homeassistant-homeassistant.env", "homeassistant-configuration.yaml",
             "jellyfin-jellyfin.env", "jellyfin-system.xml",
-            "donetick-runtime.env", "donetick-selfhosted.yaml", "donetick-actor-enroll.sh",
+            "donetick-runtime.env", "donetick-selfhosted.yaml", "donetick-actor-enroll.env",
+            "donetick-actor-enroll.yaml", "donetick-owner-signup.json", "donetick-outsider-signup.json",
+            "donetick-app-nonmember-signup.json",
             "opensearch-admin.env", "opensearch-opensearch.yml", "opensearch-security.yml",
             "opensearch-roles.yml", "opensearch-roles-mapping.yml", "opensearch-internal-users.yml",
-            "planka-db-admin.env", "planka-runtime.env", "planka-migration.env"), outputs.keys)
+            "planka-db-admin.env", "planka-runtime.env", "planka-migration.env", "planka-enrollment.env",
+            "fixture-terms.md", "qbittorrent-qbittorrent.conf"), outputs.keys)
         val release = selected.flatMap { (ref, graph) ->
             GuestReleaseInputs.forFragment(ref, graph).keys + GuestReleaseInputs.privateEnvironmentTemplates(ref).keys
         }
@@ -54,7 +57,8 @@ class GuestLocalSiteInputsTest {
         assertEquals(native.replace("donetick.datamancy.net", "donetick.p0.home.arpa"),
             donetick.replace("{{p0:hex:donetick-jwt}}", signingKey))
         assertContains(donetick, "is_user_creation_disabled: true")
-        assertEquals(DonetickRuntime.nativeActorEnrollmentSource(), outputs["donetick-actor-enroll.sh"])
+        assertEquals(donetick.replace("is_user_creation_disabled: true", "is_user_creation_disabled: false"),
+            outputs["donetick-actor-enroll.yaml"])
 
         assertContains(outputs.getValue("opensearch-opensearch.yml"), "clientauth_mode: REQUIRE")
         assertContains(outputs.getValue("opensearch-security.yml"), "anonymous_auth_enabled: false")
@@ -62,7 +66,27 @@ class GuestLocalSiteInputsTest {
         assertContains(outputs.getValue("opensearch-roles-mapping.yml"), "users: ['p0v3-caddy-reader']")
     }
 
-    @Test fun `Planka shares only the scoped Postgres slots and never supplies a native admin`() {
+    @Test fun `DoneTick commissions exactly one owner and does not replay the isolated signup`() {
+        val graph = selected().getValue("v3/donetick/r3")
+        val outputs = GuestLocalSiteInputs.forSelection(listOf(graph))
+        val signup = Json.parseToJsonElement(outputs.getValue("donetick-owner-signup.json")).jsonObject
+        assertEquals(mapOf("username" to "{{p0:policy:owner-login}}", "email" to "{{p0:policy:owner-email}}",
+            "displayName" to "{{p0:policy:owner-login}}", "password" to "{{p0:hex:donetick-owner}}"),
+            signup.mapValues { (_, value) -> value.jsonPrimitive.content })
+        assertEquals("[]\n", outputs["donetick-outsider-signup.json"])
+        assertEquals("[]\n", outputs["donetick-app-nonmember-signup.json"])
+        assertEquals(outputs["donetick-runtime.env"] + "P0V3_GENERATION=q-{{p0:hex12:site-generation}}\n",
+            outputs["donetick-actor-enroll.env"])
+        assertEquals(listOf("donetick-enroll"), graph.processes.single { it.id == "donetick-actors-init" }.networks)
+        val script = DonetickRuntime.guestActorEnrollmentSource()
+        assertTrue(script.indexOf(".site-owner-enrollment-attempted") in 0 until script.indexOf("/donetick >/dev/null"))
+        assertContains(script, "--post-file=\"\$owner\"")
+        assertContains(script, "post /dev/null auth/")
+        assertContains(script, "post - auth/login")
+        assertFalse("--post-data" in script || "completed" in script || "{{p0:" in script)
+    }
+
+    @Test fun `Planka scopes Postgres roles and seeds only the commissioned admin without consent`() {
         val planka = selected().getValue("v3/planka/r2")
         val outputs = GuestLocalSiteInputs.forSelection(listOf(planka))
         val admin = outputs.getValue("planka-db-admin.env")
@@ -77,11 +101,41 @@ class GuestLocalSiteInputsTest {
             assertContains(text, "SECRET_KEY={{p0:hex:planka-secret-key}}\n")
             assertContains(text, "BASE_URL=https://planka.p0.home.arpa\n")
             assertContains(text, "postgresql://$role:{{p0:hex:planka-$kind}}@postgres:5432/planka?sslmode=verify-full")
-            assertFalse("DEFAULT_ADMIN_" in text || "postgres-admin" in text)
+            assertFalse("postgres-admin" in text)
+            if (kind == "migration") {
+                assertContains(text, "DEFAULT_ADMIN_EMAIL={{p0:policy:owner-email}}\n")
+                assertContains(text, "DEFAULT_ADMIN_NAME={{p0:policy:owner-login}}\n")
+                assertContains(text, "DEFAULT_ADMIN_PASSWORD={{p0:hex:planka-owner}}\n")
+                assertFalse("DEFAULT_ADMIN_USERNAME" in text)
+            } else assertFalse("DEFAULT_ADMIN_" in text || "planka-owner" in text)
         }
+        assertEquals("{{p0:policy:planka-terms}}", outputs["fixture-terms.md"])
+        assertEquals("PLANKA_OWNER_EMAIL={{p0:policy:owner-email}}\nPLANKA_OWNER_PASSWORD={{p0:hex:planka-owner}}\n",
+            outputs["planka-enrollment.env"])
+        val script = PlankaRuntime.guestEnrollmentSource()
+        assertContains(script, "request('GET', '/api/terms', null)")
+        assertContains(script, "request('POST', '/api/access-tokens', { emailOrUsername: email, password })")
+        assertContains(script, "pending.step !== 'accept-terms'")
+        assertFalse("/api/access-tokens/accept-terms" in script || "/api/users" in script || "{{p0:" in script)
         assertFailsWith<IllegalArgumentException> {
             GuestLocalSiteInputs.forSelection(listOf(planka.copy(restore = planka.restore.copy(databaseAccess = emptyList()))))
         }
+    }
+
+    @Test fun `qBittorrent requires explicit legal policy and keeps native auth behind private hosts`() {
+        val graph = selected().getValue("v3/qbittorrent/r1")
+        val outputs = GuestLocalSiteInputs.forSelection(listOf(graph))
+        val config = outputs.getValue("qbittorrent-qbittorrent.conf")
+        assertEquals(setOf("qbittorrent-qbittorrent.conf"), outputs.keys)
+        for (line in listOf("Accepted={{p0:policy:qbt-legal}}", "WebUI\\Username={{p0:policy:owner-login}}",
+            "WebUI\\Password_PBKDF2=\"{{p0:qbt-pbkdf:qbt-native}}\"", "WebUI\\LocalHostAuth=true",
+            "WebUI\\AuthSubnetWhitelistEnabled=false", "WebUI\\CSRFProtection=true",
+            "WebUI\\HostHeaderValidation=true", "WebUI\\ClickjackingProtection=true",
+            "WebUI\\ServerDomains=\"qbittorrent;qbittorrent.p0.home.arpa;qbittorrent-native.p0.home.arpa\"",
+            "Session\\DHTEnabled=false", "Session\\PeXEnabled=false", "Session\\LSDEnabled=false", "Connection\\UPnP=false")) {
+            assertContains(config.lines(), line)
+        }
+        assertFalse("Accepted=true" in config || "P0V3_QBIT_PASSWORD" in config || "p0v3-fixture" in config)
     }
 
     @Test fun `dispatch requires the audited revision and fragment ownership`() {

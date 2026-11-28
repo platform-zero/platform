@@ -1,8 +1,10 @@
 package net.datamancy.platform
 
 import java.nio.file.Path
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
-/** Native CE filesystem storage and isolated synthetic identities; no host files or office/mail integration. */
+/** Native CE filesystem storage; legacy fixture identities are separate from guest commissioning. */
 internal object SeafileRuntime {
     const val ROOT = "/opt/seafile/seafile-server-13.0.28"
     fun spec(inventory: AcquiredInventory, name: String = "seafile"): PrivateDeploymentSpec {
@@ -179,9 +181,14 @@ internal object SeafileRuntime {
         val cache = hex("valkey-seafile")
         val paired = OfficeRuntime.configureSeafile(serviceInputs(runtime, cache, hex("seafile-api-jwt"),
             hex("seafile-django")), hex("seafile-office-jwt"))
-        // The separate users-init job is fixture enrollment, not native schema installation.
-        return canonicalServiceInputs(paired, migration, runtime, cache, filesHost, officeHost)
-            .mapKeys { (file, _) -> "seafile-$file" }
+        val commissionedOwner = buildJsonObject {
+            put("email", "{{p0:policy:owner-email}}")
+            put("password", hex("seafile-owner-password"))
+        }
+        return (canonicalServiceInputs(paired, migration, runtime, cache, filesHost, officeHost) + mapOf(
+            "users.py" to requireNotNull(javaClass.getResource("/runtime/seafile-commission-owner.py")).readText(),
+            "users.json" to "$commissionedOwner\n"
+        )).mapKeys { (file, _) -> "seafile-$file" }
     }
 
     /** No generic bootstrap stripping: retire precisely the original native schema/users pair. */

@@ -22,20 +22,40 @@ internal data class PrivateIngressTrustBinding(val hostname: String, val product
     val caddyLeafTarget: String?, val caddyKeyTarget: String?)
 
 internal object CanonicalPrivateIngressTrust {
-    private val selectedLeaves = mapOf(
-        "auth.datamancy.net" to listOf("identity-web.pem","identity-web-key.pem","identity-ca.pem",
-            "/run/secrets/identity-web.pem","/run/secrets/identity-web-key.pem"),
-        "office.datamancy.net" to listOf("onlyoffice-office-web.pem","onlyoffice-office-web-key.pem",
-            "onlyoffice-office-ca.pem","/run/secrets/office-web.pem","/run/secrets/office-web-key.pem"),
-        "files.datamancy.net" to listOf("seafile-web.pem","seafile-web-key.pem","seafile-ca.pem",
-            "/run/secrets/files-web.pem","/run/secrets/files-web-key.pem"),
-        "work.datamancy.net" to listOf("huly-web.pem","huly-web-key.pem","huly-ca.pem",
-            "/run/secrets/work-web.pem","/run/secrets/work-web-key.pem"),
-        "groupware.datamancy.net" to listOf("sogo-web.pem","sogo-web-key.pem","sogo-ca.pem",
-            "/run/secrets/groupware-web.pem","/run/secrets/groupware-web-key.pem"),
-        "firefly.datamancy.net" to listOf("finance-ingress-web.pem","finance-ingress-web-key.pem",
-            "finance-ingress-ca.pem","/run/secrets/finance-ingress-web.pem",
-            "/run/secrets/finance-ingress-web-key.pem"))
+    internal data class FrontLeaf(val hostname: String, val product: String, val ca: String,
+        val leaf: RuntimeFile, val key: RuntimeFile, val guestCopies: Map<String, String> = emptyMap()) {
+        val files get() = listOf(leaf, key)
+
+        fun guestFiles(owner: GraphFragment, reader: FragmentProcess): List<RuntimeFile> {
+            require(owner.product == product)
+            val sourceReaders = owner.processes.filter { p -> p.files.any { it.file == key.file } }
+            require(sourceReaders.isNotEmpty() && sourceReaders.any { !it.oneShot } &&
+                sourceReaders.map { it.userId }.distinct().size == 1) { "No unambiguous runtime key owner for $hostname" }
+            if (sourceReaders.first().userId == reader.userId) return files
+            require(guestCopies.keys == files.map { it.file }.toSet()) {
+                "$hostname must declare scoped Caddy copies for a cross-UID leaf/key"
+            }
+            return files.map { it.copy(file = guestCopies.getValue(it.file)) }
+        }
+    }
+
+    private fun front(host: String, product: String, ca: String, source: String, target: String = source,
+        copyForGuest: Boolean = false) = FrontLeaf("$host.datamancy.net", product, "$ca-ca.pem",
+        RuntimeFile("$source-web.pem", "/run/secrets/$target-web.pem"),
+        RuntimeFile("$source-web-key.pem", "/run/secrets/$target-web-key.pem"),
+        if (copyForGuest) mapOf("$source-web.pem" to "$source-caddy-web.pem",
+            "$source-web-key.pem" to "$source-caddy-web-key.pem") else emptyMap())
+
+    // Order matches the existing host mount inventory; Keycloak's pair is already in Caddy's source fragment.
+    internal val frontLeaves = listOf(
+        front("auth", "keycloak", "identity", "identity"),
+        front("office", "onlyoffice", "onlyoffice-office", "onlyoffice-office", "office"),
+        front("files", "seafile", "seafile", "seafile", "files"),
+        front("work", "huly", "huly", "huly", "work"),
+        front("groupware", "sogo", "sogo", "sogo", "groupware", copyForGuest = true),
+        front("firefly", "firefly-iii", "finance-ingress", "finance-ingress", copyForGuest = true)
+    )
+    private val selectedLeaves = frontLeaves.associateBy { it.hostname }
     fun project(manifest: CanonicalSharedManifest,spec: PrivateDeploymentSpec,
         portable: PortablePrivateRoutes? = null): Map<String,PrivateIngressTrustBinding> {
         require(spec.fragmentBinding?.portable == portable?.context?.binding)
@@ -57,14 +77,13 @@ internal object CanonicalPrivateIngressTrust {
             require(policies.isNotEmpty() && labels.size == owners.size)
             val leaf=selectedLeaves[hostname]
             if (leaf != null) {
-                require(caddy.files.any { it.file == leaf[0] && it.target == leaf[3] } &&
-                    caddy.files.any { it.file == leaf[1] && it.target == leaf[4] } &&
-                    spec.processes.any { p -> p.files.any { it.file == leaf[2] } }) {
+                require(product == leaf.product && caddy.files.containsAll(leaf.files) &&
+                    spec.processes.any { p -> p.files.any { it.file == leaf.ca } }) {
                     "Selected ingress leaf/issuer CA is not graph-owned"
                 }
                 PrivateIngressTrustBinding(hostname,product,process,policies,labels,
                     PrivateIngressTrustMode.GRAPH_ISSUED_LEAF,
-                    leaf[0],leaf[1],leaf[2],leaf[3],leaf[4])
+                    leaf.leaf.file,leaf.key.file,leaf.ca,leaf.leaf.target,leaf.key.target)
             } else PrivateIngressTrustBinding(hostname,product,process,policies,labels,
                 PrivateIngressTrustMode.POST_START_CADDY_CA,null,null,null,null,null)
         }.also { bindings ->

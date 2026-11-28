@@ -61,7 +61,7 @@ class GuestDatabaseInputsTest {
             assertEquals("/run/secrets/postgres-ca.pem", pg.getValue("PGSSLROOTCERT"))
             assertEquals(admin.getValue("FORGEJO_${mode.uppercase()}_PASSWORD"), pg.getValue("PGPASSWORD"))
             assertTrue("USER = $principal\nPASSWD = ${pg.getValue("PGPASSWORD")}\nSSL_MODE = verify-full\n" in ini)
-            assertTrue("ROOT_URL = https://git.p0.home.arpa/\n" in ini)
+            assertTrue("ROOT_URL = https://forgejo.p0.home.arpa/\n" in ini)
             assertTrue("SECRET_KEY = {{p0:hex:forgejo-secret-key}}\n" in ini)
             assertTrue("INTERNAL_TOKEN = {{p0:hex:forgejo-internal-token}}\n" in ini)
             assertTrue("JWT_SECRET = {{p0:b64url:forgejo-jwt}}\n" in ini)

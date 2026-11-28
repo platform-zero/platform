@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Witness disposable, no-NIC OVMF commissioning on a new sparse P0SITE disk."""
+
+import argparse
+import base64
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from ovmf_test import boot, call, diagnostics, filtered_console, need
+
+OBSERVER = Path(__file__).resolve().parent / 'tests/commission-observer.sh'
+CREDENTIAL = 'p0-commission-v1'
+IDENTITY_QUERY = 'p0-keycloak-readback'
+QUERY = OBSERVER.parents[2] / 'src/test/resources/actors/keycloak-commission-readback.sql'
+POLICY_PREFIX = b'P0-COMMISSION-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=accept-notice\n'
+DISK_BYTES = 96 * 1024**3
+MARK = 'P0-COMMISSION '
+UUID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+PHASE = r'(?:unclaimed|commissioned|reboot|standalone|report)'
+NAME = r'[a-z][a-z0-9.-]{0,79}'
+UNIT = r'(?:p0v3-vm-[a-z][a-z0-9-]{0,39}|p0-appliance|p0-site-prepare)\.service'
+CLASS = r'(?:ready|completed|prior-completion|blocked|pending|failed|unavailable|inactive|incomplete|not-run)'
+STATE = r'[a-z0-9-]{1,32}'
+ROWS = re.compile(MARK + '(?:' + '|'.join((
+    fr'mount ok {UUID}',
+    r'selected(?: [0-9]{1,5}){3}',
+    fr'progress {STATE} {STATE} [0-9]{{1,5}}',
+    fr'unit {UNIT} {CLASS}(?: {STATE}){{6}} (?:-|[a-z-]{{1,20}}:[a-z-]{{1,20}}) {STATE}',
+    r'native (?:owner-db|issuer-https) (?:verified|failed|not-ready)',
+    fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain)',
+    fr'file {NAME} (?:release|site|fresh-env|site-pki|site-render) (?:ok|missing|unsafe|retired)',
+    r'check (?:inputs-directory|commissioning|site-id|kopia) (?:ok|unsafe|invalid|manual|not-selected)',
+    fr'final {PHASE} (?:ready native-systemd|unclaimed site-is-unclaimed|timeout pending-jobs|'
+    r'rejected (?:mount-error|manifest-error|observer-error|selection-mismatch|expected-unclaimed|not-ready))',
+)) + ')')
+CONSOLE_PREFIX = re.compile(r'^\s*(?:\[\s*[0-9]+\.[0-9]+\]\s*)?(?:p0-cold-observer\[[0-9]+\]: )?')
+ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+
+
+def project(line):
+    """Drop everything except the observer's fixed schema; never write raw serial."""
+    text = CONSOLE_PREFIX.sub('', ANSI.sub('', line), count=1)
+    return text if ROWS.fullmatch(text) else None
+
+
+def public_policy(path):
+    with path.open('rb') as stream:
+        notice = stream.read(2049)
+    need(len(notice) <= 2048, 'expected a short (at most 2048 bytes) disposable Planka notice')
+    try:
+        text = notice.decode('utf-8')
+    except UnicodeDecodeError:
+        raise RuntimeError('Planka notice must be UTF-8 plain text') from None
+    need(text.strip() and all(c == '\n' or (c.isprintable() and c not in '<>') for c in text),
+         'Planka notice must be nonempty plain text without markup or control characters')
+    return POLICY_PREFIX + notice + (b'' if notice.endswith(b'\n') else b'\n')
+
+
+def observe(args, root, output, disk, uuid, phase, policy=None):
+    # Unclaimed should finish promptly; leave time for firmware/initrd separately.
+    seconds = min(120, args.seconds) if phase == 'unclaimed' else args.seconds
+    marker = f'{MARK}final {phase} '
+    evidence = boot(output, root, disk, phase, marker, phase, observer=OBSERVER,
+                    memory_mib=args.memory_mib, cpus=args.cpus, boot_seconds=seconds + 120,
+                    shutdown_seconds=args.shutdown_seconds, observer_seconds=seconds + 90,
+                    independent=True, serial_project=project, import_credentials=(CREDENTIAL, IDENTITY_QUERY),
+                    observer_args=(seconds, args.expect_units, 'no' if args.without_commission else 'yes'),
+                    public_credentials={IDENTITY_QUERY: QUERY.read_bytes(), **({CREDENTIAL: policy} if policy is not None else {})})
+    rows = (output / f'{phase}.serial.log').read_text().splitlines()
+    need([line for line in rows if line.startswith(MARK + 'mount ')] == [f'{MARK}mount ok {uuid}'],
+         f'{phase}: missing or wrong P0SITE mount witness; see {output}')
+    outcome = evidence.removeprefix(marker).split()[0]
+    if outcome in ('ready', 'unclaimed'):
+        plans = [line.split()[2:] for line in rows if line.startswith(MARK + 'selected ')]
+        units = {line.split()[2]: line.split()[3] for line in rows if line.startswith(MARK + 'unit ')}
+        files = {line.split()[2]: line.split()[4] for line in rows if line.startswith(MARK + 'file ')}
+        need(len(plans) == 1 and int(plans[0][0]) == args.expect_units and len(files) == int(plans[0][2])
+             and len(units) == args.expect_units + 2 and {'p0-site-prepare.service', 'p0-appliance.service'} <= units.keys(),
+             f'{phase}: incomplete or mismatched evidence; see {output}')
+        if outcome == 'ready':
+            need(set(units.values()) <= {'ready', 'completed', 'prior-completion'}
+                 and set(files.values()) <= {'ok', 'retired'}
+                 and (args.expect_units != 135 or MARK + 'check kopia manual' in rows),
+                 f'{phase}: inconsistent readiness evidence; see {output}')
+        else:
+            need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
+                 f'{phase}: missing native rejection evidence; see {output}')
+    return outcome
+
+
+def run_checks(args, root, run, policy):
+    root_before = root.stat()
+    info = json.loads(call(['qemu-img', 'info', '--output=json', '-f', 'qcow2', root], capture=True))
+    need('backing-filename' not in info and 'data-file' not in info['format-specific']['data'],
+         'expected a standalone release QCOW2 (no backing image or external data file)')
+    disk = run / 'site.raw'
+    if args.report_only:
+        data = disk.lstat()
+        need(stat.S_ISREG(data.st_mode) and data.st_nlink == 1 and data.st_uid == os.getuid()
+             and stat.S_IMODE(data.st_mode) == 0o600 and data.st_size == DISK_BYTES and not disk.samefile(root),
+             'report requires the private site.raw created by this witness')
+        output = Path(tempfile.mkdtemp(prefix='report-', dir=run))
+    else:
+        output = run
+        with disk.open('xb') as stream:
+            stream.truncate(DISK_BYTES)
+        call(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', '-E', 'root_owner=0:0,root_perms=0700', disk])
+    uuid = call(['blkid', '-p', '-s', 'UUID', '-o', 'value', disk], capture=True).strip()
+    need(re.fullmatch(UUID, uuid), 'invalid P0SITE UUID')
+    if args.report_only:
+        need((run / 'site.uuid').read_text().strip() == uuid, 'report disk does not match this run')
+        outcome = observe(args, root, output, disk, uuid, 'report')
+    else:
+        (run / 'site.uuid').write_text(uuid + '\n')
+        if args.without_commission:
+            outcome = observe(args, root, output, disk, uuid, 'standalone')
+        else:
+            first = observe(args, root, output, disk, uuid, 'unclaimed')
+            need(first == 'unclaimed', f'expected the release to report "site is unclaimed", got {first}; see {run}')
+            outcome = observe(args, root, output, disk, uuid, 'commissioned', policy)
+        if args.reboot:
+            reboot = observe(args, root, output, disk, uuid, 'reboot')
+            if reboot != 'ready':
+                outcome = reboot
+    call(['e2fsck', '-fn', disk], timeout=300)
+    root_after = root.stat()
+    fields = ('st_dev', 'st_ino', 'st_size', 'st_mtime_ns', 'st_ctime_ns')
+    need(all(getattr(root_before, key) == getattr(root_after, key) for key in fields), 'release image changed')
+    need(outcome == 'ready', f'site did not reach readiness ({outcome}); evidence: {output}')
+    print(f'PASS: {args.expect_units} selected systemd units; P0SITE UUID {uuid}; evidence: {output}', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('image', type=Path, help='built standalone release QCOW2 (read-only)')
+    parser.add_argument('run_dir', type=Path, help='new private run directory (existing with --report-only)')
+    parser.add_argument('--planka-notice', type=Path, help='operator-provided public, disposable test notice, UTF-8')
+    parser.add_argument('--accept-disposable-qbt-notice', action='store_true',
+                        help='supply accept-notice only for this isolated disposable site; not human consent')
+    parser.add_argument('--reboot', action='store_true', help='also observe a credential-free reboot, even if commissioning did not reach readiness')
+    parser.add_argument('--report-only', action='store_true',
+                        help='boot an existing run disk with a read-only observer, without policy injection (normal services still run)')
+    parser.add_argument('--expect-units', type=int, default=135, help='exact selected service count (full: 135, plus manual Kopia)')
+    parser.add_argument('--without-commission', action='store_true', help='only for smaller profiles that do not select a commissioning policy')
+    parser.add_argument('--seconds', type=int, default=1800, help='guest observation budget per boot; unclaimed capped at 120s')
+    parser.add_argument('--shutdown-seconds', type=int, default=180, help='ACPI shutdown budget per boot')
+    parser.add_argument('--cpus', type=int, default=8)
+    parser.add_argument('--memory-mib', type=int, default=32768)
+    args = parser.parse_args()
+    if not (1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 32768 and 1 <= args.seconds <= 86400
+            and 1 <= args.shutdown_seconds <= 3600 and 1 <= args.expect_units <= 135):
+        parser.error('out-of-range CPU, memory, time or unit count')
+    if args.without_commission and args.expect_units == 135:
+        parser.error('full profile requires commissioning')
+    if args.report_only and args.reboot:
+        parser.error('--report-only already selects a single credential-free reboot')
+    if args.report_only or args.without_commission:
+        if args.planka_notice is not None or args.accept_disposable_qbt_notice:
+            parser.error('cannot supply policy in a credential-free run')
+    elif args.planka_notice is None or not args.accept_disposable_qbt_notice:
+        parser.error('initial commissioning requires --planka-notice and --accept-disposable-qbt-notice')
+    try:
+        os.umask(0o077)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        root, run = args.image.resolve(strict=True), args.run_dir.resolve()
+        need(root.is_file() and all(c not in str(path) for path in (root, run) for c in ',\n\r'),
+             'expected a regular release image and QEMU-safe paths')
+        need(len(os.fsencode(run / 'report-XXXXXXXX/commissioned.sock')) < 108, 'run path too long for QMP socket')
+        policy = public_policy(args.planka_notice) if args.planka_notice else None
+        if not args.report_only:
+            run.mkdir(mode=0o700)
+        fd = os.open(run, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            meta = os.fstat(fd)
+            need(meta.st_uid == os.getuid() and stat.S_IMODE(meta.st_mode) == 0o700, 'run directory must be owner-private')
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            run_checks(args, root, run, policy)
+        finally:
+            os.close(fd)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        print(f'commission witness: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+class WitnessTests(unittest.TestCase):
+    """Host-only regression probes; no QEMU, image, or privileged operations."""
+
+    def test_credential_routing(self):
+        encoded = diagnostics('commissioned', OBSERVER, 90, independent=True, observer_args=(30, 135, 'yes'),
+                              public_credentials={CREDENTIAL: POLICY_PREFIX + b'Disposable notice\n'},
+                              import_credentials=(CREDENTIAL,))
+        values = dict((item.partition(':')[2].partition('=')[0], base64.b64decode(item.split('=', 3)[-1]))
+                      for item in encoded[1::2])
+        self.assertEqual(values[CREDENTIAL], POLICY_PREFIX + b'Disposable notice\n')
+        unit = values['systemd.extra-unit.p0-cold-observe.service']
+        self.assertIn(b'After=var-lib-p0.mount\n', unit)
+        self.assertNotIn(b'p0-site-prepare', unit)
+        self.assertIn(b'ImportCredential=p0-commission-v1\n', unit)
+        self.assertIn(b'commissioned 30 135 yes\n', unit)
+        self.assertNotIn(':' + CREDENTIAL + '=', ''.join(diagnostics('report', OBSERVER, import_credentials=(CREDENTIAL,))))
+
+    def test_notice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            notice = Path(tmp) / 'notice.txt'
+            notice.write_bytes(b'Disposable test notice')
+            self.assertEqual(public_policy(notice), POLICY_PREFIX + b'Disposable test notice\n')
+            for bad in (b'\x00secret', b'<b>markup</b>', b'\xff', b' '*2049):
+                notice.write_bytes(bad)
+                with self.assertRaises(RuntimeError):
+                    public_policy(notice)
+
+    def test_console(self):
+        final = MARK + 'final commissioned rejected not-ready'
+        unit = MARK + 'unit p0v3-vm-caddy.service blocked loaded inactive dead success 0 0 - dependency'
+        self.assertEqual(project(f'\x1b[0m[    3.4012] p0-cold-observer[71]: {unit}'), unit)
+        self.assertIsNone(project(unit + ' DATABASE_PASSWORD=do-not-log'))
+        self.assertIsNone(project('application[88]: ' + final))
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as fake_serial:
+            fake_serial.write(b'PASSWD=do-not-log\n' + b'x'*20000 + final.encode() + b'\n' +
+                              (unit + '\r\n' + final + '\nUnmounted [0;1;39mvar-lib-p0.mount /var/lib/p0.\nSystem Power Off\n').encode())
+            fake_serial.seek(0)
+
+            class Process:
+                stdout = fake_serial
+
+                def wait(self, timeout):
+                    return 0
+
+            serial = Path(tmp) / 'serial.log'
+            with patch('ovmf_test.powerdown') as acpi:
+                self.assertEqual(filtered_console(Process(), 'qmp', serial, MARK + 'final ', 2, 2, project), final)
+                acpi.assert_called_once_with('qmp')
+            self.assertEqual(serial.read_text().splitlines(), [unit, final, 'P0-TRANSPORT site-unmounted',
+                                                              'P0-TRANSPORT system-power-off'])
+
+    def test_guest_systemd_projection(self):
+        probed = subprocess.run(['bash', '-c', '''
+source "$1"
+u=p0v3-vm-sample.service
+units=("$u")
+timeout() { shift; "$@"; }
+systemctl() {
+    case $1 in
+        show) printf '%s\\n' Result=success ExecMainCode=0 ExecMainStatus=0 Id="$u" LoadState=loaded ActiveState=inactive SubState=dead;;
+        list-jobs) printf '93 %s start waiting\\n' "$u";;
+    esac
+}
+journalctl() {
+    printf '{"_PID":"1","JOB_RESULT":"dependency","UNIT":"%s","MESSAGE":"secret"}\\n' "$u"
+}
+snapshot
+unit_class "$u"
+unset 'pending[$u]'
+job_results
+unit_class "$u"
+''', 'bash', OBSERVER], check=True, capture_output=True, text=True)
+        self.assertEqual(probed.stdout.splitlines(), ['pending', 'blocked'])
+
+    def test_guest_status_classes(self):
+        result = subprocess.run(['bash', '-c', '''
+source "$1"
+u=p0v3-vm-sample.service
+load[$u]=loaded; active[$u]=inactive; sub[$u]=dead; result[$u]=success
+unit_class "$u"
+job[$u]=dependency; unit_class "$u"
+unset 'job[$u]'; pending[$u]=start:waiting; unit_class "$u"
+unset 'pending[$u]'; active[$u]=failed; unit_class "$u"
+phase=reboot; active[$u]=inactive; result[$u]=exec-condition; initializer[$u]=identity
+receipt_valid() { return 1; }; unit_class "$u"
+receipt_valid() { return 0; }; unit_class "$u"
+phase=commissioned; active[$u]=active; sub[$u]=exited; result[$u]=success; code[$u]=1; status[$u]=0
+unit_class "$u"
+''', 'bash', OBSERVER], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.splitlines(), ['inactive', 'blocked', 'pending', 'failed', 'not-run',
+                                                      'prior-completion', 'completed'])
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--self-test']:
+        unittest.main(argv=[sys.argv[0]])
+    else:
+        sys.exit(main())

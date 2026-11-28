@@ -2,7 +2,7 @@ package net.datamancy.platform
 
 /** Fresh Mastodon, private bot feature and empty Redis DB1. No source SQL,
  * original upload volume, historical bot/owner ID, Redis dump or old token.
- * Installation jobs in mastodon/r3 mint their own local numeric IDs and token
+ * Installation jobs mint their own local numeric IDs and token
  * custody; only a separate controller adopts the sealed new token ledger.
  */
 internal object CanonicalFreshMastodonSource {
@@ -24,7 +24,7 @@ internal object CanonicalFreshMastodonSource {
     private const val nodeTrust = "NODE_EXTRA_CA_CERTS=/run/secrets/postgres-ca.pem\n"
 
     /** P0SITE supplies independent symmetric secrets and one native VAPID pair.
-     * Only the selected RSS feature gets its native bot/observer issuer. Human enrollment is separate. */
+     * The owner job is separate from the selected RSS feature's bot/observer issuer. */
     fun guestTemplates(social: String, generation: String, postgresAdmin: String, migration: String, runtime: String,
         bridgePassword: String, railsSecrets: MastodonRuntime.RailsSecrets): Map<String, String> {
         require(social == "social.p0.home.arpa" && generation.matches(Regex("q-[a-f0-9]{12}")))
@@ -44,6 +44,7 @@ internal object CanonicalFreshMastodonSource {
             "mastodon-migrate.env" to rails(connection("mastodon_migration", migration)) + "P0V3_GENERATION=$generation\n",
             "mastodon-streaming.env" to MastodonRuntime.streamingEnvironment(runtimeConnection) + postgresTrust + nodeTrust,
             "mastodon-nginx.conf" to MastodonRuntime.nginxConfig(social),
+            "mastodon-fresh-users.rb" to requireNotNull(javaClass.getResource("/runtime/mastodon-commission-owner.rb")).readText(),
             "rss-accounts.json" to MastodonRuntime.rssAccountCatalog())
     }
 

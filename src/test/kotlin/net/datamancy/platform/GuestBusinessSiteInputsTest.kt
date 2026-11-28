@@ -2,6 +2,8 @@ package net.datamancy.platform
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.*
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -14,6 +16,14 @@ class GuestBusinessSiteInputsTest {
     private val issuer = "https://auth.p0.home.arpa/realms/p0v3"
     private fun load(ref: String) = GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/$ref/fragment.yaml")))
     private fun outputs() = GuestBusinessSiteInputs.forSelection(refs.map(::load))
+    private fun env(text: String) = text.lineSequence().filter { it.isNotEmpty() }
+        .map { it.substringBefore('=') to it.substringAfter('=') }.toList().let { rows ->
+            rows.toMap().also { assertEquals(rows.size, it.size) }
+        }
+    private val ownerLogin = "{{p0:policy:owner-login}}"
+    private val ownerEmail = "{{p0:policy:owner-email}}"
+    private val ownerSub = "{{p0:uuid:site-owner-sub}}"
+    private val generation = "q-{{p0:hex12:site-generation}}"
 
     @Test fun `business templates are deterministic selected site inputs only`() {
         val fragments = refs.map(::load)
@@ -28,11 +38,19 @@ class GuestBusinessSiteInputsTest {
             assertTrue(site.keys.all { file -> owner.inputs.any { it.name == file && it.owner == owner.product } })
             assertTrue(site.keys.intersect(GuestReleaseInputs.forFragment(ref, owner).keys).isEmpty())
         }
-        val marker = Regex("\\{\\{p0:(hex|b64|b64url|uuid):[a-z][a-z0-9-]*}}")
+        val marker = Regex("\\{\\{p0:(hex|hex12|hex32|b64|b64url|uuid|policy):[a-z][a-z0-9-]*}}")
         assertTrue(actual.keys.none { it.endsWith(".pem") })
         for ((file, text) in actual) {
             assertFalse("datamancy.net" in text, file)
             assertFalse("{{" in text.replace(marker, ""), file)
+            assertFalse(listOf("owner@localhost.invalid", "outsider@localhost.invalid", "fixture@localhost.invalid").any { it in text }, file)
+        }
+        for (file in listOf("bookstack-admin.php", "bookstack-api.php", "firefly-users.php",
+            "erp-native-site-install.py", "erp-maria-cutover.py")) {
+            val source = actual.getValue(file)
+            assertFalse(marker.containsMatchIn(source), file) // executable is release-owned, data comes from env
+            assertFalse(Regex("outsider", RegexOption.IGNORE_CASE).containsMatchIn(source), file)
+            if (file.endsWith(".php")) assertTrue(source.startsWith("<?php\n"), file)
         }
     }
 
@@ -83,7 +101,7 @@ class GuestBusinessSiteInputsTest {
         assertContains(site.getValue("finance-native-api.caddyfile"), "request_header -Cookie")
     }
 
-    @Test fun `office templates match provider grants and omit actor or generation approvals`() {
+    @Test fun `office templates match provider grants and keep script and source evidence separate`() {
         val site = outputs()
         val books = site.getValue("bookstack-runtime.env")
         assertContains(books, "DB_USERNAME=bookstack_runtime\nDB_PASSWORD={{p0:hex:mariadb-bookstack}}\n")
@@ -99,10 +117,137 @@ class GuestBusinessSiteInputsTest {
         assertContains(site.getValue("erp-common-site.json"), "redis://erp-app:{{p0:hex:erp-bridge-client}}@erp-redis-bridge:6379/0")
         assertContains(site.getValue("erp-bridge.env"), "ERP_CLIENT_PASSWORD={{p0:hex:erp-bridge-client}}\n")
         assertContains(site.getValue("erp-nginx.conf"), "server_name erp.p0.home.arpa;")
-        assertEquals(ErpNextRuntime.releaseNativeSiteSource(), site.getValue("erp-native-site-install.py"))
-        for (file in listOf("firefly-onboarding.env", "bookstack-migration.env", "bookstack-admin.php", "bookstack-api.php",
-            "erp-site-bootstrap.env", "erp-maria-cutover.env", "mariadb-bookstack-grants.env", "mariadb-erp-grants.env")) {
+        for (file in listOf("erp-source-attestation.json", "mariadb-bookstack-grants.env", "mariadb-erp-grants.env")) {
             assertFalse(file in site, file)
+        }
+    }
+
+    @Test fun `commissioned finance subject and issuer are the exact realm and proxy binding`() {
+        val site = outputs()
+        val realmFile = GuestIdentitySiteInputs.forSelection(listOf(load("v3/keycloak/r3")) + refs.map(::load))
+            .getValue("identity-realm.json")
+        val realm = Json.parseToJsonElement(realmFile).jsonObject
+        val owner = realm.getValue("users").jsonArray.single().jsonObject
+        assertEquals(ownerSub, owner.getValue("id").jsonPrimitive.content)
+        assertEquals(ownerLogin, owner.getValue("username").jsonPrimitive.content)
+        assertEquals(ownerEmail, owner.getValue("email").jsonPrimitive.content)
+        val onboard = env(site.getValue("firefly-onboarding.env"))
+        assertEquals(ownerSub, onboard.getValue("P0V3_OWNER_SUB"))
+        assertEquals(issuer, onboard.getValue("P0V3_OWNER_ISSUER"))
+        assertEquals(issuer.substringAfterLast('/'), realm.getValue("realm").jsonPrimitive.content)
+        assertEquals(issuer, env(site.getValue("firefly-sso.env")).getValue("OAUTH2_PROXY_OIDC_ISSUER_URL"))
+        assertEquals(ownerEmail, onboard.getValue("SITE_OWNER"))
+        assertEquals(generation, onboard.getValue("P0V3_ORIGINAL_GENERATION"))
+        assertEquals(env(site.getValue("firefly-importer.env")).getValue("FIREFLY_III_CLIENT_ID"),
+            onboard.getValue("P0V3_IMPORTER_CLIENT_ID"))
+        assertEquals(env(site.getValue("firefly-migration.env")).getValue("DB_PASSWORD"), onboard.getValue("DB_PASSWORD"))
+        assertFalse(onboard.keys.any { it.contains("OWNER_PASSWORD") || it.contains("OUTSIDER") })
+        val source = site.getValue("firefly-users.php")
+        assertContains(source, "\$issuer !== '$issuer'")
+        assertContains(source, "\$ownerEmail = \$ownerSub;")
+        assertContains(source, "\$repository->count() !== 1")
+        assertTrue(source.indexOf("\$repository->store(") < source.indexOf("->hasRole('owner')"))
+        assertContains(source, "->hasSpecificRoleInGroup(")
+        assertTrue(source.indexOf("\$client->save()") < source.indexOf("\$client->confidential()"))
+        assertContains(source, "\$client->skipsAuthorization(\$owner, [])")
+        assertTrue(source.indexOf("\$client->confidential()") < source.indexOf("fopen(\$receipt, 'x')"))
+    }
+
+    @Test fun `bookstack binds one oidc admin and issues a separate bounded ingress principal`() {
+        val site = outputs()
+        val migrate = env(site.getValue("bookstack-migration.env"))
+        val provider = env(GuestDatabaseInputs.forSelection(listOf(load("v3/mariadb/r2")))
+            .getValue("mariadb-bookstack-grants.env"))
+        assertEquals("bookstack_migrate", migrate.getValue("DB_USERNAME"))
+        assertEquals(provider.getValue("BOOKSTACK_MIGRATION_PASSWORD"), migrate.getValue("DB_PASSWORD"))
+        assertEquals(issuer, migrate.getValue("OIDC_ISSUER"))
+        assertEquals(ownerSub, migrate.getValue("P0V3_OWNER_SUB"))
+        assertEquals(ownerLogin, migrate.getValue("P0V3_OWNER_LOGIN"))
+        assertEquals(ownerEmail, migrate.getValue("P0V3_OWNER_EMAIL"))
+        assertEquals(generation, migrate.getValue("P0V3_GENERATION"))
+        assertEquals("p0v3-{{p0:hex32:bookstack-api-id}}", migrate.getValue("P0V3_BOOKSTACK_API_ID"))
+        assertEquals("{{p0:hex:bookstack-api-secret}}", migrate.getValue("P0V3_BOOKSTACK_API_SECRET"))
+        assertTrue(migrate.getValue("APP_CONFIG_CACHE").startsWith("/tmp/"))
+        assertFalse(env(site.getValue("bookstack-runtime.env")).keys.any { it.startsWith("P0V3_") || it == "APP_CONFIG_CACHE" })
+        assertTrue(site.values.none { "{{p0:hex:bookstack-internal}}" in it }) // edge-only credential
+        val admin = site.getValue("bookstack-admin.php")
+        assertTrue(admin.indexOf("\$initial->hasSystemRole('admin')") < admin.indexOf("bookstack:create-admin"))
+        assertContains(admin, "\$owner->id !== \$initial->id")
+        assertFalse("'--password'" in admin)
+        val api = site.getValue("bookstack-api.php")
+        assertContains(api, "\$db::transaction(")
+        assertTrue(api.indexOf("Native commissioned owner absent") < api.indexOf("\$db::transaction("))
+        assertTrue(api.indexOf("fopen(\$intent, 'x')") < api.indexOf("\$db::transaction("))
+        assertContains(api, "\$apiUser->id === \$owner->id")
+        assertContains(api, "\$effective !== \$names")
+        assertTrue(api.indexOf("Native machine principal scope refused") < api.indexOf("fopen(\$receipt, 'x')"))
+    }
+
+    @Test fun `erp local owner uses a distinct credential and native cutover gets the identical db pair`() {
+        val site = outputs()
+        val install = env(site.getValue("erp-site-bootstrap.env"))
+        val cutover = env(site.getValue("erp-maria-cutover.env"))
+        val provider = env(GuestDatabaseInputs.forSelection(listOf(load("v3/mariadb/r2"))).getValue("mariadb-erp-grants.env"))
+        for (name in listOf("ERP_MIGRATION_PASSWORD", "ERP_RUNTIME_PASSWORD")) {
+            assertEquals(provider.getValue(name), install.getValue(name))
+            assertEquals(provider.getValue(name), cutover.getValue(name))
+        }
+        assertEquals(provider.getValue("ERP_CUTOVER_PASSWORD"), cutover.getValue("ERP_CUTOVER_PASSWORD"))
+        assertEquals(generation, install.getValue("ERP_GENERATION"))
+        assertEquals(generation, cutover.getValue("ERP_GENERATION"))
+        assertEquals(ownerLogin, install.getValue("ERP_OWNER_LOGIN"))
+        assertEquals(ownerEmail, install.getValue("ERP_OWNER_EMAIL"))
+        assertEquals("{{p0:hex:erp-owner-password}}", install.getValue("ERP_OWNER_PASSWORD"))
+        assertEquals("{{p0:hex:erp-administrator}}", install.getValue("ERP_ADMIN_PASSWORD"))
+        assertFalse("ERP_CUTOVER_PASSWORD" in install || "ERP_OWNER_PASSWORD" in cutover || "ERP_ADMIN_PASSWORD" in cutover)
+        val source = site.getValue("erp-native-site-install.py")
+        assertContains(source, "setup_db=False")
+        assertContains(source, "--defaults-extra-file=")
+        assertContains(source, "'Journal Entry': ('read', 'create', 'write', 'submit')")
+        assertContains(source, "not {'System Manager', 'Accounts Manager'} & native_roles")
+        assertTrue(source.indexOf("exclusive(INTENT,") < source.indexOf("new_site.callback("))
+        assertTrue(source.indexOf("check_password(owner_email, owner_password)") < source.indexOf("exclusive(RECEIPT,"))
+        val cutoverSource = site.getValue("erp-maria-cutover.py")
+        assertContains(cutoverSource, "ALTER USER 'p0_erp'@'%'")
+        assertContains(cutoverSource, "'oldMigrationDenied': True")
+    }
+
+    @Test fun `erp bootstrap rejects bad commissioned data before any db connection`() {
+        val source = outputs().getValue("erp-native-site-install.py")
+        val process = ProcessBuilder("/usr/bin/python3", "-IB", "-c", """
+            import ast, os, sys, types
+            def unexpected_connection(**kwargs):
+                raise AssertionError('database connection reached')
+            sys.modules['pymysql'] = types.SimpleNamespace(connect=unexpected_connection)
+            tree = ast.parse(sys.stdin.read())
+            namespace = {'__name__': 'business_probe'}
+            exec(compile(tree, 'erp-native-site-install.py', 'exec'), namespace)
+            proof = []
+            namespace['pinned_image'] = lambda: proof.append('source verified')
+            valid = {
+                'ERP_MIGRATION_PASSWORD': 'a'*64, 'ERP_RUNTIME_PASSWORD': 'b'*64,
+                'ERP_ADMIN_PASSWORD': 'c'*64, 'ERP_OWNER_PASSWORD': 'd'*64,
+                'ERP_GENERATION': 'q-0123456789ab', 'ERP_OWNER_LOGIN': 'test-owner',
+                'ERP_OWNER_EMAIL': 'native-owner@example.test',
+            }
+            for patch, expected in (
+                ({'ERP_OWNER_LOGIN':'administrator'}, 'Foreign ERP commissioned owner'),
+                ({'ERP_OWNER_EMAIL':'bad address'}, 'Foreign ERP commissioned owner'),
+                ({'ERP_OWNER_PASSWORD':'c'*64}, 'Foreign sealed ERP site credential or generation'),
+                ({'ERP_GENERATION':'q-not-a-generation'}, 'Foreign sealed ERP site credential or generation'),
+            ):
+                os.environ.update(valid | patch)
+                try: namespace['main']()
+                except RuntimeError as failure: assert str(failure) == expected, repr(failure)
+                else: raise AssertionError('malformed commissioning accepted')
+            assert proof == ['source verified'] * 4
+        """.trimIndent()).redirectErrorStream(true).start()
+        try {
+            process.outputStream.bufferedWriter().use { it.write(source) }
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS), "ERP probe hung")
+            assertEquals(0, process.exitValue(), process.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            process.destroyForcibly()
         }
     }
 }

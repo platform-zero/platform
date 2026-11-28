@@ -9,7 +9,9 @@ opts=$(findmnt -nro OPTIONS --mountpoint "$site")
 [[ ,$opts, == *,rw,* ]]
 printf 'P0-MOUNT services=%s archives=%s prepare=%s appliance=%s\n' "$(wc -l </usr/share/p0/services.list)" "$(wc -l </usr/share/p0/images.tsv)" "$(systemctl show --value -p ActiveState p0-site-prepare.service)" "$(systemctl show --value -p ActiveState p0-appliance.service)"
 # On a fresh full image independently count actual generated files; never read a secret into the log.
-if [[ -s /usr/share/p0/site-pki.tsv ]]; then
+if [[ -s /usr/share/p0/site-policy.list && ! -e $site/commission.policy ]]; then
+    printf 'P0-MOUNT unclaimed (no site policy supplied)\n'
+elif [[ -s /usr/share/p0/site-pki.tsv ]]; then
     pki=0; rendered=0; standing=0
     while IFS=$'\t' read -r name _ _ _ source; do
         case $source in

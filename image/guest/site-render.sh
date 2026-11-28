@@ -43,7 +43,7 @@ text_manifest() {
     if IFS= read -r -d '' _ignored < "$1"; then die 'NUL in manifest'; fi
 }
 text_manifest "$plan"; text_manifest "$bindings"
-declare -A owners modes purposes bound readers slots pem_refs vapid_refs
+declare -A owners modes purposes bound readers slots pem_refs vapid_refs policy_refs
 names=() slot_names=()
 name_pattern='[a-z][a-z0-9.-]{0,79}'
 id_pattern='(0|[1-9][0-9]{0,9})'
@@ -81,7 +81,13 @@ fi
 # bytes; no template or PEM bytes pass through command substitution.
 slot_pattern='[a-z][a-z0-9-]{0,63}'
 marker_prefix='\{\{[[:space:]]*p0'
-marker='^\{\{p0:(hex|b64|b64url|uuid|json-pem|vapid-public|vapid-private):('"$slot_pattern"')\}\}'
+marker='^\{\{p0:(hex|hex12|hex32|b64|b64url|uuid|json-pem|vapid-public|vapid-private|policy|qbt-pbkdf|bcrypt):('"$slot_pattern"')\}\}'
+register_slot() {
+    if [[ ! ${slots[$1]+present} ]]; then slots[$1]=1; slot_names+=("$1"); fi
+}
+libexec=$(dirname -- "$0")
+policy_helper=$libexec/site-commission; [[ -x $policy_helper ]] || policy_helper=$libexec/site-commission.sh
+password_helper=$libexec/site-password
 walk_template() {
     local name=$1 phase=$2 text nul prefix literal token format slot
     while :; do
@@ -94,7 +100,20 @@ walk_template() {
             [[ $text =~ $marker ]] || die "malformed render marker in $name"
             token=${BASH_REMATCH[0]} format=${BASH_REMATCH[1]} slot=${BASH_REMATCH[2]}
             if [[ $phase == render ]]; then printf '%s' "$literal"; fi
-            if [[ $format == vapid-* ]]; then
+            if [[ $format == policy ]]; then
+                case $slot in
+                    owner-login|owner-email) ;;
+                    planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
+                    qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
+                    *) die "unknown policy marker in $name";;
+                esac
+                if [[ $phase == collect ]]; then policy_refs[$slot]=1; else "$policy_helper" value "$site" "$slot"; fi
+            elif [[ $format == qbt-pbkdf || $format == bcrypt ]]; then
+                [[ $slot == qbt-native && ( $format:$name == qbt-pbkdf:qbittorrent-qbittorrent.conf || $format:$name == bcrypt:caddy.json ) ]] || die 'foreign native verifier binding'
+                if [[ $phase == collect ]]; then register_slot "$slot"; register_slot "$slot-$format-salt"; else
+                    { head -c 32 -- "$custody/slots/$slot"; head -c 16 -- "$custody/slots/$slot-$format-salt"; } | "$password_helper" "$format" || die 'native password derivation failed'
+                fi
+            elif [[ $format == vapid-* ]]; then
                 [[ ( $name == mastodon.env || $name == mastodon-migrate.env ) && $slot == mastodon ]] || die "foreign VAPID binding in $name"
                 if [[ $phase == collect ]]; then vapid_refs[$format]=1; else "$vapid_helper" "$site" "${format#vapid-}"; fi
             elif [[ $format == json-pem ]]; then
@@ -105,7 +124,7 @@ walk_template() {
                     json_pem "${slot#mail-}" || die 'cannot escape mail PEM'
                 fi
             elif [[ $phase == collect ]]; then
-                if [[ ! ${slots[$slot]+present} ]]; then slots[$slot]=1; slot_names+=("$slot"); fi
+                register_slot "$slot"
             else
                 emit_slot "$format" "$slot" || die "cannot encode slot $slot"
             fi
@@ -124,6 +143,7 @@ emit_slot() {
     local path=$custody/slots/$2 hex variant
     case $1 in
         hex) slot_hex "$path" ;;
+        hex12|hex32) hex=$(slot_hex "$path"); printf '%s' "${hex:0:${1#hex}}" ;;
         b64) openssl base64 -A < "$path" | tr -d '=' ;;
         b64url) openssl base64 -A < "$path" | tr -d '=' | tr '+/' '-_' ;;
         uuid)
@@ -157,6 +177,8 @@ for name in "${names[@]}"; do
     single_file "$templates/$name" || die "missing or unsafe template: $name"
     walk_template "$name" collect
 done
+# Refuse missing policy or consent BEFORE claiming slots or publishing any inputs.
+for field in "${!policy_refs[@]}"; do "$policy_helper" value "$site" "$field" >/dev/null; done
 if [[ ${vapid_refs[vapid-private]+present} || ${vapid_refs[vapid-public]+present} ]]; then
     [[ ${vapid_refs[vapid-private]+present} && ${vapid_refs[vapid-public]+present} ]] || die 'incomplete VAPID binding'
     vapid_helper=$(dirname -- "$0")/site-vapid
@@ -220,6 +242,7 @@ receipt() {
     printf 'p0-site-render-v1\n'
     {
         sha256sum < "$plan"
+        if [[ -n ${policy_refs[*]-} ]]; then sha256sum < "$site/commission.policy"; fi
         for name in "${names[@]}"; do sha256sum < "$templates/$name"; done
         for slot in "${slot_names[@]}"; do printf '%s  -\n' "${slot_digests[$slot]}"; done
         if [[ ${vapid_refs[vapid-public]+present} ]]; then "$vapid_helper" "$site" public | sha256sum; fi

@@ -158,24 +158,30 @@ internal object FireflyCanonical {
     }
 
     internal fun guestDatabaseInputs(origin: String, importerOrigin: String, appKey: String, admin: String,
-        runtime: String, migration: String): Map<String, String> = mapOf(
-        "firefly-runtime.env" to databaseAppEnv(appKey, origin, "postgres", "firefly_runtime", runtime, true, true),
-        "firefly-migration.env" to databaseAppEnv(appKey, origin, "postgres", "firefly_migration", migration, true, true),
+        runtime: String, migration: String, ownerEmail: String, ownerSub: String, issuer: String,
+        generation: String, importerClientId: String): Map<String, String> {
+        val migrate = databaseAppEnv(appKey, origin, "postgres", "firefly_migration", migration, true, true, ownerEmail)
+        return mapOf(
+        "firefly-runtime.env" to databaseAppEnv(appKey, origin, "postgres", "firefly_runtime", runtime, true, true, ownerEmail),
+        "firefly-migration.env" to migrate,
+        "firefly-onboarding.env" to migrate + "P0V3_OWNER_SUB=$ownerSub\nP0V3_OWNER_ISSUER=$issuer\n" +
+            "P0V3_ORIGINAL_GENERATION=$generation\nP0V3_IMPORTER_CLIENT_ID=$importerClientId\n",
         "firefly-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPGPASSWORD=$admin\n" +
             "PGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\n" +
             "FIREFLY_RUNTIME_PASSWORD=$runtime\nFIREFLY_MIGRATION_PASSWORD=$migration\n",
         "firefly-users.php" to nativeUsersScript(freshRemoteSubjects = true, mintImporterClient = true,
-            importerOrigin = importerOrigin)
-    )
+            importerOrigin = importerOrigin, siteOwnerIssuer = issuer))
+    }
 
     private fun databaseAppEnv(appKey: String, origin: String, host: String, user: String, password: String,
-        onboarding: Boolean, remoteSubjects: Boolean): String = FireflyRuntime.appEnv(appKey, origin,
-        if (onboarding) "owner@localhost.invalid" else "fixture@localhost.invalid", host, user, password,
+        onboarding: Boolean, remoteSubjects: Boolean,
+        siteOwner: String = if (onboarding) "owner@localhost.invalid" else "fixture@localhost.invalid"): String =
+        FireflyRuntime.appEnv(appKey, origin, siteOwner, host, user, password,
         tls = true, remoteSubjects = remoteSubjects) +
         "PGSSLROOTCERT=/run/secrets/firefly-db-ca.pem\nPGSSLMODE=verify-full\n" +
         (if (remoteSubjects) "AUTHENTICATION_GUARD_HEADER=HTTP_X_FORWARDED_USER\n" +
             "AUTHENTICATION_GUARD_EMAIL=HTTP_X_FORWARDED_EMAIL\n" +
-            "COOKIE_NAME=__Host-firefly_app\nSESSION_DRIVER=file\n" else "")
+            "COOKIE_NAME=__Host-firefly_app\n" else "")
 
     /** Real pinned Firefly v6.7.9 UserRepository::store/Role readback. The image's
      * system:create-first-user is testing-only and prints its password; NEVER use it.
@@ -183,17 +189,23 @@ internal object FireflyCanonical {
      * The protected intent survives any lost ACK; an existing intent is NOT replayed.
      */
     private fun nativeUsersScript(freshRemoteSubjects: Boolean = false, mintImporterClient: Boolean = false,
-        importerOrigin: String = "https://firefly-importer.datamancy.net"): String {
+        importerOrigin: String = "https://firefly-importer.datamancy.net", siteOwnerIssuer: String? = null): String {
         val d = '$'
-        return """
-            <?php
-            declare(strict_types=1);
-            error_reporting(0); ini_set('display_errors', '0'); umask(0077);
-            try {
-                require '/var/www/html/vendor/autoload.php';
-                ${d}app = require '/var/www/html/bootstrap/app.php';
-                ${d}app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-                ${d}repository = app(FireflyIII\Repositories\User\UserRepositoryInterface::class);
+        val siteOwner = siteOwnerIssuer != null
+        require(!siteOwner || freshRemoteSubjects && mintImporterClient &&
+            siteOwnerIssuer!!.matches(Regex("https://auth\\.[a-z0-9.-]+/realms/p0v3")))
+        val ownerBinding = if (siteOwner) """
+                ${d}ownerSub = getenv('P0V3_OWNER_SUB');
+                ${d}issuer = getenv('P0V3_OWNER_ISSUER');
+                ${d}generation = getenv('P0V3_ORIGINAL_GENERATION');
+                if (${d}issuer !== '$siteOwnerIssuer' ||
+                    !preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}${d}/D', ${d}ownerSub) ||
+                    !preg_match('/^q-[a-f0-9]{12}${d}/D', ${d}generation) ||
+                    !filter_var(getenv('SITE_OWNER'), FILTER_VALIDATE_EMAIL) ||
+                    config('auth.defaults.guard') !== 'remote_user_guard')
+                    throw new RuntimeException('Foreign commissioned finance identity');
+                ${d}ownerEmail = ${d}ownerSub; // The native remote guard indexes users.email by verified OIDC sub.
+        """.trimIndent() else """
                 ${d}ownerEmail = 'owner@localhost.invalid';
                 ${d}outsiderEmail = 'outsider@localhost.invalid';
                 ${d}ownerPass = getenv('P0V3_OWNER_PASSWORD');
@@ -207,9 +219,40 @@ internal object FireflyCanonical {
                     !preg_match('/^[0-9a-f-]{36}$/D', ${d}outsiderSub) || ${d}ownerSub === ${d}outsiderSub ||
                     !preg_match('/^q-[a-f0-9]{12}$/D', ${d}generation)) throw new RuntimeException('Foreign identity binding');
                 ${if (freshRemoteSubjects) "${d}ownerEmail = ${d}ownerSub; ${d}outsiderEmail = ${d}outsiderSub;" else ""}
+        """.trimIndent()
+        val outsiderStore = if (siteOwner) "" else """
+                ${d}owner->password = Illuminate\Support\Facades\Hash::make(${d}ownerPass); ${d}owner->save();
+                // Native registration creates users with NO global owner role; do not grant outsider owner.
+                ${d}outsider = ${d}repository->store(['blocked' => false, 'email' => ${d}outsiderEmail]);
+                ${d}outsider->password = Illuminate\Support\Facades\Hash::make(${d}outsiderPass); ${d}outsider->save();
+        """.trimIndent()
+        val outsiderGroup = if (siteOwner) "" else """
+                ${d}outsiderGroup = ${d}factory->create(['title' => ${d}outsiderEmail, 'user' => ${d}outsider]);
+                ${d}outsider->user_group_id = ${d}outsiderGroup->id; ${d}outsider->save();
+                ${d}outsider = ${d}repository->findByEmail(${d}outsiderEmail);
+        """.trimIndent()
+        val outsiderReadback = if (siteOwner) "" else """
+                    || ${d}outsider === null || ${d}owner->id === ${d}outsider->id || ${d}outsider->hasRole('owner') ||
+                    ${d}outsider->blocked || ${d}outsider->getAdministrationId() !== ${d}outsiderGroup->id ||
+                    ${d}ownerGroup->id === ${d}outsiderGroup->id ||
+                    ${d}outsider->groupMemberships()->where('user_group_id', ${d}outsiderGroup->id)->count() !== 1 ||
+                    ${d}outsider->groupMemberships()->where('user_group_id', ${d}ownerGroup->id)->exists() ||
+                    !Illuminate\Support\Facades\Hash::check(${d}ownerPass, ${d}owner->password) ||
+                    !Illuminate\Support\Facades\Hash::check(${d}outsiderPass, ${d}outsider->password)
+        """.trimIndent()
+        return """
+            <?php
+            declare(strict_types=1);
+            error_reporting(0); ini_set('display_errors', '0'); umask(0077);
+            try {
+                require '/var/www/html/vendor/autoload.php';
+                ${d}app = require '/var/www/html/bootstrap/app.php';
+                ${d}app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+                $ownerBinding
+                ${d}repository = app(FireflyIII\Repositories\User\UserRepositoryInterface::class);
                 if (${d}repository->count() !== 0 || ${d}repository->getRole('owner') === null ||
-                    ${d}repository->findByEmail(${d}ownerEmail) !== null ||
-                    ${d}repository->findByEmail(${d}outsiderEmail) !== null)
+                    ${d}repository->findByEmail(${d}ownerEmail) !== null${if (siteOwner) "" else
+                        " || ${d}repository->findByEmail(${d}outsiderEmail) !== null"})
                     throw new RuntimeException('Original users already exist or owner role absent');
                 ${d}root = '/var/www/html/storage';
                 if (!is_dir(${d}root) || is_link(${d}root)) throw new RuntimeException('Foreign native state volume');
@@ -219,8 +262,9 @@ internal object FireflyCanonical {
                 ${d}fp = fopen(${d}intent, 'x');
                 if (${d}fp === false) throw new RuntimeException('No durable exclusive user intent');
                 ${d}body = json_encode(['generation' => ${d}generation, 'ownerSub' => ${d}ownerSub,
-                    'outsiderSub' => ${d}outsiderSub, 'ownerPasswordSha256' => hash('sha256', ${d}ownerPass),
-                    'outsiderPasswordSha256' => hash('sha256', ${d}outsiderPass), 'attempted' => true], JSON_THROW_ON_ERROR);
+                    ${if (siteOwner) "'issuer' => ${d}issuer," else "'outsiderSub' => ${d}outsiderSub, " +
+                    "'ownerPasswordSha256' => hash('sha256', ${d}ownerPass), 'outsiderPasswordSha256' => hash('sha256', ${d}outsiderPass),"}
+                    'attempted' => true], JSON_THROW_ON_ERROR);
                 if (fwrite(${d}fp, ${d}body) !== strlen(${d}body) || !fflush(${d}fp) || !fsync(${d}fp))
                     throw new RuntimeException('Intent persistence uncertain');
                 fclose(${d}fp);
@@ -230,31 +274,20 @@ internal object FireflyCanonical {
                 fclose(${d}directory);
                 // The native repository's store attaches exactly the existing owner role.
                 ${d}owner = ${d}repository->store(['blocked' => false, 'email' => ${d}ownerEmail, 'role' => 'owner']);
-                ${d}owner->password = Illuminate\Support\Facades\Hash::make(${d}ownerPass); ${d}owner->save();
-                // Native registration creates users with NO global owner role; do not grant outsider owner.
-                ${d}outsider = ${d}repository->store(['blocked' => false, 'email' => ${d}outsiderEmail]);
-                ${d}outsider->password = Illuminate\Support\Facades\Hash::make(${d}outsiderPass); ${d}outsider->save();
-                // The official UserGroupFactory creates the required separate
-                // administration+OWNER membership. Group OWNER is not global owner:
-                // outsider has NO `owner` global role, and cannot read owner accounts.
+                $outsiderStore
+                // The official UserGroupFactory creates the required administration
+                // and its OWNER membership, independent of the global owner role.
                 ${d}factory = app(FireflyIII\Factory\UserGroupFactory::class);
                 ${d}ownerGroup = ${d}factory->create(['title' => ${d}ownerEmail, 'user' => ${d}owner]);
                 ${d}owner->user_group_id = ${d}ownerGroup->id; ${d}owner->save();
-                ${d}outsiderGroup = ${d}factory->create(['title' => ${d}outsiderEmail, 'user' => ${d}outsider]);
-                ${d}outsider->user_group_id = ${d}outsiderGroup->id; ${d}outsider->save();
+                $outsiderGroup
                 ${d}owner = ${d}repository->findByEmail(${d}ownerEmail);
-                ${d}outsider = ${d}repository->findByEmail(${d}outsiderEmail);
-                if (${d}repository->count() !== 2 || ${d}owner === null || ${d}outsider === null ||
-                    ${d}owner->id === ${d}outsider->id || !${d}owner->hasRole('owner') ||
-                    ${d}outsider->hasRole('owner') || ${d}owner->blocked || ${d}outsider->blocked ||
+                if (${d}repository->count() !== ${if (siteOwner) 1 else 2} || ${d}owner === null ||
+                    !${d}owner->hasRole('owner') || ${d}owner->blocked ||
                     ${d}owner->getAdministrationId() !== ${d}ownerGroup->id ||
-                    ${d}outsider->getAdministrationId() !== ${d}outsiderGroup->id ||
-                    ${d}ownerGroup->id === ${d}outsiderGroup->id ||
-                    ${d}owner->groupMemberships()->where('user_group_id', ${d}ownerGroup->id)->count() !== 1 ||
-                    ${d}outsider->groupMemberships()->where('user_group_id', ${d}outsiderGroup->id)->count() !== 1 ||
-                    ${d}outsider->groupMemberships()->where('user_group_id', ${d}ownerGroup->id)->exists() ||
-                    !Illuminate\Support\Facades\Hash::check(${d}ownerPass, ${d}owner->password) ||
-                    !Illuminate\Support\Facades\Hash::check(${d}outsiderPass, ${d}outsider->password))
+                    ${d}owner->groupMemberships()->where('user_group_id', ${d}ownerGroup->id)->count() !== 1${if (siteOwner) " ||\n" +
+                        "                    !${d}owner->hasSpecificRoleInGroup(${d}ownerGroup, FireflyIII\\Enums\\UserRoleEnum::OWNER)" else ""}
+                    $outsiderReadback)
                     throw new RuntimeException('Native original user/role readback denied');
                 ${if (mintImporterClient) """
                 // Pinned Passport 13.9 public PKCE client; native row must exist
@@ -275,16 +308,15 @@ internal object FireflyCanonical {
                 ${d}client = app(Laravel\Passport\Client::class)->newQuery()->find(${d}clientId);
                 if (${d}client === null || ${d}client->confidential() || ${d}client->revoked ||
                     ${d}client->redirect_uris !== ['$importerOrigin/callback'] ||
-                    ${d}client->grant_types !== ['authorization_code'])
+                    ${d}client->grant_types !== ['authorization_code']${if (siteOwner) " || ${d}client->skipsAuthorization(${d}owner, [])" else ""})
                     throw new RuntimeException('Native importer client policy mismatch');
                 """.trimIndent() else ""}
                 ${d}fp = fopen(${d}receipt, 'x');
                 if (${d}fp === false) throw new RuntimeException('Protected native user receipt uncertain');
                 ${d}body = json_encode(['generation' => ${d}generation,
-                    'ownerSub' => ${d}ownerSub, 'outsiderSub' => ${d}outsiderSub,
-                    'ownerId' => ${d}owner->id, 'outsiderId' => ${d}outsider->id,
-                    'ownerGroupId' => ${d}ownerGroup->id, 'outsiderGroupId' => ${d}outsiderGroup->id,
-                    'ownerRole' => 'owner', 'outsiderRole' => 'user'], JSON_THROW_ON_ERROR);
+                    'ownerSub' => ${d}ownerSub, 'ownerId' => ${d}owner->id, 'ownerGroupId' => ${d}ownerGroup->id,
+                    'ownerRole' => 'owner', ${if (siteOwner) "'issuer' => ${d}issuer, 'importerClientId' => ${d}clientId" else
+                        "'outsiderSub' => ${d}outsiderSub, 'outsiderId' => ${d}outsider->id, 'outsiderGroupId' => ${d}outsiderGroup->id, 'outsiderRole' => 'user'"}], JSON_THROW_ON_ERROR);
                 if (fwrite(${d}fp, ${d}body) !== strlen(${d}body) || !fflush(${d}fp) || !fsync(${d}fp))
                     throw new RuntimeException('Original native ID persistence uncertain');
                 fclose(${d}fp);
@@ -295,7 +327,7 @@ internal object FireflyCanonical {
             } catch (Throwable ${d}error) {
                 exit(1); // Never echo password, private subject, or uncertain effect.
             }
-        """.trimIndent() + "\n"
+        """.trimIndent().trimStart() + "\n"
     }
 
     /** V2 Firefly is ALREADY in CanonicalCoreRuntime.releaseProvidersSpec. Never add a second fragment. */

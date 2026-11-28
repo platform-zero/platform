@@ -5,7 +5,10 @@ internal object GuestSiteRender {
     data class File(val name: String, val text: String, val owner: String, val mode: String, val purpose: FragmentInputPurpose) {
         fun row() = "$name\t$owner\t$mode\t$purpose"
     }
-    private val slot = Regex("\\{\\{p0:(hex|uuid|b64|b64url|json-pem|vapid-private|vapid-public):([a-z][a-z0-9-]{0,63})}}")
+    private val slot = Regex("\\{\\{p0:(hex|hex12|hex32|uuid|b64|b64url|json-pem|vapid-private|vapid-public|policy|qbt-pbkdf|bcrypt):([a-z][a-z0-9-]{0,63})}}")
+    fun policyFields(files: List<File>): List<String> = files.flatMap { file -> slot.findAll(file.text)
+        .filter { it.groupValues[1] == "policy" }.map { it.groupValues[2] }.toList() }.distinct().sorted()
+
     fun plan(fragments: List<GraphFragment>): List<File> {
         val inputs = fragments.flatMap { it.inputs }.groupBy { it.name }
         val processes = fragments.flatMap { it.processes }
@@ -17,6 +20,9 @@ internal object GuestSiteRender {
                 require(outputs.put(name,text) == null) { "Duplicate site renderer: $name" }
             }
         }
+        if (fragments.any { it.id == "private-caddy" && it.revision == 3 }) {
+            for ((name, text) in GuestIngressInputs.forSelection(fragments)) require(outputs.put(name, text) == null)
+        }
         return outputs.toSortedMap().map { (name,text) ->
             val uses = inputs[name] ?: error("Renderer for unselected input $name")
             require(text.isNotBlank() && '\u0000' !in text && "{{p0:" !in text.replace(slot, "") &&
@@ -25,6 +31,19 @@ internal object GuestSiteRender {
                 name == "mail-seed.json" && it.groupValues[2] in setOf("mail-cert","mail-key") }) { "Foreign embedded key or certificate in $name" }
             require(slot.findAll(text).filter { it.groupValues[1].startsWith("vapid-") }.all {
                 name in setOf("mastodon.env","mastodon-migrate.env") && it.groupValues[2] == "mastodon" })
+            for (m in slot.findAll(text)) {
+                val (format, key) = m.destructured
+                when (format) {
+                    "policy" -> require(when (key) {
+                        "owner-login", "owner-email" -> true
+                        "planka-terms" -> name == "fixture-terms.md" && text.trimEnd('\n') == m.value
+                        "qbt-legal" -> name == "qbittorrent-qbittorrent.conf"
+                        else -> false
+                    }) { "Invalid operator policy binding in $name" }
+                    "qbt-pbkdf", "bcrypt" -> require(key == "qbt-native" && name ==
+                        if (format == "bcrypt") "caddy.json" else "qbittorrent-qbittorrent.conf")
+                }
+            }
             val readers = processes.filter { p -> p.files.any { it.file == name } }
             val uids = readers.map { it.userId }.distinct().sorted()
             val owner = when (uids.size) {
@@ -36,7 +55,7 @@ internal object GuestSiteRender {
                 }
                 else -> error("No scoped private file mode for $name")
             }
-            File(name,text,owner,if (uids.size == 2) "0440" else "0400",uses.map { it.purpose }.distinct().single())
+            File(name,if (name == "fixture-terms.md" && text.trimEnd('\n') == "{{p0:policy:planka-terms}}") text.trimEnd('\n') else text,owner,if (uids.size == 2) "0440" else "0400",uses.map { it.purpose }.distinct().single())
         }
     }
 }

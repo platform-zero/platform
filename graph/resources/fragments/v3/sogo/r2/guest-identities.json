@@ -6,5 +6,9 @@
     "sogo-ca.pem": ["ca:groupware"],
     "sogo-web-key.pem": ["key:groupware"],
     "sogo-web.pem": ["cert:groupware"]
+  },
+  "ingressAliases": {
+    "sogo-caddy-web-key.pem": ["key:groupware"],
+    "sogo-caddy-web.pem": ["cert:groupware"]
   }
 }

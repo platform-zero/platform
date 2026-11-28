@@ -1,8 +1,8 @@
 package net.datamancy.platform
 
 /** Off-guest renderers for audited full-image fragments. These strings are templates, not
- * usable credentials: the guest owns persistent 32-byte slot generation and substitution.
- * A partial result is intentional; it does not authorize starting an incomplete install. */
+ * usable credentials: P0SITE owns commissioning, slot generation, and substitution.
+ * Site-independent executable inputs are provided separately by the release. */
 internal object GuestLocalSiteInputs {
     private const val privateDomain = "p0.home.arpa"
     private fun origin(role: String) = "https://$role.$privateDomain"
@@ -17,14 +17,14 @@ internal object GuestLocalSiteInputs {
                     Triple("donetick", "private-donetick", 3) -> DonetickRuntime.guestSiteInputs(origin("donetick"))
                     Triple("opensearch", "private-opensearch", 2) -> OpenSearchRuntime.guestSiteInputs()
                     Triple("planka", "planka-postgres", 2) -> planka(fragment)
-                    // Release already provides the path-only environment. Native WebUI config
-                    // needs explicit legal approval and PBKDF2 derivation from the real ingress grant.
-                    Triple("qbittorrent", "private-qbittorrent", 1) -> emptyMap()
+                    Triple("qbittorrent", "private-qbittorrent", 1) -> QbittorrentRuntime.guestSiteInputs(privateDomain)
                     else -> emptyMap()
                 }
                 val owned = fragment.inputs.filter { it.owner == fragment.product }.map { it.name }.toSet()
                 for ((name, text) in outputs) {
-                    require(name in owned && !name.endsWith(".pem")) { "Undeclared local site template: $name" }
+                    require(name in owned && fragment.templates.none { it.output == name } && !name.endsWith(".pem")) {
+                        "Undeclared or conflicting local site template: $name"
+                    }
                     require(put(name, text) == null) { "Duplicate local site template: $name" }
                 }
             }

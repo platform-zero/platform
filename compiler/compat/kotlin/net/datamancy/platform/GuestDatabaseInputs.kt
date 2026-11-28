@@ -5,7 +5,7 @@ import java.util.HexFormat
 
 /** Offline templates only. P0SITE owns entropy, slot persistence and materialization. */
 internal object GuestDatabaseInputs {
-    private const val forgejoOrigin = "https://git.p0.home.arpa/"
+    private const val forgejoOrigin = "https://forgejo.p0.home.arpa/"
 
     fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }

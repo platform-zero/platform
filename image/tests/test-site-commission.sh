@@ -1,0 +1,51 @@
+#!/bin/bash
+# Disposable site choices and both qBittorrent verifiers. Do not use production credentials/terms.
+set -euo pipefail
+if (( EUID != 0 )); then exec fakeroot -- bash "$0" "$@"; fi
+umask 077
+here=$(realpath "$(dirname "$0")/../guest")
+w=$(mktemp -d); trap 'rm -rf -- "$w"' EXIT
+site=$w/site; b=$w/bundle; lib=$w/lib
+mkdir -p "$site/inputs" "$b/site-templates" "$lib"
+install -m 0755 "$here/site-commission.sh" "$lib/site-commission"
+install -m 0755 "$here/site-render.sh" "$lib/site-render"
+cc -std=c11 -Wall -Wextra -Werror -o "$lib/site-password" "$here/site-password.c" -lcrypt -lcrypto
+cat_record() { printf '%s\n' P0-COMMISSION-V1 owner-login=labowner owner-email=labowner@p0.invalid "qbittorrent=$1" 'Local non-human test; no Internet or user agreement.'; }
+cat_record accept-notice > "$w/record"
+printf '%s\n' owner-login owner-email planka-terms qbt-legal > "$b/site-policy.list"
+commission() { "$lib/site-commission" enroll "$site" "$b/site-policy.list"; }
+refuse() { local reason=$1; shift; if "$@" > "$w/msg" 2>&1; then echo 'unexpected success' >&2; exit 1; fi; grep -Fq -- "$reason" "$w/msg" || { echo "wrong refusal; expected $reason" >&2; exit 1; }; }
+refuse 'site is unclaimed' "$lib/site-commission" verify "$site"
+cat_record not-accepted > "$w/not-accepted"; refuse 'site not commissioned' commission < "$w/not-accepted"
+[[ ! -e $site/commission.policy && ! -e $site/inputs/.commission.sha256 ]]
+sed 's/owner-login=labowner/owner-login=not.allowed/' "$w/record" > "$w/invalid"; refuse 'owner login must' commission < "$w/invalid"
+printf '\000' >> "$w/invalid"; refuse 'NUL' commission < "$w/invalid"
+commission < "$w/record"; commission < "$w/record"; "$lib/site-commission" verify "$site"
+sed 's/labowner/newowner/g' "$w/record" > "$w/other"; refuse 'different owner' commission < "$w/other"
+[[ $(stat -c '%a:%h' "$site/commission.policy") == 400:1 ]]
+for pair in 'caddy.json caddy' 'qbittorrent-qbittorrent.conf qbittorrent' 'fixture-terms.md planka'; do
+    read -r name owner <<< "$pair"
+    printf '%s\t0:0\t0400\tRUNTIME\n' "$name" >> "$b/site-render.tsv"
+    printf '%s\t%s\tRUNTIME\t%s\tsite-render\n' "$name" "$owner" "$owner" >> "$b/inputs.tsv"
+done
+printf '%s' '{{p0:policy:planka-terms}}' > "$b/site-templates/fixture-terms.md"
+printf '%s\n' '{{p0:policy:owner-email}}' '{{p0:bcrypt:qbt-native}}' > "$b/site-templates/caddy.json"
+printf '%s\n' '{{p0:policy:owner-login}}' '{{p0:qbt-pbkdf:qbt-native}}' '{{p0:policy:qbt-legal}}' > "$b/site-templates/qbittorrent-qbittorrent.conf"
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+cp -a "$site" "$w/restored"; "$lib/site-render" "$w/restored" "$b" yes; diff -qr "$site" "$w/restored"
+tail -n +5 "$w/record" | cmp - "$site/inputs/fixture-terms.md"
+python3 - "$site" <<'PY'
+import base64,ctypes,hashlib,pathlib,re,sys
+s=pathlib.Path(sys.argv[1]); secret=(s/'site-render/slots/qbt-native').read_bytes().hex().encode(); f=s/'inputs'
+login,native,legal=(f/'qbittorrent-qbittorrent.conf').read_text().splitlines()
+assert login=='labowner' and legal=='true'
+salt,digest=map(base64.b64decode,re.fullmatch(r'@ByteArray\(([^:]+):([^)]+)\)',native).groups())
+assert len(salt)==16 and hashlib.pbkdf2_hmac('sha512',secret,salt,100000)==digest
+email,edge=(f/'caddy.json').read_bytes().splitlines(); crypt=ctypes.CDLL('libcrypt.so.1').crypt
+crypt.argtypes=[ctypes.c_char_p,ctypes.c_char_p]; crypt.restype=ctypes.c_char_p
+assert email==b'labowner@p0.invalid' and edge.startswith(b'$2b$12$') and crypt(secret,edge)==edge and crypt(b'wrong',edge)!=edge
+assert all(secret not in p.read_bytes() for p in f.iterdir())
+PY
+mv "$site/commission.policy" "$w/original"; refuse 'missing or unsafe' commission < "$w/record"; [[ ! -e $site/commission.policy ]]
+ln -s "$w/original" "$site/commission.policy"; refuse 'missing or unsafe' "$lib/site-commission" verify "$site"
+echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

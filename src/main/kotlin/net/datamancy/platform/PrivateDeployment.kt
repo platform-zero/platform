@@ -312,7 +312,14 @@ internal class PrivateDeployment(private val base: Path, private val commands: R
         }
         fun read(path: Path): PrivateDeploymentSpec = json.decodeFromString(ReleaseLocks.privateBytes(path).decodeToString())
         fun validate(spec: PrivateDeploymentSpec,
-            portable: PortableInstallContext? = spec.fragmentBinding?.portable?.let(PortableInstallContract::reopen)): List<RuntimeProcess> {
+            portable: PortableInstallContext? = spec.fragmentBinding?.portable?.let(PortableInstallContract::reopen)): List<RuntimeProcess> =
+            validateStructure(spec, portable, guest = false)
+
+        internal fun validateGuest(spec: PrivateDeploymentSpec): List<RuntimeProcess> {
+            require(spec.name == "vm" && spec.fragmentBinding == null && spec.ingress == null && spec.nativeIngress == null)
+            return validateStructure(spec, null, guest = true)
+        }
+        private fun validateStructure(spec: PrivateDeploymentSpec, portable: PortableInstallContext?, guest: Boolean): List<RuntimeProcess> {
             require(portable?.binding == spec.fragmentBinding?.portable) { "Runtime member portable binding mismatch" }
             portable?.let {
                 val binding = requireNotNull(spec.fragmentBinding)
@@ -385,7 +392,8 @@ internal class PrivateDeployment(private val base: Path, private val commands: R
                 }
                 require(p.networkAliases.size <= 64 && p.networkAliases.distinct() == p.networkAliases &&
                     p.networkAliases.all { alias -> alias.network in p.networks &&
-                        (portableAliasHosts?.contains(alias.host) ?: AcmePreflight.hostPattern.matches(alias.host)) &&
+                        (if (guest) Regex("(?:[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?\\.)+p0\\.home\\.arpa").matches(alias.host)
+                        else portableAliasHosts?.contains(alias.host) ?: AcmePreflight.hostPattern.matches(alias.host)) &&
                         alias.host.length <= 253 &&
                         alias.host.split('.').all { it.length <= 63 } }) {
                     "Exact generation-local network alias required"

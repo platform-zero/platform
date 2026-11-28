@@ -87,8 +87,21 @@ internal object FreshBookstackApiSource {
         val secret = requireNotNull(grants.bookstackApiSecret)
         require(outsider == null || outsider.tokenId != id && outsider.tokenSecret != secret &&
             outsider.tokenSecret != grants.bookstackInternalToken)
+        return mapOf("bookstack-api.php" to enrollmentSource(outsider != null, siteOwner = false),
+            "bookstack-api-grant.env" to grantEnvironment(id, secret) +
+                (if (outsider == null) "" else "P0V3_BOOKSTACK_OUTSIDER_SUB=${outsider.subjectUuid}\n" +
+                    "P0V3_BOOKSTACK_OUTSIDER_API_ID=${outsider.tokenId}\n" +
+                    "P0V3_BOOKSTACK_OUTSIDER_API_SECRET=${outsider.tokenSecret}\n"))
+    }
+
+    internal fun grantEnvironment(id: String, secret: String): String =
+        "P0V3_BOOKSTACK_API_ID=$id\nP0V3_BOOKSTACK_API_SECRET=$secret\n"
+
+    internal fun siteSource(): String = enrollmentSource(withOutsider = false, siteOwner = true)
+
+    private fun enrollmentSource(withOutsider: Boolean, siteOwner: Boolean): String {
         val d = '$'
-        val outsiderInput = if (outsider == null) "" else """
+        val outsiderInput = if (!withOutsider) "" else """
                 ${d}outsiderId = getenv('P0V3_BOOKSTACK_OUTSIDER_API_ID');
                 ${d}outsiderSecret = getenv('P0V3_BOOKSTACK_OUTSIDER_API_SECRET');
                 ${d}outsiderSub = getenv('P0V3_BOOKSTACK_OUTSIDER_SUB');
@@ -96,11 +109,11 @@ internal object FreshBookstackApiSource {
                     !preg_match('/^[a-f0-9]{64}${d}/D', ${d}outsiderSecret) || ${d}outsiderSecret === ${d}secret ||
                     !preg_match('/^[a-f0-9-]{36}${d}/D', ${d}outsiderSub)) throw new RuntimeException('Foreign outsider grant');
         """.trimIndent()
-        val outsiderCollision = if (outsider == null) "" else """
+        val outsiderCollision = if (!withOutsider) "" else """
                     || ${d}db::table('roles')->where('system_name', 'p0v3-outsider')->exists()
                     || ${d}db::table('users')->where('external_auth_id', ${d}outsiderSub)->exists()
         """.trimIndent()
-        val outsiderCreate = if (outsider == null) "" else """
+        val outsiderCreate = if (!withOutsider) "" else """
                     // A distinct native read-capable non-member, bound to the
                     // freshly allocated Keycloak UUID. No owner page grants.
                     ${d}read = ${d}db::table('role_permissions')->whereIn('name',
@@ -123,7 +136,7 @@ internal object FreshBookstackApiSource {
                         'token_id' => ${d}outsiderId, 'secret' => Illuminate\Support\Facades\Hash::make(${d}outsiderSecret),
                         'expires_at' => now()->addDays(90), 'created_at' => now(), 'updated_at' => now()]);
         """.trimIndent()
-        val outsiderReadback = if (outsider == null) "" else """
+        val outsiderReadback = if (!withOutsider) "" else """
                 ${d}outsiderEntry = BookStack\Api\ApiToken::where('token_id', ${d}outsiderId)->sole();
                 if (${d}outsiderEntry->user->external_auth_id !== ${d}outsiderSub ||
                     ${d}outsiderEntry->user->email !== 'outsider@localhost.invalid' ||
@@ -135,7 +148,27 @@ internal object FreshBookstackApiSource {
                         ->where('role_permissions.name', 'page-view-all')->exists())
                     throw new RuntimeException('Native outsider scope/readback refused');
         """.trimIndent()
-        return mapOf("bookstack-api.php" to """
+        val ownerCheck = if (!siteOwner) "" else """
+                ${d}ownerSub = getenv('P0V3_OWNER_SUB'); ${d}ownerEmail = getenv('P0V3_OWNER_EMAIL');
+                if (!preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}${d}/D', ${d}ownerSub) ||
+                    !filter_var(${d}ownerEmail, FILTER_VALIDATE_EMAIL)) throw new RuntimeException('Missing commissioned owner');
+                ${d}owner = BookStack\Users\Models\User::where('external_auth_id', ${d}ownerSub)->sole();
+                if (${d}owner->email !== ${d}ownerEmail || !${d}owner->hasSystemRole('admin') ||
+                    !${d}owner->email_confirmed || ${d}db::table('users')->count() !== 2)
+                    throw new RuntimeException('Native commissioned owner absent');
+        """.trimIndent()
+        val apiScopeCheck = if (!siteOwner) "" else """
+                ${d}apiUser = ${d}entry->user;
+                ${d}effective = ${d}db::table('permission_role')
+                    ->join('role_permissions', 'role_permissions.id', '=', 'permission_role.permission_id')
+                    ->where('role_id', ${d}apiUser->roles()->sole()->id)->pluck('role_permissions.name')->all();
+                sort(${d}names); sort(${d}effective);
+                if (${d}apiUser->id === ${d}owner->id || ${d}apiUser->hasSystemRole('admin') ||
+                    ${d}apiUser->external_auth_id !== '' || ${d}apiUser->password !== '' ||
+                    !${d}apiUser->can('access-api') || ${d}entry->expires_at <= now() || ${d}effective !== ${d}names)
+                    throw new RuntimeException('Native machine principal scope refused');
+        """.trimIndent()
+        return """
             <?php
             declare(strict_types=1);
             error_reporting(0); ini_set('display_errors', '0'); umask(0077); ob_start();
@@ -154,7 +187,7 @@ internal object FreshBookstackApiSource {
                 ${d}fp = fopen(${d}intent, 'x');
                 if (${d}fp === false) throw new RuntimeException('Intent unavailable');
                 ${d}body = json_encode(['generation' => ${d}generation, 'id' => ${d}id,
-                    'secretSha256' => hash('sha256', ${d}secret), 'attempted' => true${if (outsider == null) "" else ",\n                    'outsiderId' => ${d}outsiderId, 'outsiderSub' => ${d}outsiderSub,\n                    'outsiderSecretSha256' => hash('sha256', ${d}outsiderSecret)"}], JSON_THROW_ON_ERROR);
+                    'secretSha256' => hash('sha256', ${d}secret), 'attempted' => true${if (!withOutsider) "" else ",\n                    'outsiderId' => ${d}outsiderId, 'outsiderSub' => ${d}outsiderSub,\n                    'outsiderSecretSha256' => hash('sha256', ${d}outsiderSecret)"}], JSON_THROW_ON_ERROR);
                 if (fwrite(${d}fp, ${d}body) !== strlen(${d}body) || !fflush(${d}fp) || !fsync(${d}fp))
                     throw new RuntimeException('Intent uncertain');
                 fclose(${d}fp);
@@ -171,7 +204,8 @@ internal object FreshBookstackApiSource {
                     ${d}db::table('users')->where('email', 'p0v3-automation@localhost.invalid')->exists()
                     $outsiderCollision)
                     throw new RuntimeException('Retained or unknown native identity');
-                // Match the pinned OLD automation role, never the unrestricted admin role.
+                $ownerCheck
+                // Match the pinned scoped automation role, never the unrestricted admin role.
                 ${d}names = ['access-api', 'content-export', 'page-create-all', 'page-view-all',
                     'page-update-all', 'chapter-create-all', 'chapter-view-all', 'chapter-update-all',
                     'book-create-all', 'book-view-all', 'book-update-all', 'bookshelf-view-all',
@@ -180,7 +214,7 @@ internal object FreshBookstackApiSource {
                 if (${d}permissions->count() !== count(${d}names) ||
                     ${d}permissions->unique()->count() !== count(${d}names))
                     throw new RuntimeException('Native scoped API permissions absent');
-                ${d}db::transaction(function () use (${d}db, ${d}permissions, ${d}id, ${d}secret${if (outsider == null) "" else ", ${d}outsiderId, ${d}outsiderSecret, ${d}outsiderSub"}) {
+                ${d}db::transaction(function () use (${d}db, ${d}permissions, ${d}id, ${d}secret${if (!withOutsider) "" else ", ${d}outsiderId, ${d}outsiderSecret, ${d}outsiderSub"}) {
                     ${d}role = ${d}db::table('roles')->insertGetId([
                         'display_name' => 'P0v3 API automation', 'description' => 'Fresh scoped API identity',
                         'external_auth_id' => '', 'mfa_enforced' => 0, 'system_name' => 'automation']);
@@ -201,14 +235,15 @@ internal object FreshBookstackApiSource {
                 ${d}entry = BookStack\Api\ApiToken::where('token_id', ${d}id)->sole();
                 if (${d}entry->user->email !== 'p0v3-automation@localhost.invalid' ||
                     !Illuminate\Support\Facades\Hash::check(${d}secret, ${d}entry->secret) ||
-                    ${d}db::table('api_tokens')->count() !== ${if (outsider == null) 1 else 2} ||
+                    ${d}db::table('api_tokens')->count() !== ${if (!withOutsider) 1 else 2} ||
                     ${d}db::table('permission_role')->where('role_id', ${d}entry->user->roles()->sole()->id)->count() !== count(${d}names))
                     throw new RuntimeException('Native API readback refused');
+                $apiScopeCheck
                 $outsiderReadback
                 ${d}fp = fopen(${d}receipt, 'x');
                 if (${d}fp === false) throw new RuntimeException('Receipt unavailable');
                 ${d}body = json_encode(['generation' => ${d}generation, 'id' => ${d}id,
-                    'userId' => ${d}entry->user_id, 'enrolled' => true${if (outsider == null) "" else ",\n                    'outsiderId' => ${d}outsiderId, 'outsiderUserId' => ${d}outsiderEntry->user_id"}], JSON_THROW_ON_ERROR);
+                    'userId' => ${d}entry->user_id, 'enrolled' => true${if (!withOutsider) "" else ",\n                    'outsiderId' => ${d}outsiderId, 'outsiderUserId' => ${d}outsiderEntry->user_id"}], JSON_THROW_ON_ERROR);
                 if (fwrite(${d}fp, ${d}body) !== strlen(${d}body) || !fflush(${d}fp) || !fsync(${d}fp))
                     throw new RuntimeException('Receipt uncertain');
                 fclose(${d}fp);
@@ -217,10 +252,6 @@ internal object FreshBookstackApiSource {
                 fclose(${d}directory);
             } catch (Throwable ${d}error) { while (ob_get_level()) ob_end_clean(); exit(1); }
             while (ob_get_level()) ob_end_clean();
-        """.trimIndent() + "\n",
-            "bookstack-api-grant.env" to "P0V3_BOOKSTACK_API_ID=$id\nP0V3_BOOKSTACK_API_SECRET=$secret\n" +
-                (if (outsider == null) "" else "P0V3_BOOKSTACK_OUTSIDER_SUB=${outsider.subjectUuid}\n" +
-                    "P0V3_BOOKSTACK_OUTSIDER_API_ID=${outsider.tokenId}\n" +
-                    "P0V3_BOOKSTACK_OUTSIDER_API_SECRET=${outsider.tokenSecret}\n"))
+        """.trimIndent().trimStart() + "\n"
     }
 }

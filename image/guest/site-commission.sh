@@ -1,0 +1,69 @@
+#!/bin/bash
+# Site-local, nonsecret operator choices. No arbitrary config, scripts, passwords or generated grants.
+# enroll SITE reads a P0-COMMISSION-V1 record on stdin; verify/value never create anything.
+set +ax
+set -euo pipefail
+umask 077
+export LC_ALL=C
+fail() { printf 'p0-commission: %s\n' "$*" >&2; exit 1; }
+[[ $EUID == 0 && $# -ge 2 ]] || fail 'expected root: enroll|verify SITE, or value SITE FIELD'
+case $1:$# in enroll:2|enroll:3|verify:2|value:3) ;; *) fail 'invalid arguments';; esac
+site=$(realpath -e -- "$2") || fail 'missing site'
+[[ $site == "$(realpath -es -- "$2")" && -d $site && $(stat -c '%u:%g' -- "$site") == 0:0 ]] || fail 'unsafe site root'
+mode=$(stat -c %a -- "$site"); (( (8#$mode & 0022) == 0 )) || fail 'writable site root'
+inputs=$site/inputs
+[[ -d $inputs && ! -L $inputs && $(stat -c '%u:%g:%a' -- "$inputs") == 0:0:700 ]] || fail 'unsafe inputs directory'
+policy=$site/commission.policy; claim=$inputs/.commission.sha256
+exists() { [[ -e $1 || -L $1 ]]; }
+file() { [[ -f $1 && ! -L $1 && $(stat -c '%u:%g:%a:%h' -- "$1") == 0:0:400:1 ]]; }
+validate() {
+    local line1 line2 line3 line4 size
+    size=$(stat -c %s -- "$1"); (( size > 0 && size <= 49152 )) || fail 'invalid policy length'
+    if IFS= read -r -d '' _ < "$1"; then fail 'NUL in policy'; fi
+    {
+        IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+    } < "$1" || fail 'truncated policy'
+    [[ $line1 == P0-COMMISSION-V1 && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    login=${line2#owner-login=}; email=${line3#owner-email=}
+    # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+    [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
+    case $login in admin|administrator|root|guest|system|default|support|rssobserver|true|false|null|yes|off) fail 'reserved owner login';; esac
+    [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
+    case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
+    tail -n +5 -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
+    if tail -n +5 -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
+    tail -n +5 -- "$1" | grep -aE '[^[:space:]]' >/dev/null || fail 'missing Planka terms text'
+}
+verify() {
+    if ! exists "$claim" && ! exists "$policy" && ! exists "$site/site-id" && ! exists "$site/site-render"; then
+        fail 'site is unclaimed: provide the local owner, Planka notice and qBittorrent decision with p0-commission-v1 or site-commission enroll'
+    fi
+    if ! file "$claim" || ! file "$policy"; then fail 'original site commissioning record is missing or unsafe; restore it, do not re-enroll'; fi
+    validate "$policy"; sha256sum < "$policy" | cmp -s -- "$claim" - || fail 'site commissioning record differs from original'
+}
+if [[ $1 == enroll ]]; then
+    exec {lock}<"$inputs"; flock -x "$lock"
+    tmp=$(mktemp -- "$site/.commission.XXXXXXXX"); stamp=$(mktemp -- "$inputs/.commission-hash.XXXXXXXX")
+    trap 'rm -f -- "$tmp" "$stamp"' EXIT
+    head -c 49153 > "$tmp"; validate "$tmp"
+    requirements=${3:-/usr/share/p0/site-policy.list}
+    [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+    if grep -Fxq qbt-legal "$requirements" && [[ $legal != true ]]; then fail 'selected qBittorrent requires the operator to accept its legal notice; site not commissioned'; fi
+    if exists "$claim" || exists "$policy" || exists "$site/site-id" || exists "$site/site-render"; then
+        verify; cmp -s -- "$policy" "$tmp" || fail 'refusing a different owner, notice or policy on an existing site'; exit 0
+    fi
+    sha256sum < "$tmp" > "$stamp"; chmod 0400 "$tmp" "$stamp"
+    ln -T -- "$stamp" "$claim"; rm -- "$stamp"; sync -f "$inputs"
+    ln -T -- "$tmp" "$policy"; rm -- "$tmp"; sync -f "$site"
+    verify
+else
+    verify
+    if [[ $1 == value ]]; then
+        case $3 in
+            owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+            planka-terms) tail -n +5 -- "$policy";;
+            qbt-legal) [[ $legal == true ]] || fail 'qBittorrent notice not accepted by site operator'; printf true;;
+            *) fail 'unknown policy field';;
+        esac
+    fi
+fi
