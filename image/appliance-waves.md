@@ -30,7 +30,6 @@ umask 077
 export TMPDIR="$out/tmp"
 mkdir -p "$TMPDIR" "$out/oci"
 graph=graph/appliance/p0-debian13-amd64
-./gradlew --offline --max-workers=2 :compiler:slice:installDist :runtime:installDist
 printf '{"auths":{}}\n' > "$out/public-registry-auth.json"
 jq -r '.services | to_entries[] | [.key,.value.source] | @tsv' release/p0-appliance-wave4.json > "$out/oci-pins.tsv"
 while IFS="$(printf '\t')" read -r name ref; do

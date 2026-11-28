@@ -17,7 +17,6 @@ Use the Debian base tar in [the seed guide](appliance-seed.md). Build from exact
 
 ```sh
 umask 077
-./gradlew --offline --max-workers=2 :compiler:slice:installDist :runtime:installDist
 image/build-profile.sh image release/p0-appliance-wave9.json graph/appliance/p0-debian13-amd64 \
     "$oci" 9 "$out/wave9" "$base_tar" "$epoch"
 python3 image/test-qbittorrent-ovmf.py "$out/wave9/p0-debian13.qcow2" "$out/wave9/bundle" \

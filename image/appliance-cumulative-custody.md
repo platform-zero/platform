@@ -6,17 +6,17 @@ Wave 8 preserves all wave-7 pins and adds `private-openbao` and `reference-kopia
 
 ## Operator actions, not boot-time secrets
 
-OpenBao starts a no-network production-mode TLS/Raft listener and can be admitted while sealed. The guest prepares a local CA, TLS server identity, and an empty private Raft directory; it does not initialize or unseal the service. An operator must initialize via verified local TLS, arrange off-guest custody of the shares, and unseal again after every daemon restart (including a deployment restart). Do not use a logged console for plaintext initialization output. Use a private operator session/channel, or configure native encryption of initial shares and bootstrap token for the designated custodians. Use the bootstrap root token only to set up scoped access, then revoke it. The proof uses disposable 2-of-3 shares and a scoped cubbyhole token; it is not a production quorum, a custodial-distribution procedure, a routed endpoint, or an OIDC issuer.
+OpenBao starts a no-network production-mode TLS/Raft listener and can start while sealed. The guest prepares a local CA, TLS server identity, and an empty private Raft directory; it does not initialize or unseal the service. An operator must initialize via verified local TLS, arrange off-guest custody of the shares, and unseal again after every daemon restart (including a deployment restart). Do not use a logged console for plaintext initialization output. Use a private operator session/channel, or configure native encryption of initial shares and bootstrap token for the designated custodians. Use the bootstrap root token only to set up scoped access, then revoke it. The proof uses disposable 2-of-3 shares and a scoped cubbyhole token; it is not a production quorum, a custodial-distribution procedure, a routed endpoint, or an OIDC issuer.
 
-Guest initialization imports Kopia and creates its repository directory. A `kopia.task` is not a systemd unit and cannot satisfy a daemon dependency. In the guest, a local root operator invokes `/opt/p0/bin/p0-runtime kopia` as a one-shot fixed command. It uses the active bundle and holds the site lock while doing repository work. It refuses a missing ownership record or a wrong/missing image cache; use appliance boot to reconcile the cache, not a data command. It accepts only these inputs:
+Guest initialization imports Kopia and creates its repository directory. A `kopia.task` is not a systemd unit and cannot satisfy a daemon dependency. In the guest, a local root operator invokes `/opt/p0/bin/p0-runtime kopia` as a one-shot fixed command. It uses the active bundle and holds the site lock while doing repository work. The task runs the selected image with `--pull=never`; appliance boot imports missing images. It accepts only these inputs:
 
 | Command | Standard input and result |
 |---|---|
-| `kopia init` | 64 lower-case hex characters and a newline, then EOF. Refuses a nonempty repository. |
-| `kopia snapshot` | Same credential line followed by 1 byte–1 MiB of input, then EOF. Prints the new native snapshot root object ID. |
-| `kopia restore OBJECT_ID` | Same credential line, then EOF. Connects read-only, verifies the selected object's membership and all snapshot bytes, and outputs restored bytes only after a successful restore. |
+| `kopia init` | 64 lower-case hex characters and a newline, then EOF. Calls native Kopia repository creation. |
+| `kopia snapshot` | Same credential line followed by the payload bytes through EOF. Prints the new native snapshot root object ID. |
+| `kopia restore OBJECT_ID` | Same credential line, then EOF. Connects read-only and asks Kopia to restore the object. Returns the file bytes after a successful restore. |
 
-Pass the credential from off-guest custody via a private input channel; do not put it in an argument, environment assignment, journal, or open terminal transcript. Keep the object ID and credential outside the age archive and use an explicit private destination for restore output. The runtime does not retain plaintext input, credentials or config on P0SITE; the task uses ephemeral `/run` scratch and a bounded no-network, non-root container. Repository walks are limited to 8,192 entries and 128 MiB at invocation. This is a bounded local fixture for single payload snapshots, not a default backup scheduler or full-volume/retention policy. An interrupted repository initialization is not retried implicitly.
+Pass the credential from off-guest custody via a private input channel; do not put it in an argument, environment assignment, journal, or open terminal transcript. Keep the object ID and credential outside the age archive and use an explicit private destination for restore output. The runtime does not retain plaintext input, credentials or config on P0SITE; the task uses ephemeral `/run` scratch and a bounded no-network, non-root container. Input and restored files must fit in the guest’s temporary storage. The task handles one payload per snapshot; it is not a backup scheduler or full-volume retention policy. An interrupted repository initialization is not retried implicitly.
 
 ## Repeat the focused proof
 
@@ -24,7 +24,6 @@ For an optional no-NIC functional and recovery run, use the Debian base and priv
 
 ```sh
 umask 077
-./gradlew --offline --max-workers=2 :compiler:slice:installDist :runtime:installDist
 image/build-profile.sh image release/p0-appliance-wave8.json graph/appliance/p0-debian13-amd64 \
     "$oci" 8 "$out/wave8" "$base_tar" "$epoch"
 python3 image/test-appliance-custody-ovmf.py "$out/wave8/p0-debian13.qcow2" \

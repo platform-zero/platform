@@ -1,5 +1,5 @@
 [Unit]
-Description=Apply a signed P0 bundle from the site inbox
+Description=Apply the P0 bundle from the site inbox
 Requires=p0-appliance.service
 After=p0-appliance.service
 ConditionPathExists=/var/lib/p0/inbox/bundle.json

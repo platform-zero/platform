@@ -6,8 +6,9 @@ The `p0-debian13-amd64` profile is Caddy and Valkey only. Caddy serves a compile
 
 Use Java 21, `skopeo`, and `jq` for release preparation. Choose an existing private disk-backed `$out` directory (`umask 077`); do not use a tmpfs for the base tar, OCI archives, or image builds. For unprivileged QCOW2 assembly on Debian 13, use `fakeroot`, `squashfs-tools`, `fdisk` (`sfdisk`), `dosfstools`, `grub-common`, `grub-efi-amd64-bin`, `mtools`, and `qemu-utils`. Pin builder tool versions as well as the reviewed base tar containing the kernel and matching live-boot initrd. To prepare a new base, the separate `build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR` recipe needs a root-capable amd64 Debian **build environment** with `mmdebstrap` and the Debian archive keyring; assembly from a pinned tar does not run that recipe or need host privileges. Write the base tar to a disk-backed build volume (for example `/var/tmp` on a build VM with a small `/tmp` tmpfs); the recipe stages the Debian tree and initramfs next to the output. Record the `trixie` and `trixie-security` snapshot timestamps, exact input checksums, epoch and tool versions. The checked-in OCI pins are selected linux/amd64 manifests and image IDs from `release/downloaded-candidate-inventory.json`, not tags or an index digest.
 
+`build-profile.sh` first runs Gradle’s `installDist` offline so it uses the compiler from this checkout and, in image mode, the matching runtime. With an empty dependency cache, first run `./gradlew :compiler:slice:installDist :runtime:installDist` with network access. Neither invocation runs the test suite.
+
 ```sh
-./gradlew :compiler:slice:installDist :runtime:installDist
 profile=release/p0-debian13-amd64.json
 graph=graph/appliance/p0-debian13-amd64
 mkdir -p "$out/oci"

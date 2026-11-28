@@ -14,8 +14,12 @@ esac
 mode=$1 profile=$2 graph=$3 oci=$4 sequence=$5 output=$6
 [[ ! -e $output && ! -L $output && $output != */ ]] || { echo 'output must be a new directory' >&2; exit 2; }
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-compiler=$here/../compiler/slice/build/install/p0-slice-compiler/bin/p0-slice-compiler
-runtime=$here/../runtime/build/install/p0-runtime
+repo=$here/..
+tasks=(:compiler:slice:installDist)
+if [[ $mode == image ]]; then tasks+=(:runtime:installDist); fi
+"$repo/gradlew" -p "$repo" --offline "${tasks[@]}"
+compiler=$repo/compiler/slice/build/install/p0-slice-compiler/bin/p0-slice-compiler
+runtime=$repo/runtime/build/install/p0-runtime
 umask 077
 work=$(mktemp -d --tmpdir="$(dirname -- "$output")" .p0-profile.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT

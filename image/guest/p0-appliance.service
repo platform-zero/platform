@@ -1,5 +1,5 @@
 [Unit]
-Description=Admit and start the P0 appliance slice
+Description=Start the P0 appliance slice
 RequiresMountsFor=/var/lib/p0
 
 [Service]
