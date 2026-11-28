@@ -1,2 +1,2 @@
-# A site disk is provisioned separately; the runtime fails closed if it is not mounted.
+# A site disk is provisioned separately; canonical services require it.
 LABEL=P0SITE /var/lib/p0 ext4 defaults,nodev,nosuid,nofail,x-systemd.device-timeout=15s 0 2

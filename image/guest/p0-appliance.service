@@ -1,13 +1,10 @@
 [Unit]
-Description=Start the P0 appliance slice
-RequiresMountsFor=/var/lib/p0
+Description=Canonical VM services started
+Requires=p0-site-prepare.service
+After=p0-site-prepare.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/opt/p0/bin/p0-runtime boot
-TimeoutStartSec=15min
+ExecStart=/usr/bin/echo "P0-CANONICAL started"
 StandardOutput=journal+console
-
-[Install]
-WantedBy=multi-user.target

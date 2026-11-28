@@ -1,0 +1,10 @@
+[Unit]
+Description=Provision the canonical VM site and import local OCI images
+RequiresMountsFor=/var/lib/p0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/p0/prepare-site
+TimeoutStartSec=5min
+UMask=0077
