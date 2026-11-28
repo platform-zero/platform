@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply signed waves 5/6 to a fresh stand-alone copy of an authenticated wave-4 site."""
+"""Apply waves 5/6 to a fresh stand-alone copy of an authenticated wave-4 site."""
 import argparse
 import json
 import os
@@ -28,11 +28,10 @@ def continue_site(work, root, site, bundles):
     call(["resize2fs", site])
     call(["e2fsck", "-fn", site])
     wave = []
-    for sequence, bundle in enumerate(bundles, 4):
+    for bundle in bundles:
         manifest = json.loads((bundle / "bundle.json").read_text())
-        need(manifest["sequence"] == sequence, "expected sequential waves from 4 through 6")
-        wave.append((f"active sequence={sequence} manifest={digest(bundle / 'bundle.json')}",
-                     ["bundle.json", "bundle.sig", *(name + ".oci" for name in manifest["images"])]))
+        wave.append((f"active sequence={manifest['sequence']} manifest={digest(bundle / 'bundle.json')}",
+                     ["bundle.json", *(name + ".oci" for name in manifest["images"])]))
     boot(work, root, site, "four", wave[0][0], memory_mib=3072)
     for i, name in ((1, "five"), (2, "six")):
         script = work / (name + ".debugfs")

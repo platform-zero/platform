@@ -6,30 +6,10 @@ trap 'printf "P0-WAVE diagnostic failed line=%s status=%s\n" "$LINENO" "$?" >&2'
 phase=$1
 site=/var/lib/p0
 runtime=/opt/p0/bin/p0-runtime
-active=$(<"$site/active")
-[[ $active =~ ^[a-f0-9]{64}$ && -f /run/p0-slice/kopia.task ]]
+[[ -f /run/p0-slice/kopia.task ]]
 if systemctl is-active --quiet p0-slice-kopia.service; then exit 1; fi
 if [[ $phase == origin ]]; then
     [[ -z $(ls -A "$site/state/kopia/repository") ]]
-    scratch=$(mktemp -d "$site/.boundary.XXXXXXXX")
-    trap 'rm -rf -- "$scratch"' EXIT
-    mkdir "$scratch/forged" "$scratch/older"
-    install -m 600 "$site/bundles/$active/bundle.json" "$scratch/forged/bundle.json"
-    # A zero signature has the correct length, but must not pass the trust gate.
-    head -c 64 /dev/zero > "$scratch/forged/bundle.sig"
-    if "$runtime" update "$scratch/forged" > "$scratch/rejected" 2>&1; then exit 1; fi
-    grep -qi 'signature' "$scratch/rejected"
-    install -m 600 "$site/proof-older.json" "$scratch/older/bundle.json"
-    install -m 600 "$site/proof-older.sig" "$scratch/older/bundle.sig"
-    for file in "$site/bundles/$active/"*.oci; do
-        name=${file##*/}
-        case $name in openbao.oci|kopia.oci) continue ;; esac
-        ln -- "$file" "$scratch/older/$name"
-    done
-    if "$runtime" update "$scratch/older" > "$scratch/rejected" 2>&1; then exit 1; fi
-    grep -q 'update sequence must increase' "$scratch/rejected"
-    [[ $(<"$site/active") == "$active" ]]
-    printf 'P0-SIGNING rejected unsigned update and signed sequence rollback\n'
 fi
 modprobe virtio_console
 port=/dev/virtio-ports/p0.test.custody

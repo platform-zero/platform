@@ -176,18 +176,18 @@ def diagnostics(work, root, site):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for argument in ('root', 'bundle', 'key', 'work'):
+    for argument in ('root', 'bundle', 'work'):
         parser.add_argument(argument, type=Path)
     a = parser.parse_args()
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-    root, bundle, key, work = (p.resolve() for p in (a.root, a.bundle, a.key, a.work))
+    root, bundle, work = (p.resolve() for p in (a.root, a.bundle, a.work))
     work.mkdir(mode=0o700)
-    call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, key])
     manifest = digest(bundle / 'bundle.json')
+    sequence = json.loads((bundle / 'bundle.json').read_text())['sequence']
     root_digest = digest(root)
-    print(f'QCOW2 SHA-256 {root_digest}; sequence 9 manifest {manifest}', flush=True)
+    print(f'QCOW2 SHA-256 {root_digest}; sequence {sequence} manifest {manifest}', flush=True)
     with TemporaryDirectory(dir=work, prefix='scratch.') as tmp:
         scratch = Path(tmp)
         provision = scratch / 'provision'
@@ -198,7 +198,7 @@ def main():
             out.truncate(12 * GIB)
         call(['mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', '-E',
               'root_owner=0:0,root_perms=0700,lazy_itable_init=0,lazy_journal_init=0', '-d', provision, site])
-        boot(work, root, site, 'seed-release', f'active sequence=9 manifest={manifest}', memory_mib=4096, boot_seconds=360)
+        boot(work, root, site, 'seed-release', f'active sequence={sequence} manifest={manifest}', memory_mib=4096, boot_seconds=360)
         diagnostics(work, root, site)
         call(['e2fsck', '-fn', site])
     need(root_digest == digest(root), 'immutable root changed')

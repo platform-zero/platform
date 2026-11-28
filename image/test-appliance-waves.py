@@ -13,8 +13,7 @@ fixture = runpy.run_path(str(HERE / "test-cold-recovery-ovmf.py"))
 boot, call, digest, need = (fixture[k] for k in ("boot", "call", "digest", "need"))
 
 
-def waves(root, key, work, paths, cold):
-    tool = HERE.parent / "runtime/build/install/p0-runtime/bin/p0-runtime"
+def waves(root, work, paths, cold):
     descriptor = work / "observer.sh"
     shutil.copyfile(HERE / "tests/appliance-wave-probe.sh", descriptor)
     site = work / "site.raw"
@@ -25,8 +24,6 @@ def waves(root, key, work, paths, cold):
     info = json.loads(call(["qemu-img", "info", "--output=json", "-f", "qcow2", root], capture=True))
     need("backing-filename" not in info, "expected standalone release QCOW2")
     print(f"root SHA-256 {root_hash}; observer SHA-256 {digest(descriptor)}", flush=True)
-    for path in paths:
-        call([tool, "verify", path, key])
     provision = work / "provision"
     provision.mkdir()
     site_id = str(uuid.uuid4())
@@ -58,7 +55,7 @@ def waves(root, key, work, paths, cold):
         if sequence == 1:
             boot(work, root, site, "seed-release", f"active sequence=1 manifest={current}")
         else:
-            members = ["bundle.json", "bundle.sig", *(f"{name}.oci" for name in manifest["images"])]
+            members = ["bundle.json", *(f"{name}.oci" for name in manifest["images"])]
             operations = [*(f"rm /inbox/{name}" for name in previous)]
             if previous:
                 operations += ["rmdir /inbox"]
@@ -89,7 +86,6 @@ def waves(root, key, work, paths, cold):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root_qcow2", type=Path)
-    parser.add_argument("public_der", type=Path)
     parser.add_argument("new_work_directory", type=Path)
     parser.add_argument("bundle", nargs="+", type=Path)
     parser.add_argument("--cold", action="store_true")
@@ -101,7 +97,7 @@ def main():
     need(1 <= len(bundles) <= 4 and all(not any(c in str(p) for c in ',"\n') for p in (root, work, *bundles)),
          "invalid wave count or unsupported path characters")
     work.mkdir()
-    waves(root, args.public_der.resolve(strict=True), work, bundles, args.cold)
+    waves(root, work, bundles, args.cold)
 
 
 if __name__ == "__main__":

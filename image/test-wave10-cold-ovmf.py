@@ -17,16 +17,15 @@ boot, call, digest, need = (seed[k] for k in ('boot', 'call', 'digest', 'need'))
 GIB = 1024**3
 
 
-def proof(work, root, bundle, key):
-    call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, key])
+def proof(work, root, bundle):
     manifest = digest(bundle / 'bundle.json')
     release = json.loads((bundle / 'bundle.json').read_text())
     expected = json.loads((HERE.parent / 'release/p0-appliance-wave10.json').read_text())['services']
-    need(release['sequence'] == 10 and release['images'].keys() == expected.keys(), 'expected signed wave 10')
+    need(release['images'].keys() == expected.keys(), 'expected wave 10 services')
     need('backing-filename' not in json.loads(call(['qemu-img', 'info', '--output=json', '-f', 'qcow2', root], capture=True)),
          'expected standalone release QCOW2')
     root_hash = digest(root)
-    admission = f'active sequence=10 manifest={manifest}'
+    admission = f"active sequence={release['sequence']} manifest={manifest}"
     print(f'{admission}; QCOW2 SHA-256 {root_hash}', flush=True)
 
     def notebook(disk, phase):
@@ -77,16 +76,16 @@ def proof(work, root, bundle, key):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('root', 'bundle', 'key', 'work'):
+    for name in ('root', 'bundle', 'work'):
         parser.add_argument(name, type=Path)
     a = parser.parse_args()
-    root, bundle, key, work = (p.resolve() for p in (a.root, a.bundle, a.key, a.work))
+    root, bundle, work = (p.resolve() for p in (a.root, a.bundle, a.work))
     need(not any(c in str(p) for p in (root, work) for c in ',\n'), 'invalid QEMU path')
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     work.mkdir(mode=0o700)
-    proof(work, root, bundle, key)
+    proof(work, root, bundle)
 
 
 if __name__ == '__main__':

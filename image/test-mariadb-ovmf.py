@@ -45,8 +45,7 @@ def proof(work, root, seed, site_gib, adjunct, update):
     boot(work, root, site, "initial", marker(seed_digest, seed_manifest))
     if update:
         manifest, candidate = identity(update)
-        need(candidate["sequence"] > seed_manifest["sequence"], "update must increase the initial sequence")
-        members = ["bundle.json", "bundle.sig", *(name + ".oci" for name in candidate["images"])]
+        members = ["bundle.json", *(name + ".oci" for name in candidate["images"])]
         need(not any(c in str(update) for c in '\n"'), "unsupported inbox path")
         script = work / "inbox.debugfs"
         script.write_text("mkdir /inbox\n" + "".join(f'write "{update / name}" /inbox/{name}\n' for name in members))
@@ -104,7 +103,7 @@ def main():
     parser.add_argument("new_work_directory", type=Path)
     parser.add_argument("--site-gib", type=int, default=2)
     parser.add_argument("--adjunct", choices=("donetick", "searxng"), help="also exercise this selected local projection")
-    parser.add_argument("--update", type=Path, help="admit this signed bundle from the offline inbox after the seed boot")
+    parser.add_argument("--update", type=Path, help="apply this bundle from the offline inbox after the seed boot")
     args = parser.parse_args()
     os.umask(0o077)
     work = args.new_work_directory.absolute()

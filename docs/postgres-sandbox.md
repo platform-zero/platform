@@ -18,10 +18,10 @@ The Docker registry TLS API returned index digest `sha256:05aa77262db9277fde6374
 4. Two additional main-container teardown/reinstall cycles against its retained `data/` succeeded; each queried `1:first`, repeated the idempotent fake write, then stopped and removed the container. The private `podman ps -a` was empty and `ss` showed **no** listeners at either test port afterward.
 5. The independently opt-in **real** `PostgresRealIntegrationTest` completed successfully: fixed SQL write/query, consistent dump, hash verification, separate restore with the original row plus a new row isolated from the primary, and two teardown/reinstall cycles. Its retained 1,941-byte backup at `backup/postgres-fixture/it84k95pnrtx/backup.dump` has SHA-256 `9c9a586059a242edf96237467aeb39eb4875bafc4069560e426dcbcf12dfff98`. It left no active sandbox container or listener. Neither the fake secret nor any mapped PostgreSQL data directory was automatically deleted.
 
-Opt in **only** after reviewing owner-only roots, the preloaded immutable image and unused loopback ports:
+For the optional native test, use the isolated owner-only roots, preloaded immutable image, and unused loopback ports:
 
 ```sh
-P0V3_POSTGRES_SANDBOX_INTEGRATION=1 JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 GRADLE_USER_HOME=/mnt/media/p0-v3/cache/gradle-user ./gradlew test --tests 'net.datamancy.platform.PostgresRealIntegrationTest' --offline --rerun-tasks
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 GRADLE_USER_HOME=/mnt/media/p0-v3/cache/gradle-user ./gradlew nativeIntegrationTest --tests 'net.datamancy.platform.PostgresRealIntegrationTest' --offline --rerun-tasks
 ```
 
 Ordinary `clean check` uses fake Podman commands and deliberately skips this real test. The database operations use the official image's container-local Unix socket; `ss` verifies **loopback binding**, but no separate host TCP/password client was accepted. Backup covers **one test database only**, not global roles, other databases, replication slots, WAL archiving or a production retention policy. Restored data is retained in an isolated target; no in-place production restore was attempted. This does **not** imply installed/accepted `postgres-ssd`, any other inventory component, or either required full-stack clean install/restore: **0/2**.

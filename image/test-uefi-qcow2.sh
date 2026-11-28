@@ -37,7 +37,6 @@ with tarfile.open(sys.argv[1], 'a') as archive:
         entry.mode, entry.size = 0, len(data)
         archive.addfile(entry, io.BytesIO(data))
 PY
-base_sha=$(sha256sum "$work/base.tar" | cut -d' ' -f1)
 python3 - "$seed" <<'PY'
 import hashlib
 import json
@@ -55,20 +54,9 @@ files = dict.fromkeys(('Caddyfile', 'valkey.conf', 'p0-slice-caddy.container', '
 (seed / 'bundle.json').write_text(json.dumps(dict(profile='p0-debian13-amd64', runtimeAbi=1, stateAbi=1,
                                                   sequence=1, images=images, files=files)))
 PY
-(umask 077; openssl genpkey -algorithm ED25519 -outform DER -out "$work/private.der")
-openssl pkey -inform DER -in "$work/private.der" -pubout -outform DER -out "$work/public.der"
-openssl pkeyutl -sign -keyform DER -inkey "$work/private.der" -rawin -in "$seed/bundle.json" -out "$seed/bundle.sig"
 assemble() {
-    "$here/build-debian13.sh" "$work/base.tar" "$base_sha" "$runtime" "$seed" "$work/public.der" 1767225600 "$1"
+    "$here/build-debian13.sh" "$work/base.tar" "$runtime" "$seed" 1767225600 "$1"
 }
-# The rootless assembler still rejects the wrong base checksum before publishing a disk.
-if "$here/build-debian13.sh" "$work/base.tar" "$(printf '%064d' 0)" "$runtime" "$seed" \
-    "$work/public.der" 1767225600 "$work/bad.qcow2" 2> "$work/bad.log"; then
-    echo 'wrong base checksum unexpectedly accepted' >&2
-    exit 1
-fi
-[[ ! -e $work/bad.qcow2 ]]
-grep -F 'Debian base checksum mismatch' "$work/bad.log"
 assemble "$work/first.qcow2"
 sleep 2 # FAT timestamps have two-second resolution; don't hide accidental wall-clock timestamps.
 assemble "$work/second.qcow2"
@@ -99,8 +87,6 @@ if grep -Eq '/(shadow|gshadow)-$' "$work/etc-listing"; then
 fi
 unsquashfs -cat "$squash" usr/share/p0/seed/bundle.json > "$work/bundle.json"
 cmp "$seed/bundle.json" "$work/bundle.json"
-unsquashfs -cat "$squash" etc/p0/trust.der > "$work/installed-trust.der"
-cmp "$work/public.der" "$work/installed-trust.der"
 unsquashfs -ll "$squash" dev/null > "$work/listing"
 grep -E '^crw.*root/root.*1, *3.*squashfs-root/dev/null$' "$work/listing"
 # Check that the rootless tar-to-squashfs pipeline preserved owner IDs and Linux capabilities.

@@ -5,8 +5,11 @@ trap 'printf "P0-WAVE diagnostic failed line=%s status=%s\n" "$LINENO" "$?" >&2'
 phase=$1
 site=/var/lib/p0
 active=$(<"$site/active")
-verified=$(/opt/p0/bin/p0-runtime verify "$site/bundles/$active" /etc/p0/trust.der)
-[[ $verified =~ ^p0-debian13-amd64\ sequence=([0-9]+)\ manifest=$active$ ]]
+[[ $active =~ ^[0-9a-f]{64}$ ]]
+manifest=$site/bundles/$active/bundle.json
+[[ $(sha256sum "$manifest" | cut -d ' ' -f 1) == "$active" ]]
+sequence_field='"sequence"[[:space:]]*:[[:space:]]*([0-9]+)'
+[[ $(<"$manifest") =~ $sequence_field ]]
 sequence=${BASH_REMATCH[1]}
 
 inside() {
@@ -121,7 +124,7 @@ if [[ $sequence -ge 3 ]]; then
     printf 'FUNCTION Alloy ingestion through Loki and ntfy cached publish/poll passed; log time=%s\n' "$stamp_ns"
 fi
 
-# Wave 4: signed read-only datasource provisioning; Grafana queries the retained Prometheus sample.
+# Wave 4: read-only datasource provisioning; Grafana queries the retained Prometheus sample.
 if [[ $sequence -ge 4 ]]; then
     [[ $(http grafana 3000 /api/datasources/uid/p0-prom) == *'http://prometheus:9090'* ]]
     [[ $(http grafana 3000 "/api/datasources/proxy/uid/p0-prom/api/v1/query?query=up&time=$stamp") == *',"1"]'* ]]

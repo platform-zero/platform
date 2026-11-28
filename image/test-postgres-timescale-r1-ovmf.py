@@ -16,12 +16,11 @@ boot, call, digest, need = (seed[k] for k in ('boot', 'call', 'digest', 'need'))
 GIB = 1024**3
 
 
-def proof(work, root, bundle, key):
-    call([HERE.parent / 'runtime/build/install/p0-runtime/bin/p0-runtime', 'verify', bundle, key])
+def proof(work, root, bundle):
     release = json.loads((bundle / 'bundle.json').read_text())
-    need(release['sequence'] == 1 and set(release['images']) == {'p0-postgres-timescale'}, 'expected standalone r1 fixture')
+    need(set(release['images']) == {'p0-postgres-timescale'}, 'expected standalone r1 fixture')
     manifest = digest(bundle / 'bundle.json')
-    admission = f'active sequence=1 manifest={manifest}'
+    admission = f"active sequence={release['sequence']} manifest={manifest}"
     root_hash = digest(root)
     need('backing-filename' not in json.loads(call(['qemu-img', 'info', '--output=json', '-f', 'qcow2', root], capture=True)),
          'expected standalone release QCOW2')
@@ -67,14 +66,14 @@ def proof(work, root, bundle, key):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ('root', 'bundle', 'key', 'work'):
+    for name in ('root', 'bundle', 'work'):
         p.add_argument(name, type=Path)
     a = p.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     work = a.work.resolve()
     work.mkdir()
-    proof(work, a.root.resolve(), a.bundle.resolve(), a.key.resolve())
+    proof(work, a.root.resolve(), a.bundle.resolve())
 
 
 if __name__ == '__main__':

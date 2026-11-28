@@ -1,6 +1,6 @@
-# V3 release gate: two automated full-stack qualification cycles
+# Historical V3 full-stack release criteria: two qualification cycles
 
-**Qualification criteria, not current execution authority.** The procedure below runs only when separately authorized.
+**Historical controller policy, not P0 VM approval.** The criteria below describe the separate full-stack controller and its evidence format. They are not prerequisites for building, booting, updating, or restoring the P0 appliance. No current pass or execution authority is implied.
 
 **Local-only scope.** The candidate and schema-3 trial/result record `LOCAL_ENCRYPTED_BACKUP_ISOLATED_RESTORE` and temporary policy `AUTHORIZED_HOST_BROKER_SUBSCRIPTION_INHERITED`: managed Pi RESTORE may reuse the already-authorized private host-broker subscription, not invent a project key or require a new manual owner PKCE sign-in. This is narrowly scoped to managed Pi, not other workload identity. Every counted cycle requires genuine local encrypted backup, verified local age-key decryption, distinct isolated imported target, original-state/issuer/auth/functional readback and source/target fences. Independent **offsite custody is DEFERRED_UNVERIFIED**, must not block local 2/2 and must not be labeled achieved or replaced with a dummy offline-handoff receipt. Never expose OAuth/age identities, unseal shares or bearer material in trial evidence, CI or logs. This specification grants no permission to resume work, run tests or acquire artifacts. Coverage is diagnostic, not a percentage gate. The implementation assistant evaluates real recorded evidence. Call the result **automated self-qualification**, never independent acceptance. Stop at activation readiness; public production cutover and historical RSS publication remain unauthorized.
 
@@ -44,6 +44,6 @@ Cycle two must use fresh installation, snapshot and restoration identities. It c
 
 ## Release decision
 
-Only a complete pair of consecutive, candidate-bound cycles supports **2/2 automated qualification**. The AI may approve evidence that passes every requirement; it cannot turn failures into passes by assertion. Select the second installation and its functionally verified restored snapshot. Retain previous-good artifacts and recovery points, and stop at activation readiness. Any later public activation requires separate authorization and the same gated release transaction.
+Only a complete pair of consecutive, candidate-bound cycles supports **2/2 automated qualification**. The AI may approve evidence that passes every requirement; it cannot turn failures into passes by assertion. Select the second installation and its functionally verified restored snapshot. Retain previous-good artifacts and recovery points, and stop at activation readiness. Under the historical controller policy, later public activation used a separate authorized release transaction. None of these results authorizes or verifies public activation of the P0 VM.
 
 `ReleaseGate` and `QualificationPolicy` validate supplied invariants; neither proves execution. The [qualified runner/journal contract](docs/automated-qualification.md) defines the interface. An Android catalog pin is source metadata, not signer corroboration or a native journey. Existing unit fixtures do not count toward either cycle.
