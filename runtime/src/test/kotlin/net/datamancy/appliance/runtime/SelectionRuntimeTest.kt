@@ -190,7 +190,9 @@ class SelectionRuntimeTest {
         Files.delete(site.resolve("state-owners/kopia"))
         assertFailsWith<IllegalArgumentException> { runtime.kopia("init", null) }
         assertFalse(Files.exists(site.resolve("state-owners/kopia")))
-        assertFailsWith<IllegalArgumentException> { runtime.update(build("drop-kopia", release(2, mapOf("parent" to parent)))) }
+        runtime.update(build("drop-kopia", release(2, mapOf("parent" to parent))))
+        assertEquals("Kopia is not in the active signed release",
+            assertFailsWith<IllegalArgumentException> { runtime.kopia("init", null) }.message)
     }
 
     @Test fun measuredArchiveBytesAreExactBoundedAndAbiScoped() = fixture {
@@ -256,8 +258,20 @@ class SelectionRuntimeTest {
         assertTrue(events.take(2) == listOf("stop:child", "stop:parent"))
         assertFalse(Files.exists(units.resolve(ApplianceSelection.unit("child"))))
         events.clear()
-        assertFailsWith<IllegalArgumentException> { runtime.update(build("remove-state", release(4, mapOf("other" to process("other"))))) }
-        assertTrue(events.isEmpty())
+        val data = Files.writeString(site.resolve("state/parent/data"), "retained")
+        val marker = Files.readString(site.resolve("state-owners/parent"))
+        runtime.update(build("remove-state", release(4, mapOf("other" to process("other")))))
+        assertEquals(setOf("other"), running)
+        assertEquals("retained", Files.readString(data))
+        assertEquals(marker, Files.readString(site.resolve("state-owners/parent")))
+        val changed = parent.copy(process = parent.process!!.copy(arguments = listOf("--changed")))
+        assertFailsWith<IllegalArgumentException> {
+            runtime.update(build("different-owner", release(5, mapOf("parent" to changed))))
+        }
+        assertEquals(setOf("other"), running)
+        runtime.update(build("reselect-state", release(5, mapOf("parent" to parent))))
+        assertEquals(setOf("parent"), running)
+        assertEquals("retained", Files.readString(data))
     }
 
     private fun release(sequence: Long, selected: Map<String, SelectedService>): SliceBundle {

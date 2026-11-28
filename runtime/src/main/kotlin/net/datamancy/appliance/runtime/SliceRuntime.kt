@@ -154,6 +154,8 @@ internal class SliceRuntime(
                 "$id: state ownership cannot change in place"
             }
             if (!ApplianceSelection.ownsState(id, spec)) continue
+            // Typed owners remain bound by their on-disk marker while deselected.
+            if (next == null && spec.process != null) continue
             val image = before.images.getValue(id)
             val nextImage = after.images[id]
             require(next?.copy(revision = spec.revision) == spec && nextImage?.id == image.id && nextImage.manifest == image.manifest &&
