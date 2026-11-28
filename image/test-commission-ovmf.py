@@ -40,7 +40,7 @@ ROWS = re.compile(MARK + '(?:' + '|'.join((
     r'executable caddy (?:without-filecap|requires-filecap|unresolved)',
     r'custody openbao (?:not-ready|unverified|uninitialized-sealed|initialized-sealed|initialized-unsealed)',
     r'custody rss (?:no-handoff|native-disabled|unverified)',
-    r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session|erp-serving-cutover) (?:verified|failed|not-ready)',
+    r'native (?:owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session|erp-serving-cutover|portal-login-redirect) (?:verified|failed|not-ready)',
     fr'trace {UNIT} (?:erp-native-site-install|schema|mastodon-redis-bridge|erp-redis-bridge):[0-9]{{1,5}}',
     fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain|perf-event|async-io|cpu-affinity|rpk-config|cache-access|database|privilege|executable)',
     fr'file {NAME} (?:release|site|fresh-env|site-pki|site-render) (?:ok|missing|unsafe|retired)',
@@ -99,7 +99,7 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
                  and (args.expect_units != 135 or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
                       MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
                       MARK + 'native bookstack-grant verified', MARK + 'native qbittorrent-session verified',
-                      MARK + 'native erp-serving-cutover verified'} <= set(rows)),
+                      MARK + 'native erp-serving-cutover verified', MARK + 'native portal-login-redirect verified'} <= set(rows)),
                  f'{phase}: inconsistent readiness evidence; see {output}')
         else:
             need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
@@ -325,6 +325,21 @@ verify_erp
             observed = subprocess.run(['bash', '-c', program, 'bash', OBSERVER, case], capture_output=True)
             self.assertEqual((observed.returncode, observed.stdout, observed.stderr),
                              (int(case != 'valid'), b'', b''), case)
+
+    def test_portal_login_redirect_requires_private_pkce_issuer(self):
+        program = r'''
+source "$1"; site=/fixture
+edge_get() { [[ $1 == portal.p0.home.arpa && $3 == / ]] || return 1; printf '%s' "$reply"; }
+reply=$2; verify_portal_login_redirect
+'''
+        location = ('Location: https://auth.p0.home.arpa/realms/p0v3/protocol/openid-connect/auth?'
+                    'client_id=p0v3-edge&response_type=code&code_challenge_method=S256&code_challenge=' + 'x'*43)
+        good = 'HTTP/1.0 302 Found\r\n' + location + '\r\n\r\n'
+        for response in [good, good.replace('auth.p0.home.arpa', 'wrong.example'), good.replace('S256','plain'),
+                         good.replace('p0v3-edge','wrong'), good.replace('302','200'),
+                         good.replace(location, location + '\r\n' + location), 'HTTP/1.0 302 Found\r\n\r\n'+location]:
+            observed = subprocess.run(['bash','-c',program,'bash',OBSERVER,response], capture_output=True)
+            self.assertEqual((observed.returncode, observed.stdout, observed.stderr), (int(response != good), b'', b''))
 
     def test_guest_systemd_projection(self):
         probed = subprocess.run(['bash', '-c', '''

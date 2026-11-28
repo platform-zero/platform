@@ -245,6 +245,23 @@ bookstack_edges() {
         [[ $reply =~ ^HTTP/1\.[01]\ 200 && $reply == *'"data":['* && $reply == *'"total":'* ]]
     fi
 }
+# Public policy is the private issuer, not a hostname guessed from a redirect. No login or code redemption.
+verify_portal_login_redirect() {
+    local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+    local response line location='' query
+    response=$(edge_get portal.p0.home.arpa "$ca" /) || return 1
+    [[ $response =~ ^HTTP/1\.[01]\ 302[[:space:]] ]] || return 1
+    while IFS= read -r line; do
+        line=${line%$'\r'}; [[ -n $line ]] || break
+        if [[ ${line,,} == 'location: '* ]]; then
+            [[ -z $location ]] || return 1; location=${line#*: }
+        fi
+    done <<< "$response"
+    [[ $location == 'https://auth.p0.home.arpa/realms/p0v3/protocol/openid-connect/auth?'* && $location != *'#'* ]] || return 1
+    query="&${location#*\?}&"
+    [[ $query == *'&client_id=p0v3-edge&'* && $query == *'&response_type=code&'* &&
+       $query == *'&code_challenge_method=S256&'* && $query =~ \&code_challenge=[A-Za-z0-9_-]{43}\& ]]
+}
 verify_qbt() {
     local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt host=qbittorrent-native.p0.home.arpa
     local login=labowner secret auth reply sid header re='[Ss][Ee][Tt]-[Cc]ookie: QBT_SID_8080=([a-zA-Z0-9+/]{32});' ok=no
@@ -330,6 +347,10 @@ report_native() {
         if verify_erp; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
     printf '%s native erp-serving-cutover %s\n' "$prefix" "$state"
+    if [[ ${active[p0v3-vm-portal.service]-} == active && ${active[p0v3-vm-auth-gateway.service]-} == active ]]; then
+        if verify_portal_login_redirect; then state=verified; else state=failed; auth_ok=no; fi
+    else state=not-ready; fi
+    printf '%s native portal-login-redirect %s\n' "$prefix" "$state"
 }
 
 report_custody() {

@@ -1,0 +1,38 @@
+"""The inventory reports declarations (including missing coverage), never test passes."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+script = Path(__file__).resolve().parents[1] / 'scripts/guest-case-inventory.py'
+spec = importlib.util.spec_from_file_location('inventory', script)
+inv = importlib.util.module_from_spec(spec); spec.loader.exec_module(inv)
+
+
+class GuestCaseInventory(unittest.TestCase):
+    def test_real_selection_and_no_implicit_alias(self):
+        r = inv.report(inv.SELECTION, inv.MANIFEST, inv.SUITE)
+        self.assertEqual(r['kind'], 'declarations-only')
+        selected = json.loads(inv.SELECTION.read_bytes())['fragments']
+        self.assertEqual(sorted(p['ref'] for p in r['products'].values()), sorted(selected))
+        self.assertIn('keykeeper', r['otherManifestTargets'])
+        self.assertTrue(all(v['key'].startswith('openbao--') for v in r['products']['openbao']['cases']))
+
+    def test_missing_runner_phase_and_undeclared_product_are_not_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp); selection, manifest = d/'selection', d/'manifest'
+            selection.write_text(json.dumps({'schemaVersion': 1, 'fragments': ['v3/example/r1','v3/other/r1']}))
+            base = dict(serviceId='example', journey='workflow', surface='WEB', variant='BROWSER',
+                        runner='runner', adapter='adapter', runnerFiles=['asset'], implementedPhases=['INSTALL','RESTORE'])
+            (d/'runner').touch(); (d/'adapter').touch()
+            def check(row):
+                manifest.write_text(json.dumps(dict(schemaVersion=2, targets=[{'serviceId':'example'}], cases=[row])))
+                return inv.report(selection, manifest, d)
+            r = check(base)
+            self.assertEqual((r['matched'], r['variants'], r['bothPhasesWithFiles']), (1, 1, 0))
+            self.assertEqual(r['products']['example']['cases'][0]['missingFiles'], ['asset'])
+            self.assertEqual(r['products']['other']['cases'], [])
+            (d/'asset').touch(); self.assertEqual(check(dict(base, implementedPhases=[]))['bothPhasesWithFiles'], 0)
+            self.assertEqual(check(base)['bothPhasesWithFiles'], 1)
+            with self.assertRaises(ValueError): check(dict(base, runner='../elsewhere'))
