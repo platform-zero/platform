@@ -18,7 +18,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ovmf_test import boot, call, diagnostics, digest, filtered_console, need
+from ovmf_test import boot, boot_observer, call, diagnostics, digest, filtered_console, need
 
 OBSERVER = Path(__file__).resolve().parent / 'tests/commission-observer.sh'
 CREDENTIAL = 'p0-commission-v1'
@@ -140,7 +140,7 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
                     memory_mib=args.memory_mib, cpus=args.cpus, boot_seconds=seconds + 120 + allowance,
                     shutdown_seconds=args.shutdown_seconds, observer_seconds=seconds + 90 + allowance,
                     independent=True, serial_project=serial_project, site_format=site_format, import_credentials=imports,
-                    observer_args=words, public_credentials=credentials)
+                    observer_args=words, public_credentials=credentials, observer_uart=True)
     rows = (output / f'{phase}.serial.log').read_text().splitlines()
     need([line for line in rows if line.startswith(MARK + 'mount ')] == [f'{MARK}mount ok {uuid}'],
          f'{phase}: missing or wrong P0SITE mount witness; see {output}')
@@ -315,6 +315,11 @@ class WitnessTests(unittest.TestCase):
         self.assertNotIn(b'p0-site-prepare', unit)
         self.assertIn(b'ImportCredential=p0-commission-v1\n', unit)
         self.assertIn(b'commissioned 30 135 yes\n', unit)
+        self.assertIn(b'StandardOutput=journal+console\n', unit)
+        dedicated = diagnostics('unclaimed', OBSERVER, independent=True, observer_uart=True)
+        unit = base64.b64decode(dedicated[1].split('=', 3)[-1])
+        self.assertIn(b'After=var-lib-p0.mount\n', unit)
+        self.assertIn(b'Environment=P0_OBSERVER_UART=1\nStandardOutput=null\nStandardError=null\n', unit)
         self.assertNotIn(':' + CREDENTIAL + '=', ''.join(diagnostics('report', OBSERVER, import_credentials=(CREDENTIAL,))))
 
     def test_duplicate_evidence_and_initializer_replay_cannot_count_as_ready(self):
@@ -368,6 +373,90 @@ class WitnessTests(unittest.TestCase):
                 acpi.assert_called_once_with('qmp')
             self.assertEqual(serial.read_text().splitlines(), [unit, final, 'P0-TRANSPORT site-unmounted',
                                                               'P0-TRANSPORT system-power-off'])
+
+    def test_dedicated_observer_transport(self):
+        uuid = '12345678-1234-abcd-1234-123456789abc'
+        final = MARK + 'final unclaimed unclaimed site-is-unclaimed'
+        rows = [MARK + 'mount ok ' + uuid, MARK + 'selected 1 0 305']
+        rows += [f'{MARK}unit {name}.service {state} loaded inactive dead success 0 0 - dependency'
+                 for name, state in (('p0-site-prepare', 'failed'), ('p0-appliance', 'blocked'),
+                                     ('p0v3-vm-example', 'blocked'))]
+        rows += [MARK + 'check commissioning ok']
+        files = [f'{MARK}file sample-{i:03d} site missing' for i in range(305)]
+        shutdown = 'Unmounted var-lib-p0.mount /var/lib/p0.\nSystem Power Off\n'
+        bad_row = MARK + 'file missing/unsafe site ok DO-NOT-LOG'
+        args = argparse.Namespace(seconds=5, expect_units=1, without_commission=False,
+                                  prometheus_history=False, memory_mib=512, cpus=1, shutdown_seconds=1)
+        spawn = subprocess.Popen
+        for case, failure, acpi_calls in (
+            ('ok', None, 1), ('console-file', 'incomplete or mismatched evidence', 1),
+            ('duplicate', 'duplicate file evidence', 1), ('console-final', 'before observation', 0),
+            ('torn', 'truncated observer frame', 0), ('observer-shutdown', 'missing clean shutdown', 1),
+            ('qmp-fail', 'ACPI powerdown request failed', 1), ('nonzero', 'unclean QEMU shutdown', 0),
+            ('boot-timeout', 'observer timed out', 0), ('shutdown-timeout', 'ACPI shutdown timed out', 1),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                observer_rows = rows + (files[:-1] if case == 'console-file' else files)
+                if case == 'duplicate':
+                    observer_rows.append(files[-1])
+                body = '\n'.join([*observer_rows, bad_row, 'x' * 20000 + files[0]]) + '\n'
+                end = '' if case in ('console-final', 'nonzero', 'boot-timeout') else final
+                if case != 'torn' and end:
+                    end += '\n'
+                if case == 'observer-shutdown':
+                    end += shutdown
+                console_body = final + '\n' + files[-1] + '\nDO-NOT-LOG\n'
+                processes, fds = [], []
+
+                def fake_popen(cmd, **kwargs):
+                    fd, = kwargs['pass_fds']
+                    fds.append(fd)
+                    self.assertIn(f'file,id=observer,path=/proc/self/fd/{fd}', cmd)
+                    program = f'''\nimport os, time
+fd = {fd}
+body = {body.encode()!r}
+for i in range(0, len(body), 527):
+    os.write(fd, body[i:i+527])
+    if i == 0: os.write(1, {console_body.encode()!r})
+os.write(fd, {end.encode()!r})
+os.write(1, {(shutdown if case != 'observer-shutdown' else '').encode()!r})
+os.write(2, b'DO-NOT-LOG')
+if {case.endswith('timeout')!r}: time.sleep(30)
+raise SystemExit({int(case == 'nonzero')})
+'''
+                    p = spawn([sys.executable, '-c', program], **kwargs)
+                    processes.append(p)
+                    return p
+
+                def boot_fixture(w, _root, _disk, name, marker, _phase, **kwargs):
+                    self.assertTrue(kwargs['observer_uart'])
+                    return boot_observer([], w / 'qmp.sock', w / f'{name}.serial.log',
+                                         w / f'{name}.console.log', marker, 1, args.shutdown_seconds,
+                                         kwargs['serial_project'])
+
+                with (patch(__name__ + '.boot', side_effect=boot_fixture),
+                      patch('ovmf_test.subprocess.Popen', side_effect=fake_popen),
+                      patch('ovmf_test.powerdown', side_effect=ValueError('DO-NOT-LOG') if case == 'qmp-fail' else None) as acpi):
+                    if failure:
+                        with self.assertRaises(RuntimeError) as result:
+                            observe(args, out / 'root', out, out / 'site', uuid, 'unclaimed')
+                        self.assertIn(failure, str(result.exception))
+                        self.assertNotIn('DO-NOT-LOG', str(result.exception))
+                    else:
+                        self.assertEqual(observe(args, out / 'root', out, out / 'site', uuid, 'unclaimed'),
+                                         ('unclaimed', None))
+                    self.assertEqual(acpi.call_count, acpi_calls)
+                for p, fd in zip(processes, fds, strict=True):
+                    self.assertIsNotNone(p.returncode)
+                    self.assertTrue(p.stdout.closed)
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+                if case == 'ok':
+                    self.assertEqual((out / 'unclaimed.serial.log').read_text().splitlines(), rows + files + [final])
+                    self.assertEqual((out / 'unclaimed.console.log').read_text().splitlines(),
+                                     ['P0-TRANSPORT site-unmounted', 'P0-TRANSPORT system-power-off'])
+                self.assertTrue(all('DO-NOT-LOG' not in f.read_text() for f in out.iterdir()))
 
     def test_qbt_observer_requires_a_revocable_native_session(self):
         # A public dummy slot and fixed protocol transcripts exercise the observer, not the service.

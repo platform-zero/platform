@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import select
+import selectors
 import shlex
 import shutil
 import socket
@@ -37,24 +38,47 @@ def call(args, *, failure=None, capture=False, timeout=120):
     return result.stdout
 
 
-def powerdown(path):
+def powerdown(path, *, deadline=None):
     with socket.socket(socket.AF_UNIX) as conn:
+        def check_deadline():
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                need(remaining > 0, 'QMP timed out')
+                conn.settimeout(min(4, remaining))
+
         conn.settimeout(4)
+        check_deadline()
         conn.connect(str(path))
         with conn.makefile('rwb') as wire:
-            wire.readline()
+            pending = b''
+
+            def receive():
+                nonlocal pending
+                if deadline is None:
+                    return wire.readline()
+                check_deadline()
+                while b'\n' not in pending:
+                    check_deadline()
+                    block = wire.read1(4096)
+                    need(block and len(pending) + len(block) <= 65536, 'invalid QMP framing')
+                    pending += block
+                line, pending = pending.split(b'\n', 1)
+                return line
+
+            receive()
             for command in ('qmp_capabilities', 'system_powerdown'):
+                check_deadline()
                 wire.write(json.dumps({'execute': command}).encode() + b'\n')
                 wire.flush()
                 while True:
-                    reply = json.loads(wire.readline())
+                    reply = json.loads(receive())
                     need('error' not in reply, f'QMP {command} failed')
                     if 'return' in reply:
                         break
 
 
 def diagnostics(phase, observer, seconds=60, observe_mount=False, *, observer_args=(),
-                independent=False, public_credentials=None, import_credentials=()):
+                independent=False, public_credentials=None, import_credentials=(), observer_uart=False):
     arguments = (phase, *map(str, observer_args))
     need(all(re.fullmatch(r'[a-zA-Z0-9_-]+', arg) for arg in arguments), 'invalid observer argument')
     public_credentials = public_credentials or {}
@@ -68,6 +92,8 @@ def diagnostics(phase, observer, seconds=60, observe_mount=False, *, observer_ar
         ordering = 'Requires=var-lib-p0.mount\nAfter=var-lib-p0.mount p0-site-prepare.service'
     else:
         ordering = 'Requires=p0-appliance.service\nAfter=p0-appliance.service'
+    outputs = ('Environment=P0_OBSERVER_UART=1\nStandardOutput=null\nStandardError=null'
+               if observer_uart else 'StandardOutput=journal+console\nStandardError=journal+console')
     unit = f'''[Unit]
 Description=Disposable guest observer
 ConditionPathExists=!/etc/initrd-release
@@ -77,8 +103,7 @@ Type=oneshot
 LoadCredential=p0-cold-script
 {imports}ExecStart=/bin/bash %d/p0-cold-script {' '.join(arguments)}
 SyslogIdentifier=p0-cold-observer
-StandardOutput=journal+console
-StandardError=journal+console
+{outputs}
 TimeoutStartSec={seconds}
 '''
     values = {'systemd.extra-unit.p0-cold-observe.service': unit.encode(),
@@ -138,17 +163,142 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
     return evidence
 
 
+class BoundedLines:
+    """Frame LF records independently for each UART; never match a torn line."""
+
+    def __init__(self):
+        self.pending = b''
+        self.overlong = False
+
+    def feed(self, data):
+        *complete, tail = data.split(b'\n')
+        for part in complete:
+            if not self.overlong and len(self.pending) + len(part) <= 16384:
+                yield self.pending + part
+            self.pending = b''
+            self.overlong = False
+        if not self.overlong and len(self.pending) + len(tail) <= 16384:
+            self.pending += tail
+        else:
+            self.pending = b''
+            self.overlong = True
+
+
+def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutdown_seconds, project):
+    evidence = None
+    unmounted = powered_off = False
+    budget = 16 * 1024**2  # accommodates even per-unit trace projections for a full plan
+    deadline = time.monotonic() + boot_seconds
+    with selectors.DefaultSelector() as poll:
+        poll.register(wire, selectors.EVENT_READ, BoundedLines())
+        poll.register(p.stdout, selectors.EVENT_READ, BoundedLines())
+        while poll.get_map():
+            need(p.poll() in (None, 0), 'unclean QEMU shutdown')
+            remaining = deadline - time.monotonic()
+            need(remaining > 0, 'ACPI shutdown timed out' if evidence else 'observer timed out')
+            for key, _ in poll.select(min(remaining, 0.25)):
+                data = os.read(key.fd, 65536)
+                observer = key.fileobj is wire
+                if not data:
+                    poll.unregister(key.fileobj)
+                    need(not observer or not (key.data.pending or key.data.overlong), 'truncated observer frame')
+                    continue
+                if observer:
+                    budget -= len(data)
+                    need(budget >= 0, 'observer byte budget exceeded')
+                for raw in key.data.feed(data):
+                    line = raw.decode('ascii', errors='replace')
+                    if not observer:
+                        if not unmounted and _UNMOUNT.search(line):
+                            console.write('P0-TRANSPORT site-unmounted\n')
+                            unmounted = True
+                        if not powered_off and 'System Power Off' in line:
+                            console.write('P0-TRANSPORT system-power-off\n')
+                            powered_off = True
+                        continue
+                    projected = project(line)
+                    if projected is not None:
+                        records.write(projected + '\n')
+                        if evidence is None and projected.startswith(marker):
+                            try:
+                                powerdown(qmp, deadline=min(deadline, time.monotonic() + 4))
+                            except (OSError, ValueError, RuntimeError):
+                                raise RuntimeError('ACPI powerdown request failed') from None
+                            evidence = projected
+                            deadline = time.monotonic() + shutdown_seconds
+        try:
+            need(p.wait(timeout=max(0, deadline - time.monotonic())) == 0, 'unclean QEMU shutdown')
+        except subprocess.TimeoutExpired:
+            raise RuntimeError('ACPI shutdown timed out' if evidence else 'observer timed out') from None
+        need(evidence is not None, 'guest exited before observation')
+    need(powered_off and (unmounted or evidence.endswith(' mount-error')), 'missing clean shutdown')
+    return evidence
+
+
+def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_seconds, project):
+    # An inherited write-only pipe is the second UART's output backend. No FIFO,
+    # guest-input endpoint, raw output file or pathname for another peer to open.
+    need(not qmp.exists() and not qmp.is_symlink(), 'QMP path already exists')
+    with serial.open('x', buffering=1) as records, console.open('x', buffering=1) as shutdown:
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, 'rb') as wire, os.fdopen(write_fd, 'wb') as sender:
+            args = [*args, '-chardev', f'file,id=observer,path=/proc/self/fd/{write_fd}',
+                    '-serial', 'chardev:observer']
+            try:
+                p = subprocess.Popen(args, pass_fds=(write_fd,), stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                with p.stdout:
+                    try:
+                        sender.close()  # host must not keep the write end alive
+                        return collect_observer(p, wire, qmp, records, shutdown, marker,
+                                                boot_seconds, shutdown_seconds, project)
+                    finally:
+                        if p.poll() is None and qmp.is_socket():
+                            # A rejected observation is not license to cut power to
+                            # a mounted site. Try ACPI and drain both UARTs (without
+                            # publishing any records); never promote cleanup to a PASS.
+                            end = time.monotonic() + shutdown_seconds
+                            try:
+                                powerdown(qmp, deadline=min(end, time.monotonic() + 4))
+                                with selectors.DefaultSelector() as drain:
+                                    for stream in (wire, p.stdout):
+                                        drain.register(stream, selectors.EVENT_READ)
+                                    while p.poll() is None and time.monotonic() < end:
+                                        for key, _ in drain.select(min(0.25, max(0, end - time.monotonic()))):
+                                            if not os.read(key.fd, 65536):
+                                                drain.unregister(key.fileobj)
+                            except (OSError, RuntimeError, ValueError):
+                                pass
+                        if p.poll() is None:
+                            p.terminate()
+                            try:
+                                p.wait(timeout=2)
+                            except subprocess.TimeoutExpired:
+                                p.kill()
+                                p.wait()
+            finally:
+                qmp.unlink(missing_ok=True)
+
+
 def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
          boot_seconds=150, observe_mount=False, *, cpus=2, observer_seconds=60, observer_args=(),
          independent=False, public_credentials=None, import_credentials=(), serial_project=None,
-         shutdown_seconds=35, site_format='raw'):
+         shutdown_seconds=35, site_format='raw', observer_uart=False):
     # Report-only experiments may use a new private qcow2 overlay above an image-only cache.
     # Blank-disk and independent cold-restore witnesses always use standalone raw P0SITE.
     need(site_format in ('raw', 'qcow2'), 'unsupported disposable site format')
+    if observer_uart:
+        need(phase and observer and serial_project and not while_running, 'invalid dedicated observer boot')
+        need(re.fullmatch(r'[a-z][a-z0-9-]{0,39}', name) and
+             all(c not in str(path) for path in (w, root, disk) for c in ',\n\r'), 'unsafe observer boot path')
     qmp = w / (name + '.sock')
     need(len(os.fsencode(qmp)) < 108, 'run path too long for QMP socket')
     variables = w / (name + '.vars.fd')
-    shutil.copyfile(FIRMWARE / 'OVMF_VARS_4M.fd', variables)
+    if observer_uart:
+        with variables.open('xb') as dst, (FIRMWARE / 'OVMF_VARS_4M.fd').open('rb') as src:
+            shutil.copyfileobj(src, dst)
+    else:
+        shutil.copyfile(FIRMWARE / 'OVMF_VARS_4M.fd', variables)
     serial = w / (name + '.serial.log')
     args = ['qemu-system-x86_64', '-name', 'p0-canonical-' + name, '-nodefaults', '-machine', 'q35,accel=kvm',
             '-cpu', 'host', '-m', str(memory_mib), '-smp', str(cpus), '-display', 'none', '-monitor', 'none', '-nic', 'none',
@@ -159,13 +309,22 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
     if phase:
         args += diagnostics(phase, observer, observer_seconds, observe_mount, observer_args=observer_args,
                             independent=independent, public_credentials=public_credentials,
-                            import_credentials=import_credentials)
+                            import_credentials=import_credentials, observer_uart=observer_uart)
     need(not (serial_project and while_running), 'filtered boot does not support a live callback')
     recorded = ['='.join(arg.split('=', 3)[:3]) + '=<omitted>'
                 if serial_project and arg.startswith('type=11,value=io.systemd.credential.')
                 else arg for arg in args]
-    (w / (name + '.command.json')).write_text(json.dumps(recorded, indent=2) + '\n')
+    if observer_uart:
+        recorded += ['-chardev', 'file,id=observer,path=/proc/self/fd/<inherited-write-end>',
+                     '-serial', 'chardev:observer']
+    with (w / (name + '.command.json')).open('x' if observer_uart else 'w') as command:
+        command.write(json.dumps(recorded, indent=2) + '\n')
     print(f'boot {name} ({"observer" if phase else "release only"}): {serial}', flush=True)
+    if observer_uart:
+        evidence = boot_observer(args, qmp, serial, w / (name + '.console.log'), marker,
+                                 boot_seconds, shutdown_seconds, serial_project)
+        print(evidence, flush=True)
+        return evidence
     with (w / (name + '.qemu.log')).open('xb') as errors:
         p = subprocess.Popen(args, stdout=subprocess.PIPE if serial_project else errors, stderr=errors)
         try:

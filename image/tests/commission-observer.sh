@@ -141,8 +141,7 @@ report_units() {
     units_ok=yes
     initializers_ok=yes
     if [[ $phase == reboot || $phase == restored ]]; then want=prior-completion; fi
-    # Repeat control-unit rows at the end: boot-status updates can interleave with the first
-    # tty line. The host still requires a complete, schema-checked snapshot of every unit.
+    # Retain the existing double control rows and their exact host duplicate rules.
     for unit in "$prepare" "$appliance" "${units[@]}" "$prepare" "$appliance"; do
         class=$(unit_class "$unit")
         printf '%s unit %s %s %s %s %s %s %s %s %s %s\n' "$prefix" "$unit" "$class" \
@@ -497,6 +496,13 @@ main() {
     # The observer's stderr could contain command errors with site data; all
     # diagnostics are explicitly emitted as structured stdout records instead.
     exec 2>/dev/null
+    if [[ ${P0_OBSERVER_UART-} == 1 ]]; then
+        # Only the disposable test unit selects COM2. Keep the guest's boot and
+        # shutdown console on COM1; do not fall back there if COM2 is missing.
+        [[ -c /dev/ttyS1 && ! -L /dev/ttyS1 ]] || return 1
+        stty -F /dev/ttyS1 115200 raw -echo clocal -crtscts
+        exec > /dev/ttyS1
+    fi
     phase=$1; local seconds=$2 expected=$3 history=${5-}
     require_policy=$4
     trap 'final rejected observer-error' ERR
