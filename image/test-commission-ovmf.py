@@ -301,6 +301,31 @@ verify_qbt
                 observed = subprocess.run(['bash', '-c', program, 'bash', OBSERVER, tmp, case], capture_output=True)
                 self.assertEqual((observed.returncode, observed.stdout, observed.stderr), (expected, b'', b''), case)
 
+    def test_erp_observer_requires_verified_app_ping_and_sql_readback(self):
+        # Check reporting plumbing only, not a native ERP witness. No private site input is opened.
+        program = r'''
+source "$1"; site=/fixture; scenario=$2
+timeout() { shift; "$@"; }
+openssl() {
+    [[ " $* " == *' -servername erp -verify_hostname erp -verify_return_error -CAfile /fixture/inputs/erp-ca.pem '* ]] || return 1
+    local first; IFS= read -r first; [[ $first == $'GET /api/method/ping HTTP/1.0\r' ]] || return 1
+    while IFS= read -r _; do :; done
+    [[ $scenario != bad-cert ]] || return 1
+    if [[ $scenario == static ]]; then printf 'HTTP/1.0 200 OK\r\n\r\nready';
+    else printf 'HTTP/1.0 200 OK\r\n\r\n{"message":"pong"}'; fi
+}
+podman() {
+    case $1 in inspect) printf '127.0.0.1\n';;
+        exec) [[ $2 == -i && $3 == p0v3-vm-backend && $scenario != bad-grant ]];;
+        *) return 1;; esac
+}
+verify_erp
+'''
+        for case in ('valid', 'bad-cert', 'static', 'bad-grant'):
+            observed = subprocess.run(['bash', '-c', program, 'bash', OBSERVER, case], capture_output=True)
+            self.assertEqual((observed.returncode, observed.stdout, observed.stderr),
+                             (int(case != 'valid'), b'', b''), case)
+
     def test_guest_systemd_projection(self):
         probed = subprocess.run(['bash', '-c', '''
 source "$1"
