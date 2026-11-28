@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import sys
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 BROWSER_HELPER_SHA256 = '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045'
 
@@ -153,6 +153,83 @@ def owner_browser_credentials(context, target, phase, root, h):
     return custody, password, False
 
 
+ACCOUNT = 'https://auth.datamancy.net/realms/p0v3/account/'
+REQUIRED = 'https://auth.datamancy.net/realms/p0v3/login-actions/required-action'
+
+
+def parameters_at(url, endpoint, h):
+    u = urlsplit(url)
+    h.need(isinstance(url, str) and url.split('?', 1)[0] == endpoint and not u.fragment and
+           not re.search(r'[\x00-\x20\x7f\\]', url), 'Foreign native endpoint')
+    q = parse_qs(u.query, strict_parsing=True, keep_blank_values=True, max_num_fields=24)
+    h.need(all(len(v) == 1 and v[0] for v in q.values()), 'Ambiguous native query')
+    return {k: v[0] for k, v in q.items()}
+
+
+def check_account_authorization(url, h):
+    q = parameters_at(url, 'https://auth.datamancy.net/realms/p0v3/protocol/openid-connect/auth', h)
+    h.need(q.get('client_id') == 'account-console' and q.get('redirect_uri') == ACCOUNT and
+           q.get('response_type') == 'code' and q.get('code_challenge_method') == 'S256' and
+           re.fullmatch(r'[A-Za-z0-9_-]{43}', q.get('code_challenge', '')), 'Expected native console S256')
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+
+def native_required_actions(page, directory, secret, initial, h):
+    """Both actions once, in the order the selected issuer actually presents them."""
+    forms = {'kc-passwd-update-form': 'UPDATE_PASSWORD', 'kc-totp-settings-form': 'CONFIGURE_TOTP'}
+    seen = set()
+
+    def destination(form, action):
+        target, method = form.evaluate('f => [f.action, f.method]')
+        q = parameters_at(target, REQUIRED, h)
+        h.need(method == 'post' and q.get('execution') == action and
+               q.get('client_id') == 'account-console' and q.get('tab_id'), 'Wrong required action')
+        return q['tab_id']
+
+    for _ in range(len(forms)):
+        form = page.locator(', '.join('#' + name + ':visible' for name in forms))
+        form.wait_for(state='visible', timeout=20000)
+        name = form.get_attribute('id')
+        h.need(name in forms and name not in seen, 'Missing or repeated required action')
+        seen.add(name)
+        tab = destination(form, forms[name])
+        if name == 'kc-passwd-update-form':
+            password = secrets.token_hex(32)
+            h.need(password != initial)
+            fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                h.need(os.write(fd, password.encode()) == len(password)); os.fsync(fd)
+            finally: os.close(fd)
+            sync_directory(directory)
+            form.locator('input[name=password-new]').fill(password)
+            form.locator('input[name=password-confirm]').fill(password)
+        else:
+            h.need(page.locator('#kc-totp-secret-qr-code').is_visible())
+            link = page.locator('a#mode-manual')
+            manual = urljoin(page.url, link.get_attribute('href'))
+            q = parameters_at(manual, REQUIRED, h)
+            h.need(q.get('mode') == 'manual' and q.get('tab_id') == tab and q.get('client_id') == 'account-console')
+            page.goto(manual, wait_until='domcontentloaded')
+            key = page.locator('#kc-totp-secret-key')
+            key.wait_for(state='visible', timeout=20000)
+            form = page.locator('#kc-totp-settings-form')
+            h.need(page.url == manual and destination(form, forms[name]) == tab)
+            seed = ''.join(key.inner_text().split()).upper()
+            h.need(re.fullmatch(r'[A-Z2-7]{16,128}', seed))
+            h.save_custody(directory, 'identity-browser-totp.json', {'seed': seed, 'algorithm': 'sha256'})
+            sync_directory(directory)
+            form.locator('input[name=totp]').fill(h.totp(seed, 'sha256'))
+        submit = form.locator('input[type=submit]:visible, button[type=submit]:visible')
+        h.need(submit.evaluate("b => !b.hasAttribute('formaction') && !b.hasAttribute('formmethod') && "
+                               "!b.hasAttribute('formtarget') && ['', '_self'].includes(b.form.target)"))
+        submit.click()
+
+
 def execute(request, browser_factory=None, restore_check=None):
     source = Path(__file__).resolve().with_name('keykeeper-browser.py')
     h = helper(source)
@@ -215,7 +292,9 @@ def execute(request, browser_factory=None, restore_check=None):
             page.goto(url, wait_until='domcontentloaded')
             page.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/'), timeout=30000)
         else:
-            page.goto('https://auth.datamancy.net/realms/p0v3/account/', wait_until='domcontentloaded')
+            page.goto(ACCOUNT, wait_until='domcontentloaded')
+            page.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/protocol/openid-connect/auth\?'), timeout=30000)
+            check_account_authorization(page.url, h)
         page.locator('input[name=username]').fill(custody['username'])
         page.locator('input[name=password]').fill(password)
         page.locator('#kc-login').click()
@@ -230,28 +309,7 @@ def execute(request, browser_factory=None, restore_check=None):
                    directory.is_absolute() and directory.resolve() == directory and
                    directory.stat().st_uid == os.getuid() and
                    (directory.stat().st_mode & 0o777) == 0o700 and not secret.exists())
-            new_password = secrets.token_hex(32)
-            fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            try:
-                os.write(fd, new_password.encode()); os.fsync(fd)
-            finally: os.close(fd)
-            sync = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try: os.fsync(sync)
-            finally: os.close(sync)
-            page.locator('input[name=password-new]').wait_for(timeout=20000)
-            page.locator('input[name=password-new]').fill(new_password)
-            page.locator('input[name=password-confirm]').fill(new_password)
-            page.locator('input[type=submit]').first.click()
-            page.locator('input[name=totpSecret]').wait_for(timeout=20000)
-            seed = page.locator('input[name=totpSecret]').input_value().upper()
-            h.need(page.locator('#kc-totp-secret-qr-code').is_visible())
-            h.save_custody(directory, 'identity-browser-totp.json',
-                           {'seed': seed, 'algorithm': 'sha256'})
-            sync = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try: os.fsync(sync)
-            finally: os.close(sync)
-            page.locator('input[name=totp]').fill(h.totp(seed, 'sha256'))
-            page.locator('input[type=submit]').first.click()
+            native_required_actions(page, directory, secret, password, h)
         else:
             enrolled = json.loads(h.private(context['originalTotpFile']))
             page.locator('input[name=otp]').wait_for(timeout=20000)

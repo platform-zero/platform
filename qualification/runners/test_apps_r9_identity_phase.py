@@ -14,9 +14,13 @@ ROOT = RUNNERS.parents[1]
 
 class SelectedIdentityRoutes(unittest.TestCase):
     def test_onboarding_is_a_real_selected_gateway_route_not_the_operator_callback(self):
-        caddy = (ROOT / 'src/main/kotlin/net/datamancy/platform/CanonicalGraphCaddyfile.kt').read_text()
+        # Verify the compiled historical host policy rather than Kotlin string interpolation.
+        config = json.loads((ROOT / 'graph/resources/fragments/v3/canonical/r10/generated-caddy.json').read_bytes())
+        routes = next(iter(config['apps']['http']['servers'].values()))['routes']
+        route, = [r for r in routes if r.get('match') == [{'host': ['onboarding.datamancy.net']}]]
+        self.assertIn('https://keycloak-auth.datamancy.net/oauth2/start?rd=https%3A%2F%2Fonboarding.datamancy.net%2Fstatus',
+                      json.dumps(route))
         browser = (RUNNERS / 'keycloak-browser.py').read_text()
-        self.assertIn('onboarding.datamancy.net%2Fstatus', caddy)
         self.assertIn("url = 'https://auth.datamancy.net/' if target == 'keycloak' else 'https://onboarding.datamancy.net/'", browser)
         self.assertIn("page.wait_for_url(re.compile(r'^https://onboarding\\.datamancy\\.net/status$')", browser)
         self.assertIn("'https://start.datamancy.net/identity/operator/callback'", browser)
@@ -25,12 +29,12 @@ class SelectedIdentityRoutes(unittest.TestCase):
         self.assertLess(browser.index("h.save(root / 'identity-browser-intent.json'"),
                         browser.index('assertions, oracle, screenshot = execute(request,'))
         self.assertLess(browser.index('fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL'),
-                        browser.index("page.locator('input[name=password-new]').fill(new_password)"))
-        self.assertIn("page.locator('input[name=totpSecret]').input_value().upper()", browser)
+                        browser.index("form.locator('input[name=password-new]').fill(password)"))
+        self.assertNotIn("input[name=totpSecret]", browser)
         self.assertIn("flag == (target == 'keycloak' and phase == 'INSTALL')", browser)
         self.assertIn("if first_use:\n            # The original owner UI", browser)
         self.assertLess(browser.index("h.save_custody(directory, 'identity-browser-totp.json'"),
-                        browser.index("page.locator('input[name=totp]').fill(h.totp(seed, 'sha256'))"))
+                        browser.index("form.locator('input[name=totp]').fill(h.totp(seed, 'sha256'))"))
         self.assertIn("else:\n            enrolled = json.loads(h.private(context['originalTotpFile']))", browser)
         self.assertIn("page.locator('input[name=otp]').fill(h.totp(otp['seed'], otp['algorithm']))", browser)
         wrapper = (RUNNERS / 'identity-onboarding-browser.py').read_text()

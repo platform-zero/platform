@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from urllib.parse import urlencode
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 def load(name, module_name):
@@ -115,6 +115,74 @@ class IdentityBrowserTest(unittest.TestCase):
         self.assertRegex(fills['input[name=otp]'], r'^[0-9]{6}$')
         self.assertNotIn(self.password.read_text(), callback)
         self.assertNotIn('GEZDGNBVGY3TQOJQ', callback)
+
+    def test_stock_account_pkce_is_checked_before_credentials(self):
+        auth = 'https://auth.datamancy.net/realms/p0v3/protocol/openid-connect/auth?'
+        q = dict(client_id='account-console', redirect_uri=identity.ACCOUNT, response_type='code',
+                 code_challenge='a' * 43, code_challenge_method='S256')
+        identity.check_account_authorization(auth + urlencode(q), keeper)
+        for key in q:
+            with self.subTest(key=key):
+                with self.assertRaises(RuntimeError):
+                    identity.check_account_authorization(auth + urlencode(dict(q, **{key: 'wrong'})), keeper)
+                with self.assertRaises(RuntimeError):
+                    identity.check_account_authorization(auth + urlencode(q) + '&' + urlencode({key: q[key]}), keeper)
+
+    def test_required_forms_use_visible_manual_key_and_spend_each_action_only_once(self):
+        passwd, totp = 'kc-passwd-update-form', 'kc-totp-settings-form'
+        actions = {passwd: 'UPDATE_PASSWORD', totp: 'CONFIGURE_TOTP'}
+        seed = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+        from itertools import permutations
+        for order in [*permutations(actions), (totp, totp), (passwd, passwd)]:
+            for mode in ('normal', 'foreign-form', 'lost-ack'):
+                with self.subTest(order=order, mode=mode), tempfile.TemporaryDirectory(dir=self.root) as name:
+                    directory = Path(name); secret = directory / 'identity-operator-password.txt'
+                    page, form, button, key, link, qr = (Mock() for _ in range(6))
+                    clicks, stored = [], {}
+                    def uri():
+                        return identity.REQUIRED + '?' + urlencode(dict(client_id='account-console', tab_id='one',
+                                                                        execution=actions[order[len(clicks)]]))
+                    page.url = identity.REQUIRED
+                    def visit(url, **kwargs): page.url = url
+                    page.goto.side_effect = visit
+                    def find(selector):
+                        if selector == 'a#mode-manual': return link
+                        if selector == '#kc-totp-secret-key': return key
+                        if selector == '#kc-totp-secret-qr-code': return qr
+                        self.assertIn('#kc-totp-settings-form', selector)
+                        return form
+                    page.locator.side_effect = find
+                    link.get_attribute.side_effect = lambda _: uri() + '&mode=manual'
+                    key.inner_text.return_value = seed[:16] + ' ' + seed[16:]
+                    qr.is_visible.return_value = True
+                    form.get_attribute.side_effect = lambda _: order[len(clicks)]
+                    form.evaluate.side_effect = lambda _: [uri() if mode != 'foreign-form' else 'https://wrong.invalid/', 'post']
+                    button.evaluate.return_value = True
+                    def control(selector):
+                        if 'type=submit' in selector: return button
+                        field = Mock(); field.fill.side_effect = lambda value: stored.update({selector: value})
+                        return field
+                    form.locator.side_effect = control
+                    def submit():
+                        action = order[len(clicks)]
+                        if action == passwd:
+                            self.assertEqual(stored['input[name=password-new]'], secret.read_text())
+                            self.assertEqual(stored['input[name=password-confirm]'], secret.read_text())
+                        else:
+                            self.assertEqual(json.loads((directory / 'identity-browser-totp.json').read_bytes()),
+                                             {'seed': seed, 'algorithm': 'sha256'})
+                            self.assertRegex(stored['input[name=totp]'], r'^\d{6}$')
+                        clicks.append(action)
+                        if mode == 'lost-ack': raise TimeoutError('synthetic lost acknowledgement')
+                    button.click.side_effect = submit
+                    def run(): identity.native_required_actions(page, directory, secret, 'a' * 64, keeper)
+                    if mode == 'foreign-form' or mode == 'normal' and order[0] == order[1]:
+                        with self.assertRaises(RuntimeError): run()
+                    elif mode == 'lost-ack':
+                        with self.assertRaises(TimeoutError): run()
+                    else: run()
+                    expected = () if mode == 'foreign-form' else order[:1] if mode == 'lost-ack' or order[0] == order[1] else order
+                    self.assertEqual(tuple(clicks), expected)
 
     def test_private_custody_denies_links_world_read_and_duplicate_intents(self):
         self.assertEqual(self.password.read_bytes(), keeper.private(self.password))
