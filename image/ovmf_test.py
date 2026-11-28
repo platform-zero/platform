@@ -52,12 +52,13 @@ def powerdown(path):
                         break
 
 
-def diagnostics(phase, observer, seconds=60):
+def diagnostics(phase, observer, seconds=60, observe_mount=False):
+    ordering = ('Requires=var-lib-p0.mount\nAfter=var-lib-p0.mount p0-site-prepare.service' if observe_mount
+                else 'Requires=p0-appliance.service\nAfter=p0-appliance.service')
     unit = f'''[Unit]
 Description=Disposable guest observer
 ConditionPathExists=!/etc/initrd-release
-Requires=p0-appliance.service
-After=p0-appliance.service
+{ordering}
 [Service]
 Type=oneshot
 LoadCredential=p0-cold-script
@@ -75,7 +76,7 @@ TimeoutStartSec={seconds}
     return args
 
 
-def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048, boot_seconds=150):
+def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048, boot_seconds=150, observe_mount=False):
     qmp = w / (name + '.sock')
     need(len(os.fsencode(qmp)) < 108, 'run path too long for QMP socket')
     variables = w / (name + '.vars.fd')
@@ -88,7 +89,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
             '-drive', f'if=pflash,format=raw,file={variables}',
             '-drive', f'if=virtio,format=qcow2,readonly=on,file={root}', '-drive', f'if=virtio,format=raw,file={disk}']
     if phase:
-        args += diagnostics(phase, observer)
+        args += diagnostics(phase, observer, observe_mount=observe_mount)
     (w / (name + '.command.json')).write_text(json.dumps(args, indent=2) + '\n')
     print(f'boot {name} ({"observer" if phase else "release only"}): {serial}', flush=True)
     with (w / (name + '.qemu.log')).open('xb') as errors:
