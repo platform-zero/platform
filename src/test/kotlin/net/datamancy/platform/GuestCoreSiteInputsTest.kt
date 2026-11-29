@@ -73,8 +73,10 @@ class GuestCoreSiteInputsTest {
         assertEquals(43, unpadded.length)
         assertContains(env.replace("{{p0:b64url:oidc-gateway-cookie}}", unpadded), "OAUTH2_PROXY_COOKIE_SECRET=$unpadded\n")
         assertContains(env, "OAUTH2_PROXY_COOKIE_SECURE=true\n")
-        assertContains(env, "OAUTH2_PROXY_USER_ID_CLAIM=sub\n")
-        assertFalse("SKIP_AUTH" in env || "INSECURE" in env)
+        assertContains(env, "OAUTH2_PROXY_OIDC_EMAIL_CLAIM=email\n")
+        assertContains(env, "OAUTH2_PROXY_SCOPE=openid profile email groups\n")
+        assertContains(env, "OAUTH2_PROXY_CODE_CHALLENGE_METHOD=S256\n")
+        assertFalse(listOf("USER_ID_CLAIM", "SKIP_AUTH", "INSECURE", "ALLOW_UNVERIFIED_EMAIL").any { it in env })
         val client = CanonicalAuthGatewaySource.guestClient("p0.home.arpa", "{{p0:hex:oidc-gateway}}")
         assertEquals("https://keycloak-auth.p0.home.arpa/oauth2/callback",
             client.getValue("redirectUris").jsonArray.single().jsonPrimitive.content)

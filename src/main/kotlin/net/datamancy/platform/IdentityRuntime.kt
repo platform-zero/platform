@@ -492,12 +492,14 @@ internal object IdentityRuntime {
                 }) })
             })
         }
+        val guestRealm = if ("p0v3-edge" in clientIds) JsonObject(realm + ("clientScopes" to JsonArray(
+            realm.getValue("clientScopes").jsonArray + CanonicalAuthGatewaySource.guestIdentityScopes()))) else realm
         val inputs = databaseInputs("{{p0:hex:postgres-admin}}", "{{p0:hex:keycloak-migration}}",
             "{{p0:hex:keycloak-runtime}}", GuestIdentitySiteInputs.ISSUER_ORIGIN)
         // Keycloak 26's import command defaults to replacing an existing realm.
         // Keep the pinned command/graph and set its import-only --override option via env.
         return inputs + ("identity-migration.env" to (inputs.getValue("identity-migration.env") + "KC_OVERRIDE=false\n")) +
-            ("identity-realm.json" to (if (scopedConsole) guestAccountConsole(realm) else realm).toString())
+            ("identity-realm.json" to (if (scopedConsole) guestAccountConsole(guestRealm) else guestRealm).toString())
     }
 
     /** Keycloak 26.8.1 skips stock OIDC scopes when an import supplies clientScopes.

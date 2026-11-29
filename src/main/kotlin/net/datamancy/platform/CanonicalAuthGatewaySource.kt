@@ -47,7 +47,34 @@ internal object CanonicalAuthGatewaySource {
     /** The realm owner can use this same confidential client template without creating any users. */
     fun guestClient(domain: String, clientSecret: String): JsonObject {
         requireTemplate(clientSecret, "hex")
-        return clientAt(clientSecret, "https://keycloak-auth.$domain")
+        val client = clientAt(clientSecret, "https://keycloak-auth.$domain")
+        return JsonObject(client + ("optionalClientScopes" to JsonArray(
+            client.getValue("optionalClientScopes").jsonArray + guestIdentityScopes().map { it.getValue("name") })))
+    }
+
+    /** Requested by this proxy only. These are ID-token projections, not realm defaults
+     * or user grants. In particular email_verified reads the actual stored boolean. */
+    fun guestIdentityScopes(): List<JsonObject> {
+        fun scope(name: String, vararg fields: Triple<String, String, String>) = buildJsonObject {
+            put("name", name); put("protocol", "openid-connect")
+            put("attributes", buildJsonObject {
+                put("include.in.token.scope", "true"); put("display.on.consent.screen", "false")
+            })
+            put("protocolMappers", buildJsonArray {
+                for ((property, claim, type) in fields) add(buildJsonObject {
+                    put("name", claim); put("protocol", "openid-connect")
+                    put("protocolMapper", "oidc-usermodel-property-mapper")
+                    put("config", buildJsonObject {
+                        put("user.attribute", property); put("claim.name", claim); put("jsonType.label", type)
+                        put("id.token.claim", "true")
+                        for (token in listOf("access.token", "userinfo.token", "introspection.token", "access.tokenResponse"))
+                            put("$token.claim", "false")
+                    })
+                })
+            })
+        }
+        return listOf(scope("profile", Triple("username", "preferred_username", "String")),
+            scope("email", Triple("email", "email", "String"), Triple("emailVerified", "email_verified", "boolean")))
     }
 
     fun guestInputs(domain: String, clientSecret: String, cookie: String, sessionPassword: String): Map<String, String> {
@@ -56,17 +83,17 @@ internal object CanonicalAuthGatewaySource {
         requireTemplate(sessionPassword, "hex")
         require(listOf(clientSecret, cookie, sessionPassword).map { it.substringAfterLast(':') }.distinct().size == 3)
         return environment("https://auth.$domain/realms/p0v3", "https://keycloak-auth.$domain",
-            domain, clientSecret, cookie, sessionPassword)
+            domain, clientSecret, cookie, sessionPassword, guest = true)
     }
 
     private fun environment(issuer: String, gateway: String, domain: String, clientSecret: String,
-        cookie: String, sessionPassword: String): Map<String, String> = mapOf("auth-gateway.env" to """
+        cookie: String, sessionPassword: String, guest: Boolean = false): Map<String, String> = mapOf("auth-gateway.env" to """
             OAUTH2_PROXY_PROVIDER=keycloak-oidc
             OAUTH2_PROXY_OIDC_ISSUER_URL=$issuer
             OAUTH2_PROXY_PROVIDER_CA_FILE=/run/secrets/identity-ca.pem
             OAUTH2_PROXY_CLIENT_ID=p0v3-edge
             OAUTH2_PROXY_CLIENT_SECRET=$clientSecret
-            OAUTH2_PROXY_USER_ID_CLAIM=sub
+            ${if (guest) "OAUTH2_PROXY_OIDC_EMAIL_CLAIM=email" else "OAUTH2_PROXY_USER_ID_CLAIM=sub"}
             OAUTH2_PROXY_REDIRECT_URL=$gateway/oauth2/callback
             OAUTH2_PROXY_HTTP_ADDRESS=0.0.0.0:4180
             OAUTH2_PROXY_UPSTREAMS=static://202

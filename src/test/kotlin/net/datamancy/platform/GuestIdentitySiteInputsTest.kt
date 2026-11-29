@@ -144,7 +144,6 @@ class GuestIdentitySiteInputsTest {
             defaults.filterValues { "composites" in it }.mapValues { (_, role) ->
                 role.getValue("composites").jsonObject.getValue("client").jsonObject.getValue("account")
             })
-        assertEquals("groups", realm.getValue("clientScopes").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content)
         assertFalse("defaultDefaultClientScopes" in realm || "defaultOptionalClientScopes" in realm || "attributes" in realm)
         assertTrue(clients.filterKeys { it != "account-console" }.values.none { "protocolMappers" in it })
         val mappers = console.getValue("protocolMappers").jsonArray.map { it.jsonObject }
@@ -176,6 +175,38 @@ class GuestIdentitySiteInputsTest {
         assertEquals(buildJsonObject { put("account", strings("view-profile")) }, owner["clientRoles"])
         assertFalse("realmRoles" in owner)
         assertTrue(realm.getValue("groups").jsonArray.all { it.jsonObject.keys == setOf("name") })
+    }
+
+    @Test fun `only the edge may request native email verification and username in its ID token`() {
+        val realm = Json.parseToJsonElement(GuestIdentitySiteInputs.forSelection(selection().values.toList())
+            .getValue("identity-realm.json")).jsonObject
+        val scopes = realm.getValue("clientScopes").jsonArray.map { it.jsonObject }.associateBy { it.getValue("name").jsonPrimitive.content }
+        assertEquals(setOf("groups", "profile", "email"), scopes.keys)
+        val expected = mapOf("profile" to listOf(Triple("username", "preferred_username", "String")),
+            "email" to listOf(Triple("email", "email", "String"), Triple("emailVerified", "email_verified", "boolean")))
+        for ((name, fields) in expected) {
+            val scope = scopes.getValue(name)
+            assertEquals(setOf("name", "protocol", "attributes", "protocolMappers"), scope.keys)
+            assertEquals(JsonArray(fields.map { (property, claim, type) -> buildJsonObject {
+                put("name", claim); put("protocol", "openid-connect"); put("protocolMapper", "oidc-usermodel-property-mapper")
+                put("config", buildJsonObject {
+                    put("user.attribute", property); put("claim.name", claim); put("jsonType.label", type)
+                    put("id.token.claim", "true")
+                    for (token in listOf("access.token", "userinfo.token", "introspection.token", "access.tokenResponse"))
+                        put("$token.claim", "false")
+                })
+            } }), scope["protocolMappers"])
+        }
+        for (client in realm.getValue("clients").jsonArray.map { it.jsonObject }) {
+            val optional = client["optionalClientScopes"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+            if (client.getValue("clientId").jsonPrimitive.content == "p0v3-edge")
+                assertEquals(listOf("groups", "profile", "email"), optional)
+            else assertTrue(optional.none { it in expected })
+            assertTrue(client["defaultClientScopes"]?.jsonArray.orEmpty().none { it.jsonPrimitive.content in expected })
+        }
+        val withoutGateway = Json.parseToJsonElement(IdentityRuntime.guestInputs(listOf("firefly-sso"))
+            .getValue("identity-realm.json")).jsonObject
+        assertEquals(JsonArray(listOf(scopes.getValue("groups"))), withoutGateway["clientScopes"])
     }
 
     @Test fun `native proxy TLS binding changes only the provider CA key`() {
