@@ -925,6 +925,9 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         if searxng:
             ns += ['--searxng']
     ns += command
+    # On the full scoped appliance the issuer and the other initializer branches boot
+    # concurrently. An early browser handoff must not discard their remaining boot window.
+    boot_deadline = time.monotonic() + args.boot_seconds
     with subprocess.Popen(vm, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as guest:
         evidence, settled = set(), threading.Event()
         init_trace = {}
@@ -944,7 +947,10 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
                         witness.wait()
             if phase != 'legacy':
                 grace_started = True
-                await_initializers(guest, settled, args.init_grace_seconds)
+                seconds = args.init_grace_seconds
+                if getattr(args, 'settle_within_boot', False):
+                    seconds = max(seconds, boot_deadline - time.monotonic())
+                await_initializers(guest, settled, seconds)
         except BaseException as error:
             if guest.poll() is None:
                 try:

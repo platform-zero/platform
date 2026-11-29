@@ -334,6 +334,25 @@ class Lifecycle(unittest.TestCase):
                 self.assertEqual(b'ImportCredential=p0-commission-v1' in decoded, phase == 'first-use')
                 self.assertEqual(b' issuer-trace\n' in decoded, phase == 'first-use')
 
+    def test_scoped_success_keeps_unused_boot_window_without_adding_it_to_grace(self):
+        args = SimpleNamespace(memory_mib=512, cpus=1, boot_seconds=3000, runner_seconds=300,
+                               init_grace_seconds=1200, shutdown_seconds=240, settle_within_boot=True)
+        for witness_elapsed, expected in ((840, 2160), (2800, 1200), (3100, 1200)):
+            with self.subTest(elapsed=witness_elapsed):
+                guest = SimpleNamespace(stdout=io.BytesIO(), poll=lambda: None)
+                witness = SimpleNamespace(returncode=0, poll=lambda: 0)
+                processes = [unittest.mock.MagicMock(__enter__=lambda *_, p=p: p) for p in (guest, witness)]
+                with patch.object(tr.shutil, 'copyfile'), patch.object(tr.subprocess, 'Popen', side_effect=processes), \
+                        patch.object(tr.time, 'monotonic', side_effect=(100, 100 + witness_elapsed)), \
+                        patch.object(tr, 'await_initializers', side_effect=tr.InitializerSettlementTimeout('unsettled')) as wait, \
+                        patch.object(tr, 'stop') as powerdown, patch.object(tr, 'fsck') as fsck:
+                    with self.assertRaises(tr.InitializerSettlementTimeout):
+                        tr.run_phase(args, self.work / 'root.qcow2', Path('/chromium'), self.work, self.work / 'site.raw',
+                                     PID.decode(), POLICY, ['/synthetic'], phase='first-use', custody_root=self.work,
+                                     policy_sha=tr.sha(POLICY))
+                    wait.assert_called_once_with(guest, unittest.mock.ANY, expected)
+                    powerdown.assert_called_once(); fsck.assert_not_called()
+
     def test_failed_worker_still_waits_for_init_before_powerdown(self):
         args = SimpleNamespace(memory_mib=512, cpus=1, boot_seconds=20, runner_seconds=20,
                                init_grace_seconds=1, shutdown_seconds=1)

@@ -44,6 +44,10 @@ Both runs used the same `3256d10` scoped executor, commissioned owner policy and
 
 The experimental renderer added only `After=` ordering to the large graph. In the generated 209-unit graph the four chains were acyclic, with unchanged hard dependencies, service commands and 56 initializer identities. The experiment moved the last confirmed row but **did not fix INSTALL**. Do not promote it on that evidence or replay either site. Use a separate fresh commissioning observer to distinguish failed hard prerequisites from pending work; its results are not browser phase results.
 
+On a **different fresh commissioning-only site** using that four-chain release, all 56 initializers completed, including Huly account bootstrap, at the final snapshot roughly 43 minutes into commissioned boot. The overall transaction was rejected: 78 daemons ready, Grafana failed, and no initializer had a hard dependency on Grafana. This was neither a browser INSTALL nor evidence about the final state of either stopped browser site.
+
+The scoped host now gives successful browser first use, reboot and restore the remainder of the existing 3000-second boot window **or** 1200 seconds after the browser, whichever is longer. These windows overlap, not add. Previously a healthy UI at minute 14 truncated the boot observation at minute 34. This changes no native service timeout, initializer predicate, UI assertion, or recovery requirement. Browser failure and cancellation do not receive an extended wait.
+
 ### Why Full-7 denied Personal Info
 
 A separate **fresh Full-7 component import**, before any login, checked the original commissioned subject against the pinned Keycloak 26.8.1 database. The [read-only diagnostic](../../src/test/resources/actors/keycloak-account-role-readback.sql) distinguishes an assignment from a role definition or a console scope mapping. It follows group ancestry and composite roles. It returned no row for a different subject or login.
