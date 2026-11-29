@@ -37,7 +37,7 @@ class GuestIngressInputsTest {
         assertTrue(server.obj("automatic_https").getValue("disable_redirects").jsonPrimitive.boolean)
         assertEquals("127.0.0.1:2019", tree.obj("admin").getValue("listen").jsonPrimitive.content)
         assertEquals(setOf(404), statuses(routes.last()))
-        for (r in declared.filter { it.process != null }) {
+        for (r in declared.filter { it.process != null }.map(GuestIngressWiring::guestEndpoint)) {
             val actual = siteRoutes.getValue(CanonicalGraphCaddyfile.guestHost(r.host))
             assertContains(dialed(actual), "${r.process}:${r.port}")
             if (r.policy in setOf("GROUP", "AUTH")) assertContains(dialed(actual), "auth-gateway:4180")
@@ -76,6 +76,19 @@ class GuestIngressInputsTest {
         }
         for (old in listOf("datamancy.net", "/run/p0-control", "android-test-runner", "BEGIN PRIVATE KEY", "insecure_skip_verify"))
             assertFalse(old in text, "Unexpected historical or unsafe input: $old")
+    }
+
+    @Test fun searchUsesServingTlsBehindOriginalGroupGateNotHealthOnlyPort() {
+        val route = site("websearch")
+        assertEquals(setOf("auth-gateway:4180", "searxng-web:8443"), dialed(route))
+        val p = nodes(route).single { it["upstreams"] != null && dialed(it) == setOf("searxng-web:8443") }
+        assertEquals(JsonPrimitive("search"), p.obj("transport").obj("tls")["server_name"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("/run/secrets/searxng-ca.pem"))),
+            p.obj("transport").obj("tls").obj("ca")["pem_files"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("websearch.p0.home.arpa"))), p.obj("headers").obj("request").obj("set")["Host"])
+        assertTrue(403 in statuses(route)); assertContains(route.toString(), "Remote-Groups")
+        val frontend = full().single { it.product == "searxng" }.processes.single { it.id == "searxng-web" }
+        assertEquals(8080, frontend.readinessHttpPort); assertEquals("/healthz", frontend.readinessHttpPath)
     }
 
     @Test fun keycloakProxyKeepsPublicHttpAuthorityAndPrivateTlsIdentity() {

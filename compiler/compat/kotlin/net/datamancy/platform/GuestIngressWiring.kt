@@ -30,6 +30,16 @@ internal object GuestIngressWiring {
         else -> error("Not a canonical ingress hostname: $host")
     }
 
+    /** The r10 selector points at the search web wrapper's HTTP readiness listener.
+     * Its only application listener is TLS. Keep the group, authority, daemon and network. */
+    fun guestEndpoint(route: CanonicalIngressRoute): CanonicalIngressRoute {
+        if (route.special != "websearch") return route
+        require(route == CanonicalIngressRoute(label = "websearch", host = "websearch.datamancy.net",
+            process = "searxng-web", network = "search-web", port = 8080, policy = "GROUP", special = "websearch",
+            groups = "admins|operators|agents")) { "Unexpected canonical search route" }
+        return route.copy(port = 8443, tlsName = "search", caInput = "searxng-ca.pem")
+    }
+
     private fun proxy(fragments: List<GraphFragment>) = fragments.singleOrNull { it.product == "caddy" }
         ?.takeIf { it.id == "private-caddy" && it.revision == 3 }
 
@@ -77,7 +87,7 @@ internal object GuestIngressWiring {
                     "FOLDED" -> false // Includes Kopia's selected manual task, not an HTTP endpoint.
                     else -> error("No selected native HTTP route for ${route.label}")
                 }
-            })
+            }.map(::guestEndpoint))
         }
         return source.copy(integratedReference = reference.copy(modules = modules))
     }
@@ -98,10 +108,10 @@ internal object GuestIngressWiring {
         val routeHosts = routes.map { it.second.host }.toSet()
         // Keycloak already shares this generation CA with its graph-owned identity clients.
         // Make that export explicit in the guest view, not via a generic trust exemption.
-        val identityExport = products["keycloak"]?.takeIf { routes.any { (owner, route) ->
-            owner == it.product && route.caInput == CanonicalSharedYamlGraph.identityIngressCa.file
-        } }?.let { owner -> owner.copy(exportedInputs =
-            (owner.exportedInputs + CanonicalSharedYamlGraph.identityIngressCa.file).distinct()).validate() }
+        val trustExports = mapOf("keycloak" to CanonicalSharedYamlGraph.identityIngressCa.file, "searxng" to "searxng-ca.pem")
+            .filter { (product, ca) -> routes.any { (owner, route) -> owner == product && route.caInput == ca } }
+            .mapValues { (product, ca) -> products.getValue(product).let { owner ->
+                owner.copy(exportedInputs = (owner.exportedInputs + ca).distinct()).validate() } }
         val networks = caddy.providerNetworks.toMutableMap()
         val endpoints = caddy.providerProcesses.toMutableMap()
         val providers = caddy.providers.toMutableSet()
@@ -116,7 +126,7 @@ internal object GuestIngressWiring {
             }
         }
         for ((product, route) in routes) {
-            val owner = identityExport?.takeIf { it.product == product } ?: products.getValue(product)
+            val owner = trustExports[product] ?: products.getValue(product)
             val endpoint = owner.processes.single { it.id == route.process }
             providers += product
             networks[product] = (networks[product].orEmpty() + requireNotNull(route.network)).distinct()
@@ -171,7 +181,7 @@ internal object GuestIngressWiring {
         return fragments.map { fragment ->
             val wired = when {
                 fragment == caddy -> projected
-                identityExport != null && fragment.product == identityExport.product -> identityExport
+                fragment.product in trustExports -> trustExports.getValue(fragment.product)
                 fragment.product in scopedExports -> fragment.copy(exportedInputs =
                     (fragment.exportedInputs + scopedExports.getValue(fragment.product)).distinct()).validate()
                 // Seahub calls the editor on its public URL. Reuse the same host edge from the

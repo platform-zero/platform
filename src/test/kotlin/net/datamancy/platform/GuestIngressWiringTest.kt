@@ -65,7 +65,8 @@ class GuestIngressWiringTest {
             "jupyterhub-ca.pem" to "hub-ca.pem", "onlyoffice-office-ca.pem" to "onlyoffice-ca.pem",
             "identity-ca.pem" to "identity-ca.pem", "seafile-ca.pem" to "seafile-ca.pem",
             "sogo-ca.pem" to "sogo-ca.pem", "huly-ca.pem" to "huly-ca.pem", "erp-ca.pem" to "erp-ca.pem",
-            "opensearch-ca.pem" to "opensearch-ca.pem", "mastodon-ca.pem" to "mastodon-ca.pem"
+            "opensearch-ca.pem" to "opensearch-ca.pem", "mastodon-ca.pem" to "mastodon-ca.pem",
+            "searxng-ca.pem" to "searxng-ca.pem"
         )
         assertEquals(mounts.map { (input, target) -> RuntimeFile(input, "/run/secrets/$target") }.toSet(),
             files.filter { it.file.endsWith("-ca.pem") }.toSet())

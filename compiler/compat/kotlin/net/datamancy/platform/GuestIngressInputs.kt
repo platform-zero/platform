@@ -71,10 +71,15 @@ internal object GuestIngressInputs {
             val shape = original.jsonObject
             val name = shape.getValue("match").jsonArray.single().jsonObject.getValue("host").jsonArray.single().jsonPrimitive.content
             require(originalHosts.add(name))
-            val route = byHost.getValue(name)
+            val declaration = byHost.getValue(name)
+            val route = GuestIngressWiring.guestEndpoint(declaration)
             val dial = route.process?.let { "$it:${route.port}" }
             val issuerHost = host(name).takeIf { dial == "keycloak:8443" }
-            val guestShape = rebase(shape, issuerHost).jsonObject
+            val base = rebase(shape, issuerHost).jsonObject
+            val guestShape = if (route != declaration) {
+                requirePeer("searxng", requireNotNull(route.process), requireNotNull(route.network), requireNotNull(route.port), true)
+                searchServingRoute(base, declaration, route)
+            } else base
             val replacement = when (route.special) {
                 // There is no host controller, broker socket, or operator callback.
                 // Do not deny the auth gateway or any selected application.
@@ -132,6 +137,24 @@ internal object GuestIngressInputs {
         val text = guest.toString() + "\n"
         require("datamancy.net" !in text && "/run/p0-control" !in text && "android-test-runner" !in text)
         return mapOf(config to text)
+    }
+
+    private fun searchServingRoute(base: JsonObject, source: CanonicalIngressRoute, route: CanonicalIngressRoute): JsonObject {
+        // Change exactly the final proxy. Never replace the surrounding header strip,
+        // forward_auth, subject/group matcher, 403 fallback, or browser-facing certificate.
+        val original = proxy("${source.process}:${source.port}")
+        require(descendants(base).count { it == original } == 1 && route.special == "websearch")
+        val tls = obj("server_name" to JsonPrimitive(requireNotNull(route.tlsName)), "ca" to obj(
+            "provider" to JsonPrimitive("file"), "pem_files" to strings("/run/secrets/${requireNotNull(route.caInput)}")))
+        val serving = proxy("${route.process}:${route.port}", request = obj("set" to obj("Host" to strings(host(route.host)))))
+            .with("transport", obj("protocol" to JsonPrimitive("http"), "tls" to tls))
+        fun replace(value: JsonElement): JsonElement = when (value) {
+            original -> serving
+            is JsonObject -> JsonObject(value.mapValues { replace(it.value) })
+            is JsonArray -> JsonArray(value.map(::replace))
+            else -> value
+        }
+        return replace(base).jsonObject
     }
 
     private fun qbittorrent(dial: String): List<JsonObject> {

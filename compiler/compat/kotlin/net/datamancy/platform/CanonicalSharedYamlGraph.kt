@@ -162,7 +162,9 @@ internal object CanonicalSharedYamlGraph {
 
     internal fun caddyUpstreamCa(owner: GraphFragment, endpoint: FragmentProcess, target: String): RuntimeFile {
         val mount = if (owner.product == "keycloak") identityIngressCa else {
-            val (file, basename) = approvedFrontCa.getValue(owner.product)
+            // Guest-only serving listener; do not alter the archived generation trust inventory.
+            val (file, basename) = if (owner.product == "searxng") "searxng-ca.pem" to "searxng-ca.pem"
+                else approvedFrontCa.getValue(owner.product)
             RuntimeFile(file, "/run/secrets/$basename")
         }
         require(mount.target == "/run/secrets/$target" && !endpoint.oneShot && endpoint in owner.processes &&
