@@ -70,6 +70,7 @@ internal object RuntimeQuadlets {
             p.id to (p.dependencies + spec.databaseAccess.filter { it.consumer == p.id }.map { it.provider }).distinct()
         }
         val order = DependencyOrder.resolve(dependencies)
+        val sharedCache = "valkey" in dependencies["auth-gateway"].orEmpty()
         val initializers = sortedMapOf<String, String>()
         val files = sortedMapOf<String, String>()
         fun network(id: String) = "p0v3-${spec.name}-net-$id"
@@ -84,7 +85,7 @@ internal object RuntimeQuadlets {
                 // On the shared-cache guest, let the real Valkey health probe finish before
                 // Quadlet starts creating unrelated networks in the same local Podman store.
                 // Before is order-only: no new pulls, required services or failure propagation.
-                if (p.id == "valkey" && "valkey" in dependencies["auth-gateway"].orEmpty()) {
+                if (p.id == "valkey" && sharedCache) {
                     require(!p.oneShot && dependencies.getValue(p.id).isEmpty()) {
                         "Shared Valkey must be a root daemon to order unrelated network jobs"
                     }
@@ -123,6 +124,27 @@ internal object RuntimeQuadlets {
                 source + "ExecCondition=$initializer check $unit $identity\n" +
                     "ExecStartPre=$initializer begin $unit $identity$siteArgs\n" +
                     "ExecStartPost=$initializer complete $unit $identity\n"
+            }
+        }
+        // The large shared-store graph can enqueue dozens of root containers and internal
+        // networks together, before a single native probe finishes. Pace *start jobs*, not
+        // live services. Four order-only chains cap this fan-out while the whole graph is
+        // queued. There are no new pull-ins, success requirements, or locks held by daemons.
+        if (sharedCache && spec.networks.size >= 32) {
+            val cacheNetworks = spec.processes.single { it.id == "valkey" }.networks.toSet()
+            fun netJob(id: String) = "${network(id)}.network" to "${network(id)}-network.service"
+            fun processJob(id: String) = "p0v3-vm-$id.container" to "p0v3-vm-$id.service"
+            val jobs = cacheNetworks.sorted().map(::netJob) + listOf(processJob("valkey")) +
+                (spec.networks - cacheNetworks).sorted().map(::netJob) + order.filterNot { it == "valkey" }.map(::processJob)
+            require(jobs.size == files.size && jobs.map { it.first }.toSet() == files.keys &&
+                jobs.map { it.second }.distinct().size == jobs.size)
+            // Every original network/Requires edge points forward, including the special
+            // Valkey-before-foreign-networks edges. Keep the pure scheduling section out
+            // of initializer identities: no command, input, fence or effect has changed.
+            val width = 4
+            for (i in width until jobs.size) {
+                val file = jobs[i].first
+                files[file] = files.getValue(file) + "\n# Guest start window (order only)\n[Unit]\nAfter=${jobs[i - width].second}\n"
             }
         }
         return GuestQuadlets(files, order.map { "p0v3-${spec.name}-$it.service" }, initializers)

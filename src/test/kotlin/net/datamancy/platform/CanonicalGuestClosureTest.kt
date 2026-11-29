@@ -85,6 +85,33 @@ class CanonicalGuestClosureTest {
         assertFailsWith<IllegalArgumentException> { render(cache.copy(dependencies = listOf("unrelated")), gateway) }
     }
 
+    @Test fun `wide shared guest bounds starts without changing initializer identity or adding hard edges`() {
+        val nets = (0 until 32).map { "lan-$it" }
+        val cache = RuntimeProcess("valkey", "localhost/fixture@sha256:" + "1".repeat(64), "2".repeat(64),
+            999, networks = nets.take(2), readiness = listOf("/bin/true"))
+        val init = cache.copy(id = "small-init", networks = nets.takeLast(1), oneShot = true, readiness = emptyList())
+        val gateway = cache.copy(id = "auth-gateway", dependencies = listOf("valkey", "small-init"))
+        fun render(networks: List<String>) = RuntimeQuadlets.renderGuest(PrivateDeploymentSpec(name = "vm",
+            volumes = emptyList(), processes = listOf(gateway.copy(networks = networks.sorted()), init, cache),
+            networks = networks, store = RuntimeStore.CANONICAL_V2))
+        val small = render(nets.take(2) + nets.last())
+        val wide = render(nets)
+        val tag = "\n# Guest start window (order only)\n[Unit]\n"
+        assertEquals(small.initializers, wide.initializers)
+        assertEquals(wide, render(nets.reversed()))
+        assertEquals(small.files.getValue("p0v3-vm-small-init.container"), wide.files.getValue("p0v3-vm-small-init.container").substringBefore(tag))
+        val keys = nets.take(2).sorted().map { "p0v3-vm-net-$it.network" } + "p0v3-vm-valkey.container" +
+            nets.drop(2).sorted().map { "p0v3-vm-net-$it.network" } + listOf("p0v3-vm-small-init.container", "p0v3-vm-auth-gateway.container")
+        assertEquals(keys.toSet(), wide.files.keys)
+        for ((i, key) in keys.withIndex()) {
+            val unit = wide.files.getValue(key)
+            if (i < 4) assertFalse(tag in unit) else {
+                val prior = keys[i-4].replace(".network", "-network.service").replace(".container", ".service")
+                assertEquals("After=$prior\n", unit.substringAfter(tag))
+            }
+        }
+    }
+
     @Test fun `guest PKI is selected from the graph and never guesses private key readers`() {
         val all = fragments()
         val pg = all.single { it.product == "postgres" }
