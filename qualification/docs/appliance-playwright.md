@@ -33,6 +33,17 @@ On the `c3082d0` release (`ba25256b3196b2632dd83fb93d2dd5e7fe3d937443923403077f8
 
 For subsequent runs, an actual settlement deadline reports `initializer-settlement-timeout` rather than a guessed UI failure. If available, its last post-relay sample names only a **1-based row in the immutable release `bundle/initializers.tsv`** and the first check not yet confirmed (`started`, `completed`, or `unit-state`; row 0 is preparation/plan). The sampled check need not be the root cause. It is diagnostic only and can neither settle the phase nor publish an INSTALL.
 
+### Comparing two fresh appliance runs
+
+Both runs used the same `3256d10` scoped executor, commissioned owner policy and browser assertions. Both produced a strict first-use browser result matching their own original intent, then stopped at `initializer-settlement-timeout`. Neither produced `install-result.json` or started reboot/RESTORE.
+
+| Read-only release | Last validated initializer sample | What it establishes |
+| --- | --- | --- |
+| `c3082d0` (unchanged release, fresh diagnostic site) | Row 2, `bookstack-migrate`, `started` | The observer had confirmed row 1 but not the migration's valid start stamp. Its hard process prerequisites are MariaDB, the BookStack files initializer and Keycloak. It does not establish that MariaDB failed. |
+| Four-chain scheduling experiment `125904a`, image `efe9193677e80ae2940e6530c07ad216982fced44c262d8e52e0a1444eb178f6` | Row 19, `huly-account-bootstrap`, `started` | The observer confirmed rows 1–18, including BookStack migration and the DoneTick actors initializer, in that traversal. It did not confirm the Huly bootstrap start stamp. The sample alone cannot identify a failed ancestor or distinguish a missing stamp from a rejected one. |
+
+The experimental renderer added only `After=` ordering to the large graph. In the generated 209-unit graph the four chains were acyclic, with unchanged hard dependencies, service commands and 56 initializer identities. The experiment moved the last confirmed row but **did not fix INSTALL**. Do not promote it on that evidence or replay either site. Use a separate fresh commissioning observer to distinguish failed hard prerequisites from pending work; its results are not browser phase results.
+
 ### Why Full-7 denied Personal Info
 
 A separate **fresh Full-7 component import**, before any login, checked the original commissioned subject against the pinned Keycloak 26.8.1 database. The [read-only diagnostic](../../src/test/resources/actors/keycloak-account-role-readback.sql) distinguishes an assignment from a role definition or a console scope mapping. It follows group ancestry and composite roles. It returned no row for a different subject or login.
