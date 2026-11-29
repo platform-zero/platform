@@ -22,6 +22,8 @@ For this appliance run the [fresh-site/reboot/cold-restore witness](../image/REA
 
 The JSON inventory includes the exact install and restore assertion lists per variant. [Guest journey prerequisites and gaps](docs/guest-journey-gaps.md) explains which transports, identities, native predecessors and clients are still needed product by product. Neither document is a pass ledger.
 
+The [scoped appliance Playwright command](docs/appliance-playwright.md) now admits the Keycloak browser row through its declared v2 runner and adapter. It requires the actual original profile DOM and independent restored sign-in; admission is not a pass.
+
 ## Test categories
 
 Java 21 `test`/`check` are

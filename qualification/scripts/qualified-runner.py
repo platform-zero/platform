@@ -361,10 +361,59 @@ def run(env):
     save(root / "native-result.json", observation)
 
 
+def appliance_browser(args):
+    """Scoped guest execution, not a legacy C1 invocation or a whole-phase acceptance result."""
+    import runpy
+    import resource
+    require(len(args) == 12, 'Expected one fixed appliance browser invocation')
+    mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+    require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+            consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
+            key == 'keycloak--workflow--web--browser', 'Unsupported case or missing disposable policy choice')
+    require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
+            'Mixed case authorities')
+    suite = Path(__file__).resolve().parents[1]
+    manifest = suite / 'cases/manifest.json'
+    raw = manifest.read_bytes()
+    require(digest(raw) == manifest_pin, 'Manifest changed')
+    doc = json.loads(raw)
+    rows = [r for r in doc['cases'] if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
+            ('keycloak', 'workflow', 'WEB', 'BROWSER')]
+    require(doc['schemaVersion'] == 2 and len(rows) == 1, 'Missing or ambiguous browser case')
+    row = rows[0]
+    base = {'browser-workflow', 'browser-authorization-denial'}
+    require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'].split('/') == ['runners', 'keycloak-browser.py'] and
+            row['url'] == 'https://auth.datamancy.net/' and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
+            set(row['assertions']) == base and set(row['restoreAssertions']) == base |
+            {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
+    files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
+    require(all('runners/' + name in files for name in ('guest_keycloak_browser.py', 'appliance_keycloak_case.py',
+                                                         'keykeeper-browser.py')), 'Incomplete browser adapter closure')
+
+    def verify():
+        for name in files:
+            path = suite / name
+            require(re.fullmatch(r'(?:cases|scripts|runners)/[a-zA-Z0-9._-]+', name) and path == path.resolve() and
+                    path.is_file() and path.stat().st_size <= 16777216, 'Foreign source closure')
+        pins = ''.join(f'{name}\t{file_digest(suite / name)}\n' for name in files)
+        require(file_digest(manifest) == manifest_pin and digest(pins.encode()) == closure_pin, 'Case closure changed')
+
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    verify()
+    binding = {'case': key, 'manifestSha256': manifest_pin, 'sourceClosureSha256': closure_pin,
+               'imageSha256': image_pin, 'chromiumSha256': chromium_pin}
+    runpy.run_path(str(suite / row['adapter']))['execute_appliance_browser'](
+        binding, row, tuple(map(Path, (image, new_dir, chromium, pw, notice))), verify, save,
+        mode == '--check-appliance-browser')
+
+
 if __name__ == "__main__":
     try:
         os.umask(0o077)
-        run(dict(os.environ))
+        if sys.argv[1:]:
+            appliance_browser(sys.argv[1:])
+        else:
+            run(dict(os.environ))
     except Exception as error:
         # Never leak scoped credential material or endpoint responses into broad logs.
         print("Qualified runner refused: " + type(error).__name__, file=sys.stderr)

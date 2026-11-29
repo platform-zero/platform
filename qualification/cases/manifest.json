@@ -1314,6 +1314,8 @@
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
         "runners/keycloak-browser.py",
+        "runners/appliance_keycloak_case.py",
+        "runners/guest_keycloak_browser.py",
         "runners/keykeeper-browser.py",
         "runners/d05_identity_common.py",
         "cases/official-clients.json"
@@ -1606,6 +1608,8 @@
       "adapter": "runners/keycloak-browser.py",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/appliance_keycloak_case.py",
+        "runners/guest_keycloak_browser.py",
         "runners/d05_identity_common.py",
         "runners/keykeeper-browser.py",
         "cases/official-clients.json"

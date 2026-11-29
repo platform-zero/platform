@@ -190,6 +190,29 @@ object QualifiedCaseExecutor {
     private fun definitionHash(inventoryBytes: ByteArray, manifestBytes: ByteArray, runners: Map<String, String>, schema: Int) =
         hash(definitionBytes(inventoryBytes, manifestBytes, runners, schema))
 
+    /** Select the existing v2 runner/adapter and bind its exact files. This scoped local appliance case
+     * neither consumes a historical generation nor writes an activation/whole-phase result. */
+    internal fun applianceBrowserCommand(manifestPath: Path, key: String, checkOnly: Boolean, args: List<String>): List<String> {
+        require(args.size == 8 && args.last() == (if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice"))
+        val manifest = manifestPath.toAbsolutePath().normalize()
+        val root = manifest.parent.parent
+        require(manifest == root.resolve("cases/manifest.json") && manifest.toRealPath() == manifest &&
+            Files.size(manifest) in 1..4194304)
+        val bytes = Files.readAllBytes(manifest)
+        val case = Coverage.applianceBrowser(json.decodeFromString<CoverageManifest>(bytes.decodeToString(throwOnInvalidSequence = true)), key)
+        require(Coverage.helperGaps(case, root).isEmpty())
+        val pins = case.executableFiles().sorted().joinToString("") { name ->
+            require(name.matches(Regex("(?:cases|scripts|runners)/[a-zA-Z0-9._-]+")))
+            val path = root.resolve(name)
+            require(path.toRealPath() == path && Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.size(path) in 1..16777216 &&
+                (name !in listOf(case.runner, case.adapter) || Files.isExecutable(path)))
+            "$name\t${fileHash(path)}\n"
+        }
+        return listOf("/usr/bin/python3", "-IB", root.resolve(case.runner).toString(),
+            if (checkOnly) "--check-appliance-browser" else "--execute-appliance-browser", key,
+            hash(bytes), hash(pins.toByteArray())) + args
+    }
+
     /** Raw existing definition-hash preimage, never a second policy or authority token. */
     internal fun definitionSidecarBytes(inventoryBytes: ByteArray, manifestBytes: ByteArray,
         runners: Map<String, String>, schema: Int): ByteArray =

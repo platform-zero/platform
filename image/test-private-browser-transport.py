@@ -48,7 +48,7 @@ console files; use --no-issuer-trace to disable sampling.
 
 import argparse
 import asyncio
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 import hashlib
 import json
 import os
@@ -125,9 +125,22 @@ def quiet(argv, stage, *, capture=False, timeout=60, env=None):
     return result.stdout
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def private_file(path, content):
+    # The browser can irreversibly consume the initial password. Never hand it the
+    # replacement unless both the bytes and the exclusive directory entry are durable.
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as f:
         f.write(content)
+        f.flush()
+        os.fsync(f.fileno())
+    sync_directory(path.parent)
 
 
 def private_read(path):
@@ -191,6 +204,7 @@ def handoff(payload, work, phase='legacy', policy_sha=None):
     if first:
         fixture.mkdir(mode=0o700)
         fixture.chmod(0o700)
+        sync_directory(fixture.parent)
         private_file(fixture / 'site.json', record(site))
         private_file(fixture / 'identity-ca.pem', ca)
         private_file(fixture / 'initial.txt', b'login=labowner\ninitial-password=' + password + b'\n')
@@ -736,14 +750,19 @@ def cold_copy(work, source, timeout):
     return restored, source_id, source_hash
 
 
-def cycle(args, image, browser, work, source, uuid, commission):
+def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     root_id, root_hash = file_identity(image), digest(image)
     policy_sha = sha(commission)
     prior = search_prior = None
     searxng = getattr(args, 'searxng', False)
     account_ui = getattr(args, 'account_ui_readback', False)
+    if case is not None:
+        require(account_ui and not searxng and root_hash == case.image_sha and
+                policy_sha == case.binding['policySha256'], 'wrong case image, policy or UI predicate')
     for index, phase in enumerate(PHASES):
         try:
+            if case is not None:
+                case.begin(phase)
             disk = source
             if phase == 'restore':
                 recovery = getattr(args, 'new_recovery_dir', None) or work
@@ -759,8 +778,10 @@ def cycle(args, image, browser, work, source, uuid, commission):
             if search_prior is not None:
                 require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed before boot')
             witness_fresh(work / 'keycloak', phase)
-            run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
-                      command, phase=phase, custody_root=work, policy_sha=policy_sha)
+            # The scoped case holds the stopped original exclusively throughout the restored VM's life.
+            with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
+                run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+                          command, phase=phase, custody_root=work, policy_sha=policy_sha)
             checked_witness(work, phase, account_ui=account_ui)
             if prior is not None:
                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture or prior evidence changed')
@@ -782,6 +803,10 @@ def cycle(args, image, browser, work, source, uuid, commission):
                             if searxng else {}),
                          **({'independentAuthenticatedByteExactRestore': True, 'sourceAndRootUnchanged': True}
                             if phase == 'restore' else {})}))
+            if case is not None:
+                case.completed(phase, sha(private_read(work / 'site-custody.json')),
+                               sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
+                               source_hash if phase == 'restore' else None)
         except TransportError as exc:
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
@@ -791,7 +816,14 @@ def cycle(args, image, browser, work, source, uuid, commission):
         print('Verified SearXNG guest journeys; historical QClient binding not established.')
 
 
-def launch(args, command):
+def standalone_image(image):
+    info = json.loads(quiet(['qemu-img', 'info', '-f', 'qcow2', '--output=json', image],
+                            'cannot inspect release QCOW2', capture=True))
+    require('backing-filename' not in info and 'data-file' not in info['format-specific']['data'],
+            'expected standalone read-only release QCOW2')
+
+
+def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
     image = args.image.resolve(strict=True)
     work = args.run.parent.resolve(strict=True) / args.run.name
@@ -820,17 +852,18 @@ def launch(args, command):
             1 <= args.boot_seconds <= 14400 and 1 <= args.runner_seconds <= 14400 and
             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
-    info = json.loads(quiet(['qemu-img', 'info', '-f', 'qcow2', '--output=json', image],
-                            'cannot inspect release QCOW2', capture=True))
-    require('backing-filename' not in info and 'data-file' not in info['format-specific']['data'],
-            'expected standalone read-only release QCOW2')
+    standalone_image(image)
     commission = policy(args.planka_notice)
     before = file_identity(image)
     work.mkdir(mode=0o700)
     work.chmod(0o700)  # clear inherited setgid
+    sync_directory(work.parent)
     disk, uuid = new_site(work, args.site_gib)
     if args.lifecycle:
-        cycle(args, image, browser, work, disk, uuid, commission)
+        if case is None:
+            cycle(args, image, browser, work, disk, uuid, commission)
+        else:
+            cycle(args, image, browser, work, disk, uuid, commission, case=case)
     else:
         run_phase(args, image, browser, work, disk, uuid, commission, command)
         require(file_identity(image) == before, 'release image changed')
@@ -896,11 +929,12 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
             if phase != 'legacy':
                 grace_started = True
                 await_initializers(guest, settled, args.init_grace_seconds)
-        except BaseException:
+        except BaseException as error:
             if guest.poll() is None:
                 try:
-                    # Also give native jobs time on a failed browser witness.
-                    if phase != 'legacy' and not grace_started:
+                    # Ordinary witness failure gets a grace period. On owner cancellation or
+                    # a broken stopped-source lease, request ACPI shutdown immediately instead.
+                    if isinstance(error, TransportError) and phase != 'legacy' and not grace_started:
                         with suppress(TransportError):
                             await_initializers(guest, settled, args.init_grace_seconds)
                 finally:

@@ -1,0 +1,101 @@
+"""Offline owner-side case protocol regressions; never open an appliance or real identity."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+from unittest.mock import patch
+
+RUNNERS = Path(__file__).resolve().parent
+q = runpy.run_path(str(RUNNERS.parent / 'scripts/qualified-runner.py'))
+guest = runpy.run_path(str(RUNNERS / 'appliance_keycloak_case.py'))
+Case = guest['Case']
+sha = lambda b: hashlib.sha256(b).hexdigest()
+
+
+class ApplianceBrowser(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / 'case'
+        self.row, = [r for r in json.loads((RUNNERS.parent/'cases/manifest.json').read_text())['cases']
+                     if r['serviceId'] == 'keycloak' and r['variant'] == 'BROWSER']
+        self.binding = {'case': 'keycloak--workflow--web--browser', 'imageSha256': '1'*64}
+        self.cold = runpy.run_path(str(RUNNERS.parents[1] / 'image/cold-site.py'))
+        self.case = Case(self.root, self.binding, self.row, lambda: None, q['save'], self.cold)
+        self.case.claim()
+        self.vm = self.root / 'vm'; self.vm.mkdir()
+        self.site = self.vm / 'site-custody.json'; self.site.write_bytes(b'fixture'); self.pin = sha(b'fixture')
+
+    def begin_install(self):
+        self.case.begin('first-use')
+        self.case.completed('first-use', self.pin, '2'*64, None)
+
+    def before_restore(self):
+        self.begin_install(); self.case.begin('reboot')
+        self.case.completed('reboot', self.pin, '3'*64, None); self.case.begin('restore')
+
+    def test_no_resume_duplicate_phase_or_restore_without_original(self):
+        with self.assertRaises(FileExistsError): self.case.claim()
+        with self.assertRaises(ValueError): self.case.begin('restore')
+        self.case.begin('first-use')
+        with self.assertRaises(ValueError): self.case.begin('first-use')
+        self.assertFalse((self.root / 'install-result.json').exists())
+
+    def test_changed_original_site_refused_before_next_boot(self):
+        self.begin_install(); self.site.write_bytes(b'changed')
+        with self.assertRaises(ValueError): self.case.begin('reboot')
+        self.assertFalse((self.root / 'reboot-intent.json').exists())
+
+    def test_changed_install_receipt_and_replayed_ui_result_refused(self):
+        self.begin_install(); self.case.begin('reboot')
+        with self.assertRaises(ValueError): self.case.completed('reboot', self.pin, '2'*64, None)
+        (self.root/'install-result.json').write_text('{}')
+        with self.assertRaises(ValueError): self.case.completed('reboot', self.pin, '3'*64, None)
+
+    def test_restore_requires_actual_exclusive_source_lease(self):
+        self.before_restore()
+        source = self.vm / 'site.raw'; source.write_bytes(b'original')
+        # Test the actual exclusive lease (not the ext4 envelope check on these fixture bytes).
+        self.cold['check_site'] = lambda _: None
+        with self.assertRaises(ValueError): self.case.completed('restore', self.pin, '4'*64, '5'*64)
+        with source.open('rb'), self.assertRaises(self.cold['Refused']):
+            with self.case.source_fence(source): self.fail('source already open')
+        with self.assertRaises(RuntimeError):
+            with self.case.source_fence(source): raise RuntimeError('failed restore')
+        self.assertFalse(self.case.fenced)
+        with self.case.source_fence(source): pass
+        with self.assertRaises(ValueError): self.case.completed('restore', sha(b'other site'), '4'*64, '5'*64)
+        self.case.completed('restore', self.pin, '4'*64, '5'*64)
+        install, restore = (q['load'](self.root / (p+'-result.json')) for p in ('install','restore'))
+        self.assertEqual(set(restore['assertions']), set(self.row['restoreAssertions']))
+        self.assertEqual(install['siteOracleSha256'], restore['siteOracleSha256'])
+        self.assertEqual(restore['sourceInstallSha256'], q['file_digest'](self.root/'install-result.json'))
+
+    def test_shared_runner_rejects_foreign_key_definition_closure_and_ambient_route(self):
+        args = ['--check-appliance-browser', self.binding['case'], q['file_digest'](RUNNERS.parent/'cases/manifest.json'),
+                'broken', '/image','0'*64,'/new','/chromium','1'*64,'/pw','/notice','--no-effects']
+        for changes, msg in (({1:'other'},'Unsupported case'), ({2:'broken'},'Manifest changed'), ({},'closure changed')):
+            words = list(args)
+            for i, value in changes.items(): words[i] = value
+            with self.assertRaisesRegex(ValueError, msg): q['appliance_browser'](words)
+        with patch.dict(os.environ, {'P0V3_CASE_URL':'https://other.invalid'}), self.assertRaisesRegex(ValueError,'Mixed'):
+            q['appliance_browser'](args)
+
+    def test_failure_reason_is_a_fixed_enum_never_the_private_stage_string(self):
+        label = guest['failure_kind']
+        self.assertEqual(label(self.root, 'first-use', lambda _: b'native account profile API unauthorized\n'),
+                         'profile-401')
+        self.assertEqual(label(self.root, 'first-use', lambda _: b'native account profile API unauthorized\nSECRET'),
+                         'browser-incomplete')
+        self.assertEqual(label(self.root, 'first-use', lambda p: p.read_bytes()), 'no-checked-ui-result')
+
+    def test_host_tools_and_strict_browser_are_in_the_pinned_closure(self):
+        for name, pin in guest['HOST_CODE'].items():
+            self.assertEqual(q['file_digest'](RUNNERS.parents[1]/'image'/name), pin, name)
+        self.assertIn('runners/guest_keycloak_browser.py', self.row['runnerFiles'])
+        self.assertIn('runners/appliance_keycloak_case.py', self.row['runnerFiles'])
+
+
+if __name__ == '__main__': unittest.main()

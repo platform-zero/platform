@@ -19,12 +19,40 @@ fun main(args: Array<String>) {
         "execute" -> runExecutionGate(args.drop(1), System.err::println, ::println)
         "begin-qualified" -> runBeginQualifiedGate(args.drop(1), System.err::println, ::println)
         "execute-qualified" -> runQualifiedExecutionGate(args.drop(1), System.err::println, ::println)
+        "check-appliance-browser-case", "execute-appliance-browser-case" -> runApplianceBrowserGate(
+            args.first().startsWith("check-"), args.drop(1), System.err::println)
         "execute-portable-case" -> runPortableCaseGate(args.drop(1), System.err::println, ::println)
         "execute-staged" -> runQualifiedExecutionGate(args.drop(1), System.err::println, ::println, stagedOnly = true)
         "finish-qualified", "assess-qualified" -> runWholeTrialGate(args.first(), args.drop(1), System.err::println, ::println)
         "activation-verify", "activation-consume" -> runActivationGate(args.first(), args.drop(1), System.err::println, ::println)
         else -> runGate(args, System.err::println, ::println)
     })
+}
+
+internal fun runApplianceBrowserGate(checkOnly: Boolean, args: List<String>, error: (String) -> Unit): Int {
+    if (args.size != 10) {
+        error("Expected: MANIFEST CASE IMAGE IMAGE_SHA NEW_CASE_DIR CHROMIUM CHROMIUM_SHA PLAYWRIGHT NOTICE " +
+            if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice")
+        return 2
+    }
+    return try {
+        val command = QualifiedCaseExecutor.applianceBrowserCommand(Path.of(args[0]), args[1], checkOnly, args.drop(2))
+        val builder = ProcessBuilder(command).inheritIO().redirectInput(Path.of("/dev/null").toFile())
+        // Do not inherit controller credentials, proxy switches, NODE_OPTIONS or PATH overrides.
+        builder.environment().clear()
+        builder.environment().putAll(mapOf("PATH" to "/usr/sbin:/usr/bin:/sbin:/bin", "LANG" to "C.UTF-8",
+            "HOME" to System.getProperty("user.home")))
+        val child = builder.start()
+        val stop = Thread { child.destroy(); child.waitFor(300, java.util.concurrent.TimeUnit.SECONDS) }
+        Runtime.getRuntime().addShutdownHook(stop)
+        try { child.waitFor() } finally {
+            if (child.isAlive) stop.run()
+            Runtime.getRuntime().removeShutdownHook(stop)
+        }
+    } catch (_: Exception) {
+        error("Scoped appliance browser case refused; retain any original attempt")
+        1
+    }
 }
 
 /** Cross-reader check only. No socket connection, suite admission, or BEGIN. */

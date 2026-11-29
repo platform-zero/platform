@@ -90,6 +90,21 @@ object Coverage {
         return errors
     }
 
+    /** External Debian VM owner, not a portable generation/C1 control session. Admit one real adapter only. */
+    internal fun applianceBrowser(manifest: CoverageManifest, key: String): FunctionalCase {
+        require(manifest.schemaVersion == 2 && key == "keycloak--workflow--web--browser")
+        val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+        return manifest.cases.single { it.evidenceKey() == key }.also {
+            require(it.journeyKey() == required.key && it.runner == "scripts/qualified-runner.py" &&
+                it.adapter == "runners/keycloak-browser.py" && it.url == "https://auth.datamancy.net/" &&
+                it.implementedPhases == ExecutionPhase.entries.toSet() && it.assertions == required.installAssertions &&
+                it.restoreAssertions == required.restoreAssertions && it.runnerFiles.containsAll(setOf(
+                    "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py"))) {
+                "Unsupported appliance browser definition"
+            }
+        }
+    }
+
     private val portableBaoInstall = setOf("authorization-denial", "ordinary-boot-sealed", "recovery-unseal-binding",
         "root-retirement", "scoped-access", "threshold-unseal")
     private val portableBaoRestore = portableBaoInstall + setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed")

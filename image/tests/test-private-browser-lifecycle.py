@@ -83,6 +83,14 @@ class Lifecycle(unittest.TestCase):
                             {'seed': 'A' * 32, 'firstUseIntentSha256': intent_sha})
             runner.save(helper, self.fixture, fd, f'{phase}.result.json', runner.result_for(intent, intent_sha))
 
+    def test_handoff_file_and_directory_are_durable_before_browser_start(self):
+        import stat
+        order = []
+        with patch.object(tr.os, 'fsync', side_effect=lambda fd: order.append(stat.S_IFMT(os.fstat(fd).st_mode))):
+            tr.private_file(self.work / 'fixture-only', b'test')
+        self.assertEqual(order, [stat.S_IFREG, stat.S_IFDIR])
+        with self.assertRaises(FileExistsError): tr.private_file(self.work / 'fixture-only', b'replacement')
+
     def test_original_site_policy_leaf_subject_and_ca_must_all_match(self):
         ca = self.prepare_first_use()
         before = {p.name: p.read_bytes() for p in self.fixture.iterdir()}
@@ -188,7 +196,20 @@ class Lifecycle(unittest.TestCase):
             fresh.assert_called_once_with(run, 64)
             self.assertEqual(lifecycle.call_args.args[3:6], (run, run / 'site.raw', PID.decode()))
 
-    def simulated_cycle(self, issue=None):
+    def simulated_cycle(self, issue=None, scoped=False):
+        if scoped:
+            case_root = self.work / 'case'
+            self.work = case_root / 'vm'
+            import runpy
+            shared = runpy.run_path(str(tr.RUNNER.parents[1] / 'scripts/qualified-runner.py'))
+            adapter = runpy.run_path(str(tr.RUNNER.parent / 'appliance_keycloak_case.py'))
+            cold_tools = runpy.run_path(str(tr.COLD_TOOL)); cold_tools['check_site'] = lambda _: None
+            row, = [r for r in json.loads((tr.RUNNER.parents[1] / 'cases/manifest.json').read_text())['cases']
+                    if (r['serviceId'], r['variant']) == ('keycloak', 'BROWSER')]
+            self.case = adapter['Case'](case_root, {'case': 'keycloak--workflow--web--browser',
+                'imageSha256': tr.sha(b'synthetic media'), 'policySha256': tr.sha(POLICY)}, row,
+                lambda: None, shared['save'], cold_tools)
+            self.case.claim(); self.work.mkdir(); self.fixture = self.work / 'keycloak'
         source, image, restored = (self.work / name for name in ('site.raw', 'release.qcow2', 'restored.raw'))
         for path in (source, image, restored):
             path.write_bytes(b'synthetic media')
@@ -206,7 +227,7 @@ class Lifecycle(unittest.TestCase):
             if phase == 'first-use':
                 (self.fixture / 'initial.txt').unlink()
             if not (issue == 'zero-no-evidence' and phase == 'first-use'):
-                self.fake_runner_records(phase)
+                self.fake_runner_records(phase, account_ui=scoped and issue != 'basic-instead-of-strict')
             if issue == 'reissued' and phase == 'reboot':
                 with (self.fixture / 'enrolled-totp.json').open('ab') as f:
                     f.write(b'\n')
@@ -219,14 +240,30 @@ class Lifecycle(unittest.TestCase):
 
         with patch.object(tr, 'runner_command'), patch.object(tr, 'run_phase', side_effect=phase), \
                 patch.object(tr, 'cold_copy', side_effect=cold), redirect_stdout(io.StringIO()):
-            invocation = lambda: tr.cycle(SimpleNamespace(cold_seconds=30), image, Path('/unused'), self.work,
-                                          source, PID.decode(), POLICY)
+            invocation = lambda: tr.cycle(SimpleNamespace(cold_seconds=30, account_ui_readback=scoped), image,
+                                          Path('/unused'), self.work, source, PID.decode(), POLICY,
+                                          case=self.case if scoped else None)
             if issue:
                 with self.assertRaises(tr.TransportError):
                     invocation()
             else:
                 invocation()
         return seen
+
+    def test_scoped_adapter_receives_only_checked_strict_results_and_stopped_source(self):
+        self.assertEqual(self.simulated_cycle(scoped=True), list(tr.PHASES))
+        original = self.case.root / 'install-result.json'
+        restored = json.loads((self.case.root / 'restore-result.json').read_bytes())
+        self.assertEqual(restored['sourceInstallSha256'], tr.digest(original))
+        self.assertEqual(restored['siteOracleSha256'], tr.digest(self.work / 'site-custody.json'))
+        self.assertEqual(restored['stoppedSourceSha256'], tr.digest(self.work / 'site.raw'))
+        self.assertTrue(self.case.fenced)
+
+    def test_scoped_adapter_rejects_basic_token_witness_before_install_result_or_next_boot(self):
+        self.assertEqual(self.simulated_cycle('basic-instead-of-strict', scoped=True), ['first-use'])
+        self.assertTrue((self.case.root / 'first-use-intent.json').is_file())
+        self.assertFalse((self.case.root / 'install-result.json').exists())
+        self.assertFalse((self.case.root / 'reboot-intent.json').exists())
 
     def test_cycle_topology_and_success(self):
         self.assertEqual(self.simulated_cycle(), list(tr.PHASES))
@@ -313,6 +350,19 @@ class Lifecycle(unittest.TestCase):
                              policy_sha=tr.sha(POLICY))
             self.assertEqual(order, ['grace', 'shutdown'])
             fsck.assert_not_called()
+
+    def test_owner_cancellation_does_not_wait_an_initializer_grace_before_acpi(self):
+        args = SimpleNamespace(memory_mib=512, cpus=1, boot_seconds=20, runner_seconds=20,
+                               init_grace_seconds=1200, shutdown_seconds=240)
+        guest = SimpleNamespace(stdout=io.BytesIO(), poll=lambda: None)
+        with patch.object(tr.shutil, 'copyfile'), patch.object(tr.subprocess, 'Popen', side_effect=[
+                unittest.mock.MagicMock(__enter__=lambda *_: guest), KeyboardInterrupt()]), \
+                patch.object(tr, 'await_initializers') as grace, patch.object(tr, 'stop') as powerdown:
+            with self.assertRaises(KeyboardInterrupt):
+                tr.run_phase(args, self.work / 'root.qcow2', Path('/chromium'), self.work, self.work / 'site.raw',
+                             PID.decode(), POLICY, ['/synthetic'], phase='first-use', custody_root=self.work,
+                             policy_sha=tr.sha(POLICY))
+            grace.assert_not_called(); powerdown.assert_called_once()
 
     def issuer_console(self, data):
         trace, evidence, settled = tr.IssuerTrace(), set(), threading.Event()

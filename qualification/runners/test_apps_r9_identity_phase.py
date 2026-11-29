@@ -27,10 +27,12 @@ class SelectedIdentityRoutes(unittest.TestCase):
         self.assertLess(browser.index("h.save(attempt / 'identity-operator-attempted.json'"),
                         browser.index("page.goto(authorization_url, wait_until='domcontentloaded')"))
         self.assertLess(browser.index("h.save(root / 'identity-browser-intent.json'"),
-                        browser.index('assertions, oracle, screenshot = execute(request,'))
+                        browser.index('assertions, oracle, proof = execute(request,'))
         self.assertLess(browser.index('fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL'),
                         browser.index("form.locator('input[name=password-new]').fill(password)"))
         self.assertNotIn("input[name=totpSecret]", browser)
+        self.assertNotIn('.screenshot(', browser)
+        self.assertNotIn('.png', browser)
         self.assertIn("flag == (target == 'keycloak' and phase == 'INSTALL')", browser)
         self.assertIn("if first_use:\n            # The original owner UI", browser)
         self.assertLess(browser.index("h.save_custody(directory, 'identity-browser-totp.json'"),

@@ -330,21 +330,22 @@ def execute(request, browser_factory=None, restore_check=None):
         denied.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/protocol/openid-connect/auth'))
         h.need(custody['username'].lower() not in denied.locator('body').inner_text().lower(),
                'Anonymous context exposed recovered account')
-        # Do not screenshot TOTP seed, secret values or bearer tokens.
-        image = page.screenshot(full_page=False)
-        h.need(len(image) <= 4 * 1024 * 1024)
-        screenshot = root / 'identity-browser.png'
-        fd = os.open(screenshot, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-        try:
-            h.need(os.write(fd, image) == len(image)); os.fsync(fd)
-        finally:
-            os.close(fd)
-        return {key: True for key in assertions}, oracle, screenshot
+        # Retain only the outcomes of the two actual DOM checks, never a screen or page body.
+        proof = root / 'identity-browser-ui.json'
+        h.save(proof, {'invocationId': invocation['invocationId'], 'originalOwnerVisible': True,
+                       'anonymousLoginRequired': True, 'anonymousOwnerVisible': False})
+        return {key: True for key in assertions}, oracle, proof
     finally:
         if instance is not None:
             instance.close()
         if playwright is not None:
             playwright.stop()
+
+
+def execute_appliance_browser(*args):
+    # Distinct topology: only the local VM owner can originate these phases, not a C1/QClient context.
+    import runpy
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
 
 
 def main(target):
@@ -376,9 +377,9 @@ def main(target):
         if request['invocation']['binding']['phase'] == 'RESTORE':
             from d05_identity_common import restore_admission
             restore_check = restore_admission
-        assertions, oracle, screenshot = execute(request, restore_check=restore_check)
+        assertions, oracle, proof = execute(request, restore_check=restore_check)
         artifacts = {'identity-browser-intent.json': h.sha(h.private(root / 'identity-browser-intent.json')),
-                     screenshot.name: h.sha(screenshot.read_bytes())}
+                     proof.name: h.sha(h.private(proof))}
         h.save(args.result, {'schemaVersion': 1, 'invocationId': request['invocation']['invocationId'],
                              'assertions': assertions, 'oracle': oracle, 'artifacts': artifacts})
     except (Exception, KeyboardInterrupt):
