@@ -81,6 +81,17 @@ internal object RuntimeQuadlets {
             val inputs = (listOfNotNull(p.environmentFile) + p.files.map { it.file }).distinct().sorted()
             val source = buildString {
                 append("[Unit]\nDescription=Platform Zero owned process ${spec.name}/${p.id}\n")
+                // On the shared-cache guest, let the real Valkey health probe finish before
+                // Quadlet starts creating unrelated networks in the same local Podman store.
+                // Before is order-only: no new pulls, required services or failure propagation.
+                if (p.id == "valkey" && "valkey" in dependencies["auth-gateway"].orEmpty()) {
+                    require(!p.oneShot && dependencies.getValue(p.id).isEmpty()) {
+                        "Shared Valkey must be a root daemon to order unrelated network jobs"
+                    }
+                    for (id in (spec.networks - p.networks.toSet()).sorted()) {
+                        append("Before=${network(id)}-network.service\n")
+                    }
+                }
                 for (dep in dependencies.getValue(p.id)) {
                     val service = "p0v3-${spec.name}-$dep.service"
                     append("Requires=$service\nAfter=$service\n")

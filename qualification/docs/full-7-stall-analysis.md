@@ -2,6 +2,8 @@
 
 **Finding:** the 48 selected rows are a specification, not a queue of 48 runnable Debian tests. There are two independent problems: no standard UI dispatch for this appliance, and expensive fresh boots that are not reliably getting to a usable graph. Fixing either alone would leave genuine application-policy and test-data blockers. No private site/disk contents or new enrollment were used in this analysis.
 
+Follow-up: [Valkey's fresh full-graph startup test](valkey-full7-startup.md) verified cache readiness and its ACL under revised ordering, not recovery of the entire graph.
+
 ## 1. What can actually produce a counted result?
 
 I joined `release/p0-canonical-full.json` to `qualification/cases/manifest.json` on service ID and selected BROWSER, API34 and API36: 26 + 11 + 11. All use `scripts/qualified-runner.py`. In an **offline check of the actual `selected_case_url()` function**, each of the 48 rows with a portable binding was refused as an unsupported route/adapter. The headless OpenBao endpoint was admitted by the same function as a positive control. This exercised only the route gate; it did not launch a test or qualify OpenBao. The Kotlin owner selector also explicitly limits portable dispatch to headless OpenBao (`Coverage.selectPortableCase`). Nonportable execution uses the historical manifest URL; **0/48 literal UI hosts** match the 45 host names in Full-7's compiled Caddy routes. Some are different *services* after a naive suffix swap: historical SearXNG selects `search`, but guest `search` is OpenSearch and SearXNG is `websearch`.

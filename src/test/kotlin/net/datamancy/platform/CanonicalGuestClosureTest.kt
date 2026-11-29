@@ -63,6 +63,28 @@ class CanonicalGuestClosureTest {
         }
     }
 
+    @Test fun `shared Valkey orders only foreign network jobs after its unchanged native probe`() {
+        val image = "localhost/fixture@sha256:" + "1".repeat(64)
+        val cache = RuntimeProcess("valkey", image, "2".repeat(64), 999, networks = listOf("cache", "shared"),
+            readiness = listOf("/bin/sh", "-ec", "test native-ping = PONG"))
+        val gateway = cache.copy(id = "auth-gateway", networks = listOf("cache", "edge"), dependencies = listOf("valkey"))
+        val other = cache.copy(id = "unrelated", networks = listOf("storage"))
+        fun render(v: RuntimeProcess, g: RuntimeProcess) = RuntimeQuadlets.renderGuest(PrivateDeploymentSpec(
+            name = "vm", volumes = emptyList(), processes = listOf(other, g, v),
+            networks = listOf("storage", "shared", "edge", "cache"), store = RuntimeStore.CANONICAL_V2))
+        val alone = render(cache, gateway.copy(dependencies = emptyList()))
+        val full = render(cache, gateway)
+        val key = "p0v3-vm-valkey.container"
+        val unit = full.files.getValue(key)
+        val before = unit.lineSequence().filter { it.startsWith("Before=") }.toList()
+        assertEquals(listOf("Before=p0v3-vm-net-edge-network.service", "Before=p0v3-vm-net-storage-network.service"), before)
+        assertEquals(alone.files.getValue(key), unit.lines().filterNot { it.startsWith("Before=") }.joinToString("\n"))
+        assertEquals(alone.files.getValue("p0v3-vm-unrelated.container"), full.files.getValue("p0v3-vm-unrelated.container"))
+        assertContains(full.files.getValue("p0v3-vm-auth-gateway.container"), "Requires=p0v3-vm-valkey.service\n")
+        // A future hard prerequisite could need a deferred network: do not emit a cycle.
+        assertFailsWith<IllegalArgumentException> { render(cache.copy(dependencies = listOf("unrelated")), gateway) }
+    }
+
     @Test fun `guest PKI is selected from the graph and never guesses private key readers`() {
         val all = fragments()
         val pg = all.single { it.product == "postgres" }
