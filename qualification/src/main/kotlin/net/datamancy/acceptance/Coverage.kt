@@ -99,7 +99,7 @@ object Coverage {
             else -> error("Unsupported appliance browser definition")
         }
         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
-            if (adapter == "searxng-browser") setOf("guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+            if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
             else emptySet()
         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
         return manifest.cases.single { it.evidenceKey() == key }.also {

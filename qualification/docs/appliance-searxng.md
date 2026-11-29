@@ -14,11 +14,19 @@ Previously, the actual gateway requested `profile` and `email` scopes which the 
 
 A fresh component trial with those settings saw one successful code redemption, `email_verified=false`, callback 500, unauthenticated session status 401, and no forward to the protected upstream. The appliance callback is consistent with that result. The VM witness does not inspect gateway tokens or logs to infer that cause. Relative to the image on which Keycloak qualified, the only changed non-archive bundle files were `site-templates/identity-realm.json` and `site-templates/auth-gateway.env`; all unit definitions, initializer identities and the image inventory matched.
 
-## Missing prerequisite and pass criteria
+## Original prerequisite and pass criteria
 
-The commissioned `labowner` is deliberately **email-unverified**. The compiled realm has no SMTP configuration. The selected native Stalwart mail initializer requires an empty account directory: healthy SMTP/IMAP listeners are not proof that this owner has a mailbox. No existing site may be re-imported, and neither an administrator setting a flag nor accepting an unchecked email claim constitutes ownership verification.
+On the stopped `f8f113a` release the commissioned `labowner` is deliberately **email-unverified**. The compiled realm has no SMTP configuration. The selected native Stalwart mail initializer requires an empty account directory: healthy SMTP/IMAP listeners are not proof that this owner has a mailbox. No existing site may be re-imported, and neither an administrator setting a flag nor accepting an unchecked email claim constitutes ownership verification.
 
-A positive run needs an approved **fresh-site** way for this same owner to receive and redeem Keycloak's genuine verification message through their own authenticated private mailbox. This requires an explicit commissioning decision about the mailbox and scoped sending identity; it does not require an operator password, public mail, or granting the owner permission to edit profiles. The current path provisions neither the mailbox nor a mail-sending credential for Keycloak. Once the prerequisite exists, use another fresh invocation, not this stopped site.
+The fresh-site integration is authorized. The scoped SearXNG case now requests [private owner delivery](../../image/commissioning.md); the standalone Keycloak case does not. No operator password, public mail, administrative verification flag or profile-edit grant is involved.
+
+### Native mail component (not a browser phase)
+
+A fresh Stalwart component using both selected OCI images rejected creation of `p0.invalid` as a native domain (`x:Domain/set`, `name`). The revised recipe keeps the commissioned `labowner@p0.invalid` and uses one exact, sender-specific local SMTP envelope mapping into the original owner's new read-only mailbox at `labowner@p0.home.arpa`. It does not change the `To` header, create a catch-all or enable relaying.
+
+On a different fresh component the native initializer exited 0. A send-only SMTP identity submitted a unique fixture message over SMTPS to the commissioned address; the mailbox reader authenticated over IMAPS, opened INBOX read-only, and fetched the marker. Sender credentials that worked for SMTP got EOF on IMAP login, accompanied by native `security.unauthorized` / `imapAuthenticate` (EOF alone was not accepted). The reader could not submit to its own valid mailbox, a foreign SMTP recipient was refused before DATA, and the mail daemon stopped normally. Bounded component record: `/mnt/media/p0-search-post.uQae2xJg/native.RryBYAGg/events`, exit 0. There was **no Keycloak message or verification** in this component.
+
+The appliance first-use witness must start with an empty authenticated INBOX. In the original browser flow it must see Keycloak's verification notice, receive exactly one native message for the commissioned address, validate the issuer/subject/address and action URL, and open it **once** in that context. Only Keycloak validates the signed action. The helper does not persist the message or URL; a timeout never authorizes resend. The retained receipt is linked to the original strict account UI and separate search results. Use a fresh case directory, never the stopped site.
 
 Qualification still requires all of the following on the appliance:
 

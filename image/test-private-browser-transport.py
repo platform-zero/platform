@@ -48,7 +48,7 @@ console files; use --no-issuer-trace to disable sampling.
 
 import argparse
 import asyncio
-from contextlib import nullcontext, suppress
+from contextlib import AsyncExitStack, nullcontext, suppress
 import hashlib
 import json
 import os
@@ -88,7 +88,7 @@ HEX = rb'[a-f0-9]{64}'
 INIT_READY = b'P0-BROWSER native-initializers-settled'
 RUNNER = GUEST.parents[2] / 'qualification/runners/guest_keycloak_browser.py'
 ACCOUNT_UI = '--account-ui-readback'
-RUNNER_SHA256 = 'a1529fcb790562ffcd903c877ba8ac447fe414877deb464647746c73fbc9b4be'
+RUNNER_SHA256 = '00caeae360374c831c92982ca866a13d075a6c09f788696427b7c68c7739eb38'
 COLD_TOOL = GUEST.parents[1] / 'cold-site.py'
 CREDENTIALS = ('replacement.txt', 'enrolled-totp.json')
 SITE_INPUTS = ('site.json', 'identity-ca.pem')
@@ -99,6 +99,7 @@ SEARCH_RUNNER = RUNNER.with_name('guest_searxng.py')
 # Complete first-party executable closure (the Keycloak script, including its
 # embedded Node driver, retains the standalone lifecycle pin above).
 SEARCH_CODE = {
+    'guest_owner_mail.py': 'f14b1402293acc17fbe6efe373ab10af9a452769798dcfa8501ec6e0e626f779',
     'guest_searxng.py': 'e57b74954416dd1115d27d006ca759c92e118e6b53b15390db0a2381b0a1c489',
     # Early admission uses the same transitive pin that Keycloak checks at runtime.
     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
@@ -369,22 +370,22 @@ class Bridge:
                 self.failure.set_result(None)
             raise
 
-    def accept(self, rx, tx):
+    def accept(self, rx, tx, opening=b'O'):
         if len(self.tasks) >= STREAMS:
             tx.close()
             return
-        task = asyncio.create_task(self.client(rx, tx))
+        task = asyncio.create_task(self.client(rx, tx, opening))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def client(self, rx, tx):
+    async def client(self, rx, tx, opening=b'O'):
         sid = self.next_id
         self.next_id += 1
         done = asyncio.Event()
         self.streams[sid] = (tx, done)
         eof = False
         try:
-            await self.send(b'O', sid)
+            await self.send(opening, sid)
             while (data := await asyncio.wait_for(rx.read(CHUNK), 120)):
                 await self.send(b'D', sid, data)
             await self.send(b'F', sid)
@@ -438,7 +439,7 @@ class Bridge:
             await asyncio.wait_for(self.tx.wait_closed(), 5)
 
 
-def namespace_setup(work, outer_net):
+def namespace_setup(work, outer_net, mail=False):
     require(os.getuid() == 0 and os.readlink('/proc/self/ns/net') != outer_net and os.getpid() == 1,
             'refusing to set up a listener outside its private PID/network namespace')
     links = json.loads(quiet(['ip', '-j', 'link'], 'cannot inspect namespace links', capture=True))
@@ -446,7 +447,8 @@ def namespace_setup(work, outer_net):
     quiet(['ip', 'link', 'set', 'lo', 'up'], 'cannot enable private loopback')
     # Non-root runner, with no ambient capabilities, can connect to loopback:443.
     Path('/proc/sys/net/ipv4/ip_unprivileged_port_start').write_text('443\n')
-    private_file(work / 'hosts', f'127.0.0.1 localhost {HOST}\n::1 localhost\n'.encode())
+    mail_alias = ' mail' if mail else ''
+    private_file(work / 'hosts', f'127.0.0.1 localhost {HOST}{mail_alias}\n::1 localhost\n'.encode())
     private_file(work / 'nsswitch', b'passwd: files\ngroup: files\nhosts: files\n')
     for source, target in (('hosts', '/etc/hosts'), ('nsswitch', '/etc/nsswitch.conf')):
         quiet(['mount', '--bind', work / source, target], 'cannot install private name resolution')
@@ -485,11 +487,13 @@ async def connect(path, seconds):
 
 
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False):
     if searxng:
         require(phase in PHASES and custody_root is not None, 'SearXNG requires a new named lifecycle')
         search_command(custody_root, phase, command, 'run')  # before accepting credentials
-    namespace_setup(work, outer_net)
+    require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+            'owner delivery requires strict first use on the private search route')
+    namespace_setup(work, outer_net, owner_delivery)
     rx, tx = await connect(work / 'browser.sock', boot_budget)
     bridge = Bridge(rx, tx)
     receiver = runner_wait = None
@@ -512,6 +516,14 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             except (TimeoutError, asyncio.IncompleteReadError):
                 raise TransportError('missing SearXNG public pins frame') from None
             accept_search_pins(root, phase, *pins)
+            if owner_delivery:
+                op, ident, data = await asyncio.wait_for(frame(rx), 5)
+                require((op, ident) == (b'A', 0) and len(data) < 8400 and
+                        re.fullmatch(HEX + rb'\n' + HEX + rb'\n' + CERT, data), 'invalid private mailbox handoff')
+                password, mail_leaf, ca = data.split(b'\n', 2)
+                mail_pins = {'leafSha256': mail_leaf.decode('ascii'), 'caSha256': sha(ca)}
+                private_file(fixture / 'owner-mail.handoff', data)
+                del data, password
             index = PHASES.index(phase)
             before = search_fingerprints(root, PHASES[:index])
             original_owner = fixture_fingerprints(root, PHASES[:index]) if index else None
@@ -519,14 +531,18 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             paths = (root / 'site-custody.json', *(fixture / n for n in (*SITE_INPUTS, 'replacement.txt')))
             sealed = tuple(sha(private_read(path)) for path in paths)
         env = runner_env(work, browser)
-        async with await asyncio.start_server(bridge.accept, LOOP, PORT, limit=CHUNK * 2) as listener:
+        async with await asyncio.start_server(bridge.accept, LOOP, PORT, limit=CHUNK * 2) as listener, AsyncExitStack() as listeners:
+            if owner_delivery:
+                mail_server = await listeners.enter_async_context(await asyncio.start_server(
+                    lambda r, w: bridge.accept(r, w, b'M'), LOOP, 2993, limit=CHUNK * 2))
+                require(mail_server.sockets[0].getsockname() == (LOOP, 2993), 'wrong private mail listener')
             require(listener.sockets[0].getsockname() == (LOOP, PORT), 'wrong listener')
             receiver = asyncio.create_task(bridge.receive())
             # UID/GID map to the original host owner, not host root. Remap to
             # non-root in the child; its net/mount capabilities vanish on exec.
             proc = await asyncio.create_subprocess_exec(
                 'unshare', '-U', '--map-user=1000', '--map-group=1000',
-                'setpriv', '--no-new-privs', '--', *command,
+                'setpriv', '--no-new-privs', '--', *command, *(['--verify-owner-delivery'] if owner_delivery else []),
                 cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             runner_wait = asyncio.create_task(proc.wait())
             done, _ = await asyncio.wait((runner_wait, receiver, bridge.failure), timeout=runner_budget,
@@ -540,6 +556,12 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
                 if phase == 'first-use':
                     (fixture / 'initial.txt').unlink()
                 checked_witness(root, phase, account_ui=command[-1:] == [ACCOUNT_UI])
+                if owner_delivery:
+                    mail_server.close()
+                    await mail_server.wait_closed()
+                    (fixture / 'owner-mail.handoff').unlink()
+                    sync_directory(fixture)
+                    checked_delivery(fixture, mail_pins)
                 if original_owner is not None:
                     require(original_owner == fixture_fingerprints(root, PHASES[:index]), 'named runner changed original owner custody')
                 owner = fixture_fingerprints(root, PHASES[:index + 1])
@@ -564,14 +586,31 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
         await bridge.close()
 
 
-def policy(notice):
+def checked_delivery(fixture, pins=None):
+    intent = private_read(fixture / 'owner-mail.intent.json')
+    fields = json.loads(intent)
+    names = ('leafSha256', 'caSha256')
+    require(all(isinstance(fields.get(n), str) and re.fullmatch(HEX, fields[n].encode('ascii')) for n in names),
+            'missing private mailbox pin')
+    require(intent == record({'firstUseIntentSha256': sha(private_read(fixture / 'first-use.intent.json')),
+            'ownerSubject': json.loads(private_read(fixture / 'site.json'))['subject'],
+            'action': 'receive-and-redeem-once', **(pins if pins is not None else {n:fields[n] for n in names})}),
+            'wrong private delivery intent')
+    result = private_read(fixture / 'owner-mail.result.json')
+    require(absent(fixture / 'owner-mail.handoff') and result == record({'intentSha256':sha(intent),
+            'sameSubjectNativeAccountReturn': True, 'ownerInboxVerificationRedeemed': True}), 'wrong private delivery result')
+    return sha(result)
+
+
+def policy(notice, owner_mail=False):
     with notice.open('rb') as source:
         content = source.read(2049).decode('utf-8')
     require(len(content.encode()) <= 2048 and content.strip() and
             all(c == '\n' or (c.isprintable() and c not in '<>') for c in content),
             'expected a short, public disposable Planka notice')
-    return ('P0-COMMISSION-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
-            'qbittorrent=accept-notice\n' + content.rstrip('\n') + '\n').encode()
+    version, choice = ('V2', 'owner-mail=private-delivery\n') if owner_mail else ('V1', '')
+    return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+            'qbittorrent=accept-notice\n' + choice + content.rstrip('\n') + '\n').encode()
 
 
 def new_site(work, site_gib):
@@ -774,7 +813,8 @@ def cold_copy(work, source, timeout):
 def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     root_id, root_hash = file_identity(image), digest(image)
     policy_sha = sha(commission)
-    prior = search_prior = None
+    prior = search_prior = original_delivery = None
+    owner_mail = getattr(args, 'private_owner_mail', False)
     searxng = getattr(args, 'searxng', False)
     account_ui = getattr(args, 'account_ui_readback', False)
     if case is not None:
@@ -808,6 +848,10 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             if prior is not None:
                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture or prior evidence changed')
             prior = fixture_fingerprints(work, PHASES[:index + 1])
+            if owner_mail:
+                delivered = checked_delivery(work / 'keycloak')
+                require(not index or delivered == original_delivery, 'original delivery receipt changed')
+                original_delivery = delivered
             if searxng:
                 quiet(search_command(work, phase, command, 'check'), 'invalid SearXNG checked result', timeout=30)
                 if search_prior is not None:
@@ -829,6 +873,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 case.completed(phase, sha(private_read(work / 'site-custody.json')),
                                sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
                                source_hash if phase == 'restore' else None,
+                               **({'delivery': original_delivery} if owner_mail else {}),
                                search=(sha(private_read(work / 'searxng' / (SEARCH_PHASE[phase] + '.result.json'))),
                                        sha(private_read(work / 'searxng/source-oracle.json'))) if searxng else None)
         except (InitializerSettlementTimeout, ShutdownTimeout):
@@ -879,7 +924,7 @@ def launch(args, command, *, case=None):
             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
     standalone_image(image)
-    commission = policy(args.planka_notice)
+    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False))
     before = file_identity(image)
     work.mkdir(mode=0o700)
     work.chmod(0o700)  # clear inherited setgid
@@ -920,7 +965,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
         if searxng:
-            observer_args += ('searxng',)
+            observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
     issuer_trace = None
     if phase in ('legacy', 'first-use') and not getattr(args, 'no_issuer_trace', False):
         observer_args += ('issuer-trace',)
@@ -935,6 +980,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
         if searxng:
             ns += ['--searxng']
+            if phase == 'first-use' and getattr(args, 'private_owner_mail', False): ns += ['--owner-delivery']
     ns += command
     # On the full scoped appliance the issuer and the other initializer branches boot
     # concurrently. An early browser handoff must not discard their remaining boot window.
@@ -1007,6 +1053,9 @@ def main():
                 if command[:1] == ['--searxng']:
                     options['searxng'] = True
                     command = command[1:]
+                    if command[:1] == ['--owner-delivery']:
+                        options['owner_delivery'] = True
+                        command = command[1:]
             asyncio.run(isolated(Path(work), net, Path(browser), int(boot), int(runner), command, **options))
             return 0
         class Parser(argparse.ArgumentParser):

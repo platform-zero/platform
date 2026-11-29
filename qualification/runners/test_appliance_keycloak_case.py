@@ -94,18 +94,21 @@ class ApplianceBrowser(unittest.TestCase):
     def test_search_does_not_accept_identity_alone_or_a_different_search_oracle(self):
         search_row, = [r for r in json.loads((RUNNERS.parent/'cases/manifest.json').read_bytes())['cases']
                        if r['serviceId'] == 'searxng' and r['variant'] == 'BROWSER']
-        c = Case(self.root.parent/'search', {**self.binding, 'case':guest['SEARXNG']}, search_row,
+        c = Case(self.root.parent/'search', {**self.binding, 'case':guest['SEARXNG'], 'privateOwnerDelivery':True}, search_row,
                  lambda: None, q['save'], self.cold)
         c.claim(); c.begin('first-use')
         self.assertEqual(q['load'](c.root/'case-intent.json')['origin'], 'https://websearch.p0.home.arpa/')
         with self.assertRaises(ValueError): c.completed('first-use', self.pin, '2'*64, None)
         self.assertFalse((c.root/'install-result.json').exists())
-        c.completed('first-use', self.pin, '2'*64, None, search=('3'*64,'4'*64))
+        with self.assertRaises(ValueError): c.completed('first-use', self.pin, '2'*64, None, search=('3'*64,'4'*64))
+        c.completed('first-use', self.pin, '2'*64, None, search=('3'*64,'4'*64), delivery='8'*64)
         (c.root/'vm').mkdir(); (c.root/'vm/site-custody.json').write_bytes(b'fixture'); c.begin('reboot')
         for changed in [('3'*64, '4'*64), ('5'*64, '6'*64), ('7'*64, '4'*64)]:
             with self.assertRaises(ValueError): c.completed('reboot', self.pin, '7'*64, None, search=changed)
         self.assertFalse((c.root/'reboot-check.json').exists())
-        c.completed('reboot', self.pin, '7'*64, None, search=('5'*64, '4'*64))
+        with self.assertRaises(ValueError): c.completed('reboot', self.pin, '7'*64, None, search=('5'*64,'4'*64), delivery='9'*64)
+        c.completed('reboot', self.pin, '7'*64, None, search=('5'*64, '4'*64), delivery='8'*64)
+        self.assertEqual(q['load'](c.root/'reboot-check.json')['originalPrivateDeliverySha256'], '8'*64)
         self.assertEqual(q['load'](c.root/'reboot-check.json')['originalSearchOracleSha256'], '4'*64)
 
     def test_search_callback_failure_is_bounded_and_not_an_authorization_pass(self):

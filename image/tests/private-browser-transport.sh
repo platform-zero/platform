@@ -12,7 +12,7 @@ if [[ ${!#} == issuer-trace ]]; then
     trace=yes
     set -- "${@:1:$#-1}"
 fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && $6 == searxng ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
@@ -310,7 +310,7 @@ mark handoff
 # generated-caddy.json uses internal issuance for gateway and app, but
 # mounts identity-web.pem for the issuer. Never try alternate authorities.
 public_pins=()
-if [[ ${6:-} == searxng ]]; then
+if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
     root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
     end=$((SECONDS + 120))
     until [[ -f $root && ! -L $root && -s $root && $(stat -c %s -- "$root") -le 8192 ]]; do
@@ -336,6 +336,29 @@ if [[ ${6:-} == searxng ]]; then
     done
     cat -- "$private/caddy-ca.pem" >> "$private/public-pins"
     public_pins=("$private/public-pins")
+    if [[ $6 == searxng-mail ]]; then
+        [[ $phase == first-use && $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]
+        # These jobs need not start as early as the issuer. Do not spend first use
+        # before the real mail delivery and protected search endpoints are available.
+        for service in mail auth-gateway searxng-web; do
+            until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+        done
+        mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+        private_ipv4 "$mail_ip"
+        mail_ca=$site/inputs/mail-ca.pem
+        chain=$(timeout 10 openssl s_client -connect "$mail_ip:2993" -servername mail -verify_hostname mail -verify_return_error -CAfile "$mail_ca" -no-CApath -no-CAstore </dev/null)
+        pin=$(printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum); unset chain
+        [[ $pin == "$(openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum)" ]]
+        /usr/libexec/p0/owner-access mail "$private/mail-owner"
+        {
+            { IFS= read -r login && IFS= read -r password && ! IFS= read -r extra &&
+              [[ -z $extra && $login == login=labowner@p0.home.arpa && $password =~ ^initial-password=[a-f0-9]{64}$ ]]; } || exit 1
+            printf '%s\n%s\n' "${password#initial-password=}" "${pin%% *}"; unset password
+            cat -- "$mail_ca"
+        } < "$private/mail-owner" > "$private/mail-handoff"
+        rm -- "$private/mail-owner"
+        public_pins+=("$mail_ip" "$private/mail-handoff")
+    fi
 fi
 # Only classify messages from the selected container for this boot. Do not copy the
 # journal out: OAuth events may include session IDs, redirect URIs and client data.
@@ -363,7 +386,7 @@ use IO::Select;
 use IO::Socket::INET;
 use Socket qw(SHUT_WR);
 $SIG{PIPE} = 'IGNORE';
-my ($port, $ip, $handoff, $kind, $public_pins) = @ARGV;
+my ($port, $ip, $handoff, $kind, $public_pins, $mail_ip, $mail_handoff) = @ARGV;
 $kind //= 'H'; # legacy raw PTY test
 my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/,
               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
@@ -408,6 +431,14 @@ if (defined $public_pins) {
         $data =~ /\A(?:[a-f0-9]{64}\n){3}-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n?\z/;
     emit('P', 0, $data);
 }
+if (defined $mail_handoff) {
+    die unless $kind eq 'I' && defined($public_pins) && defined($mail_ip);
+    open my $in, '<:raw', $mail_handoff or die; unlink $mail_handoff or die;
+    my $data = do {local $/; <$in>};
+    die unless length($data) <= $chunk && $data =~ /\A(?:[a-f0-9]{64}\n){2}-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n?\z/;
+    emit('A', 0, $data);
+}
+my $mail_opened = 0;
 my $read = IO::Select->new($wire);
 my $write = IO::Select->new();
 my (%stream, %by_fd);
@@ -463,13 +494,14 @@ while (1) {
     }
     next unless $wire_ready;
     my ($op, $id, $len) = unpack('aNN', take(9));
-    die unless $id && $op =~ /\A[ODFR]\z/ && ($op eq 'D' ? ($len && $len <= $chunk) : !$len);
+    die unless $id && $op =~ /\A[OMDFR]\z/ && ($op eq 'D' ? ($len && $len <= $chunk) : !$len);
     my $bytes = take($len);
-    if ($op eq 'O') {
+    if ($op eq 'O' || $op eq 'M') {
         die unless $id > $last;
+        die if $op eq 'M' && (!defined($mail_handoff) || $mail_opened++);
         $last = $id;
         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
-            PeerAddr => $ip, PeerPort => 443, Proto => 'tcp', Timeout => 2);
+            PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);
         if (!$sock || !fcntl($sock, F_SETFL, fcntl($sock, F_GETFL, 0) | O_NONBLOCK)) {
             emit('R', $id);
             next;

@@ -392,7 +392,7 @@ def appliance_browser(args):
     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
     if service == 'searxng':
-        helpers += ['guest_searxng.py', 'guest_searxng.cjs', 'guest_multi_origin.cjs', 'guest_https_relay.py']
+        helpers += ['guest_owner_mail.py', 'guest_searxng.py', 'guest_searxng.cjs', 'guest_multi_origin.cjs', 'guest_https_relay.py']
     require(all('runners/' + name in files for name in helpers), 'Incomplete browser adapter closure')
 
     def verify():

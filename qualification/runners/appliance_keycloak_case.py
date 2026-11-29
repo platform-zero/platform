@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': '5540fb0e18c4e112c3287cc71c2e08d66ae452e8d166cb221950032dd03a4d59',
-    'tests/private-browser-transport.sh': '5da5552c7dba4512f48dfa2598a80bde940f7d70292a1501fb23a65ae58f48b6',
+    'test-private-browser-transport.py': 'cb3e4bd7f910147901540fb6b920ee9567f117f78e7353e69c2b870998d83705',
+    'tests/private-browser-transport.sh': 'd77a950463d3a7efc87cdaef9fe14b33bbe836fc982e355231a83dd5e46a5b8f',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -80,7 +80,7 @@ class Case:
         self.index, self.pending, self.original, self.fenced = 0, None, None, False
         self.records, self.witnesses = {}, set()
         need(binding['case'] in ORIGINS)
-        self.search_oracle = None
+        self.search_oracle = self.delivery = None
         self.id = str(uuid4())
 
     def publish(self, name, payload):
@@ -124,7 +124,7 @@ class Case:
                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
-    def completed(self, phase, identity, witness, cold_source, *, search=None):
+    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None):
         self.unchanged()
         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
              and witness not in self.witnesses)
@@ -136,6 +136,12 @@ class Case:
             extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
         else:
             need(search is None)
+        if self.binding.get('privateOwnerDelivery'):
+            need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
+            self.delivery = delivery
+            extra['originalPrivateDeliverySha256'] = delivery
+        else:
+            need(delivery is None)
         if self.index:
             need(identity == self.original)
         else:
@@ -175,7 +181,11 @@ def failure_kind(root, phase, read_private, *, search=False):
         raw = read_private(root / 'vm/keycloak' / (phase + '.failure-stage'))
     except (OSError, RuntimeError, ValueError):
         return 'lifecycle-incomplete'
-    return {b'native account profile API unauthorized\n': 'profile-401',
+    return {b'private owner mailbox admission\n': 'owner-mail-admission',
+            b'private owner verification prompt\n': 'owner-mail-prompt',
+            b'private owner verification message\n': 'owner-mail-message',
+            b'private owner verification return\n': 'owner-mail-return',
+            b'native account profile API unauthorized\n': 'profile-401',
             b'native account profile API forbidden\n': 'profile-403',
             b'native account UI original controls not rendered\n': 'profile-not-rendered',
             b'native anonymous account UI identity disclosure\n': 'anonymous-disclosure'}.get(raw, 'browser-incomplete')
@@ -216,12 +226,12 @@ def execute(binding, row, paths, verify_case, save, check_only):
     finally:
         sys.path.pop(0)
     args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=True,
-                           searxng=search, planka_notice=notice, new_recovery_dir=None,
+                           searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
                            boot_seconds=3000, init_grace_seconds=1200, runner_seconds=300, cold_seconds=7200,
                            shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
-    policy_pin = hashlib.sha256(tr['policy'](notice)).hexdigest()
+    policy_pin = hashlib.sha256(tr['policy'](notice, search)).hexdigest()
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
          tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback')
     if search:
@@ -233,7 +243,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
         label = 'SearXNG' if search else 'Keycloak'
         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return
-    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE), row, verify, save, cold)
+    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     case.claim()
     try:

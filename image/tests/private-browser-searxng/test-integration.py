@@ -31,6 +31,22 @@ class Integration(unittest.TestCase):
         self.assertIn(b'SearXNG requires --lifecycle', child.stderr)
         self.assertEqual(child.stdout, b'')
 
+    def test_private_mail_requires_versioned_policy_and_linked_single_use_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); note = root/'notice'; note.write_text('owner-mail=private-delivery\n')
+            self.assertTrue(tr.policy(note).startswith(b'P0-COMMISSION-V1\n'))
+            self.assertEqual(tr.policy(note, True).splitlines()[4:], [b'owner-mail=private-delivery']*2)
+            site = {'subject':'fixture'}; first = b'first'; pins = {'caSha256':'a'*64, 'leafSha256':'b'*64}
+            intent = tr.record(dict(action='receive-and-redeem-once', ownerSubject=site['subject'],
+                                    firstUseIntentSha256=tr.sha(first), **pins))
+            result = tr.record(dict(intentSha256=tr.sha(intent), ownerInboxVerificationRedeemed=True, sameSubjectNativeAccountReturn=True))
+            for name, data in [('site.json',tr.record(site)),('first-use.intent.json',first),('owner-mail.intent.json',intent),('owner-mail.result.json',result)]:
+                tr.private_file(root/name, data)
+            self.assertEqual(tr.checked_delivery(root, pins), tr.sha(result))
+            with self.assertRaises(tr.TransportError): tr.checked_delivery(root, dict(pins, leafSha256='c'*64))
+            tr.private_file(root/'owner-mail.handoff', b'fixture')
+            with self.assertRaises(tr.TransportError): tr.checked_delivery(root, pins)
+
     def test_actual_compiler_adapter_authorities_and_group(self):
         base = ROOT / 'graph/resources/fragments/v3/canonical/r10'
         config = json.loads((base / 'generated-caddy.json').read_bytes())['apps']
@@ -83,8 +99,9 @@ class Integration(unittest.TestCase):
                 payload = pin + subject + cert
             else:
                 payload = (pin if phase == 'first-use' else b'') + subject + pin * 2 + subject + cert
-            for opted in (False, True):
-                with self.subTest(phase=phase, opted=opted), tempfile.TemporaryDirectory() as directory:
+            choices = [(False,False), (True,False)] + ([(True,True)] if phase == 'first-use' else [])
+            for opted, mail in choices:
+                with self.subTest(phase=phase, opted=opted, mail=mail), tempfile.TemporaryDirectory() as directory:
                     handoff = Path(directory) / 'handoff'
                     handoff.write_bytes(payload)
                     pins = Path(directory) / 'pins'
@@ -92,11 +109,16 @@ class Integration(unittest.TestCase):
                     expected = tr.HEADER.pack(kind, 0, len(payload)) + payload
                     if opted and phase != 'legacy':
                         expected += tr.HEADER.pack(b'P', 0, len(prelude)) + prelude
+                    mail_path = Path(directory) / 'mail-handoff'
+                    if mail:
+                        mail_payload = pin * 2 + cert
+                        mail_path.write_bytes(mail_payload)
+                        expected += tr.HEADER.pack(b'A', 0, len(mail_payload)) + mail_payload
                     master, slave = pty.openpty()
                     try:
                         tty.setraw(slave)
                         with subprocess.Popen(['perl', '-', os.ttyname(slave), '127.0.0.1', handoff, kind.decode(),
-                                               *([pins] if opted else [])], stdin=subprocess.PIPE,
+                                               *([pins] if opted else []), *(['127.0.0.1', mail_path] if mail else [])], stdin=subprocess.PIPE,
                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
                             try:
                                 child.stdin.write(script)
@@ -107,6 +129,11 @@ class Integration(unittest.TestCase):
                                     got += os.read(master, 16384)
                                 self.assertEqual(got, expected)
                                 self.assertFalse(select.select([master], [], [], 0.05)[0])
+                                if not mail and phase in tr.PHASES:
+                                    os.write(master, tr.HEADER.pack(b'M', 1, 0))
+                                    self.assertNotEqual(child.wait(timeout=2), 0)
+                                if mail:
+                                    self.assertFalse(mail_path.exists())
                                 if opted and phase == 'legacy':
                                     self.assertNotEqual(child.wait(timeout=2), 0)
                             finally:

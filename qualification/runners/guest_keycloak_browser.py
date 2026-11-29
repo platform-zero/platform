@@ -28,7 +28,7 @@ if necessary. Boot/restore provenance and lack of recommissioning belong to the
 controller; these results witness fresh browser sign-in, not VM lifecycle.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import http.client
@@ -446,7 +446,7 @@ async function run() {
             throw new Error('unexpected prior Chromium trust');
         }
         need(mode === 'login');
-        const {username, password, replacement, email} = await receive();
+        const {username, password, replacement, email, verifyDelivery} = await receive();
         const dom = {account, username, email};
         let profileStatus;
         if (email !== undefined) page.on('response', response => {
@@ -514,9 +514,25 @@ async function run() {
         }
         // The stock account console redeems its own authorization code.
         failureStage = submitStage;
+        let link;
+        if (verifyDelivery) {
+            need(replacement !== null && email !== undefined);
+            await form.locator(submit).first().click();
+            const at = new URL(page.url());
+            need(permitted(at.href) && at.pathname === realm.pathname + '/login-actions/required-action');
+            await page.getByRole('heading', {name: 'Email verification', exact: true}).waitFor({state: 'visible'});
+            await page.locator('p.instruction').filter({hasText: 'has been sent to your address ' + email}).waitFor({state: 'visible'});
+            // No resend, no replay of the last required-action POST.
+            emit({verificationPrompt: true});
+            ({link} = await receive());
+            const target = new URL(link);
+            need(permitted(target.href) && target.pathname === realm.pathname + '/login-actions/action-token' &&
+                target.searchParams.getAll('key').length === 1 && !target.hash);
+        }
         const [reply] = await Promise.all([
             page.waitForResponse(r => r.url() === oidc + 'token' && r.request().method() === 'POST', {timeout: 30000}),
-            form.locator(submit).first().click().then(() => { failureStage = 'token-exchange'; })
+            (verifyDelivery ? page.goto(link, {waitUntil: 'domcontentloaded'}) : form.locator(submit).first().click())
+                .then(() => { failureStage = 'token-exchange'; })
         ]);
         failureStage = 'token-status';
         if (reply.status() !== 200) {
@@ -614,10 +630,10 @@ def browser_pipe(module, browser, mode):
             raise
 
 
-def browser_journey(module, browser, helper, password, replacement, seed, preserve_seed, stage, account_ui=False):
+def browser_journey(module, browser, helper, password, replacement, seed, preserve_seed, stage, account_ui=False, delivery=None):
     with browser_pipe(module, browser, 'login') as pipe:
         pipe.send({'username': LOGIN, 'password': password, 'replacement': replacement,
-                   **({'email': EMAIL} if account_ui else {})})
+                   **({'email': EMAIL} if account_ui else {}), **({'verifyDelivery': True} if delivery else {})})
         prompt = pipe.receive(timeout=130)
         if replacement is not None:
             stage[0] = 'TOTP custody'
@@ -632,6 +648,13 @@ def browser_journey(module, browser, helper, password, replacement, seed, preser
         pipe.send({'otp': code})
         stage[0] = 'native TOTP and anonymous browser denial'
         result = pipe.receive(timeout=125)
+        if delivery:
+            stage[0] = 'private owner verification prompt'
+            require(result == {'verificationPrompt': True})
+            stage[0] = 'private owner verification message'
+            pipe.send({'link': delivery()})
+            stage[0] = 'private owner verification return'
+            result = pipe.receive(timeout=125)
         stage[0] = failure_label(result, stage[0])
         expected = {'bearer', 'ownerUi', 'anonymousUi'} if account_ui else {'bearer'}
         require(set(result) == expected and isinstance(result['bearer'], str))
@@ -648,7 +671,7 @@ def require_account_ui(result, stage):
     require(result['ownerUi'] == 'rendered')
 
 
-def execute(root, fd, phase, browser, browser_sha, module, stage, account_ui=False):
+def execute(root, fd, phase, browser, browser_sha, module, stage, account_ui=False, verify_delivery=False):
     stage[0] = 'fixture'
     site, ca = site_inputs(fd)
     creds = credentials(fd, site, phase, account_ui)
@@ -693,12 +716,30 @@ def execute(root, fd, phase, browser, browser_sha, module, stage, account_ui=Fal
                 save(helper, root, fd, 'enrolled-totp.json',
                      {'seed': seed, 'firstUseIntentSha256': intent_sha})
 
-            stage[0] = 'native browser login'
-            result = browser_journey(module, browser, helper, *creds, preserve, stage, account_ui)
+            box = nullcontext()
+            if verify_delivery:
+                require(account_ui and phase == 'first-use')
+                stage[0] = 'private owner mailbox admission'
+                source = Path(__file__).resolve().with_name('guest_owner_mail.py')
+                require(source.resolve(strict=True) == source)
+                code = source.read_bytes(); require(sha(code) == 'f14b1402293acc17fbe6efe373ab10af9a452769798dcfa8501ec6e0e626f779')
+                mail = ModuleType('private_owner_mail'); exec(compile(code, str(source), 'exec'), mail.__dict__)
+                password, pin, authority = private(fd, 'owner-mail.handoff').split(b'\n', 2)
+                mail_intent = save(helper, root, fd, 'owner-mail.intent.json', {'firstUseIntentSha256': intent_sha,
+                    'ownerSubject': site['subject'], 'leafSha256': pin.decode('ascii'), 'caSha256': sha(authority),
+                    'action': 'receive-and-redeem-once'})
+                box = mail.inbox(authority, pin, password)
+            with box as client:
+                stage[0] = 'native browser login'
+                kwargs = {'delivery': lambda: mail.await_link(client, site['subject'])} if verify_delivery else {}
+                result = browser_journey(module, browser, helper, *creds, preserve, stage, account_ui, **kwargs)
             stage[0] = 'credentialed and anonymous native readback'
             readback(trust, site, result['bearer'], stage)
             if account_ui:
                 require_account_ui(result, stage)
+            if verify_delivery:
+                save(helper, root, fd, 'owner-mail.result.json', {'intentSha256': mail_intent,
+                    'sameSubjectNativeAccountReturn': True, 'ownerInboxVerificationRedeemed': True})
     stage[0] = 'result'
     save(helper, root, fd, phase + '.result.json', result_for(intent, intent_sha))
 
@@ -719,6 +760,7 @@ def main():
                         help='canonical directory of existing trusted Node Playwright (>=1.48)')
     parser.add_argument('--account-ui-readback', action='store_true',
                         help='require stock owner profile controls and fresh-context DOM denial in every phase')
+    parser.add_argument('--verify-owner-delivery', action='store_true', help='first-use only: redeem the genuine private message in the original account flow')
     args = parser.parse_args()
     os.umask(0o077)
     stage = ['local admission']
@@ -734,7 +776,7 @@ def main():
             absent(fd, args.phase + '.intent.json', args.phase + '.result.json', args.phase + '.failure-stage')
             try:
                 execute(args.fixture, fd, args.phase, args.chromium, args.chromium_sha256,
-                        args.playwright_module, stage, args.account_ui_readback)
+                        args.playwright_module, stage, args.account_ui_readback, args.verify_owner_delivery)
             except (Exception, KeyboardInterrupt):
                 # The offline transport discards runner stderr. Retain only the fixed local stage,
                 # never a browser error, request URL, form field, cookie, userinfo or TOTP value.
