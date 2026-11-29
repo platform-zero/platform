@@ -472,13 +472,20 @@ internal object IdentityRuntime {
         })
         // These are product-access memberships, not realm-management client roles.
         val ownerGroups = setOf("operators", "users")
-        val realm = canonicalRealm(clients, setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso"), ownerGroups) {
+        val groupClients = setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso")
+        val scopedConsole = clientIds.any { it in groupClients }
+        val realm = canonicalRealm(clients, groupClients, ownerGroups) {
             add(buildJsonObject {
                 put("id", GuestIdentitySiteInputs.OWNER_SUBJECT)
                 put("username", "{{p0:policy:owner-login}}")
                 put("email", "{{p0:policy:owner-email}}")
                 put("enabled", true); put("emailVerified", false)
                 put("groups", buildJsonArray { ownerGroups.sorted().forEach { add("/$it") } })
+                // Import does not assign defaults. Grant this owner self-read, not the
+                // default role bundle (which includes account mutation), and not a group.
+                if (scopedConsole) put("clientRoles", buildJsonObject {
+                    put("account", buildJsonArray { add("view-profile") })
+                })
                 put("requiredActions", buildJsonArray { add("UPDATE_PASSWORD"); add("CONFIGURE_TOTP") })
                 put("credentials", buildJsonArray { add(buildJsonObject {
                     put("type", "password"); put("temporary", true); put("value", "{{p0:hex:keycloak-owner-password}}")
@@ -490,15 +497,15 @@ internal object IdentityRuntime {
         // Keycloak 26's import command defaults to replacing an existing realm.
         // Keep the pinned command/graph and set its import-only --override option via env.
         return inputs + ("identity-migration.env" to (inputs.getValue("identity-migration.env") + "KC_OVERRIDE=false\n")) +
-            ("identity-realm.json" to (if ("clientScopes" in realm) guestAccountUserInfo(realm) else realm).toString())
+            ("identity-realm.json" to (if (scopedConsole) guestAccountConsole(realm) else realm).toString())
     }
 
     /** Keycloak 26.8.1 skips stock OIDC scopes when an import supplies clientScopes.
      * Do not enable all defaults (which attach profile/email/roles to other clients).
      * Import the native account pair together: an explicit account client tells Keycloak
-     * to skip synthesizing both clients. Preserve its stock roles, mappings and audience;
-     * add only two UserInfo mappers to account-console. */
-    private fun guestAccountUserInfo(realm: JsonObject): JsonObject = buildJsonObject {
+     * to skip synthesizing both clients. Resolve the audience from assigned roles;
+     * only the console projects the scoped account role into its own access token. */
+    private fun guestAccountConsole(realm: JsonObject): JsonObject = buildJsonObject {
         require("roles" !in realm && "clientScopeMappings" !in realm &&
             realm.getValue("clients").jsonArray.none { it.jsonObject.getValue("clientId").jsonPrimitive.content in
                 setOf("account", "account-console") }) { "Refusing to replace explicit guest account policy" }
@@ -521,6 +528,17 @@ internal object IdentityRuntime {
                 add(buildJsonObject {
                     put("name", "audience resolve"); put("protocol", "openid-connect")
                     put("protocolMapper", "oidc-audience-resolve-mapper"); put("config", buildJsonObject {})
+                })
+                add(buildJsonObject {
+                    put("name", "account-self-read"); put("protocol", "openid-connect")
+                    put("protocolMapper", "oidc-usermodel-client-role-mapper")
+                    put("config", buildJsonObject {
+                        put("usermodel.clientRoleMapping.clientId", "account")
+                        put("claim.name", "resource_access.account.roles"); put("jsonType.label", "String")
+                        put("multivalued", "true"); put("access.token.claim", "true")
+                        for (token in listOf("id.token", "userinfo.token", "introspection.token", "access.tokenResponse"))
+                            put("$token.claim", "false")
+                    })
                 })
                 for ((property, claim) in listOf("username" to "preferred_username", "email" to "email")) {
                     add(buildJsonObject {
@@ -554,7 +572,7 @@ internal object IdentityRuntime {
         }) }) })
         put("clientScopeMappings", buildJsonObject { put("account", buildJsonArray { add(buildJsonObject {
             put("client", "account-console")
-            put("roles", buildJsonArray { add("manage-account"); add("view-groups") })
+            put("roles", buildJsonArray { add("view-profile") })
         }) }) })
     }
 
