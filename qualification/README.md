@@ -22,7 +22,7 @@ For this appliance run the [fresh-site/reboot/cold-restore witness](../image/REA
 
 The JSON inventory includes the exact install and restore assertion lists per variant. [Guest journey prerequisites and gaps](docs/guest-journey-gaps.md) explains which transports, identities, native predecessors and clients are still needed product by product. Neither document is a pass ledger.
 
-The [scoped appliance Playwright command](docs/appliance-playwright.md) now admits the Keycloak browser row through its declared v2 runner and adapter. It requires the actual original profile DOM and independent restored sign-in; admission is not a pass.
+The [scoped appliance Playwright result](docs/appliance-playwright.md#qualified-appliance-result) qualifies the Keycloak browser row through its declared v2 runner and adapter: real owner profile and anonymous denial on INSTALL, no-policy reboot and independent RESTORE. This is **1/26 browser cases**; it does not qualify other services or the full release. Use the report's image and receipt hashes to identify the tested run, not just the admission command.
 
 ## Test categories
 

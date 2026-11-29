@@ -27,7 +27,19 @@ For an authorized disposable run only, change `check-appliance-browser-case` to 
 - **Reboot:** same site and credentials, no policy injection or new enrollment; necessary continuity check, not a third counted phase.
 - **RESTORE:** encrypted cold backup; independent, byte-exact restoration. Hold an exclusive kernel lease on the stopped original for the restored guest's lifetime. Boot only the restored site without policy, require the saved initializer completions to be skipped, and repeat the real owner/denied UI checks. The result binds the original INSTALL result, site identity commitment and cold-source digest. Lost acknowledgements, a changed source, a broken lease or an incomplete UI cannot be resumed or converted to a pass.
 
-**Status:** the original Full-7 component failed with `profile-401`. With the approved owner self-read policy below, the strict first-use browser checks **passed on the new appliance**, but the enclosing INSTALL did not complete. There is no appliance RESTORE pass. Android is unchanged.
+## Qualified appliance result
+
+**PASS: `keycloak--workflow--web--browser` — INSTALL, no-policy reboot, independent RESTORE.** The scoped runner (`f00a5e8`) and a separate read-only check of the three linked receipts both exited 0. This was one uninterrupted invocation against the read-only four-chain image built from `125904a`, SHA-256 `efe9193677e80ae2940e6530c07ad216982fced44c262d8e52e0a1444eb178f6`. No result from a component, an earlier VM or the original failed release was imported.
+
+| Phase | Checked on the appliance | SHA-256 of outer receipt |
+| --- | --- | --- |
+| INSTALL | Original owner changed the commissioning password, enrolled native TOTP, used S256 and saw their own username/email in stock Personal Info. Original UserInfo matched; an untouched anonymous context could not read the identity. All 56 initializer receipts/states verified; ACPI unmount, power-off and offline fsck passed. | `faaf0481b5e64ed81869096d501aeeec49530f8380c98700d56d1d903f671c7a` |
+| Reboot | No policy supplied. Original login, saved password and enrolled TOTP worked without new enrollment; profile and anonymous denial verified again. Prior initializer completions skipped, clean shutdown and fsck passed. | `2a3eee5eb627d79344ab5f6c87cbd4c6772f1d9ff279f4439fc0d7b972630960` |
+| RESTORE | Authenticated age restore to a new independent, byte-exact disk. The stopped original was exclusively leased while the restored VM ran. The same sign-in, original profile, anonymous denial and prior initializer states verified without policy. Clean shutdown, fsck and unchanged source/release checks passed. | `2e56c7121f6921b557ab0a0bd3c5e32f1f8c877af2ce0931e6e56e9eb8eade2d` |
+
+Local receipt directory: `/mnt/media/p0-kc-acpi.jRTOGrp3/case/` (`install-result.json`, `reboot-check.json`, `restore-result.json`). The exclusive `case-intent.json` hashes to `4406eb8feeb585bfcb7deae27f14ea4b56eb29d02267fd76c06717bd6d0dcea5`. Do not distribute `vm/`. This qualifies **1/26 appliance browser cases**, not the 42-product release. Android remains **0/22**. Grafana failed on the separate native commissioning run described below; the scoped Keycloak receipts do not override that finding.
+
+### Earlier first-use result without INSTALL
 
 On the `c3082d0` release (`ba25256b3196b2632dd83fb93d2dd5e7fe3d937443923403077f8bb63a8f64da`), the scoped runner reached the issuer, original owner handoff and relay. Chromium's strict first-use result bound to its original intent: password change, TOTP, TLS, original UserInfo and rendered owner profile, plus anonymous denial. About 21 minutes after that result, the lifecycle exited 1 with no `install-result.json`, reboot intent or restore intent. The old `no-checked-ui-result` label was the generic fallback when there was no browser failure-stage file; it **does not** mean the UI failed. The run retained no final initializer sample. Do not infer which of the 56 jobs was missing, or infer a clean filesystem check, from this result. The stopped site is not a retry target.
 
@@ -68,4 +80,4 @@ The canonical full renderer now assigns **only** `account:view-profile` to the c
 
 On a fresh PostgreSQL / Keycloak 26.8.1 / Caddy component site, the exact newly compiled full-selection template was imported. The read-only SQL check found effective self-read, **no** `manage-account` or realm default assignment, and only the read role in the console's explicit scope. Chromium completed the password change, TOTP and S256 exchange. Stock Personal Info rendered the original username and email; UserInfo matched the original subject. A separate anonymous context showed the login form with no protected values. The console token had only audience `account` and only `account:view-profile`, with no realm roles. A single journaled no-change account update returned **403**. A later fresh browser sign-in against the same database again passed the strict UI/denial checks. The sole owner remained email-unverified.
 
-These are component observations, not inherited results for a VM. Compare the actual `install-result.json` and `restore-result.json` from a new appliance run before counting the case.
+These are component observations, not inherited results for a VM. Only the separate, linked appliance receipts above count toward the scoped browser case.
