@@ -42,7 +42,13 @@ On another new component (`/mnt/stack/p0-search-sso.38V8Gqg9/events`, exit 0), t
 
 The appliance first-use witness must start with an empty authenticated INBOX. In the original browser flow it must see Keycloak's verification notice, receive exactly one native message for the commissioned address, validate the issuer/subject/address and action URL, and open it **once** in that context. Only Keycloak validates the signed action. The helper does not persist the message or URL; a timeout never authorizes resend. The retained receipt is linked to the original strict account UI and separate search results. Use a fresh case directory, never the stopped site.
 
-Qualification still requires all of the following on the appliance:
+### Appliance INSTALL, stopped on reboot (not a qualification)
+
+The `5c09d4e` invocation on immutable `1087e05` QCOW2 `31e682f52cace80d50769a67d609882d6509b7c68ec372e01efe5a187fd8ad55` **published INSTALL** at `/mnt/media/p0-search-serving.gQG02uSy/case/` (`install-result.json` SHA-256 `1e14e907bdcfabc7c7e63c7e67987370d9c6f3486a18d9f008757503028671ea`). Independent first-use-only review verified the original private delivery, strict owner UI and search result with both exact native title/link pairs, authenticated GET/POST CSV denial, fresh anonymous denial, initializer settlement, clean shutdown and offline fsck. The no-policy reboot was attempted. The second search browser stopped at `edge-callback` (`stopped.json` SHA-256 `b079bf657752be3aa020f2accfd10d6b2c887f356c0bd0f0134de70d3d101025`); **no reboot check or restore**. That stage does not establish a callback status, an OTP rejection or a failed upstream.
+
+First use waited for the native search front and gateway, but the old reboot/restore handoff only waited for the issuer. The observer now waits for the gateway, search daemon and search wrapper's existing `ExecStartPost` readiness on **every** search phase. Mail readiness and credential handoff remain first-use only. The runner distinguishes a nonredirecting OTP response, an original state-bound callback refusal and a forbidden/unavailable home response from that callback, without reissuing the request. This addresses an observed readiness gap; it does not retroactively diagnose the stopped site.
+
+Qualification still requires all of the following **in one invocation**:
 
 - The stock search page returns exactly the original `Otter astronomy` and `Otter habitat` title–link pairs from the native private corpus. Authenticated CSV export is denied and an untouched anonymous context cannot read the results.
 - The original search oracle and owner UI records are linked to INSTALL. The no-policy reboot and independent encrypted RESTORE read the **same** oracle and subject. A Keycloak-only result cannot certify SearXNG.

@@ -100,11 +100,11 @@ SEARCH_RUNNER = RUNNER.with_name('guest_searxng.py')
 # embedded Node driver, retains the standalone lifecycle pin above).
 SEARCH_CODE = {
     'guest_owner_mail.py': 'f14b1402293acc17fbe6efe373ab10af9a452769798dcfa8501ec6e0e626f779',
-    'guest_searxng.py': 'e57b74954416dd1115d27d006ca759c92e118e6b53b15390db0a2381b0a1c489',
+    'guest_searxng.py': '1acaed12ea78255edf5791c51d49ee1248541133c72c42ecce421f7eb251b014',
     # Early admission uses the same transitive pin that Keycloak checks at runtime.
     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
     'guest_https_relay.py': '22e2e1e978d05f74fa8cc34b29c327aba613e13fc3348161648bdaef8ebca6e6',
-    'guest_searxng.cjs': 'b040a6e4560c995b59ee812ba9755fa44dee6da1cf706d952b0f52a63aef594b',
+    'guest_searxng.cjs': '6b63730479f91bce6252105c2c036a2b911adebdff7cce21d7557f39ff9cd1ad',
     'guest_multi_origin.cjs': 'db25dc8e6a951d097e301b7d3d6619ddc0169c4eb24a1e7a216e6bae70e51215',
 }
 
@@ -692,7 +692,7 @@ def watch_shutdown(console, evidence, settled, phase='legacy', issuer_trace=None
     # Never store or print a raw serial line. These fixed progress labels are diagnostic
     # only, not assertions. Suppress repeats and unknown/torn lines.
     stages = {b'P0-BROWSER stage ' + name.encode(): name for name in
-              ('mount', 'policy', 'issuer', 'subject', 'custody', 'certificate', 'handoff', 'relay',
+              ('mount', 'policy', 'issuer', 'subject', 'custody', 'certificate', 'handoff', 'search-ready', 'relay',
                'kc-db-permission', 'kc-readonly', 'kc-invalid-code', 'kc-invalid-client', 'kc-token-error',
                'kc-service-error', 'kc-postgres-error')}
     overlong = False

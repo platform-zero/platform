@@ -91,7 +91,7 @@ function gate(entry, mode) {
         arm(url) { need(mode === 'owner' && hop === 'login' && !armed && loginPosts < 2); armed = url; },
         complete() { need(mode === 'owner' && loginPosts === 2 && callbacks === 1 && hop === 'returned'); completed = true; },
         readback() { need(completed && !issuerReadback); issuerReadback = true; },
-        isCallback(raw) { return hop === 'callback' && callbacks === 1 && validCallback(parsed(raw), state); },
+        isCallback(raw) { return callbacks === 1 && validCallback(parsed(raw), state); },
         policy(u, method, type, main, body) {
             const isDoc = type === 'Document';
             if (u.origin === APP) {
@@ -173,16 +173,28 @@ async function run(browser, receive, emit) {
         need(/^[0-9]{6}$/.test(otp));
         stage = 'edge-callback';
         const [home] = await Promise.all([
-            page.waitForResponse(r => r.request().method() === 'GET' && r.request().isNavigationRequest() &&
-                r.frame() === page.mainFrame() && ((r.url() === HOME && r.status() === 200) ||
-                    (r.status() === 500 && owner.isCallback(r.url())))),
+            page.waitForResponse(r => {
+                const req = r.request();
+                if (!req.isNavigationRequest() || r.frame() !== page.mainFrame()) return false;
+                if (req.method() === 'POST') return r.status() === 200 && authn(r.url());
+                if (req.method() !== 'GET') return false;
+                if (owner.isCallback(r.url())) return [403, 500, 502, 503, 504].includes(r.status());
+                const from = req.redirectedFrom();
+                return r.url() === HOME && from && owner.isCallback(from.url()) &&
+                    [200, 403, 502, 503, 504].includes(r.status());
+            }),
             nativeSubmit(page, '#kc-otp-login-form', otpDoc, authn, { otp }, owner.arm),
         ]);
         // A real failure from the original state-bound callback is diagnostic only.
         // Don't read the response body, publish its URL, or retry the one-time code.
-        if (home.status() === 500) { stage = 'edge-callback-http-500'; need(false); }
+        if (home.request().method() === 'POST') { stage = 'edge-otp-no-redirect'; need(false); }
+        if (owner.isCallback(home.url())) {
+            stage = home.status() === 500 ? 'edge-callback-http-500' : 'edge-callback-refused'; need(false);
+        }
+        if (home.status() !== 200) {
+            stage = home.status() === 403 ? 'edge-return-forbidden' : 'edge-return-unavailable'; need(false);
+        }
         await page.waitForURL(HOME);
-        need(home.request().redirectedFrom()?.url().startsWith(CALLBACK + '?'));
         owner.complete();
         stage = 'ui-search';
         const search = page.locator('input[name="q"]:visible');

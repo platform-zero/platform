@@ -50,6 +50,17 @@ class Integration(unittest.TestCase):
             tr.private_file(root/'owner-mail.handoff', b'fixture')
             with self.assertRaises(tr.TransportError): tr.checked_delivery(root, pins)
 
+    def test_search_wait_observes_serving_jobs_on_every_handoff_mail_only_on_first_use(self):
+        script = tr.GUEST.read_text(); fn = 'await_search_services() {' + script.split('await_search_services() {',1)[1].split('\n}',1)[0] + '\n}'
+        self.assertLess(script.index('    await_search_services "$6"'), script.index('    if [[ $6 == searxng-mail ]]'))
+        test = fn + '\ndeadline=0\ntimeout() { printf "%s\\n" "$*"; [[ $5 != "${unready:-}" ]]; }\nawait_search_services "$1"'
+        prefix='5 systemctl is-active --quiet p0v3-vm-'; services=['auth-gateway','searxng','searxng-web']
+        for mode, units in [('searxng',services), ('searxng-mail',services+['mail'])]:
+            out = subprocess.run(['bash','-eu','-c',test,'--',mode], check=True, capture_output=True, text=True)
+            self.assertEqual(out.stdout.splitlines(), [prefix+name+'.service' for name in units])
+        out = subprocess.run(['bash','-eu','-c','unready=p0v3-vm-searxng.service\n'+test,'--','searxng'],capture_output=True,text=True)
+        self.assertNotEqual(out.returncode,0); self.assertEqual(len(out.stdout.splitlines()),2)
+
     def test_actual_compiler_adapter_authorities_and_group(self):
         base = ROOT / 'graph/resources/fragments/v3/canonical/r10'
         config = json.loads((base / 'generated-caddy.json').read_bytes())['apps']

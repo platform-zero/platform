@@ -106,6 +106,8 @@ def serve(ctx, db, helper):
                     entry = 'https://' + APP + self.path
                     return self.redirect('https://' + EDGE + '/oauth2/start?' + urlencode({'rd': entry}))
                 if path == '/':
+                    if fault[0] == 'app-unavailable': return self.send(502)
+                    if fault[0] == 'app-forbidden': return self.send(403)
                     return self.send(body='<form method="post" action="/search"><input name="q"><button>Search</button></form>')
                 if path == '/search' and q.get('q') == ['otter']:
                     if q.get('format') == ['csv']:
@@ -121,6 +123,7 @@ def serve(ctx, db, helper):
                     return self.redirect(self.oauth('p0v3-edge', dest, 'synthetic:' + entry))
                 if path == '/oauth2/callback' and q.get('code') == ['gateway.code']:
                     if fault[0] == 'callback-500': return self.send(500, '<p>Unavailable</p>')
+                    if fault[0] == 'callback-403': return self.send(403)
                     return self.redirect(q['state'][0].split(':', 1)[1],
                               ('_edge=1; Domain=.p0.home.arpa; Secure; HttpOnly; Path=/; SameSite=Lax',))
             if host == AUTH:
@@ -141,6 +144,7 @@ def serve(ctx, db, helper):
                             return self.redirect(HOME + 'search', status=307)
                         return self.form(True)
                     if q.get('otp') == [helper.totp(SEED, 'sha256')]:
+                        if fault[0] == 'otp-rejected': return self.form(True)
                         state = 'wrong:' if fault[0] == 'wrong-state' else 'synthetic:'
                         return self.redirect(CALLBACK + '?' + urlencode({'state': state + HOME, 'code': 'gateway.code', 'iss': ISSUER}),
                                              ('_sso=1; Secure; HttpOnly; Path=/',))

@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': '86dd1c304853bc182b2229240491701a886a2c6912f00d54ab1b26727ba50aa5',
-    'tests/private-browser-transport.sh': 'd77a950463d3a7efc87cdaef9fe14b33bbe836fc982e355231a83dd5e46a5b8f',
+    'test-private-browser-transport.py': 'fb16c6c329e787bd790144e9d09e5fa146a9aeb518101b4256e2e86559444800',
+    'tests/private-browser-transport.sh': '666a97977e46dd362c53d7083b8b87dcafc310711512d38d0bd9c4c59382e102',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -177,7 +177,9 @@ def failure_kind(root, phase, read_private, *, search=False):
         else:
             return {b'edge-callback-http-500\n': 'edge-callback-http-500', b'edge-login\n': 'edge-login',
                     b'edge-otp\n': 'edge-otp', b'edge-callback\n': 'edge-callback',
-                    b'issuer-sso\n': 'issuer-sso'}.get(raw, 'search-incomplete')
+                    b'issuer-sso\n': 'issuer-sso', b'edge-callback-refused\n': 'edge-callback-refused',
+                    b'edge-return-forbidden\n': 'edge-return-forbidden', b'edge-return-unavailable\n':'edge-return-unavailable',
+                    b'edge-otp-no-redirect\n':'edge-otp-no-redirect'}.get(raw, 'search-incomplete')
     try:
         raw = read_private(root / 'vm/keycloak' / (phase + '.failure-stage'))
     except (OSError, RuntimeError, ValueError):

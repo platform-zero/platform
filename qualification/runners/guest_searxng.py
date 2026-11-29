@@ -28,7 +28,8 @@ ROWS = [['Otter astronomy', 'https://example.invalid/fixture/stars'],
         ['Otter habitat', 'https://example.invalid/fixture/otter']]
 STATUSES = (400, 403, 404)
 QCLIENT = 'not-established'
-JS_STAGES = {'launch', 'untrusted', 'edge-login', 'edge-otp', 'edge-callback', 'edge-callback-http-500', 'ui-search',
+JS_STAGES = {'launch', 'untrusted', 'edge-login', 'edge-otp', 'edge-callback', 'edge-callback-http-500', 'edge-callback-refused',
+             'edge-return-unavailable', 'edge-return-forbidden', 'edge-otp-no-redirect', 'ui-search',
              'csv-get-refusal', 'csv-post-refusal', 'edge-session-readback', 'issuer-sso', 'anonymous-search'}
 
 

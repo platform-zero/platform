@@ -309,6 +309,17 @@ mark handoff
 # hashes (issuer, gateway, app), then one public Caddy CA. The pinned r10
 # generated-caddy.json uses internal issuance for gateway and app, but
 # mounts identity-web.pem for the issuer. Never try alternate authorities.
+# On every boot the issuer can be ready well before these jobs. Active
+# includes the selected units' ExecStartPost native readiness checks.
+# Observe only; never start units, inject a new policy, or retry a login.
+await_search_services() {
+    local service
+    local -a services=(auth-gateway searxng searxng-web)
+    case $1 in searxng) :;; searxng-mail) services+=(mail);; *) return 1;; esac
+    for service in "${services[@]}"; do
+        until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || return 1; sleep 2; done
+    done
+}
 public_pins=()
 if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
     root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
@@ -336,13 +347,10 @@ if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
     done
     cat -- "$private/caddy-ca.pem" >> "$private/public-pins"
     public_pins=("$private/public-pins")
+    await_search_services "$6"
+    mark search-ready
     if [[ $6 == searxng-mail ]]; then
         [[ $phase == first-use && $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]
-        # These jobs need not start as early as the issuer. Do not spend first use
-        # before the real mail delivery and protected search endpoints are available.
-        for service in mail auth-gateway searxng-web; do
-            until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
-        done
         mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
         private_ipv4 "$mail_ip"
         mail_ca=$site/inputs/mail-ca.pem
