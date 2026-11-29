@@ -23,6 +23,9 @@ spec.loader.exec_module(tr)
 
 
 class Integration(unittest.TestCase):
+    def test_single_state_bound_account_readback_and_pkce_exchange(self):
+        subprocess.run(['/usr/bin/node', Path(__file__).with_name('test-account-sso.cjs')], check=True)
+
     def test_requires_lifecycle_before_touching_inputs(self):
         child = subprocess.run([sys.executable, '-B', tr.__file__, 'unused', 'unused', '--searxng',
                                 '--planka-notice', 'unused', '--browser', 'unused', '--', '/usr/bin/true'],

@@ -34,6 +34,12 @@ Inspection of the queued mail-capable image found a second issue before spending
 
 The guest now uses `searxng-web:8443` on the same `search-web` network. Caddy verifies the upstream TLS name `search` with the selected service's exported **public CA only**, and sets HTTP Host to `websearch.p0.home.arpa`. Readiness stays on port 8080. Replacing just that final proxy node in the new compiled Caddy JSON with the old node reproduced the entire old JSON tree: authorization, denial branches, public names, certificates and every other route were unchanged.
 
+### Same-browser account readback
+
+A loopback-only component using the actual gateway, Caddy route, web wrapper, SearXNG and native corpus initializer confirmed the health listener returned 404 for `/`, while the verified TLS listener returned 200. After authenticated search, the old host-side browser guard blocked Keycloak's own **query-mode** account-console return. A separate bounded observation identified a main-frame account document carrying a code; no URL, state, code or credentials were logged. The guard now admits only the account console's own issuer, path, state and single code, and only its matching one-time S256 exchange. It does not use the gateway code or admit arbitrary issuer redirects.
+
+On another new component (`/mnt/stack/p0-search-sso.38V8Gqg9/events`, exit 0), the unmodified strict runner passed genuine owner verification, a separate stock search login, both exact results, both authenticated CSV denials, original-owner UserInfo and fresh anonymous denial. **This is component evidence only**: no appliance boot, settlement, shutdown or restore happened in that namespace.
+
 The appliance first-use witness must start with an empty authenticated INBOX. In the original browser flow it must see Keycloak's verification notice, receive exactly one native message for the commissioned address, validate the issuer/subject/address and action URL, and open it **once** in that context. Only Keycloak validates the signed action. The helper does not persist the message or URL; a timeout never authorizes resend. The retained receipt is linked to the original strict account UI and separate search results. Use a fresh case directory, never the stopped site.
 
 Qualification still requires all of the following on the appliance:

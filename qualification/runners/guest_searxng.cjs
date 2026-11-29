@@ -1,4 +1,5 @@
 'use strict';
+const { createHash } = require('node:crypto');
 const { need, parsed, one, cleanURL, launch, fresh, nativeSubmit } = require('./guest_multi_origin.cjs');
 const APP = 'https://websearch.p0.home.arpa';
 const AUTH = 'https://auth.p0.home.arpa';
@@ -45,17 +46,46 @@ function continuation(u) {
         opaque(u.searchParams, 'tab_id') && [...u.searchParams.keys()].every(k =>
             ['client_id', 'execution', 'tab_id', 'session_code', 'client_data'].includes(k));
 }
-function validCallback(u, state) {
+function codeReturn(u, target, state) {
     const q = u.searchParams;
-    return u.origin === EDGE && u.pathname === '/oauth2/callback' && state !== null &&
+    return u.origin + u.pathname === target && !u.hash && state !== null &&
         opaque(q, 'code') && one(q, 'state', state) &&
         (!q.has('iss') || one(q, 'iss', AUTH + REALM)) &&
         (!q.has('session_state') || opaque(q, 'session_state')) &&
         [...q.keys()].every(k => ['code', 'state', 'iss', 'session_state'].includes(k));
 }
 
+function validCallback(u, state) { return codeReturn(u, CALLBACK, state); }
+
+// A second, independent authorization: the stock account console uses query-mode
+// SSO. Admit exactly its own state-bound return and matching PKCE exchange once.
+// The edge callback, account return and verifier never enter the evidence packet.
+function accountSSO() {
+    let phase = 'entry', state = null, challenge, code;
+    return (u, method, isDoc, body) => {
+        if (method === 'GET' && isDoc) {
+            if (phase === 'entry' && u.href === ACCOUNT) { phase = 'authorize'; return true; }
+            if (phase === 'authorize' && authorization(u, 'account-console', ACCOUNT) &&
+                (!u.searchParams.has('response_mode') || one(u.searchParams, 'response_mode', 'query'))) {
+                state = u.searchParams.get('state'); challenge = u.searchParams.get('code_challenge');
+                phase = 'return'; return true;
+            }
+            if (phase === 'return' && codeReturn(u, ACCOUNT, state)) {
+                code = u.searchParams.get('code'); state = null; phase = 'exchange'; return true;
+            }
+        }
+        if (phase !== 'exchange' || method !== 'POST' || isDoc || u.href !== AUTH + OIDC + 'token') return false;
+        const q = new URLSearchParams(body), verifier = q.get('code_verifier') ?? '';
+        if (!one(q, 'client_id', 'account-console') || !one(q, 'grant_type', 'authorization_code') ||
+            !one(q, 'redirect_uri', ACCOUNT) || !one(q, 'code', code) || !one(q, 'code_verifier', verifier) ||
+            !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || createHash('sha256').update(verifier).digest('base64url') !== challenge) return false;
+        phase = 'spent'; code = challenge = null; return true;
+    };
+}
+
 function gate(entry, mode) {
     let hop = 'entry', state = null, armed = null;
+    const account = accountSSO();
     let callbacks = 0, loginPosts = 0, completed = false, issuerReadback = false;
     return {
         arm(url) { need(mode === 'owner' && hop === 'login' && !armed && loginPosts < 2); armed = url; },
@@ -98,14 +128,11 @@ function gate(entry, mode) {
             // Same issuer browser SSO, NO second credential form. Only the stock
             // account console redeems its own code; never redeem the gateway code.
             if (!issuerReadback) return false;
-            if (main && method === 'GET' && isDoc && (u.href === ACCOUNT || authorization(u, 'account-console', ACCOUNT))) return true;
+            if (main && account(u, method, isDoc, body)) return true;
             if (method === 'GET' && u.pathname === REALM + '/.well-known/openid-configuration') return true;
             if (method === 'GET' && ['login-status-iframe.html', 'login-status-iframe.html/init',
                     '3p-cookies/step1.html','3p-cookies/step2.html'].some(p => u.pathname === OIDC + p)) return true;
-            return main && method === 'POST' && !isDoc && u.href === AUTH + OIDC + 'token' &&
-                one(new URLSearchParams(body), 'client_id', 'account-console') &&
-                one(new URLSearchParams(body), 'grant_type', 'authorization_code') &&
-                one(new URLSearchParams(body), 'redirect_uri', ACCOUNT);
+            return false;
         },
     };
 }
@@ -245,4 +272,4 @@ async function main() {
     }
 }
 if (require.main === module) void main();
-module.exports = { authorization, authn, validCallback, gate };
+module.exports = { authorization, authn, validCallback, gate, accountSSO };

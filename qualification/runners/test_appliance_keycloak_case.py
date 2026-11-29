@@ -115,6 +115,8 @@ class ApplianceBrowser(unittest.TestCase):
         def label(data): return guest['failure_kind'](self.root, 'first-use', lambda p: data, search=True)
         self.assertEqual(label(b'edge-callback-http-500\n'), 'edge-callback-http-500')
         self.assertEqual(label(b'edge-callback-http-500\nprivate'), 'search-incomplete')
+        self.assertEqual(label(b'issuer-sso\n'), 'issuer-sso')
+        self.assertEqual(label(b'issuer-sso\nprivate'), 'search-incomplete')
 
     def test_host_tools_and_strict_browser_are_in_the_pinned_closure(self):
         for name, pin in guest['HOST_CODE'].items():

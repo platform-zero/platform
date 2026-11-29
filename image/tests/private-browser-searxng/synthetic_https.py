@@ -1,4 +1,5 @@
 """Local TLS/SQLite fixture; NOT Caddy, oauth2-proxy, Keycloak or SearXNG evidence."""
+import base64
 import hashlib
 import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,6 +22,8 @@ SUB = '01234567-89ab-4def-8123-456789abcdef'
 SEED = 'JBSWY3DPEHPK3PXP'
 PASSWORD = 'a' * 64
 BEARER = 'synthetic.bearer.packet'
+ACCOUNT_VERIFIER = 'v' * 64
+ACCOUNT_CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(ACCOUNT_VERIFIER.encode()).digest()).decode().rstrip('=')
 
 
 def command(*argv):
@@ -78,7 +81,7 @@ def serve(ctx, db, helper):
 
         def oauth(self, client, target, state):
             return OIDC + 'auth?' + urlencode({'client_id': client, 'redirect_uri': target, 'response_type': 'code',
-                      'code_challenge_method': 'S256', 'code_challenge': 'X' * (42 if fault[0] == 'bad-pkce' else 43),
+                      'code_challenge_method': 'S256', 'code_challenge': ACCOUNT_CHALLENGE if client == 'account-console' else 'X' * (42 if fault[0] == 'bad-pkce' else 43),
                       'scope': 'openid profile email groups' if client == 'p0v3-edge' and fault[0] != 'bad-scope' else 'openid', 'state': state})
 
         def form(self, otp):
@@ -129,7 +132,8 @@ def serve(ctx, db, helper):
                                            'email': 'labowner@p0.invalid', 'preferred_username':'labowner'}) if bearer == 'Bearer ' + BEARER else self.send(401)
                 if path.endswith('/auth'):
                     if q['client_id'] == ['account-console'] and '_sso=1' in cookie:
-                        return self.redirect(ACCOUNT + '#code=account.code&state=accountState')
+                        return self.redirect(ACCOUNT + '?' + urlencode({'code':'account.code', 'iss':ISSUER,
+                                'state':'wrong' if fault[0]=='account-state' else 'accountState'}))
                     return self.form(False)
                 if path.endswith('/login-actions/authenticate') and self.command == 'POST':
                     if q.get('username') == ['labowner'] and q.get('password') == [PASSWORD]:
@@ -143,9 +147,11 @@ def serve(ctx, db, helper):
                 if path.endswith('/account/'):
                     url = self.oauth('account-console', ACCOUNT, 'accountState')
                     tok = urlencode({'client_id': 'account-console', 'grant_type': 'authorization_code',
-                                     'redirect_uri': ACCOUNT, 'code': 'account.code'})
+                                     'redirect_uri': ACCOUNT, 'code': 'account.code',
+                                     'code_verifier':'w' * 64 if fault[0]=='account-verifier' else ACCOUNT_VERIFIER})
                     return self.send(body=f'''<script>
-if (location.hash) fetch({json.dumps(OIDC + 'token')}, {{method:'POST', headers:{{'Content-Type':'application/x-www-form-urlencoded'}}, body:{json.dumps(tok)}}});
+if (new URL(location).searchParams.has('code')) {{history.replaceState(null,'',{json.dumps(ACCOUNT)});
+fetch({json.dumps(OIDC + 'token')}, {{method:'POST', headers:{{'Content-Type':'application/x-www-form-urlencoded'}}, body:{json.dumps(tok)}}});}}
 else location.href={json.dumps(url)};
 </script>''')
                 if path.endswith('/token') and q.get('code') == ['account.code'] and '_sso=1' in cookie:

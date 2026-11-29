@@ -117,6 +117,7 @@ def main():
                                       ('post-redirect', 'edge-otp'), ('wrong-state', 'edge-callback'),
                                       ('callback-500', 'edge-callback-http-500'),
                                       ('csv', 'csv-get-refusal'), ('csv-post', 'csv-post-refusal'),
+                                      ('account-state', 'issuer-sso'), ('account-verifier', 'issuer-sso'),
                                       ('wrong-subject', 'original-owner-userinfo'),
                                       ('anonymous-leak', 'anonymous-search'), ('changed-rows', 'original-search-oracle')]:
                 path = tmp / scenario
@@ -143,6 +144,8 @@ def main():
                 assert not (path / (phase + '.result.json')).exists()
                 if phase == 'reboot':
                     assert (path / 'source-oracle.json').read_bytes() == first_bytes
+                if scenario in ('account-state','account-verifier'):
+                    assert all(e[1] != '/realms/p0v3/protocol/openid-connect/token' for e in events[offset:])
                 if scenario == 'post-redirect':
                     assert all(not (e[0] == synth.APP and e[2] == 'POST') for e in events[offset:])
                 if scenario == 'wrong-state':

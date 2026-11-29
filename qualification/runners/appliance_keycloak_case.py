@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': 'cb3e4bd7f910147901540fb6b920ee9567f117f78e7353e69c2b870998d83705',
+    'test-private-browser-transport.py': '86dd1c304853bc182b2229240491701a886a2c6912f00d54ab1b26727ba50aa5',
     'tests/private-browser-transport.sh': 'd77a950463d3a7efc87cdaef9fe14b33bbe836fc982e355231a83dd5e46a5b8f',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
@@ -176,7 +176,8 @@ def failure_kind(root, phase, read_private, *, search=False):
             pass  # The identity predecessor or a lifecycle operation may have stopped first.
         else:
             return {b'edge-callback-http-500\n': 'edge-callback-http-500', b'edge-login\n': 'edge-login',
-                    b'edge-otp\n': 'edge-otp', b'edge-callback\n': 'edge-callback'}.get(raw, 'search-incomplete')
+                    b'edge-otp\n': 'edge-otp', b'edge-callback\n': 'edge-callback',
+                    b'issuer-sso\n': 'issuer-sso'}.get(raw, 'search-incomplete')
     try:
         raw = read_private(root / 'vm/keycloak' / (phase + '.failure-stage'))
     except (OSError, RuntimeError, ValueError):
