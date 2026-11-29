@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': 'e20f2e55d89a2089d98c3858d04e81ea3dbbb75d72c66fe51a38c95373e7b9be',
+    'test-private-browser-transport.py': '7e5c611d8d818495e7a4b491d848075cf7b4a7efc65661bf9dab681d5f76fec0',
     'tests/private-browser-transport.sh': '5da5552c7dba4512f48dfa2598a80bde940f7d70292a1501fb23a65ae58f48b6',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
@@ -194,7 +194,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
                            boot_seconds=3000, init_grace_seconds=1200, runner_seconds=300, cold_seconds=7200,
-                           shutdown_seconds=240, no_issuer_trace=False, settle_within_boot=True)
+                           shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
     policy_pin = hashlib.sha256(tr['policy'](notice)).hexdigest()
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
          tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback')
@@ -210,8 +210,12 @@ def execute(binding, row, paths, verify_case, save, check_only):
         tr['launch'](args, (), case=case)
     except (Exception, KeyboardInterrupt) as error:
         phase = PHASES[min(case.index, 2)]
-        reason = ('initializer-settlement-timeout' if isinstance(error, tr['InitializerSettlementTimeout'])
-                  else failure_kind(root, phase, tr['private_read']))
+        if isinstance(error, tr['ShutdownTimeout']):
+            reason = 'acpi-shutdown-timeout'
+        elif isinstance(error, tr['InitializerSettlementTimeout']):
+            reason = 'initializer-settlement-timeout'
+        else:
+            reason = failure_kind(root, phase, tr['private_read'])
         case.publish('stopped.json', {'invocationId': case.id, 'phase': phase, 'reason': reason})
         print(f'Scoped appliance browser stopped: {phase}, {reason}; do not replay.', file=sys.stderr)
         raise

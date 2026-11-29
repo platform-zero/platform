@@ -116,6 +116,10 @@ class InitializerSettlementTimeout(TransportError):
     """The required initializer marker was not observed by the end of the grace period."""
 
 
+class ShutdownTimeout(TransportError):
+    """A requested ACPI shutdown did not exit the VM before the outer deadline."""
+
+
 def require(ok, stage):
     if not ok:
         raise TransportError(stage)
@@ -703,7 +707,11 @@ def stop(proc, qmp, seconds):
     try:
         require(proc.poll() is None, 'QEMU exited before controlled shutdown')
         powerdown(qmp)
-        require(proc.wait(timeout=seconds) == 0, 'QEMU shutdown failed')
+        try:
+            code = proc.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            raise ShutdownTimeout('ACPI shutdown timed out') from None
+        require(code == 0, 'QEMU shutdown failed')
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -820,7 +828,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 case.completed(phase, sha(private_read(work / 'site-custody.json')),
                                sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
                                source_hash if phase == 'restore' else None)
-        except InitializerSettlementTimeout:
+        except (InitializerSettlementTimeout, ShutdownTimeout):
             raise
         except TransportError as exc:
             raise TransportError(f'{phase}: {exc}') from None
@@ -951,6 +959,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
                 if getattr(args, 'settle_within_boot', False):
                     seconds = max(seconds, boot_deadline - time.monotonic())
                 await_initializers(guest, settled, seconds)
+                print(f'Host {phase}: initializer settlement verified; requesting ACPI shutdown', flush=True)
         except BaseException as error:
             if guest.poll() is None:
                 try:

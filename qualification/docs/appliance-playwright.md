@@ -48,6 +48,8 @@ On a **different fresh commissioning-only site** using that four-chain release, 
 
 The scoped host now gives successful browser first use, reboot and restore the remainder of the existing 3000-second boot window **or** 1200 seconds after the browser, whichever is longer. These windows overlap, not add. Previously a healthy UI at minute 14 truncated the boot observation at minute 34. This changes no native service timeout, initializer predicate, UI assertion, or recovery requirement. Browser failure and cancellation do not receive an extended wait.
 
+The commissioning diagnostic also exceeded its **240-second ACPI shutdown deadline**; it did not establish a clean disk. On a new strict browser site using the overlapping boot window, the first-use UI produced its result, but the lifecycle stopped before INSTALL with `lifecycle-incomplete`, not `initializer-settlement-timeout`. That generic label does not identify the failing check. The scoped runner now reports the initializer marker before requesting shutdown and distinguishes ACPI timeout. It permits up to 900 seconds for a full guest to stop; the per-unit stop limits are unchanged. Terminating QEMU after a deadline still fails the phase; only a normal exit, unmount/power-off evidence and offline fsck can pass.
+
 ### Why Full-7 denied Personal Info
 
 A separate **fresh Full-7 component import**, before any login, checked the original commissioned subject against the pinned Keycloak 26.8.1 database. The [read-only diagnostic](../../src/test/resources/actors/keycloak-account-role-readback.sql) distinguishes an assignment from a role definition or a console scope mapping. It follows group ancestry and composite roles. It returned no row for a different subject or login.

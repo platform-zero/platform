@@ -353,6 +353,16 @@ class Lifecycle(unittest.TestCase):
                     wait.assert_called_once_with(guest, unittest.mock.ANY, expected)
                     powerdown.assert_called_once(); fsck.assert_not_called()
 
+    def test_late_acpi_exit_after_deadline_cannot_count_as_clean_shutdown(self):
+        proc = unittest.mock.Mock()
+        proc.poll.return_value = None
+        proc.wait.side_effect = [subprocess.TimeoutExpired('qemu', 900), 0]
+        with patch.object(tr, 'powerdown') as acpi, self.assertRaises(tr.ShutdownTimeout):
+            tr.stop(proc, self.work / 'qmp.sock', 900)
+        acpi.assert_called_once_with(self.work / 'qmp.sock')
+        self.assertEqual(proc.wait.call_args_list, [unittest.mock.call(timeout=900), unittest.mock.call(timeout=5)])
+        proc.terminate.assert_called_once(); proc.kill.assert_not_called()
+
     def test_failed_worker_still_waits_for_init_before_powerdown(self):
         args = SimpleNamespace(memory_mib=512, cpus=1, boot_seconds=20, runner_seconds=20,
                                init_grace_seconds=1, shutdown_seconds=1)
