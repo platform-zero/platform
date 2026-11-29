@@ -78,7 +78,8 @@ def serve(ctx, db, helper):
 
         def oauth(self, client, target, state):
             return OIDC + 'auth?' + urlencode({'client_id': client, 'redirect_uri': target, 'response_type': 'code',
-                      'code_challenge_method': 'S256', 'code_challenge': 'X' * 43, 'state': state})
+                      'code_challenge_method': 'S256', 'code_challenge': 'X' * (42 if fault[0] == 'bad-pkce' else 43),
+                      'scope': 'openid profile email groups' if client == 'p0v3-edge' and fault[0] != 'bad-scope' else 'openid', 'state': state})
 
         def form(self, otp):
             action = '/realms/p0v3/login-actions/authenticate?' + urlencode({'session_code': 'secret',
@@ -116,6 +117,7 @@ def serve(ctx, db, helper):
                     dest = CALLBACK if fault[0] != 'foreign-callback' else HOME + 'oauth2/callback'
                     return self.redirect(self.oauth('p0v3-edge', dest, 'synthetic:' + entry))
                 if path == '/oauth2/callback' and q.get('code') == ['gateway.code']:
+                    if fault[0] == 'callback-500': return self.send(500, '<p>Unavailable</p>')
                     return self.redirect(q['state'][0].split(':', 1)[1],
                               ('_edge=1; Domain=.p0.home.arpa; Secure; HttpOnly; Path=/; SameSite=Lax',))
             if host == AUTH:

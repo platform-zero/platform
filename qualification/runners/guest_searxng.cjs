@@ -29,7 +29,10 @@ function authorization(u, client, callback, entry) {
     return u.origin === AUTH && u.pathname === OIDC + 'auth' &&
         one(q, 'client_id', client) && one(q, 'redirect_uri', callback) &&
         one(q, 'response_type', 'code') && validState &&
-        one(q, 'code_challenge_method', 'S256') && opaque(q, 'code_challenge') &&
+        one(q, 'code_challenge_method', 'S256') && q.getAll('code_challenge').length === 1 &&
+        /^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') ?? '') &&
+        (client !== 'p0v3-edge' || (q.getAll('scope').length === 1 &&
+            q.get('scope').split(' ').sort().join(' ') === 'email groups openid profile')) &&
         !['request', 'request_uri', 'kc_action'].some(k => q.has(k));
 }
 function authn(raw) {
@@ -58,6 +61,7 @@ function gate(entry, mode) {
         arm(url) { need(mode === 'owner' && hop === 'login' && !armed && loginPosts < 2); armed = url; },
         complete() { need(mode === 'owner' && loginPosts === 2 && callbacks === 1 && hop === 'returned'); completed = true; },
         readback() { need(completed && !issuerReadback); issuerReadback = true; },
+        isCallback(raw) { return hop === 'callback' && callbacks === 1 && validCallback(parsed(raw), state); },
         policy(u, method, type, main, body) {
             const isDoc = type === 'Document';
             if (u.origin === APP) {
@@ -142,9 +146,14 @@ async function run(browser, receive, emit) {
         need(/^[0-9]{6}$/.test(otp));
         stage = 'edge-callback';
         const [home] = await Promise.all([
-            page.waitForResponse(r => r.url() === HOME && r.status() === 200 && r.request().isNavigationRequest()),
+            page.waitForResponse(r => r.request().method() === 'GET' && r.request().isNavigationRequest() &&
+                r.frame() === page.mainFrame() && ((r.url() === HOME && r.status() === 200) ||
+                    (r.status() === 500 && owner.isCallback(r.url())))),
             nativeSubmit(page, '#kc-otp-login-form', otpDoc, authn, { otp }, owner.arm),
         ]);
+        // A real failure from the original state-bound callback is diagnostic only.
+        // Don't read the response body, publish its URL, or retry the one-time code.
+        if (home.status() === 500) { stage = 'edge-callback-http-500'; need(false); }
         await page.waitForURL(HOME);
         need(home.request().redirectedFrom()?.url().startsWith(CALLBACK + '?'));
         owner.complete();

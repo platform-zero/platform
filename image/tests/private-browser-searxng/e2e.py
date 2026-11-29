@@ -113,7 +113,9 @@ def main():
             call('check', 'restore', path=check_path, expected=1)
             print('PASS negative: changed pins, tampered result and replay refused', flush=True)
             for scenario, failure in [('foreign-callback', 'edge-login'), ('foreign-form', 'edge-login'),
+                                      ('bad-scope', 'edge-login'), ('bad-pkce', 'edge-login'),
                                       ('post-redirect', 'edge-otp'), ('wrong-state', 'edge-callback'),
+                                      ('callback-500', 'edge-callback-http-500'),
                                       ('csv', 'csv-get-refusal'), ('csv-post', 'csv-post-refusal'),
                                       ('wrong-subject', 'original-owner-userinfo'),
                                       ('anonymous-leak', 'anonymous-search'), ('changed-rows', 'original-search-oracle')]:

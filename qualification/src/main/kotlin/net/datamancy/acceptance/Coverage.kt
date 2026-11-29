@@ -90,16 +90,23 @@ object Coverage {
         return errors
     }
 
-    /** External Debian VM owner, not a portable generation/C1 control session. Admit one real adapter only. */
+    /** Explicit appliance adapters; a historical manifest URL is a selector, never the destination. */
     internal fun applianceBrowser(manifest: CoverageManifest, key: String): FunctionalCase {
-        require(manifest.schemaVersion == 2 && key == "keycloak--workflow--web--browser")
+        require(manifest.schemaVersion == 2)
+        val (adapter, selector) = when (key) {
+            "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
+            "searxng--workflow--web--browser" -> "searxng-browser" to "search"
+            else -> error("Unsupported appliance browser definition")
+        }
+        val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
+            if (adapter == "searxng-browser") setOf("guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+            else emptySet()
         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
         return manifest.cases.single { it.evidenceKey() == key }.also {
             require(it.journeyKey() == required.key && it.runner == "scripts/qualified-runner.py" &&
-                it.adapter == "runners/keycloak-browser.py" && it.url == "https://auth.datamancy.net/" &&
+                it.adapter == "runners/$adapter.py" && it.url == "https://$selector.datamancy.net/" &&
                 it.implementedPhases == ExecutionPhase.entries.toSet() && it.assertions == required.installAssertions &&
-                it.restoreAssertions == required.restoreAssertions && it.runnerFiles.containsAll(setOf(
-                    "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py"))) {
+                it.restoreAssertions == required.restoreAssertions && it.runnerFiles.containsAll(helpers.map { name -> "runners/$name" })) {
                 "Unsupported appliance browser definition"
             }
         }

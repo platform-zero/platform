@@ -3325,6 +3325,13 @@
       "adapter": "runners/searxng-browser.py",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/appliance_keycloak_case.py",
+        "runners/guest_keycloak_browser.py",
+        "runners/keykeeper-browser.py",
+        "runners/guest_searxng.py",
+        "runners/guest_searxng.cjs",
+        "runners/guest_multi_origin.cjs",
+        "runners/guest_https_relay.py",
         "runners/portable_site.py",
         "runners/a12_private.py",
         "cases/official-clients.json"

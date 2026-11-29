@@ -42,4 +42,9 @@ def execute(request):
     return a.complete(request, oracle, {'searchResults': matches, 'unauthorizedFormatStatus': denied.status},
         'searxng-browser')
 
+def execute_appliance_browser(*args):
+    import runpy
+    a.require(args[0]['case'] == 'searxng--workflow--web--browser', 'Foreign appliance search case')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
+
 if __name__ == '__main__': a.cli(execute)

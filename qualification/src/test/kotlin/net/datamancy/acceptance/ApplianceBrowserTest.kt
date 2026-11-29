@@ -17,7 +17,19 @@ class ApplianceBrowserTest {
             assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(wrong)), key) }
         }
         assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(case, case)), key) }
-        assertFails { Coverage.applianceBrowser(full, "searxng--workflow--web--browser") }
+        assertFails { Coverage.applianceBrowser(full, "bookstack--workflow--web--browser") }
+    }
+
+    @Test fun `private search selects the original search row and requires its own browser closure`() {
+        val full = Coverage.manifest(manifest)
+        val search = "searxng--workflow--web--browser"
+        val row = Coverage.applianceBrowser(full, search)
+        assertEquals("https://search.datamancy.net/", row.url)
+        assertEquals("runners/searxng-browser.py", row.adapter)
+        assertTrue(Coverage.helperGaps(row, manifest.parent.parent).isEmpty())
+        for (bad in listOf(row.copy(url = "https://websearch.p0.home.arpa/"), row.copy(adapter = "runners/keycloak-browser.py"),
+            row.copy(runnerFiles = row.runnerFiles - "runners/guest_searxng.cjs"), row.copy(restoreAssertions = row.assertions)))
+            assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(bad)), search) }
     }
 
     @Test fun `dry admission dispatches the shared runner with manifest and source pins, not a runner command`() {

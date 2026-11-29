@@ -1,4 +1,4 @@
-"""Local owner side of the selected v2 Keycloak WEB case. Never imports a historical result.
+"""Local owner side of scoped v2 appliance browser cases with the Keycloak predecessor. Never imports a historical result.
 
 Only the synchronous, pinned VM lifecycle calls the phase callbacks. No resume, caller-selected
 site/route/actor, external credentials, arbitrary browser command or receipt-import mode.
@@ -18,13 +18,15 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': '7e5c611d8d818495e7a4b491d848075cf7b4a7efc65661bf9dab681d5f76fec0',
+    'test-private-browser-transport.py': '5540fb0e18c4e112c3287cc71c2e08d66ae452e8d166cb221950032dd03a4d59',
     'tests/private-browser-transport.sh': '5da5552c7dba4512f48dfa2598a80bde940f7d70292a1501fb23a65ae58f48b6',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
 PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  # 1.58.2 + matching core
-ORIGIN = 'https://auth.p0.home.arpa/'
+KEYCLOAK = 'keycloak--workflow--web--browser'
+SEARXNG = 'searxng--workflow--web--browser'
+ORIGINS = {KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -77,6 +79,8 @@ class Case:
         self.required = (row['assertions'], row['restoreAssertions'])
         self.index, self.pending, self.original, self.fenced = 0, None, None, False
         self.records, self.witnesses = {}, set()
+        need(binding['case'] in ORIGINS)
+        self.search_oracle = None
         self.id = str(uuid4())
 
     def publish(self, name, payload):
@@ -96,7 +100,7 @@ class Case:
         self.root.chmod(0o700)
         sync_parent(self.root.parent)
         self.publish('case-intent.json', {'schemaVersion': 1, 'invocationId': self.id, **self.binding,
-                                          'origin': ORIGIN, 'mode': 'scoped-appliance-browser'})
+                                          'origin': ORIGINS[self.binding['case']], 'mode': 'scoped-appliance-browser'})
 
     def begin(self, phase):
         self.unchanged()
@@ -120,10 +124,18 @@ class Case:
                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
-    def completed(self, phase, identity, witness, cold_source):
+    def completed(self, phase, identity, witness, cold_source, *, search=None):
         self.unchanged()
         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
              and witness not in self.witnesses)
+        extra = {}
+        if self.binding['case'] == SEARXNG:
+            need(isinstance(search, tuple) and len(search) == 2 and all(hexpin(v) for v in search))
+            ui, oracle = search
+            need(ui != witness and ui not in self.witnesses and (not self.index or oracle == self.search_oracle))
+            extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
+        else:
+            need(search is None)
         if self.index:
             need(identity == self.original)
         else:
@@ -131,7 +143,7 @@ class Case:
         need((phase == 'restore' and self.fenced and hexpin(cold_source)) or
              (phase != 'restore' and not self.fenced and cold_source is None))
         payload = {'schemaVersion': 1, 'case': self.binding['case'], 'invocationId': self.id,
-                   'phaseIntentSha256': self.pending, 'siteOracleSha256': identity, 'strictUiWitnessSha256': witness}
+                   'phaseIntentSha256': self.pending, 'siteOracleSha256': identity, 'strictUiWitnessSha256': witness, **extra}
         if phase != 'reboot':
             restored = phase == 'restore'
             self.publish(('restore' if restored else 'install') + '-result.json', dict(payload,
@@ -140,13 +152,25 @@ class Case:
                    if restored else {})))
         else:
             self.publish('reboot-check.json', dict(payload, phase='reboot'))
+        if search is not None:
+            self.search_oracle = oracle
+            self.witnesses.add(ui)
         self.witnesses.add(witness)
         self.index += 1
         self.pending = None
 
 
-def failure_kind(root, phase, read_private):
+def failure_kind(root, phase, read_private, *, search=False):
     # The fixture is protected. Do not copy a stage string, HTTP body, URL or exception into case evidence.
+    if search:
+        name = 'install' if phase == 'first-use' else phase
+        try:
+            raw = read_private(root / 'vm/searxng' / (name + '.failure-stage'))
+        except (OSError, RuntimeError, ValueError):
+            pass  # The identity predecessor or a lifecycle operation may have stopped first.
+        else:
+            return {b'edge-callback-http-500\n': 'edge-callback-http-500', b'edge-login\n': 'edge-login',
+                    b'edge-otp\n': 'edge-otp', b'edge-callback\n': 'edge-callback'}.get(raw, 'search-incomplete')
     try:
         raw = read_private(root / 'vm/keycloak' / (phase + '.failure-stage'))
     except (OSError, RuntimeError, ValueError):
@@ -159,6 +183,8 @@ def failure_kind(root, phase, read_private):
 
 def execute(binding, row, paths, verify_case, save, check_only):
     image, root, browser, module, notice = paths
+    need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
+    search = binding['case'] == SEARXNG
     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
          root.parent.is_dir() and root.parent.stat().st_uid == os.getuid() and
          stat.S_IMODE(root.parent.stat().st_mode) == 0o700 and not os.path.lexists(root) and
@@ -190,7 +216,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
     finally:
         sys.path.pop(0)
     args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=True,
-                           searxng=False, planka_notice=notice, new_recovery_dir=None,
+                           searxng=search, planka_notice=notice, new_recovery_dir=None,
                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
                            boot_seconds=3000, init_grace_seconds=1200, runner_seconds=300, cold_seconds=7200,
@@ -198,10 +224,14 @@ def execute(binding, row, paths, verify_case, save, check_only):
     policy_pin = hashlib.sha256(tr['policy'](notice)).hexdigest()
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
          tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback')
+    if search:
+        tr['admit_search_code']()
+        need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
     if check_only:
         tr['standalone_image'](image)
         verify()  # Admission must still describe the exact installed bytes after reading the image.
-        print('ADMITTED: Keycloak appliance browser case; no VM, credentials, or phase result.')
+        label = 'SearXNG' if search else 'Keycloak'
+        print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return
     case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE), row, verify, save, cold)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
@@ -215,10 +245,11 @@ def execute(binding, row, paths, verify_case, save, check_only):
         elif isinstance(error, tr['InitializerSettlementTimeout']):
             reason = 'initializer-settlement-timeout'
         else:
-            reason = failure_kind(root, phase, tr['private_read'])
+            reason = failure_kind(root, phase, tr['private_read'], search=search)
         case.publish('stopped.json', {'invocationId': case.id, 'phase': phase, 'reason': reason})
         print(f'Scoped appliance browser stopped: {phase}, {reason}; do not replay.', file=sys.stderr)
         raise
     need(case.index == 3 and case.pending is None)
     case.unchanged()
-    print('PASS: scoped Keycloak appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+    label = 'SearXNG' if search else 'Keycloak'
+    print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')

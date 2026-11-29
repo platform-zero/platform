@@ -99,11 +99,11 @@ SEARCH_RUNNER = RUNNER.with_name('guest_searxng.py')
 # Complete first-party executable closure (the Keycloak script, including its
 # embedded Node driver, retains the standalone lifecycle pin above).
 SEARCH_CODE = {
-    'guest_searxng.py': '56e013b0c050af1dc4d5b80b852625125e084b65f480ab6cc29e733902f6fe21',
+    'guest_searxng.py': 'e57b74954416dd1115d27d006ca759c92e118e6b53b15390db0a2381b0a1c489',
     # Early admission uses the same transitive pin that Keycloak checks at runtime.
     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
     'guest_https_relay.py': '22e2e1e978d05f74fa8cc34b29c327aba613e13fc3348161648bdaef8ebca6e6',
-    'guest_searxng.cjs': '8fe604ee91cfa5c3296bee91d2bcf7e92a0778a221713ed7c83db522208bffb7',
+    'guest_searxng.cjs': '707d09656cbbf84f1ae18feb24781e5816e3305bd62dd14346ee09be487e6df2',
     'guest_multi_origin.cjs': 'db25dc8e6a951d097e301b7d3d6619ddc0169c4eb24a1e7a216e6bae70e51215',
 }
 
@@ -778,7 +778,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     searxng = getattr(args, 'searxng', False)
     account_ui = getattr(args, 'account_ui_readback', False)
     if case is not None:
-        require(account_ui and not searxng and root_hash == case.image_sha and
+        expected_case = ('searxng' if searxng else 'keycloak') + '--workflow--web--browser'
+        require(account_ui and case.binding['case'] == expected_case and root_hash == case.image_sha and
                 policy_sha == case.binding['policySha256'], 'wrong case image, policy or UI predicate')
     for index, phase in enumerate(PHASES):
         try:
@@ -827,7 +828,9 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             if case is not None:
                 case.completed(phase, sha(private_read(work / 'site-custody.json')),
                                sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
-                               source_hash if phase == 'restore' else None)
+                               source_hash if phase == 'restore' else None,
+                               search=(sha(private_read(work / 'searxng' / (SEARCH_PHASE[phase] + '.result.json'))),
+                                       sha(private_read(work / 'searxng/source-oracle.json'))) if searxng else None)
         except (InitializerSettlementTimeout, ShutdownTimeout):
             raise
         except TransportError as exc:
