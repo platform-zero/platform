@@ -112,6 +112,10 @@ class TransportError(RuntimeError):
     pass
 
 
+class InitializerSettlementTimeout(TransportError):
+    """The required initializer marker was not observed by the end of the grace period."""
+
+
 def require(ok, stage):
     if not ok:
         raise TransportError(stage)
@@ -641,7 +645,7 @@ class IssuerTrace:
             print('Guest issuer wait: timed out', file=sys.stderr)
 
 
-def watch_shutdown(console, evidence, settled, phase='legacy', issuer_trace=None):
+def watch_shutdown(console, evidence, settled, phase='legacy', issuer_trace=None, init_trace=None):
     # Never store or print a raw serial line. These fixed progress labels are diagnostic
     # only, not assertions. Suppress repeats and unknown/torn lines.
     stages = {b'P0-BROWSER stage ' + name.encode(): name for name in
@@ -657,6 +661,14 @@ def watch_shutdown(console, evidence, settled, phase='legacy', issuer_trace=None
             record = line.removesuffix(b'\n').removesuffix(b'\r')
             # Quarantine any mixed line containing the trace namespace, even
             # with diagnostics disabled; never feed it to shutdown matching.
+            if b'P0-BROWSER init-' in record:
+                # One bounded post-handoff sample. Diagnostic only: even a mixed line that
+                # contains apparent success or shutdown markers contributes no evidence.
+                if init_trace is not None and b'P0-BROWSER stage relay' not in stages:
+                    m = re.fullmatch(rb'P0-BROWSER init-v1 unconfirmed (0|[1-9][0-9]{0,2}) (prepare|plan|row|started|completed|unit-state)', record)
+                    if m and int(m[1]) <= 128 and (m[1] == b'0') == (m[2] in (b'prepare', b'plan')):
+                        init_trace['last'] = (int(m[1]), m[2].decode('ascii'))
+                continue
             if ISSUER_TRACE in record:
                 if issuer_trace is not None:
                     issuer_trace.accept(record)
@@ -683,7 +695,8 @@ def await_initializers(guest, settled, seconds):
     while not settled.is_set() and (remaining := deadline - time.monotonic()) > 0:
         require(guest.poll() is None, 'guest exited while waiting for native initializers')
         settled.wait(min(0.25, remaining))
-    require(settled.is_set(), 'native initializers did not settle successfully within the grace period')
+    if not settled.is_set():
+        raise InitializerSettlementTimeout('native initializers did not settle successfully within the grace period')
 
 
 def stop(proc, qmp, seconds):
@@ -807,6 +820,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 case.completed(phase, sha(private_read(work / 'site-custody.json')),
                                sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
                                source_hash if phase == 'restore' else None)
+        except InitializerSettlementTimeout:
+            raise
         except TransportError as exc:
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
@@ -912,7 +927,8 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     ns += command
     with subprocess.Popen(vm, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as guest:
         evidence, settled = set(), threading.Event()
-        drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence, settled, phase, issuer_trace), daemon=True)
+        init_trace = {}
+        drain = threading.Thread(target=watch_shutdown, args=(guest.stdout, evidence, settled, phase, issuer_trace, init_trace), daemon=True)
         drain.start()
         grace_started = False
         try:
@@ -940,6 +956,9 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
                 finally:
                     with suppress(OSError, RuntimeError, ValueError, subprocess.SubprocessError):
                         stop(guest, qmp, args.shutdown_seconds)
+            if isinstance(error, InitializerSettlementTimeout) and 'last' in init_trace:
+                row, check = init_trace['last']
+                print(f'Guest {phase}: last unconfirmed initializer check: plan-row={row} check={check}', file=sys.stderr)
             if issuer_trace is not None:
                 with suppress(OSError):
                     drain.join(1)

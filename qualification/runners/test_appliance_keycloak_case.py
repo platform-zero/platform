@@ -89,7 +89,7 @@ class ApplianceBrowser(unittest.TestCase):
                          'profile-401')
         self.assertEqual(label(self.root, 'first-use', lambda _: b'native account profile API unauthorized\nSECRET'),
                          'browser-incomplete')
-        self.assertEqual(label(self.root, 'first-use', lambda p: p.read_bytes()), 'no-checked-ui-result')
+        self.assertEqual(label(self.root, 'first-use', lambda p: p.read_bytes()), 'lifecycle-incomplete')
 
     def test_host_tools_and_strict_browser_are_in_the_pinned_closure(self):
         for name, pin in guest['HOST_CODE'].items():

@@ -32,16 +32,22 @@ for nic in /sys/class/net/*; do [[ ! -e $nic/device ]]; done
 # be in progress. Watch them without starting, restarting or stopping units.
 settled() {
     local bundle=/usr/share/p0 state=$site/initializers unit identity path suffix status
+    # Diagnostic cursor into the immutable plan; never put paths, units or receipt contents on the wire.
+    init_row=0 init_check=prepare
     timeout 5 systemctl is-active --quiet p0-site-prepare.service || return 1
+    init_check=plan
     [[ -f $bundle/initializers.tsv ]] || return 1
     [[ -s $bundle/initializers.tsv ]] || return 0
     initializer_plan "$bundle" "$state" || return 1
     while IFS=$'\t' read -r unit identity; do
+        ((++init_row)); init_check=row
         [[ $unit =~ ^p0v3-vm-[a-z][a-z0-9-]{0,39}$ && $identity =~ ^[a-f0-9]{64}$ ]] || return 1
         for suffix in started completed; do
+            init_check=$suffix
             path=$state/$unit.$suffix
             initializer_stamp "$path" "$identity" || return 1
         done
+        init_check=unit-state
         status=$(timeout 5 systemctl show --no-pager -p ActiveState,SubState,Result "$unit.service") || return 1
         if [[ $phase == first-use ]]; then
             grep -Fxq ActiveState=active <<< "$status" && grep -Fxq SubState=exited <<< "$status" &&
@@ -64,7 +70,15 @@ watcher=
 if [[ $phase != legacy ]]; then
     (
         end=$((SECONDS + $5 - 5))
-        until settled; do (( SECONDS < end )) || exit 1; sleep 2; done
+        next=$((SECONDS + 60))
+        until settled; do
+            (( SECONDS < end )) || exit 1
+            if (( SECONDS >= next && init_row <= 128 )); then
+                printf '\nP0-BROWSER init-v1 unconfirmed %d %s\n' "$init_row" "$init_check" > /dev/ttyS0 || :
+                next=$((SECONDS + 60))
+            fi
+            sleep 2
+        done
         # Fixed marker only; no status lines, credentials, or process output.
         printf '\nP0-BROWSER native-initializers-settled\n' > /dev/ttyS0
     ) &

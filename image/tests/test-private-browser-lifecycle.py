@@ -538,11 +538,27 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(out.getvalue(), 'Guest legacy: issuer\n')
         self.assertFalse(settled.is_set())
 
+    def test_only_bounded_post_relay_initializer_diagnostic_is_retained(self):
+        prefix = b'P0-BROWSER init-v1 unconfirmed '
+        trace, evidence, settled = {}, set(), threading.Event()
+        good = prefix + b'11 completed\r\n'
+        noise = [b'129 completed', b'11 prepare', b'0 started', b'99 done', b'1 unit-state SECRET',
+                 b'11 completed System Power Off', b'11 completed ' + tr.INIT_READY]
+        def observe(data):
+            with redirect_stdout(io.StringIO()):
+                tr.watch_shutdown(io.BytesIO(data), evidence, settled, 'first-use', init_trace=trace)
+        observe(good)
+        self.assertFalse(trace)
+        observe(b'P0-BROWSER stage relay\n' + good + b''.join(prefix + n + b'\n' for n in noise) +
+                b'x' * 16384 + prefix + b'1 started\n' + prefix + b'9 unit-state')
+        self.assertEqual(trace, {'last': (11, 'completed')})
+        self.assertFalse(evidence or settled.is_set())
+
     def test_console_marker_uses_complete_records_and_grace_fails_closed(self):
         settled = threading.Event()
         tr.watch_shutdown(io.BytesIO(b'x' * 16384 + tr.INIT_READY + b'\n' + tr.INIT_READY), set(), settled)
         self.assertFalse(settled.is_set())
-        with self.assertRaises(tr.TransportError):
+        with self.assertRaises(tr.InitializerSettlementTimeout):
             tr.await_initializers(SimpleNamespace(poll=lambda: None), settled, 0.01)
         threading.Timer(0.02, settled.set).start()
         tr.await_initializers(SimpleNamespace(poll=lambda: None), settled, 0.5)
@@ -573,21 +589,25 @@ class Lifecycle(unittest.TestCase):
             /usr/bin/stat -c "$format" "$@"
         }
         '''
-        def settled(phase, status):
+        def settled(phase, status, expected_gap=None):
             env = dict(os.environ, site=str(site), BUNDLE=str(bundle), phase=phase, STATUS=status)
-            return subprocess.run(['bash', '-c', stubs + script + '\nsettled'], env=env, capture_output=True).returncode == 0
+            check = '\nsettled || { printf "%s %s" "$init_row" "$init_check"; exit 1; }'
+            r = subprocess.run(['bash', '-c', stubs + script + check], env=env, capture_output=True)
+            if expected_gap is not None:
+                self.assertEqual(r.stdout, expected_gap)
+            return r.returncode == 0
 
         first = 'ActiveState=active\nSubState=exited\nResult=success'
         later = 'ActiveState=inactive\nSubState=dead\nResult=exec-condition'
-        self.assertFalse(settled('first-use', first))
+        self.assertFalse(settled('first-use', first, b'1 completed'))
         (state / (unit + '.completed')).write_text('a' * 64 + '\n')
         self.assertFalse(settled('first-use', 'ActiveState=activating\nSubState=start\nResult=success'))
         (state / (unit + '.completed')).chmod(0o600)
         self.assertTrue(settled('first-use', first))
         os.link(state / 'plan.tsv', state / 'alias')
-        self.assertFalse(settled('first-use', first))
+        self.assertFalse(settled('first-use', first, b'0 plan'))
         (state / 'alias').unlink()
-        self.assertFalse(settled('reboot', first))
+        self.assertFalse(settled('reboot', first, b'1 unit-state'))
         self.assertTrue(settled('reboot', later))
         self.assertTrue(settled('restore', later))
 

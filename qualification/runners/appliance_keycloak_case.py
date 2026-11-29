@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': '6cb96ab9de35d1c526b3665a348a413f9245b820845858d69b3190e437b08daf',
-    'tests/private-browser-transport.sh': '31c5205b2cc4dbf33c84c8a0ce872dbcee7f81eefc0fd005e1426fa114107a7b',
+    'test-private-browser-transport.py': '7b430555ab737e1bbd71f2e3cfbbd90be6fb21c5be5b76e95291438e6c32b447',
+    'tests/private-browser-transport.sh': '5da5552c7dba4512f48dfa2598a80bde940f7d70292a1501fb23a65ae58f48b6',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -150,7 +150,7 @@ def failure_kind(root, phase, read_private):
     try:
         raw = read_private(root / 'vm/keycloak' / (phase + '.failure-stage'))
     except (OSError, RuntimeError, ValueError):
-        return 'no-checked-ui-result'
+        return 'lifecycle-incomplete'
     return {b'native account profile API unauthorized\n': 'profile-401',
             b'native account profile API forbidden\n': 'profile-403',
             b'native account UI original controls not rendered\n': 'profile-not-rendered',
@@ -208,9 +208,10 @@ def execute(binding, row, paths, verify_case, save, check_only):
     case.claim()
     try:
         tr['launch'](args, (), case=case)
-    except (Exception, KeyboardInterrupt):
+    except (Exception, KeyboardInterrupt) as error:
         phase = PHASES[min(case.index, 2)]
-        reason = failure_kind(root, phase, tr['private_read'])
+        reason = ('initializer-settlement-timeout' if isinstance(error, tr['InitializerSettlementTimeout'])
+                  else failure_kind(root, phase, tr['private_read']))
         case.publish('stopped.json', {'invocationId': case.id, 'phase': phase, 'reason': reason})
         print(f'Scoped appliance browser stopped: {phase}, {reason}; do not replay.', file=sys.stderr)
         raise
