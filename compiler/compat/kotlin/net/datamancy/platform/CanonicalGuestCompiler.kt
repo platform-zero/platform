@@ -41,9 +41,9 @@ internal object CanonicalGuestCompiler {
         require(selected.schemaVersion == 1 && selected.fragments.isNotEmpty() &&
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
         val source = selected.fragments.sorted().map(::load)
-        val wired = GuestIngressWiring.project(source.filter { it.taskBytes == null }.map {
+        val wired = GuestIngressWiring.project(GuestOwnerMail.wire(source.filter { it.taskBytes == null }.map {
             GuestPortalWiring.project(GuestFireflyImporterWiring.project(GuestErpWiring.project(it.fragment)))
-        }).associateBy { it.product }
+        })).associateBy { it.product }
         val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
         val definitions = loaded.map { it.fragment }
         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
@@ -138,6 +138,14 @@ internal object CanonicalGuestCompiler {
                     releaseInputs += file.name; Files.writeString(assets.resolve(file.name),file.text)
                 } else {
                     siteRendered += file; Files.writeString(templates.resolve(file.name),file.text)
+                }
+            }
+            if (GuestOwnerMail.available(boot)) {
+                val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))
+                val contents = siteRendered.associate { it.name to it.text }
+                for ((name, text) in GuestOwnerMail.templates(contents)) {
+                    require(name in contents)
+                    Files.writeString(alternates.resolve(name), text)
                 }
             }
             val siteNames = siteRendered.map { it.name }.toSet()

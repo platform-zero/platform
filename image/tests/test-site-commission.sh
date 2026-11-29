@@ -53,4 +53,31 @@ assert all(secret not in p.read_bytes() for p in f.iterdir())
 PY
 mv "$site/commission.policy" "$w/original"; refuse 'missing or unsafe' commission < "$w/record"; [[ ! -e $site/commission.policy ]]
 ln -s "$w/original" "$site/commission.policy"; refuse 'missing or unsafe' "$lib/site-commission" verify "$site"
+# A V1 notice that happens to name the new field is not authorization. Only an
+# explicit V2 record on a new capable site may select the four alternate recipes.
+site=$w/v2; mkdir -p "$site/inputs"
+printf '%s\n' 'owner-mail=private-delivery' 'No user agreement.' > "$w/notice"
+args=(--owner-login labowner --owner-email labowner@p0.invalid --planka-notice "$w/notice" --accept-qbittorrent-notice)
+python3 "$here/../commission-policy.py" "${args[@]}" "$w/v1-notice"
+python3 "$here/../commission-policy.py" "${args[@]}" --private-owner-mail "$w/mail-policy"
+refuse 'does not provide private owner mail' commission < "$w/mail-policy"
+mkdir "$b/site-mail-templates"
+commission < "$w/v1-notice"; [[ $("$lib/site-commission" value "$site" owner-mail) == off ]]
+refuse 'refusing a different' commission < "$w/mail-policy"
+site=$w/new-mail; mkdir -p "$site/inputs"; commission < "$w/mail-policy"
+[[ $("$lib/site-commission" value "$site" owner-mail) == private-delivery ]]
+"$lib/site-commission" value "$site" planka-terms | cmp - "$w/notice"
+refuse 'refusing a different' commission < "$w/v1-notice"
+for name in identity-runtime.env identity-realm.json mail-users.json mail-seed.json; do
+    printf '%s\t0:0\t0400\tRUNTIME\n' "$name" >> "$b/site-render.tsv"
+    printf '%s\tmail\tRUNTIME\tmail\tsite-render\n' "$name" >> "$b/inputs.tsv"
+    printf '%s\n' default > "$b/site-templates/$name"
+    printf '%s\n' '{{p0:policy:owner-email}} {{p0:hex:owner-mail-reader}}' > "$b/site-mail-templates/$name"
+done
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+[[ -f $site/site-render/slots/owner-mail-reader ]]; grep -Eq '^labowner@p0.invalid [a-f0-9]{64}$' "$site/inputs/mail-users.json"
+cp -a "$site" "$w/mail-restored"; "$lib/site-render" "$w/mail-restored" "$b" yes; diff -qr "$site" "$w/mail-restored"
+printf x >> "$b/site-mail-templates/mail-users.json"; if "$lib/site-render" "$w/mail-restored" "$b" yes >/dev/null 2>&1; then exit 1; fi
+site=$w/mail-bad; mkdir -p "$site/inputs"; sed 's/@p0.invalid/@other.invalid/' "$w/mail-policy" > "$w/nondelivery"
+refuse 'invalid local owner mailbox choice' commission < "$w/nondelivery"
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

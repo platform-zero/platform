@@ -87,6 +87,19 @@ register_slot() {
 }
 libexec=$(dirname -- "$0")
 policy_helper=$libexec/site-commission; [[ -x $policy_helper ]] || policy_helper=$libexec/site-commission.sh
+declare -A source_dir
+for name in "${names[@]}"; do source_dir[$name]=$templates; done
+if present "$site/commission.policy"; then
+    mail=$("$policy_helper" value "$site" owner-mail)
+    if [[ $mail == private-delivery ]]; then
+        alternate=$bundle/site-mail-templates
+        [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ ${source_dir[$name]+present} ]] || die 'incomplete owner mail selection'
+            source_dir[$name]=$alternate
+        done
+    else [[ $mail == off ]] || die 'invalid owner mail choice'; fi
+fi
 password_helper=$libexec/site-password
 walk_template() {
     local name=$1 phase=$2 text nul prefix literal token format slot
@@ -135,7 +148,7 @@ walk_template() {
             if [[ $nul == yes ]]; then printf '\0'; fi
         fi
         [[ $nul == yes ]] || break
-    done < "$templates/$name"
+    done < "${source_dir[$name]}/$name"
 }
 
 slot_hex() { od -An -v -tx1 -- "$1" | tr -d '[:space:]'; }
@@ -174,7 +187,7 @@ json_pem() {
 }
 
 for name in "${names[@]}"; do
-    single_file "$templates/$name" || die "missing or unsafe template: $name"
+    single_file "${source_dir[$name]}/$name" || die "missing or unsafe template: $name"
     walk_template "$name" collect
 done
 # Refuse missing policy or consent BEFORE claiming slots or publishing any inputs.
@@ -243,7 +256,7 @@ receipt() {
     {
         sha256sum < "$plan"
         if [[ -n ${policy_refs[*]-} ]]; then sha256sum < "$site/commission.policy"; fi
-        for name in "${names[@]}"; do sha256sum < "$templates/$name"; done
+        for name in "${names[@]}"; do sha256sum < "${source_dir[$name]}/$name"; done
         for slot in "${slot_names[@]}"; do printf '%s  -\n' "${slot_digests[$slot]}"; done
         if [[ ${vapid_refs[vapid-public]+present} ]]; then "$vapid_helper" "$site" public | sha256sum; fi
         for pem in mail-cert mail-key; do

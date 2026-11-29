@@ -41,6 +41,39 @@ class GuestIdentitySiteInputsTest {
         assertFalse(links.any { "-native." in it || "keycloak-auth." in it })
     }
 
+    @Test fun `private owner delivery changes neither identity nor default grants and uses disjoint local principals`() {
+        val fragments = selection().values.toList()
+        val inputs = GuestIdentitySiteInputs.forSelection(fragments) + GuestFederationSiteInputs.forSelection(fragments)
+        val mail = GuestOwnerMail.templates(inputs)
+        assertEquals(setOf("identity-realm.json", "identity-runtime.env", "mail-seed.json", "mail-users.json"), mail.keys)
+        fun realm(m: Map<String,String>) = Json.parseToJsonElement(m.getValue("identity-realm.json")).jsonObject
+        assertEquals(realm(inputs).filterKeys { it != "requiredActions" }, realm(mail).filterKeys { it !in setOf("requiredActions", "smtpServer", "verifyEmail") })
+        assertEquals(JsonPrimitive(false), realm(mail).getValue("users").jsonArray.single().jsonObject["emailVerified"])
+        assertEquals(JsonPrimitive(true), realm(mail)["verifyEmail"])
+        val smtp = realm(mail).getValue("smtpServer").jsonObject
+        assertEquals("mail", smtp.getValue("host").jsonPrimitive.content); assertEquals("true", smtp.getValue("ssl").jsonPrimitive.content)
+        val passwords = Json.parseToJsonElement(mail.getValue("mail-users.json")).jsonObject
+        assertEquals(setOf("mailbox", "sender"), passwords.keys)
+        assertEquals(smtp["password"], passwords["sender"]); assertFalse(passwords["mailbox"] == passwords["sender"])
+        val seed = Json.parseToJsonElement(mail.getValue("mail-seed.json")).jsonArray
+        val users = seed.single { it.jsonObject["method"] == JsonPrimitive("x:Account/set") }.jsonObject
+            .getValue("arguments").jsonObject.getValue("create").jsonObject
+        fun rights(key: String) = users.getValue(key).jsonObject.getValue("permissions").jsonObject.let {
+            assertEquals(JsonPrimitive("Replace"), it["@type"]); it.getValue("enabledPermissions").jsonObject.keys
+        }
+        assertEquals(setOf("authenticate", "emailSend"), rights("sender"))
+        assertEquals(setOf("authenticate", "emailReceive", "imapAuthenticate", "imapCapability", "imapExamine", "imapSearch", "imapFetch"), rights("mailbox"))
+        assertContains(mail.getValue("mail-seed.json"), "\"allowRelaying\":{\"else\":\"false\"}")
+        assertEquals("{}", inputs["mail-users.json"]); assertFalse("smtpServer" in realm(inputs))
+        val onlyKc = fragments.filter { it.product == "keycloak" }; assertEquals(onlyKc, GuestOwnerMail.wire(onlyKc))
+        val kc = GuestOwnerMail.wire(fragments).single { it.product == "keycloak" }
+        assertEquals(listOf("mail"), kc.providerProcesses["mailserver"])
+        assertEquals(listOf("identity-mail"), kc.providerNetworks["mailserver"])
+        val runtime = kc.processes.single { it.id == "keycloak" }; assertContains(runtime.networks, "identity-mail")
+        assertFalse("mail-data" in runtime.networks); assertTrue(runtime.files.any { it.file == "mail-ca.pem" })
+        assertFalse(runtime.files.any { it.file in setOf("mail-users.json", "mail-bootstrap.env") })
+    }
+
     @Test fun `guest portal mounts inert release defaults and checks native loopback health`() {
         val ref = "v3/portal/r1"
         val selected = selection()

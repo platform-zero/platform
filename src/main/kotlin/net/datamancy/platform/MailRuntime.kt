@@ -36,14 +36,20 @@ internal object MailRuntime {
     private fun bootstrapScript(): String = requireNotNull(javaClass.getResourceAsStream("/runtime/mail-bootstrap.py"))
         .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
 
-    internal fun siteBootstrapScript(): String {
+    internal fun siteBootstrapScript(ownerMailCapable: Boolean = false): String {
         // Keep native provisioning, response checks and durable fences verbatim.
         // Narrow the compatibility script's fixture import to the empty directory.
         val script = bootstrapScript()
         val start = "    users = json.loads((configuration / 'users.json').read_text()); passwords = {}\n"
         val end = "    credential = os.environ['STALWART_RECOVERY_ADMIN']\n"
         val (before, usersAndAfter) = script.split(start).also { require(it.size == 2) }
-        val (_, after) = usersAndAfter.split(end).also { require(it.size == 2) }
+        val (hashing, after) = usersAndAfter.split(end).also { require(it.size == 2) }
+        if (ownerMailCapable) {
+            val historical = "user not in ('alice', 'bob', 'outsider') or "
+            require(historical in hashing)
+            return before + start + "    if users != {} and (set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']):\n" +
+                "        raise RuntimeError('Unexpected private mail principals')\n" + hashing.replace(historical, "") + end + after
+        }
         return before + "    if json.loads((configuration / 'users.json').read_text()) != {}:\n" +
             "        raise RuntimeError('Site mail initializer requires an empty account directory')\n" +
             "    passwords = {}\n" + end + after
@@ -51,6 +57,39 @@ internal object MailRuntime {
 
     internal fun siteSeed(domain: String, certificate: String, key: String): String =
         seed(domain, certificate, key, includeFixtureAccounts = false)
+
+    /** Extra native objects only in the opt-in fresh-site recipe. The transport user cannot
+     * read mail, and the owner is not given delivery/administration rights on the mail service. */
+    internal fun ownerDeliverySeed(base: String): String {
+        val original = Json.parseToJsonElement(base).jsonArray
+        require(original.none { it.jsonObject["method"] == JsonPrimitive("x:Account/set") })
+        // The pinned native server rejects p0.invalid as a managed domain. Preserve the
+        // original signed identity/address and To header: map one local SMTP envelope
+        // recipient to the same owner's mailbox in our existing domain, never relay it.
+        val rewrite = Json.parseToJsonElement("""{"match":{"0":{"if":"sender == 'p0verify@p0.home.arpa' && rcpt == '{{p0:policy:owner-email}}'","then":"'{{p0:policy:owner-login}}@p0.home.arpa'"}},"else":"false"}""")
+        val stage = original.single { it.jsonObject["method"] == JsonPrimitive("x:MtaStageRcpt/set") }.jsonObject
+        val rcpt = stage.getValue("arguments").jsonObject.getValue("update").jsonObject.getValue("singleton").jsonObject
+        require(rcpt["allowRelaying"]?.jsonObject?.get("else") == JsonPrimitive("false") && "rewrite" !in rcpt)
+        val addressed = JsonObject(stage + ("arguments" to buildJsonObject { putJsonObject("update") {
+            put("singleton", JsonObject(rcpt + ("rewrite" to rewrite))) } }))
+        val accounts = buildJsonObject {
+            put("method", "x:Account/set"); putJsonObject("arguments") { putJsonObject("create") {
+                for ((id, name) in mapOf("mailbox" to "{{p0:policy:owner-login}}", "sender" to "p0verify")) putJsonObject(id) {
+                    put("@type", "User"); put("name", name); put("domainId", "#domain")
+                    putJsonObject("credentials") { putJsonObject("0") { put("@type", "Password"); put("secret", "@password:$id") } }
+                    putJsonObject("roles") { put("@type", "User") }
+                    putJsonObject("permissions") { put("@type", "Replace"); putJsonObject("enabledPermissions") {
+                        put("authenticate", true)
+                        val rights = if (id == "sender") listOf("emailSend") else listOf("emailReceive", "imapAuthenticate",
+                            "imapCapability", "imapExamine", "imapSearch", "imapFetch")
+                        rights.forEach { put(it, true) }
+                    } }
+                    putJsonObject("quotas") { put("maxDiskQuota", 4194304); put("maxEmails", 16) }
+                }
+            } }
+        }
+        return JsonArray(original.map { if (it == stage) addressed else it } + accounts).toString()
+    }
 
     private fun seed(domain: String, certificate: String, key: String, includeFixtureAccounts: Boolean): String {
         fun obj(text: String) = Json.parseToJsonElement(text).jsonObject

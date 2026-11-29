@@ -60,6 +60,12 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
 done < "$bundle/inputs.tsv"
+if [[ -d $bundle/site-mail-templates ]]; then
+    for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+        [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/site-mail-templates/$name && ! -L $bundle/site-mail-templates/$name ]]
+        install -D -m 0444 "$bundle/site-mail-templates/$name" "$root/usr/share/p0/site-mail-templates/$name"
+    done
+fi
 if grep -Eq '^(caddy\.json|qbittorrent-qbittorrent\.conf)[[:space:]]' "$bundle/site-render.tsv"; then
     # Verifiers use Debian's libxcrypt and OpenSSL. Compile off guest; no compiler or secrets in its root.
     [[ $(uname -m) == x86_64 && -e $root/usr/lib/x86_64-linux-gnu/libcrypt.so.1 && -e $root/usr/lib/x86_64-linux-gnu/libcrypto.so.3 ]] || { echo 'native verifier needs Debian amd64 libcrypt1 and libssl3' >&2; exit 2; }

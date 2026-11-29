@@ -23,16 +23,22 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ $line1 == P0-COMMISSION-V1 && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
     case $login in admin|administrator|root|guest|system|default|support|rssobserver|true|false|null|yes|off) fail 'reserved owner login';; esac
     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
-    tail -n +5 -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
-    if tail -n +5 -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
-    tail -n +5 -- "$1" | grep -aE '[^[:space:]]' >/dev/null || fail 'missing Planka terms text'
+    # An opt-in is a versioned field, never inferred from an address or notice text.
+    terms_start=5; owner_mail=off
+    if [[ $line1 == P0-COMMISSION-V2 ]]; then
+        [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+        terms_start=6; owner_mail=private-delivery
+    fi
+    tail -n +"$terms_start" -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
+    if tail -n +"$terms_start" -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
+    tail -n +"$terms_start" -- "$1" | grep -aE '[^[:space:]]' >/dev/null || fail 'missing Planka terms text'
 }
 has_site_history() {
     local marker
@@ -63,6 +69,7 @@ if [[ $1 == enroll ]]; then
     head -c 49153 > "$tmp"; validate "$tmp"
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+    if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
     if grep -Fxq qbt-legal "$requirements" && [[ $legal != true ]]; then fail 'selected qBittorrent requires the operator to accept its legal notice; site not commissioned'; fi
     if exists "$claim" || exists "$policy" || has_site_history; then
         verify; cmp -s -- "$policy" "$tmp" || fail 'refusing a different owner, notice or policy on an existing site'; exit 0
@@ -76,7 +83,8 @@ else
     if [[ $1 == value ]]; then
         case $3 in
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
-            planka-terms) tail -n +5 -- "$policy";;
+            owner-mail) printf %s "$owner_mail";;
+            planka-terms) tail -n +"$terms_start" -- "$policy";;
             qbt-legal) [[ $legal == true ]] || fail 'qBittorrent notice not accepted by site operator'; printf true;;
             *) fail 'unknown policy field';;
         esac

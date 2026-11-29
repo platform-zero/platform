@@ -14,6 +14,7 @@ def main():
     p.add_argument('--owner-email', required=True)
     p.add_argument('--planka-notice', type=Path, required=True, help='operator-provided UTF-8 plain text; no HTML or control characters')
     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
+    p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
     p.add_argument('output', type=Path, help='new file in a trusted local directory')
     a = p.parse_args()
@@ -30,7 +31,11 @@ def main():
         p.error('supply bounded nonempty plain-text notice without HTML')
     terms.decode('utf-8', errors='strict')
     legal = 'accept-notice' if a.accept_qbittorrent_notice else 'not-accepted'
-    record = f'P0-COMMISSION-V1\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n'.encode('ascii') + terms
+    if a.private_owner_mail and (a.owner_email != a.owner_login + '@p0.invalid' or a.owner_login == 'p0verify'):
+        p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
+    version = 'V2' if a.private_owner_mail else 'V1'
+    mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
+    record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
     if len(record) > 49152:
         p.error('record too large')
     if a.smbios:
