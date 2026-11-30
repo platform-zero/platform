@@ -1,7 +1,10 @@
+#!/usr/bin/python3
 """Private phase callback for appliance_keycloak_case.Case, not an executor or a receipt.
 Only the pinned lifecycle/relay may provide the original site projection and run the Node step.
 """
 from contextlib import contextmanager
+from pathlib import Path
+import runpy
 from hashlib import sha256
 import json
 import re
@@ -12,6 +15,10 @@ ACTIONS = {'temporary-password', 'change-password', 'enroll-totp', 'redeem-mail'
 WINDOW = 'prometheus-original-window.json'
 SERIES = 'process_start_time_seconds{instance="prometheus:9090",job="prometheus"}'
 ORIGIN = 'https://prometheus.p0.home.arpa'
+
+
+def execute_appliance_browser(*args):
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
 
 
 def need(value):
