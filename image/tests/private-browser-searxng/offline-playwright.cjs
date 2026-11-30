@@ -52,6 +52,7 @@ exports.chromium={launch:async opts=>{
                 evaluate:async (fn,arg)=>{
                     const f={ownerDocument:{URL:current},method:'post',action:formAction(),target:'',hasAttribute:()=>false,
                         querySelectorAll:s=>{const n=s.match(/name="([\w-]+)"/)[1];return [fields[n]={form:f,name:n,getClientRects:()=>[1]}];}};
+                    if(sel==='a[href]') f.href=['https://example.invalid/fixture/stars','https://example.invalid/fixture/otter'][process.env.SEARXNG_CONTROL_FAULT==='pair'?1-row:row];
                     if(sel.startsWith('input[name="q"')) f.form={action:search,method:'post'};
                     return fn(f,arg);
                 },fill:async v=>assert.equal(v,'otter'),press:async()=>{await hop(search,'POST','Document','q=otter');resultRows=true;current=search;reply(search,200,'POST');},

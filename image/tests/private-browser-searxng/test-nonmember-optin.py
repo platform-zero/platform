@@ -17,7 +17,7 @@ actor=transport['search_actor_helper']()
 class OptIn(unittest.TestCase):
     def test_opt_in_not_a_notice_default_or_other_roster(self):
         sh=(ROOT/'image/guest/site-commission.sh').read_text()
-        parser='set -eu; export LC_ALL=C; fail() { exit 1; }; '+sh.split('declare -A people\n',1)[1].split('has_site_history()',1)[0]
+        parser='set -eu; export LC_ALL=C; fail() { exit 1; }; declare -A people; '+sh.split('declare -A people\n',1)[1].split('has_site_history()',1)[0]
         parser+='\nvalidate "$1"; printf "%s %s %s" "$search_roster" "$wiki_roster" "$seafile_roster"'
         with tempfile.TemporaryDirectory() as d:
             note=Path(d)/'notice'; note.write_text('searxng-nonmember=searchvisitor\n') # never a selector
@@ -25,6 +25,8 @@ class OptIn(unittest.TestCase):
             gen=[sys.executable,'-IB',ROOT/'image/commission-policy.py','--owner-login','labowner','--owner-email',
                  'labowner@p0.invalid','--planka-notice',note]
             for opts,result in [([],b'off off off'),(['--private-owner-mail'],b'off off off'),
+                    (['--private-owner-mail','--wiki-roster','wikieditora','wikieditorb','wikivisitor'],b'off enrolled off'),
+                    (['--private-owner-mail','--seafile-roster','filereader','filevisitor'],b'off off enrolled'),
                     (['--private-owner-mail','--searxng-nonmember'],b'enrolled off off')]:
                 subprocess.run([*gen,*opts,out],check=True); self.assertIn(b'qbittorrent=not-accepted\n',out.read_bytes())
                 self.assertEqual(subprocess.check_output(['bash','-c',parser,'--',out]),result)
@@ -32,8 +34,11 @@ class OptIn(unittest.TestCase):
                     original=out.read_bytes(); actor['opted_in'](original,actor['sha'](original))
                     self.assertNotEqual(subprocess.run([*gen,'--private-owner-mail',out],capture_output=True).returncode,0)
                     self.assertEqual(original,out.read_bytes())
-                    out.write_bytes(original.replace(b'searchvisitor',b'labowner'))
-                    self.assertNotEqual(subprocess.run(['bash','-c',parser,'--',out]).returncode,0)
+                    for bad in (original.replace(b'searchvisitor',b'labowner'),
+                                original.replace(b'SEARXNG-V1',b'V5'), original.replace(b'SEARXNG-V1',b'SEARXNG-V2'),
+                                original.replace(b'searxng-nonmember=',b'wiki-nonmember=')):
+                        out.write_bytes(bad)
+                        self.assertNotEqual(subprocess.run(['bash','-c',parser,'--',out]).returncode,0)
                 out.unlink()
             for extra in [[],['--private-owner-mail','--seafile-roster','reada','deniedb']]:
                 self.assertNotEqual(subprocess.run([*gen,'--searxng-nonmember',*extra,out],capture_output=True).returncode,0)

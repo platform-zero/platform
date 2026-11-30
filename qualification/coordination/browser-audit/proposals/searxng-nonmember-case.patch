@@ -16,7 +16,7 @@ diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/ru
  HOST_CODE = {
 -    'test-private-browser-transport.py': '5c798fe7d27a52417f4ec3dd545a64757e53a75a726f434fab91c0c005c9c7a0',
 -    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
-+    'test-private-browser-transport.py': '26ebcb2b0cdeba99994152bd4a926f7f75b88e10c27aedb4f14f1c827e1acbe1',
++    'test-private-browser-transport.py': '666a1741a99e50681f59285d13eb3994716ad9a41ed5cc9eeedbbcde715afabf',
 +    'tests/private-browser-transport.sh': '5832888d5127a48809892751ef82497b097efef9dc6a175135ccd279c52f1519',
      'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
      'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
@@ -91,6 +91,20 @@ diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/ru
 diff --git a/qualification/runners/guest_searxng.cjs b/qualification/runners/guest_searxng.cjs
 --- a/qualification/runners/guest_searxng.cjs
 +++ b/qualification/runners/guest_searxng.cjs
+@@ -221,5 +221,5 @@
+         const [response] = await Promise.all([
+-            page.waitForResponse(r => r.url() === SEARCH && r.request().isNavigationRequest() && r.request().method() === 'POST'),
++            page.waitForResponse(r => r.url() === SEARCH && r.frame() === page.mainFrame() && r.request().isNavigationRequest() && r.request().method() === 'POST'),
+             search.press('Enter'),
+         ]);
+         need(response.status() === 200 && !response.request().redirectedFrom());
+@@ -234,5 +234,5 @@
+             const link = title.locator('a[href]');
+             need(await title.count() === 1 && await link.count() === 1 && await title.isVisible() && await link.isVisible());
+-            rows.push([(await title.innerText()).trim(), await link.getAttribute('href')]);
++            rows.push([(await link.innerText()).trim(), await link.evaluate(a => a.href)]);
+         }
+         stage = 'csv-get-refusal';
 @@ -274,4 +274,6 @@
                  need(rejected.length === ORIGINS.length);
                  result = { untrusted: rejected };

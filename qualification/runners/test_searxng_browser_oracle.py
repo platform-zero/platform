@@ -50,14 +50,23 @@ class BrowserOracle(unittest.TestCase):
 
     def test_direct_refusal_without_result_data(self):
         url = 'https://search.invalid/search?q=otter&format=csv'
-        def refusal(status=403, mime='text/html; charset=utf-8', body=b'Forbidden', redirected=None, **headers):
-            response = SimpleNamespace(status=status, url=url, request=SimpleNamespace(redirected_from=redirected),
-                                       headers={'content-type': mime, **headers}, body=lambda: body)
-            return adapter['csv_refusal'](response, url)
+        page = SimpleNamespace(url=url, main_frame=object())
+        def refusal(status=403, mime='text/html; charset=utf-8', body=b'Forbidden', redirected=None,
+                    actual=None, no_read=False, **headers):
+            def read():
+                self.assertFalse(no_read, 'Read before transfer bound established'); return body
+            request = SimpleNamespace(redirected_from=redirected, method='GET', is_navigation_request=lambda:True,
+                                      sizes=lambda:{'responseBodySize':len(body) if actual is None else actual})
+            response = SimpleNamespace(status=status, url=url, request=request, frame=page.main_frame, from_service_worker=False,
+                                       all_headers=lambda:{'content-type':mime,'content-length':str(len(body)),**headers},
+                                       finished=lambda:None, body=read)
+            return adapter['csv_refusal'](response, url, page)
         self.assertEqual(refusal(), 403)
         for change in [dict(status=404), dict(status=200), dict(redirected=object()), dict(mime='text/csv'),
                        {'content-disposition': 'attachment'}, dict(body=ASTRO[1].encode()),
-                       dict(body=b'<p>Otter habitat</p>')]:
+                       dict(body=b'<p>Otter habitat</p>'), dict(body=b'unrecognized error'), dict(body=b'x'*4097,no_read=True),
+                       dict(actual=200000,no_read=True), {'content-length':'','no_read':True},
+                       {'content-encoding':'gzip','no_read':True}]:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 refusal(**change)
 

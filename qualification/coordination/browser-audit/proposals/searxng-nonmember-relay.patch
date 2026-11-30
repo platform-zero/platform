@@ -12,7 +12,7 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
      'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
      'guest_https_relay.py': '22e2e1e978d05f74fa8cc34b29c327aba613e13fc3348161648bdaef8ebca6e6',
 -    'guest_searxng.cjs': '6b63730479f91bce6252105c2c036a2b911adebdff7cce21d7557f39ff9cd1ad',
-+    'guest_searxng.cjs': '8abb0f0b637917560be5d6d2dff19c5b5085ff3514512f1f1668a9eb78f42132',
++    'guest_searxng.cjs': '284e4ad4471799fe8ce9fb87aa8835f5c2c59e8d97acb45a5e8af548ea13a398',
      'guest_multi_origin.cjs': 'db25dc8e6a951d097e301b7d3d6619ddc0169c4eb24a1e7a216e6bae70e51215',
  }
 @@ -340,4 +342,10 @@

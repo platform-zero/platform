@@ -7,7 +7,6 @@ No receipt contents, raw messages, tokens or slot bytes written or printed.
 import asyncio
 import base64
 from contextlib import asynccontextmanager, contextmanager, nullcontext, redirect_stdout, redirect_stderr
-import hashlib
 import importlib.util
 import imaplib
 import io
@@ -85,9 +84,10 @@ class Entry(unittest.TestCase):
         work=root/'vm'; work.mkdir(); records=work/'searxng'; fixture=work/'keycloak'; image=root/'no-image'; disk=work/'site.raw'
         pw=root/'mock-playwright'; pw.mkdir(); shutil.copyfile(Path(__file__).with_name('offline-playwright.cjs'),pw/'index.js')
         args=NS(chromium_sha256='a'*64,playwright_module=pw,searxng=True,private_owner_mail=True,account_ui_readback=True,
-                search_nonmember=True,cold_seconds=1); browser=root/'no-browser'; image_pin=sha(b'virtual image')
+                search_nonmember=True,cold_seconds=1,memory_mib=512,cpus=1,boot_seconds=5,
+                runner_seconds=10,init_grace_seconds=2,shutdown_seconds=2); browser=root/'no-browser'; image_pin=sha(b'virtual image')
         policy=b'P0-COMMISSION-SEARXNG-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=not-accepted\nowner-mail=private-delivery\nsearxng-nonmember=searchvisitor\nOffline control only\n'
-        data={}; outputs={}; opens=[]; path_fd={}; active=[]
+        data={}; outputs={}; opens=[]; path_fd={}; active=[]; original={}
         def put(p,b):
             self.assertNotIn(p,data);data[p]=b
             # The two unlink operations and dir_fd API need names but never bytes.
@@ -139,7 +139,10 @@ class Entry(unittest.TestCase):
         def check_command(cmd,label,**kw):
             if cmd[0]=='mount':return # no bind mount, directory() maps the alias
             self.assertEqual(cmd[3],'check');self.assertEqual(call_worker(cmd),0)
-        async def isolated(command,ph,authority):
+        actual_isolated=tr.isolated
+        async def isolated(where,net,binary,boot,budget,command,*,custody_root,phase,policy_sha,searxng,actor_pins,owner_delivery=False):
+            ph=phase; self.assertEqual((where,custody_root,binary,searxng,owner_delivery),(work/ph,work,browser,True,ph=='first-use'))
+            self.assertEqual(policy_sha,sha(policy));self.assertEqual(actor_pins[0],image_pin)
             first=ph=='first-use'; sub=visitor if fault!='source' or first else owner
             public=(site+'\n'+sha(policy)+'\n'+'1'*64+'\n'+owner+'\n').encode()+ca
             frames=[(tr.HANDOFF[ph],0,(b'0'*64+b'\n' if first else b'')+public),(b'P',0,((b'1'*64+b'\n')*3)+ca)]
@@ -160,15 +163,36 @@ class Entry(unittest.TestCase):
                 else:ret=call_worker(cmd)
                 return NS(wait=AsyncMock(return_value=ret))
             with patch.multiple(tr,namespace_setup=Mock(),connect=AsyncMock(return_value=(None,None)),Bridge=Mock(return_value=bridge),frame=AsyncMock(side_effect=frames)),patch.object(asyncio,'start_server',listen),patch.object(asyncio,'create_subprocess_exec',spawn):
-                await tr.isolated(work/ph,'offline',browser,10,20,command,custody_root=work,phase=ph,policy_sha=sha(policy),searxng=True,owner_delivery=first,actor_pins=authority)
+                await actual_isolated(where,net,binary,boot,budget,command,custody_root=custody_root,phase=phase,policy_sha=policy_sha,
+                                      searxng=searxng,owner_delivery=owner_delivery,actor_pins=actor_pins)
             self.assertEqual(calls,[str(tr.RUNNER),str(tr.SEARCH_RUNNER)])
-        def run_phase(_a,_img,_browser,where,volume,uuid,commission,cmd,*,phase,custody_root,policy_sha,actor_pins):
-            self.assertEqual(commission,policy if phase=='first-use' else None); self.assertEqual(volume==disk,phase!='restore')
-            active[:]=[tr.SEARCH_PHASE[phase]]
-            with patch.object(tr,'FIXTURE_ALIAS',where/'alias'),patch.dict(os.environ,SEARXNG_CONTROL_PHASE=active[0],SEARXNG_CONTROL_FAULT=fault or ''):
-                # Re-map the named fixture alias as a namespace mount would, without mounting.
-                cmd=cmd.copy();cmd[4]=str(tr.FIXTURE_ALIAS)
-                asyncio.run(isolated(cmd,phase,actor_pins))
+        def popen(argv,**kw):
+            # No command in either branch is launched. Run the *actual* namespace
+            # argv parser in-process, with the virtio and kernel boundary doubled.
+            if argv[0]=='qemu-system-x86_64':
+                ph=kw['cwd'].name; active[:]=[tr.SEARCH_PHASE[ph]]
+                vol=disk if ph!='restore' else work/'independent-copy'
+                self.assertIn('if=virtio,format=raw,file='+str(vol),argv)
+                self.assertIn('if=virtio,format=qcow2,readonly=on,file='+str(image),argv)
+                self.assertEqual(argv[argv.index('-nic')+1],'none')
+                inject=any('binary:p0-commission-v1=' in word for word in argv);self.assertEqual(inject,ph=='first-use')
+                uart=io.BytesIO(tr.INIT_READY+b'\nUnmounted unit var-lib-p0.mount at /var/lib/p0.\nSystem Power Off\n')
+                return nullcontext(NS(stdout=uart,poll=lambda:None))
+            self.assertEqual(argv[0],'unshare'); cut=argv.index('--isolated'); phase=argv[argv.index('--cycle-phase')+2]
+            self.assertEqual(active,[tr.SEARCH_PHASE[phase]])
+            with patch.object(sys,'argv',argv[cut-1:]),patch.dict(os.environ,SEARXNG_CONTROL_PHASE=active[0],SEARXNG_CONTROL_FAULT=fault or ''):
+                rc=tr.main()
+            # End of simulated mount namespace; only its empty alias existed on disk.
+            tr.FIXTURE_ALIAS.rmdir()
+            if rc:return nullcontext(NS(returncode=rc,poll=lambda:rc))
+            if phase=='first-use':
+                original.update({p:b for p,b in data.items() if p.parent==records and not absent(p)})
+            else:
+                # Recovery can append host-side witnesses. It must not replace
+                # the INSTALL oracle, projection, enrolled slots or action intents.
+                self.assertTrue(original and all(read(p)==b for p,b in original.items()))
+                self.assertTrue(absent(records/'search-nonmember.initial.json'))
+            return nullcontext(NS(returncode=0,poll=lambda:0))
         class MemoryCase(case.Case):
             def unchanged(inner):
                 for n,h in inner.records.items():self.assertEqual(h,sha(raw(outputs[n])))
@@ -179,17 +203,25 @@ class Entry(unittest.TestCase):
         c.publish('case-intent.json',{'control':'memory only'})
         # Actual digest for all source files; disk and crypto endpoints here exist ONLY in memory.
         real_digest=tr.digest
+        processes=NS(Popen=popen,DEVNULL=tr.subprocess.DEVNULL,PIPE=tr.subprocess.PIPE,SubprocessError=tr.subprocess.SubprocessError)
         with patch.multiple(ident,fixture=directory,private=lambda fd,n:read(path_fd[fd]/n),absent=absent_at,save=save,bind_namespace=Mock(),
                             isolated_environment=lambda _:nullcontext([]),native_get=native_get,empty_nss=Mock()), \
              patch.multiple(app.relay,admit_browser=Mock(),relay_trust=lambda _i,p,_e,roots:{k:(p/k,None) for k in roots}), \
              patch.object(time,'sleep'),patch.object(ssl,'SSLContext',trust),patch.object(imaplib,'IMAP4_SSL',imap), \
              patch.object(case,'file_sha',lambda p:sha(read(p))),patch.multiple(tr,private_file=put,private_read=read,absent=absent,quiet=check_command,
                  digest=lambda p:image_pin if p==image else sha(b'virtual source') if p==disk else real_digest(p),file_identity=lambda p:('virtual',str(p)),
-                 cold_copy=lambda r,s,b:(r/'independent-copy',('virtual',str(s)),sha(b'virtual source')),run_phase=run_phase),redirect_stdout(io.StringIO()):
+                 cold_copy=lambda r,s,b:(r/'independent-copy',('virtual',str(s)),sha(b'virtual source')),
+                 subprocess=processes,isolated=isolated,FIXTURE_ALIAS=work/'alias',stop=Mock(),fsck=Mock()), \
+             patch.object(tr.shutil,'copyfile',Mock()),redirect_stdout(io.StringIO()):
             if fault:
                 with self.assertRaises(tr.TransportError):tr.cycle(args,image,browser,work,disk,site,policy,case=c)
                 self.assertNotIn('restore-result.json',outputs)
                 self.assertEqual(c.index,1 if fault=='source' else 0)
+                if fault=='subject':
+                    self.assertIn(records/'search-nonmember.redeem-mail.intent.json',data)
+                    self.assertNotIn(records/'search-nonmember.install.result.json',data)
+                if fault=='source': self.assertNotIn(records/'reboot.intent.json',data)
+                if fault=='pair': self.assertNotIn(records/'source-oracle.json',data)
             else:
                 tr.cycle(args,image,browser,work,disk,site,policy,case=c); self.assertEqual(c.index,3)
                 for phase,n in zip(('install','reboot','restore'),('install-result.json','reboot-check.json','restore-result.json')):
@@ -197,10 +229,18 @@ class Entry(unittest.TestCase):
                     self.assertEqual(out['nonmemberProjectionSha256'],sha(read(records/'search-nonmember.projection.json')))
                     self.assertEqual(out['originalSearchOracleSha256'],sha(read(records/'source-oracle.json')))
                 self.assertEqual(outputs['restore-result.json']['sourceInstallSha256'],c.records['install-result.json'])
-            self.assertEqual(opens,['install'])
+            self.assertEqual(opens,[] if fault=='pair' else ['install'])
 
     def test_host_cycle(self):
-        for fault in (None,'subject','source'):
+        for fault in (None,'subject','source','pair'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as d:self.exercise(Path(d),fault)
 
-if __name__=='__main__':unittest.main()
+if __name__=='__main__':
+    if sys.argv[1:]==['--closures']:
+        # Review output, not an authority file. Recompute for every consumer of
+        # the changed entry, not just the three scoped appliance browser cases.
+        print('manifestSha256',sha(manifest.read_bytes()))
+        for r in rows:
+            if r['runner']=='scripts/qualified-runner.py':
+                print('/'.join(r[k] for k in ('serviceId','journey','surface','variant')),closure(r))
+    else: unittest.main()

@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 if not __debug__: raise SystemExit('Optimized Python refused before imports')
 import importlib.util
+import re
 from pathlib import Path
 spec = importlib.util.spec_from_file_location('a12_private', Path(__file__).with_name('a12_private.py'))
 a = importlib.util.module_from_spec(spec); spec.loader.exec_module(a)
@@ -26,15 +27,20 @@ def visible_rows(page):
     return rows
 
 
-def csv_refusal(response, url):
-    a.require(response is not None and response.url == url and response.request.redirected_from is None and
-              response.status == 403, 'Expected direct format refusal')
-    mime = response.headers.get('content-type', '').split(';', 1)[0].strip().lower()
-    a.require(mime in ('text/html', 'text/plain') and 'content-disposition' not in response.headers,
-              'Unexpected format refusal representation')
-    body = response.body().lower()
-    a.require(len(body) <= 65536 and not any(value.lower().encode() in body for row in EXPECTED_ROWS for value in row),
-              'Format refusal returned original results or unrecognized content')
+def csv_refusal(response, url, page):
+    a.require(response is not None and response.url == page.url == url and response.status == 403 and
+              not response.from_service_worker and response.request.redirected_from is None and
+              response.request.method == 'GET' and response.request.is_navigation_request() and
+              response.frame == page.main_frame, 'Expected direct format refusal')
+    headers = response.all_headers()
+    size = headers.get('content-length', '')
+    a.require(re.fullmatch(r'text/(?:plain|html)(?:;\s*charset=(?:utf-8|"utf-8"))?', headers.get('content-type',''), re.I) and
+              not {'content-disposition','content-encoding','content-range','transfer-encoding'}.intersection(headers) and
+              re.fullmatch(r'[1-9][0-9]{0,3}', size) and int(size) <= 4096, 'Unexpected format refusal representation')
+    a.require(response.finished() is None and response.request.sizes()['responseBodySize'] == int(size),
+              'Incomplete or unbounded format refusal')
+    body = response.body()
+    a.require(len(body) == int(size) and re.fullmatch(rb'(?:403 )?Forbidden(?:\r?\n)?', body), 'Unknown format refusal')
     return response.status
 
 
@@ -71,7 +77,7 @@ def execute(request):
             rows = visible_rows(page)
             # A format restriction, not evidence about a second human's permissions.
             csv = url + '?q=otter&format=csv'
-            status = csv_refusal(page.goto(csv, timeout=25000), csv)
+            status = csv_refusal(page.goto(csv, timeout=25000), csv, page)
         finally: browser.close()
     oracle = {'originalRows': rows}
     if phase == 'RESTORE': a.require(oracle == request['sourceOracle'], 'Browser original search oracle changed')
