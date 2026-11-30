@@ -116,6 +116,10 @@ class HubRoster(unittest.TestCase):
             self.assertEqual(decision('base').stdout,b'off')
             (d/'bad').write_text((d/'opt').read_text().replace('hub-roster=disposable-fixed-two-plus-unallocated','hub-roster=admin'))
             self.assertNotEqual(decision('bad').returncode,0)
+            record=(d/'opt').read_text(); self.assertTrue(record.startswith('P0-COMMISSION-HUB1\n'))
+            for extra in ('wiki-member-a=other','hub-anything=yes','P0-COMMISSION-V4'):
+                (d/'bad').write_text(record + extra + '\n'); self.assertNotEqual(decision('bad').returncode,0)
+            (d/'bad').write_text(record.replace('HUB1','HUB2')); self.assertNotEqual(decision('bad').returncode,0)
 
     def test_verification_custody_is_install_only_and_one_use(self):
         delivery=runpy.run_path(str(ROOT/'qualification/runners/guest_jupyterhub_mail.py'))['first_delivery']
