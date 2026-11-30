@@ -44,9 +44,13 @@ async function edgeLogin(page, gate, role, actor, custody) {
   await loginScreen(page, LOGIN);
   const password = await custody(role,'enrolled-password'); need(C.hex(password));
   await nativeSubmit(page,'#kc-form-login',page.url(),authn,{username:actor.login,password},gate.edgeForm);
-  await page.locator('#kc-otp-login-form').waitFor({state:'visible'});
+  const form = page.locator('#kc-otp-login-form');
+  await form.locator('input[name=otp]').waitFor({state:'visible'});
+  const [doc,action] = await form.evaluate(f=>[f.ownerDocument.URL,f.action]);
+  // Freeze the actual visible OTP form before custody spends the next time step.
+  need(doc === page.url() && new URL(doc).origin === C.AUTH && authn(action));
   const otp = await custody(role,'original-otp'); need(typeof otp === 'string' && /^[0-9]{6}$/.test(otp));
-  await edgeReturn(page,gate,()=>nativeSubmit(page,'#kc-otp-login-form',page.url(),authn,{otp},gate.edgeForm));
+  await edgeReturn(page,gate,()=>nativeSubmit(page,'#kc-otp-login-form',doc,u=>u===action && authn(u),{otp},gate.edgeForm));
   return password;
 }
 async function edgeReturn(page,gate,finish) {
@@ -54,8 +58,9 @@ async function edgeReturn(page,gate,finish) {
     r.frame() === page.mainFrame() && r.request().redirectedFrom() && gate.callback(new URL(r.request().redirectedFrom().url()))),
     finish()]);
   const cb = entry.request().redirectedFrom(), response = await cb.response();
-  need(entry.status() === 200 && page.url() === LOGIN && cb.method() === 'GET' && cb.frame() === page.mainFrame() &&
+  need(entry.status() === 200 && cb.method() === 'GET' && cb.frame() === page.mainFrame() &&
     [302,303,307].includes(response?.status()) && await response.headerValue('location') === LOGIN);
+  await page.waitForURL(LOGIN,{waitUntil:'domcontentloaded'}); need(page.url() === LOGIN);
   return cb;
 }
 async function login(page, gate, role, actor, custody, at) {

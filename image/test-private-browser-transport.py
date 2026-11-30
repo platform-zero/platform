@@ -89,7 +89,7 @@ HEX = rb'[a-f0-9]{64}'
 INIT_READY = b'P0-BROWSER native-initializers-settled'
 RUNNER = GUEST.parents[2] / 'qualification/runners/guest_keycloak_browser.py'
 ACCOUNT_UI = '--account-ui-readback'
-RUNNER_SHA256 = '71082f999b97925e1cf3ad9995bf1b8db5bebe6c36def431b1d75b42b33960f3'
+RUNNER_SHA256 = '6f8d68288ed3e28b5b2c002981c9775290327e4d4fabd732f43ced2c612dd7be'
 COLD_TOOL = GUEST.parents[1] / 'cold-site.py'
 CREDENTIALS = ('replacement.txt', 'enrolled-totp.json')
 SITE_INPUTS = ('site.json', 'identity-ca.pem')
@@ -100,7 +100,7 @@ SEARCH_RUNNER = RUNNER.with_name('guest_searxng.py')
 # Complete first-party executable closure (the Keycloak script, including its
 # embedded Node driver, retains the standalone lifecycle pin above).
 SEARCH_CODE = {
-    'guest_owner_mail.py': '01f6bc486f2a4d20726ebbdd0731a0bc058339034d5a1b9d0afe1c904d7fe433',
+    'guest_owner_mail.py': '3cd8091436c11be328c83acd606fb0e4ea2bfce2e1dd8e825ad468aba35d2486',
     'guest_searxng.py': '1acaed12ea78255edf5791c51d49ee1248541133c72c42ecce421f7eb251b014',
     # Early admission uses the same transitive pin that Keycloak checks at runtime.
     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',

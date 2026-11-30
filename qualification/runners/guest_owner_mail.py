@@ -33,7 +33,13 @@ WIKI_READERS = frozenset(n + '@p0.home.arpa' for n in ('wikieditora', 'wikiedito
 
 def verification_link(raw, subject, *, recipient=OWNER):
     need(recipient == OWNER or recipient in WIKI_READERS)
-    client_id = 'account-console' if recipient == OWNER else 'wikijs'
+    return _verification_link(raw, subject, recipient, 'account-console' if recipient == OWNER else 'wikijs')
+
+
+def _verification_link(raw, subject, recipient, client_id):
+    # Internal to the pinned first-use workers. Seafile's caller binds these
+    # to one original V4 role at mailbox open, not to a URL supplied by a user.
+    need(client_id in ('account-console', 'wikijs', 'p0v3-edge') and recipient != SENDER)
     need(0 < len(raw) <= LIMIT)
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     for field, required in [('From', SENDER), ('To', recipient)]:
@@ -66,6 +72,13 @@ def uids(client):
 @contextmanager
 def inbox(ca, pin, password, *, mailbox=MAILBOX):
     need(mailbox == MAILBOX or mailbox in WIKI_READERS)
+    with _inbox(ca, pin, password, mailbox) as client:
+        yield client
+
+
+@contextmanager
+def _inbox(ca, pin, password, mailbox):
+    need(mailbox != SENDER and re.fullmatch(r'[a-z][a-z0-9]{2,23}@p0\.home\.arpa', mailbox))
     need(re.fullmatch(rb'[a-f0-9]{64}', pin) and re.fullmatch(rb'[a-f0-9]{64}', password))
     trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); trust.load_verify_locations(cadata=ca.decode('ascii'))
     need(trust.cert_store_stats() == {'x509': 1, 'crl': 0, 'x509_ca': 1})
@@ -81,6 +94,11 @@ def inbox(ca, pin, password, *, mailbox=MAILBOX):
 
 
 def await_link(client, subject, seconds=90, *, recipient=OWNER):
+    need(recipient == OWNER or recipient in WIKI_READERS)
+    return _await_link(client, seconds, lambda raw: verification_link(raw, subject, recipient=recipient))
+
+
+def _await_link(client, seconds, parse):
     end = time.monotonic() + seconds
     while not (uid := uids(client)):
         need(time.monotonic() < end); time.sleep(0.5)
@@ -90,4 +108,4 @@ def await_link(client, subject, seconds=90, *, recipient=OWNER):
     status, rows = client.uid('fetch', uid, f'(BODY.PEEK[]<0.{LIMIT}>)')
     literals = [r[1] for r in rows if isinstance(r, tuple) and len(r) == 2]
     need(status == 'OK' and len(literals) == 1 and len(literals[0]) == int(size[1]))
-    return verification_link(literals[0], subject, recipient=recipient)
+    return parse(literals[0])

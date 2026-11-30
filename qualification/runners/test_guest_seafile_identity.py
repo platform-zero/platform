@@ -4,15 +4,13 @@ from contextlib import contextmanager
 import copy
 from email.message import EmailMessage
 from pathlib import Path
-import subprocess
 import tempfile
-from types import ModuleType
 import unittest
 from unittest.mock import patch
 
 import guest_https_relay as relay
 import guest_keycloak_browser as kc
-import guest_owner_mail as old_mail
+import guest_owner_mail as core
 import guest_seafile_identity as sf
 
 
@@ -28,6 +26,7 @@ def inputs():
     actors = {r: {'login': r, 'email': r + ('@p0.invalid' if i == 0 else '@p0.home.arpa'), 'subject': uuid(i+1)}
               for i, r in enumerate(sf.ROLES)}
     return {'site': uuid(0), 'actors': actors, 'groups': copy.deepcopy(sf.GROUPS), 'policySha256': hexval(70),
+            'nativeCredentialSha256': {r: sf.sha(hexval(41+i).encode('ascii')) for i,r in enumerate(sf.ROLES)},
             'bundleSha256': hexval(71), 'mail': {'caSha256': sf.sha(b'test-ca'), 'leafDerSha256': hexval(72)},
             'endpoints': {h: {'authority': v, 'caSha256': hexval(i+80), 'leafDerSha256': hexval(i+90)}
                           for i, (h, v) in enumerate(sf.HOSTS.items())}}
@@ -102,12 +101,13 @@ class Controls(unittest.TestCase):
             def check(p=self.p, original=first, boot=reboot):
                 return sf.check(kc,fd,p,'restore',final,original,boot)
             self.assertEqual(set(check()),set(sf.ROLES))
-            for k in ('site','bundleSha256','policySha256','actors','endpoints','mail'):
+            for k in ('site','bundleSha256','policySha256','actors','endpoints','mail','nativeCredentialSha256'):
                 p = copy.deepcopy(self.p)
                 if k == 'site': p[k] = uuid(5)
                 elif k == 'actors': p[k]['reader']['subject'] = uuid(6)
                 elif k == 'endpoints': p[k]['files.p0.home.arpa']['leafDerSha256'] = hexval(55)
                 elif k == 'mail': p[k]['caSha256'] = hexval(56)
+                elif k == 'nativeCredentialSha256': p[k]['reader'] = hexval(55)
                 else: p[k] = hexval(57)
                 with self.assertRaises(ValueError): check(p)
             with self.assertRaises(ValueError): check(original=None)
@@ -130,22 +130,38 @@ class Controls(unittest.TestCase):
             req = [{'role': r, 'grant': g} for r in sf.ROLES for g in ('enrolled-password','original-otp','seafile-password')]
             result = {'fileOracleSha256':file_pin,'gateway':'original-subject-login-email-groups','reader':'original-file-read-only',
                       'outsider':'signed-in-seahub-refusal','anonymous':'untouched-gateway-login'}
-            def drive(pipe, phase_pin=reboot):
+            native = {r:hexval(41+i) for i,r in enumerate(sf.ROLES)}
+            def drive(pipe, phase_pin=reboot, passwords=native, pin=file_pin):
                 return sf.file_exchange(kc,pipe,records=self.root,file_records=file_path,phase='reboot',p=self.p,
-                    phase_pin=phase_pin,install_pin=first,file_pin=file_pin,native={r:hexval(41+i) for i,r in enumerate(sf.ROLES)})
-            pipe = Pipe(req); other = Pipe([{'role':'reader','grant':'enrolled-password'}])
+                    phase_pin=phase_pin,install_pin=first,file_pin=pin,native=passwords)
+            pipe = Pipe(req)
             with self.assertRaises(ValueError): drive(pipe,first)
+            with self.assertRaises(ValueError): drive(pipe,passwords={**native,'reader':hexval(74)})
+            with self.assertRaises(ValueError): drive(pipe,pin=hexval(75))
             self.assertFalse(pipe.sent)
-            with self.assertRaises(ValueError): drive(other)
-            self.assertEqual(len(other.sent),1)  # public phase admission only
             with patch.object(sf.time,'sleep'):
                 self.assertEqual(drive(Pipe(req+[result])),file_pin)
-                with self.assertRaises(ValueError): drive(Pipe(req+[{**result,'fileOracleSha256':hexval(22)}]))
+                with self.assertRaises(ValueError): drive(pipe)
+            self.assertFalse(pipe.sent)
+
+    def test_stopped_file_login_is_not_resumed_after_partial_exchange(self):
+        with kc.fixture(self.root) as fd:
+            first = self.records(fd,'install')
+        with tempfile.TemporaryDirectory() as files:
+            def drive(pipe):
+                return sf.file_exchange(kc,pipe,records=self.root,file_records=Path(files),phase='install',p=self.p,
+                    phase_pin=first,file_pin=None,native={r:hexval(41+i) for i,r in enumerate(sf.ROLES)})
+            wrong = Pipe([{'role':'reader','grant':'enrolled-password'}]); replay = Pipe([])
+            with self.assertRaises(ValueError): drive(wrong)
+            self.assertEqual(len(wrong.sent),1)  # public phase admission only; no credential released
+            self.assertTrue((self.root/'install.file-login.intent.json').is_file())
+            with self.assertRaises(ValueError): drive(replay)
+            self.assertFalse(replay.sent)
 
     def test_userinfo_is_live_issuer_readback_not_gateway_or_anonymous_data(self):
-        a = self.p['actors']['outsider']; good = {'sub':a['subject'],'preferred_username':a['login'],'email':a['email']}
+        a = self.p['actors']['outsider']; good = {'sub':a['subject'],'preferred_username':a['login'],'email':a['email'],'email_verified':True}
         for change, anon in [(None, (401,b'')), ({'sub':uuid(8)},(401,b'')), ({'preferred_username':'reader'},(401,b'')),
-                  ({'email':'absent'},(401,b'')), (None,(200,b'')), (None,(403,a['email'].encode()))]:
+                  ({'email':'absent'},(401,b'')), ({'email_verified':False},(401,b'')), ({'email_verified':'true'},(401,b'')), (None,(200,b'')), (None,(403,a['email'].encode()))]:
             data = sf.raw({**good, **(change or {})})
             with patch.object(kc,'native_get',side_effect=[(200,data),anon]) as calls:
                 if change is None and anon == (401,b''):
@@ -159,7 +175,7 @@ class Controls(unittest.TestCase):
             options = dict(records=self.root,p=self.p,roots=dict.fromkeys(sf.HOSTS.values()),phase=phase,
                            module=None,browser=None,browser_sha=None,install_pin=hexval(1),
                            reboot_pin=hexval(2) if phase == 'restore' else None)
-            for bad in ({'credentials':grants()}, {'mail':old_mail}, {'roots':{**options['roots'],'mail':b'test'}}):
+            for bad in ({'credentials':grants()}, {'mail':core}, {'roots':{**options['roots'],'mail':b'test'}}):
                 with patch.object(kc,'bind_namespace') as admit, self.assertRaises(ValueError):
                     sf.run(kc,relay,**{**options,**bad})
                 admit.assert_not_called(); self.assertFalse(list(self.root.iterdir()))
@@ -178,17 +194,11 @@ class Controls(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'^seafile-run-refused-no-replay$'): run()
             self.assertEqual(tls.call_count,1)
 
-    def test_proposed_factoring_preserves_legacy_and_routes_only_original_v4_mail(self):
-        # Test the proposal, not an edited shared checkout. Pin the exact base.
-        original = Path(old_mail.__file__).read_bytes()
-        self.assertEqual(sf.sha(original),'01f6bc486f2a4d20726ebbdd0731a0bc058339034d5a1b9d0afe1c904d7fe433')
-        target = self.root/'guest_owner_mail.py'; target.write_bytes(original)
-        diff = Path(__file__).resolve().parents[1]/'coordination/seafile_v4_mail.diff'
-        subprocess.run(['/usr/bin/patch','--batch','--fuzz=0','--silent',target],input=diff.read_bytes(),check=True,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        core = ModuleType('test_factored_core'); exec(compile(target.read_bytes(),str(target),'exec'),core.__dict__)
+    def test_shared_mail_preserves_legacy_and_routes_only_original_v4_mail(self):
         mail = sf.FirstUseMail(core,self.p)
-        with self.assertRaises(ValueError): sf.FirstUseMail(old_mail,self.p)
+        with self.assertRaises(ValueError): sf.FirstUseMail(None,self.p)
+        p = copy.deepcopy(self.p); p['actors']['reader'].update(login='p0verify',email=core.SENDER)
+        with self.assertRaises(ValueError): sf.FirstUseMail(core,p)
         def message(a, client='p0v3-edge', **overrides):
             claims = {'iss':core.ISSUER,'sub':a['subject'],'typ':'verify-email','eml':a['email'],**overrides}
             payload = base64.urlsafe_b64encode(sf.raw(claims)).decode().rstrip('=')

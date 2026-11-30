@@ -1,8 +1,8 @@
 """Private host pre-file phase for the fresh V4 case only; not a CLI or receipt.
 
 The pinned controller supplies the independently admitted original projection,
-selected helper modules, custody and exclusive loopback relay. No mailbox
-implementation is substituted for the missing V4 recipient contract (handoff).
+selected helper modules, custody and exclusive loopback relay. No browser-
+supplied mailbox, subject, client, URL or native password commitment.
 """
 from contextlib import contextmanager, nullcontext
 from functools import wraps
@@ -52,13 +52,16 @@ def sha(data):
 
 
 def projection(p):
-    need(set(p) == {'site', 'policySha256', 'bundleSha256', 'actors', 'groups', 'endpoints', 'mail'} and
+    need(set(p) == {'site', 'policySha256', 'bundleSha256', 'actors', 'groups', 'endpoints', 'mail', 'nativeCredentialSha256'} and
          match(UUID, p['site']) and all(match(HEX, p[k]) for k in ('policySha256', 'bundleSha256')) and
          set(p['actors']) == set(ROLES) and p['groups'] == GROUPS and set(p['endpoints']) == set(HOSTS))
+    native = p['nativeCredentialSha256']
+    need(set(native) == set(ROLES) and all(match(HEX, v) for v in native.values()) and len(set(native.values())) == 3)
     rows = []
     for role in ROLES:
         a = p['actors'][role]
         need(set(a) == {'subject', 'login', 'email'} and match(UUID, a['subject']) and match(r'[a-z][a-z0-9]{2,23}', a['login']) and
+             a['login'] not in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} and
              a['email'] == a['login'] + ('@p0.invalid' if role == 'owner' else '@p0.home.arpa'))
         rows.append([role, a['login'], a['email'], a['subject'], GROUPS[role]])
     need(all(len({r[k] for r in rows}) == 3 for k in (1, 2, 3)))
@@ -72,7 +75,7 @@ def projection(p):
 
 
 class FirstUseMail:
-    """Narrow caller for proposed shared primitives (seafile_v4_mail.diff).
+    """Bound V4 caller for the original private delivery primitives.
     Legacy inbox/await_link remain owner/Wiki only. No URI/client parameters.
     """
     def __init__(self, core, p):
@@ -119,7 +122,7 @@ def userinfo(identity, trust, actor, bearer):
     status, body = identity.native_get(trust, identity.USERINFO, bearer)
     need(status == 200)
     info = identity.read_json(body)
-    need(isinstance(info, dict) and all(info.get(k) == actor[v] for k, v in
+    need(isinstance(info, dict) and info.get('email_verified') is True and all(info.get(k) == actor[v] for k, v in
          [('sub', 'subject'), ('email', 'email'), ('preferred_username', 'login')]))
     status, body = identity.native_get(trust, identity.USERINFO)
     need(status in (401, 403) and all(v.encode('ascii') not in body for v in actor.values()))
@@ -232,7 +235,14 @@ def file_exchange(identity, pipe, *, records, file_records, phase, p, phase_pin,
     helper = identity.browser_helper()
     with identity.fixture(records) as fd, identity.fixture(file_records) as files_fd:
         custody = check(identity, fd, p, phase, phase_pin, install_pin, reboot_pin)
-        need(len(set(native.values()) | {c['password'] for c in custody.values()}) == 6)
+        need(len(set(native.values()) | {c['password'] for c in custody.values()}) == 6 and
+             {r: sha(v.encode('ascii')) for r, v in native.items()} == p['nativeCredentialSha256'])
+        if phase != 'install':
+            need(sha(identity.private(files_fd, 'seafile-source.json')) == file_pin)
+        # Independent of content writes: even the first native login must not be
+        # repeated if the browser or its response channel is lost in any phase.
+        identity.save(helper, records, fd, phase+'.file-login.intent.json',
+                      {'phase': phase, 'phasePin': phase_pin, 'originalFileSha256': file_pin})
         pipe.send({'phase': phase, 'site': p['site'], 'actors': p['actors'],
                    'sourcePin': file_pin, 'records': str(file_records)})
         for role in ROLES:
@@ -263,7 +273,7 @@ def run(identity, relay, *, records, p, roots, phase, module, browser, browser_s
     """Called only inside admitted host isolation; one invocation per phase.
 
     roots: selected public PEM bytes keyed by HOSTS' authorities (+ mail only
-    on INSTALL). mail is the reviewed host module with the proposed factored
+    on INSTALL). mail is the reviewed host module with the factored
     primitives, not a URL supplier or a fallback to a shared/owner inbox. Keep all diagnostics bounded.
     """
     first = phase == 'install'
@@ -271,6 +281,7 @@ def run(identity, relay, *, records, p, roots, phase, module, browser, browser_s
     need(set(roots) == set(HOSTS.values()) | ({'mail'} if first else set()))
     if first:
         install_inputs(credentials)
+        need(not ({sha(v.encode('ascii')) for c in credentials.values() for v in c.values()} & set(p['nativeCredentialSha256'].values())))
         mail = FirstUseMail(mail, p)
         need(sha(roots['mail']) == p['mail']['caSha256'] and relay.PUBLIC_CA.fullmatch(roots['mail']))
     else:
