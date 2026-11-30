@@ -1,0 +1,35 @@
+--- a/qualification/runners/guest_multi_origin.cjs
++++ b/qualification/runners/guest_multi_origin.cjs
+@@ -22,7 +22,7 @@
+             '--host-resolver-rules=' + hosts.map(h => 'MAP ' + h + ' 127.0.0.1').concat('MAP * ~NOTFOUND').join(', ')] });
+ }
+
+-async function fresh(browser, origins, issuerOrigin, policy, action) {
++async function fresh(browser, origins, issuerOrigin, policy, action, homeSocket = null) {
+     const ctx = await browser.newContext({ ignoreHTTPSErrors: false, acceptDownloads: false,
+         serviceWorkers: 'block' });
+     const allowed = new Set(origins);
+@@ -32,6 +32,16 @@
+         need((await ctx.cookies()).length === 0);
+         await ctx.routeWebSocket('**/*', ws => ws.close());
+         const page = await ctx.newPage();
++        if (homeSocket !== null) {
++            need(typeof homeSocket === 'function' && issuerOrigin === 'https://auth.p0.home.arpa' && allowed.size === 3 &&
++                [issuerOrigin,'https://keycloak-auth.p0.home.arpa','https://home.p0.home.arpa'].every(o=>allowed.has(o)));
++            // Page route takes precedence over the context's deny-all. The HA
++            // phase consumes one journaled helper action; unknown frames close.
++            await page.routeWebSocket('wss://home.p0.home.arpa/api/websocket', ws => {
++                if (new URL(page.url()).origin !== 'https://home.p0.home.arpa') return ws.close();
++                homeSocket(ws);
++            });
++        }
+         let unexpected = false;
+         ctx.on('page', popup => {
+             if (popup !== page) { unexpected = true; void popup.close().catch(() => {}); }
+@@ -110,3 +120,5 @@
+     await submit.click();
+ }
+-module.exports = { need, parsed, one, cleanURL, launch, fresh, nativeSubmit };
++const freshHome = (browser, policy, action, socket) => fresh(browser,
++    ['https://auth.p0.home.arpa','https://keycloak-auth.p0.home.arpa','https://home.p0.home.arpa'], 'https://auth.p0.home.arpa', policy, action, socket);
++module.exports = { need, parsed, one, cleanURL, launch, fresh, freshHome, nativeSubmit };
