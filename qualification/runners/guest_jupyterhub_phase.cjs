@@ -65,13 +65,15 @@ function slotHop(role,name,u,method,spent) {
   if(u.origin!==hub) return true;
   const p=u.pathname;
   if(p.startsWith('/hub/admin') || p.startsWith('/hub/user/')) return false;
-  if(p.startsWith('/hub/spawn')) return ['GET','POST'].includes(method) &&
+  if(p.startsWith('/hub/spawn')) return !spent.has('stop-'+role) && !spent.has('retire-'+role) && ['GET','POST'].includes(method) &&
     spent.has(role==='outsider'?'quota-outsider':'start-'+role) &&
     ['/hub/spawn','/hub/spawn/'+role,'/hub/spawn-pending/'+role].includes(p);
+  if(p==='/hub/api/users/'+role+'/server/progress')return method==='GET' && spent.has(role==='outsider'?'quota-outsider':'start-'+role) && !spent.has('stop-'+role) && !spent.has('retire-'+role);
   if(p.startsWith('/hub/api/users/')) return method==='DELETE' && p==='/hub/api/users/'+role+'/server' &&
     ((role==='alice' && spent.has('stop-alice')) || (role==='bob' && spent.has('retire-bob')));
   if(p.startsWith('/user/') && (role==='outsider' || !p.startsWith('/user/'+role+'/')))
     return method==='GET' && (u.href===rec.paths(name).tree || role==='alice' && u.href===hub+'/user/bob/lab');
+  if(p.startsWith('/user/'+role+'/')) return role!=='outsider' && spent.has('start-'+role) && !spent.has('stop-'+role) && !spent.has('retire-'+role);
   return true;
 }
 // Downstream of the v2 per-hop allowlist. Consume a save/rename/spawn authority

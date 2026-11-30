@@ -36,10 +36,10 @@ async function create(page,name,claim,createdPath) {
   need(new URL(page.url()).origin===origin && new URL(page.url()).pathname==='/user/alice/lab');
   const root=origin+'/user/alice/api/contents';
   const launcher=page.locator('.jp-Launcher-section').filter({has:page.getByText('Notebook',{exact:true})});
-  await claim('create'); const [created]=await Promise.all([page.waitForResponse(r=>r.url()===root && r.request().method()==='POST' && r.request().frame()===page.mainFrame()),
-    launcher.getByText(/^Python 3(?: \(ipykernel\))?$/).click()]);
-  const fresh=await created.json(); need(created.status()===201 && fresh.type==='notebook' && fresh.path===fresh.name && /^Untitled\d*\.ipynb$/.test(fresh.name));
-  createdPath(fresh.name);
+  await claim('create'); const [fresh]=await Promise.all([page.waitForResponse(r=>r.url()===root && r.request().method()==='POST' && !r.request().redirectedFrom() && r.request().frame()===page.mainFrame()).then(async r=>{
+    const m=await r.json();need(r.status()===201 && m.type==='notebook' && m.path===m.name && /^Untitled\d*\.ipynb$/.test(m.name));
+    createdPath(m.name);return m;
+  }),launcher.getByText(/^Python 3(?: \(ipykernel\))?$/).click()]);
   await page.getByRole('tab',{name:fresh.name,exact:true,selected:true}).waitFor();
   need(page.url()===origin+'/user/alice/lab/tree/'+fresh.name);
   await page.locator('.jp-Notebook').waitFor(); await page.getByText('File',{exact:true}).first().click();

@@ -2,7 +2,7 @@
 const {launch,parsed,one,need}=require('./guest_multi_origin.cjs');
 const {authorization,validCallback}=require('./guest_searxng.cjs');
 const {entry}=require('./guest_jupyterhub_login.cjs');
-const {hubPhase,recordPin}=require('./guest_jupyterhub_phase.cjs');
+const {hubPhase}=require('./guest_jupyterhub_phase.cjs');
 const rec=require('./guest_jupyterhub_record.cjs');
 const issuer='https://auth.p0.home.arpa',edge='https://keycloak-auth.p0.home.arpa',cb=edge+'/oauth2/callback';
 const origins=[issuer,edge,rec.origin],realm='/realms/p0v3';
@@ -30,7 +30,7 @@ function actorPolicy(role){
     if(p==='/hub/api/users/'+role+'/server')return m==='DELETE' && !doc;
     if(p==='/hub/api/users/'+role+'/server/progress')return get && !doc;
     if(p==='/hub/spawn' || p==='/hub/spawn/'+role || p==='/hub/spawn-pending/'+role)return doc && (get || m==='POST');
-    if(p==='/hub/api/oauth2/authorize')return doc && get && one(u.searchParams,'client_id','jupyterhub-user-'+role) && one(u.searchParams,'redirect_uri',worker+'oauth_callback');
+    if(p==='/hub/api/oauth2/authorize')return doc && get && one(u.searchParams,'client_id','jupyterhub-user-'+role) && one(u.searchParams,'redirect_uri',rec.origin+worker+'oauth_callback');
     if(!p.startsWith(worker))return get && doc && (p==='/user/bob/lab' || /^\/user\/alice\/lab\/tree\/p0v3-[0-9a-f]{24}\.ipynb$/.test(p));
     if(!['alice','bob'].includes(role))return false;
     const suffix=p.slice(worker.length);
