@@ -34,3 +34,26 @@ python3 -IB -m unittest discover -s qualification/runners -p test_apps_r9_identi
 python3 -IB qualification/runners/keycloak-form-control.py  # exit 1: wrong-client required-action form was admitted (no submit)
 python3 -IB -c 'import json; d=json.load(open("qualification/cases/manifest.json")); r,=[r for r in d["cases"] if (r["serviceId"],r["variant"])==("identity-onboarding","BROWSER")]; assert r["url"]=="https://onboarding.datamancy.net/", r["url"]'  # exit 1: https://start.datamancy.net/
 ```
+
+### Follow-up — guest form binding proposal, not integrated
+
+[`proposals/keycloak-form-client.patch`](proposals/keycloak-form-client.patch) changes only the embedded **account-console** driver. It binds the initial native form's tab to password change, both TOTP setup forms, the manual link/landing and returning OTP. It rechecks the document, exact POST action and submit overrides after field/custody waits. No new login, seed source, retry or change to issuer/S256, one-use actions, UserInfo or DOM denial. This is a form-admission control, not proof of a network POST or that a live 26.8.1 session keeps the expected tab throughout.
+
+**Client boundaries checked in source:** the Keycloak witness (also the SearXNG predecessor) starts `account-console` only. `guest_searxng.cjs` and `guest_seafile_identity.cjs` use `p0v3-edge` for gateway forms, then separate `account-console` SSO readback; `guest_wikijs_login.cjs` uses `wikijs`, not the owner console. `guest_owner_mail.py` binds those three IDs by caller/recipient. None of their client predicates, `guest_multi_origin.cjs:nativeSubmit` fences, or the separate controller `identity-controller` flow is patched.
+
+**Coordinator pin chain** (SHA-256, projected from `a7f0b47`; recompute from integration bytes):
+
+1. `image/test-private-browser-transport.py:RUNNER_SHA256`: `6f8d68288ed3e28b5b2c002981c9775290327e4d4fabd732f43ced2c612dd7be` → `32f2c73b9bede98ba454ff6f787f02a801524ef472043a3c4bcca1356224b00a`. Recheck `runner_command` (including Wiki.js dispatch), `admit_search_code`, `search_command` → `--keycloak-helper-sha256` / `guest_https_relay.load_identity`. No `SEARCH_CODE`, owner-mail or TOTP-helper hash change.
+2. `appliance_keycloak_case.py:HOST_CODE['test-private-browser-transport.py']`: `ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59` → `5c798fe7d27a52417f4ec3dd545a64757e53a75a726f434fab91c0c005c9c7a0` **if only** step 1 changes the transport. Recheck `image/tests/test-private-browser-lifecycle.py:Lifecycle.test_runner_pin_and_phase_arguments` and `test_appliance_keycloak_case.py:test_host_tools_and_strict_browser_are_in_the_pinned_closure` after integration. Recompute sorted executable-file closures (`QualifiedCaseExecutor.applianceBrowserCommand` / `qualified-runner.py`) for Keycloak, SearXNG and Wiki.js; refresh historical definition hashes also covering identity-onboarding WEB. No manifest, image, Chromium, Playwright tree or historical receipt re-pin.
+
+**Validation:** in the unchanged tree `python3 -IB qualification/runners/keycloak-form-control.py` exits **1** at the wrong-client required-action form. From repo root in Bash, the following isolated copy passed (`git apply` check/application **0**, expanded positive/refusal control **0**, **19** guest unit tests OK):
+
+```sh
+R=$PWD; T=$(mktemp -d); mkdir -p "$T/qualification/runners"
+cp qualification/runners/{guest_keycloak_browser.py,keycloak-form-control.py,test_guest_keycloak_browser.py,keykeeper-browser.py} "$T/qualification/runners/"
+(cd "$T" && P="$R/qualification/coordination/browser-audit/proposals/keycloak-form-client.patch" &&
+ git apply --check "$P" && git apply "$P" && python3 -IB qualification/runners/keycloak-form-control.py &&
+ python3 -IB -m unittest discover -s qualification/runners -p test_guest_keycloak_browser.py)
+```
+
+No shared bytes or pins changed in this branch. Evidence remains source/offline only; onboarding and signed-in authorization decisions remain **open**.
