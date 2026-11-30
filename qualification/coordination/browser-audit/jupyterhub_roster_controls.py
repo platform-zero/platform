@@ -29,7 +29,7 @@ class HubRoster(unittest.TestCase):
             f = Path(row.split('\t')[2]); assert not f.is_absolute() and '..' not in f.parts
             if (ROOT/f).exists():
                 (cls.tree/f.parent).mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT/f, cls.tree/f)
+                shutil.copy2(ROOT/f, cls.tree/f)
         subprocess.run(['git', 'apply', '--check', PATCH], cwd=cls.tree, check=True)
         subprocess.run(['git', 'apply', PATCH], cwd=cls.tree, check=True)
         for script in cls.tree.rglob('*.sh'):

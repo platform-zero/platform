@@ -109,9 +109,13 @@ class HubCycle(unittest.TestCase):
         if p=='install':disk.write_bytes(doc.read_bytes())
         else:self.assertEqual(doc.read_bytes(),before)
 
-    def cycle(self):
+    def cycle(self,corrupt_import=False):
         def copy(w,s,timeout):
-            dest=w/'separate-marker';shutil.copyfile(s,dest);return dest,T['file_identity'](s),T['digest'](s)
+            dest=w/'separate-marker';shutil.copyfile(s,dest)
+            if corrupt_import:
+                # A different file with an identical visible cell must not trigger a recovery login.
+                obj=P.decode(dest.read_bytes());obj['doc']['metadata']={'modified':True};dest.write_bytes(P.pack(obj))
+            return dest,T['file_identity'](s),T['digest'](s)
         def loader(path,*args,**kwargs):
             mod=load(path,*args,**kwargs)
             if Path(path).name=='guest_jupyterhub_projection.py':
@@ -131,6 +135,11 @@ class HubCycle(unittest.TestCase):
             with self.assertRaises(ValueError):P.predecessor(self.case_root,**(kwargs|{key:'0'*64}))
         hr=self.work/'jupyterhub';f=hr/'hub-restore-save.intent';P.save(f,b'unexpected');
         with self.assertRaises(ValueError):P.predecessor(self.case_root,**kwargs)
+
+    def test_corrupted_target_never_releases_restore_login(self):
+        with self.assertRaises(T['TransportError']):self.cycle(corrupt_import=True)
+        self.assertEqual(self.visits,['install','reboot']);self.assertFalse((self.case_root/'restore-result.json').exists())
+        self.assertFalse((self.work/'jupyterhub'/'hub-restore-begin.intent').exists())
 
     def test_cold_refusals(self):
         obj={'name':'p0v3-'+'a'*24+'.ipynb','doc':{'nbformat':4,'cells':[{'id':'original-cell','cell_type':'code','execution_count':1,'source':P.cold['CODE'],'outputs':[{'output_type':'stream','name':'stdout','text':'55\n'}]}]}}

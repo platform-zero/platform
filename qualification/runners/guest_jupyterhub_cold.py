@@ -6,7 +6,6 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import resource
 import signal
@@ -54,20 +53,19 @@ def saved(raw, obs):
 
 def db_users(raw):
     need(4096 <= len(raw) <= 16*1048576 and raw.startswith(b'SQLite format 3\0'))
-    # An immutable *cold* copy with no dirty journal/WAL. No migrations, tokens or SELECT *.
-    with tempfile.TemporaryDirectory() as tmp:
-        file = Path(tmp)/'hub.sqlite'; file.write_bytes(raw); file.chmod(0o400)
-        with contextlib.closing(sqlite3.connect(file.as_uri()+'?immutable=1&mode=ro', uri=True)) as db:
-            db.execute('PRAGMA trusted_schema=OFF'); db.execute('PRAGMA query_only=ON')
-            need(db.execute("SELECT name,type FROM sqlite_schema WHERE name IN ('users','spawners') ORDER BY name").fetchall() == [('spawners','table'),('users','table')])
-            rows = db.execute('SELECT id,name,admin FROM users ORDER BY name LIMIT 4').fetchall()
-            need([r[1] for r in rows] == list(ROLES) and all(type(i) is int and i > 0 and a == 0 for i,_,a in rows))
-            ids = {r:i for i,r,_ in rows}; need(len(set(ids.values())) == len(ROLES))
-            workers = db.execute('SELECT user_id,name,server_id FROM spawners LIMIT 4').fetchall()
-            need(len(workers)<=3 and len({i for i,_,_ in workers})==len(workers) and
-                 all(i in ids.values() and name=='' and server is None for i,name,server in workers) and
-                 {ids['alice'],ids['bob']} <= {i for i,_,_ in workers})
-            return ids
+    # Only an in-memory copy of the checked cold bytes; no retained database,
+    # migrations, tokens, arbitrary queries or connection to a running service.
+    with contextlib.closing(sqlite3.connect(':memory:')) as db:
+        db.deserialize(raw); db.execute('PRAGMA trusted_schema=OFF'); db.execute('PRAGMA query_only=ON')
+        need(db.execute("SELECT name,type FROM sqlite_schema WHERE name IN ('users','spawners') ORDER BY name").fetchall() == [('spawners','table'),('users','table')])
+        rows = db.execute('SELECT id,name,admin FROM users ORDER BY name LIMIT 4').fetchall()
+        need([r[1] for r in rows] == list(ROLES) and all(type(i) is int and i > 0 and a == 0 for i,_,a in rows))
+        ids = {r:i for i,r,_ in rows}; need(len(set(ids.values())) == len(ROLES))
+        workers = db.execute('SELECT user_id,name,server_id FROM spawners LIMIT 4').fetchall()
+        need(len(workers)<=3 and len({i for i,_,_ in workers})==len(workers) and
+             all(i in ids.values() and name=='' and server is None for i,name,server in workers) and
+             {ids['alice'],ids['bob']} <= {i for i,_,_ in workers})
+        return ids
 
 
 class Ext4:
