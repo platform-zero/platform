@@ -1,8 +1,22 @@
 # SearXNG appliance browser case
 
-**Not qualified.** The scoped case is `searxng--workflow--web--browser`. Select it with the [appliance command](appliance-playwright.md#non-effectful-admission) and a **new** case directory. `search.datamancy.net` identifies the historical manifest row; the only application destination is `https://websearch.p0.home.arpa/`. Neither a direct upstream request nor the similarly named OpenSearch host tests this route.
+**Qualified: INSTALL, no-policy reboot and independent RESTORE.** The scoped case is `searxng--workflow--web--browser`. Select it with the [appliance command](appliance-playwright.md#non-effectful-admission) and a **new** case directory. `search.datamancy.net` identifies the historical manifest row; the only application destination is `https://websearch.p0.home.arpa/`. Neither a direct upstream request nor the similarly named OpenSearch host tests this route.
 
-## What happened on the appliance
+## Qualified appliance result
+
+One fresh no-NIC invocation of `61cdfec` on the read-only `1087e05` release image (`31e682f52cace80d50769a67d609882d6509b7c68ec372e01efe5a187fd8ad55`) completed all three checks. The scoped executor and separate read-only receipt review both exited **0**. No result or credential from an earlier invocation was reused.
+
+On first use, the original owner received Keycloak's genuine verification message in the initially empty private mailbox and redeemed it once in the original account flow. In a separate browser context the owner signed in through the GROUP route and used the stock search form. On **each** boot, `otter` returned exactly `Otter astronomy` → `https://example.invalid/fixture/stars` and `Otter habitat` → `https://example.invalid/fixture/otter`. Authenticated CSV GET and POST both returned **403**. A fresh anonymous context reached issuer login and could not read the results. Strict account UI, original-owner UserInfo and the independent account-console S256 exchange were checked; no result link was followed.
+
+| Receipt | Lifecycle evidence | SHA-256 |
+| --- | --- | --- |
+| `install-result.json` | Binds original owner, private delivery, strict browser and search oracle; all 56 initializers settled. | `f88a3a745cc725e96a4bd375f3e713682f9a7cba67b5c9db33589077786ee225` |
+| `reboot-check.json` | Same site, original credentials, subject and search oracle; no policy, new verification or re-enrollment. Saved initializers skipped. | `8e26ea84d9c812df846fa54e176e1a16acba469c48d868b66930b145811d2192` |
+| `restore-result.json` | Authenticated age recovery to an independently allocated, byte-exact site. The stopped original was exclusively leased during restored boot. Original owner, search results and prior initializer states verified without policy. Source and release unchanged. | `c45aaadf931914cef3a62d7a199001bfa9c77d2c341eb5f92e2c1e6498d80048` |
+
+All phases passed clean ACPI unmount/power-off and offline fsck. Local receipts: `/mnt/media/p0-search-ready.eLg97EzX/case/`; `case-intent.json` SHA-256 `698a5ce1f13af16b25a5e8a38275e7160473236f9b1324b33750cb44e37a1584`. Do **not** distribute `vm/`. This qualifies the SearXNG browser row, not the native SearXNG row, a historical QClient or the full release.
+
+## Earlier first-use callback stop
 
 On a new no-NIC full-selection site, the `88e72e7` executor ran against the read-only `f8f113a` release image (`98cc5f1bf1a9d2321de5681f3cd50280ce44a27ed22798fafadeb32ec1954de5`). The original owner's strict Keycloak first-use result matched its intent. The search runner journaled its own intent bound to that owner, validated the issuer, gateway and application using the handed-off CA/leaf pins, and used its **own** fresh Chromium context. It followed the real GROUP redirect and the edge's `openid profile email groups` / S256 authorization. After password and TOTP submission, the original state-bound, code-bearing gateway callback returned **HTTP 500** (`edge-callback-http-500`). The driver did not read or publish the error body, consume the code a second time, or reach the search page.
 
@@ -48,7 +62,7 @@ The `5c09d4e` invocation on immutable `1087e05` QCOW2 `31e682f52cace80d50769a67d
 
 First use waited for the native search front and gateway, but the old reboot/restore handoff only waited for the issuer. The observer now waits for the gateway, search daemon and search wrapper's existing `ExecStartPost` readiness on **every** search phase. Mail readiness and credential handoff remain first-use only. The runner distinguishes a nonredirecting OTP response, an original state-bound callback refusal and a forbidden/unavailable home response from that callback, without reissuing the request. This addresses an observed readiness gap; it does not retroactively diagnose the stopped site.
 
-Qualification still requires all of the following **in one invocation**:
+The passing invocation at the top of this report met all of these requirements together:
 
 - The stock search page returns exactly the original `Otter astronomy` and `Otter habitat` title–link pairs from the native private corpus. Authenticated CSV export is denied and an untouched anonymous context cannot read the results.
 - The original search oracle and owner UI records are linked to INSTALL. The no-policy reboot and independent encrypted RESTORE read the **same** oracle and subject. A Keycloak-only result cannot certify SearXNG.

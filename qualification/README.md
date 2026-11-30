@@ -22,7 +22,7 @@ For this appliance run the [fresh-site/reboot/cold-restore witness](../image/REA
 
 The JSON inventory includes the exact install and restore assertion lists per variant. [Guest journey prerequisites and gaps](docs/guest-journey-gaps.md) explains which transports, identities, native predecessors and clients are still needed product by product. Neither document is a pass ledger.
 
-The [scoped appliance Playwright result](docs/appliance-playwright.md#qualified-appliance-result) qualifies the Keycloak browser row through its declared v2 runner and adapter: real owner profile and anonymous denial on INSTALL, no-policy reboot and independent RESTORE. This is **1/26 browser cases**; it does not qualify other services or the full release. Use the report's image and receipt hashes to identify the tested run, not just the admission command. [SearXNG](docs/appliance-searxng.md) also has appliance dispatch; its original owner's gateway callback returned 500 before search, so it is not another pass.
+**2/26 appliance browser cases are qualified:** [Keycloak](docs/appliance-playwright.md#qualified-appliance-result) and [SearXNG](docs/appliance-searxng.md#qualified-appliance-result). Each passed its own INSTALL, no-policy reboot and independent encrypted RESTORE through the declared v2 adapter. The SearXNG receipts bind genuine private owner verification, stock search results and both authenticated and anonymous denials. Use each report's image and receipt hashes. Neither result qualifies the full release; Android remains **0/22**.
 
 ## Test categories
 
