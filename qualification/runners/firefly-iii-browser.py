@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Firefly III official browser expense/account lifecycle and original balance readback.
+"""Legacy controller Firefly III browser expense/account lifecycle (not appliance SSO).
 
 No registration, database fixture, API-only creation or original re-post on RESTORE.
 Native owner/outsider provisioning and app-scoped original-state credentials are separate
@@ -29,7 +29,7 @@ def oracle_check(oracle):
             re.fullmatch(r'https://firefly\.datamancy\.net/transactions/show/[1-9]\d*', oracle['transactionUrl']) and
             re.fullmatch(r'https://firefly\.datamancy\.net/accounts/show/[1-9]\d*', oracle['firstUseOwnerUrl']) and
             re.fullmatch(r'https://firefly\.datamancy\.net/accounts/show/[1-9]\d*', oracle['firstUseOutsiderUrl']) and
-            oracle['firstUseOwnerUrl'] != oracle['firstUseOutsiderUrl'] and
+            len({oracle['accountUrl'], oracle['firstUseOwnerUrl'], oracle['firstUseOutsiderUrl']}) == 3 and
             re.fullmatch(r'Original onboarding owner [a-f0-9]{24}', oracle['firstUseOwnerName']) and
             re.fullmatch(r'Original onboarding outsider [a-f0-9]{24}', oracle['firstUseOutsiderName']) and
             re.fullmatch(r'Original wallet [a-f0-9]{24}', oracle['accountName']) and
@@ -43,53 +43,22 @@ def oracle_check(oracle):
 
 
 def login(page, credentials):
-    page.goto(ORIGIN + 'login', wait_until='domcontentloaded', timeout=30000)
-    if urlsplit(page.url).hostname == 'auth.datamancy.net':
-        page.locator('input[name=username]').fill(credentials['username'])
-        page.locator('input[name=password]').fill(credentials['password'])
-        page.locator('input[type=submit]').click(timeout=15000)
-        page.wait_for_url(lambda url: urlsplit(url).hostname == 'firefly.datamancy.net', timeout=30000)
-        if '/login' not in urlsplit(page.url).path: return
+    # The v1 inputs are app-local credentials, not a grant at the realm issuer.
+    response = page.goto(ORIGIN + 'login', wait_until='domcontentloaded', timeout=30000)
+    require(response is not None and response.status == 200 and page.url == ORIGIN + 'login' and
+            page.locator('input[name=password_confirmation]').count() == 0,
+            'expected legacy app login; never reuse app credentials for SSO or registration')
     page.locator('input[name=email]').fill(credentials['username'])
     page.locator('input[name=password]').fill(credentials['password'])
-    require(page.locator('input[name=password_confirmation]').count() == 0,
-            'restored app demanded fresh owner registration; never re-create identity')
     page.locator('button[type=submit]').click(timeout=15000)
     page.wait_for_url(lambda url: '/login' not in url and '/register' not in url, timeout=30000)
 
 
 def native_first_use(page, name, artifacts, principal, phase, original_url=None):
-    """Real Firefly v6.7.9 NewUserController UI creates original accounts/currency.
-
-    This does NOT register any user: two native numeric-ID app accounts already exist.
-    RESTORE reads their exact original account URLs without invoking /new-user.
-    """
-    if phase == 'INSTALL':
-        require('/new-user' in page.url, 'original native finance user unexpectedly pre-enrolled')
-        page.locator('input[name=bank_name]').fill(name)
-        page.locator('input[name=bank_balance]').fill('1000.00')
-        currency = page.locator('select[name=amount_currency_id_bank_balance]')
-        if currency.count():
-            euro = [option.get_attribute('value') for option in currency.locator('option').all()
-                    if re.search(r'\bEUR\b', option.inner_text())]
-            require(len(euro) == 1 and euro[0], 'pinned Firefly original Euro option unavailable')
-            currency.select_option(euro[0])
-        page.locator('select[name=language]').select_option('en_US')
-        require(page.locator('input[name=bank_name]').input_value() == name and
-                page.locator('input[name=bank_balance]').input_value() == '1000.00',
-                'original first-use native finance values not settled')
-        save(artifacts / ('firefly-' + principal + '-first-use-intent.json'),
-             {'name': name, 'firstUseAmount': '1000.00', 'principal': principal})
-        page.locator('input[type=submit][name=submit]').click(timeout=15000)
-        page.wait_for_url(lambda url: '/new-user' not in url, timeout=30000)
-        page.goto(ORIGIN + 'accounts/asset', wait_until='domcontentloaded', timeout=30000)
-        page.get_by_role('link', name=name, exact=True).first.click(timeout=15000)
-        require(re.fullmatch(r'https://firefly\.datamancy\.net/accounts/show/[1-9]\d*', page.url),
-                'native first-use original account acknowledgement uncertain')
-        original_url = page.url
-    else:
-        require('/new-user' not in page.url and original_url is not None,
-                'restored native owner needs prohibited first-use replay')
+    """Read the original native predecessor account; never perform first use, even on INSTALL."""
+    require(phase in {'INSTALL', 'RESTORE'} and '/new-user' not in page.url and
+            re.fullmatch(r'https://firefly\.datamancy\.net/accounts/show/[1-9]\d*', original_url or ''),
+            'original native account unavailable; first-use replay prohibited')
     page.goto(original_url, wait_until='domcontentloaded', timeout=30000)
     page.get_by_text(name, exact=True).first.wait_for(timeout=30000)
     account_id = original_url.rsplit('/', 1)[-1]
@@ -105,33 +74,60 @@ def native_first_use(page, name, artifacts, principal, phase, original_url=None)
     return original_url
 
 
+def original_page(page, url):
+    response = page.goto(url, wait_until='domcontentloaded', timeout=30000)
+    require(response is not None and response.status == 200 and page.url == response.url == url and
+            response.request.redirected_from is None, 'expected exact original Firefly detail page')
+
+
+def outsider_denials(page, oracle):
+    # Caller has just read this principal's *own* first-use account. Require a
+    # signed-in Firefly page on each original detail URL, not merely absent text.
+    for url in (oracle['transactionUrl'], oracle['accountUrl']):
+        response = page.goto(url, wait_until='domcontentloaded', timeout=30000)
+        require(response is not None and response.status in (403, 404) and
+                response.url == page.url == url and response.request.redirected_from is None,
+                'expected direct signed-in Firefly refusal')
+        body = page.locator('body').inner_text()
+        require('Firefly III' in body and all(oracle[key] not in body for key in
+                ('accountName', 'expenseName', 'merchantName', 'balance', 'amount')),
+                'unrecognized denial or original financial data visible')
+        page.locator('a[href="/accounts/asset"], a[href="' + ORIGIN + 'accounts/asset"]').first.wait_for(
+            state='visible', timeout=15000)
+    original_page(page, oracle['firstUseOutsiderUrl'])
+    page.get_by_text(oracle['firstUseOutsiderName'], exact=True).first.wait_for(timeout=15000)
+
+
 def readback(page, oracle):
     account = oracle['accountUrl']; transaction = oracle['transactionUrl']
-    page.goto(transaction, wait_until='domcontentloaded', timeout=30000)
+    original_page(page, transaction)
     page.get_by_text(oracle['expenseName'], exact=True).first.wait_for(timeout=30000)
     page.get_by_text('-€' + oracle['amount'], exact=True).first.wait_for(timeout=30000)
     source_id = account.rsplit('/', 1)[-1]; transaction_id = transaction.rsplit('/', 1)[-1]
-    # Browser UI remains the primary oracle; authenticated read-only native Firefly API
-    # additionally binds exact account/transaction IDs, user and calculated balance.
+    # Legacy same-session API corroborates IDs and amounts, not realm identity.
+    # The appliance's separate bearer-only native path is NOT this transport.
     details = page.evaluate('''async ({source,transaction}) => {
         const headers={Accept:'application/json','X-CSRF-TOKEN':document.querySelector('meta[name=csrf-token]').content,
             'X-Requested-With':'XMLHttpRequest'};
         const t=await fetch('/api/v1/transactions/'+transaction,{headers});
         const a=await fetch('/api/v1/accounts/'+source,{headers});
         if(t.status!==200 || a.status!==200) return null;
-        return {transaction:(await t.json()).data.attributes.transactions[0],
-                account:(await a.json()).data.attributes};
+        return {transaction:(await t.json()).data,account:(await a.json()).data};
     }''', {'source': source_id, 'transaction': transaction_id})
-    require(isinstance(details, dict) and
-            str(details['transaction']['source_id']) == source_id and
-            details['transaction']['source_name'] == oracle['accountName'] and
-            details['transaction']['destination_name'] == oracle['merchantName'] and
-            details['transaction']['type'] == 'withdrawal' and
-            Decimal(str(details['transaction']['amount'])) == Decimal(oracle['amount']) and
-            details['account']['currency_code'] == 'EUR' and
-            Decimal(str(details['account']['current_balance'])) == Decimal(oracle['balance']),
-            'original Firefly transaction/owner calculated balance changed')
-    page.goto(account, wait_until='domcontentloaded', timeout=30000)
+    require(isinstance(details, dict) and str(details['account']['id']) == source_id and
+            str(details['transaction']['id']) == transaction_id, 'original Firefly resource IDs changed')
+    lines = details['transaction']['attributes']['transactions']
+    wallet = details['account']['attributes']
+    require(len(lines) == 1 and str(lines[0]['source_id']) == source_id and
+            lines[0]['source_name'] == wallet['name'] == oracle['accountName'] and
+            lines[0]['destination_name'] == oracle['merchantName'] and
+            lines[0]['description'] == oracle['expenseName'] and lines[0]['type'] == 'withdrawal' and
+            lines[0]['currency_code'] == wallet['currency_code'] == 'EUR' and
+            Decimal(str(lines[0]['amount'])) == Decimal(oracle['amount']) and
+            Decimal(str(wallet['current_balance'])) == Decimal(oracle['balance']),
+            'original Firefly withdrawal or calculated balance changed')
+    original_page(page, account)
+    page.get_by_text(oracle['accountName'], exact=True).first.wait_for(timeout=30000)
     page.get_by_text('€' + oracle['balance'], exact=True).first.wait_for(timeout=30000)
     page.get_by_text(oracle['expenseName'], exact=True).first.wait_for(timeout=30000)
 
@@ -181,9 +177,9 @@ def execute(request, browser_factory=None):
                                    timezone_id='UTC', locale='en-US').new_page()
         def restrict(route):
             url = urlsplit(route.request.url)
-            allowed = url.scheme == 'https' and url.hostname in {'firefly.datamancy.net', 'auth.datamancy.net'} and url.port is None
+            allowed = url.scheme == 'https' and url.hostname == 'firefly.datamancy.net' and url.port is None
             if phase == 'RESTORE' and route.request.method not in {'GET', 'HEAD'}:
-                allowed = allowed and (url.path == '/login' or url.hostname == 'auth.datamancy.net') and route.request.method == 'POST'
+                allowed = allowed and url.path == '/login' and route.request.method == 'POST'
             if allowed: route.continue_()
             else: route.abort()
         page.route('**/*', restrict)
@@ -195,27 +191,39 @@ def execute(request, browser_factory=None):
             overlay.get_by_role('button', name='Close', exact=True).last.click()))
         login(page, owner)
         oracle['firstUseOwnerUrl'] = native_first_use(page, oracle['firstUseOwnerName'],
-            artifacts, 'owner', 'RESTORE', oracle['firstUseOwnerUrl'])
+            artifacts, 'owner', phase, oracle['firstUseOwnerUrl'])
+        # Refuse before creating financial records if the second actor cannot
+        # independently read its own predecessor account in a clean session.
+        other = browser.new_context(ignore_https_errors=False, service_workers='block',
+                                    timezone_id='UTC', locale='en-US').new_page()
+        other.route('**/*', restrict)
+        login(other, outsider)
+        native_first_use(other, oracle['firstUseOutsiderName'], artifacts, 'outsider', phase,
+                         oracle['firstUseOutsiderUrl'])
         if phase == 'INSTALL':
             page.goto(ORIGIN + 'accounts/create/asset', wait_until='domcontentloaded', timeout=30000)
             page.locator('input[name=name]').fill(oracle['accountName'])
             page.locator('input[name=opening_balance]').fill('100.00')
-            page.locator('input[name=opening_balance_date]').fill(
-                (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat())
+            opening_date = (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat()
+            page.locator('input[name=opening_balance_date]').fill(opening_date)
             if page.locator('input[name=create_another]').is_checked():
                 page.locator('input[name=create_another]').uncheck()
             require(page.locator('input[name=name]').input_value() == oracle['accountName'] and
-                    page.locator('input[name=opening_balance]').input_value() == '100.00',
+                    page.locator('input[name=opening_balance]').input_value() == '100.00' and
+                    page.locator('input[name=opening_balance_date]').input_value() == opening_date,
                     'genuine account form values did not settle')
             save(artifacts / 'firefly-web-account-intent.json',
                  {'sourceOwner': oracle['owner'], 'name': oracle['accountName'], 'openingAmount': '100.00'})
             page.get_by_role('button', name='Store new asset account', exact=True).click(timeout=15000)
+            page.wait_for_url(lambda url: '/accounts/create/' not in url, timeout=30000)
             page.goto(ORIGIN + 'accounts/asset', wait_until='domcontentloaded', timeout=30000)
             page.get_by_role('link', name=oracle['accountName'], exact=True).first.click(timeout=15000)
             require(re.fullmatch(r'https://firefly\.datamancy\.net/accounts/show/[1-9]\d*', page.url),
                     'original account creation acknowledgement uncertain')
             oracle['accountUrl'] = page.url
             page.goto(ORIGIN + 'transactions/create/withdrawal', wait_until='domcontentloaded', timeout=30000)
+            page.locator('#source_0[role=combobox]').wait_for(timeout=30000)
+            page.locator('#dest_0[role=combobox]').wait_for(timeout=30000)
             page.locator('#description_0').fill(oracle['expenseName'])
             page.locator('#source_0').fill('')
             page.locator('#source_0').press_sequentially(oracle['accountName'])
@@ -227,30 +235,20 @@ def execute(request, browser_factory=None):
             page.locator('#date_0').fill(datetime.now(timezone.utc).date().isoformat() + 'T12:00')
             for field in ('returnButton', 'resetButton', 'rulesButton', 'webhooksButton'):
                 if page.locator('#' + field).is_checked(): page.locator('#' + field).uncheck()
-            require(page.locator('#source_0').input_value() == oracle['accountName'] and
+            require(page.locator('#description_0').input_value() == oracle['expenseName'] and
+                    page.locator('#source_0').input_value() == oracle['accountName'] and
                     page.locator('#dest_0').input_value() == oracle['merchantName'] and
                     page.locator('#amount_0').input_value() == oracle['amount'],
                     'original withdrawal form values changed before submission')
             save(artifacts / 'firefly-web-expense-intent.json',
                  {'sourceAccount': oracle['accountUrl'], 'description': oracle['expenseName'], 'amount': oracle['amount']})
             page.get_by_role('button', name='Submit', exact=True).click(timeout=15000)
-            require(re.fullmatch(r'https://firefly\.datamancy\.net/transactions/show/[1-9]\d*', page.url),
-                    'original withdrawal acknowledgement uncertain')
+            page.wait_for_url(re.compile(r'^https://firefly\.datamancy\.net/transactions/show/[1-9]\d*$'),
+                              timeout=30000)
             oracle['transactionUrl'] = page.url
-        other = browser.new_context(ignore_https_errors=False, service_workers='block',
-                                    timezone_id='UTC', locale='en-US').new_page()
-        other.route('**/*', restrict)
-        login(other, outsider)
-        oracle['firstUseOutsiderUrl'] = native_first_use(other, oracle['firstUseOutsiderName'],
-            artifacts, 'outsider', 'RESTORE', oracle['firstUseOutsiderUrl'])
         oracle_check(oracle)
         readback(page, oracle)
-        response = other.goto(oracle['transactionUrl'], wait_until='domcontentloaded', timeout=30000)
-        require(response.status in (401, 403, 404) or
-                oracle['expenseName'] not in other.locator('body').inner_text(),
-                'outsider read original private Firefly transaction')
-        require(oracle['expenseName'] not in other.locator('body').inner_text(),
-                'outsider observed original financial content despite denial status')
+        outsider_denials(other, oracle)
         receipt = save(artifacts / 'firefly-browser-proof.json',
             {'originalAccount': oracle['accountUrl'], 'originalTransaction': oracle['transactionUrl'],
              'firstUseOwner': oracle['firstUseOwnerUrl'], 'firstUseOutsider': oracle['firstUseOutsiderUrl'],
