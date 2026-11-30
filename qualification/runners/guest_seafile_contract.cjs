@@ -73,7 +73,7 @@ function actorGate(role, phase, entry, reader, firstUse = null) {
   need(firstUse === null || (phase === 'install' && roles.includes(role)));
   need([...roles,'anonymous'].includes(role) && ['install','reboot','restore'].includes(phase));
   need(role === 'anonymous' ? entry === item(new URL(entry).pathname.split('/')[2]) : entry === LOGIN);
-  let hop = 'entry', state, form, posts = 0, native = false, loginSpent = false;
+  let hop = 'entry', state, form, tab, posts = 0, native = false, loginSpent = false;
   let repo, upload, pending, refused = false;
   const spent = new Set();
   const authenticated = () => firstUse ? posts === 1 && firstUse.redeemed() : posts === 2;
@@ -95,7 +95,7 @@ function actorGate(role, phase, entry, reader, firstUse = null) {
       if (role === 'anonymous' || hop !== 'idp' || !doc) return false;
       if (firstUse && posts === 1) return firstUse.policy(u,method);
       if (posts === 1 && method === 'GET' && u.pathname === '/realms/p0v3/login-actions/authenticate' &&
-        one(u.searchParams,'client_id','p0v3-edge') && ['execution','tab_id'].every(k=>u.searchParams.getAll(k).length === 1 &&
+        one(u.searchParams,'client_id','p0v3-edge') && one(u.searchParams,'tab_id',tab) && ['execution','tab_id'].every(k=>u.searchParams.getAll(k).length === 1 &&
           /^[A-Za-z0-9._~-]{1,4096}$/.test(u.searchParams.get(k))) && [...u.searchParams.keys()].every(k=>
           ['execution','tab_id','session_code','client_data','client_id'].includes(k))) return true;
       if (!authn(u.href)) return false;
@@ -143,7 +143,9 @@ function actorGate(role, phase, entry, reader, firstUse = null) {
     },
     edgeForm(url) {
       need(!form && role !== 'anonymous' && hop === 'idp' && posts < (firstUse ? 1 : 2) && authn(url));
-      if (firstUse) firstUse.bindTab(new URL(url).searchParams.get('tab_id'));
+      const actual=new URL(url).searchParams.get('tab_id');
+      if (posts===0) tab=actual; else need(actual===tab);
+      if (firstUse) firstUse.bindTab(tab);
       form = url;
     },
     callback(u) { return validCallback(u,state); },

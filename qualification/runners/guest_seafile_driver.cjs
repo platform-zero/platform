@@ -18,6 +18,17 @@ function records(root) {
     const file = `/proc/self/fd/${dir}/seafile-source.json`;
     return {
       absent:()=>need(!fs.lstatSync(file,{throwIfNoEntry:false})),
+      entries:()=>fs.readdirSync(`/proc/self/fd/${dir}`).sort(),
+      journal() {
+        for(const action of ['create','upload','share']) {
+          const fd=fs.openSync(`/proc/self/fd/${dir}/seafile-${action}.intent`,O_RDONLY|O_NOFOLLOW|fs.constants.O_NONBLOCK);
+          try {
+            const s=fs.fstatSync(fd), expected=Buffer.from('seafile-install-v1\n'+action+'\n');
+            need(s.isFile() && s.uid===process.getuid() && s.nlink===1 && (s.mode&0o7777)===0o600 && s.size===expected.length);
+            need(fs.readFileSync(fd).equals(expected));
+          } finally {fs.closeSync(fd);}
+        }
+      },
       read(pin) {
         need(C.hex(pin)); const fd = fs.openSync(file,O_RDONLY|O_NOFOLLOW|fs.constants.O_NONBLOCK);
         try {
@@ -37,7 +48,29 @@ function records(root) {
     };
   } catch (_) {fs.closeSync(dir);throw Error('seafile-records');}
 }
+// Same read-only gate at the worker boundary (before ANY issuer credential) and
+// inside the journey driver. It can check a source, never create a journal or
+// report a browser observation. Neither packet contains credentials or terms.
+function admitSource(packet,store) {
+  need(C.keys(packet,['phase','site','actors','records','sourcePin']));
+  const {phase,site,actors,sourcePin}=packet, binding=C.actorPin(site,actors);
+  if (phase==='install') {need(sourcePin===null && store.entries().length===0);return null;}
+  need(['reboot','restore'].includes(phase) && C.hex(sourcePin) &&
+    store.entries().join(',')==='seafile-create.intent,seafile-share.intent,seafile-source.json,seafile-upload.intent');
+  store.journal();const original=store.read(sourcePin);
+  need(C.input({site,actors,phase,original,journal:null})===binding);
+  return original;
+}
+function sourceOnly() {
+  need(process.argv.length===3 && process.getuid()!==0 && [0,1].every(fd=>fs.fstatSync(fd).isFIFO()));
+  const buf=Buffer.alloc(4097);let n=0,got;
+  while(n<buf.length && (got=fs.readSync(0,buf,n,buf.length-n,null))) n+=got;
+  need(n>0 && n<buf.length);const packet=JSON.parse(buf.subarray(0,n)),store=records(packet.records);
+  try {admitSource(packet,store);} finally {store.close();}
+  process.stdout.write('seafile-source-checked\n');
+}
 async function main() {
+  if(process.argv[2]==='--check-source') {sourceOnly();return;}
   const [modulePath, elf, mode] = process.argv.slice(2);
   need(process.argv.length === 5 && process.getuid() !== 0 && ['journey','untrusted','identity'].includes(mode));
   for (const fd of [0,1]) {const s=fs.fstatSync(fd); need(s.isFIFO() || s.isSocket());}
@@ -69,23 +102,27 @@ async function main() {
     } finally {await browser.close();}
     send(result);return;
   }
+  await journey(packet,()=>launch(modulePath,elf,origins),send,recv);
+}
+async function journey(packet,open,send,recv) {
   need(C.keys(packet,['phase','site','actors','records','sourcePin']));
   const {phase,site,actors,sourcePin} = packet, first=phase==='install';
   need(first ? sourcePin === null : ['reboot','restore'].includes(phase) && C.hex(sourcePin));
   const store = records(packet.records);
   let j, browser;
   try {
-    if (first) {store.absent();j=installJournal(packet.records,phase);}
-    const original=first?null:store.read(sourcePin), journal=j?.spend;
+    const original=admitSource(packet,store);
+    if (first) j=installJournal(packet.records,phase);
+    const journal=j?.spend;
     C.input({phase,site,actors,original,journal});
-    browser=await launch(modulePath,elf,origins);
+    browser=await open();
     const custody=async(role,grant)=>{
       need(C.roles.includes(role) && ['enrolled-password','original-otp','seafile-password'].includes(grant));
       send({role,grant});const answer=await recv();need(C.keys(answer,['value']));return answer.value;
     };
     const r=await runSeafile({browser,phase,site,actors,original,journal,custody});
     await browser.close();browser=null;
-    const pin=first?store.save(r.oracle):sourcePin;
+    store.journal();const pin=first?store.save(r.oracle):sourcePin;
     need(JSON.stringify(r.oracle) === JSON.stringify(store.read(pin)));
     send({fileOracleSha256:pin,gateway:r.gateway,reader:r.reader,outsider:r.outsider,anonymous:r.anonymous});
   } finally {try {if (browser) await browser.close();} finally {j?.close();store.close();}}
@@ -95,4 +132,4 @@ if(require.main===module) main().catch(e=>{
   const out=fs.fstatSync(1); if (out.isFIFO() || out.isSocket()) process.stdout.write(JSON.stringify({failureStage:label})+'\n');
   else process.stderr.write(label+'\n'); process.exitCode=1;
 }).finally(()=>process.stdin.destroy());
-module.exports={records};
+module.exports={records,journey};

@@ -60,9 +60,9 @@ function enrollment() {
 }
 
 async function firstLogin(page, gate, setup, actor, grant) {
-  await ui.loginScreen(page,C.LOGIN);
+  const initial=await ui.loginScreen(page,C.LOGIN);
   const password = await grant('temporary-password'); need(C.hex(password));
-  await nativeSubmit(page,'#kc-form-login',page.url(),authn,{username:actor.login,password},gate.edgeForm);
+  await nativeSubmit(page,'#kc-form-login',initial.doc,u=>u===initial.action && authn(u),{username:actor.login,password},gate.edgeForm);
   const seen = new Set();
   for (let i=0; i<2; i++) {
     const next = page.locator('#kc-passwd-update-form:visible, #kc-totp-settings-form:visible');
