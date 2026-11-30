@@ -14,7 +14,21 @@ from pathlib import Path
 import re
 import secrets
 from urllib.parse import urlsplit
-from a09_business import assert_case, browser_args, decode, private, require, save, sealed_account
+import runpy
+import sys
+# The existing v2 launcher uses isolated Python (-I); resolve only the
+# manifest-pinned sibling helpers, not the invoking working directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from a09_business import assert_case, browser_args, decode, private, require, save, sealed_account
+finally:
+    sys.path.pop(0)
+
+
+def execute_appliance_browser(*args):
+    if args[0]['case'] != 'firefly-iii--workflow--web--browser':
+        raise ValueError('foreign Firefly browser case')
+    return runpy.run_path(str(Path(__file__).parent / 'appliance_keycloak_case.py'))['execute'](*args)
 
 ORIGIN = 'https://firefly.datamancy.net/'
 ASSERTIONS = {'browser-workflow', 'browser-authorization-denial'}

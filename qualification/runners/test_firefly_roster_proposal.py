@@ -33,7 +33,7 @@ class FinanceProposal(unittest.TestCase):
                     rel = row.removeprefix('--- a/')
                     dest = cls.root / rel
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(ROOT / rel, dest)
+                    if not dest.exists(): shutil.copyfile(ROOT / rel, dest)
             subprocess.run(['patch', '--silent', '--batch', '--fuzz=0', '-p1', '-i', str(proposal)], cwd=cls.root, check=True)
 
     def test_proposed_shell_sources_parse(self):
@@ -48,6 +48,8 @@ class FinanceProposal(unittest.TestCase):
                   '\nvalidate "$1"; printf "%s:%s:%s" "$finance_roster" "${people[finance-holder]-}" "${people[finance-outsider]-}"')
         for text, expected in [(FINANCE, 'enrolled:alice:bruce'),
                                (FINANCE.replace('FINANCE-V1', 'V2'), 'off::'),
+                               (FINANCE.replace('FINANCE-V1','FINANCE-V2'), None),
+                               (FINANCE+'wiki-member-a=alice\n', None),
                                (FINANCE.replace('=bruce', '=alice'), None),
                                (FINANCE.replace('=alice', '=steward'), None),
                                (FINANCE.replace('=alice', '=administrator'), None),

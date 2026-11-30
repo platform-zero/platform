@@ -4,7 +4,7 @@
 const fs=require('node:fs'), path=require('node:path');
 const {createHash,randomBytes}=require('node:crypto');
 const {need,fresh}=require('./guest_multi_origin.cjs');
-const {wire}=require('./guest_firefly_wire.cjs');
+const {wire,requireStockHandlers}=require('./guest_firefly_wire.cjs');
 const {CORE,issuer,login,session}=require('./guest_firefly_login.cjs');
 const roles=['holder','outsider'];
 const uuid=x=>typeof x==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
@@ -20,7 +20,9 @@ const pin=x=>createHash('sha256').update(JSON.stringify(canonical(x))+'\n').dige
 // It is not a guest call and cannot derive a native ID from a name or SSO response.
 function projectRoster(site,policy,policySha256,realmPeople,ack) {
     need(Buffer.isBuffer(policy) && policy.length<=49152 && createHash('sha256').update(policy).digest('hex')===policySha256);
-    const [kind,owner,,notice,mail,holder,outsider]=policy.toString('utf8').split('\n');
+    const [kind,owner,ownerEmail,notice,mail,holder,outsider,...text]=policy.toString('utf8').split('\n');
+    need(ownerEmail==='owner-email='+owner?.slice('owner-login='.length)+'@p0.invalid' && text.some(s=>s.trim()) &&
+        text.every(s=>! /^(?:wiki-|seafile-|finance-|P0-COMMISSION-|owner-mail=)/.test(s)));
     need(kind==='P0-COMMISSION-FINANCE-V1' && mail==='owner-mail=private-delivery' &&
         ['qbittorrent=accept-notice','qbittorrent=not-accepted'].includes(notice)); // observe; never choose consent
     function field(line,prefix) {need(line?.startsWith(prefix));return line.slice(prefix.length);}
@@ -91,7 +93,7 @@ const visible=(p,s)=>p.getByText(s,{exact:true}).first().waitFor({state:'visible
 function observedId(url,kind) {
     const n=Number(url.split('/').pop()); need(detail(kind,n)===url); return n;
 }
-async function firstWallet(page,role,person,label,spend,arm) {
+async function firstWallet(page,role,person,label,spend,arm,allowDetail) {
     // A genuine NewUserController bank account, NOT importer consent or local
     // registration. This one account is also the holder's funded source wallet.
     need(roles.includes(role) && id(person.user) && id(person.administration) && uuid(person.subject));
@@ -99,16 +101,21 @@ async function firstWallet(page,role,person,label,spend,arm) {
     const bank=page.locator('input[name=bank_name]'), amount=page.locator('input[name=bank_balance]');
     const opening=role==='holder'?'100.00':'50.00';
     await bank.fill(label); await amount.fill(opening);
-    const currency=page.locator('select[name=amount_currency_id_bank_balance]');
-    const euro=currency.locator('option').filter({hasText:/\bEUR\b/}); need(await euro.count()===1);
-    const value=await euro.getAttribute('value'); need(typeof value==='string' && /^\d+$/.test(value));
-    await currency.selectOption(value); await page.locator('select[name=language]').selectOption('en_US');
+    const form=page.locator('form#store[method=post]');
+    need(new URL(await form.getAttribute('action'),page.url()).href===CORE+'/new-user/submit');
+    const currency=form.locator('input[type=hidden][name=amount_currency_id_bank_balance]');
+    await form.locator('#currency_dropdown_bank_balance').click();
+    const euro=form.locator('a.currency-option[data-name=bank_balance][data-currency=EUR]');
+    need(await euro.count()===1); const value=await euro.getAttribute('data-id'); need(/^[1-9]\d*$/.test(value));
+    await euro.click(); await page.locator('select[name=language]').selectOption('en_US');
     need(await currency.inputValue()===value && await bank.inputValue()===label && await amount.inputValue()===opening);
-    const intent={subject:person.subject,administration:person.administration,label,opening,currency:'EUR'};
+    const intent={subject:person.subject,administration:person.administration,label,opening,currency:'EUR',currencyId:value};
     spend(role,'wallet',intent); await arm(role,'wallet',intent);
     await page.locator('input[type=submit][name=submit]').click(); await page.waitForURL(CORE+'/');
-    await doc(page,CORE+'/accounts/asset'); await page.getByRole('link',{name:label,exact:true}).click();
-    const account=observedId(page.url(),'accounts'); await doc(page,detail('accounts',account));
+    await doc(page,CORE+'/accounts/asset');
+    const link=page.getByRole('link',{name:label,exact:true}); need(await link.count()===1);
+    const account=observedId(new URL(await link.getAttribute('href'),page.url()).href,'accounts');
+    allowDetail('accounts',account); await link.click(); need(page.url()===detail('accounts',account)); await doc(page,detail('accounts',account));
     await visible(page,label); await visible(page,'€'+opening);
     return {id:account,subject:person.subject,user:person.user,administration:person.administration};
 }
@@ -121,23 +128,28 @@ async function expense(page,w,n,spend,arm) {
     await page.locator('#'+menu).getByText(n.holder,{exact:true}).click();
     await dest.pressSequentially(n.merchant); await page.locator('#amount_0').fill('12.34');
     const date=new Date().toISOString().slice(0,10)+'T12:00'; await page.locator('#date_0').fill(date);
-    for (const field of ['returnButton','resetButton','rulesButton','webhooksButton']) await page.locator('#'+field).uncheck();
+    for (const field of ['returnButton','rulesButton','webhooksButton']) await page.locator('#'+field).uncheck();
     need(await source.inputValue()===n.holder && await dest.inputValue()===n.merchant &&
         await page.locator('#description_0').inputValue()===n.expense && await page.locator('#amount_0').inputValue()==='12.34' &&
         await page.locator('#date_0').inputValue()===date);
     const intent={wallet:w,source:n.holder,merchant:n.merchant,expense:n.expense,currency:'EUR',amount:'12.34',date};
     spend('holder','withdrawal',intent); await arm('holder','withdrawal',intent);
     await page.getByRole('button',{name:'Submit',exact:true}).click();
-    await page.waitForURL(/^https:\/\/firefly\.p0\.home\.arpa\/transactions\/show\/[1-9]\d*$/);
-    return observedId(page.url(),'transactions');
+    await page.waitForURL(/^https:\/\/firefly\.p0\.home\.arpa\/transactions\/show\/[1-9]\d*\?transaction_group_id=[1-9]\d*&message=created$/);
+    const url=new URL(page.url()), group=observedId(url.origin+url.pathname,'transactions');
+    need(url.searchParams.get('transaction_group_id')===String(group));return group;
 }
 async function ownWallet(page,idValue,name,balance) {
     await doc(page,detail('accounts',idValue)); await visible(page,name); await visible(page,'€'+balance);
 }
 async function denied(page,url,privateText) {
-    await doc(page,url,[403,404]); const body=await page.locator('body').innerText();
-    need(body.includes('Firefly III') && privateText.every(s=>!body.includes(s)));
-    await page.locator(`a[href="/accounts/asset"], a[href="${CORE}/accounts/asset"]`).first().waitFor({state:'visible'});
+    // Stock 404 uses layout.v3.blank, not an account-navigation sidebar.
+    // Known-existing private ID + exact product denial + own-wallet bracket;
+    // an anonymous redirect or generic edge error must never count.
+    await doc(page,url,[404]); const body=await page.locator('body').innerText();
+    need(privateText.every(s=>!body.includes(s)));
+    await visible(page,'Firefly III - 404 Page not found');
+    await visible(page,'Firefly III cannot find this page.');
 }
 async function readOriginal(holder,other,p,o,sourcePin) {
     validateOriginal(p,o,sourcePin); const n=names(o.nonce);
@@ -153,11 +165,15 @@ async function readOriginal(holder,other,p,o,sourcePin) {
 // The outer v2 owner supplies its admitted browser + private custody only.
 // Stock submit arming needs reviewed method/path/body; the wire stays closed.
 async function financePhase({phase,projection:p,browser,custody,root,original,sourcePin}) {
-    const first=phase==='install', binding=actorBinding(p); let journal,arm;
+    const first=phase==='install', binding=actorBinding(p); let journal; const gates={};
+    const arm=(role,action,intent)=> {
+        if(action==='wallet') return gates[role].armWallet(intent);
+        return requireStockHandlers(); // no credential substitution for a refused stock write
+    };
     need(browser && custody);
     if(first) {
         need(original==null && sourcePin==null);
-        arm=requireStockHandlers(); // no identity or wallet effects before wire provenance
+        requireStockHandlers(); // no identity or wallet effects before wire provenance
     }
     else {need(['reboot','restore'].includes(phase) && root==null); validateOriginal(p,original,sourcePin);}
     const nonce=first?randomBytes(12).toString('hex'):original.nonce, n=names(nonce);
@@ -166,7 +182,7 @@ async function financePhase({phase,projection:p,browser,custody,root,original,so
         const spend=journal?.spend, auth=new URL(issuer).origin;
         const paths=first?[]:[...roles.map(r=>'/accounts/show/'+original.wallets[r].id),'/transactions/show/'+original.withdrawal];
         const actor=(role,fn)=>{
-            const gate=wire(phase,paths);
+            const gate=gates[role]=wire(phase,paths);
             return fresh(browser,[CORE,auth],auth,gate.policy,async page=>{
                 const channel={...custody,armForm:(r,url)=>{need(r===role);gate.armForm(url);},
                     verificationLink:async r=>{need(first && r===role);const url=await custody.verificationLink(r);gate.armLink(url);return url;}};
@@ -177,11 +193,14 @@ async function financePhase({phase,projection:p,browser,custody,root,original,so
         return await actor('holder',h=>actor('outsider',async other=>{
             let o=original;
             if(first) {
-                const wallets={};
+                const wallets={}; const learn=(kind,value)=>Object.values(gates).forEach(g=>g.allowDetail(detail(kind,value)));
+                // No unbounded detail wildcard on INSTALL: both contexts may read
+                // the exact original account links for the bilateral denial checks.
                 for(const [role,page] of [['holder',h],['outsider',other]])
-                    wallets[role]=await firstWallet(page,role,p.people[role],n[role],spend,arm);
+                    wallets[role]=await firstWallet(page,role,p.people[role],n[role],spend,arm,learn);
                 need(wallets.holder.id!==wallets.outsider.id);
                 o={binding,nonce,wallets,withdrawal:await expense(h,wallets.holder,n,spend,arm)};
+                learn('transactions',o.withdrawal);
             }
             await readOriginal(h,other,p,o,first?pin(o):sourcePin);
             await session(other,p.people.outsider); await session(h,p.people.holder);
@@ -193,7 +212,4 @@ async function financePhase({phase,projection:p,browser,custody,root,original,so
         throw Error('firefly-phase-incomplete-no-replay');
     } finally {journal?.close();}
 }
-// No URL guesses, caller switch or native-bearer substitute. Replace this stop
-// only alongside a reviewed per-hop matcher for first-use, chooser and submit.
-function requireStockHandlers() { throw Error('missing-pinned-core-6.7.9-form-handlers'); }
 module.exports={financePhase,projectRoster,actorBinding,validateOriginal,installIntents,firstWallet,expense,readOriginal,names,pin,detail};
