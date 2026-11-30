@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 """Actual Planka browser workflow: INSTALL writes once via UI, RESTORE reads original IDs.
 
-The API is used only for independent readback of IDs/authorization after the real Planka UI
-has visibly created/moved/commented the card. It never creates a replacement source object.
+The historical C1 contract is not an appliance entry point. The native client signs in
+and checks original actors, object IDs and authorization; it never writes a board fixture.
 """
 if not __debug__:
     raise SystemExit('Optimized Python refused before imports or effects')
@@ -52,33 +52,56 @@ def save(path, payload):
     return hashlib.sha256(data).hexdigest()
 
 
-def lookup(client, name):
-    def exactly(items, predicate):
-        matching = [item for item in items if predicate(item)]
-        require(len(matching) == 1, 'Original browser entity not uniquely present')
-        return matching[0]
-    project = exactly(client.api('/projects')['items'], lambda item: item.get('name') == name)
-    board = exactly(client.api('/projects/' + project['id'] + '/boards')['items'],
-                    lambda item: item.get('name') == name)
-    lists = client.api('/boards/' + board['id'] + '/lists')['items']
-    done = exactly(lists, lambda item: item.get('name') == 'Done')
-    card = exactly(client.api('/lists/' + done['id'] + '/cards')['items'],
-                   lambda item: item.get('name') == name)
-    comment = exactly(client.api('/cards/' + card['id'] + '/comments')['items'],
-                      lambda item: item.get('text') == 'Retained comment ' + name)
-    return {'projectId': project['id'], 'boardId': board['id'], 'cardId': card['id'],
-            'doneListId': done['id'], 'commentId': comment['id'], 'name': name,
-            'description': 'Synthetic invocation-bound browser restore fixture',
-            'comment': 'Retained comment ' + name}
+def original_actors(client, credentials, context):
+    raw = private(context['originalPlankaEnrollmentFile'])
+    require(hashlib.sha256(raw).hexdigest() == context['originalPlankaEnrollmentSha256'],
+            'Changed original enrollment')
+    original = json.loads(raw)
+    actors = {}
+    for key, role in [('owner', 'admin'), ('outsider', 'boardUser')]:
+        item = client.api('/users/me', role=key)['item']
+        require(item['role'] == role and item['username'] == credentials[key]['username'] and
+                item['id'] == original[key + 'Id'] and re.fullmatch('[0-9]+', item['id']) and
+                item['name'], 'Wrong original Planka principal')
+        actors[key] = item
+    require(actors['owner']['id'] != actors['outsider']['id'] and
+            actors['owner']['name'] != actors['outsider']['name'], 'Indistinguishable browser principals')
+    return actors
 
 
-def login(page, account, origin):
-    page.goto(origin, wait_until='domcontentloaded', timeout=30000)
-    require(urlsplit(page.url).hostname == 'planka.datamancy.net', 'Planka browser left approved origin')
-    page.get_by_role('textbox', name=re.compile(r'email|username', re.I)).fill(account['username'])
-    page.get_by_label(re.compile(r'password', re.I)).fill(account['password'])
-    page.get_by_role('button', name=re.compile(r'^(log in|sign in)$', re.I)).click()
-    page.get_by_role('button', name=re.compile(r'project|create', re.I)).first.wait_for(timeout=30000)
+def lookup(client, name, card_id, actors):
+    # Start at the card opened in the UI; never pick a substitute by searching all projects.
+    require(re.fullmatch('[0-9]+', card_id), 'Invalid original card route')
+    card = client.api('/cards/' + card_id)['item']
+    board = client.api('/boards/' + card['boardId'])
+    project = client.api('/projects/' + board['item']['projectId'])['item']
+    require(project['type'] == 'private' and project['name'] == board['item']['name'] == card['name'] == name
+            and card['id'] == card_id and board['item']['id'] == card['boardId'] and
+            project['id'] == board['item']['projectId'], 'Wrong original private project/board/card')
+    lists = [row for row in board['included']['lists'] if row['id'] == card['listId'] and
+             row['boardId'] == card['boardId'] and row['name'] == 'Done']
+    members = board['included']['boardMemberships']
+    require(isinstance(members, list) and all(m['boardId'] == card['boardId'] and
+            m['userId'] != actors['outsider']['id'] for m in members), 'Not a private board nonmember')
+    comments = [row for row in client.api('/cards/' + card_id + '/comments')['items'] if
+                row['cardId'] == card_id and row['text'] == 'Retained comment ' + name and
+                row['userId'] == actors['owner']['id']]
+    require(len(lists) == len(comments) == 1, 'Original browser entity not uniquely present')
+    require(card['description'] == 'Synthetic invocation-bound browser restore fixture', 'Wrong card description')
+    return {'projectId': project['id'], 'boardId': card['boardId'], 'cardId': card_id,
+            'doneListId': card['listId'], 'commentId': comments[0]['id'], 'name': name,
+            'description': card['description'], 'comment': comments[0]['text']}
+
+
+def login(page, account, origin, display_name):
+    page.goto(origin + 'login', wait_until='domcontentloaded', timeout=30000)
+    require(page.url == origin + 'login', 'Expected a fresh Planka login')
+    page.locator("input[type='email'], input[type='text']").first.fill(account['username'])
+    password = page.locator("input[type='password']")
+    password.fill(account['password'])
+    password.press('Enter')
+    # A boardUser need not have any create-project button. Terms are not accepted here.
+    page.get_by_text(display_name, exact=True).wait_for(timeout=30000)
 
 
 def create_in_ui(page, name, description):
@@ -101,14 +124,76 @@ def create_in_ui(page, name, description):
     page.get_by_role('textbox', name=re.compile(r'card name|name', re.I)).last.fill(name)
     page.get_by_role('button', name=re.compile(r'^(create|add)$', re.I)).last.click()
     page.get_by_text(name, exact=True).last.click()
+    page.wait_for_url(re.compile(r'^https://planka\.datamancy\.net/cards/[0-9]+$'), timeout=20000)
+    card_id = urlsplit(page.url).path.split('/')[-1]
     page.get_by_role('textbox', name=re.compile(r'description', re.I)).fill(description)
     page.get_by_role('button', name=re.compile(r'^save$', re.I)).click()
     page.get_by_role('textbox', name=re.compile(r'comment', re.I)).fill('Retained comment ' + name)
     page.get_by_role('button', name=re.compile(r'comment|send', re.I)).last.click()
     page.get_by_text('Retained comment ' + name, exact=True).wait_for(timeout=20000)
+    return card_id
+
+
+def move_to_done(page, client, card_id, name):
+    # The board has two add-card controls. Do not count a card created in Done and
+    # "moved" to Done. Check the same open card immediately before the UI move.
+    card = client.api('/cards/' + card_id)['item']
+    board = client.api('/boards/' + card['boardId'])
+    require(card['id'] == card_id and card['name'] == name and board['item']['id'] == card['boardId'] and
+            any(row['id'] == card['listId'] and row['boardId'] == card['boardId'] and row['name'] == 'Todo'
+                for row in board['included']['lists']), 'Original card not in Todo before move')
     page.get_by_role('button', name=re.compile(r'move', re.I)).click()
     page.get_by_role('menuitem', name=re.compile(r'^Done$', re.I)).click()
     page.get_by_text(name, exact=True).last.wait_for(timeout=20000)
+
+
+def targets(origin, oracle):
+    require(all(re.fullmatch('[0-9]+', oracle[k]) for k in ('boardId', 'cardId')), 'Invalid original routes')
+    return [origin + 'boards/' + oracle['boardId'], origin + 'cards/' + oracle['cardId']]
+
+
+def read_in_ui(page, origin, oracle):
+    board_url, card_url = targets(origin, oracle)
+    page.goto(board_url, wait_until='domcontentloaded', timeout=30000)
+    page.get_by_text('Todo', exact=True).wait_for(timeout=30000)
+    card = page.locator('a[href="/cards/' + oracle['cardId'] + '"]')
+    card.wait_for(timeout=30000)
+    require(oracle['name'] in card.inner_text().splitlines(), 'Original card label not rendered')
+    # A page-wide "Done" header also exists when the card renders in Todo. Walk only
+    # as far as the first ancestor containing either list label; reject a board-wide match.
+    group = card.locator('xpath=ancestor::*[.//*[normalize-space(.)="Todo" or normalize-space(.)="Done"]][1]')
+    group.get_by_text('Done', exact=True).wait_for(timeout=30000)
+    require(not group.get_by_text('Todo', exact=True).count() and page.url == board_url,
+            'Original card not rendered in Done on its board')
+    page.goto(card_url, wait_until='domcontentloaded', timeout=30000)
+    for key in ('name', 'description', 'comment'):
+        page.get_by_text(oracle[key], exact=True).first.wait_for(timeout=30000)
+    require(page.url == card_url, 'Original card not rendered at its native route')
+
+
+def deny_in_ui(page, origin, oracle, outsider_name=None):
+    for kind, url in zip(('board', 'card'), targets(origin, oracle)):
+        page.goto(url, wait_until='domcontentloaded', timeout=30000)
+        if outsider_name is None:
+            password = page.locator("input[type='password']")
+            password.wait_for(timeout=30000)
+            require(page.url.split('?', 1)[0] == origin + 'login', 'Expected anonymous login gate')
+        else:
+            # Require an affirmative app refusal *and* the signed-in actor, not a blank
+            # shell, login redirect, native status, or absence from the project index.
+            page.get_by_text(re.compile(rf'^{kind} (?:was )?not found\.?$|^access denied\.?$',
+                                        re.I)).wait_for(timeout=30000)
+            page.get_by_text(outsider_name, exact=True).wait_for(timeout=30000)
+            require(page.url in (url, origin) and not page.locator("input[type='password']").is_visible(),
+                    'Anonymous or foreign refusal is not nonmembership')
+        body = page.locator('body').inner_text()
+        require(all(oracle[key] not in body for key in ('name', 'description', 'comment')),
+                'Protected browser content visible')
+
+
+def scope(context):
+    context.route('**/*', lambda route: route.continue_() if
+                  urlsplit(route.request.url)[:2] == ('https', 'planka.datamancy.net') else route.abort())
 
 
 def browser_context(playwright, executable, phase, context, origin):
@@ -143,7 +228,7 @@ def execute(request, playwright_factory=None, native_factory=None):
     invocation = request['invocation']
     phase = invocation['binding']['phase']
     require(request['schemaVersion'] == 1 and invocation['serviceId'] == 'planka' and
-            invocation['surface'] == 'WEB' and invocation['variant'] == 'BROWSER' and
+            invocation['surface'] == 'WEB' and invocation['variant'] == 'BROWSER' and invocation['journey'] == 'workflow' and
             phase in ('INSTALL', 'RESTORE'), 'Foreign Planka browser invocation')
     required = {'browser-workflow', 'browser-authorization-denial'}
     if phase == 'RESTORE':
@@ -172,22 +257,26 @@ def execute(request, playwright_factory=None, native_factory=None):
         runtime_check = native_factory['restored_runtime']
         readback = native_factory['readback']
         native_factory = native_factory['Client']
-    client = native_factory(origin, context['caFile'], context.get('acceptanceCookie'),
-                            context['bridge']) if phase == 'RESTORE' else native_factory(
-                                origin, context['caFile'], context.get('acceptanceCookie'))
-    client.login(credentials)
     if phase == 'INSTALL':
-        require(request['sourceOracle'] is None, 'INSTALL must create its own browser fixture')
+        require(request['sourceOracle'] is None and 'bridge' not in context and 'isolatedBrowserProfile' not in context,
+                'INSTALL must create its own browser fixture without restore routing')
         name = 'p0v3-browser-' + hashlib.sha256(invocation['invocationId'].encode()).hexdigest()[:16]
         oracle = None
     else:
         oracle = request['sourceOracle']
         require(isinstance(oracle, dict) and set(oracle) ==
                 {'projectId', 'boardId', 'cardId', 'doneListId', 'commentId', 'name', 'description', 'comment'} and
-                re.fullmatch('p0v3-browser-[a-f0-9]{16}', oracle['name']), 'Original browser oracle required')
+                re.fullmatch('p0v3-browser-[a-f0-9]{16}', oracle['name']) and
+                all(re.fullmatch('[0-9]+', oracle[k]) for k in
+                    ('projectId', 'boardId', 'cardId', 'doneListId', 'commentId')), 'Original browser oracle required')
     root = Path(request['artifactDirectory'])
     require(root.is_absolute() and root.resolve() == root and root.stat().st_uid == os.getuid() and
             stat.S_IMODE(root.stat().st_mode) == 0o700, 'Unsafe browser evidence directory')
+    client = native_factory(origin, context['caFile'], context.get('acceptanceCookie'),
+                            context['bridge']) if phase == 'RESTORE' else native_factory(
+                                origin, context['caFile'], context.get('acceptanceCookie'))
+    client.login(credentials)
+    actors = original_actors(client, credentials, context)
     browser = None
     context_browser = None
     driver = None
@@ -199,37 +288,39 @@ def execute(request, playwright_factory=None, native_factory=None):
             driver = playwright_factory()
         launched = browser_context(driver, executable, phase, context, origin)
         context_browser, browser = launched if isinstance(launched, tuple) else (launched, None)
+        engine = browser or context_browser.browser
+        require(engine is not None, 'Cannot isolate outsider and anonymous browser sessions')
+        scope(context_browser)
         page = context_browser.new_page()
-        page.route('**/*', lambda route: route.continue_() if
-                   urlsplit(route.request.url).scheme == 'https' and
-                   urlsplit(route.request.url).hostname == 'planka.datamancy.net' and
-                   urlsplit(route.request.url).port is None else route.abort())
-        login(page, credentials['owner'], origin)
+        login(page, credentials['owner'], origin, actors['owner']['name'])
         if phase == 'INSTALL':
             # A lost UI POST ACK must leave an original case fence before any mutation.
             save(root / 'planka-browser-create.intent.json', {'invocationId': invocation['invocationId'],
                 'generationId': invocation['binding']['generationId'], 'host': 'planka.datamancy.net',
                 'owner': credentials['owner']['username'], 'name': name})
-            create_in_ui(page, name, 'Synthetic invocation-bound browser restore fixture')
-            oracle = lookup(client, name) # Read only: original native DB IDs from UI writes.
+            card_id = create_in_ui(page, name, 'Synthetic invocation-bound browser restore fixture')
+            move_to_done(page, client, card_id, name)
+            oracle = lookup(client, name, card_id, actors)
             save(root / 'planka-browser-create.result.json', {'invocationId': invocation['invocationId'],
                 'oracle': oracle})
         else:
-            page.goto(origin + 'projects/' + oracle['projectId'] + '/boards/' + oracle['boardId'],
-                      wait_until='domcontentloaded', timeout=30000)
-            page.get_by_text(oracle['name'], exact=True).last.click(timeout=30000)
-            page.get_by_text(oracle['comment'], exact=True).wait_for(timeout=30000)
-            page.get_by_text('Done', exact=True).wait_for(timeout=30000)
+            require(lookup(client, oracle['name'], oracle['cardId'], actors) == oracle,
+                    'Restored original entity or actor decision changed')
+        read_in_ui(page, origin, oracle)
         observed = readback(client, oracle)
         require(all(observed.values()), 'Original browser project/card/comment or outsider denial changed')
         image = page.screenshot(full_page=False)
-        # This is a disposable, scoped browser profile; clear its session before making an
-        # anonymous read. Native readback separately checks the actual outsider principal.
-        context_browser.clear_cookies()
-        page.evaluate('localStorage.clear(); sessionStorage.clear()')
-        anonymous = context_browser.new_page()
-        anonymous.goto(origin, wait_until='domcontentloaded', timeout=30000)
-        require(oracle['name'] not in anonymous.locator('body').inner_text(), 'Private browser board leaked')
+        for actor in ('outsider', None):
+            isolated = engine.new_context(ignore_https_errors=False, service_workers='block')
+            try:
+                scope(isolated)
+                other = isolated.new_page()
+                display = actors[actor]['name'] if actor else None
+                if actor:
+                    login(other, credentials[actor], origin, display)
+                deny_in_ui(other, origin, oracle, display)
+            finally:
+                isolated.close()
         require(0 < len(image) <= 4 * 1024 * 1024, 'Oversized browser screenshot')
         screenshot = root / 'planka-browser.png'
         fd = os.open(screenshot, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -237,14 +328,18 @@ def execute(request, playwright_factory=None, native_factory=None):
             output.write(image)
             output.flush()
             os.fsync(output.fileno())
-        assertions = {'browser-workflow': True, 'browser-authorization-denial': observed['authorization-denial']}
+        # Both protected deep links have now been exercised by all three browser sessions.
+        assertions = {'browser-workflow': True, 'browser-authorization-denial': True}
         if phase == 'RESTORE':
             assertions['source-oracle-readback'] = all(observed.values())
             assertions.update(runtime_check(context, invocation['binding']['generationId']))
         require(set(assertions) == required and all(assertions.values()), 'Browser assertion incomplete')
         artifacts = {'planka-browser.png': hashlib.sha256(image).hexdigest(),
             'planka-browser-proof.json': save(root / 'planka-browser-proof.json',
-                {'oracle': oracle, 'phase': phase, 'browserSha256': context['browserSha256']})}
+                {'oracle': oracle, 'phase': phase, 'browserSha256': context['browserSha256'],
+                 'ownerId': actors['owner']['id'], 'nonmemberId': actors['outsider']['id'],
+                 'checkedUrls': targets(origin, oracle), 'nonmember': 'signed-in-refusal',
+                 'anonymous': 'login-required'})}
         if phase == 'INSTALL':
             for name in ('planka-browser-create.intent.json', 'planka-browser-create.result.json'):
                 artifacts[name] = hashlib.sha256(private(root / name)).hexdigest()
@@ -257,6 +352,12 @@ def execute(request, playwright_factory=None, native_factory=None):
             browser.close()
         if driver is not None:
             driver.stop()
+
+
+def execute_appliance_browser(binding, row, paths, verify, save_case, check_only):
+    require(binding['case'] == 'planka--workflow--web--browser', 'Foreign appliance case')
+    host = runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))
+    return host['execute'](binding, row, paths, verify, save_case, check_only)
 
 
 def main():
