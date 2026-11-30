@@ -18,6 +18,9 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 async function entry(page) {
   const response = await page.goto(origin + '/');
   check(response?.status() === 200 && [origin + '/', origin + '/en/home'].includes(page.url()), 'home-unavailable');
+  return searchableHome(page);
+}
+async function searchableHome(page) {
   const welcome = page.locator('.onboarding a[href="/e/en/home"]');
   const search = page.getByRole('textbox', {name:'Search...', exact:true});
   await search.or(welcome).first().waitFor();
@@ -32,7 +35,7 @@ async function pageBody(page, text) {
   check((await body.innerText()).trim() === text, 'wrong-page-body');
 }
 const homeTitle = 'Member handbook', homeText = 'Welcome to the member handbook.';
-async function home(page, beforeWrite) {
+async function home(page, beforeWrite, observe=()=>{}) {
   if (beforeWrite) {
     const create = page.locator('.onboarding a[href="/e/en/home"]');
     await create.click(); await page.waitForURL(origin+'/e/en/home');
@@ -47,11 +50,19 @@ async function home(page, beforeWrite) {
     await beforeWrite('home');
     await page.getByRole('button',{name:'Create',exact:true}).click();
     await page.waitForURL(origin+'/en/home');
+    await entry(page);
+  } else {
+    // Inspect the document actually committed after the callback. A reload
+    // could mask a missing, forbidden or stale landing page on recovery.
+    check([origin+'/',origin+'/en/home'].includes(page.url()),'home-unavailable');
+    observe('await-home-search'); await searchableHome(page);
   }
-  await entry(page);
+  observe('await-home-title');
   await page.locator('.headline').filter({hasText:/^Member handbook$/}).waitFor();
+  observe('await-home-body');
   const body=page.locator('.contents'); await body.waitFor();
   check((await body.innerText()).trim()===homeText && await body.locator('a').count()===0,'wrong-neutral-home');
+  observe('neutral-home-read');
 }
 async function publish(page, beforeWrite) {
   // Admit the public starting point before making a content write. Never make

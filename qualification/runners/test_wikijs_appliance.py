@@ -23,6 +23,19 @@ class WikiAppliance(unittest.TestCase):
                            (PUBLIC+FIRST.replace(b'5'*64,b'4'*64),POL),(PUBLIC+FIRST+b'\n',POL)]:
             with self.assertRaises(ValueError):w.unpack(raw,'install',policy)
 
+    def test_diagnostics_are_finite_and_phase_and_role_scoped(self):
+        for first in (True,False):
+            a=w.observation_labels('member-a',first)
+            self.assertEqual('original-otp-routed' in a,not first)
+            self.assertEqual('otp-before-submit' in a,first)
+            self.assertNotIn('await-home-body',w.observation_labels('member-b',first))
+            self.assertNotIn('member-session',w.observation_labels('nonmember',first))
+            self.assertNotIn('return-committed',w.observation_labels('anonymous',first))
+            for role in (*w.ROLES,'anonymous'):
+                for label in w.observation_labels(role,first):self.assertRegex(label,r'^[a-z0-9-]{1,40}$')
+                self.assertNotIn('callback-301',w.observation_labels(role,first))
+            self.assertFalse(w.observation_labels('other',first))
+
     def test_cannot_adopt_partial_phase_or_recreate_original_evidence(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)/'wikijs';root.mkdir(mode=0o700);site=w.record({'synthetic':True}); bound=w.sha(site);oracle='c'*64
