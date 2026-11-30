@@ -98,4 +98,35 @@ commission < "$w/team"; [[ $("$lib/site-commission" value "$site" wiki-roster) =
 "$lib/site-render" "$site" "$b" no; grep -Eq '^writera editorb visitorc [0-9a-f-]{36}$' "$site/inputs/identity-realm.json"
 cp -a "$site" "$w/team-restored"; "$lib/site-render" "$w/team-restored" "$b" yes; diff -qr "$site" "$w/team-restored"
 refuse 'refusing a different' commission < "$w/mail-policy"
+# V4 is a different, fresh-only choice; never enroll the handbook roster or adopt
+# existing identities. This tests the selector with synthetic recipes, not a product.
+files=(--private-owner-mail --seafile-roster filereader filevisitor)
+encode() { python3 "$here/../commission-policy.py" "${args[@]}" "$@"; }
+encode "${files[@]}" "$w/files-policy"
+for bad in 'filereader filereader' 'labowner filevisitor' 'filereader p0verify'; do
+    read -r a z <<< "$bad"; if encode --private-owner-mail --seafile-roster "$a" "$z" "$w/refused" >/dev/null 2>&1; then exit 1; fi
+done
+if encode --seafile-roster filereader filevisitor "$w/refused" >/dev/null 2>&1 || encode "${wiki[@]}" --seafile-roster filereader filevisitor "$w/refused" >/dev/null 2>&1; then exit 1; fi
+site=$w/files; mkdir -p "$site/inputs"; alt=$b/site-seafile-templates
+refuse 'does not provide the requested Seafile roster' commission < "$w/files-policy"
+mkdir "$alt"; refuse 'incomplete Seafile roster templates' commission < "$w/files-policy"
+printf 'seafile-users.json\t0:0\t0400\tBOOTSTRAP\n' >> "$b/site-render.tsv"
+printf 'seafile-users.json\tseafile\tBOOTSTRAP\tseafile-users-init\tsite-render\n' >> "$b/inputs.tsv"
+printf 'owner only\n' > "$b/site-templates/seafile-users.json"
+cp "$b/site-mail-templates/"* "$alt/"; cp "$b/site-templates/caddy.json" "$alt/"
+printf '%s\n' '{{p0:policy:seafile-reader}} {{p0:policy:seafile-outsider}} {{p0:uuid:seafile-reader-sub}}' > "$alt/identity-realm.json"
+printf '%s\n' '{{p0:policy:seafile-reader}}@p0.home.arpa {{p0:hex:seafile-reader-native}}' > "$alt/seafile-users.json"
+for bad in 'seafile-reader=filevisitor' 'seafile-reader=labowner' 'seafile-reader=p0verify' 'wiki-member-a=extra'; do
+    sed "s/seafile-reader=filereader/$bad/" "$w/files-policy" > "$w/bad-files"
+    if commission < "$w/bad-files" 2>/dev/null; then exit 1; fi
+done
+[[ ! -e $site/commission.policy && ! -e $site/inputs/.commission.sha256 ]]
+commission < "$w/files-policy"; [[ $("$lib/site-commission" value "$site" wiki-roster) == off && $("$lib/site-commission" value "$site" seafile-roster) == enrolled ]]
+"$lib/site-commission" value "$site" planka-terms | cmp - "$w/notice"
+refuse 'no wiki roster' "$lib/site-commission" value "$site" wiki-member-a
+refuse 'refusing a different' commission < "$w/team"
+"$lib/site-render" "$site" "$b" no; grep -Eq '^filereader filevisitor [a-f0-9-]{36}$' "$site/inputs/identity-realm.json"
+grep -Eq '^filereader@p0.home.arpa [a-f0-9]{64}$' "$site/inputs/seafile-users.json"; [[ ! -e $site/site-render/slots/wiki-member-a-sub ]]
+cp -a "$site" "$w/files-restored"; "$lib/site-render" "$w/files-restored" "$b" yes; diff -qr "$site" "$w/files-restored"
+printf '%s\n' '{{p0:policy:seafile-reader}}' >> "$alt/caddy.json"; refuse 'foreign Seafile roster binding' "$lib/site-render" "$w/files-restored" "$b" yes
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

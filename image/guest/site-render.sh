@@ -92,10 +92,16 @@ for name in "${names[@]}"; do source_dir[$name]=$templates; done
 if present "$site/commission.policy"; then
     mail=$("$policy_helper" value "$site" owner-mail)
     if [[ $mail == private-delivery ]]; then
-        alternate=$bundle/site-mail-templates
-        if [[ $("$policy_helper" value "$site" wiki-roster) == enrolled ]]; then alternate=$bundle/site-wiki-templates; fi
+        wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
+        alternate_names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+        case $wiki_choice:$files_choice in
+            off:off) alternate=$bundle/site-mail-templates;;
+            enrolled:off) alternate=$bundle/site-wiki-templates;;
+            off:enrolled) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
+            *) die 'invalid roster selection';;
+        esac
         [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
-        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+        for name in "${alternate_names[@]}"; do
             [[ ${source_dir[$name]+present} ]] || die 'incomplete owner mail selection'
             source_dir[$name]=$alternate
         done
@@ -118,6 +124,7 @@ walk_template() {
                 case $slot in
                     owner-login|owner-email) ;;
                     wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
+                    seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) ]] || die 'foreign Seafile roster binding';;
                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
                     *) die "unknown policy marker in $name";;

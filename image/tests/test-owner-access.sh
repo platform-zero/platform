@@ -49,4 +49,20 @@ for pair in member-a:writer member-b:editor nonmember:visitor; do
     done
 done
 if handoff wiki-unknown-password /root/bad || handoff keycloak-mail-submit /root/sender; then exit 1; fi
+# Separate V4 selection: the native, mailbox and issuer inputs are never aliases.
+if handoff seafile-reader-native /root/foreign; then exit 1; fi
+mount -t tmpfs -o mode=0700 tmpfs "$site"; mkdir "$site/inputs" /root/site-seafile-templates
+for name in identity-realm.json identity-runtime.env mail-users.json mail-seed.json seafile-users.json caddy.json; do touch "/root/site-seafile-templates/$name"; done
+printf '%s\n' P0-COMMISSION-V4 owner-login=labowner owner-email=labowner@p0.invalid qbittorrent=not-accepted owner-mail=private-delivery seafile-reader=filereader seafile-outsider=filevisitor 'Local test notice' | /usr/libexec/p0/site-commission enroll "$site" /root/plan
+mkdir -p "$site/site-render/slots"; printf original > "$site/site-render/complete"
+for pair in reader:filereader outsider:filevisitor; do
+    for kind in issuer mailbox native; do
+        slot=seafile-${pair%:*}-$kind; file=$site/site-render/slots/$slot; name=${pair#*:}
+        openssl rand 32 > "$file"; chmod 0400 "$file"; [[ $kind == issuer ]] || name+=@p0.home.arpa
+        handoff "$slot" "/root/$slot"; [[ ! -s /root/stdout && $(stat -c '%a:%h' "/root/$slot") == 400:1 ]]
+        { printf 'login=%s\ninitial-password=' "$name"; od -An -tx1 -v "$file" | tr -d '[:space:]'; printf '\n'; } | cmp - "/root/$slot"
+        if handoff "$slot" "/root/$slot"; then exit 1; fi
+    done
+done
+if handoff wiki-member-a-password /root/foreign || handoff seafile-admin-native /root/admin; then exit 1; fi
 echo 'PASS: local owner handoff, no plaintext stdout or arbitrary master grant, protected no-replace output.'
