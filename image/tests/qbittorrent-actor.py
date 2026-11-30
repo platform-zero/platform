@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import ssl
 import stat
@@ -36,6 +37,13 @@ def private_ip(v):
     ip=ipaddress.IPv4Address(v)
     need(any(ip in ipaddress.IPv4Network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')))
     return str(ip)
+
+
+def metadata(payload):
+    """Canonical single trackerless private info dict from QbittorrentPrivatePeer.original."""
+    need(type(payload) is bytes and len(payload)==SIZE)
+    info=b'd6:lengthi131072e4:name25:p0v3-original-private.bin12:piece lengthi262144e6:pieces20:'+hashlib.sha1(payload).digest()+b'7:privatei1ee'
+    return b'd4:info'+info+b'e',hashlib.sha1(info).hexdigest()
 
 
 def pairs(items):
@@ -65,10 +73,21 @@ class Wire:
 
 
 def pod(*args, ok=(0,), binary=False):
-    rc=subprocess.run(['/usr/bin/podman','--remote=false',*args],stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=55,check=False,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'})
-    need(rc.returncode in ok and len(rc.stdout)<=1048576)
-    return (rc.returncode,rc.stdout) if binary else rc.stdout.decode().strip()
+    with subprocess.Popen(['/usr/bin/podman','--remote=false',*args],stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C'}) as proc:
+        deadline=time.monotonic()+55; output=bytearray()
+        try:
+            with selectors.DefaultSelector() as sel:
+                sel.register(proc.stdout,selectors.EVENT_READ)
+                while True:
+                    remaining=deadline-time.monotonic(); need(remaining>0 and sel.select(remaining))
+                    part=os.read(proc.stdout.fileno(),min(65536,1048577-len(output)))
+                    if not part: break
+                    output.extend(part); need(len(output)<=1048576)
+            rc=proc.wait(timeout=max(.01,deadline-time.monotonic())); need(rc in ok)
+        finally:
+            if proc.poll() is None: proc.kill(); proc.wait()
+    return (rc,bytes(output)) if binary else output.decode().strip()
 
 
 def readfile(path,limit):
@@ -164,9 +183,21 @@ class Local:
         status,data,_=self.http(who,path); need(status==200); return json.loads(data,object_pairs_hook=pairs)
 
     def create(self,payload):
-        need(self.phase=='first-use' and len(payload)==SIZE and self.absence(TX)['name']==1)
-        conf=readfile(SITE/'inputs/qbittorrent-qbittorrent.conf',65536)  # original site renderer, not mutable daemon settings
-        pat=rb'(?m)^WebUI\\ServerDomains="?qbittorrent;qbittorrent\.p0\.home\.arpa;qbittorrent-native\.p0\.home\.arpa"?$'
+        need(self.phase=='first-use' and len(payload)==SIZE and self.absence(TX)==dict(name=1,cid=1,units=[],scratch=[]))
+        # The initializer may retire its BOOTSTRAP input. Use the selected
+        # immutable guestSiteInputs template and the original site-render slots,
+        # never a mutable daemon config or a new verifier/password.
+        conf=readfile(Path('/usr/share/p0/site-templates/qbittorrent-qbittorrent.conf'),65536)
+        salt=readfile(SITE/'site-render/slots/qbt-native-qbt-pbkdf-salt',32); need(len(salt)==32)
+        verifier=subprocess.check_output(['/usr/libexec/p0/site-password','qbt-pbkdf'],
+            input=bytes.fromhex(self.secret)+salt[:16],timeout=5)
+        need(re.fullmatch(rb'@ByteArray\([A-Za-z0-9+/]{22}==:[A-Za-z0-9+/]{86}==\)',verifier))
+        for marker,value in ((b'{{p0:policy:qbt-legal}}',b'true'),(b'{{p0:policy:owner-login}}',b'labowner'),(b'{{p0:qbt-pbkdf:qbt-native}}',verifier)):
+            need(conf.count(marker)==1); conf=conf.replace(marker,value)
+        need(b'{{p0:' not in conf)
+        for setting in (rb'Session\DHTEnabled=false',rb'Session\PeXEnabled=false',rb'Session\LSDEnabled=false',rb'Connection\UPnP=false',rb'WebUI\HostHeaderValidation=true'):
+            key=setting.partition(b'=')[0]+b'='; need([line for line in conf.splitlines() if line.startswith(key)]==[setting])
+        pat=rb'(?m)^WebUI\\ServerDomains="qbittorrent;qbittorrent\.p0\.home\.arpa;qbittorrent-native\.p0\.home\.arpa"$'
         conf,n=re.subn(pat,lambda _:b'WebUI\\ServerDomains=qbittorrent-private-peer',conf); need(n==1 and b'Accepted=true' in conf)
         SCRATCH.mkdir(mode=0o700); config=SCRATCH/'config'; data=SCRATCH/'downloads'; config.mkdir(); data.mkdir(); sub=config/'qBittorrent'; sub.mkdir()
         (sub/'qBittorrent.conf').write_bytes(conf); (data/NAME).write_bytes(payload)
@@ -216,7 +247,7 @@ def guest(ops,wire,phase):
     if phase=='first-use':
         wire.send('empty',**ops.inspect(nonce),directory=ops.directory(),rows=rows(ops,RX,h),prefs=ops.get(RX,'app/preferences'))
         seed=wire.receive('seed'); payload=base64.b64decode(seed['payload'],validate=True); torrent=base64.b64decode(seed['torrent'],validate=True)
-        need(len(payload)==SIZE and len(torrent)<=512); started=ops.create(payload); ops.login(TX)
+        need(metadata(payload)==(torrent,h)); started=ops.create(payload); ops.login(TX)
         # Do not spend a seed import until the actual pair and disabled discovery are admitted.
         wire.send('pair',startedCid=started,**ops.inspect(nonce,True),file=ops.file(TX),directory=ops.directory(),rows=rows(ops,RX,h),
                   targetPrefs=ops.get(RX,'app/preferences'),seedPrefs=ops.get(TX,'app/preferences'))

@@ -283,8 +283,8 @@ def before_snapshot(case, source_sha):
     return publish(case,'snapshot-intent',slot('reboot-read'),sourceSha256=source_sha)
 
 
-def recovered(case, phase, target, proc_links, net, exists_by_key, peer_units, scratch_entries,
-              received, peers, rows, *, stopped_source=None):
+def validate_recovered(case, phase, target, proc_links, net, exists_by_key, peer_units, scratch_entries,
+                       received, peers, rows):
     """Only read observations from the no-policy reboot or source-fenced cold target."""
     need(phase in ('reboot','restore'))
     bound(case,phase)
@@ -298,9 +298,14 @@ def recovered(case, phase, target, proc_links, net, exists_by_key, peer_units, s
          peers == {} and history(rows,seed,complete=True) == load(case,slot('attach-intent'))['addedOn'] and
          rows[0]['downloaded_session'] == 0)
     file_bytes(received,receiver,seed)
+    return receiver['cid'],proc_links['bootId']
+
+
+def recovered(case, phase, *observations, stopped_source=None, **named):
+    cid,boot_id = validate_recovered(case,phase,*observations,**named)
     if phase == 'restore':
         need(case.fenced and digest(stopped_source) and load(case,slot('snapshot-intent'))['sourceSha256'] == stopped_source)
     else:
         need(not case.fenced and stopped_source is None)
     return publish(case,phase+'-read',slot('snapshot-intent' if phase=='restore' else 'fence'),
-                   target=receiver['cid'],bootId=proc_links['bootId'])
+                   target=cid,bootId=boot_id)

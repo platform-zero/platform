@@ -25,7 +25,9 @@ PROFILE=b'P0-COMMISSION-QBITTORRENT1'
 
 def policy(path):
     # This is the HUMAN'S complete record. Never synthesize or append consent.
-    raw=path.read_bytes(); lines=raw.split(b'\n'); need(len(raw)<=49152 and len(lines)>=8 and lines[0]==PROFILE and
+    need(path.is_absolute() and path.resolve(strict=True)==path and path.is_file())
+    with path.open('rb') as fp: raw=fp.read(49153)
+    lines=raw.split(b'\n'); need(len(raw)<=49152 and len(lines)>=8 and lines[0]==PROFILE and
         lines[1:6]==[b'owner-login=labowner',b'owner-email=labowner@p0.invalid',b'qbittorrent=accept-notice',
                      b'owner-mail=private-delivery',b'qbt-fixture=temporary-private-original-v1'] and lines[-1]==b'' and
         any(x.strip() for x in lines[6:]) and all(all(c.isprintable() and c not in '<>' for c in x.decode('utf8')) and
@@ -35,9 +37,9 @@ def policy(path):
 
 def original():
     # Exact QbittorrentPrivatePeer.original v1 single-piece, private, trackerless wire.
-    payload=os.urandom(f.LENGTH); piece=hashlib.sha1(payload).digest()
-    info=b'd6:lengthi131072e4:name25:p0v3-original-private.bin12:piece lengthi262144e6:pieces20:'+piece+b'7:privatei1ee'
-    torrent=b'd4:info'+info+b'e'; h,_=f.native.parse_torrent(torrent,piece=piece); return payload,torrent,h
+    payload=os.urandom(f.LENGTH); torrent,h=actor.metadata(payload)
+    need(f.native.parse_torrent(torrent,piece=hashlib.sha1(payload).digest())==(h,f.LENGTH))
+    return payload,torrent,h
 
 
 def file_view(doc):
@@ -87,6 +89,7 @@ def consume(case,phase,stream):
     else:
         d=wire.receive('recovered'); args=(d['target'],sample(d),d['net'],*absent(d['absence'],cid),file_view(d['file']),d['peers'],d['rows'])
         # Recovery cannot close here: the VM still runs under the v2 source lease.
+        f.validate_recovered(case,phase,*args)  # do not spend even a UI login on a surrogate target
         case.qbt_read=args
     # Pin the immutable input for the isolated UI child. No passwords in it.
     oracle=f.browser_original(case,phase); f.arm_local_login(case,phase)
@@ -120,16 +123,26 @@ def close_phase(case,phase,source,cold_sha):
     # RESTORE, AFTER v2 source_fence has verified the lease and released it.
     if phase!='first-use':
         f.recovered(case,phase,*case.qbt_read,stopped_source=cold_sha); del case.qbt_read
-    if phase=='reboot': f.publish(case,'source-cut',f.slot('reboot-read'),**source_identity(case,source))
     expected=f.load(case,'qbt-'+phase+'-ui-input.json'); ui=json.loads(f.a.protected(case.root/'vm'/phase/'qbt-ui.json',16384),object_pairs_hook=f.a.unique)
     row=ui['row']; original=expected['original']; need(set(ui)=={'inputSha256','row','gatewayOwner','denial','progress','anonymous'} and
         ui['inputSha256']==case.records['qbt-'+phase+'-ui-input.json'] and ui['gatewayOwner']==expected['owner']['subject'] and
         type(ui['denial']) is int and ui['denial']==403 and ui['anonymous']==401 and ui['progress'] in ('100%','100.0%') and
         f.history([row],original,complete=True)==original['addedOn'] and f.custody(case)[0]==f.load(case,f.slot('seed-intent'))['siteSha256'])
-    return f.a.sha(f.a.protected(case.root/'vm'/phase/'qbt-ui.json'))
+    attempt='vm/'+phase+'/qbt-local-attempt.json'; result='vm/'+phase+'/qbt-ui.json'
+    raw=f.a.protected(case.root/attempt,16384)
+    need(json.loads(raw,object_pairs_hook=f.a.unique)==dict(inputSha256=ui['inputSha256'],phaseIntentSha256=case.pending))
+    # Include the original, private DOM projection and spent login in Case.unchanged.
+    need(attempt not in case.records and result not in case.records)
+    case.records[attempt]=f.a.sha(raw); case.records[result]=f.a.sha(f.a.protected(case.root/result,16384))
+    if phase=='reboot': f.publish(case,'source-cut',f.slot('reboot-read'),**source_identity(case,source))
+    return case.records[result]
 
 
 def capture(case,source,digest):
-    cut=f.load(case,f.slot('source-cut')); expected=source_identity(case,source)
-    need(cut['previousSha256']==case.records[f.slot('reboot-read')] and cut['identity']==expected['identity'] and digest==cut['sha256']==expected['sha256'])
+    # cold_copy just fingerprinted the disk; cold-site independently rehashes it
+    # under its write lease before age. Do not add another whole-disk scan here.
+    need(source==case.root/'vm/site.raw' and source.resolve(strict=True)==source)
+    cut=f.load(case,f.slot('source-cut')); st=source.stat()
+    need(cut['previousSha256']==case.records[f.slot('reboot-read')] and
+         cut['identity']==[st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns] and digest==cut['sha256'])
     f.before_snapshot(case,digest)

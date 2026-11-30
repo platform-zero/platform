@@ -33,7 +33,13 @@ def exercise(root,phase,browser,module,sha,identity):
             with relay.driver(identity,Path(__file__).with_name('qbittorrent_driver.cjs'),module,browser,'journey') as pipe:
                 pipe.send(dict(original=ui['original'],owner=ui['owner'],password=password)); need(pipe.receive(timeout=75)=={'need':'otp'})
                 if time.time()%30>=24: s['wait_new_totp_step']()
-                pipe.send({'otp':helper.totp(seed,'sha256')}); need(pipe.receive(timeout=75)=={'need':'intent'}); pipe.send({'armed':True})
+                pipe.send({'otp':helper.totp(seed,'sha256')}); need(pipe.receive(timeout=75)=={'need':'intent'})
+                # Spend just once, after the gateway identity and local 403. A crashed
+                # child cannot re-use the host's durable permission to submit again.
+                with identity.fixture(root/phase) as out:
+                    identity.save(helper,root/phase,out,'qbt-local-attempt.json',
+                        dict(inputSha256=identity.sha(raw),phaseIntentSha256=ui['phaseIntentSha256']))
+                pipe.send({'armed':True})
                 need(pipe.receive(timeout=15)=={'need':'local'}); local=identity.read_json(identity.private(case,'vm/qbt-local.json')); pipe.send({'local':local})
                 result=pipe.receive(timeout=100); need(set(result)=={'row','progress','denial','gatewayOwner','anonymous'})
         with identity.fixture(root/phase) as out:
