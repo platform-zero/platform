@@ -5,15 +5,13 @@ import json
 from pathlib import Path
 import re
 import runpy
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[2]
-QUAL = Path('qualification')
-PATCHES = REPO/QUAL/'coordination/browser-audit/mastodon-proposals'
+from mastodon_source_tree import REPO, QUAL, stage
+
 WORKER = runpy.run_path(str(REPO/QUAL/'runners/guest_mastodon_worker.py'))
 
 
@@ -21,10 +19,7 @@ class DisposableSocial(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory(); cls.addClassCleanup(temp.cleanup); cls.copy = Path(temp.name)
-        for patch in sorted(PATCHES.glob('*.patch')):
-            for name in re.findall(r'^--- a/(\S+)$', patch.read_text(), re.M):
-                copy = cls.copy/name; copy.parent.mkdir(parents=True,exist_ok=True); shutil.copy(REPO/name,copy)
-            subprocess.run(['git','apply',str(patch)],cwd=cls.copy,check=True)
+        cls.manifest, cls.row, cls.closure = stage(cls.copy)
         # Syntax-check the edited shell/transport sources; do not start any of them.
         for p in cls.copy.rglob('*.sh'):
             subprocess.run(['bash','-n',str(p)],check=True)
@@ -45,24 +40,32 @@ class DisposableSocial(unittest.TestCase):
                 policy = root/expected.decode().split()[0]; subprocess.run(encoder+flags+[str(policy)],check=True)
                 self.assertEqual(subprocess.check_output(command+[str(policy)]),expected)
                 if flags:
-                    policy.write_text(policy.read_text().replace('mastodon=disposable-people','mastodon=on'))
-                    self.assertNotEqual(subprocess.run(command+[str(policy)]).returncode,0)
+                    valid = policy.read_text()
+                    for bad in (valid.replace('mastodon=disposable-people','mastodon=on'),
+                                valid.replace('MASTODON-V1','UNKNOWN1'), valid.replace('Plain fixture','wiki-member-a=notamember\nPlain fixture')):
+                        policy.write_text(bad); self.assertNotEqual(subprocess.run(command+[str(policy)]).returncode,0)
             self.assertNotEqual(subprocess.run(encoder+['--mastodon-roster','--private-owner-mail',str(root/'mixed')],
                                                 capture_output=True).returncode,0)
             self.assertFalse((root/'mixed').exists())
 
+    def test_integrated_closure_and_coordinator_host_pins(self):
+        selector = runpy.run_path(str(self.copy/QUAL/'runners/appliance_keycloak_case.py'))
+        self.assertIsNone(selector['MASTODON_ROSTER_IMAGE'])
+        for name, pin in selector['HOST_CODE'].items():
+            self.assertEqual(hashlib.sha256((self.copy/'image'/name).read_bytes()).hexdigest(),pin)
+        # Coverage.helperGaps scans literal sibling paths recursively, not just
+        # imports reached on this browser path. Mail is source only, not a role or relay.
+        for name in self.row['runnerFiles']:
+            if name.endswith('.py'):
+                for sibling in re.findall(r'''with_name\(['"]([\w.-]+\.py)['"]\)''',(self.copy/QUAL/name).read_text()):
+                    self.assertIn('runners/'+sibling,self.row['runnerFiles'])
+
     def test_proposed_real_selector_reaches_immutable_image_hold_without_site(self):
-        suite = self.copy/QUAL; manifest = suite/'cases/manifest.json'; digest = lambda b: hashlib.sha256(b).hexdigest()
-        row, = [r for r in json.loads(manifest.read_bytes())['cases'] if (r['serviceId'],r['surface']) == ('mastodon','WEB')]
-        rows = []
-        for name in sorted({row['runner'],row['adapter'],*row['runnerFiles']}):
-            target = suite/name
-            if not target.exists(): shutil.copy(REPO/QUAL/name,target)
-            rows.append(f'{name}\t{digest(target.read_bytes())}\n')
+        suite = self.copy/QUAL; manifest, row = self.manifest, self.row; digest = lambda b: hashlib.sha256(b).hexdigest()
         with tempfile.TemporaryDirectory() as d:
             absent = str(Path(d)/'unused')
             result = subprocess.run([sys.executable,'-IB',str(suite/row['runner']),'--check-appliance-browser',
-                'mastodon--workflow--web--browser',digest(manifest.read_bytes()),digest(''.join(rows).encode()),
+                'mastodon--workflow--web--browser',digest(manifest.read_bytes()),self.closure,
                 absent,'0'*64,absent,absent,'0'*64,absent,absent,'--no-effects'],capture_output=True)
             self.assertNotEqual(result.returncode,0); self.assertIn(b'read-only disposable social roster image',result.stderr)
             self.assertFalse(Path(absent).exists())

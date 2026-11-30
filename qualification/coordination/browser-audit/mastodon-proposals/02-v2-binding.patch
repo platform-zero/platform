@@ -1,8 +1,9 @@
 --- a/qualification/cases/manifest.json
 +++ b/qualification/cases/manifest.json
-@@ -2005,4 +2005,13 @@
+@@ -2005,4 +2005,14 @@
        "implementedPhases": ["INSTALL", "RESTORE"],
        "runnerFiles": [
++        "runners/guest_owner_mail.py",
 +        "runners/appliance_keycloak_case.py",
 +        "runners/guest_keycloak_browser.py",
 +        "runners/keykeeper-browser.py",
@@ -25,7 +26,7 @@
          }
          val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
 -            if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
-+            if (adapter == "mastodon-browser") setOf("guest_https_relay.py", "guest_multi_origin.cjs", "guest_mastodon_worker.py", "guest_mastodon_driver.cjs", "guest_mastodon_phase.cjs", "guest_mastodon_contract.cjs")
++            if (adapter == "mastodon-browser") setOf("guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_mastodon_worker.py", "guest_mastodon_driver.cjs", "guest_mastodon_phase.cjs", "guest_mastodon_contract.cjs")
 +            else if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
              else emptySet()
          val required = CompletionRequirements.current().journeys.single { it.key.id == key }
@@ -41,7 +42,7 @@
      files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
      helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
 +    if service == 'mastodon':
-+        helpers += ['guest_https_relay.py', 'guest_multi_origin.cjs', 'guest_mastodon_worker.py', 'guest_mastodon_driver.cjs', 'guest_mastodon_phase.cjs', 'guest_mastodon_contract.cjs']
++        helpers += ['guest_owner_mail.py', 'guest_https_relay.py', 'guest_multi_origin.cjs', 'guest_mastodon_worker.py', 'guest_mastodon_driver.cjs', 'guest_mastodon_phase.cjs', 'guest_mastodon_contract.cjs']
      if service == 'wikijs':
          helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
 @@ -412,4 +415,6 @@
@@ -53,6 +54,15 @@
          binding, row, tuple(map(Path, (image, new_dir, chromium, pw, notice))), verify, save,
 --- a/qualification/runners/appliance_keycloak_case.py
 +++ b/qualification/runners/appliance_keycloak_case.py
+@@ -19,6 +19,6 @@
+
+ HOST_CODE = {
+-    'test-private-browser-transport.py': '5c798fe7d27a52417f4ec3dd545a64757e53a75a726f434fab91c0c005c9c7a0',
+-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
++    'test-private-browser-transport.py': 'c0cc1a05a4eb781c88dd63a067bca9497e6fb38643e901ecc3c5a00ca89e8d6a',
++    'tests/private-browser-transport.sh': '1dcca792dd234ed409a0249362c95631efca0cd3756cb6c25934f72eaf41a2c2',
+     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 @@ -28,5 +28,7 @@
  SEARXNG = 'searxng--workflow--web--browser'
  WIKI = 'wikijs--workflow--web--browser'
