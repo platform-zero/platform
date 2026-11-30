@@ -2,12 +2,13 @@
 // Internal, pinned host subprocess of an admitted lifecycle, not an appliance
 // launcher. No existing site/URL, operator login, generic request or export.
 const os=require('node:os');
-const {need,keys,bound,sha,source,CASE,HASH,APP}=require('./guest_ntfy_oracle.cjs');
+const {need,keys,bound,sha,source,CASE,HASH,APP,PAGE_SHA,SCRIPT_SHA}=require('./guest_ntfy_oracle.cjs');
 const {AUTH,EDGE}=require('./guest_ntfy_edge.cjs');
 const {launch,fresh}=require('./guest_multi_origin.cjs');
 const {read,save,requireEmpty}=require('./guest_ntfy_records.cjs');
 const {grant,publishIntent}=require('./guest_ntfy_publish.cjs');
 const {runNtfy}=require('./guest_ntfy_phase.cjs');
+const {routes}=require('./guest_ntfy_routes.cjs');
 const boots=['install','reboot','restore'];
 const origins=[AUTH,EDGE,APP,'https://ntfy-native.p0.home.arpa'];
 const clock=()=>Math.floor(Date.now()/1000), hash=x=>sha(JSON.stringify(x));
@@ -15,13 +16,12 @@ function phaseIntent(p,b,subject,pin) {
     bound(b);need(boots.includes(p) && (p==='install'?pin===null:typeof pin==='string' && HASH.test(pin)) &&
         keys(subject,['subscriber','nonsubscriber']) && Object.values(subject).every(s=>typeof s==='string' &&
             /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s)) && subject.subscriber!==subject.nonsubscriber,'phase-inputs');
-    return {schemaVersion:1,case:CASE,phase:p,siteId:b.siteId,installIntentSha256:b.installIntentSha256,
-        rosterSha256:b.rosterSha256,stockShellSha256:b.stockShellSha256,stockScript:b.stockScript,stockSha256:b.stockSha256,
+    return {schemaVersion:2,case:CASE,phase:p,...bound(b),readerPageSha256:PAGE_SHA,readerScriptSha256:SCRIPT_SHA,
         subscriberSubject:subject.subscriber,nonsubscriberSubject:subject.nonsubscriber,installOracleSha256:pin};
 }
 function observation(intent,pin,time) {
-    return {schemaVersion:1,phase:intent.phase,intentSha256:hash(intent),observedOracleSha256:pin,observedAt:time,
-        subscriber:'stock-marked-event',nonsubscriber:'signed-topic-refused',anonymous:'fresh-history-refused'};
+    return {schemaVersion:2,phase:intent.phase,intentSha256:hash(intent),observedOracleSha256:pin,observedAt:time,
+        subscriber:'shipped-reader-original-event',nonsubscriber:'verified-native-person-topic-403',anonymous:'empty-edge-401'};
 }
 function same(a,b) {need(JSON.stringify(a)===JSON.stringify(b),'record-mismatch');}
 // Verify the bounded lane witnesses, never the guest shutdown/isolation etc.
@@ -42,15 +42,17 @@ function check(root,phase,b,subject,pin){
     return held;
 }
 async function journey(browser,input,ask){
-    const {phase,root,binding:b,subject,installOracleSha256:pin}=input;
-    need(keys(input,['phase','root','binding','subject','installOracleSha256',...(phase==='install'?['publisher']:[])]),'unexpected-inputs');
+    const {phase,root,binding:b,subject,installOracleSha256:pin,nativeCaPem,selectedRoutesJson}=input;
+    need(keys(input,['phase','root','binding','subject','installOracleSha256','nativeCaPem','selectedRoutesJson',...(phase==='install'?['publisher']:[])]),'unexpected-inputs');
     const intent=phaseIntent(phase,b,subject,pin);
+    routes(selectedRoutesJson,b.readerRouteSha256);
+    need(typeof nativeCaPem==='string' && sha(nativeCaPem)===b.nativeCaSha256,'native-authority');
     let held=null;
-    if(phase==='install') { grant(input.publisher); requireEmpty(root); }
+    if(phase==='install') { grant(input.publisher); need(input.publisher.caPem===nativeCaPem && input.publisher.leafDerSha256===b.nativeLeafSha256,'publisher-authority'); requireEmpty(root); }
     else { held=check(root,boots[boots.indexOf(phase)-1],b,subject,pin); source(b,held,pin,clock()); }
     save(root,phase+'.intent.json',intent); // even issuer sign-ins are not replayed
-    const custody={subject,nativePassword:r=>ask(r,'native-password'),password:r=>ask(r,'issuer-password'),otp:r=>ask(r,'otp')};
-    const options={phase,binding:b,custody,held,installOracleSha256:pin};
+    const custody={subject,token:r=>ask(r,'personal-token'),password:r=>ask(r,'issuer-password'),otp:r=>ask(r,'otp')};
+    const options={phase,binding:b,caPem:nativeCaPem,custody,held,installOracleSha256:pin};
     if(phase==='install') options.install={records:root,grant:input.publisher};
     const w=await runNtfy(browser,options);
     const observed=w.observedOracleSha256, time=clock();
@@ -62,9 +64,9 @@ async function journey(browser,input,ask){
     save(root,phase+'.witness.json',observation(intent,observed,time));
     check(root,phase,b,subject,observed);
 }
-const stages=new Set(['ntfy-inputs','ntfy-original-publish','ntfy-subscriber-message','ntfy-original-oracle',
-    'ntfy-nonsubscriber-ui-denial','ntfy-nonsubscriber-history-denial','ntfy-anonymous-history-denial',
-    'ntfy-anonymous-context',...['subscriber','nonsubscriber'].flatMap(r=>['context','s256-group','stock','native-account'].map(s=>'ntfy-'+r+'-'+s))]);
+const stages=new Set(['ntfy-inputs','ntfy-original-publish','ntfy-original-oracle','ntfy-nonsubscriber-recheck',
+    'ntfy-anonymous-history-denial','ntfy-anonymous-context',...['subscriber','nonsubscriber'].flatMap(r=>
+        ['context','s256-group','reader','native-self','poll'].map(s=>'ntfy-'+r+'-'+s))]);
 async function main(){
     let stage='admission'; const send=x=>process.stdout.write(JSON.stringify(x)+'\n');
     try{
@@ -85,7 +87,7 @@ async function main(){
             }else{
                 stage='journey';
                 const input=require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
-                const recv=async()=>{const {done,value}=await input.next();need(!done && Buffer.byteLength(value)<=32768,'input-limit');return JSON.parse(value);};
+                const recv=async()=>{const {done,value}=await input.next();need(!done && Buffer.byteLength(value)<=98304,'input-limit');return JSON.parse(value);};
                 const configuration=await recv();
                 await journey(browser,configuration,async(role,op)=>{
                     send({role,op});const response=await recv();need(keys(response,['value']) && typeof response.value==='string','custody');return response.value;

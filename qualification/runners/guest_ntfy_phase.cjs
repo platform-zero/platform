@@ -1,166 +1,111 @@
 'use strict';
-// Internal host phase body. No CLI, arbitrary destination, old-site operation,
-// receipt writer or appliance launcher. The trusted lifecycle constructs a new
-// TLS-admitted context per call to withPage(role, perHopPolicy, action).
-const {APP,TOPIC,sha,need,keys,bound,source,pollReadback,refusal} = require('./guest_ntfy_oracle.cjs');
-const {AUTH,EDGE,HOME,POLL,isPoll,guard,groupLogin} = require('./guest_ntfy_edge.cjs');
-const {fresh} = require('./guest_multi_origin.cjs');
-const {publishOnce,grant} = require('./guest_ntfy_publish.cjs');
-const clock=()=>Math.floor(Date.now()/1000);
-const NATIVE=Object.freeze({subscriber:'ntfy-subscriber',nonsubscriber:'ntfy-visitor'});
-const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-
-function config({phase,binding,install,held,installOracleSha256,custody,withPage}) {
-    bound(binding);
-    need(typeof withPage==='function' && typeof custody?.password==='function' && typeof custody.otp==='function' && typeof custody.nativePassword==='function' &&
-        keys(custody.subject,['subscriber','nonsubscriber']) && Object.values(custody.subject).every(v=>typeof v==='string' && UUID.test(v)) &&
-        custody.subject.subscriber!==custody.subject.nonsubscriber,'actor-custody');
-    if (phase==='install') {
-        need(keys(install,['records','grant']) && typeof install.records==='string' && held==null && installOracleSha256==null,'install-inputs');
-        grant(install.grant); return null;
-    }
-    need(['reboot','restore'].includes(phase) && install==null,'read-only-phase');
-    return source(binding,held,installOracleSha256,clock());
+// Actual appliance product surface: Caddy's GROUP-protected private reader,
+// not ntfy's upstream SPA. This module never issues a topic fetch itself.
+const {APP,TOPIC,PAGE_SHA,SCRIPT_SHA,sha,need,bound,source,pollReadback,refusal}=require('./guest_ntfy_oracle.cjs');
+const {HOME,POLL,SCRIPT,guard,groupLogin,groupProof}=require('./guest_ntfy_edge.cjs');
+const {readerContext}=require('./guest_ntfy_context.cjs');
+const {publishOnce,grant,verifyPerson}=require('./guest_ntfy_publish.cjs');
+const now=()=>Math.floor(Date.now()/1000);
+const DENIED='Access refused or session expired.';
+const CSP="default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+async function bytes(r,max){
+    need(r && !r.fromServiceWorker() && !r.request().redirectedFrom() && !(await r.headerValue('location')),'unexpected-response');
+    need(!await r.finished(),'response-incomplete');
+    const size=(await r.request().sizes()).responseBodySize;need(Number.isSafeInteger(size) && size>=0 && size<=max,'response-limit');
+    const data=await r.body();need(data.length<=max,'response-limit');return data;
 }
-async function bytes(r,max) {
-    need(r && !r.request().redirectedFrom() && !(await r.headerValue('location')),'unexpected-redirect');
-    // Use the completed stock request. No second fetch of the original data.
-    // A size claim alone is not evidence; check the actual bytes as well.
-    const err=await r.finished(); need(!err,'response-incomplete');
-    const size=(await r.request().sizes()).responseBodySize;
-    need(Number.isSafeInteger(size) && size>=0 && size<=max,'response-limit');
-    const b=await r.body(); need(b.length<=max,'response-limit'); return b;
+async function security(r){
+    need(await r.headerValue('content-security-policy')===CSP && await r.headerValue('cache-control')==='no-store' &&
+        await r.headerValue('referrer-policy')==='no-referrer' && await r.headerValue('x-content-type-options')==='nosniff','reader-policy');
 }
-async function stock(page,b) {
-    const [js,doc]=await Promise.all([page.waitForResponse(r=>r.url()===APP+b.stockScript &&
-        r.request().resourceType()==='script' && r.request().method()==='GET' && r.request().frame()===page.mainFrame()),
-        page.goto(HOME,{waitUntil:'domcontentloaded'})]);
-    need(doc?.status()===200 && page.url()===HOME && !doc.request().redirectedFrom() && js.status()===200 &&
-        sha(await bytes(doc,256<<10))===b.stockShellSha256 && sha(await bytes(js,12<<20))===b.stockSha256,'not-stock-ui');
-    const tags=await page.locator('script[src]').evaluateAll(nodes=>nodes.map(n=>n.src));
-    need(tags.filter(url=>url===APP+b.stockScript).length===1,'not-stock-ui');
-    await page.getByRole('button',{name:'Subscribe to topic',exact:true}).waitFor({state:'visible'});
+async function openReader(page){
+    const [script,doc]=await Promise.all([page.waitForResponse(r=>r.url()===SCRIPT && r.request().resourceType()==='script' &&
+        r.request().method()==='GET' && r.request().frame()===page.mainFrame()),page.goto(HOME,{waitUntil:'load'})]);
+    need(doc?.url()===HOME && doc.status()===200 && page.url()===HOME && script.status()===200 &&
+        await doc.headerValue('content-type')==='text/html; charset=utf-8' && await script.headerValue('content-type')==='text/javascript; charset=utf-8' &&
+        sha(await bytes(doc,4096))===PAGE_SHA && sha(await bytes(script,8192))===SCRIPT_SHA,'not-shipped-reader');
+    await security(doc);await security(script);
+    const form=page.locator('form#poll[autocomplete="off"]');
+    const topic=form.getByLabel('Topic',{exact:true}), field=form.locator('input#token[type="password"][autocomplete="off"]');
+    const submit=form.getByRole('button',{name:'Read cached messages',exact:true});
+    const result=page.locator('pre#result[aria-live="polite"]');
+    need(await page.getByRole('heading',{name:'Private notifications',exact:true}).isVisible() &&
+        await page.locator('script').count()===1 && await page.locator('script[defer][src="/p0-ntfy-client.js"]').count()===1 &&
+        await topic.isVisible() && await field.isVisible() && await submit.isVisible() &&
+        await field.inputValue()==='' && await topic.inputValue()==='' && await result.textContent()==='','reader-dom');
+    return {topic,field,submit,result};
 }
-async function account(page,role) {
-    // A successful native self-read from the SAME app context, independent of
-    // the edge group. Inspect only the native self identity, not a session file.
-    // No app API token is given to JS, attached by route(), or put in storage.
-    need(page.url()===HOME || page.url()===APP+'/'+TOPIC,'native-account-origin');
-    const actual=await page.evaluate(async origin=>{
-        if (location.origin!==origin) return null;
-        const res=await fetch('/v1/account',{method:'GET',redirect:'error',credentials:'same-origin',
-            cache:'no-store',signal:AbortSignal.timeout(10000)});
-        if (res.status!==200 || res.url!==origin+'/v1/account' || !res.headers.get('Content-Type')?.startsWith('application/json')) return null;
-        const reader=res.body.getReader(), decoder=new TextDecoder(); let n=0, text='';
-        for (;;) {
-            const chunk=await reader.read(); if (chunk.done) break;
-            n+=chunk.value.byteLength; if(n>32768){await reader.cancel();return null;}
-            text+=decoder.decode(chunk.value,{stream:true});
-        }
-        const self=JSON.parse(text+decoder.decode());
-        return self.role==='user' && ['ntfy-subscriber','ntfy-visitor'].includes(self.username) ? self.username : null;
-    },APP);
-    need(actual===NATIVE[role], 'wrong-native-actor');
+async function poll(page,controls,g,role,token,original,sessionPin,checkInitiator){
+    const {topic,field,submit,result}=controls;
+    need(page.url()===HOME && await result.textContent()==='' && await field.inputValue()==='','stale-reader');
+    await topic.fill(TOPIC);
+    // Lock navigation BEFORE the password field receives the only personal
+    // secret in this context. Do not supply Authorization to fetch or route().
+    g.armPoll(sha(token));await field.fill(token);
+    const [r]=await Promise.all([page.waitForResponse(res=>{
+        const q=res.request();return res.url()===POLL && q.method()==='GET' && q.resourceType()==='fetch' &&
+            !q.isNavigationRequest() && q.frame()===page.mainFrame() && !q.redirectedFrom();
+    }),submit.click()]);
+    g.spent();checkInitiator();
+    const edge=(await page.context().cookies(APP)).filter(c=>c.name==='_p0v3_edge');
+    const cookies=(await r.request().headerValue('cookie')??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith('_p0v3_edge='));
+    need(edge.length===1 && cookies.length===1 && edge[0].value && sha(edge[0].value)===sessionPin && cookies[0]==='_p0v3_edge='+edge[0].value &&
+        page.url()===HOME && await field.inputValue()==='' && await r.request().headerValue('authorization')==='Bearer '+token,'poll-binding');
+    await security(r);
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(await bytes(r,role==='subscriber'?1<<20:512));
+    if(role==='subscriber'){
+        need(r.status()===200,'subscriber-not-admitted');pollReadback(text,original,now());
+    }else refusal(role,r.status(),text);
+    // The stock product script sets pre.textContent asynchronously after reading
+    // the bounded stream. Wait for a transition from the checked empty state;
+    // never compare against text injected into the document by the runner.
+    await page.waitForFunction(()=>document.getElementById('result')?.textContent.length>0);
+    const expected=role==='subscriber'?text:DENIED;
+    need(await result.isVisible() && await result.textContent()===expected &&
+        (await result.innerText()).trimEnd()===expected.trimEnd(),'reader-result');
+    const html=await page.content(),body=await page.locator('body').textContent();
+    const saved=await page.context().storageState({indexedDB:true});
+    need(await field.inputValue()==='' && !html.includes(token) && !body.includes(token) &&
+        page.url()===HOME && await page.evaluate(()=>sessionStorage.length===0 && localStorage.length===0) &&
+        !saved.origins.some(o=>o.origin===APP) && !JSON.stringify(saved).includes(token),'personal-custody');
+    if(role==='nonsubscriber')need([html,body].every(s=>![original.id,original.message,original.message.slice(-33,-1)].some(x=>s.includes(x))),'denial-disclosure');
 }
-async function form(page) {
-    await page.getByRole('button',{name:'Subscribe to topic',exact:true}).click();
-    const dialog=page.getByRole('dialog'); await dialog.waitFor({state:'visible'});
-    // Default same server only; no "different server", credential field,
-    // test-written subscription DB, OS notification, push or subscribe API.
-    const topic=dialog.getByRole('textbox',{name:/^Topic name$/i});
-    need(await topic.inputValue()==='', 'topic-form'); await topic.fill(TOPIC);
-    return dialog.getByRole('button',{name:'Subscribe',exact:true});
-}
-function observed(page,r) {
-    const q=r.request(); return q.method()==='GET' && !q.isNavigationRequest() && q.frame()===page.mainFrame() && !q.redirectedFrom();
-}
-async function receive(page,original) {
-    const go=await form(page);
-    const [poll]=await Promise.all([page.waitForResponse(r=>observed(page,r) && isPoll(new URL(r.url()))),go.click()]);
-    need(poll.status()===200,'subscriber-not-admitted');
-    pollReadback((await bytes(poll,1<<20)).toString('utf8'),original,clock());
-    await page.waitForURL(APP+'/'+TOPIC);
-    const body=page.getByRole('main').getByText(original.message,{exact:true});
-    await body.waitFor({state:'visible'});
-    need(await body.count()===1 && (await body.innerText())===original.message,'marked-message-not-rendered');
-}
-async function nonsubscriber(page,original) {
-    const go=await form(page);
-    const [check]=await Promise.all([page.waitForResponse(r=>r.url()===APP+'/'+TOPIC+'/auth' && observed(page,r)),go.click()]);
-    refusal('nonsubscriber',check.status(),(await bytes(check,512)).toString('utf8'));
-    // Refused at the actual subscription prompt. A hidden element or timeout
-    // by itself cannot establish this denial. Then address the known history.
-    await page.getByRole('dialog').waitFor({state:'visible'});
-    const html=await page.content(), text=await page.locator('body').textContent();
-    const nonce=original.message.slice(-33,-1);
-    need(typeof text==='string' && [html,text].every(s=>![original.message,nonce,original.id].some(x=>s.includes(x))),'denial-disclosure');
-    await account(page,'nonsubscriber'); // still signed in, not logged out by rejection
-}
-async function deniedPoll(page,role) {
+async function anonymous(page){
     const r=await page.goto(POLL,{waitUntil:'domcontentloaded'});
-    need(r?.url()===POLL && page.url()===POLL,'denial-redirect');
-    refusal(role,r.status(),(await bytes(r,512)).toString('utf8'));
+    need(r?.url()===POLL && page.url()===POLL && r.request().isNavigationRequest() && r.request().frame()===page.mainFrame() &&
+        r.request().method()==='GET' && !await r.request().headerValue('cookie') &&
+        !await r.request().headerValue('authorization'),'anonymous-custody');
+    await security(r);refusal('anonymous',r.status(),(await bytes(r,512)).toString('utf8'));
 }
-
-async function ntfyPhase(options) {
-    // Sanitize any Playwright/HTTP/FS exception at the only public boundary.
-    // Never let callers log a request, locator, message, subject or file path.
+async function runNtfy(browser,{phase,binding:b,caPem,install,held,installOracleSha256,custody}){
     let stage='inputs';
-    try {
-        let held=config(options);
-        const {phase,binding,install,custody,withPage}=options;
+    try{
+        bound(b);need(typeof caPem==='string' && sha(caPem)===b.nativeCaSha256,'native-trust');
+        if(phase==='install'){need(held==null && installOracleSha256==null && !!install,'install-inputs');grant(install.grant);}
+        else{need(['reboot','restore'].includes(phase) && install==null,'read-only-phase');source(b,held,installOracleSha256,now());}
         const seen=new Set();
-        for (const role of ['subscriber','nonsubscriber','anonymous']) {
-            stage=role+'-context'; const g=guard(role); let completed=false;
-            await withPage(role,g.policy,async page=>{
-                const ctx=page.context(); const state=await ctx.storageState({indexedDB:true});
-                ctx.on('request',r=>g.observe(r.url(),r.method()));
-                await page.routeWebSocket('**/*',ws=>{g.blockedSocket(ws.url());return ws.close();});
-                need(!seen.has(ctx) && page.url()==='about:blank' && ctx.pages().length===1 &&
-                    state.cookies.length===0 && state.origins.length===0,'actor-not-fresh'); seen.add(ctx);
-                if (role!=='anonymous') {
-                    stage=role+'-s256-group'; await groupLogin(page,role,custody,g);
-                    stage=role+'-stock'; await stock(page,binding);
-                    stage=role+'-native-account'; await account(page,role);
+        for(const role of ['subscriber','nonsubscriber','anonymous']){
+            const g=guard(role);stage=role+'-context';
+            await readerContext(browser,g,async(page,clean,watchPoll)=>{
+                const ctx=page.context(), state=await ctx.storageState({indexedDB:true});
+                need(!seen.has(ctx) && page.url()==='about:blank' && ctx.pages().length===1 && !state.cookies.length && !state.origins.length,'actor-not-fresh');seen.add(ctx);
+                if(role==='anonymous'){stage='anonymous-history-denial';await anonymous(page);g.denied();return;}
+                stage=role+'-s256-group';const sessionPin=await groupLogin(page,role,custody,g);
+                stage=role+'-reader';const controls=await openReader(page);clean();
+                stage=role+'-native-self';const token=await custody.token(role);await verifyPerson(b,caPem,role,token);
+                if(role==='subscriber' && phase==='install'){
+                    clean();stage='original-publish';held=await publishOnce(phase,install.records,b,install.grant);
                 }
-                if (role==='subscriber') {
-                    if (phase==='install') {
-                        g.clean(); // refuse known unsafe UI traffic before the irreversible send
-                        stage='original-publish'; held=await publishOnce(phase,install.records,binding,install.grant);
-                    }
-                    stage='subscriber-message'; await receive(page,held.original);
-                } else {
-                    if (role==='nonsubscriber') {
-                        stage='nonsubscriber-ui-denial'; await nonsubscriber(page,held.original);
-                    }
-                    stage=role+'-history-denial'; await deniedPoll(page,role);
+                stage=role+'-poll';await poll(page,controls,g,role,token,held.original,sessionPin,await watchPoll());clean();
+                if(role==='nonsubscriber'){
+                    // Same token still authenticates the ordinary user on the
+                    // original native route; the same edge session is still admitted.
+                    stage='nonsubscriber-recheck';await verifyPerson(b,caPem,role,token);g.recheck();need(await groupProof(page,role,custody)===sessionPin,'changed-group-session');
                 }
-                completed=true;
             });
-            g.clean(); need(completed, 'missing-actor');
         }
-        stage='original-oracle'; const pin=sha(JSON.stringify(held)); source(binding,held,pin,clock());
-        need(seen.size===3 && (phase==='install' || pin===options.installOracleSha256),'original-oracle');
-        // Return private INSTALL state only to the fsyncing phase controller;
-        // later phases can compare a pin, never create/rewrite source state.
-        return phase==='install' ? {installOracle:held,observedOracleSha256:pin} : {observedOracleSha256:pin};
-    } catch { throw Error('ntfy-'+stage); }
+        stage='original-oracle';const pin=sha(JSON.stringify(held));source(b,held,phase==='install'?pin:installOracleSha256,now());
+        need(seen.size===3,'actor-count');return phase==='install'?{installOracle:held,observedOracleSha256:pin}:{observedOracleSha256:pin};
+    }catch{throw Error('ntfy-'+stage);}
 }
-// Integration entry point. The parent has already admitted the immutable release,
-// empty-NSS rejection, CA/leaf pins, Playwright binary and no-NIC relay. Native
-// Basic is handled by Chromium's origin-scoped HTTP challenge responder, NOT by
-// the SPA (in particular never the v2.35 SPA's stored user/WS URL credential).
-// Do not broaden fresh()'s Authorization guard if this mode fails natively.
-async function runNtfy(browser,options) {
-    async function withPage(role,policy,action) {
-        const scoped = {newContext:async settings=>{
-            if (role==='anonymous') return browser.newContext(settings);
-            const password=await options.custody.nativePassword(role);
-            need(Object.hasOwn(NATIVE,role) && typeof password==='string' && /^[a-f0-9]{64}$/.test(password),'native-custody');
-            return browser.newContext({...settings,httpCredentials:{origin:APP,username:NATIVE[role],password,send:'unauthorized'}});
-        }};
-        return fresh(scoped,[AUTH,EDGE,APP],AUTH,policy,action);
-    }
-    return ntfyPhase({...options,withPage});
-}
-module.exports={runNtfy,config,receive,nonsubscriber,deniedPoll,account,stock};
+module.exports={runNtfy,openReader,poll,anonymous,CSP};

@@ -14,13 +14,16 @@ function keys(obj, names) {
     return obj !== null && typeof obj === 'object' && !Array.isArray(obj) &&
         Object.keys(obj).length === names.length && names.every(k => Object.hasOwn(obj, k));
 }
+const PAGE_SHA='f0c8d0384404eb0782501c5035f1821def37383fa71e53f66b3ffd010a4cbaf1';
+const SCRIPT_SHA='8cb36174af0c77d4813a14d7a1c9749fd5b5b4e55671161ae0e67ca4e81d8683';
 function bound(b) {
-    need(keys(b, ['siteId','installIntentSha256','rosterSha256','stockShellSha256','stockScript','stockSha256']) &&
-        typeof b.siteId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(b.siteId) &&
-        [b.installIntentSha256,b.rosterSha256,b.stockShellSha256,b.stockSha256].every(h => typeof h === 'string' && HASH.test(h)) &&
-        typeof b.stockScript === 'string' && b.stockScript.length <= 180 &&
-        /^\/(?:static|assets)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js$/.test(b.stockScript), 'source-binding');
-    return b;
+    const pins=['installIntentSha256','rosterSha256','readerRouteSha256','nativeCaSha256',
+        'nativeLeafSha256','subscriberTokenSha256','nonsubscriberTokenSha256'];
+    need(keys(b,['siteId',...pins]) && typeof b.siteId==='string' &&
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(b.siteId) &&
+        pins.every(k=>typeof b[k]==='string' && HASH.test(b[k])) &&
+        b.subscriberTokenSha256!==b.nonsubscriberTokenSha256,'source-binding');
+    return {siteId:b.siteId,...Object.fromEntries(pins.map(k=>[k,b[k]]))};
 }
 function event(e, now) {
     need(e && e.event === 'message' && e.topic === TOPIC && typeof e.id === 'string' &&
@@ -32,9 +35,8 @@ function event(e, now) {
     return {event:'message', topic:TOPIC, id:e.id, time:e.time, expires:e.expires, message:e.message};
 }
 function oracle(b, e, now) {
-    bound(b);
-    return {schemaVersion:1, case:CASE, siteId:b.siteId, installIntentSha256:b.installIntentSha256,
-        rosterSha256:b.rosterSha256, stockShellSha256:b.stockShellSha256, stockScript:b.stockScript, stockSha256:b.stockSha256, original:event(e, now)};
+    return {schemaVersion:2, case:CASE, readerPageSha256:PAGE_SHA, readerScriptSha256:SCRIPT_SHA,
+        ...bound(b), original:event(e, now)};
 }
 // A receipt-linked original INSTALL pin, not a digest supplied by the same
 // readback that is being tested. A later boot has no write capability.
@@ -60,13 +62,12 @@ function pollReadback(text, expected, now) {
 function refusal(role, status, text) {
     // A stale credential, GROUP redirect or blocked network request is not an
     // authenticated ACL refusal. Only the anonymous route may stop at the edge.
-    need((role === 'nonsubscriber' && status === 403 || role === 'anonymous' && [401,403].includes(status)) &&
-        typeof text === 'string' && Buffer.byteLength(text) <= 512, 'denial-status');
-    if (role === 'anonymous' && text.trim() === '') return;
+    if (role==='anonymous') { need(status===401 && text==='','anonymous-edge-refusal'); return; }
+    need(role==='nonsubscriber' && status===403 && typeof text==='string' && Buffer.byteLength(text)<=512,'denial-status');
     // Permit only the stock literal error envelope, no extra fields, escaped
     // values, duplicate keys, HTML, private event or extra record next to it.
     const allowed = [ `"code":${status}01`, `"http":${status}`, `"error":"${status === 401 ? 'unauthorized' : 'forbidden'}"` ];
     const parts = /^\s*\{([^{}]*)\}\s*$/.exec(text)?.[1].split(',').map(s => s.trim().replace(/\s*:\s*/, ':'));
     need(parts?.length === 3 && allowed.every(s => parts.includes(s)), 'denial-body');
 }
-module.exports = {APP,TOPIC,TTL,CASE,HASH,MARK,sha,need,keys,bound,event,oracle,source,pollReadback,refusal};
+module.exports = {APP,TOPIC,TTL,CASE,HASH,MARK,PAGE_SHA,SCRIPT_SHA,sha,need,keys,bound,event,oracle,source,pollReadback,refusal};
