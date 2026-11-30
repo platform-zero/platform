@@ -248,6 +248,14 @@ def execute_appliance_browser(*args):
 
 
 def main():
+    import sys
+    if sys.argv[1:2] == ['--guest-phase']:
+        import runpy
+        try:
+            runpy.run_path(str(Path(__file__).with_name('guest_erpnext_host.py')))['worker'](sys.argv[2:],sys.stdin.buffer)
+        except (Exception, KeyboardInterrupt):
+            raise SystemExit('ERP phase refused; retain attempt without replay') from None
+        return
     from a09_business import decode, private, save
     parser = argparse.ArgumentParser()
     parser.add_argument('--request', required=True); parser.add_argument('--result', required=True)

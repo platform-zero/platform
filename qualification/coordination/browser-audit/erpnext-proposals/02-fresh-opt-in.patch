@@ -8,7 +8,7 @@
      rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
      p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
      p.add_argument('output', type=Path, help='new file in a trusted local directory')
-@@ -38,9 +39,9 @@
+@@ -38,12 +39,14 @@
          p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
      version = 'V2' if a.private_owner_mail else 'V1'
      mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
@@ -20,6 +20,11 @@
          if not a.private_owner_mail or len(set(people + [a.owner_login])) != len(roles) + 1 or any(
                  not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
              p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
++        if a.erp_roster and re.search(rb'(?m)^(?:P0-COMMISSION-|erp-|wiki-|seafile-|owner-|qbittorrent=)',terms):
++            p.error('mixed ERP roster')
+         mail += ''.join(f'{kind}-{role}={user}\n' for role,user in zip(roles, people))
+     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
+     if len(record) > 49152:
 --- a/image/guest/site-commission.sh
 +++ b/image/guest/site-commission.sh
 @@ -24,7 +24,7 @@
@@ -49,7 +54,15 @@
          else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
          for field in "${roles[@]}"; do
              line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
-@@ -83,6 +84,13 @@
+@@ -48,6 +49,7 @@
+             seen[$value]=1; people[$kind-$field]=$value; ((++terms_start))
+         done
+     fi
++    if [[ $erp_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|erp-|wiki-|seafile-|owner-|qbittorrent=)' >/dev/null; then fail 'mixed ERP roster'; fi
+     tail -n +"$terms_start" -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
+     if tail -n +"$terms_start" -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
+     tail -n +"$terms_start" -- "$1" | grep -aE '[^[:space:]]' >/dev/null || fail 'missing Planka terms text'
+@@ -83,6 +85,13 @@
      [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
      if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
      if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
@@ -63,7 +76,7 @@
      if [[ $seafile_roster == enrolled ]]; then
          templates=$(dirname -- "$requirements")/site-seafile-templates
          [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
-@@ -105,6 +113,8 @@
+@@ -105,6 +114,8 @@
              owner-login) printf %s "$login";; owner-email) printf %s "$email";;
              wiki-roster) printf %s "$wiki_roster";;
              wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
