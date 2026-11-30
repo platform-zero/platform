@@ -21,3 +21,12 @@
 
 - `python3 -IB qualification/coordination/browser-audit/jupyterhub_controls.py -v` → **exit 1, 2 passed / 3 failed**. With synthetic setup and no browser, the actual Hub adapter rejects visible protected output and advances on a sample 403. It **also advances** on 503, redirect to login, and a saved `155\n` rather than `55\n`. Tests stop at the next actor; no receipt. These are failing rejection controls for the proposed shared fix, not product observations.
 - `python3 -IB qualification/runners/test_home_phase_hub_predecessor.py -v` → **exit 0, 4 passed** (legacy original-source, custody and file controls).
+
+### Follow-up: shared adapter proposal, not integrated
+
+[`proposals/jupyterhub.patch`](proposals/jupyterhub.patch) binds a single UI save to the same main-frame PUT, acknowledgment, path, cell ID/count and protected file. It reopens in a fresh page and compares the browser-loaded model **and** the one visible code cell in the selected tab's panel. Saved output must be one stdout stream equal to `55\n`; stderr, substrings and extra outputs fail. The outsider must be visible as the signed-in subject both at Hub home and on a direct main-frame 403 document for Alice's exact file with a visible Forbidden heading. No anonymous redirect, 5xx or blank page qualifies.
+
+- Unpatched: `python3 -IB qualification/coordination/browser-audit/jupyterhub_controls.py -v HubControls` → **exit 1** (9 tests, 9 failing assertions including subtests; original 503/login/`155` reproducers still red).
+- Proposed: `sh qualification/coordination/browser-audit/jupyterhub_check_patch.sh` → **exit 0**. Applies only to temporary source copies: **11/11 adapter controls and 4/4 predecessor controls passed**. The latter's synthetic positive fixture gains the mandatory stream `name`. No browser, notebook code, Hub or appliance was run.
+
+**Coordinator impact:** re-pin all four closures together if accepted: Hub WEB uses the adapter directly; Notebook WEB delegates; Hub NATIVE and Notebook NATIVE import its original-source and `native_file` checks. No oracle schema, standalone route, identity or admission change. **Product decisions OPEN.** Actual login, the signed 403 layout, Lab tab/panel markup, stdout MIME, save/read traffic and Bob's isolation/retirement still need authorized evidence; incompatible UI must fail closed, not relax the assertions.
