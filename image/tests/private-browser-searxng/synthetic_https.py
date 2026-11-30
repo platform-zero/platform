@@ -112,7 +112,7 @@ def serve(ctx, db, helper):
                 if path == '/search' and q.get('q') == ['otter']:
                     if q.get('format') == ['csv']:
                         return self.send(200 if fault[0] == 'csv' or (fault[0] == 'csv-post' and self.command == 'POST') else 403,
-                                         '<p>CSV refused</p>')
+                                         'Forbidden')  # synthetic refusal, not upstream provenance
                     with sqlite3.connect(db) as conn:
                         rows = conn.execute('select title,url from documents where documents match ?', ('otter',)).fetchall()
                     return self.send(body=''.join('<article><h3><a href="%s">%s</a></h3></article>' % (html.escape(u), html.escape(t)) for t, u in rows))
