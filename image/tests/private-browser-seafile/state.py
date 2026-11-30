@@ -1,5 +1,4 @@
 """Native site materialization, source commitments, read-only recovery checks."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,9 +6,9 @@ import re
 import secrets
 import shutil
 import ssl
-import stat
 from admission import BUNDLE, REPO, need, digest, sha
 from engine import run, SITE, TOOLS, PREFIX
+from stopped_tree import tree  # component's stopped-state commitment
 
 ROLES=('owner','reader','outsider')
 LOGINS=('labowner','filesreader','filesoutsider')
@@ -103,18 +102,3 @@ def verified_credentials(raw,p):
         need((sub,login,email) in want and enabled is True and verified is True and actions==0 and
              [c[0] for c in creds]==['otp','password'] and all(re.fullmatch('[a-f0-9]{64}',c[1]) for c in creds),'native-credential-state');want.remove((sub,login,email))
     need(not want,'original-subjects');return sha(raw)
-
-
-def tree(path):
-    # Offline, stopped volumes only. Streaming commitment includes names, modes,
-    # ownership, link targets and bytes, not mutable timestamps. Never follow links.
-    h=hashlib.sha256()
-    for p in sorted(path.rglob('*')):
-        s=p.lstat();v=s.st_mode
-        if stat.S_ISREG(v):value=digest(p)
-        elif stat.S_ISDIR(v):value='dir'
-        elif stat.S_ISLNK(v):value=os.readlink(p)
-        elif stat.S_ISSOCK(v) and 'seafile-rpc' in p.parts:value='socket'
-        else:raise ValueError('unexpected-site-inode')
-        h.update(json.dumps([p.relative_to(path).as_posix(),v,s.st_uid,s.st_gid,value],ensure_ascii=True).encode()+b'\n')
-    return h.hexdigest()
