@@ -142,7 +142,8 @@ class SogoOriginalUiSourceTest(TestCase):
                 requiredAssertions=sorted(web['ASSERTIONS'] | web['RESTORE']))
             request = dict(schemaVersion=1, invocation=invocation, context=context, sourceOracle=original,
                            artifactDirectory=directory, url='https://groupware.datamancy.net/')
-            with patch.object(web['feature'], 'stopped_source') as stopped, patch.object(web['feature'], 'observed_client') as client:
+            feature = web['legacy_modules']()[-1]
+            with patch.object(feature, 'stopped_source') as stopped, patch.object(feature, 'observed_client') as client:
                 with self.assertRaises(ValueError):
                     web['execute'](request)
                 stopped.assert_called_once_with(context, original)

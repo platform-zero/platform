@@ -1,0 +1,264 @@
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestSogoRoster.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestSogoRoster.kt
+new file mode 100644
+--- /dev/null
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestSogoRoster.kt
+@@ -0,0 +1,37 @@
++package net.datamancy.platform
++
++import kotlinx.serialization.json.*
++
++/** Alternative BOOTSTRAP inputs only; the ordinary site keeps the empty SQL and mail directories. */
++internal object GuestSogoRoster {
++    fun available(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
++        fs.any { it.product == "sogo" && it.id == "private-sogo-mail-groupware" && it.revision == 2 }
++
++    fun templates(base: Map<String,String>): Map<String,String> {
++        val sql = base.getValue("sogo-setup.sql")
++        val seed = Json.parseToJsonElement(base.getValue("mail-seed.json")).jsonArray
++        require(sql.endsWith("GRANT SELECT ON users TO sogo;\n") && "INSERT INTO" !in sql &&
++            base.getValue("mail-users.json") == "{}" && seed.none { it.jsonObject["method"] == JsonPrimitive("x:Account/set") })
++        val people = mapOf("groupwriter" to "sogo-owner", "groupvisitor" to "sogo-outsider")
++        val rights = listOf("authenticate", "imapAuthenticate", "imapCapability", "imapId", "imapList", "imapLsub",
++            "imapNamespace", "imapSelect", "imapExamine", "imapStatus", "imapSearch", "imapSort", "imapFetch",
++            "imapCreate", "imapAppend", "imapStore", "imapSubscribe", "imapThread", "imapMyRights")
++        val accounts = buildJsonObject {
++            put("method", "x:Account/set"); putJsonObject("arguments") { putJsonObject("create") {
++                for (user in people.keys) putJsonObject(user) {
++                    put("@type", "User"); put("name", user); put("domainId", "#domain")
++                    putJsonObject("credentials") { putJsonObject("0") { put("@type", "Password"); put("secret", "@password:$user") } }
++                    putJsonObject("roles") { put("@type", "User") }
++                    putJsonObject("permissions") { put("@type", "Replace"); putJsonObject("enabledPermissions") { rights.forEach { put(it,true) } } }
++                    putJsonObject("quotas") { put("maxDiskQuota",4194304); put("maxEmails",16) }
++                }
++            } }
++        }
++        // Same per-person secret, independently encoded for the two native verifiers. No pgcrypto or SQL grant.
++        return mapOf("mail-users.json" to JsonObject(people.mapValues { (_,slot) -> JsonPrimitive("{{p0:hex:$slot}}") }).toString(),
++            "mail-seed.json" to JsonArray(seed + accounts).toString(),
++            "sogo-setup.sql" to sql + people.entries.joinToString("") { (user,slot) ->
++                "INSERT INTO users (c_uid,c_name,c_password,c_cn,mail) VALUES ('$user','$user','{{p0:bcrypt:$slot}}','$user','$user@p0.home.arpa');\n"
++            })
++    }
++}
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -154,6 +154,13 @@
+                         Files.writeString(team.resolve(name), text)
+                     }
+                 }
++                if (GuestSogoRoster.available(boot)) {
++                    val roster = Files.createDirectory(stage.resolve("site-sogo-templates"))
++                    for ((name,text) in GuestSogoRoster.templates(contents)) {
++                        require(name in contents)
++                        Files.writeString(roster.resolve(name),text)
++                    }
++                }
+                 if (GuestSeafileRoster.available(boot)) {
+                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
+                     for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+@@ -44,7 +44,8 @@
+                 "mailserver" -> mapOf(
+                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
+                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
+-                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments)),
++                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments),
++                        GuestSogoRoster.available(fragments)),
+                     "mail-generation" to hex("mail-generation") + "\n",
+                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
+                     // Stalwart can serve its native listeners with no accounts.
+diff --git a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+--- a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
++++ b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+@@ -37,8 +37,8 @@
+         .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
+
+     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
+-        seafileRosterCapable: Boolean = false): String {
+-        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable))
++        seafileRosterCapable: Boolean = false, sogoRosterCapable: Boolean = false): String {
++        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || sogoRosterCapable))
+         // Keep native provisioning, response checks and durable fences verbatim.
+         // Narrow the compatibility script's fixture import to the empty directory.
+         val script = bootstrapScript()
+@@ -51,7 +51,8 @@
+             require(historical in hashing)
+             val allowed = listOfNotNull("{'mailbox', 'sender'}",
+                 "{'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}".takeIf { wikiRosterCapable },
+-                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable })
++                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable },
++                "{'groupwriter', 'groupvisitor'}".takeIf { sogoRosterCapable })
+             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
+                 else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
+             return before + start + "    if users != {} and ($refused):\n" +
+diff --git a/image/build-debian13.sh b/image/build-debian13.sh
+--- a/image/build-debian13.sh
++++ b/image/build-debian13.sh
+@@ -60,10 +60,11 @@
+     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
+     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+ done < "$bundle/inputs.tsv"
+-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
++for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-sogo-templates; do
+     [[ -d $bundle/$alternate ]] || continue
+     [[ ! -L $bundle/$alternate ]]
+     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
++    if [[ $alternate == site-sogo-templates ]]; then names=(mail-seed.json mail-users.json sogo-setup.sql); fi
+     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
+     for name in "${names[@]}"; do
+         [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
+diff --git a/image/commission-policy.py b/image/commission-policy.py
+--- a/image/commission-policy.py
++++ b/image/commission-policy.py
+@@ -17,6 +17,7 @@
+     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
+     rosters = p.add_mutually_exclusive_group()
+     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
++    rosters.add_argument('--sogo-private-drafts', action='store_true', help='fresh site: two ordinary SQL users and distinct private draft mailboxes; no verification delivery')
+     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
+     p.add_argument('output', type=Path, help='new file in a trusted local directory')
+@@ -38,6 +39,10 @@
+         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
+     version = 'V2' if a.private_owner_mail else 'V1'
+     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
++    if a.sogo_private_drafts:
++        if a.private_owner_mail or a.owner_login in {'groupwriter','groupvisitor'} or a.owner_email in {'groupwriter@p0.home.arpa','groupvisitor@p0.home.arpa'}:
++            p.error('SOGo draft people must be separate from the site owner and delivery readers')
++        version, mail = 'SOGO1', 'sogo=private-drafts\n'
+     if a.wiki_roster or a.seafile_roster:
+         kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
+             'seafile','V4',('reader','outsider'),a.seafile_roster)
+diff --git a/image/guest/site-commission.sh b/image/guest/site-commission.sh
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -24,7 +24,7 @@
+     {
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SOGO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
+@@ -33,7 +33,12 @@
+     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
+     # An opt-in is a versioned field, never inferred from an address or notice text.
+     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
+-    if [[ $line1 != P0-COMMISSION-V1 ]]; then
++    sogo_roster=off
++    if [[ $line1 == P0-COMMISSION-SOGO1 ]]; then
++        [[ $(awk 'NR==5 {print;exit}' "$1") == sogo=private-drafts && $login != groupwriter && $login != groupvisitor &&
++            $email != groupwriter@p0.home.arpa && $email != groupvisitor@p0.home.arpa ]] || fail 'invalid SOGo disposable people choice'
++        terms_start=6; sogo_roster=enrolled
++    elif [[ $line1 != P0-COMMISSION-V1 ]]; then
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+     fi
+@@ -83,6 +88,13 @@
+     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
++    if [[ $sogo_roster == enrolled ]]; then
++        templates=$(dirname -- "$requirements")/site-sogo-templates
++        [[ -d $templates && ! -L $templates ]] || fail 'release lacks SOGo roster'
++        for name in mail-seed.json mail-users.json sogo-setup.sql; do
++            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete SOGo roster'
++        done
++    fi
+     if [[ $seafile_roster == enrolled ]]; then
+         templates=$(dirname -- "$requirements")/site-seafile-templates
+         [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
+@@ -103,6 +115,9 @@
+     if [[ $1 == value ]]; then
+         case $3 in
+             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
++            sogo-roster) printf %s "$sogo_roster";;
++            sogo-owner|sogo-outsider) [[ $sogo_roster == enrolled ]] || fail 'no SOGo roster';
++                if [[ $3 == sogo-owner ]]; then printf groupwriter; else printf groupvisitor; fi;;
+             wiki-roster) printf %s "$wiki_roster";;
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
+             seafile-roster) printf %s "$seafile_roster";;
+diff --git a/image/guest/site-render.sh b/image/guest/site-render.sh
+--- a/image/guest/site-render.sh
++++ b/image/guest/site-render.sh
+@@ -91,7 +91,14 @@
+ for name in "${names[@]}"; do source_dir[$name]=$templates; done
+ if present "$site/commission.policy"; then
+     mail=$("$policy_helper" value "$site" owner-mail)
+-    if [[ $mail == private-delivery ]]; then
++    if [[ $("$policy_helper" value "$site" sogo-roster) == enrolled ]]; then
++        alternate=$bundle/site-sogo-templates
++        [[ $mail == off && -d $alternate && ! -L $alternate ]] || die 'missing exclusive SOGo selection'
++        for name in mail-seed.json mail-users.json sogo-setup.sql; do
++            [[ ${source_dir[$name]+present} && ${purposes[$name]} == BOOTSTRAP ]] || die 'incomplete SOGo selection'
++            source_dir[$name]=$alternate
++        done
++    elif [[ $mail == private-delivery ]]; then
+         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
+         alternate_names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+         case $wiki_choice:$files_choice in
+@@ -131,7 +138,9 @@
+                 esac
+                 if [[ $phase == collect ]]; then policy_refs[$slot]=1; else "$policy_helper" value "$site" "$slot"; fi
+             elif [[ $format == qbt-pbkdf || $format == bcrypt ]]; then
+-                [[ $slot == qbt-native && ( $format:$name == qbt-pbkdf:qbittorrent-qbittorrent.conf || $format:$name == bcrypt:caddy.json ) ]] || die 'foreign native verifier binding'
++                [[ $slot == qbt-native && ( $format:$name == qbt-pbkdf:qbittorrent-qbittorrent.conf || $format:$name == bcrypt:caddy.json ) ]] ||
++                    [[ $format:$name == bcrypt:sogo-setup.sql && ${source_dir[$name]} == "$bundle/site-sogo-templates" &&
++                        ( $slot == sogo-owner || $slot == sogo-outsider ) ]] || die 'foreign native verifier binding'
+                 if [[ $phase == collect ]]; then register_slot "$slot"; register_slot "$slot-$format-salt"; else
+                     { head -c 32 -- "$custody/slots/$slot"; head -c 16 -- "$custody/slots/$slot-$format-salt"; } | "$password_helper" "$format" || die 'native password derivation failed'
+                 fi
+diff --git a/src/test/kotlin/net/datamancy/platform/GuestSogoRosterTest.kt b/src/test/kotlin/net/datamancy/platform/GuestSogoRosterTest.kt
+new file mode 100644
+--- /dev/null
++++ b/src/test/kotlin/net/datamancy/platform/GuestSogoRosterTest.kt
+@@ -0,0 +1,34 @@
++package net.datamancy.platform
++
++import kotlinx.serialization.json.*
++import kotlin.test.*
++
++class GuestSogoRosterTest {
++    @Test fun `private drafts are not a verification mailbox or send authority`() {
++        val base = SogoRuntime.siteInputs("{{p0:hex:postgres-admin}}","{{p0:hex:postgres-sogo}}","p0.home.arpa","groupware.p0.home.arpa") +
++            mapOf("mail-users.json" to "{}", "mail-seed.json" to MailRuntime.siteSeed("p0.home.arpa","{{p0:json-pem:mail-cert}}","{{p0:json-pem:mail-key}}"))
++        val out = GuestSogoRoster.templates(base)
++        assertEquals(setOf("mail-seed.json","mail-users.json","sogo-setup.sql"),out.keys)
++        val native = Json.parseToJsonElement(out.getValue("mail-seed.json")).jsonArray
++        assertEquals(Json.parseToJsonElement(base.getValue("mail-seed.json")).jsonArray.toList(),native.dropLast(1))
++        val people = native.last().jsonObject.getValue("arguments").jsonObject.getValue("create").jsonObject
++        assertEquals(setOf("groupwriter","groupvisitor"),people.keys)
++        val slots = Json.parseToJsonElement(out.getValue("mail-users.json")).jsonObject
++        val sql = out.getValue("sogo-setup.sql").removePrefix(base.getValue("sogo-setup.sql"))
++        assertTrue("GRANT" !in sql && "SELECT" !in sql)
++        for ((user,slot) in mapOf("groupwriter" to "sogo-owner","groupvisitor" to "sogo-outsider")) {
++            val account = people.getValue(user).jsonObject
++            assertEquals(JsonPrimitive(user),account["name"])
++            assertEquals(JsonPrimitive("{{p0:hex:$slot}}"),slots[user])
++            assertContains(sql,"'$user','$user','{{p0:bcrypt:$slot}}','$user','$user@p0.home.arpa'")
++            assertEquals(JsonPrimitive("@password:$user"),account.getValue("credentials").jsonObject.getValue("0").jsonObject["secret"])
++            val perms = account.getValue("permissions").jsonObject
++            assertEquals(JsonPrimitive("Replace"),perms["@type"])
++            val enabled = perms.getValue("enabledPermissions").jsonObject.keys
++            assertTrue(enabled.containsAll(setOf("imapAppend","imapSelect","imapFetch","imapStore")))
++            assertTrue(enabled.none { it.startsWith("email") || it.contains("admin",true) || it.contains("Acl",true) })
++        }
++        assertFails { GuestSogoRoster.templates(base + ("mail-users.json" to "{\"mailbox\":\"other\"}")) }
++        assertFails { GuestSogoRoster.templates(base + ("mail-seed.json" to MailRuntime.ownerDeliverySeed(base.getValue("mail-seed.json")))) }
++    }
++}
+diff --git a/image/guest/owner-access.sh b/image/guest/owner-access.sh
+--- a/image/guest/owner-access.sh
++++ b/image/guest/owner-access.sh
+@@ -14,6 +14,7 @@
+           slot=$1; field=${slot%-*};;
+     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
+           slot=$1; field=${slot%-*};;
++    sogo-owner|sogo-outsider) slot=$1; field=$1;;
+     keycloak) slot=keycloak-owner-password; field=owner-login;;
+     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
+           slot=owner-mail-reader; field=owner-login;;
