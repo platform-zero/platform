@@ -33,7 +33,9 @@ async function keys(page,role,mxid,binding,journal,original,custody,keyGate) {
   // real first-use wizard requiring an unrecognised second confirmation stops here.
   if(journal){
     need(!original);const create=button(page,'Create recovery key');await create.waitFor();
-    need(await observe(page,async id=>{const c=window.mxMatrixClientPeg.get();return c.getUserId()===id &&
+    need(await observe(page,async id=>{const c=window.mxMatrixClientPeg.get();if(c.getUserId()!==id)return false;
+      const keys=await c.http.authedRequest('POST','/keys/query',undefined,{device_keys:{[id]:[]}});
+      return !Object.keys(keys.failures??{}).length && ['master_keys','self_signing_keys','user_signing_keys'].every(k=>!keys[k]?.[id]) &&
       (await c.secretStorage.getDefaultKeyId())===null && (await c.getCrypto().getKeyBackupInfo())===null;},mxid));
     journal.spend('key-'+role);keyGate.begin();await create.click();
     const d=dialog(page), display=d.getByText(/^[1-9A-HJ-NP-Za-km-z\s]{48,80}$/);await display.waitFor();

@@ -45,7 +45,7 @@ test('recovery cannot arm creation, send, join, crypto bootstrap, relink or rese
    assert.throws(()=>b.gate.begin());assert.throws(()=>lane.arm('join-room',room));assert.equal(b.policy(url(tail),method,'XHR',true,'{}'),false);assert.throws(()=>b.finish());
  }
  const lane=businessLane('member',{},actors), b=policyFor('install',actors.member.mxid,lane,()=>true);b.gate.begin();
- assert.ok(b.policy(url('room_keys/version'),'POST','XHR',true,backupBody));assert.equal(b.policy(url('room_keys/version'),'POST','XHR',true,'{}'),false);
+ assert.ok(b.policy(url('room_keys/version'),'POST','XHR',true,backupBody,C.chat+'/'));assert.equal(b.policy(url('room_keys/version'),'POST','XHR',true,'{}'),false);
 });
 
 test('uncertain Create receipt is terminal; wrong original key is not filled on recovery',async t=>{
@@ -63,8 +63,16 @@ test('setup requires observed one-use backup and role storage writes before clos
  b.gate.begin();assert.throws(()=>b.gate.end());
  const account='user/'+encodeURIComponent(actors.member.mxid)+'/account_data/';
  for(const [tail,method,body] of [['room_keys/version','POST',backupBody],[account+'m.secret_storage.key.test','PUT',JSON.stringify({algorithm:'m.secret_storage.v1.aes-hmac-sha2'})],
-   [account+'m.secret_storage.default_key','PUT',JSON.stringify({key:'test'})]])assert.ok(b.policy(url(tail),method,'XHR',true,body));
+   [account+'m.secret_storage.default_key','PUT',JSON.stringify({key:'test'})]])assert.ok(b.policy(url(tail),method,'XHR',true,body,C.chat+'/'));
  b.gate.end();b.finish();assert.throws(()=>b.gate.begin());
+});
+
+test('a different committed document cannot spend even an armed room intent',()=>{
+ for(const committed of ['about:blank','https://matrix-auth.p0.home.arpa/account/',undefined]){
+  const lane=businessLane('creator',{spend(){}},actors);lane.arm('create-room',null);
+  const b=policyFor('install',actors.creator.mxid,lane,()=>true);
+  assert.equal(b.policy(url('createRoom'),'POST','XHR',true,JSON.stringify(make),committed),false);assert.throws(()=>b.finish());
+ }
 });
 
 test('recovery uses only the bound key and stock recovery dialog; separate setup prompt refuses',async()=>{

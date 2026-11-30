@@ -9,7 +9,8 @@ const origins=[C.chat,C.matrix,mas,auth];
 function policyFor(phase,mxid,lane,peerPolicy) {
   let setup=false, started=false, refused=false, storageId=null;const spent=new Set();
   const gate={begin(){C.need(phase==='install'&&!started);started=setup=true;},end(){C.need(setup && ['room_keys/version','m.secret_storage.key','m.secret_storage.default_key'].every(k=>spent.has(k)));setup=false;}};
-  function allow(u,m,type,main,body){
+  function allow(u,m,type,main,body,committed){
+    if (!main) return false;
     if(!origins.includes(u.origin) || u.username || u.password || u.hash)return false;
     const path=u.pathname,read=m==='GET'||m==='HEAD';
     if(u.origin!==C.matrix) {
@@ -20,21 +21,27 @@ function policyFor(phase,mxid,lane,peerPolicy) {
       if(u.origin===auth && !read && !(m==='POST' && (path==='/realms/p0v3/login-actions/authenticate' ||
         (phase==='install' && path==='/realms/p0v3/login-actions/required-action'))))return false;
       // Only the reviewed original OIDC/first-use binding may authorize issuer actions.
-      return peerPolicy(u,m,type,main,body)===true;
+      return peerPolicy(u,m,type,main,body,committed)===true;
     }
+    if (new URL(committed).origin!==C.chat) return false;
     if(!main || path.startsWith('/_synapse/') || type==='Document') return false;
-    if(read || m==='OPTIONS')return peerPolicy(u,m,type,main,body)===true;
+    if(read || m==='OPTIONS')return peerPolicy(u,m,type,main,body,committed)===true;
     const prefix='/_matrix/client/v3/';if(!path.startsWith(prefix))return false;
     const tail=path.slice(prefix.length);
     if (/^(createRoom$|join\/|rooms\/)/.test(tail))return lane.allow(u,m,body);
     const ad='user/'+encodeURIComponent(mxid)+'/account_data/', name=tail.startsWith(ad)?tail.slice(ad.length):'';
     // No DELETE, signing-key reset, room-key deletion or version replacement. The
     // per-account bootstrap writes are possible only inside that role's spent UI intent.
-    const bootstrap=m==='POST' && tail==='room_keys/version' ? tail : m==='PUT' &&
+    const bootstrap=m==='POST' && ['keys/device_signing/upload','room_keys/version'].includes(tail) ? tail : m==='PUT' &&
       /^(m\.secret_storage\.(default_key|key\.[A-Za-z0-9_-]{1,128})|m\.megolm_backup\.v1|m\.cross_signing\.(master|self_signing|user_signing))$/.test(name)?name.replace(/^m\.secret_storage\.key\..+$/,'m.secret_storage.key'):null;
     if(bootstrap){
-      if(!setup||spent.has(bootstrap)||typeof body!=='string'||body.length>65536||peerPolicy(u,m,type,main,body)!==true)return false;
+      if(!setup||spent.has(bootstrap)||typeof body!=='string'||body.length>65536||peerPolicy(u,m,type,main,body,committed)!==true)return false;
       const data=JSON.parse(body);
+      if(bootstrap==='keys/device_signing/upload'){
+        if(!data || Object.keys(data).sort().join(',')!=='master_key,self_signing_key,user_signing_key' ||
+          !['master','self_signing','user_signing'].every(usage=>{const k=data[usage+'_key'];if(!k || k.user_id!==mxid || k.usage?.length!==1 || k.usage[0]!==usage || Object.keys(k.keys??{}).length!==1)return false;
+            const [[name,value]]=Object.entries(k.keys);return /^[A-Za-z0-9+/]{43}$/.test(value)&&name==='ed25519:'+value;}))return false;
+      }
       if(bootstrap==='room_keys/version' && !(data.algorithm==='m.megolm_backup.v1.curve25519-aes-sha2' && /^[A-Za-z0-9+/]{43}=?$/.test(data.auth_data?.public_key)))return false;
       if(bootstrap==='m.secret_storage.key'){if(data.algorithm!=='m.secret_storage.v1.aes-hmac-sha2')return false;storageId=name.slice('m.secret_storage.key.'.length);}
       if(bootstrap==='m.secret_storage.default_key' && !(storageId && data.key===storageId))return false;
@@ -44,14 +51,14 @@ function policyFor(phase,mxid,lane,peerPolicy) {
     // login policy into a catch-all Matrix write/registration grant.
     const session=m==='POST' && ['keys/query','keys/claim','keys/upload','keys/signatures/upload','user_directory/search'].includes(tail);
     const housekeeping=phase==='install' && m==='PUT' && (tail==='room_keys/keys' || /^sendToDevice\/m\.room\.encrypted\/[A-Za-z0-9._~-]+$/.test(tail));
-    return (session||housekeeping) && peerPolicy(u,m,type,main,body)===true;
+    return (session||housekeeping) && peerPolicy(u,m,type,main,body,committed)===true;
   }
   return {gate, policy(...args){
     // Do not publish transient typing/read receipts just by opening a room.
     if(refused)return false;
     const [u,m]=args;if(u.origin===C.matrix && ['POST','PUT'].includes(m) &&
       /^\/_matrix\/client\/v3\/rooms\/[^/]+\/(typing\/[^/]+|read_markers|receipt\/m\.read(?:\.private)?\/[^/]+)$/.test(u.pathname))return false;
-    let ok=false;try{ok=allow(...args);}finally{if(!ok&&!['GET','HEAD','OPTIONS'].includes(args[1]))refused=true;}return ok;},
+    let ok=false;try{ok=allow(...args);}catch{ok=false;}finally{if(!ok&&!['GET','HEAD','OPTIONS'].includes(args[1]))refused=true;}return ok;},
     finish(){lane.consumed();C.need(!setup&&!refused);}};
 }
 function executionPin(binding) {
@@ -91,7 +98,7 @@ async function chatPhase(input) {
       const keyHash=await ui.keys(page,role,actor.mxid,bindings[role],journal,original?.accounts[role],custody,boundary.gate);
       accounts[role]={keyHash,...await ui.device(page,actor.mxid,original?.accounts[role])};
       await fn(page,lane);boundary.finish();
-    });
+    },true);
   }
   try {
     for(const r of C.roles){ // obtain all three reviewed handlers before any browser or business write

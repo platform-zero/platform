@@ -3,13 +3,16 @@
 import argparse
 import hashlib
 import json
+import runpy
+import sys
 from pathlib import Path
 if not __debug__:
     raise SystemExit('Optimized Python is not admitted')
 helper = Path(__file__).with_name('matrix_qualified.py')
 if helper.is_symlink() or hashlib.sha256(helper.read_bytes()).hexdigest() != '4f30d48e674d89c5323c283d63e389970d0feca03a1c3a661299bda06bbfead0':
     raise SystemExit('Matrix adapter dependency changed')
-from matrix_qualified import HASH, canonical_execute, check, private_file
+_matrix = runpy.run_path(str(helper))  # -I intentionally omits the script directory from sys.path
+HASH, canonical_execute, check, private_file = (_matrix[k] for k in ('HASH','canonical_execute','check','private_file'))
 
 
 def check_restore_oracle(source):
@@ -48,5 +51,17 @@ def main():
         raise SystemExit('Element browser adapter failed: ' + type(error).__name__) from None
 
 
+def execute_appliance_browser(*args):
+    check(args[0]['case']=='element--workflow--web--browser')
+    return runpy.run_path(str(helper.with_name('appliance_keycloak_case.py')))['execute'](*args)
+
+
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:2] in (['install'],['reboot'],['restore']):
+        try:
+            check(sys.flags.isolated and len(sys.argv)==7)
+            runpy.run_path(str(helper.with_name('guest_element_host.py')))['entry'](sys.argv[1:])
+        except BaseException:
+            raise SystemExit('Element appliance worker stopped; no replay') from None
+    else:
+        main()
