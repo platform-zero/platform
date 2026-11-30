@@ -1,0 +1,173 @@
+'use strict';
+// Human UI actions and passive, same-page response observations for Seahub CE
+// 13.0.28. No admin/API client, token minting, share links or screenshots.
+const {need, nativeSubmit} = require('./guest_multi_origin.cjs');
+const {authorization, authn} = require('./guest_searxng.cjs');
+const C = require('./guest_seafile_contract.cjs');
+const {FILES, LOGIN, MINE, SHARED, LIB, FILE, item, library, grant} = C;
+const exact = {exact:true};
+const button = (p, name) => p.getByRole('button', {name, exact:true});
+const link = (p, name) => p.getByRole('link', {name, exact:true});
+const req = (r, page, url, method) => r.url() === url && r.request().method() === method &&
+  r.frame() === page.mainFrame() && !r.request().redirectedFrom();
+async function okDocument(page, url) {
+  const r = await page.goto(url, {waitUntil:'domcontentloaded'});
+  need(r && req(r,page,url,'GET') && r.status() === 200 && page.url() === url);
+}
+async function loginScreen(page, entry) {
+  const r = await page.goto(entry, {waitUntil:'domcontentloaded'});
+  need(r?.status() === 200 && authorization(new URL(page.url()), 'p0v3-edge', C.CALLBACK, entry));
+  let first = r.request();
+  for (let n=0; first.redirectedFrom(); n++) { need(n < 2); first = first.redirectedFrom(); }
+  need(first.method() === 'GET' && first.url() === entry && [302,303,307].includes((await first.response())?.status()));
+  const form = page.locator('#kc-form-login');
+  await form.waitFor({state:'visible'});
+  need(authn(await form.evaluate(f => f.action)) && await form.locator('[name=username]').inputValue() === '' &&
+    await form.locator('[name=password]').inputValue() === '');
+}
+async function login(page, gate, role, actor, custody, at) {
+  // A prior, phase-linked issuer witness must have settled required actions,
+  // verification and UserInfo. No enrollment/callback retry in the file phase.
+  await loginScreen(page, LOGIN);
+  const password = await custody(role,'enrolled-password'); need(C.hex(password));
+  await nativeSubmit(page,'#kc-form-login',page.url(),authn,{username:actor.login,password},gate.edgeForm);
+  await page.locator('#kc-otp-login-form').waitFor({state:'visible'});
+  const otp = await custody(role,'original-otp'); need(typeof otp === 'string' && /^[0-9]{6}$/.test(otp));
+  const [entry] = await Promise.all([page.waitForResponse(r => r.url() === LOGIN && r.request().isNavigationRequest() &&
+    r.frame() === page.mainFrame() && r.request().redirectedFrom() && gate.callback(new URL(r.request().redirectedFrom().url()))),
+    nativeSubmit(page,'#kc-otp-login-form',page.url(),authn,{otp},gate.edgeForm)]);
+  need(entry.status() === 200 && page.url() === LOGIN);
+  const nativePass = await custody(role,'seafile-password'); need(C.hex(nativePass) && nativePass !== password);
+  const form = page.locator('#login-form');
+  await form.waitFor(); need(await form.locator('input[name=next]').inputValue() === '/');
+  const [authenticated] = await Promise.all([page.waitForResponse(r => req(r,page,LOGIN,'POST')),
+    nativeSubmit(page,'#login-form',LOGIN,u=>u===LOGIN,{login:actor.email,password:nativePass},gate.nativeForm)]);
+  need(authenticated.status() === 302);
+  at('profile'); await account(page,actor,at);
+}
+async function account(page, actor, at=()=>{}) {
+  await okDocument(page,MINE);
+  const profile = page.locator('#account #my-info'); await profile.waitFor();
+  const welcome = page.getByRole('dialog').filter({has:page.getByRole('heading',{name:'Welcome to Seafile',exact:true})});
+  if (await welcome.isVisible()) await button(welcome,'Close').click();
+  const [r] = await Promise.all([page.waitForResponse(r => req(r,page,FILES+'/api2/account/info/','GET')), profile.click()]);
+  at('profile-reply'); need(r.status() === 200);
+  at('profile-body'); const a = await r.json();
+  at('profile-binding'); need(a.email === actor.email && [false,0].includes(a.is_staff) &&
+    !a.is_inst_admin && !a.is_org_staff && typeof a.name === 'string' && a.name.length > 0);
+  at('profile-render'); const popup = page.locator('#user-info-popup:visible');
+  await popup.getByText(a.name,exact).waitFor(); await link(popup,'Log out').waitFor();
+  need(await popup.getByText(/^(System|Organization|Institution) Admin$/).count() === 0);
+  at('profile-close'); await profile.click();
+}
+async function create(page, owner, spend) {
+  const [loaded] = await Promise.all([page.waitForResponse(r=>req(r,page,FILES+'/api/v2.1/repos/?type=mine','GET')),okDocument(page,MINE)]);
+  need(loaded.status() === 200 && (await loaded.json()).repos.every(r=>r.repo_name !== LIB));
+  const heading = page.locator('.cur-view-path h3').filter({hasText:'My Libraries'});
+  await button(heading,'Operations').click(); await page.getByText('New Library',exact).click();
+  const dialog = page.getByRole('dialog'); await dialog.locator('#repoName').fill(LIB);
+  await spend('create');
+  const [r] = await Promise.all([page.waitForResponse(r=>req(r,page,FILES+'/api2/repos/?from=web','POST')),
+    button(dialog,'Submit').click()]);
+  need(r.status() === 200);
+  const {repo_id, repo_name, email, permission} = await r.json();
+  need(C.uuid(repo_id) && repo_name === LIB && email === owner.email && permission === 'rw');
+  return repo_id;
+}
+async function openLibrary(page, repo, shared, empty=false) {
+  await okDocument(page,shared ? SHARED : MINE);
+  const a = link(page,LIB); await a.waitFor();
+  need(new URL(await a.getAttribute('href'), page.url()).href === library(repo));
+  if (shared) await page.locator('tr').filter({has:a}).getByAltText('Read-Only library',exact).waitFor();
+  const [listing] = await Promise.all([page.waitForResponse(r=>{
+    const u = new URL(r.url());
+    return u.origin === FILES && u.pathname === '/api/v2.1/repos/'+repo+'/dir/' && u.searchParams.get('p') === '/' &&
+      !u.searchParams.has('t') && req(r,page,u.href,'GET');
+  }), a.click()]);
+  await page.waitForURL(library(repo)); need(listing.status() === 200);
+  const {dirent_list:entries,user_perm:permission} = await listing.json();
+  need(permission === (shared?'r':'rw') && Array.isArray(entries) && (empty ? entries.length === 0 :
+    entries.length === 1 && entries[0].name === FILE && entries[0].type === 'file'));
+}
+async function upload(page, gate, repo, bytes, spend) {
+  await openLibrary(page,repo,false,true);
+  await page.locator('.dir-operation [aria-label="More operations"]').click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'),page.getByText('Upload Files',exact).click()]);
+  need(!await link(page,FILE).count()); await spend('upload');
+  // Bind the one allowed upload to the actual GET result from *this repo's*
+  // file chooser. The UI checks file-uploaded-bytes before it sends its POST.
+  const token = page.waitForResponse(r => req(r,page,C.uploadLink(repo),'GET')).then(async r => {
+    need(r.status() === 200); return gate.uploadTarget(await r.json());
+  });
+  const [url,r] = await Promise.all([token, page.waitForResponse(r=>r.url().startsWith(FILES+'/seafhttp/upload-aj/') &&
+    r.request().method() === 'POST' && r.frame() === page.mainFrame()),
+    chooser.setFiles({name:FILE,mimeType:'text/plain',buffer:Buffer.from(bytes,'ascii')})]);
+  need(r.status() === 200 && req(r,page,url,'POST'));
+  await fileLink(page,repo);
+  // Do not grant even read-only access to a container with other contents.
+  await openLibrary(page,repo,false); await fileLink(page,repo);
+}
+async function fileLink(page, repo) {
+  const a = link(page,FILE); await a.waitFor();
+  need(new URL(await a.getAttribute('href'),page.url()).href === item(repo));
+}
+function acl(rows, reader) {
+  return Array.isArray(rows) && rows.length === 1 && rows[0].share_type === 'user' && rows[0].permission === 'r' &&
+    rows[0].is_admin === false && rows[0].user_info?.name === reader.email &&
+    typeof rows[0].user_info.nickname === 'string' && rows[0].user_info.nickname.length > 0;
+}
+async function sharing(page, repo, reader, spend) {
+  await okDocument(page,MINE);
+  const a = link(page,LIB); await a.waitFor(); need(new URL(await a.getAttribute('href'),MINE).href === library(repo));
+  const row = page.locator('tr').filter({has:a}); await row.hover(); await row.getByTitle('Share',exact).click();
+  const dialog = page.locator('.share-dialog'); await dialog.locator('.op-target').filter({hasText:/^Shift handoff$/}).waitFor();
+  const [list] = await Promise.all([page.waitForResponse(r=>req(r,page,grant(repo)+'&share_type=user','GET')),
+    dialog.getByText('Share to user',exact).click()]);
+  need(list.status() === 200); let rows = await list.json();
+  const panel = dialog.locator('#share-to-user-panel');
+  if (spend) {
+    need(Array.isArray(rows) && rows.length === 0); await panel.getByText('No items',exact).waitFor();
+    await panel.locator('#user-select').click(); const pop = page.locator('.user-select-popover');
+    const [results] = await Promise.all([page.waitForResponse(r=>req(r,page,FILES+'/api2/search-user/?q='+encodeURIComponent(reader.email),'GET')),
+      pop.getByPlaceholder('Search users',exact).fill(reader.email)]);
+    need(results.status() === 200); const {users} = await results.json();
+    need(Array.isArray(users) && users.length === 1 && users[0].email === reader.email && typeof users[0].name === 'string');
+    const option = pop.getByRole('option'); await option.getByText(users[0].name,exact).click();
+    await panel.locator('#user-select .user-name').waitFor(); await page.keyboard.press('Escape');
+    await panel.locator('.permission-editor__control').click();
+    await page.locator('.permission-editor__option').filter({hasText:/^Read-Only/}).click();
+    await spend('share');
+    const [r] = await Promise.all([page.waitForResponse(r=>req(r,page,grant(repo),'PUT')),button(panel,'Submit').click()]);
+    need(r.status() === 200); const result = await r.json(); need(Array.isArray(result.failed) && !result.failed.length); rows = result.success;
+  }
+  need(acl(rows,reader));
+  const grantRow = panel.locator('.share-list-container tbody tr'); await grantRow.getByText(rows[0].user_info.nickname,exact).waitFor();
+  await grantRow.getByText('Read-Only',exact).waitFor(); need(await grantRow.count() === 1);
+}
+async function readFile(page, repo, actor, shared) {
+  await openLibrary(page,repo,shared); await fileLink(page,repo); await okDocument(page,item(repo));
+  const content = page.locator('.text-file-view .seafile-code-mirror-container .cm-content');
+  const line = content.locator('.cm-line'); await line.waitFor({state:'visible'});
+  need(await line.count() === 1);
+  const text = await line.textContent(); need(/^Shift note: [a-f0-9]{64}$/.test(text) && await line.innerText() === text);
+  const state = await page.evaluate(()=>{
+    const {username,repoID,fileUuid,repoName,filePath,fileName,filePerm,canEditFile,canDownloadFile} = window.app.pageOptions;
+    return {username,repoID,fileUuid,repoName,filePath,fileName,filePerm,canEditFile,canDownloadFile};
+  });
+  need(state.username === actor.email && state.repoID === repo && C.uuid(state.fileUuid) && state.repoName === LIB &&
+    state.filePath === '/'+FILE && state.fileName === FILE && state.filePerm === (shared?'r':'rw') &&
+    state.canEditFile === !shared && state.canDownloadFile === true &&
+    await content.getAttribute('contenteditable') === (shared?'false':'true'));
+  return {text, fileUuid:state.fileUuid};
+}
+async function outsider(page, repo, text, actor) {
+  // Seahub's render_permission_error returns HTML with HTTP 200. Not a
+  // generic 403/404, a redirect, an empty loading shell or a missing filename.
+  await okDocument(page,item(repo));
+  await page.locator('img[src$="/img/error-tip.png"] + p').filter({hasText:/^Unable to view file$/}).waitFor();
+  need(!await page.locator('.file-view-content, .cm-content, #login-form, #kc-form-login').count() &&
+    !(await page.content()).includes(text) && !(await page.locator('body').innerText()).includes(FILE));
+  // A lost session must not masquerade as a product-level exclusion.
+  await account(page,actor);
+}
+module.exports = {loginScreen,login,account,create,upload,sharing,readFile,outsider,acl};
