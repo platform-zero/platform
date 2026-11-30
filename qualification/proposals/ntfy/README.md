@@ -1,16 +1,16 @@
 # NTFY1: source candidate for the shipped private reader
 
-**Status: reviewable in the ntfy lane, not integrated or live-qualified.** Owner disposition `684dc8c`, integration base `9933c23ed702bfff19770dc1cfa15dae3a105f93`. No stock SPA claim. No changes to existing sites, runtime seeds, upstream graph, shared live dispatch or default owner notice choices.
+**Status: the service sources are merged; the shared guest and host changes remain review diffs, not activated or live-qualified.** Owner disposition `684dc8c`, integration base `9933c23ed702bfff19770dc1cfa15dae3a105f93`. No stock SPA claim. No changes to existing sites, runtime seeds, upstream graph, shared live dispatch or default owner notice choices.
 
 ## Reproduce the review
 
-From the lane, as the unprivileged local owner:
+From the consolidated checkout, as the unprivileged local owner:
 
 ```sh
 bash qualification/proposals/ntfy/check-candidate.sh
 ```
 
-The script contains the complete application recipe: export the **whole** base to a new private directory outside git; apply `guest.diff` and `host.diff` with zero fuzz; copy the listed lane reader/host files to `qualification/runners/`, and `ntfy_original.py`, `native-contract.json`, `ntfy_observe.py` to `image/guest/`. Use all of these together. `browser.diff` against `38801f0` is historical and already included in the current lane files; **do not apply it again**. Test helpers are copied into the temporary tree only, never packaged. Requirements: Linux user/mount/network namespaces, subordinate UID/GID mapping, bash, Python stdlib (including SQLite), Node, git and patch. Scratch and the control-only credential files are discarded. No service, image builder, compiler build, browser or VM is executed.
+The script contains the complete application recipe: export **committed HEAD** to a new private directory outside git (including the merged reader and host files); apply `guest.diff` and `host.diff` with zero fuzz; copy the archived proposal's `ntfy_original.py`, `native-contract.json`, `ntfy_observe.py` to `image/guest/`. Use all of these together. `browser.diff` against `38801f0` is historical and already included in the current lane files; **do not apply it again**. Test helpers are copied into the temporary tree only, never packaged. Requirements: Linux user/mount/network namespaces, subordinate UID/GID mapping, bash, Python stdlib (including SQLite), Node, git and patch. Scratch and the control-only credential files are discarded. No service, image builder, compiler build, browser or VM is executed.
 
 ## Source path and authorities
 
