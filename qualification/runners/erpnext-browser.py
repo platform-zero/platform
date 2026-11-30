@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import secrets
 from urllib.parse import quote, urlsplit
-from a09_business import assert_case, browser_args, decode, private, require, save, sealed_account
 
 ORIGIN = 'https://erp.datamancy.net/'
 ISSUER = 'https://auth.datamancy.net/'
@@ -17,6 +16,11 @@ ASSERTIONS = {'browser-workflow', 'browser-authorization-denial'}
 LEDGER_ROLE = 'P0v3 Ledger Operator'
 EMAIL = re.compile(r'[a-z0-9][a-z0-9._+%-]*@[a-z0-9.-]+')
 LOGIN = r'[a-z][a-z0-9_.@-]{2,65}'
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
 
 
 def document_id(value):
@@ -37,6 +41,7 @@ def oracle_check(o):
 def actors(ctx):
     # Never submit a site-local secret to the issuer. These separate, byte-pinned
     # SSO inputs must come from the controller; old two-file contexts fail closed.
+    from a09_business import decode, private, sealed_account
     result = {}
     for role in ('owner', 'outsider'):
         key = role + 'SsoCredentialFile'
@@ -118,6 +123,7 @@ def field_text(page, field):
 
 
 def create_customer(page, oracle, root):
+    from a09_business import save
     page.goto(ORIGIN + 'app/customer', wait_until='domcontentloaded', timeout=30000)
     page.get_by_role('button', name='Add Customer', exact=True).click()
     dialog = page.locator('.modal:visible')
@@ -166,6 +172,7 @@ def verify_denial(page, oracle):
 
 
 def execute(request, browser_factory=None):
+    from a09_business import assert_case, browser_args, save
     phase, required = assert_case(request, 'erpnext', 'WEB', {'BROWSER'}, ASSERTIONS)
     ctx = request['context']
     require(request.get('url') == ORIGIN and ctx['origin'] == ORIGIN, 'foreign ERP Desk origin')
@@ -232,7 +239,16 @@ def execute(request, browser_factory=None):
             'artifacts': {'erp-browser-proof.json': receipt}}
 
 
+def execute_appliance_browser(*args):
+    # The v2 lifecycle (not this module) owns selection, operator setup handoff,
+    # trust, phase intents and stopped-source fencing. No C1/guest fallback.
+    import runpy
+    require(args[0]['case'] == 'erpnext--workflow--web--browser', 'foreign ERP appliance case')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
+
+
 def main():
+    from a09_business import decode, private, save
     parser = argparse.ArgumentParser()
     parser.add_argument('--request', required=True); parser.add_argument('--result', required=True)
     args = parser.parse_args()

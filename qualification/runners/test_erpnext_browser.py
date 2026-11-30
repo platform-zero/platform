@@ -2,6 +2,7 @@
 """Offline ERP adapter predicates; no browser, network, case data or observation files."""
 from hashlib import sha256
 import importlib.util
+import a09_business as shared
 import json
 from pathlib import Path
 import runpy
@@ -39,7 +40,7 @@ class DeskTest(unittest.TestCase):
                 erp.company_name(page)
 
     def test_requires_independent_gateway_inputs_before_reading_native_secret(self):
-        with patch.object(erp, 'private') as private, patch.object(erp, 'sealed_account') as app:
+        with patch.object(shared, 'private') as private, patch.object(shared, 'sealed_account') as app:
             with self.assertRaisesRegex(ValueError, 'separate original ERP gateway grant'):
                 erp.actors({'ownerCredentialFile': 'unused', 'outsiderCredentialFile': 'unused'})
             private.assert_not_called(); app.assert_not_called()
@@ -52,8 +53,8 @@ class DeskTest(unittest.TestCase):
             ctx[role+'SsoCredentialSha256'] = sha256(raw).hexdigest()
             files[role] = raw
             apps[role+'CredentialFile'] = {'username': self.o[role], 'password': str(i+2)*64}
-        with patch.object(erp, 'private', side_effect=files.__getitem__), patch.object(
-                erp, 'sealed_account', side_effect=lambda _, key, **kw: apps[key]):
+        with patch.object(shared, 'private', side_effect=files.__getitem__), patch.object(
+                shared, 'sealed_account', side_effect=lambda _, key, **kw: apps[key]):
             owner, outsider = erp.actors(ctx)
             self.assertEqual((owner[2], outsider[2]), (self.o['owner'], self.o['outsider']))
             apps['ownerCredentialFile']['password'] = '0'*64
@@ -109,11 +110,11 @@ class DeskTest(unittest.TestCase):
             browser = Mock(); page = browser.new_context.return_value.new_page.return_value
             page.evaluate.return_value = roles
             with self.subTest(reason=reason), patch.object(erp, 'actors', return_value=principals), \
-                    patch.object(erp, 'browser_args', return_value=('unused', [])) as args, \
+                    patch.object(shared, 'browser_args', return_value=('unused', [])) as args, \
                     patch.object(erp, 'login'), patch.object(erp, 'company_name', return_value=company), \
                     patch.object(erp, 'open_form'), patch.object(erp, 'field_text', return_value=company), \
                     patch.object(erp, 'readback') as read, patch.object(erp, 'verify_denial',
-                        side_effect=ValueError('denial not established')), patch.object(erp, 'save') as save, \
+                        side_effect=ValueError('denial not established')), patch.object(shared, 'save') as save, \
                     patch.object(erp, 'create_customer') as create:
                 with self.assertRaisesRegex(ValueError, reason):
                     erp.execute(req, browser_factory=lambda: browser)

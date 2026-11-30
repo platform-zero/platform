@@ -1,0 +1,80 @@
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+@@ -106,11 +106,14 @@
+         }
+         val (adapter, selector) = when (key) {
+             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
++            "erpnext--workflow--web--browser" -> "erpnext-browser" to "erp"
+             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
+             else -> error("Unsupported appliance browser definition")
+         }
+         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
+-            if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
++            if (adapter == "erpnext-browser") setOf("guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_searxng.cjs",
++                "guest_erpnext_worker.py", "guest_erpnext_driver.cjs", "guest_erpnext_phase.cjs", "guest_erpnext_contract.cjs", "guest_erpnext_signin.cjs")
++            else if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+             else emptySet()
+         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+         return manifest.cases.single { it.evidenceKey() == key }.also {
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -368,6 +368,7 @@
+     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
+     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+     selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
++                'erpnext--workflow--web--browser': ('erpnext', 'erp'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
+                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+@@ -395,6 +396,10 @@
+     if service == 'wikijs':
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
++    if service == 'erpnext':
++        helpers += ['guest_owner_mail.py', 'guest_https_relay.py', 'guest_multi_origin.cjs', 'guest_searxng.cjs',
++                    'guest_erpnext_worker.py', 'guest_erpnext_driver.cjs', 'guest_erpnext_phase.cjs',
++                    'guest_erpnext_contract.cjs', 'guest_erpnext_signin.cjs']
+     if service == 'searxng':
+         helpers += ['guest_owner_mail.py', 'guest_searxng.py', 'guest_searxng.cjs', 'guest_multi_origin.cjs', 'guest_https_relay.py']
+     require(all('runners/' + name in files for name in helpers), 'Incomplete browser adapter closure')
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -27,7 +27,8 @@
+ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++ERP = 'erpnext--workflow--web--browser'
++ORIGINS = {ERP: 'https://erp.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+
+
+@@ -125,7 +126,7 @@
+                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
+         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
+
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, erp=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+              and witness not in self.witnesses)
+@@ -141,6 +142,10 @@
+             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
+             extra['originalHandbookOracleSha256']=wiki
+         else: need(wiki is None)
++        if self.binding['case'] == ERP:
++            need(hexpin(erp) and (not self.index or erp == self.erp_oracle)); self.erp_oracle = erp
++            extra['originalErpDeskOracleSha256'] = erp
++        else: need(erp is None)
+         if self.binding.get('privateOwnerDelivery'):
+             need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
+             self.delivery = delivery
+@@ -202,6 +207,8 @@
+ def execute(binding, row, paths, verify_case, save, check_only):
+     image, root, browser, module, notice = paths
+     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
++    # Do not route ERP through the identity-only transport even if selection is staged.
++    admission(binding['case'] != ERP, 'ERP1 issuer/Desk phase transport and read-only image are not pinned')
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
+     if wiki:
