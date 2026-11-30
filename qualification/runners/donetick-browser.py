@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Official Donetick web UI original chore and outsider denial, not an HTTP API substitute.
+"""Generation browser case: original chore and app nonmember denial, not gateway denial.
 
 INSTALL does one UI chore creation under a durable attempted intent. RESTORE can
 log in with original subjects and inspect the original named chore, never create it.
@@ -17,6 +17,7 @@ from a09_business import assert_case, browser_args, decode, private, require, sa
 
 ORIGIN = 'https://donetick.datamancy.net/'
 ASSERTIONS = {'browser-workflow', 'browser-authorization-denial'}
+DETAIL_LINK = re.compile(r'https://donetick\.datamancy\.net/chores?/[1-9][0-9]*\Z')
 
 
 def oracle_check(oracle):
@@ -24,8 +25,43 @@ def oracle_check(oracle):
             re.fullmatch(r'[a-z][a-z0-9_.-]{2,45}', oracle['owner']) and
             re.fullmatch(r'Original web chore [a-f0-9]{24}', oracle['choreName']) and
             re.fullmatch(r'Original private chore description [a-f0-9]{24}', oracle['description']) and
-            re.fullmatch(r'https://donetick\.datamancy\.net/chores?/\d+', oracle['permalink']),
+            DETAIL_LINK.fullmatch(oracle['permalink']),
             'foreign original web chore')
+
+
+def frontend_response(page, method, path):
+    # Observe the UI's request; never issue a second request on the actor's behalf.
+    return page.expect_response(lambda r: r.url == ORIGIN + path and r.request.method == method and
+                                r.request.resource_type in {'xhr', 'fetch'} and r.frame == page.main_frame,
+                                timeout=30000)
+
+
+def no_private_text(page, oracle):
+    require(all(page.get_by_text(oracle[key], exact=False).count() == 0
+                for key in ('choreName', 'description')),
+            'private chore content present in nonmember view')
+
+
+def visit_detail(page, oracle, *, nonmember):
+    oracle_check(oracle)
+    link = oracle['permalink']
+    with frontend_response(page, 'GET', 'api/v1/chores/' + link.rsplit('/', 1)[1]) as lookup:
+        shell = page.goto(link, wait_until='domcontentloaded', timeout=30000)
+    require(shell is not None and shell.status == 200 and shell.url == link,
+            'expected the original application document, not a redirect or HTTP error page')
+    detail = lookup.value
+    if nonmember:
+        # The reviewed app-specific not-found shape is distinguishable from a gateway
+        # refusal, an expired login and an internal lookup error. Unknown shapes stop.
+        require(detail.status == 404 and detail.json() == {'error': 'Chore not found'},
+                'no scoped application refusal for original chore')
+        page.get_by_text(re.compile(r'^(?:chore|task) not found[.!]?$', re.I)).wait_for(state='visible')
+        no_private_text(page, oracle)
+    else:
+        require(detail.status == 200, 'original chore did not load')
+        for key in ('choreName', 'description'):
+            page.get_by_text(oracle[key], exact=True).first.wait_for(state='visible')
+    require(page.url == link, 'original detail view was replaced')
 
 
 def login(page, identity, issuer):
@@ -45,8 +81,14 @@ def login(page, identity, issuer):
     page.goto(ORIGIN, wait_until='domcontentloaded', timeout=30000)
     page.locator('input[name=username]').fill(identity['username'], timeout=15000)
     page.locator('input[name=password]').fill(identity['password'], timeout=15000)
-    page.get_by_role('button', name=re.compile(r'^(log in|sign in)$', re.I)).click(timeout=15000)
+    with frontend_response(page, 'GET', 'api/v1/chores/') as listing:
+        with frontend_response(page, 'POST', 'api/v1/auth/login') as signed_in:
+            page.get_by_role('button', name=re.compile(r'^(log in|sign in)$', re.I)).click(timeout=15000)
+        require(signed_in.value.status == 200, 'native UI login failed')
+    require(listing.value.status == 200 and isinstance(listing.value.json().get('res'), list),
+            'authenticated chore list did not load')
     page.get_by_text(re.compile(r'^my chores$|^chores$', re.I)).first.wait_for(timeout=30000)
+    return cookies[0]['value']  # compare in memory only; not an identity or a proof artifact
 
 
 def execute(request, browser_factory=None):
@@ -62,7 +104,8 @@ def execute(request, browser_factory=None):
     gateway_sso = sealed_account(ctx, 'gatewayOutsiderSsoCredentialFile')
     require((owner['username'], app_nonmember['username'], gateway_outsider['username']) ==
             ('owner', 'app-nonmember', 'outsider') and
-            gateway_sso['username'] == gateway_outsider['username'] and
+            (owner_sso['username'], app_sso['username'], gateway_sso['username']) ==
+            (owner['username'], app_nonmember['username'], gateway_outsider['username']) and
             len({owner['password'], app_nonmember['password'], gateway_outsider['password'],
                  owner_sso['password'], app_sso['password'], gateway_sso['password']}) == 6 and
             ctx['appNonMemberSubject'] == app_nonmember['username'] and
@@ -98,7 +141,7 @@ def execute(request, browser_factory=None):
             else:
                 route.abort()
         page.route('**/*', restrict)
-        login(page, owner, owner_sso)
+        owner_edge = login(page, owner, owner_sso)
         if phase == 'INSTALL':
             page.get_by_role('button', name=re.compile(r'^add chore$|^new chore$', re.I)).click(timeout=15000)
             page.get_by_role('textbox', name=re.compile(r'^name$|^chore name$', re.I)).fill(oracle['choreName'])
@@ -106,36 +149,28 @@ def execute(request, browser_factory=None):
             save(artifacts / 'donetick-web-create-intent.json',
                  {'originalName': oracle['choreName'], 'owner': oracle['owner']})
             page.get_by_role('button', name=re.compile(r'^save$|^create chore$', re.I)).click(timeout=15000)
-        page.get_by_text(oracle['choreName'], exact=True).first.wait_for(timeout=30000)
+        # Open the named item as a user; a list label and a separately reachable
+        # URL do not prove that the list still points to the original task.
+        page.get_by_text(oracle['choreName'], exact=True).click(timeout=15000)
+        page.wait_for_url(DETAIL_LINK if phase == 'INSTALL' else oracle['permalink'], timeout=30000)
         if phase == 'INSTALL':
-            page.get_by_text(oracle['choreName'], exact=True).first.click(timeout=15000)
             oracle['permalink'] = page.url
-        oracle_check(oracle)
-        page.goto(oracle['permalink'], wait_until='domcontentloaded', timeout=30000)
-        page.get_by_text(oracle['description'], exact=True).first.wait_for(timeout=30000)
+        visit_detail(page, oracle, nonmember=False)
         screenshot = page.screenshot()
-        proof = save(artifacts / 'donetick-browser-proof.json',
-                     {'originalName': oracle['choreName'], 'description': oracle['description'], 'phase': phase})
-        # Explicit UI logout: a new browser context alone is insufficient if server session
-        # cookies or shared native account state survive the target restore.
+        # Separate empty context; repeat both logins and require this actor's own list.
         app_page = browser.new_context(ignore_https_errors=False, service_workers='block').new_page()
         app_page.route('**/*', restrict)
-        login(app_page, app_nonmember, app_sso)
-        denied_response = app_page.goto(oracle['permalink'], wait_until='domcontentloaded', timeout=30000)
-        require(denied_response is not None and denied_response.status in {200, 401, 403, 404},
-                'Official UI did not return a bounded private-chore denial or authenticated shell')
-        if denied_response.status == 200:
-            # A SPA may serve the route shell with HTTP 200. Wait until the authenticated
-            # list is rendered; absence of text in an unrendered shell is NOT denial.
-            app_page.get_by_text(re.compile(r'^my chores$|^chores$', re.I)).first.wait_for(timeout=30000)
-        require(app_page.get_by_text(oracle['choreName'], exact=True).count() == 0 and
-                app_page.get_by_text(oracle['description'], exact=True).count() == 0,
-                'GROUP-authorized app non-member learned original private chore via official UI')
+        require(login(app_page, app_nonmember, app_sso) != owner_edge,
+                'app nonmember reused the owner gateway session')
+        no_private_text(app_page, oracle)
+        visit_detail(app_page, oracle, nonmember=True)
     finally:
         if browser is not None:
             browser.close()
         if playwright is not None:
             playwright.stop()
+    proof = save(artifacts / 'donetick-browser-proof.json',
+                 {'originalName': oracle['choreName'], 'description': oracle['description'], 'phase': phase})
     screen = artifacts / 'donetick-browser.png'
     fd = os.open(screen, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'wb') as output:
