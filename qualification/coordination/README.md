@@ -25,6 +25,10 @@ Keep the Jellyfin lane blocked on the current v12.4 selection; do not allocate a
 
 Eight in-memory controls at lane revision `0126eca` passed in a network-isolated test run. Their stock Web observation, adapter-issued decision, and independently required native evidence are distinct. No product, real browser, or appliance was exercised by those controls; no Jellyfin runner was added to live dispatch.
 
+## ntfy admission hold
+
+Keep the stock-browser case blocked on the selected v2.35.0. Lane `8305081` reviewed the stock Web assets embedded in the pinned ELF (`573de72b…`): cached polling exists, but no supported per-user subscription mode satisfying credential safety and read-only recovery was identified. A browser-managed Basic challenge is not an approved fix. The appliance's protected manual poll page is not stock Web; an anonymous edge refusal is not a signed-in native ACL denial. Do not expose the stock credential path, commission a roster, relax guards, or dispatch this pin on the strength of the 13 synthetic controls. Reconsider on a separately selected, reviewed client/transport that can meet these requirements, not another attempt against the current site or release.
+
 ## Installation and tests
 
 Use `python3 -B qualification/coordination/test_coord.py`. `coord.py init` creates the local board **paused** and refuses an existing board. Install `coord.py` and `run_case.py` under its private `bin/`, and the three `p0-pw-*` units under `~/.config/systemd/user/`. A local mode-0600 `host.json` binds checkout, short private runroot, exact browser/module/notice paths and hash, Java/tool PATH, Herdr binary/socket, and live coordinator/worker identities. These host-specific values are not portable or committed. Inspect `systemctl --user status p0-pw-watch.timer p0-pw-case.service` without exposing private logs. Enable the timer only after a clean checkpoint, authorization, and no-effects checks. This host-only scheduler must not be put in a Debian image.
