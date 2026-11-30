@@ -1,0 +1,12 @@
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -669,7 +669,8 @@
+       "adapter": "runners/donetick-browser.py",
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
+-        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
++        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py",
++        "runners/guest_multi_origin.cjs", "runners/guest_donetick_tasks.cjs"
+       ],
+       "journey": "workflow",
+       "variant": "BROWSER",

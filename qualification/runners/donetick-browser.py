@@ -182,6 +182,33 @@ def execute(request, browser_factory=None):
                           hashlib.sha256(screenshot).hexdigest()}}
 
 
+def task_intents(root, phase):
+    """For the v2 host phase lease, not a guest receipt. No resume of partial writes."""
+    actions = ('request-membership', 'approve-assignee', 'create-list', 'create-task', 'assign-task', 'complete-task')
+    root = Path(root)
+    require(phase == 'install' and root == root.resolve() and root.is_dir() and
+            root.stat().st_uid == os.getuid() and root.stat().st_mode & 0o7777 == 0o700,
+            'expected a private fresh install journal')
+    paths = {action: root / ('donetick-' + action + '.intent') for action in actions}
+    require(not any(os.path.lexists(path) for path in paths.values()), 'uncertain original action; no replay')
+    index = 0
+
+    def spend(action):
+        nonlocal index
+        pos, index = index, -1  # failed order or uncertain acknowledgement poisons this handle
+        require(0 <= pos < len(actions) and actions[pos] == action, 'unexpected DoneTick action')
+        save(paths[action], {'action': action})  # O_EXCL + file and directory fsync before returning
+        index = pos + 1
+    return spend
+
+
+def execute_appliance_browser(*_):
+    # No check or execute admission for the stock bundle. Source phase body:
+    # guest_donetick_tasks.cjs. Removing this hold needs reviewed artifact and
+    # original actor/denial bindings; no candidate digest or force flag is accepted.
+    raise ValueError('DoneTick appliance held: no reviewed typed-denial artifact')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--request', required=True); parser.add_argument('--result', required=True)

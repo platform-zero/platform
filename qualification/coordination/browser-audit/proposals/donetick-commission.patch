@@ -1,0 +1,308 @@
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -154,6 +154,13 @@
+                         Files.writeString(team.resolve(name), text)
+                     }
+                 }
++                if (GuestDonetickRoster.available(boot)) {
++                    val dir = Files.createDirectory(stage.resolve("site-donetick-templates"))
++                    for ((name, text) in GuestDonetickRoster.templates(delivery, contents)) {
++                        require(name in contents)
++                        Files.writeString(dir.resolve(name), text)
++                    }
++                }
+                 if (GuestSeafileRoster.available(boot)) {
+                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
+                     for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {
+--- /dev/null
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestDonetickRoster.kt
+@@ -0,0 +1,33 @@
++package net.datamancy.platform
++
++import kotlinx.serialization.json.*
++
++/** Fresh opt-in alternate only. No native visitor grant, shared password or pre-joined circle. */
++internal object GuestDonetickRoster {
++    fun available(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
++        fs.any { it.id == "private-donetick" && it.revision == 3 } &&
++        fs.any { it.id == "private-caddy" && it.revision == 3 } &&
++        fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
++
++    fun templates(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
++        val people = listOf("assignee", "nonmember", "visitor").map { role ->
++            val field = "donetick-$role"
++            GuestRosterPrincipal(field, "dt$role", "$field-issuer", "$field-mailbox", "/dt-web".takeUnless { role == "visitor" })
++        }
++        val pair = "donetick-app-nonmember-signup.json"
++        val env = "donetick-actor-enroll.env"
++        require(files[pair] == "[]\n" && files["donetick-outsider-signup.json"] == "[]\n" &&
++            "P0_DONETICK_PAIR" !in files.getValue(env) && files.getValue(env).endsWith("\n"))
++        // Reuse an init-only inactive mount, NOT the gateway outsider input.
++        // Fixed framing: header, one native assignee signup, one other-circle signup.
++        val records = people.take(2).map { person -> buildJsonObject {
++            val login = "{{p0:policy:${person.field}}}"
++            put("username", login); put("displayName", login); put("email", "$login@p0.home.arpa")
++            put("password", "{{p0:hex:${person.field}-native}}")
++        } }
++        return guestRosterTemplates(delivery, "p0v3-edge", people, "dt-web") + mapOf(
++            env to files.getValue(env) + "P0_DONETICK_PAIR=1\n",
++            pair to records.joinToString("\n", "P0-DONETICK-NATIVE-PAIR-1\n", "\n"),
++            "caddy.json" to GuestIngressInputs.donetickRoster(files.getValue("caddy.json")))
++    }
++}
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+@@ -44,7 +44,8 @@
+                 "mailserver" -> mapOf(
+                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
+                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
+-                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments)),
++                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments),
++                        GuestDonetickRoster.available(fragments)),
+                     "mail-generation" to hex("mail-generation") + "\n",
+                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
+                     // Stalwart can serve its native listeners with no accounts.
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestIngressInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestIngressInputs.kt
+@@ -169,16 +169,19 @@
+     }
+
+     /** V4-only alternative: keep every TLS/proxy/subject guard and every other host intact. */
+-    fun filesRoster(base: String): String {
++    fun filesRoster(base: String) = rosterRoute(base, "files", "files-web", "admins|operators|users")
++    fun donetickRoster(base: String) = rosterRoute(base, "donetick", "dt-web", "users|operators|admins")
++
++    private fun rosterRoute(base: String, label: String, group: String, ordinary: String): String {
+         val original = Json.parseToJsonElement(base).jsonObject
+-        require(descendants(original).none { it["header_regexp"]?.jsonObject?.get(groups)?.toString()?.contains("files-web") == true })
++        require(descendants(original).none { it["header_regexp"]?.jsonObject?.get(groups)?.toString()?.contains(group) == true })
+         val apps = original.obj("apps"); val http = apps.obj("http"); val servers = http.obj("servers")
+         val server = servers.obj("srv0"); val routes = server.getValue("routes").jsonArray
+-        val files = routes.single { it.jsonObject["match"] == JsonArray(listOf(obj("host" to strings("files.p0.home.arpa")))) }
+-        val ordinary = "admins|operators|users"; val pattern = CanonicalGraphCaddyfile.groupPattern(ordinary)
++        val files = routes.single { it.jsonObject["match"] == JsonArray(listOf(obj("host" to strings("$label.p0.home.arpa")))) }
++        val pattern = CanonicalGraphCaddyfile.groupPattern(ordinary)
+         val old = obj(groups to regexp("permitted", pattern), subject to regexp("permitted", CanonicalGraphCaddyfile.subjectPattern))
+         require(descendants(files).count { it["header_regexp"] == old } == 1)
+-        val alternative = old.with(groups, regexp("permitted", pattern.replace("($ordinary)", "($ordinary|files-web)")))
++        val alternative = old.with(groups, regexp("permitted", pattern.replace("($ordinary)", "($ordinary|$group)")))
+         fun change(v: JsonElement): JsonElement = when (v) {
+             is JsonObject -> JsonObject(v.mapValues { (k, x) -> if (k == "header_regexp" && x == old) alternative else change(x) })
+             is JsonArray -> JsonArray(v.map(::change))
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestWikiMembers.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestWikiMembers.kt
+@@ -34,7 +34,10 @@
+     } }
+     val groups = if (newGroup == null) emptyMap() else {
+         val original = realm.getValue("groups").jsonArray
+-        require(original.none { it.jsonObject["name"] == JsonPrimitive(newGroup) } && roles.all { it.group == "/$newGroup" })
++        require(original.none { it.jsonObject["name"] == JsonPrimitive(newGroup) } && (if (newGroup == "dt-web")
++            client == "p0v3-edge" && roles.map { it.field to it.group } == listOf(
++                "donetick-assignee" to "/dt-web", "donetick-nonmember" to "/dt-web", "donetick-visitor" to null)
++            else roles.all { it.group == "/$newGroup" }))
+         mapOf("groups" to JsonArray(original + buildJsonObject { put("name", newGroup) }))
+     }
+     val users = obj("mail-users.json"); require(users.keys == setOf("sender", "mailbox"))
+--- a/image/build-debian13.sh
++++ b/image/build-debian13.sh
+@@ -60,10 +60,11 @@
+     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
+     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+ done < "$bundle/inputs.tsv"
+-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
++for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-donetick-templates; do
+     [[ -d $bundle/$alternate ]] || continue
+     [[ ! -L $bundle/$alternate ]]
+     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
++    if [[ $alternate == site-donetick-templates ]]; then names+=(caddy.json donetick-actor-enroll.env donetick-app-nonmember-signup.json); fi
+     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
+     for name in "${names[@]}"; do
+         [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
+--- a/image/commission-policy.py
++++ b/image/commission-policy.py
+@@ -17,6 +17,7 @@
+     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
+     rosters = p.add_mutually_exclusive_group()
+     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
++    rosters.add_argument('--donetick-roster', nargs=3, metavar=('ASSIGNEE','NONMEMBER','VISITOR'), help='fresh disposable site: DoneTick native pair and issuer-only visitor; private delivery required')
+     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
+     p.add_argument('output', type=Path, help='new file in a trusted local directory')
+@@ -38,9 +39,13 @@
+         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
+     version = 'V2' if a.private_owner_mail else 'V1'
+     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
+-    if a.wiki_roster or a.seafile_roster:
+-        kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
+-            'seafile','V4',('reader','outsider'),a.seafile_roster)
++    if a.wiki_roster or a.seafile_roster or a.donetick_roster:
++        if a.wiki_roster:
++            kind, version, roles, people = 'wiki', 'V3', ('member-a','member-b','nonmember'), a.wiki_roster
++        elif a.seafile_roster:
++            kind, version, roles, people = 'seafile', 'V4', ('reader','outsider'), a.seafile_roster
++        else:
++            kind, version, roles, people = 'donetick', 'V5-DONETICK', ('assignee','nonmember','visitor'), a.donetick_roster
+         if not a.private_owner_mail or len(set(people + [a.owner_login])) != len(roles) + 1 or any(
+                 not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
+             p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
+--- a/image/guest/owner-access.sh
++++ b/image/guest/owner-access.sh
+@@ -14,6 +14,8 @@
+           slot=$1; field=${slot%-*};;
+     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
+           slot=$1; field=${slot%-*};;
++    donetick-assignee-issuer|donetick-nonmember-issuer|donetick-visitor-issuer|donetick-assignee-mailbox|donetick-nonmember-mailbox|donetick-visitor-mailbox|donetick-assignee-native|donetick-nonmember-native)
++          slot=$1; field=${slot%-*};;
+     keycloak) slot=keycloak-owner-password; field=owner-login;;
+     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
+           slot=owner-mail-reader; field=owner-login;;
+@@ -28,7 +30,7 @@
+ login=$(/usr/libexec/p0/site-commission value "$site" "$field")
+ # The local SMTP envelope alias retains the original commissioned email address.
+ # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
+-if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
++if [[ $1 == mail || $1 == wiki-*-reader || $1 == donetick-*-mailbox || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
+ for dir in "$site/site-render" "$site/site-render/slots"; do
+     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
+ done
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -24,7 +24,7 @@
+     {
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-V5-DONETICK ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
+@@ -32,14 +32,15 @@
+     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
+     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
+     # An opt-in is a versioned field, never inferred from an address or notice text.
+-    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
++    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; donetick_roster=off
+     if [[ $line1 != P0-COMMISSION-V1 ]]; then
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+     fi
+-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
++    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-V5-DONETICK ]]; then
+         local field value line kind; local -A seen=(["$login"]=1); local -a roles
+         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
++        elif [[ $line1 == P0-COMMISSION-V5-DONETICK ]]; then kind=donetick; roles=(assignee nonmember visitor); donetick_roster=enrolled
+         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
+         for field in "${roles[@]}"; do
+             line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
+@@ -83,6 +84,13 @@
+     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
++    if [[ $donetick_roster == enrolled ]]; then
++        templates=$(dirname -- "$requirements")/site-donetick-templates
++        [[ -d $templates && ! -L $templates ]] || fail 'release lacks DoneTick roster'
++        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json donetick-actor-enroll.env donetick-app-nonmember-signup.json; do
++            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete DoneTick roster templates'
++        done
++    fi
+     if [[ $seafile_roster == enrolled ]]; then
+         templates=$(dirname -- "$requirements")/site-seafile-templates
+         [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
+@@ -105,6 +113,8 @@
+             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+             wiki-roster) printf %s "$wiki_roster";;
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
++            donetick-roster) printf %s "$donetick_roster";;
++            donetick-assignee|donetick-nonmember|donetick-visitor) [[ $donetick_roster == enrolled ]] || fail 'no DoneTick roster'; printf %s "${people[$3]}";;
+             seafile-roster) printf %s "$seafile_roster";;
+             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
+             owner-mail) printf %s "$owner_mail";;
+--- a/image/guest/site-render.sh
++++ b/image/guest/site-render.sh
+@@ -94,10 +94,12 @@
+     if [[ $mail == private-delivery ]]; then
+         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
+         alternate_names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+-        case $wiki_choice:$files_choice in
+-            off:off) alternate=$bundle/site-mail-templates;;
+-            enrolled:off) alternate=$bundle/site-wiki-templates;;
+-            off:enrolled) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
++        dt_choice=$("$policy_helper" value "$site" donetick-roster)
++        case $wiki_choice:$files_choice:$dt_choice in
++            off:off:enrolled) alternate=$bundle/site-donetick-templates; alternate_names+=(caddy.json donetick-actor-enroll.env donetick-app-nonmember-signup.json);;
++            off:off:off) alternate=$bundle/site-mail-templates;;
++            enrolled:off:off) alternate=$bundle/site-wiki-templates;;
++            off:enrolled:off) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
+             *) die 'invalid roster selection';;
+         esac
+         [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
+@@ -124,6 +126,7 @@
+                 case $slot in
+                     owner-login|owner-email) ;;
+                     wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
++                    donetick-assignee|donetick-nonmember|donetick-visitor) [[ ${source_dir[$name]} == "$bundle/site-donetick-templates" && ( $name == identity-realm.json || $name == mail-seed.json || ( $slot != donetick-visitor && $name == donetick-app-nonmember-signup.json ) ) ]] || die 'foreign DoneTick roster binding';;
+                     seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) ]] || die 'foreign Seafile roster binding';;
+                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
+                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
+--- a/src/main/kotlin/net/datamancy/platform/DonetickRuntime.kt
++++ b/src/main/kotlin/net/datamancy/platform/DonetickRuntime.kt
+@@ -236,9 +236,14 @@
+         root=/donetick-data
+         owner=/run/secrets/donetick-owner-signup.json
+         test -d "${'$'}root" && test ! -L "${'$'}root" && test -s "${'$'}owner" || fail
+-        for disabled in /run/secrets/donetick-outsider-signup.json /run/secrets/donetick-app-nonmember-signup.json; do
+-            test "${'$'}(busybox cat "${'$'}disabled")" = '[]' || fail
+-        done
++        pair=/run/secrets/donetick-app-nonmember-signup.json
++        test "${'$'}(busybox cat /run/secrets/donetick-outsider-signup.json)" = '[]' || fail
++        case "${'$'}{P0_DONETICK_PAIR:-0}" in
++            0) test "${'$'}(busybox cat "${'$'}pair")" = '[]' || fail;;
++            1) test "${'$'}(busybox wc -c < "${'$'}pair")" -le 4096 && test "${'$'}(busybox wc -l < "${'$'}pair")" -eq 3 || fail
++               IFS= read -r header < "${'$'}pair" && test "${'$'}header" = P0-DONETICK-NATIVE-PAIR-1 || fail;;
++            *) fail;;
++        esac
+         for db in "${'$'}root"/donetick.db "${'$'}root"/donetick.db-wal "${'$'}root"/donetick.db-shm "${'$'}root"/donetick.db-journal; do
+             test ! -e "${'$'}db" && test ! -L "${'$'}db" || fail
+         done
+@@ -266,6 +271,18 @@
+         reply=${'$'}(post - auth/login) || fail
+         printf '%s' "${'$'}reply" | busybox grep -Eq '"(token|access_token)":[[:space:]]*"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"' || fail
+         unset reply
++        if [ "${'$'}{P0_DONETICK_PAIR:-0}" = 1 ]; then (
++            # Original whole-enrollment claim above is already durable. Never resume a partial pair.
++            scratch=${'$'}(busybox mktemp -d /dev/shm/dt-enroll.XXXXXX) || fail
++            trap 'busybox rm -rf "${'$'}scratch"' EXIT
++            exec 3< "${'$'}pair"; IFS= read -r header <&3 || fail
++            for role in assignee nonmember; do
++                IFS= read -r signup <&3 || fail
++                owner="${'$'}scratch/${'$'}role"; printf '%s\n' "${'$'}signup" > "${'$'}owner" || fail; unset signup
++                mkdir "${'$'}root/.site-owner-enrollment-attempted/${'$'}role" && sync || fail
++                post /dev/null auth/ && post /dev/null auth/login || fail
++            done
++        ) || fail; fi
+         kill "${'$'}server" || fail
+         status=0
+         wait "${'$'}server" || status=${'$'}?
+--- a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
++++ b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+@@ -37,8 +37,8 @@
+         .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
+
+     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
+-        seafileRosterCapable: Boolean = false): String {
+-        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable))
++        seafileRosterCapable: Boolean = false, donetickRosterCapable: Boolean = false): String {
++        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || donetickRosterCapable))
+         // Keep native provisioning, response checks and durable fences verbatim.
+         // Narrow the compatibility script's fixture import to the empty directory.
+         val script = bootstrapScript()
+@@ -51,7 +51,8 @@
+             require(historical in hashing)
+             val allowed = listOfNotNull("{'mailbox', 'sender'}",
+                 "{'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}".takeIf { wikiRosterCapable },
+-                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable })
++                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable },
++                "{'mailbox', 'sender', 'dtassignee', 'dtnonmember', 'dtvisitor'}".takeIf { donetickRosterCapable })
+             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
+                 else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
+             return before + start + "    if users != {} and ($refused):\n" +

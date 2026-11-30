@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import re
 import runpy
+import tempfile
 from types import SimpleNamespace
 import unittest
 
@@ -46,6 +47,27 @@ class DetailPage:
 
 
 class DetailControls(unittest.TestCase):
+    def test_appliance_artifact_hold_has_no_override(self):
+        with self.assertRaisesRegex(ValueError, 'held'):
+            adapter['execute_appliance_browser']()
+
+    def test_task_intent_is_exclusive_and_never_reopened_for_recovery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for phase in ('reboot', 'restore'):
+                with self.assertRaises(ValueError):
+                    adapter['task_intents'](root, phase)
+            self.assertEqual(list(root.iterdir()), [])
+            spend = adapter['task_intents'](root, 'install')
+            spend('request-membership')
+            with self.assertRaises(ValueError):
+                adapter['task_intents'](root, 'install')
+            with self.assertRaises(ValueError):
+                spend('complete-task')
+            with self.assertRaises(ValueError):
+                spend('approve-assignee')
+            self.assertEqual([p.name for p in root.iterdir()], ['donetick-request-membership.intent'])
+
     def test_owner_requires_rendered_name_and_description_on_detail(self):
         page = DetailPage(200, {}, [oracle['choreName'], oracle['description']])
         visit(page, oracle, nonmember=False)
