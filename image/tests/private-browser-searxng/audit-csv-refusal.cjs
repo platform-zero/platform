@@ -23,7 +23,7 @@ async function check(get, post) {
         const h = {'content-type':'text/plain', 'content-length':String(bytes.length), ...r.headers};
         for (const key of Object.keys(h)) if (h[key] === null) delete h[key];
         const url = method === 'GET' ? csv : search;
-        return {url: () => r.url ?? url, status: () => r.status, headers: () => h, allHeaders: async () => h,
+        return {url: () => r.url ?? url, fromServiceWorker: () => !!r.worker, status: () => r.status, headers: () => h, allHeaders: async () => h,
             request: () => ({frame: () => frame, method: () => method, redirectedFrom: () => r.from ?? null,
                 isNavigationRequest: () => method === 'GET', postData: () => form,
                 sizes: async () => ({responseBodySize:r.actual ?? bytes.length})}),
@@ -55,7 +55,7 @@ async function check(get, post) {
     assert.equal(navs, 1); assert.equal(posts, 1);
 }
 
-for (const [label, r] of [['plain', deny], ['HTML', {...deny, body:'<p>CSV refused</p>',
+for (const [label, r] of [['plain', deny], ['status phrase', {...deny, body:'403 Forbidden\n',
     headers:{'content-type':'text/html; charset=utf-8'}}]]) {
     test('direct GET and POST clean 403: ' + label, () => check(r, r));
 }
@@ -64,6 +64,8 @@ for (const method of ['GET', 'POST']) {
     for (const [name, change] of [
         ['403 with title', {body:'Forbidden\nOtter habitat'}],
         ['403 with destination', {body:'https://example.invalid/fixture/stars'}],
+        ['synthetic server markup is not a shipped contract', {body:'<p>CSV refused</p>'}],
+        ['service worker substitute', {worker:true, noRead:true}],
         ['unknown HTML', {body:'<p>unrecognized</p>'}],
         ['invalid UTF-8', {body:Buffer.from([255])}],
         ...[200, 400, 404].map(status => ['status ' + status, {status, noRead:true}]),

@@ -8,7 +8,7 @@ diff --git a/qualification/runners/guest_searxng.cjs b/qualification/runners/gue
 +// are inconclusive; never return them to the evidence packet.
 +async function csvRefusal(response, page, method) {
 +    const get = method === 'GET', url = get ? CSV : SEARCH;
-+    need(response?.url() === url && response.status() === 403);
++    need(response?.url() === url && response.status() === 403 && !response.fromServiceWorker());
 +    const req = response.request();
 +    need(req.frame() === page.mainFrame() && req.method() === method && !req.redirectedFrom() &&
 +        req.isNavigationRequest() === get && (get || req.postData() === 'q=otter&format=csv'));
@@ -21,7 +21,7 @@ diff --git a/qualification/runners/guest_searxng.cjs b/qualification/runners/gue
 +    // transfer size independently of the declared length before copying bytes.
 +    need(await response.finished() === null && (await req.sizes()).responseBodySize === size);
 +    const body = await response.body();
-+    need(body.length === size && /^(?:Forbidden|<p>CSV refused<\/p>)(?:\r?\n)?$/.test(body.toString('utf8')));
++    need(body.length === size && /^(?:403 )?Forbidden(?:\r?\n)?$/.test(body.toString('utf8')));
 +    return response.status();
 +}
  const safeOpaque = /^[A-Za-z0-9._~+/=-]{1,4096}$/;
