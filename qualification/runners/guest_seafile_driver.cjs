@@ -74,11 +74,11 @@ async function main() {
     await browser.close();browser=null;
     const pin=first?store.save(r.oracle):sourcePin;
     need(JSON.stringify(r.oracle) === JSON.stringify(store.read(pin)));
-    send({fileOracleSha256:pin,reader:r.reader,outsider:r.outsider,anonymous:r.anonymous});
+    send({fileOracleSha256:pin,gateway:r.gateway,reader:r.reader,outsider:r.outsider,anonymous:r.anonymous});
   } finally {try {if (browser) await browser.close();} finally {j?.close();store.close();}}
 }
 if(require.main===module) main().catch(e=>{
-  const label=/^seafile-(?:admission|(?:owner|reader|anonymous|outsider)-(?:session|profile(?:-body|-binding|-render|-reply|-close)?)|create|upload|sharing|owner-read|reader-read|outsider-denial)$/.test(e?.message)?e.message:'seafile-driver-refused';
+  const label=/^seafile-(?:admission|(?:owner|reader|anonymous|outsider)-(?:session|gateway|profile(?:-body|-binding|-render|-reply|-close)?)|create|upload|sharing|owner-read|reader-read|outsider-denial)$/.test(e?.message)?e.message:'seafile-driver-refused';
   const out=fs.fstatSync(1); if (out.isFIFO() || out.isSocket()) process.stdout.write(JSON.stringify({failureStage:label})+'\n');
   else process.stderr.write(label+'\n'); process.exitCode=1;
 }).finally(()=>process.stdin.destroy());

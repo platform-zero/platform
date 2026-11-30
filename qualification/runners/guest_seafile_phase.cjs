@@ -29,6 +29,7 @@ async function runSeafile({browser, phase, site, actors, custody, journal, origi
         if (anonymous) {
           await ui.loginScreen(page,entry);
           need(!(await page.content()).includes(note) && !await page.locator('.file-view-content, #login-form').count());
+          stage = 'seafile-anonymous-gateway'; await ui.gateway(page,gate,null);
         } else {
           await ui.login(page,gate,role,actors[role],custody,label=>{stage='seafile-'+role+'-'+label;});
           if (role === 'owner') {
@@ -58,7 +59,7 @@ async function runSeafile({browser, phase, site, actors, custody, journal, origi
       need(browser.contexts().length === 0);
     }
     // Private return value, not an appliance receipt or printable handoff.
-    return {oracle:observed, reader:'original-file-read-only', outsider:'signed-in-seahub-refusal',
+    return {oracle:observed, gateway:'original-subject-login-email-groups', reader:'original-file-read-only', outsider:'signed-in-seahub-refusal',
       anonymous:'untouched-gateway-login'};
   } catch (_) { throw Error(stage); }
 }
