@@ -1,0 +1,558 @@
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -18,8 +18,8 @@
+ from uuid import uuid4
+ 
+ HOST_CODE = {
+-    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
+-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
++    'test-private-browser-transport.py': '08f67b372e49ad5e89543728e99c542212c4a772a229f04538d4588f278d34cf',
++    'tests/private-browser-transport.sh': '3d701a47c5cec6ce0c4aac06e8a8c48289673bbc41489f8c1af701605335bb3e',
+     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
+ }
+@@ -28,8 +28,10 @@
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+ ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+-# Receipt contract only. Do not admit this case through the generic Keycloak execute() path.
++# Distinct fresh-roster path. Do not let a generic Keycloak image or receipt admit it.
+ PROMETHEUS = 'prometheus--workflow--web--browser'
++# Reviewed, roster-capable immutable images only. Empty until independent release review.
++PROMETHEUS_IMAGES = frozenset()
+ PHASES = ('first-use', 'reboot', 'restore')
+ 
+ 
+@@ -209,9 +211,13 @@
+ 
+ def execute(binding, row, paths, verify_case, save, check_only):
+     image, root, browser, module, notice = paths
+-    need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
++    metrics = binding['case'] == PROMETHEUS
++    need((metrics or binding['case'] in ORIGINS) and binding['case'] == row['serviceId'] + '--workflow--web--browser')
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
++    if metrics:
++        admission(binding['imageSha256'] in PROMETHEUS_IMAGES and image.stat().st_mode & 0o222 == 0,
++                  'unapproved Prometheus roster image')
+     if wiki:
+         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
+@@ -245,12 +251,12 @@
+     finally:
+         sys.path.pop(0)
+     args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
+-                           searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
+-                           accept_disposable_qbt_notice=not check_only, playwright_module=module,
++                           searxng=search, prometheus=metrics, private_owner_mail=search or metrics, planka_notice=notice, new_recovery_dir=None,
++                           accept_disposable_qbt_notice=not check_only and not metrics, playwright_module=module,
+                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
+-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
++                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki or metrics else 300, cold_seconds=7200,
+                            shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
+-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
++    policy_pin = hashlib.sha256(tr['metrics_policy'](notice) if metrics else tr['policy'](notice, search, wiki)).hexdigest()
+     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
+          (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+     if search:
+@@ -261,10 +267,10 @@
+     if check_only:
+         tr['standalone_image'](image)
+         verify()  # Admission must still describe the exact installed bytes after reading the image.
+-        label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++        label = 'Prometheus' if metrics else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
+         return
+-    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
++    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search or metrics else {})), row, verify, save, cold)
+     signal.signal(signal.SIGTERM, signal.default_int_handler)
+     case.claim()
+     try:
+@@ -282,5 +288,5 @@
+         raise
+     need(case.index == 3 and case.pending is None)
+     case.unchanged()
+-    label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++    label = 'Prometheus' if metrics else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+     print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+--- a/image/test-private-browser-transport.py
++++ b/image/test-private-browser-transport.py
+@@ -491,8 +491,17 @@
+             await asyncio.sleep(0.1)
+ 
+ 
++def metrics_broker():
++    return runpy.run_path(str(RUNNER.with_name('guest_prometheus_broker.py')))
++
++
+ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
+-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
++                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, metrics_fd=None):
++    metrics = metrics_fd is not None
++    if metrics:
++        require(not (wikijs or searxng) and phase in PHASES and custody_root is not None and
++                command[:4] == ['/usr/bin/python3','-IB',str(RUNNER),'--fixture'] and command[-1:] == [ACCOUNT_UI],
++                'invalid metrics predecessor')
+     if wikijs:
+         require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
+                 command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
+@@ -500,7 +509,7 @@
+     if searxng:
+         require(phase in PHASES and custody_root is not None, 'SearXNG requires a new named lifecycle')
+         search_command(custody_root, phase, command, 'run')  # before accepting credentials
+-    require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
++    require(not owner_delivery or ((searxng or metrics) and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+             'owner delivery requires strict first use on the private search route')
+     namespace_setup(work, outer_net, owner_delivery or (wikijs and phase=='first-use'))
+     rx, tx = await connect(work / 'browser.sock', boot_budget)
+@@ -509,7 +518,7 @@
+     try:
+         try:
+             # The opt-in observer collects pins before opening the handoff stream.
+-            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
++            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng or metrics else 0))
+         except (TimeoutError, asyncio.IncompleteReadError):
+             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
+         if wikijs:
+@@ -532,12 +541,12 @@
+             witness_fresh(fixture, phase)
+         handoff(data, root, phase, policy_sha)
+         del data
+-        if searxng:
++        if searxng or metrics:
+             try:
+                 pins = await asyncio.wait_for(frame(rx), 5)
+             except (TimeoutError, asyncio.IncompleteReadError):
+                 raise TransportError('missing SearXNG public pins frame') from None
+-            accept_search_pins(root, phase, *pins)
++            if searxng: accept_search_pins(root, phase, *pins)
+             if owner_delivery:
+                 op, ident, data = await asyncio.wait_for(frame(rx), 5)
+                 require((op, ident) == (b'A', 0) and len(data) < 8400 and
+@@ -546,8 +555,15 @@
+                 mail_pins = {'leafSha256': mail_leaf.decode('ascii'), 'caSha256': sha(ca)}
+                 private_file(fixture / 'owner-mail.handoff', data)
+                 del data, password
++            if metrics:
++                extra = await asyncio.wait_for(frame(rx),5)
++                fresh_metrics = metrics_broker()['accept'](root,phase,policy_sha,pins,extra,private_file)
++                if owner_delivery:
++                    metrics_input = b'\n'.join([*fresh_metrics,ca]); del fresh_metrics
++                else: metrics_input = b''
++                del extra
+             index = PHASES.index(phase)
+-            before = search_fingerprints(root, PHASES[:index])
++            if searxng: before = search_fingerprints(root, PHASES[:index])
+             original_owner = fixture_fingerprints(root, PHASES[:index]) if index else None
+         if phase != 'legacy':
+             paths = (root / 'site-custody.json', *(fixture / n for n in (*SITE_INPUTS, 'replacement.txt')))
+@@ -574,19 +590,36 @@
+             require(runner_wait.result() == 0, 'browser runner failed; inspect its redacted result record')
+             if phase != 'legacy':
+                 require(sealed == tuple(sha(private_read(path)) for path in paths), 'named runner changed its inputs')
+-            if searxng:
++            if searxng or metrics:
+                 if phase == 'first-use':
+                     (fixture / 'initial.txt').unlink()
+                 checked_witness(root, phase, account_ui=command[-1:] == [ACCOUNT_UI])
+                 if owner_delivery:
+-                    mail_server.close()
+-                    await mail_server.wait_closed()
++                    if not metrics:
++                        mail_server.close()
++                        await mail_server.wait_closed()
+                     (fixture / 'owner-mail.handoff').unlink()
+                     sync_directory(fixture)
+                     checked_delivery(fixture, mail_pins)
+                 if original_owner is not None:
+                     require(original_owner == fixture_fingerprints(root, PHASES[:index]), 'named runner changed original owner custody')
+                 owner = fixture_fingerprints(root, PHASES[:index + 1])
++                if metrics:
++                    # Keep owner records and the held-source lease outside the child. Only the
++                    # typed broker descriptor crosses exec; no policy, phase or command from Chromium.
++                    extra = ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_prometheus_broker.py')),phase,str(root),
++                             str(browser),command[command.index('--playwright-module')+1],
++                             command[command.index('--chromium-sha256')+1],str(metrics_fd)]
++                    proc = await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000',
++                        'setpriv','--no-new-privs','--',*extra,cwd=work,env=env,pass_fds=(metrics_fd,),
++                        stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
++                    runner_wait=asyncio.create_task(proc.communicate(metrics_input));del metrics_input
++                    done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
++                    require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,
++                            'metrics worker incomplete')
++                    runner_wait.result()
++                    require(owner==fixture_fingerprints(root,PHASES[:index+1]), 'owner evidence changed')
++                    return
+                 require(before == search_fingerprints(root, PHASES[:index]), 'named runner changed SearXNG inputs')
+                 extra = search_command(root, phase, command, 'run')
+                 proc = await asyncio.create_subprocess_exec(
+@@ -636,6 +669,22 @@
+         choice='owner-mail=private-delivery\nwiki-member-a=wikieditora\nwiki-member-b=wikieditorb\nwiki-nonmember=wikivisitor\n'
+     return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+             'qbittorrent=accept-notice\n' + choice + content.rstrip('\n') + '\n').encode()
++
++
++def metrics_policy(path):
++    # Already chosen public operator record, not consent generated by this suite.
++    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW),'rb') as f:
++        require(stat.S_ISREG(os.fstat(f.fileno()).st_mode),'expected supplied public record')
++        data=f.read(49153)
++    prefix=b'P0-COMMISSION-PROMETHEUS-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
++    need_fields=data[len(prefix):].split(b'\n',2)
++    require(len(data)<=49152 and data.startswith(prefix) and len(need_fields)==3 and
++            need_fields[0] in (b'qbittorrent=not-accepted',b'qbittorrent=accept-notice') and
++            need_fields[1]==b'owner-mail=private-delivery' and need_fields[2].strip() and
++            not re.search(rb'(?m)^(?:P0-COMMISSION-|qbittorrent=|(?:wiki-|seafile-|owner-|prometheus-)[a-z-]+=)',need_fields[2]) and
++            all(c=='\n' or (c.isprintable() and c not in '<>') for c in need_fields[2].decode('utf-8')),
++            'invalid disposable metrics commissioning record')
++    return data
+ 
+ 
+ def new_site(work, site_gib):
+@@ -846,6 +895,8 @@
+     if wiki:
+         require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
+         wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
++    elif getattr(args,'prometheus',False):
++        require(case is not None and account_ui and owner_mail and not searxng and case.binding['case']=='prometheus--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'foreign metrics case')
+     elif case is not None:
+         expected_case = ('searxng' if searxng else 'keycloak') + '--workflow--web--browser'
+         require(account_ui and case.binding['case'] == expected_case and root_hash == case.image_sha and
+@@ -870,9 +921,11 @@
+                 require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed before boot')
+             witness_fresh(work / 'keycloak', phase)
+             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
+-            with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
++            metrics = getattr(args,'prometheus',False)
++            with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()), (metrics_broker()['supervise'](
++                    case,phase,work,args.boot_seconds+2*args.runner_seconds+180) if metrics else nullcontext()) as broker:
+                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+-                          command, phase=phase, custody_root=work, policy_sha=policy_sha)
++                          command, phase=phase, custody_root=work, policy_sha=policy_sha, **({'metrics_fd':broker[0]} if metrics else {}))
+             if wiki:
+                 current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
+                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
+@@ -908,9 +961,10 @@
+                             if phase == 'restore' else {})}))
+             if case is not None:
+                 case.completed(phase, sha(private_read(work / 'site-custody.json')),
+-                               sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
++                               broker[1][0] if metrics else sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
+                                source_hash if phase == 'restore' else None,
+                                **({'delivery': original_delivery} if owner_mail else {}),
++                               **({'prometheus':broker[1][1]} if metrics else {}),
+                                search=(sha(private_read(work / 'searxng' / (SEARCH_PHASE[phase] + '.result.json'))),
+                                        sha(private_read(work / 'searxng/source-oracle.json'))) if searxng else None)
+         except (InitializerSettlementTimeout, ShutdownTimeout):
+@@ -919,6 +973,8 @@
+             raise TransportError(f'{phase}: {exc}') from None
+         except Exception:
+             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
++    if getattr(args,'prometheus',False):
++        print('Verified disposable metrics INSTALL, no-policy reboot and independent cold restore.'); return
+     if wiki:
+         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
+     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
+@@ -957,13 +1013,15 @@
+         require(digest(browser) == args.chromium_sha256, 'selected Chromium SHA-256 did not match')
+         if getattr(args, 'searxng', False):
+             admit_search_code()
+-    require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
++    if getattr(args,'prometheus',False):
++        require(case is not None and case.binding['case']=='prometheus--workflow--web--browser' and not args.accept_disposable_qbt_notice, 'requires supplied metrics policy')
++    else: require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
+     require(1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 65536 and
+             1 <= args.boot_seconds <= 14400 and 1 <= args.runner_seconds <= 14400 and
+             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
+             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
+     standalone_image(image)
+-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
++    commission = metrics_policy(args.planka_notice) if getattr(args,'prometheus',False) else policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
+     before = file_identity(image)
+     work.mkdir(mode=0o700)
+     work.chmod(0o700)  # clear inherited setgid
+@@ -981,7 +1039,7 @@
+ 
+ 
+ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+-              phase='legacy', custody_root=None, policy_sha=None):
++              phase='legacy', custody_root=None, policy_sha=None, metrics_fd=None):
+     require(phase in HANDOFF and (commission is not None) == (phase in ('legacy', 'first-use')),
+             'invalid phase commission topology')
+     qmp, serial, vars_file = (work / name for name in ('qmp.sock', 'browser.sock', 'vars.fd'))
+@@ -1000,9 +1058,10 @@
+     observer_args = (args.boot_seconds,)
+     if phase != 'legacy':
+         observer_seconds += args.init_grace_seconds
+-        if searxng:
++        if metrics_fd is not None or searxng:
+             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
+         observer_args += (phase, policy_sha, observer_seconds)
++        if metrics_fd is not None: observer_args += ('prometheus',)
+         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
+         if searxng:
+             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
+@@ -1018,6 +1077,9 @@
+           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
+     if phase != 'legacy':
+         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
++        if metrics_fd is not None:
++            ns += ['--metrics-fd',str(metrics_fd)]
++            if phase=='first-use': ns += ['--owner-delivery']
+         if getattr(args,'wikijs',False): ns += ['--wikijs']
+         if searxng:
+             ns += ['--searxng']
+@@ -1033,7 +1095,7 @@
+         drain.start()
+         grace_started = False
+         try:
+-            with subprocess.Popen(ns, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as witness:
++            with subprocess.Popen(ns, pass_fds=(metrics_fd,) if metrics_fd is not None else (), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as witness:
+                 try:
+                     while witness.poll() is None:
+                         require(guest.poll() is None, 'QEMU exited during private browser witness')
+@@ -1091,6 +1153,10 @@
+             if command[:1] == ['--cycle-phase']:
+                 root, phase, policy_sha, *command = command[1:]
+                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
++                if command[:1] == ['--metrics-fd']:
++                    options['metrics_fd']=int(command[1]);command=command[2:]
++                    if command[:1]==['--owner-delivery']:
++                        options['owner_delivery']=True;command=command[1:]
+                 if command[:1] == ['--wikijs']:
+                     options['wikijs']=True; command=command[1:]
+                 if command[:1] == ['--searxng']:
+--- a/image/tests/private-browser-transport.sh
++++ b/image/tests/private-browser-transport.sh
+@@ -12,7 +12,7 @@
+     trace=yes
+     set -- "${@:1:$#-1}"
+ fi
+-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
++[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == prometheus || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+ phase=${3:-legacy}
+ op=H
+ if (( $# >= 5 )); then
+@@ -358,7 +358,12 @@
+         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || return 1; sleep 2; done
+     done
+ }
+-if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
++if [[ ${6:-} == searxng || ${6:-} == searxng-mail || ${6:-} == prometheus ]]; then
++    app_host=websearch.p0.home.arpa
++    if [[ $6 == prometheus ]]; then
++        [[ $(/usr/libexec/p0/site-commission value "$site" prometheus-roster) == enrolled ]]
++        app_host=prometheus.p0.home.arpa
++    fi
+     root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+     end=$((SECONDS + 120))
+     until [[ -f $root && ! -L $root && -s $root && $(stat -c %s -- "$root") -le 8192 ]]; do
+@@ -367,7 +372,7 @@
+     done
+     cp -- "$root" "$private/caddy-ca.pem"
+     printf '%s\n' "$leaf" > "$private/public-pins"
+-    for name in keycloak-auth.p0.home.arpa websearch.p0.home.arpa; do
++    for name in keycloak-auth.p0.home.arpa "$app_host"; do
+         until chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$name" \
+             -verify_hostname "$name" -verify_return_error -CAfile "$private/caddy-ca.pem" \
+             -no-CApath -no-CAstore </dev/null); do
+@@ -384,9 +389,35 @@
+     done
+     cat -- "$private/caddy-ca.pem" >> "$private/public-pins"
+     public_pins=("$private/public-pins")
+-    await_search_services "$6"
+-    mark search-ready
+-    if [[ $6 == searxng-mail ]]; then
++    if [[ $6 == prometheus ]]; then
++        for service in auth-gateway prometheus mail; do
++            until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
++        done
++        # Check the actual read-only config mount on every boot, not merely a
++        # source-tree filename. Selected literal r2 has no rule_files stanza.
++        config=$(timeout 5 podman --remote=false inspect --type container --format '{{range .Mounts}}{{if and (eq .Destination "/etc/prometheus/prometheus.yml") (not .RW)}}{{.Source}}{{end}}{{end}}' p0v3-vm-prometheus)
++        [[ $config == /* && -f $config && ! -L $config ]]
++        config_pin=$(sha256sum < "$config" | cut -c1-64)
++        [[ $config_pin == 3d0c70e81be5abcb9c1c3b6f057bde17318eb3c73b2ac0ee1a10d3535d6ef68d ]]
++        seed=$site/site-render/slots/prometheus-excluded-sub
++        [[ -f $seed && ! -L $seed && $(stat -c '%u:%g:%a:%h:%s' "$seed") == 0:0:400:1:32 ]]
++        h=$(od -An -v -N16 -tx1 "$seed" | tr -d '[:space:]'); v=$(( (16#${h:16:1} & 3) | 8 ))
++        {
++            printf '%s-%s-4%s-%x%s-%s\n' "${h:0:8}" "${h:8:4}" "${h:13:3}" "$v" "${h:17:3}" "${h:20:12}"
++            openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum | cut -c1-64
++            sha256sum < "$site/inputs/mail-ca.pem" | cut -c1-64
++            printf '%s\n' "$config_pin"
++            if [[ $phase == first-use ]]; then
++                for slot in issuer mailbox; do
++                    /usr/libexec/p0/owner-access "prometheus-excluded-$slot" "$private/actor"
++                    expected=metricsvisitor; [[ $slot != mailbox ]] || expected+=@p0.home.arpa
++                    { IFS= read -r login && IFS= read -r pass && ! IFS= read -r extra && [[ -z $extra && $login == "login=$expected" && $pass =~ ^initial-password=[0-9a-f]{64}$ ]]; } < "$private/actor" || exit 1
++                    printf '%s\n' "${pass#initial-password=}"; unset pass; rm "$private/actor"
++                done
++            fi
++        } > "$private/metrics"
++    else await_search_services "$6"; mark search-ready; fi
++    if [[ $6 == searxng-mail || ( $6 == prometheus && $phase == first-use ) ]]; then
+         [[ $phase == first-use && $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]
+         mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+         private_ipv4 "$mail_ip"
+@@ -403,6 +434,10 @@
+         } < "$private/mail-owner" > "$private/mail-handoff"
+         rm -- "$private/mail-owner"
+         public_pins+=("$mail_ip" "$private/mail-handoff")
++    fi
++    if [[ $6 == prometheus ]]; then
++        [[ $phase == first-use ]] || public_pins+=('' '')
++        public_pins+=("$private/metrics")
+     fi
+ fi
+ # Only classify messages from the selected container for this boot. Do not copy the
+@@ -431,7 +466,8 @@
+ use IO::Socket::INET;
+ use Socket qw(SHUT_WR);
+ $SIG{PIPE} = 'IGNORE';
+-my ($port, $ip, $handoff, $kind, $public_pins, $mail_ip, $mail_handoff) = @ARGV;
++my ($port, $ip, $handoff, $kind, $public_pins, $mail_ip, $mail_handoff, $metrics) = @ARGV;
++if (defined $metrics && $kind eq 'V') { die if $mail_ip ne '' || $mail_handoff ne ''; undef $mail_ip; undef $mail_handoff; }
+ $kind //= 'H'; # legacy raw PTY test
+ my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/,
+               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
+@@ -487,6 +523,13 @@
+     my $data = do {local $/; <$in>};
+     die unless length($data) <= $chunk && $data =~ /\A(?:[a-f0-9]{64}\n){2}-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n?\z/;
+     emit('A', 0, $data);
++}
++if (defined $metrics) {
++    die unless defined($public_pins) && ($kind eq 'V' || ($kind eq 'I' && defined($mail_handoff)));
++    open my $in, '<:raw', $metrics or die; unlink $metrics or die;
++    my $data = do {local $/; <$in>}; my $n = $kind eq 'I' ? 5 : 3;
++    die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){$n}\z/;
++    emit('N', 0, $data);
+ }
+ my $mail_opened = 0;
+ my $read = IO::Select->new($wire);
+@@ -548,7 +591,7 @@
+     my $bytes = take($len);
+     if ($op eq 'O' || $op eq 'M') {
+         die unless $id > $last;
+-        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W') || ++$mail_opened > ($kind eq 'W' ? 3 : 1));
++        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W') || ++$mail_opened > ($kind eq 'W' ? 3 : defined($metrics) ? 2 : 1));
+         $last = $id;
+         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
+             PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -367,11 +367,13 @@
+     import resource
+     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
+     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+-    selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
++    metrics = key == 'prometheus--workflow--web--browser'
++    selected = {'prometheus--workflow--web--browser': ('prometheus','prometheus'),
++                'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
+                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+-            consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
++            consent == ('--no-effects' if mode.startswith('--check') else '--supplied-commission-policy' if metrics else '--accept-disposable-qbt-notice') and
+             key in selected, 'Unsupported case or missing disposable policy choice')
+     service, selector = selected[key]
+     require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
+@@ -381,17 +383,23 @@
+     raw = manifest.read_bytes()
+     require(digest(raw) == manifest_pin, 'Manifest changed')
+     doc = json.loads(raw)
+-    rows = [r for r in doc['cases'] + doc.get('applianceCases', []) if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
++    candidates = doc['applianceCases'] if metrics else doc['cases'] + doc.get('applianceCases', [])
++    rows = [r for r in candidates if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
+             (service, 'workflow', 'WEB', 'BROWSER')]
+     require(doc['schemaVersion'] == 2 and len(rows) == 1, 'Missing or ambiguous browser case')
+     row = rows[0]
+     base = {'browser-workflow', 'browser-authorization-denial'}
+-    require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'].split('/') == ['runners', service + '-browser.py'] and
+-            row['url'] == ('https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/') and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
++    require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'].split('/') == ['runners', 'guest_prometheus_case.py' if metrics else service + '-browser.py'] and
++            row['url'] == ('https://prometheus.p0.home.arpa/' if metrics else 'https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/') and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
+             set(row['assertions']) == base and set(row['restoreAssertions']) == base |
+             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
+     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
+     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
++    if metrics:
++        helpers += ['guest_prometheus_broker.py','guest_prometheus_transport.py','guest_prometheus_driver.cjs',
++                    'guest_prometheus_phase.cjs','guest_prometheus_history.cjs','guest_prometheus_contract.cjs',
++                    'guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.py','guest_searxng.cjs',
++                    'guest_seafile_ui.cjs','guest_seafile_contract.cjs','guest_seafile_identity.cjs','guest_seafile_phase.cjs']
+     if service == 'wikijs':
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+@@ -95,6 +95,15 @@
+     /** Explicit appliance adapters; a historical manifest URL is a selector, never the destination. */
+     internal fun applianceBrowser(manifest: CoverageManifest, key: String): FunctionalCase {
+         require(manifest.schemaVersion == 2)
++        if (key == "prometheus--workflow--web--browser") {
++            // The historical C1 row is not a guest adapter or a source of its oracle.
++            return manifest.applianceCases.single { it.evidenceKey() == key }.also {
++                val required = CompletionRequirements.current().journeys.single { j -> j.key.id == key }
++                require(it.runner == "scripts/qualified-runner.py" && it.adapter == "runners/guest_prometheus_case.py" &&
++                    it.url == "https://prometheus.p0.home.arpa/" && it.implementedPhases == ExecutionPhase.entries.toSet() &&
++                    it.assertions == required.installAssertions && it.restoreAssertions == required.restoreAssertions)
++            }
++        }
+         if (key == "wikijs--workflow--web--browser") {
+             require(manifest.cases.none { it.evidenceKey() == key })
+             return manifest.applianceCases.single { it.evidenceKey() == key }.also {
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
+@@ -193,7 +193,8 @@
+     /** Select the existing v2 runner/adapter and bind its exact files. This scoped local appliance case
+      * neither consumes a historical generation nor writes an activation/whole-phase result. */
+     internal fun applianceBrowserCommand(manifestPath: Path, key: String, checkOnly: Boolean, args: List<String>): List<String> {
+-        require(args.size == 8 && args.last() == (if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice"))
++        require(args.size == 8 && args.last() == (if (checkOnly) "--no-effects" else if (key == "prometheus--workflow--web--browser")
++            "--supplied-commission-policy" else "--accept-disposable-qbt-notice"))
+         val manifest = manifestPath.toAbsolutePath().normalize()
+         val root = manifest.parent.parent
+         require(manifest == root.resolve("cases/manifest.json") && manifest.toRealPath() == manifest &&
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Main.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Main.kt
+@@ -32,7 +32,7 @@
+ internal fun runApplianceBrowserGate(checkOnly: Boolean, args: List<String>, error: (String) -> Unit): Int {
+     if (args.size != 10) {
+         error("Expected: MANIFEST CASE IMAGE IMAGE_SHA NEW_CASE_DIR CHROMIUM CHROMIUM_SHA PLAYWRIGHT NOTICE " +
+-            if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice")
++            if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice (Prometheus: POLICY --supplied-commission-policy)")
+         return 2
+     }
+     return try {
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -4,14 +4,14 @@
+     {
+       "serviceId": "prometheus", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
+       "action": "Operator reads an original natural local scrape window in the stock Query Table; verified ungrouped subject and untouched visitor are separately refused. Reboot and independent restore display that held window, not recent scrapes.",
+-      "runner": "scripts/qualified-runner.py", "adapter": "runners/prometheus-browser.py",
+-      "implementedPhases": ["INSTALL", "RESTORE"],
+-      "runnerFiles": ["runners/a12_private.py", "runners/portable_site.py", "cases/official-clients.json",
++      "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_prometheus_case.py",
++      "implementedPhases": ["INSTALL", "RESTORE"],
++      "runnerFiles": ["cases/official-clients.json",
+         "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
+         "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs",
+         "runners/guest_searxng.py", "runners/guest_searxng.cjs", "runners/guest_seafile_ui.cjs",
+         "runners/guest_seafile_contract.cjs", "runners/guest_seafile_identity.cjs", "runners/guest_seafile_phase.cjs",
+-        "runners/guest_prometheus_case.py", "runners/guest_prometheus_transport.py", "runners/guest_prometheus_driver.cjs",
++        "runners/guest_prometheus_broker.py", "runners/guest_prometheus_transport.py", "runners/guest_prometheus_driver.cjs",
+         "runners/guest_prometheus_contract.cjs", "runners/guest_prometheus_phase.cjs", "runners/guest_prometheus_history.cjs"],
+       "assertions": ["browser-workflow", "browser-authorization-denial"],
+       "restoreAssertions": ["browser-workflow", "browser-authorization-denial", "source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"],
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -40,6 +40,7 @@
+     prometheus_roster=off
+     if [[ $line1 == P0-COMMISSION-PROMETHEUS-V1 ]]; then
+         [[ $login == labowner ]] || fail 'invalid disposable metrics owner'
++        if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|qbittorrent=|(wiki-|seafile-|owner-|prometheus-)[a-z-]+=)' >/dev/null; then fail 'mixed disposable commissioning record'; fi
+         prometheus_roster=enrolled
+     fi
+     if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then

@@ -1,0 +1,145 @@
+--- a/qualification/runners/prometheus-browser.py
++++ b/qualification/runners/prometheus-browser.py
+@@ -110,20 +110,39 @@
+     page.route('**/*', route_original_host)
+
+
+-def denied_browser(instance, url, outsider, host, forbidden=()):
++def denied_browser(instance, url, outsider, host, forbidden=(), *, expected_subject=None, denial_subject=None):
++    # Only a trusted runner can supply a verifier of the principal authenticated for
++    # this exact denial response. Decoding the supplied bearer is not verification.
++    target = urlsplit(url)
++    need(target.scheme == 'https' and target.netloc == host and host in {HOST, 'alerts.datamancy.net'},
++         'Expected original protected resource')
++    if outsider is not None:
++        need(outsider and isinstance(expected_subject, str) and callable(denial_subject) and
++             re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', expected_subject),
++             'No independent subject verifier for signed-in outsider denial')
+     # A fresh context cannot inherit owner cookies, localStorage or any original success.
+     context = instance.new_context(ignore_https_errors=False, service_workers='block', accept_downloads=False,
+         extra_http_headers={'Authorization': 'Bearer ' + outsider} if outsider else {})
+-    page = context.new_page(); route_original(page, host)
+-    response = page.goto(url, wait_until='domcontentloaded')
+-    code = response.status if response is not None else 0
+-    need(code in (401, 403) or page.url.startswith('https://auth.datamancy.net/realms/p0v3/'),
+-         'Real Caddy/Keykeeper denial or original auth redirect required')
+-    visible = page.locator('body').inner_text()
+-    need(QUERY not in visible and RULE not in visible and
+-         all(marker not in visible for marker in forbidden),
+-         'Forbidden browser leaked original private metric/rule/object')
+-    context.close()
++    try:
++        page = context.new_page(); route_original(page, host)
++        response = page.goto(url, wait_until='domcontentloaded')
++        need(response is not None, 'Missing protected navigation response')
++        direct = (page.url == url and response.url == url.partition('#')[0] and
++                  response.request.redirected_from is None)
++        if outsider is not None:
++            need(direct and response.status == 403 and denial_subject(response) == expected_subject,
++                 'Expected direct resource denial for the verified original outsider')
++        else:
++            login = f'https://{AUTH}/realms/p0v3/protocol/openid-connect/auth'
++            need((direct and response.status in (401, 403)) or (response.status == 200 and
++                 response.request.redirected_from is not None and page.url.partition('#')[0] == response.url and
++                 response.url.partition('?')[0] == login), 'Expected anonymous refusal or issuer challenge')
++        visible = page.locator('body').inner_text()
++        need(QUERY not in visible and RULE not in visible and
++             all(marker not in visible for marker in forbidden),
++             'Forbidden browser leaked original private metric/rule/object')
++    finally:
++        context.close()
+
+
+ def prepare(request, service, host):
+@@ -242,10 +261,11 @@
+          historical['status']=='success' and historical['data']['resultType']=='vector' and
+          value['status']=='success' and value['data']['resultType']=='vector',
+          'Actual browser historical Prometheus vector required')
++    # Match the full legacy series checked at the native predecessor; timestamp() drops its name.
++    labels = {'fixture': 'node-exporter', 'job': 'private-node', 'instance': 'node:9100'}
+     stamps=historical['data']['result']; samples=value['data']['result']
+     need(isinstance(stamps,list) and len(stamps)==1 and isinstance(samples,list) and len(samples)==1 and
+-         stamps[0]['metric'].get('fixture')=='node-exporter' and
+-         samples[0]['metric'].get('fixture')=='node-exporter' and
++         stamps[0]['metric'] == labels and samples[0]['metric'] == dict(labels, __name__=QUERY.partition('{')[0]) and
+          stamps[0]['value']==[native['evaluationTime'],native['scrapeTime']] and
+          samples[0]['value']==[native['evaluationTime'],native['value']],
+          'Original browser historical TSDB sample/value/timestamp changed')
+--- a/qualification/runners/prometheus-native.py
++++ b/qualification/runners/prometheus-native.py
+@@ -18,6 +18,12 @@
+
+
+ def vector(client, expression, operation, at=None, empty_ok=False):
++    # Existing legacy job in ObservabilityRuntime.canonicalInputs, not a guest metric choice.
++    labels = {'fixture': 'node-exporter', 'job': 'private-node', 'instance': 'node:9100'}
++    if expression == METRIC:
++        labels['__name__'] = METRIC.partition('{')[0]
++    else:
++        need(expression == 'timestamp(' + METRIC + ')', 'Foreign historical expression')
+     parameters = {'query': expression}
+     if at is not None:
+         parameters['time'] = str(at)
+@@ -27,7 +33,7 @@
+     rows = response['data']['result']
+     if empty_ok and rows == []:
+         return None  # Actual HTTP200 still has no indexed original sample; not a lost ACK.
+-    need(isinstance(rows, list) and len(rows) == 1 and rows[0]['metric']['fixture'] == 'node-exporter' and
++    need(isinstance(rows, list) and len(rows) == 1 and rows[0]['metric'] == labels and
+          len(rows[0]['value']) == 2, 'Original exporter series absent/duplicated/foreign')
+     return rows[0]
+
+--- a/qualification/runners/test_home_phase_observability_browser.py
++++ b/qualification/runners/test_home_phase_observability_browser.py
+@@ -16,15 +16,17 @@
+ class OriginalBrowserFaults(unittest.TestCase):
+     def test_prometheus_exact_historical_timestamp(self):
+         native={'evaluationTime':1770000000.0,'scrapeTime':'1769999999.2','value':'42'}
+-        def vector(value):
++        labels={'fixture':'node-exporter','job':'private-node','instance':'node:9100'}
++        def vector(value, named=False):
+             return {'status':'success','data':{'resultType':'vector','result':[
+-                {'metric':{'fixture':'node-exporter'},'value':[1770000000.0,value]}]}}
+-        self.assertEqual(p.historical_sample(native,vector('1769999999.2'),vector('42')),
++                {'metric':dict(labels,__name__='p0v3_synthetic_probe') if named else labels,
++                 'value':[1770000000.0,value]}]}}
++        self.assertEqual(p.historical_sample(native,vector('1769999999.2'),vector('42',True)),
+             native['scrapeTime'])
+         for timestamp, current in [('1770000000','42'),('1769999999.1','42'),
+                                    ('1769999999.2','41')]:
+             with self.subTest(timestamp=timestamp,current=current),self.assertRaises(ValueError):
+-                p.historical_sample(native,vector(timestamp),vector(current))
++                p.historical_sample(native,vector(timestamp),vector(current,True))
+     def test_alert_original_persisted_silence_and_config_not_expired_alert(self):
+         labels={'alertname':'P0SyntheticAcceptance','case':'a'*16,'scope':'synthetic-only'}
+         matchers=[{'name':'case','value':labels['case'],'isRegex':False,'isEqual':True}]
+@@ -100,7 +102,8 @@
+             def route(self, *_): pass
+             def goto(self, url, **_):
+                 assert url == target
+-                return type('Response',(),{'status':self.code})()
++                return type('Response',(),{'status':self.code,'url':url.partition('#')[0],
++                    'request':type('Request',(),{'redirected_from':None})()})()
+             def locator(self, selector):
+                 assert selector == 'body'
+                 return self
+@@ -114,12 +117,13 @@
+             def new_context(self, **kwargs):
+                 self.contexts.append((Context(self.code,self.body),kwargs))
+                 return self.contexts[-1][0]
+-        for token in ('other-owner-token',None):
+-            browser=Browser(403,'Forbidden')
+-            p.denied_browser(browser,target,token,'alerts.datamancy.net',(case,silence_id,comment))
+-            self.assertTrue(browser.contexts[0][0].closed)
+-            self.assertEqual(browser.contexts[0][1].get('extra_http_headers'),
+-                {'Authorization':'Bearer '+token} if token else {})
++        browser=Browser(403,'Forbidden')
++        with self.assertRaises(ValueError):  # A bearer alone cannot prove signed-in refusal.
++            p.denied_browser(browser,target,'other-owner-token','alerts.datamancy.net',(case,silence_id,comment))
++        self.assertFalse(browser.contexts)
++        p.denied_browser(browser,target,None,'alerts.datamancy.net',(case,silence_id,comment))
++        self.assertTrue(browser.contexts[0][0].closed)
++        self.assertEqual(browser.contexts[0][1].get('extra_http_headers'),{})
+         for code, body in ((200,'Forbidden'),(403,'Original '+silence_id),
+                            (403,'Original '+case),(403,comment)):
+             with self.subTest(code=code,body=body),self.assertRaises(ValueError):
