@@ -1,0 +1,69 @@
+'use strict';
+// No browser/network. Exercise the same per-hop gates as the native UI worker.
+const test = require('node:test'), a = require('node:assert/strict');
+const {createHash} = require('node:crypto');
+const {enrollment,consoleReadback} = require('./guest_seafile_identity.cjs');
+const C = require('./guest_seafile_contract.cjs');
+const issuer = C.AUTH+'/realms/p0v3', oidc = issuer+'/protocol/openid-connect/', account = issuer+'/account/';
+const req = (path,fields) => path+'?'+new URLSearchParams(fields);
+const fields = {client_id:'p0v3-edge',tab_id:'tab',session_code:'session'};
+const action = exec => req(issuer+'/login-actions/required-action',{...fields,execution:exec});
+const token = req(issuer+'/login-actions/action-token',{client_id:'p0v3-edge',key:'part.fixture.end',tab_id:'tab'});
+const form = req(issuer+'/login-actions/authenticate',{...fields,execution:'execution'});
+const auth = req(oidc+'auth',{client_id:'p0v3-edge',scope:'openid email groups profile',redirect_uri:C.CALLBACK,
+  response_type:'code',code_challenge_method:'S256',code_challenge:'x'.repeat(43),state:'original'});
+const callback = req(C.CALLBACK,{state:'original',code:'code'});
+const update = action('UPDATE_PASSWORD'), enroll = action('CONFIGURE_TOTP'), verify = action('VERIFY_EMAIL');
+
+test('both realm action orders; same original tab and exact single-use link before gateway callback',()=>{
+  for (const flow of [[enroll,update],[update,enroll]]) {
+    const setup = enrollment(), g = C.actorGate('reader','install',C.LOGIN,'reader@p0.home.arpa',setup);
+    const p = (s,m='GET')=>g.policy(new URL(s),m,'Document',true);
+    a.ok(p(C.LOGIN)); a.equal(p(auth.replace('S256','plain')),false); a.ok(p(auth));
+    g.edgeForm(form); a.ok(p(form,'POST')); a.equal(p(callback),false); a.equal(p(verify),false);
+    a.throws(()=>setup.link(token)); a.throws(()=>setup.bindTab('other'));
+    for (const url of flow) {
+      const exec = new URL(url).searchParams.get('execution');
+      a.throws(()=>setup.arm(url.replace('tab_id=tab','tab_id=other'),exec));
+      a.throws(()=>setup.arm(url+'&execution='+exec,exec));
+      a.ok(p(url)); a.equal(p(url),false);
+      if (url===enroll) {
+        const manual=url+'&mode=manual'; a.equal(p(manual),false); setup.manual(manual); a.ok(p(manual)); a.equal(p(manual),false);
+      }
+      setup.arm(url,exec); a.ok(p(url,'POST')); a.throws(()=>setup.arm(url,exec));
+    }
+    a.ok(p(verify)); a.equal(p(verify),false); a.equal(p(verify+'&resend=true'),false);
+    for (const bad of [token.replace('edge','wiki'),token.replace('tab_id=tab','tab_id=other'),token+'&key=two',
+      token+'&redirect_uri='+C.FILES,token.replace(C.AUTH,C.EDGE)]) a.throws(()=>setup.link(bad));
+    a.equal(p(callback),false); a.equal(p(token),false); setup.link(token); a.ok(p(token)); a.equal(p(token),false);
+    a.equal(p(callback.replace('original','changed')),false); a.ok(p(callback)); a.ok(p(C.LOGIN));
+    g.checkGateway(); a.ok(p(C.SESSION)); const actor={login:'reader',email:'reader@p0.home.arpa',subject:'subject'};
+    g.checked(actor,202,{user:['subject'],'preferred-username':['reader'],email:[actor.email],groups:['files-web']});
+    g.identityBound(); a.throws(()=>g.nativeForm(C.LOGIN)); a.equal(p(C.LOGIN),false);
+  }
+});
+
+test('recovery cannot arm enrollment, get verification or spend a mail token',()=>{
+  for (const phase of ['reboot','restore']) {
+    a.throws(()=>C.actorGate('owner',phase,C.LOGIN,'reader@p0.home.arpa',enrollment()));
+    const g=C.actorGate('outsider',phase,C.LOGIN,'reader@p0.home.arpa');
+    const p=(s,m='GET')=>g.policy(new URL(s),m,'Document',true);
+    a.ok(p(C.LOGIN));a.ok(p(auth));g.edgeForm(form);a.ok(p(form,'POST'));
+    for (const u of [update,enroll,enroll+'&mode=manual',verify,token]) {
+      a.equal(p(u),false);a.throws(()=>g.edgeForm(u));a.equal(p(u,'POST'),false);
+    }
+    a.equal(p(callback),false); a.throws(()=>g.identityBound());
+  }
+});
+
+test('issuer readback is an independent SSO; no edge-code reuse, second login, or profile role',()=>{
+  const flow=consoleReadback(), p=(s,m='GET',type='Document',body)=>flow.policy(new URL(s),m,type,true,body);
+  a.throws(()=>flow.done()); a.ok(p(account)); a.equal(p(auth),false);
+  const verifier='v'.repeat(64), challenge=createHash('sha256').update(verifier).digest('base64url');
+  const clientAuth=req(oidc+'auth',{client_id:'account-console',redirect_uri:account,response_type:'code',
+    response_mode:'query',state:'account-state',code_challenge_method:'S256',code_challenge:challenge});
+  a.ok(p(clientAuth)); a.equal(p(account+'?state=original&code=code'),false); a.ok(p(account+'?state=account-state&code=account-code'));
+  a.equal(p(account+'?userProfileMetadata=true'),false);
+  const body=new URLSearchParams({grant_type:'authorization_code',client_id:'account-console',redirect_uri:account,code:'account-code',code_verifier:verifier}).toString();
+  a.ok(p(oidc+'token','POST','Fetch',body));flow.done();a.equal(p(oidc+'token','POST','Fetch',body),false);a.throws(()=>flow.done());
+});

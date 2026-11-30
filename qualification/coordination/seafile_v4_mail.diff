@@ -1,0 +1,23 @@
+--- a/qualification/runners/guest_owner_mail.py
++++ b/qualification/runners/guest_owner_mail.py
+@@ -36 +36,4 @@
+-    client_id = 'account-console' if recipient == OWNER else 'wikijs'
++    return _verification_link(raw, subject, recipient, 'account-console' if recipient == OWNER else 'wikijs')
++
++
++def _verification_link(raw, subject, recipient, client_id):
+@@ -68,0 +72,6 @@
++    with _inbox(ca, pin, password, mailbox) as client:
++        yield client
++
++
++@contextmanager
++def _inbox(ca, pin, password, mailbox):
+@@ -83,0 +93,4 @@
++    return _await_link(client, seconds, lambda raw: verification_link(raw, subject, recipient=recipient))
++
++
++def _await_link(client, seconds, parse):
+@@ -93 +106 @@
+-    return verification_link(literals[0], subject, recipient=recipient)
++    return parse(literals[0])

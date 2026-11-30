@@ -1,7 +1,8 @@
 'use strict';
 // Host-only child of the pinned namespace/relay supervisor. Credentials only
 // on private stdin in response to a bounded grant request. stdout has labels
-// and an oracle commitment, never the oracle, an address, token, or file bytes.
+// and an oracle commitment in journey mode. Identity mode is a private
+// exchange with the admitted host: enrollment seed / bearer never go in logs.
 const fs = require('node:fs'), path = require('node:path');
 const {fresh, launch, need} = require('./guest_multi_origin.cjs');
 const C = require('./guest_seafile_contract.cjs');
@@ -38,7 +39,7 @@ function records(root) {
 }
 async function main() {
   const [modulePath, elf, mode] = process.argv.slice(2);
-  need(process.argv.length === 5 && process.getuid() !== 0 && ['journey','untrusted'].includes(mode));
+  need(process.argv.length === 5 && process.getuid() !== 0 && ['journey','untrusted','identity'].includes(mode));
   for (const fd of [0,1]) {const s=fs.fstatSync(fd); need(s.isFIFO() || s.isSocket());}
   need(fs.readdirSync('/sys/class/net').includes('lo') &&
     fs.readFileSync('/proc/net/dev','utf8').trim().split('\n').slice(2).map(line=>line.split(':')[0].trim()).join(',') === 'lo');
@@ -46,7 +47,7 @@ async function main() {
   process.umask(0o077);
   const send = packet=>process.stdout.write(JSON.stringify(packet)+'\n');
   const lines = require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
-  const recv = async()=>{const s=(await lines.next()).value;need(typeof s === 'string' && s.length <= 4096);return JSON.parse(s);};
+  const recv = async()=>{const s=(await lines.next()).value;need(typeof s === 'string' && s.length <= 12288);return JSON.parse(s);};
   if (mode === 'untrusted') {
     const browser = await launch(modulePath,elf,origins);
     try {
@@ -56,7 +57,19 @@ async function main() {
     } finally {await browser.close();}
     send({untrusted:'three-private-origins'});return;
   }
-  const packet=await recv();need(C.keys(packet,['phase','site','actors','records','sourcePin']));
+  const packet=await recv();
+  if (mode === 'identity') {
+    const {witness} = require('./guest_seafile_identity.cjs');
+    const browser = await launch(modulePath,elf,origins);
+    let result;
+    try {
+      result = await witness(browser,packet,async(grant,detail={})=>{
+        send({role:packet.role,grant,...detail});const answer=await recv();need(C.keys(answer,['value']));return answer.value;
+      });
+    } finally {await browser.close();}
+    send(result);return;
+  }
+  need(C.keys(packet,['phase','site','actors','records','sourcePin']));
   const {phase,site,actors,sourcePin} = packet, first=phase==='install';
   need(first ? sourcePin === null : ['reboot','restore'].includes(phase) && C.hex(sourcePin));
   const store = records(packet.records);

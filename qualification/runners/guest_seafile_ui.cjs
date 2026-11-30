@@ -40,20 +40,27 @@ async function gateway(page,gate,actor) {
   for (const k of ['user','preferred-username','email','groups']) headers[k] = await r.headerValues('x-auth-request-'+k);
   gate.checked(actor,r.status(),headers);
 }
-async function login(page, gate, role, actor, custody, at) {
-  // A prior, phase-linked issuer witness must have settled required actions,
-  // verification and UserInfo. No enrollment/callback retry in the file phase.
+async function edgeLogin(page, gate, role, actor, custody) {
   await loginScreen(page, LOGIN);
   const password = await custody(role,'enrolled-password'); need(C.hex(password));
   await nativeSubmit(page,'#kc-form-login',page.url(),authn,{username:actor.login,password},gate.edgeForm);
   await page.locator('#kc-otp-login-form').waitFor({state:'visible'});
   const otp = await custody(role,'original-otp'); need(typeof otp === 'string' && /^[0-9]{6}$/.test(otp));
+  await edgeReturn(page,gate,()=>nativeSubmit(page,'#kc-otp-login-form',page.url(),authn,{otp},gate.edgeForm));
+  return password;
+}
+async function edgeReturn(page,gate,finish) {
   const [entry] = await Promise.all([page.waitForResponse(r => r.url() === LOGIN && r.request().isNavigationRequest() &&
     r.frame() === page.mainFrame() && r.request().redirectedFrom() && gate.callback(new URL(r.request().redirectedFrom().url()))),
-    nativeSubmit(page,'#kc-otp-login-form',page.url(),authn,{otp},gate.edgeForm)]);
+    finish()]);
   const cb = entry.request().redirectedFrom(), response = await cb.response();
   need(entry.status() === 200 && page.url() === LOGIN && cb.method() === 'GET' && cb.frame() === page.mainFrame() &&
     [302,303,307].includes(response?.status()) && await response.headerValue('location') === LOGIN);
+  return cb;
+}
+async function login(page, gate, role, actor, custody, at) {
+  // File phase never enrolls. All identities must have a linked issuer witness.
+  const password = await edgeLogin(page,gate,role,actor,custody);
   at('gateway'); await gateway(page,gate,actor); await okDocument(page,LOGIN);
   const nativePass = await custody(role,'seafile-password'); need(C.hex(nativePass) && nativePass !== password);
   const form = page.locator('#login-form');
@@ -188,4 +195,4 @@ async function outsider(page, repo, text, actor) {
   // A lost session must not masquerade as a product-level exclusion.
   await account(page,actor);
 }
-module.exports = {loginScreen,gateway,login,account,create,upload,sharing,readFile,outsider,acl};
+module.exports = {loginScreen,edgeLogin,edgeReturn,gateway,login,account,create,upload,sharing,readFile,outsider,acl};

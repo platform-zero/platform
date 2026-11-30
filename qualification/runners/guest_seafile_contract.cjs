@@ -69,12 +69,14 @@ function verifyGateway(role, actor, status, h) {
 
 // Used by guest_multi_origin.fresh's CDP per-hop guard. The trusted outer
 // transport still admits TLS, original first-use receipts and private custody.
-function actorGate(role, phase, entry, reader) {
+function actorGate(role, phase, entry, reader, firstUse = null) {
+  need(firstUse === null || (phase === 'install' && roles.includes(role)));
   need([...roles,'anonymous'].includes(role) && ['install','reboot','restore'].includes(phase));
   need(role === 'anonymous' ? entry === item(new URL(entry).pathname.split('/')[2]) : entry === LOGIN);
   let hop = 'entry', state, form, posts = 0, native = false, loginSpent = false;
   let repo, upload, pending, refused = false;
   const spent = new Set();
+  const authenticated = () => firstUse ? posts === 1 && firstUse.redeemed() : posts === 2;
   function policy(u, method, type, main, body) {
     const doc = main && type === 'Document', xhr = main && ['XHR','Fetch'].includes(type);
     if (u.origin === FILES && method === 'GET' && doc && u.href === entry && hop === 'entry') { hop = 'start'; return true; }
@@ -82,7 +84,7 @@ function actorGate(role, phase, entry, reader) {
       // The files GROUP route rewrites /oauth2/start *inside Caddy* on an
       // unauthenticated forward_auth; not the browser-visible ntfy entry rule.
       if (hop === 'check-gateway' && u.href === SESSION) { hop = 'gateway-requested'; return true; }
-      if (role !== 'anonymous' && hop === 'idp' && posts === 2 && validCallback(u,state)) { hop = 'callback'; return true; }
+      if (role !== 'anonymous' && hop === 'idp' && authenticated() && validCallback(u,state)) { hop = 'callback'; return true; }
       return false;
     }
     if (u.origin === AUTH) {
@@ -91,6 +93,7 @@ function actorGate(role, phase, entry, reader) {
         state = u.searchParams.get('state'); hop = 'idp'; return true;
       }
       if (role === 'anonymous' || hop !== 'idp' || !doc) return false;
+      if (firstUse && posts === 1) return firstUse.policy(u,method);
       if (posts === 1 && method === 'GET' && u.pathname === '/realms/p0v3/login-actions/authenticate' &&
         one(u.searchParams,'client_id','p0v3-edge') && ['execution','tab_id'].every(k=>u.searchParams.getAll(k).length === 1 &&
           /^[A-Za-z0-9._~-]{1,4096}$/.test(u.searchParams.get(k))) && [...u.searchParams.keys()].every(k=>
@@ -138,16 +141,21 @@ function actorGate(role, phase, entry, reader) {
       try { ok = policy(u, m, ...args); } finally { if (!ok && !['GET','HEAD'].includes(m)) refused = true; }
       return !!ok;
     },
-    edgeForm(url) { need(!form && role !== 'anonymous' && hop === 'idp' && posts < 2 && authn(url)); form = url; },
+    edgeForm(url) {
+      need(!form && role !== 'anonymous' && hop === 'idp' && posts < (firstUse ? 1 : 2) && authn(url));
+      if (firstUse) firstUse.bindTab(new URL(url).searchParams.get('tab_id'));
+      form = url;
+    },
     callback(u) { return validCallback(u,state); },
     checkGateway() {
-      need(role === 'anonymous' ? hop === 'idp' && posts === 0 : hop === 'returned' && posts === 2);
+      need(role === 'anonymous' ? hop === 'idp' && posts === 0 : hop === 'returned' && authenticated());
       hop = 'check-gateway';
     },
     checked(actor,status,h) {
       need(hop === 'gateway-requested'); hop = 'unconfirmed'; verifyGateway(role,actor,status,h);
       hop = role === 'anonymous' ? 'anonymous-checked' : 'gateway-bound';
     },
+    identityBound() { need(!refused && !form && hop === 'gateway-bound' && authenticated()); hop = 'identity-only'; },
     nativeForm(url) { need(url === LOGIN && hop === 'app' && !native && !loginSpent); native = true; },
     bind(id) { need(uuid(id) && (!repo || repo === id)); repo = id; },
     arm(action) { need(phase === 'install' && role === 'owner' && hop === 'app' && loginSpent && !pending &&
