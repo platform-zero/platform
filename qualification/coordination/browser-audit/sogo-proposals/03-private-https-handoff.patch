@@ -1,31 +1,32 @@
 diff --git a/image/test-private-browser-transport.py b/image/test-private-browser-transport.py
+index d0bdce7..33ddddf 100644
 --- a/image/test-private-browser-transport.py
 +++ b/image/test-private-browser-transport.py
-@@ -232,6 +232,10 @@
+@@ -232,6 +232,10 @@ def runner_command(args, browser, phase):
              'expected a canonical local Playwright directory')
      require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
              'expected the pinned guest Keycloak browser runner')
 +    if getattr(args, 'sogo', False):
 +        require(phase in PHASES and not (args.wikijs or args.account_ui_readback or args.searxng or args.private_owner_mail), 'mixed SOGo authorities')
 +        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_sogo.py')),SEARCH_PHASE[phase],
-+                str(args.run/'sogo'),sha(policy(args.planka_notice,sogo=True)),str(module),str(browser),args.chromium_sha256]
++                str(args.run/'sogo'),sha(sogo_record(args.planka_notice)),str(module),str(browser),args.chromium_sha256]
      if getattr(args, 'wikijs', False):
          require(phase in PHASES and not args.account_ui_readback and not args.searxng, 'mixed wiki case authorities')
          return ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],
-@@ -492,7 +496,11 @@
-
-
+@@ -492,7 +496,11 @@ async def connect(path, seconds):
+ 
+ 
  async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
 -                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
 +                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, sogo=False):
 +    if sogo:
 +        require(phase in PHASES and not (wikijs or searxng or owner_delivery) and custody_root is not None and
-+                command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_sogo.py')),SEARCH_PHASE[phase],str(custody_root/'sogo'),policy_sha] and len(command)==9,
++                command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_sogo.py')),SEARCH_PHASE[phase],str(custody_root/'sogo'),policy_sha] and len(command)==9 and command[7]==str(browser) and re.fullmatch('[a-f0-9]{64}',command[8]),
 +                'foreign groupware runner')
      if wikijs:
          require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
                  command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
-@@ -512,11 +520,12 @@
+@@ -512,17 +520,18 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
              op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
          except (TimeoutError, asyncio.IncompleteReadError):
              raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
@@ -41,26 +42,38 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
                      await servers.enter_async_context(await asyncio.start_server(lambda r,w:bridge.accept(r,w,b'M'),LOOP,2993,limit=CHUNK*2))
                  receiver=asyncio.create_task(bridge.receive())
                  proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=runner_env(work,browser),stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-@@ -624,7 +633,17 @@
+                 runner_wait=asyncio.create_task(proc.communicate(data));del data
+                 done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
+-                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private wiki runner stopped')
++                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private roster runner stopped')
+                 runner_wait.result()
+             return
+         require(op == HANDOFF[phase] and sid == 0, 'unexpected guest handoff kind')
+@@ -624,7 +633,22 @@ def checked_delivery(fixture, pins=None):
      return sha(result)
-
-
+ 
+ 
 -def policy(notice, owner_mail=False, wiki=False):
++def sogo_record(path):
++    # Public operator-encoded choice. Parsing/binding it does not grant execution.
++    with path.open('rb') as stream: raw = stream.read(2049)
++    fields = raw.split(b'\n',5)
++    require(len(raw)<=2048 and len(fields)==6 and fields[:3]==[b'P0-COMMISSION-SOGO1',b'owner-login=labowner',
++            b'owner-email=labowner@p0.invalid'] and fields[3] in (b'qbittorrent=accept-notice', b'qbittorrent=not-accepted') and
++            fields[4]==b'sogo=private-drafts' and fields[5].strip() and not re.search(rb'(?m)^(?:P0-COMMISSION-|[a-z][a-z0-9-]*=)',fields[5]) and
++            all(c=='\n' or c.isprintable() and c not in '<>' for c in fields[5].decode('utf8')), 'invalid operator choices')
++    return raw
++
++
 +def policy(notice, owner_mail=False, wiki=False, sogo=False):
 +    if sogo:
-+        # Here the last file input is an operator-encoded public commissioning record, not a notice
-+        # from which the harness infers consent. Do not generate or rewrite either decision.
-+        require(not (wiki or owner_mail), 'mixed SOGo roster')
-+        with notice.open('rb') as stream: raw = stream.read(2049)
-+        fields = raw.split(b'\n',5)
-+        require(len(raw)<=2048 and len(fields)==6 and fields[:5]==[b'P0-COMMISSION-SOGO1',b'owner-login=labowner',
-+                b'owner-email=labowner@p0.invalid',b'qbittorrent=accept-notice',b'sogo=private-drafts'] and fields[-1].strip() and
-+                all(c=='\n' or c.isprintable() and c not in '<>' for c in fields[-1].decode('utf8')), 'invalid operator choices')
++        raw = sogo_record(notice)
++        require(not (wiki or owner_mail) and raw.split(b'\n',4)[3]==b'qbittorrent=accept-notice', 'incompatible or absent operator choice')
 +        return raw
      with notice.open('rb') as source:
          content = source.read(2049).decode('utf-8')
      require(len(content.encode()) <= 2048 and content.strip() and
-@@ -843,7 +862,11 @@
+@@ -843,7 +867,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
      searxng = getattr(args, 'searxng', False)
      account_ui = getattr(args, 'account_ui_readback', False)
      wiki = getattr(args, 'wikijs', False)
@@ -73,13 +86,25 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
          require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
          wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
      elif case is not None:
-@@ -873,13 +896,13 @@
+@@ -868,18 +896,23 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture changed before boot')
+             if search_prior is not None:
+                 require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed before boot')
+-            witness_fresh(work / 'keycloak', phase)
++            if sogo:
++                if index:
++                    require(wk['fingerprints'](wr)==sealed, 'SOGo custody changed before recovery')
++                require(absent(wr/(SEARCH_PHASE[phase]+'.intent')), 'SOGo phase already attempted')
++            else:
++                witness_fresh(work / 'keycloak', phase)
+             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
              with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
                  run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                            command, phase=phase, custody_root=work, policy_sha=policy_sha)
 -            if wiki:
+-                current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
 +            if wiki or sogo:
-                 current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
++                current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original private custody changed'); sealed=current
                  sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
                  require(file_identity(image)==root_id,'release changed')
                  if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'original disk changed')
@@ -90,7 +115,7 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
                  continue
              checked_witness(work, phase, account_ui=account_ui)
              if prior is not None:
-@@ -919,6 +942,8 @@
+@@ -919,6 +952,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
              raise TransportError(f'{phase}: {exc}') from None
          except Exception:
              raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
@@ -99,7 +124,7 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
      if wiki:
          print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
      print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
-@@ -963,7 +988,7 @@
+@@ -963,7 +998,7 @@ def launch(args, command, *, case=None):
              1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
              1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
      standalone_image(image)
@@ -108,7 +133,7 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
      before = file_identity(image)
      work.mkdir(mode=0o700)
      work.chmod(0o700)  # clear inherited setgid
-@@ -1003,7 +1028,8 @@
+@@ -1003,7 +1038,8 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
          if searxng:
              observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
          observer_args += (phase, policy_sha, observer_seconds)
@@ -118,17 +143,46 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
          if searxng:
              observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
      issuer_trace = None
-@@ -1018,7 +1044,8 @@
-           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
-     if phase != 'legacy':
-         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
+@@ -1013,16 +1049,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
+                       public_credentials={'p0-commission-v1': commission} if commission is not None else {},
+                       import_credentials=('p0-commission-v1',) if commission is not None else ())
+-    ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
+-          sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
+-          os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
+-    if phase != 'legacy':
+-        ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
 -        if getattr(args,'wikijs',False): ns += ['--wikijs']
+-        if searxng:
+-            ns += ['--searxng']
+-            if phase == 'first-use' and getattr(args, 'private_owner_mail', False): ns += ['--owner-delivery']
+-    ns += command
++    ns = witness_command(args,work,browser,phase,custody_root,policy_sha,command)
+     # On the full scoped appliance the issuer and the other initializer branches boot
+     # concurrently. An early browser handoff must not discard their remaining boot window.
+     boot_deadline = time.monotonic() + args.boot_seconds
+@@ -1081,6 +1108,20 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+     fsck(disk)
+ 
+ 
++def witness_command(args, work, browser, phase, custody_root, policy_sha, command):
++    ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
++          sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
++          os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
++    if phase != 'legacy':
++        ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
 +        if getattr(args,'sogo',False): ns += ['--sogo']
 +        elif getattr(args,'wikijs',False): ns += ['--wikijs']
-         if searxng:
-             ns += ['--searxng']
-             if phase == 'first-use' and getattr(args, 'private_owner_mail', False): ns += ['--owner-delivery']
-@@ -1091,6 +1118,8 @@
++        if getattr(args,'searxng',False):
++            ns += ['--searxng']
++            if phase == 'first-use' and getattr(args, 'private_owner_mail', False): ns += ['--owner-delivery']
++    return ns + command
++
++
+ def main():
+     os.umask(0o077)
+     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+@@ -1091,6 +1132,8 @@ def main():
              if command[:1] == ['--cycle-phase']:
                  root, phase, policy_sha, *command = command[1:]
                  options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
@@ -138,9 +192,10 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
                      options['wikijs']=True; command=command[1:]
                  if command[:1] == ['--searxng']:
 diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-browser-transport.sh
+index d4c8c53..e6595eb 100644
 --- a/image/tests/private-browser-transport.sh
 +++ b/image/tests/private-browser-transport.sh
-@@ -12,7 +12,7 @@
+@@ -12,7 +12,7 @@ if [[ ${!#} == issuer-trace ]]; then
      trace=yes
      set -- "${@:1:$#-1}"
  fi
@@ -149,7 +204,43 @@ diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-brow
  phase=${3:-legacy}
  op=H
  if (( $# >= 5 )); then
-@@ -283,7 +283,27 @@
+@@ -95,6 +95,10 @@ modprobe virtio_console
+ port=/dev/virtio-ports/p0.disposable.browser
+ host=auth.p0.home.arpa
+ ca=$site/inputs/identity-ca.pem
++native_sogo=no
++if [[ ${6:-} == sogo ]]; then
++    [[ $trace == no ]]; native_sogo=yes; host=groupware.p0.home.arpa; ca=$site/inputs/sogo-ca.pem
++fi
+ sub=$site/site-render/slots/site-owner-sub
+ private=$(mktemp -d /run/p0-browser.XXXXXXXX)
+ trap 'rm -rf -- "$private"; if [[ -n $watcher ]]; then wait "$watcher" || :; fi' EXIT
+@@ -135,6 +139,10 @@ ready() {
+     caddy=present network=no
+     private_ipv4 "$ip" || return 1
+     network=yes tls=unconfirmed
++    if [[ $native_sogo == yes ]]; then
++        timeout 8 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null >/dev/null
++        return
++    fi
+     reply=$(printf 'GET /realms/p0v3/.well-known/openid-configuration HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n' "$host" |
+         timeout 10 openssl s_client -quiet -ignore_unexpected_eof -connect "$ip:443" -servername "$host" \
+             -verify_hostname "$host" -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore) || return 1
+@@ -247,11 +255,13 @@ until ready; do
+ done
+ mark subject
+ chmod 0600 -- "$port"
++if [[ $native_sogo == no ]]; then
+ [[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
+ hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
+ [[ $hex =~ ^[a-f0-9]{32}$ ]]
+ variant=$(( (16#${hex:16:1} & 3) | 8 ))
+ printf -v subject '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
++fi
+ if [[ $phase != legacy ]]; then
+     mark custody
+     imported=${CREDENTIALS_DIRECTORY:?}/p0-commission-v1
+@@ -283,7 +293,24 @@ if [[ $phase != legacy ]]; then
  fi
  mark handoff
  public_pins=()
@@ -159,13 +250,10 @@ diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-brow
 +    for member in mail groupware sogod; do
 +        until timeout 5 systemctl is-active --quiet "p0v3-vm-$member.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
 +    done
-+    root=$site/inputs/sogo-ca.pem; app=groupware.p0.home.arpa
-+    chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$app" -verify_hostname "$app" -verify_return_error -CAfile "$root" -no-CApath -no-CAstore </dev/null)
-+    pin=$(printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum);unset chain
-+    expected=$(openssl x509 -in "$site/inputs/sogo-caddy-web.pem" -outform DER | sha256sum);[[ $pin == "$expected" ]]
++    expected=$(openssl x509 -in "$site/inputs/sogo-caddy-web.pem" -outform DER | sha256sum); [[ $leaf == "${expected%% *}" ]]
 +    op=J; [[ $phase != first-use ]] || op=G
 +    {
-+        printf '%s\n' "$site_id" "$policy_hash" "${pin%% *}"; cat "$root"
++        printf '%s\n' "$site_id" "$policy_hash" "$leaf"; cat "$ca"
 +        if [[ $op == G ]]; then
 +            for pair in owner:groupwriter outsider:groupvisitor; do
 +                /usr/libexec/p0/owner-access "sogo-${pair%:*}" "$private/actor"
@@ -178,7 +266,25 @@ diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-brow
      [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
      for service in wikijs mail; do
          until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
-@@ -438,7 +458,8 @@
+@@ -407,7 +434,8 @@ if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
+ fi
+ # Only classify messages from the selected container for this boot. Do not copy the
+ # journal out: OAuth events may include session IDs, redirect URIs and client data.
+-# These labels are diagnostics, never success assertions.
++# These labels are diagnostics, never success assertions. No issuer participant in SOGo.
++if [[ $native_sogo == no ]]; then
+ (
+     journalctl -b -f -q -n 0 -o cat CONTAINER_NAME=p0v3-vm-keycloak | while IFS= read -r line; do
+         case $line in
+@@ -421,6 +449,7 @@ fi
+         esac
+     done
+ ) &
++fi
+ mark relay
+ /usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" "${public_pins[@]}" <<'PERL'
+ use strict;
+@@ -438,7 +467,8 @@ my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[
  my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
  my $wiki = $kind eq 'W' || $kind eq 'X';
  if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
@@ -188,7 +294,7 @@ diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-brow
  open my $wire, '+<:raw', $port or die;
  my $chunk = 16384;
  sub emit {
-@@ -468,7 +489,10 @@
+@@ -468,7 +498,10 @@ sub take {
      my $data = do {local $/; <$in>};
      die unless defined($data) && length($data) <= $chunk;
      my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;

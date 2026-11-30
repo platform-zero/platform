@@ -19,7 +19,8 @@ def original():
     o = dict(site=SITE,day=DAY,nonce=NONCE,draft='27',part='/SOGo/so/groupwriter/Mail/0/folderDrafts/27/2/worksheet.txt',
              draftText=S['sha'](f'Notes {NONCE}\nInventory notes {NONCE}'.encode()),attachment=S['sha'](f'Private inventory worksheet\n{NONCE}\n'.encode()))
     for k,folder,suffix in (('event','Calendar','ics'),('contact','Contacts','vcf')):
-        o[k] = dict(path=f'/SOGo/dav/groupwriter/{folder}/personal/record.{suffix}',uid=k+'-'+NONCE,etag='"rev"',sha256='d'*64)
+        uid='FF-1-2-3' if k=='event' else 'contact-'+NONCE+'.vcf'
+        o[k] = dict(path=f'/SOGo/dav/groupwriter/{folder}/personal/'+uid+('.ics' if k=='event' else ''),uid=uid,etag='"rev"',sha256='d'*64)
     return o
 
 

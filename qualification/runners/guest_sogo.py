@@ -56,8 +56,9 @@ def check_oracle(o, site, nonce, day):
          o['attachment'] == sha(f'Private inventory worksheet\n{nonce}\n'.encode()))
     for kind, folder, ext in (('event','Calendar','ics'), ('contact','Contacts','vcf')):
         item = o[kind]
-        need(set(item) == {'path','uid','etag','sha256'} and item['uid'] == kind+'-'+nonce and
-             re.fullmatch('/SOGo/dav/groupwriter/'+folder+r'/personal/[A-Za-z0-9_-]{1,128}\.'+ext,item['path']) and
+        need(set(item) == {'path','uid','etag','sha256'} and isinstance(item['uid'], str) and
+             (re.fullmatch(r'[0-9A-F]{1,8}(?:-[0-9A-F]{1,8}){3}',item['uid']) if kind == 'event' else item['uid'] == 'contact-'+nonce+'.vcf') and
+             item['path'] == '/SOGo/dav/groupwriter/'+folder+'/personal/'+item['uid']+('.ics' if kind == 'event' else '') and
              re.fullmatch('"[^"\r\n]{1,120}"',item['etag']) and re.fullmatch('[a-f0-9]{64}',item['sha256']))
 
 
@@ -148,10 +149,16 @@ def worker(phase, root, policy, module, elf, browser_pin, frame):
         save(phase+'.witness',dict(phase=phase,site=site,originalSha256=sha(wire(observed)),intentSha256=intent))
 
 
+def main(argv, stream):
+    need(__debug__ and sys.flags.isolated and len(argv)==6)
+    phase, root, policy, module, elf, browser_pin = argv
+    need(phase in PHASES and re.fullmatch('[a-f0-9]{64}',policy))
+    worker(phase,Path(root),policy,Path(module),Path(elf),browser_pin,stream.read(16385))
+
+
 if __name__ == '__main__':
     try:
-        need(__debug__ and sys.flags.isolated and len(sys.argv)==7)
         os.umask(0o077)
-        worker(sys.argv[1],Path(sys.argv[2]),sys.argv[3],Path(sys.argv[4]),Path(sys.argv[5]),sys.argv[6],sys.stdin.buffer.read(16385))
+        main(sys.argv[1:],sys.stdin.buffer)
     except BaseException:
         sys.exit(1)  # no private diagnostics

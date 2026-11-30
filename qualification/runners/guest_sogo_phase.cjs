@@ -3,7 +3,6 @@
 const {need,fresh} = require('./guest_multi_origin.cjs');
 const c = require('./guest_sogo_contract.cjs');
 const visible = async x=>{await x.waitFor({state:'visible'});need(await x.count()===1);};
-const button=(p,name)=>p.getByRole('button',{name,exact:true});
 async function login(page,ctx,g,role,password) {
   need(/^[a-f0-9]{64}$/.test(password) && ctx.pages().length===1 && !(await ctx.cookies()).length);
   await page.goto(c.origin+'/');need(page.url()===c.origin+'/SOGo/');
@@ -12,12 +11,13 @@ async function login(page,ctx,g,role,password) {
   need(page.url()===c.origin+'/SOGo/');g.login();await page.locator('button[type=submit]:visible').click();
   const base=c.origin+c.home(role);
   await page.waitForURL(url=>url.origin===c.origin && url.href.startsWith(base));
-  need((await ctx.cookies(base)).some(v=>v.name==='0xHIGHFLYxSOGo' && v.domain===new URL(c.origin).hostname && v.secure && v.httpOnly));
+  need((await ctx.cookies(base)).some(v=>v.name==='0xHIGHFLYxSOGo' && v.domain===new URL(c.origin).hostname && v.secure && v.httpOnly && v.path==='/SOGo/'));
   // Both people must have a working mailbox; a login redirect or just a cookie isn't enough.
-  await page.goto(base+'Mail/view#!/Mail/0/Drafts');await visible(page.getByText('Drafts',{exact:true}).filter({visible:true}).first());
+  const [folder]=await Promise.all([page.waitForResponse(r=>r.url()===base+'Mail/0/folderDrafts/view' && r.request().method()==='POST'),page.goto(base+'Mail/view#!/Mail/0/Drafts')]);
+  await visible(page.getByText('Drafts',{exact:true}).filter({visible:true}).first());
   need(page.url()===base+'Mail/view#!/Mail/0/Drafts' && !(await page.locator('input[type=password]:visible').count()));
-  const folder=await resource(page,c.home(role)+'Mail/0/folderDrafts/view',{xsrf:true});need(folder.status===200);
-  const {uids}=JSON.parse(folder.body);need(Array.isArray(uids) && uids.length<=16 && uids.every(n=>c.uid(String(n))));
+  need(folder.status()===200 && folder.request().redirectedFrom()===null);
+  const uids=c.mailbox(await folder.json());
   if(role==='outsider') {
     need(!uids.length);
     for(const kind of ['event','contact']) {
@@ -36,22 +36,22 @@ async function login(page,ctx,g,role,password) {
 async function write(page,g,begin,action,path,fn) {
   // Parent retains O_EXCL/fsynced intent before any file selection/click with a possible effect.
   await begin(action);g.arm(action);
-  const [r]=await Promise.all([page.waitForResponse(r=>r.request().method()==='POST' && r.url()===c.origin+path),fn()]);
+  const [r]=await Promise.all([page.waitForResponse(r=>r.request().method()===(action==='compose'?'GET':'POST') && r.url()===c.origin+path),fn()]);
   need(r.ok() && r.request().redirectedFrom()===null);return r;
 }
 async function produce(page,g,v,day,begin) {
   const base=c.home('owner');
   for(const [kind,mod,file,mime] of [['event','Calendar','event.ics','text/calendar'],['contact','Contacts','contact.vcf','text/vcard']]) {
-    await page.goto(c.origin+base+mod+'/view'+(kind==='event'?'#!/calendar/week/'+day:''));
+    await page.goto(c.origin+base+mod+'/view'+(kind==='event'?'#!/calendar/day/'+day:'#!/addressbooks/personal'));
     // Import a single local object through the stock personal-folder menu; no guessed DAV write.
-    const folder=page.getByRole('listitem').filter({hasText:kind==='event'?/^Personal Calendar\b/:/^Personal Address Book\b/});
-    await visible(folder);await folder.getByRole('button',{name:/more|options/i}).click();
-    await page.getByRole('menuitem',{name:/^Import(?: Events| Contacts)?$/i}).click();
+    const options=kind==='event'?page.locator('.sg-calendar-list-item').filter({has:page.getByText('Personal Calendar',{exact:true})}).locator('[ng-click="$ctrl.showMenu($event)"]'):
+      page.locator('md-list-item[aria-label="Personal Address Book"] [ng-click="$mdMenu.open()"]');
+    await visible(options);await options.click();
+    await page.locator(kind==='event'?'[ng-click="$menuCtrl.importCalendar($event)"]:visible':'[ng-click="app.importCards($event, folder)"]:visible').click();
     const dialog=page.getByRole('dialog');await visible(dialog);
-    await write(page,g,begin,kind,base+mod+'/personal/import',async()=>{
-      await dialog.locator('input[type=file]').setInputFiles({name:file,mimeType:mime,buffer:v.files[kind]});
-      await button(dialog,'Import').click();
-    });
+    const r=await write(page,g,begin,kind,base+mod+'/personal/import',()=>
+      dialog.locator('input#file-input[type=file]').setInputFiles({name:file,mimeType:mime,buffer:v.files[kind]}));
+    need(r.status()===200 && (await r.json()).imported===1);
   }
   await page.goto(c.origin+base+'Mail/view#!/Mail/0/Drafts');
   const compose=page.locator("button[ng-click='mailbox.newMessage($event)']");
@@ -59,12 +59,15 @@ async function produce(page,g,v,day,begin) {
   const reply=await write(page,g,begin,'compose',base+'Mail/0/compose',()=>compose.click());
   need(reply.status()===201);const d=await reply.json();need(String(d.accountId)==='0' && d.mailboxPath==='Drafts');g.spool(d.draftId);
   const folder=base+'Mail/0/folderDrafts/'+d.draftId+'/';
-  await page.getByPlaceholder('Subject',{exact:true}).fill(v.subject);
-  const editor=page.locator('[contenteditable=true]:visible');await visible(editor);await editor.pressSequentially(v.body);
-  need((await editor.innerText()).trim()===v.body);
-  await write(page,g,begin,'attach',folder+'saveAttachment',()=>page.locator('input[type=file]').setInputFiles({name:'worksheet.txt',mimeType:'text/plain',buffer:v.files.attach}));
-  await visible(page.getByText('worksheet.txt',{exact:true}).filter({visible:true}));
-  await write(page,g,begin,'save',folder+'save',()=>button(page,/^Save(?: draft)?$/i).click());
+  await page.locator('input[name="subject"]:visible').fill(v.subject);
+  const editor=page.locator('textarea.plain-text[name="content"]:visible');await visible(editor);await editor.pressSequentially(v.body);
+  need(await editor.inputValue()===v.body);
+  const upload=await write(page,g,begin,'attach',folder+'save',()=>page.locator('input#fileInput').setInputFiles({name:'worksheet.txt',mimeType:'application/octet-stream',buffer:v.files.attach}));
+  const attached=await upload.json(), attrs=attached.lastAttachmentAttrs;
+  need(upload.status()===200 && c.uid(String(attached.uid)) && Array.isArray(attrs) && attrs.length===1 && attrs[0].filename==='worksheet.txt' && typeof attrs[0].url==='string');
+  await visible(page.locator('.sg-mail-editor-attachments').getByText('worksheet.txt',{exact:true}));
+  const save=await write(page,g,begin,'save',folder+'save',()=>page.locator('[ng-click="editor.save()"]:visible').click());
+  const id=String((await save.json()).uid);need(save.status()===200 && c.uid(id) && id!==String(attached.uid));return id;
 }
 // Supplemental same-origin readback only. Bound bytes while streaming, not after arrayBuffer()/text().
 async function resource(page,path,{depth=null,xsrf=false,max=65536}={}) {
@@ -99,25 +102,27 @@ async function dav(page,g,kind,nonce,term,old) {
     },{dir,text:listing.body});
   }
   g.readDav(kind,path);const r=await resource(page,path);need(r.status===200);
-  const lines=r.body.replace(/\r?\n[ \t]/g,'').split(/\r?\n/), ids=lines.filter(x=>/^UID:/i.test(x)), id=kind+'-'+nonce;
-  need(ids.length===1 && ids[0]==='UID:'+id && lines.includes((kind==='event'?'SUMMARY:':'FN:')+term));
+  const lines=r.body.replace(/\r?\n[ \t]/g,'').split(/\r?\n/), ids=lines.filter(x=>/^UID:/i.test(x));
+  need(ids.length===1 && lines.includes((kind==='event'?'SUMMARY:':'FN:')+term));
+  const id=ids[0].slice(4);if(kind==='event')need(lines.includes('CLASS:PRIVATE'));
   return {path,uid:id,etag:r.etag,sha256:r.sha256};
 }
-async function render(page,g,site,nonce,day,original,uids) {
+async function render(page,g,site,nonce,day,original,uids,saved) {
   const base=c.origin+c.home('owner'), v=c.originals(nonce,day), objects={};
-  for(const [kind,route] of [['event','Calendar/view#!/calendar/week/'+day],['contact','Contacts/view']]) {
+  for(const [kind,route] of [['event','Calendar/view#!/calendar/day/'+day],['contact','Contacts/view#!/addressbooks/personal']]) {
     await page.goto(base+route);await visible(page.getByText(v[kind],{exact:true}).filter({visible:true}));
     objects[kind]=await dav(page,g,kind,nonce,v[kind],original?.[kind]);
   }
-  await page.goto(base+'Mail/view#!/Mail/0/Drafts');const entry=button(page,v.subject);await visible(entry);
-  const label=await entry.getAttribute('aria-label');need(label===v.subject);g.selectDraft(original?.draft??null);await entry.click();
+  await page.goto(base+'Mail/view#!/Mail/0/Drafts');const entry=page.locator('[ng-click="mailbox.selectMessage(currentMessage)"]').filter({visible:true}).and(page.locator(`[aria-label="${v.subject}"]`));await visible(entry);
+  const label=await entry.getAttribute('aria-label');need(label===v.subject);need(c.uid(saved) && uids.includes(saved));g.selectDraft(saved);await entry.click();
   const content=page.getByText(v.body,{exact:true}).filter({visible:true});await visible(content);
   const draftText=c.sha(label+'\n'+await content.innerText());
   const url=page.url(), prefix=base+'Mail/view#!/Mail/0/Drafts/';need(url.startsWith(prefix));
-  const draft=url.slice(prefix.length);need(c.uid(draft) && uids.includes(draft));g.readMail(draft);
+  const draft=url.slice(prefix.length);need(draft===saved);g.readMail(draft);
   const message=await resource(page,c.mailView(draft),{xsrf:true});need(message.status===200 && message.body.includes(v.subject));
   // Bytes from the link rendered on this exact saved draft; not local upload bytes or a passed-in URL.
-  const link=page.getByRole('link',{name:'worksheet.txt',exact:true});await visible(link);
+  const card=page.locator('.msg-body md-card').filter({has:page.locator('.sg-attachment-name[title="worksheet.txt"]')});
+  const link=card.locator('a[target="_blank"][href$="/worksheet.txt"]:visible');await visible(link);
   const u=new URL(await link.getAttribute('href'),url);need(u.origin===c.origin && !u.search && !u.hash && !u.username && !u.password);g.attachment(draft,u.pathname);
   const file=await resource(page,u.pathname,{max:4096});need(file.status===200);
   return c.oracle({site,nonce,day,...objects,draft,draftText,attachment:file.sha256,part:u.pathname},site,nonce,day);
@@ -140,13 +145,13 @@ async function runPhase(browser,{phase,site,nonce,day,original},credentials,inte
   need(c.hex(site) && (first ? original===null && typeof intent==='function' : ['reboot','restore'].includes(phase) && intent===null));
   if(!first)c.oracle(original,site,nonce,day);
   async function as(role,creating,fn) {
-    const g=c.gate(role,phase,creating);
-    return fresh(browser,[c.origin],null,g.policy,async(page,ctx)=>{
-      const uids=await login(page,ctx,g,role,await credentials(role));const result=await fn(page,g,uids);g.done();return result;
-    });
+    const g=c.gate(role,phase,creating), password=await credentials(role);
+    return fresh(browser,[c.origin],null,g.browserPolicy.bind(g),async(page,ctx)=>{
+      const uids=await login(page,ctx,g,role,password);const result=await fn(page,g,uids);g.done();return result;
+    },(u,m)=>g.davCredential(u,m)?'Basic '+Buffer.from(c.people[role]+':'+password).toString('base64'):null);
   }
-  if(first)await as('owner',true,(page,g,uids)=>{need(!uids.length);return produce(page,g,v,day,intent);});
-  const observed=await as('owner',false,(page,g,uids)=>render(page,g,site,nonce,day,original,uids));
+  const saved=first?await as('owner',true,(page,g,uids)=>{need(!uids.length);return produce(page,g,v,day,intent);}):original.draft;
+  const observed=await as('owner',false,(page,g,uids)=>render(page,g,site,nonce,day,original,uids,saved));
   if(!first)need(require('node:util').isDeepStrictEqual(observed,original));
   await as('outsider',false,(page,g)=>denied(page,g,observed));return observed;
 }
