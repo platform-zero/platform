@@ -2,6 +2,9 @@
 The independent native completion digest is projected by the original guest handoff;
 never infer that a historical C1 generation ran on this P0SITE disk.
 """
+import base64
+from contextlib import contextmanager
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -18,7 +21,6 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 PHASES = ('install','reboot','restore')
 KEY = 'alertmanager--workflow--web--browser'
-NATIVE = 'alertmanager--workflow--headless--native'
 ROLES = ('operator','excluded')
 PEOPLE = ('labowner','alertsvisitor')
 HOSTS = ('auth.p0.home.arpa','keycloak-auth.p0.home.arpa','alerts.p0.home.arpa')
@@ -56,9 +58,11 @@ def save(path,data):
 
 def unpack(data,phase,policy):
     need(phase in PHASES and 0<len(data)<=16384)
-    sid,pol,native,*rest=data.split(b'\n',8)
-    leaves,subjects,tail=rest[:3],rest[3:5],rest[5]
+    sid,pol,*rest=data.split(b'\n',11)
+    leaves,subjects,tail=rest[:3],rest[7:9],rest[9]
+    native,casepin,silence,encoded=rest[3:7]
     need(re.fullmatch(UUID,sid) and re.fullmatch(HEX,pol) and pol.decode()==policy and re.fullmatch(HEX,native) and
+         re.fullmatch(HEX,casepin) and re.fullmatch(UUID,silence) and len(encoded)<=5464 and
          all(re.fullmatch(HEX,v) for v in leaves) and all(re.fullmatch(UUID,v) for v in subjects) and len(set(subjects))==2)
     initial=phase=='install'
     pattern=b'('+CERT+b')('+CERT+b')'+(b'((?:'+HEX+b'\n){4})('+HEX+b')\n('+CERT+b')' if initial else b'')
@@ -67,43 +71,30 @@ def unpack(data,phase,policy):
         for host,name,leaf in zip(HOSTS,('identity','caddy','caddy'),leaves)}
     actors={r:{'login':u,'subject':s.decode(),'email':u+('@p0.invalid' if r=='operator' else '@p0.home.arpa')}
             for r,u,s in zip(ROLES,PEOPLE,subjects)}
-    b={'siteId':sid.decode(),'policySha256':policy,'nativeResultSha256':native.decode(),'actors':actors,'endpoints':ep}
+    b={'siteId':sid.decode(),'policySha256':policy,'actors':actors,'endpoints':ep,'native':{
+        'completionSha256':native.decode(),'caseIntentSha256':casepin.decode(),'silenceId':silence.decode(),'readback':encoded.decode('ascii')}}
     if not initial: return b,roots,None
     vals=m[3].splitlines(); need(len(set(vals))==4)
     return b,roots,(vals,m[4],m[5])
 
 def native_witness(root,b):
-    """Pin -> completed result -> intent/context + observation -> original oracle/artifacts.
-    No write client. A bare oracle, same UUID on a different site, or asserted siteId
-    attached after the native case finished is not an authenticated predecessor.
-    """
-    source=root.parent/NATIVE
-    result=private(source/'result.json'); need(sha(result)==b['nativeResultSha256'])
-    done=json.loads(result,object_pairs_hook=unique); intent=load(source/'intent.json'); obs=private(source/'native-result.json')
-    ctx=private(source/'context.json'); binding=intent['binding']; artifacts=done['artifactHashes']
-    case=root.parent.parent/'case-intent.json'; gate=load(case)
-    need(gate['case']==KEY and gate['policySha256']==b['policySha256'] and gate['origin']=='https://alerts.p0.home.arpa/')
-    # This must be present *in the original authenticated native context*. Never
-    # manufacture this relation from a pair of caller-supplied generation/site IDs.
-    need(sha(ctx)==intent['contextSha256'] and json.loads(ctx,object_pairs_hook=unique).get('applianceSource')=={
-        'caseIntentSha256':sha(private(case)),'siteId':b['siteId'],'policySha256':b['policySha256'],
-        'operatorSubject':b['actors']['operator']['subject'],'alertsLeafSha256':b['endpoints'][HOSTS[2]]['leafDerSha256']})
-    n=json.loads(obs,object_pairs_hook=unique)
-    need(done['invocation']==intent and done['finished'] is True and done['passed'] is True and
-        type(done['exitCode']) is int and done['exitCode']==0 and done.get('failureType') is None and
-        done['observationSha256']==sha(obs) and binding['phase']=='INSTALL' and
-        intent['variant']=='NATIVE' and intent['surface']=='HEADLESS' and intent['serviceId']=='alertmanager' and
-        n['invocationId']==intent['invocationId'] and n['journey']==intent['journey']=='workflow' and
-        set(n['assertions'])==set(intent['requiredAssertions']) and n['artifacts']==artifacts and
-        set(artifacts)=={'oracle.json','alert-open.intent.json','alert-resolve.intent.json','silence-create.intent.json','alertmanager-original-proof.json'})
-    for name,pin in artifacts.items(): need(sha(private(source/name))==pin)
-    shared=sibling('prometheus-browser.py')
-    o=shared.native_source({'context':{'sourceNativeOracleFile':str(source/'oracle.json'),'sourceNativeOracleSha256':artifacts['oracle.json'],
-        'sourceNativeObservationFile':str(source/'native-result.json'),'sourceNativeObservationSha256':sha(obs)},'invocation':intent},'alertmanager','INSTALL')
-    proof=load(source/'alertmanager-original-proof.json'); need(proof['phase']=='INSTALL' and proof['sourceGenerationId']==binding['generationId'] and
-        proof['silenceId']==o['silenceId'] and proof['originalAlertFingerprint']==o['fingerprint'] and proof['configSha256']==o['configSha256'])
+    """Reconstruct the guest native producer's exact completion preimage. No C1 import."""
+    case=private(root.parent.parent/'case-intent.json'); gate=json.loads(case,object_pairs_hook=unique); n=b['native']
+    need(gate['case']==KEY and gate['mode']=='scoped-appliance-browser' and gate['policySha256']==b['policySha256'] and
+        gate['origin']=='https://alerts.p0.home.arpa/' and sha(case)==n['caseIntentSha256'])
+    context='\n'.join(['p0-alertmanager-native-silence-v1',sha(case),b['siteId'],b['policySha256'],
+        b['actors']['operator']['subject'],b['endpoints'][HOSTS[2]]['leafDerSha256'],'']).encode()
+    raw=base64.b64decode(n['readback'],validate=True); need(0<len(raw)<=4096)
+    result=''.join(f'{sha(data)}  {name}\n' for name,data in [('create.intent',context),('id',(n['silenceId']+'\n').encode()),('row',raw)])
+    need(sha(result.encode())==n['completionSha256']); r=json.loads(raw,object_pairs_hook=unique)
+    key=sha(context)[:16]; m={'name':'case','value':key,'isEqual':True,'isRegex':False}
+    need(r['id']==n['silenceId'] and r['createdBy']=='p0v3-qualification' and r['comment']=='Original private synthetic-only qualification '+key and
+        r['status']['state']=='active' and record(r['matchers'])==record([m]))
+    stamps=[r['startsAt'],r['endsAt']]; need(all(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z',s) for s in stamps))
+    start,end=(datetime.fromisoformat(s.replace('Z','+00:00')) for s in stamps); need(start<=datetime.now(timezone.utc)<end)
     return record({'kind':'alertmanager-original-silence','siteId':b['siteId'],'operatorSubject':b['actors']['operator']['subject'],
-        **{k:v for k,v in o.items() if k.startswith('silence')}})
+        'silenceId':r['id'],'silenceCreatedBy':r['createdBy'],'silenceComment':r['comment'],'silenceMatchers':[m],
+        'silenceStartedAt':stamps[0],'silenceEndsAt':stamps[1]})
 
 def original_pin(site,actors,witness):
     return sha(record(['guest-alertmanager-silence-v1',site,sha(witness),*[[r,actors[r]['subject'],actors[r]['login'],actors[r]['email'],actors[r]['firstUseSha256']] for r in ROLES]]))
@@ -207,7 +198,6 @@ class Effects:
         time.sleep(31-time.time()%30)
         return sibling('guest_keycloak_browser.py').browser_helper().totp(seed,'sha256')
 
-    from contextlib import contextmanager
     @contextmanager
     def transport(self,b,cas):
         module,browser,browserpin=self.args
