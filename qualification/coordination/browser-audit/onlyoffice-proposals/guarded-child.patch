@@ -14,14 +14,15 @@ diff --git a/qualification/runners/guest_multi_origin.cjs b/qualification/runner
 -                    (f === page.mainFrame() || u.origin === issuerOrigin);
 +                    (f === page.mainFrame() || allowedChildOrigin(issuerOrigin,u.origin));
              } catch (_) { /* closed by default */ }
-@@ -65,3 +69,9 @@
+@@ -65,3 +69,10 @@
                  ok = allowed.has(u.origin) && (!auth || u.origin === issuerOrigin) &&
 -                    policy(u, request.method, resourceType, frameId === root, request.postData);
 +                    policy(u, request.method, resourceType, frameId === root, request.postData,
 +                        officeBody && frameId === root && ['Fetch','XHR'].includes(resourceType) &&
 +                        request.method === 'POST' && u.origin === 'https://files.p0.home.arpa' &&
 +                        u.pathname.startsWith('/seafhttp/upload-aj/') ? {
-+                            type:entries.find(([k])=>k.toLowerCase()==='content-type')?.[1],
++                            type:entries.filter(([k])=>k.toLowerCase()==='content-type').length===1 ?
++                                entries.find(([k])=>k.toLowerCase()==='content-type')[1] : undefined,
 +                            entries:request.postDataEntries
 +                        } : undefined);
                  // Never propagate a callback URL or session parameters as Referer.

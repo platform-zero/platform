@@ -25,12 +25,17 @@ test('uncertain install fenced even with no final oracle',()=>temp(root=>{
   assert.throws(()=>O.journal(root,'install',bind));assert.equal(fs.existsSync(path.join(root,'office-grant-editor.intent')),false);
 }));
 test('authorize just the selected direct editor and one attributed socket',()=>{
-  const g=O.editorBoundary(repo),frame={},parentURL=O.item(repo),frameURL=O.OFFICE+'/10.0.0-169/web-apps/apps/documenteditor/main/index.html';
+  const g=O.editorBoundary(repo,'install','author','author-edit'),frame={},parentURL=O.item(repo),frameURL=O.OFFICE+'/10.0.0-169/web-apps/apps/documenteditor/main/index.html';
   assert.ok(g.bootstrap({main:true,frameURL:parentURL,url:O.OFFICE+'/web-apps/apps/api/documents/api.js',type:'Script',method:'GET'}));
   const q={frame,parentURL,frameURL,url:frameURL,type:'Document',method:'GET'};assert.equal(g.request(q),false);g.bind(frame,'doc-1');assert.ok(g.request(q));
   const asset={...q,url:O.OFFICE+'/sdkjs/word/sdk-all.js',type:'Script'};assert.ok(g.request(asset));
   for(const bad of [{frame:{}},{parentURL:O.item(id(22))},{frameURL:O.FILES+'/'},{method:'POST'},{url:O.FILES+'/sdkjs/a.js'},{url:O.OFFICE+'/internal/a.js'}])assert.equal(g.request({...asset,...bad}),false);
   const s={frame,parentURL,frameURL,url:'wss://office.p0.home.arpa/10.0.0-169/doc/doc-1/c/?EIO=4&transport=websocket',origin:O.OFFICE};
+  assert.equal(g.socket(s),false);g.arm('author-edit');
+  for(const phase of ['install','reboot','restore']) {
+    const view=O.editorBoundary(repo,phase,'author','observe');view.bind(frame,'doc-1');
+    assert.throws(()=>view.arm('author-edit'));assert.equal(view.socket(s),false);view.close();
+  }
   assert.throws(()=>g.ready());for(const bad of [{frame:{}},{parentURL:O.FILES+'/'},{origin:O.FILES},{url:s.url.replace('doc-1','doc-2')},{url:s.url+'&other=x'}])assert.equal(g.socket({...s,...bad}),false);
   assert.ok(g.socket(s));g.ready();assert.equal(g.socket(s),false);g.close();assert.equal(g.request(asset),false);assert.throws(()=>g.ready());
 });

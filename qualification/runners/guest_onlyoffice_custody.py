@@ -10,6 +10,7 @@ import hashlib
 import json
 import base64
 import os
+import re
 import runpy
 import time
 
@@ -71,8 +72,7 @@ def policy(phase,p,raw):
          b'owner-email='+author['email'].encode('ascii')] and fields[3] in (b'qbittorrent=not-accepted', b'qbittorrent=accept-notice') and
          fields[4:6]==[b'owner-mail=private-delivery', b'office=dedicated-document'] and fields[-1].strip())
     # Notice text is not a second policy or an acceptance. Reject extra opt-ins.
-    need(not any(line.startswith((b'P0-COMMISSION-',b'office=',b'owner-mail=',b'seafile-reader=',b'seafile-outsider=',
-        b'wiki-member-a=',b'wiki-member-b=',b'wiki-nonmember=')) for line in fields[-1].splitlines()))
+    need(not re.search(rb'^(?:P0-COMMISSION-|[A-Za-z][A-Za-z0-9_-]*=)', fields[-1], re.M))
 
 
 def first_use(records, p, roots, phase, module, browser, browser_pin, *, policy_bytes=None, initial=None, install_pin=None, reboot_pin=None):
@@ -80,8 +80,8 @@ def first_use(records, p, roots, phase, module, browser, browser_pin, *, policy_
     ip = identity_projection(p)
     first = phase == 'install'
     policy(phase,p,policy_bytes)
-    need(all(RELAY.PUBLIC_CA.fullmatch(roots[v['authority']]) and digest(roots[v['authority']])==v['caSha256'] for v in p['endpoints'].values()))
     need(first == (initial is not None) and set(roots) == {'identity','seafile','caddy','office'} | ({'mail'} if first else set()))
+    need(all(RELAY.PUBLIC_CA.fullmatch(roots[v['authority']]) and digest(roots[v['authority']])==v['caSha256'] for v in p['endpoints'].values()))
     return FILES.run(IDENTITY, RELAY, records=records, p=ip, roots={k:v for k,v in roots.items() if k != 'office'},
                      phase=phase, module=module, browser=browser, browser_sha=browser_pin,
                      credentials=seats(initial) if first else None, mail=MAIL if first else None,

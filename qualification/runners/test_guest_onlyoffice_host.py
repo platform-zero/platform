@@ -5,10 +5,7 @@ The host cannot complete a journey on this source: assert its *actual* hold, not
 """
 from pathlib import Path
 from types import SimpleNamespace
-import base64
-import copy
 import json
-import os
 import runpy
 import subprocess
 import tempfile
@@ -65,11 +62,12 @@ class Host(unittest.TestCase):
                 who=number(80 if phase=='install' else 81)
                 def save(k,v):return H.IDENTITY.save(helper,self.root,fd,k,v)
                 start={'phase':phase,'projection':H.digest(H.FILES.raw(self.p)),'identity':who,'source':None if phase=='install' else self.pin}
+                phase_anchor=save(phase+'.intent.json',W.start(phase,self.p,start['source'],pins.get('install'),None))
                 anchor=save(phase+'.login.intent.json',start)
                 for i,(role,action) in enumerate((H.FIRST if phase=='install' else ())+H.READ):
                     for grant in H.GRANTS:save(f'{phase}-{i}-{grant}.intent.json',{'anchor':anchor,'role':role,'action':action,'grant':grant})
                 obj=H.check_records(self.root,fd,phase,self.p,self.source,self.pin,who)
-                pins[phase]=save(phase+'.result.json',dict(obj,installResult=pins.get('install')))
+                pins[phase]=save(phase+'.result.json',dict(obj,intent=phase_anchor))
         return pins
 
     def test_recovery_consumes_original_bytes_and_stops_without_writes(self):
@@ -86,6 +84,14 @@ class Host(unittest.TestCase):
         self.p['actors']['editor']['subject']=uid(98)
         with self.assertRaisesRegex(ValueError,'custody refused'):self.invoke('restore',source_pin=self.pin,install_result=pins['install'],reboot_result=pins['reboot'])
         self.assertEqual(state(),original)
+
+    def test_original_record_replacement_even_with_same_role_is_not_admitted(self):
+        pins=self.record_inputs()
+        file=self.root/'edits/office-revoke-editor.intent'
+        file.write_bytes((H.binding(self.p)+'\ngrant-editor\n').encode())
+        with self.assertRaisesRegex(ValueError,'custody refused'):
+            self.invoke('restore',source_pin=self.pin,install_result=pins['install'],reboot_result=pins['reboot'])
+        self.assertFalse((self.root/'restore.intent.json').exists())
 
     def test_broker_rejects_foreign_phase_chain_before_any_password(self):
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as ids:

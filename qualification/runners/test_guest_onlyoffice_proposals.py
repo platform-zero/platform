@@ -2,7 +2,6 @@
 from pathlib import Path
 import hashlib
 import json
-import os
 import re
 import runpy
 import shutil
@@ -60,6 +59,9 @@ class ReviewCopies(unittest.TestCase):
         self.assertNotEqual(encode('--office-document-roster'), 0)
         self.assertNotEqual(encode('--office-document-roster','--private-owner-mail',login='officeeditor'), 0)
         self.assertNotEqual(encode('--office-document-roster','--private-owner-mail','--seafile-roster','abc','def'), 0)
+        notice.write_text('Offline only\nforeign-roster=unknown\n')
+        self.assertNotEqual(encode('--office-document-roster','--private-owner-mail'), 0)
+        notice.write_text('Offline encoder control only\n')
         self.assertFalse(dest.exists())
         self.assertEqual(encode('--office-document-roster','--private-owner-mail'), 0)
         lines = dest.read_text().splitlines()
@@ -81,16 +83,17 @@ class ReviewCopies(unittest.TestCase):
             f=self.root/'qualification'/name
             if not f.exists(): self.copy(Path('qualification')/name)
             pins+=f'{name}\t{sha(f.read_bytes())}\n'
-        for name in ('onlyoffice_child_control.cjs','test_guest_onlyoffice.cjs','test_guest_onlyoffice_phase.cjs','test_guest_onlyoffice_host.py'):
+        for name in ('onlyoffice_child_control.cjs','onlyoffice_upload_control.cjs','test_guest_onlyoffice.cjs','test_guest_onlyoffice_phase.cjs','test_guest_onlyoffice_host.py'):
             self.copy(R/name)
         suite=self.root/'qualification'; cmd=[sys.executable,'-IB',str(suite/row['runner']),'--check-appliance-browser',
             'onlyoffice--workflow--web--browser',sha(manifest.read_bytes()),sha(pins.encode()),'no-image','0'*64,
             str(self.root/'not-allocated'),'no-browser','0'*64,'no-module','no-notice','--no-effects']
         def call(cmd): return subprocess.run(cmd,cwd=self.root,env={'PATH':'/usr/bin:/bin','LANG':'C'},capture_output=True)
         r=call(cmd); self.assertNotEqual(r.returncode,0);self.assertIn(b'HELD: selected Office child document',r.stdout)
-        cmd[3]='--execute-appliance-browser';cmd[-1]='--accept-disposable-qbt-notice'
+        cmd[3]='--execute-appliance-browser'  # never give the disposable notice choice, even to a negative control
         r=call(cmd);self.assertNotEqual(r.returncode,0);self.assertNotIn(b'HELD:',r.stdout);self.assertFalse((self.root/'not-allocated').exists())
         subprocess.run(['node',str(self.root/R/'onlyoffice_child_control.cjs')],cwd=self.root,check=True)
+        subprocess.run(['node',str(self.root/R/'onlyoffice_upload_control.cjs')],cwd=self.root,check=True)
         subprocess.run(['node','--test',str(self.root/R/'test_guest_onlyoffice.cjs'),str(self.root/R/'test_guest_onlyoffice_phase.cjs')],cwd=self.root,check=True)
         subprocess.run([sys.executable,'-IB',str(self.root/R/'test_guest_onlyoffice_host.py')],cwd=self.root,check=True)
 

@@ -30,7 +30,9 @@ function siteBinding(phase,site,actors,policyBytes,policyPin,bundlePin) {
   const header=['P0-COMMISSION-OFFICE-V1','owner-login='+actors.author.login,'owner-email='+actors.author.email];
   const match=['not-accepted','accept-notice'].some(choice=>{
     const prefix=Buffer.from([...header,'qbittorrent='+choice,'owner-mail=private-delivery','office=dedicated-document',''].join('\n'));
-    return policyBytes.length>prefix.length && policyBytes.subarray(0,prefix.length).equals(prefix);
+    const tail=policyBytes.subarray(prefix.length).toString('latin1');
+    return policyBytes.subarray(0,prefix.length).equals(prefix) && tail.trim().length>0 &&
+      !/^(?:P0-COMMISSION-|[A-Za-z][A-Za-z0-9_-]*=)/m.test(tail);
   });
   need(match);return pin;
 }
@@ -67,9 +69,12 @@ function clean(raw, origin) {
 }
 function editorURL(raw) {const u = clean(raw,OFFICE); return !!u && entry.test(u.pathname);}
 function editorAsset(raw) {const u=clean(raw,OFFICE);return !!u && staticAsset.test(u.pathname);}
-function editorBoundary(repo) {
-  const parent = item(repo); let key, child, used = false, stopped = false;
+function editorBoundary(repo,phase,role,action) {
+  const writer=phase==='install' && (role==='author' && action==='author-edit' || role==='editor' && action==='editor-edit');
+  need(writer || ['install','reboot','restore'].includes(phase) && role==='author' && action==='observe');
+  const parent = item(repo); let key, child, used = false, stopped = false, spent=false;
   return {
+    arm(label) {need(writer && label===action && !spent && !stopped);spent=true;},
     // The trusted interceptor supplies the key from the original Files editor config,
     // not from a socket URL or caller-selected host. Frame ID is transport-owned.
     bind(frame, docKey) {need(!stopped && !child && frame && typeof docKey === 'string' && /^[\w.-]{1,128}$/.test(docKey)); child=frame;key=docKey;},
@@ -83,7 +88,9 @@ function editorBoundary(repo) {
       return !!u && (type === 'Document' ? entry.test(u.pathname) : editorURL(frameURL) && staticAsset.test(u.pathname));
     },
     socket({frame,parentURL,frameURL,url,origin}) {
-      if (stopped || !child || frame !== child || parentURL !== parent || origin !== OFFICE || !editorURL(frameURL) || used) return false;
+      // A shared editor socket is not proven read-only merely because the UI
+      // only uses Find. Refuse observation until the pinned viewer transport is known.
+      if (!spent || stopped || !child || frame !== child || parentURL !== parent || origin !== OFFICE || !editorURL(frameURL) || used) return false;
       const u=clean(url,'wss://office.p0.home.arpa');
       const m=u && new RegExp('^/'+prefix+'doc/([\\w.-]+)/c/$').exec(u.pathname);
       if (!m || m[1] !== key || u.searchParams.size !== 2 || u.searchParams.get('EIO') !== '4' ||

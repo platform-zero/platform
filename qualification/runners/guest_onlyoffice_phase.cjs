@@ -59,14 +59,14 @@ async function phaseBody(input) {
   const paragraphs=[sourceText,...markers];const j=install?O.journal(installRecords,phase,binding):null;
   async function session(role,action,fn) {
     const fileGate=O.fileGate(phase,role,action,repo,actors.editor.email);
-    const boundary=['author-edit','editor-edit','observe'].includes(action)?O.editorBoundary(repo):null;
+    const boundary=['author-edit','editor-edit','observe'].includes(action)?O.editorBoundary(repo,phase,role,action):null;
     const readGate=action==='saved' && role==='author'?reader.readGate(repo):null;
     let entered=false,completed=false,result,ctx;
     try {
       await withActor({phase,role,action,repo,fileGate,boundary,readGate},async page=>{
         need(!entered);entered=true;ctx=page.context();need(!seen.has(ctx) && ctx.pages().length===1 && ctx.pages()[0]===page);
         seen.add(ctx);await profile(page,role,actors[role]);
-        const spend=label=>{need(j && action===label);j.spend(label);if(!boundary) fileGate.arm(label);};
+        const spend=label=>{need(j && action===label);j.spend(label);(boundary || fileGate).arm(label);};
         result=await fn(page,spend,boundary,fileGate,readGate);completed=true;
       });
       need(completed && !ctx.browser().contexts().includes(ctx));fileGate.done();readGate?.done();return result;
