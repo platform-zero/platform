@@ -1,11 +1,16 @@
-"""Offline RPC controls for the unselected Seafile V4 initializer proposal."""
+"""Offline RPC contract tests for the shipped initializer; no native evidence."""
 from copy import deepcopy
 from io import BytesIO
 import json
 from types import SimpleNamespace
 import unittest
 
-import seafile_v4_initializer as candidate
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+
+spec = spec_from_file_location('seafile_roster', Path(__file__).resolve().parents[4] / 'runtime/compat/resources/seafile-commission-owner.py')
+candidate = module_from_spec(spec)
+spec.loader.exec_module(candidate)
 
 
 class Native:

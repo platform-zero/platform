@@ -154,6 +154,13 @@ internal object CanonicalGuestCompiler {
                         Files.writeString(team.resolve(name), text)
                     }
                 }
+                if (GuestSeafileRoster.available(boot)) {
+                    val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
+                    for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {
+                        require(name in contents)
+                        Files.writeString(files.resolve(name), text)
+                    }
+                }
                 for ((name, text) in delivery) {
                     require(name in contents)
                     Files.writeString(alternates.resolve(name), text)

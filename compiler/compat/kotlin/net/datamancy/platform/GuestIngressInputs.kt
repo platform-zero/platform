@@ -168,6 +168,26 @@ internal object GuestIngressInputs {
         return mapOf(config to text)
     }
 
+    /** V4-only alternative: keep every TLS/proxy/subject guard and every other host intact. */
+    fun filesRoster(base: String): String {
+        val original = Json.parseToJsonElement(base).jsonObject
+        require(descendants(original).none { it["header_regexp"]?.jsonObject?.get(groups)?.toString()?.contains("files-web") == true })
+        val apps = original.obj("apps"); val http = apps.obj("http"); val servers = http.obj("servers")
+        val server = servers.obj("srv0"); val routes = server.getValue("routes").jsonArray
+        val files = routes.single { it.jsonObject["match"] == JsonArray(listOf(obj("host" to strings("files.p0.home.arpa")))) }
+        val ordinary = "admins|operators|users"; val pattern = CanonicalGraphCaddyfile.groupPattern(ordinary)
+        val old = obj(groups to regexp("permitted", pattern), subject to regexp("permitted", CanonicalGraphCaddyfile.subjectPattern))
+        require(descendants(files).count { it["header_regexp"] == old } == 1)
+        val alternative = old.with(groups, regexp("permitted", pattern.replace("($ordinary)", "($ordinary|files-web)")))
+        fun change(v: JsonElement): JsonElement = when (v) {
+            is JsonObject -> JsonObject(v.mapValues { (k, x) -> if (k == "header_regexp" && x == old) alternative else change(x) })
+            is JsonArray -> JsonArray(v.map(::change))
+            else -> v
+        }
+        val next = server.with("routes", JsonArray(routes.map { if (it === files) change(it) else it }))
+        return original.with("apps", apps.with("http", http.with("servers", servers.with("srv0", next)))).toString() + "\n"
+    }
+
     private fun searchServingRoute(base: JsonObject, source: CanonicalIngressRoute, route: CanonicalIngressRoute): JsonObject {
         // Change exactly the final proxy. Never replace the surrounding header strip,
         // forward_auth, subject/group matcher, 403 fallback, or browser-facing certificate.

@@ -44,7 +44,7 @@ internal object GuestFederationSiteInputs {
                 "mailserver" -> mapOf(
                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
-                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected)),
+                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments)),
                     "mail-generation" to hex("mail-generation") + "\n",
                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
                     // Stalwart can serve its native listeners with no accounts.
