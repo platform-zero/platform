@@ -10,8 +10,8 @@ from pathlib import Path
 import sys
 
 HELPER_SHA256 = '1cd9ab4c56c178dbed68f7d50540f860e774c59651f28cc1e376d414f0354561'
-SOGO_SHA256 = 'fe6fe301e0d129485077d4dd42d0c51fb3d19851963be22cfcae8ff0a23f055e'
-NATIVE_SHA256 = '61fb99fd0bf40d2a8382c7a6de9f6beab96bf40639a5e29d3be0b24708c5468f'
+SOGO_SHA256 = 'be53be8bcc634f3b79b5df4c9e837598167c93a0a363e4460c69e707f08ff9f0'
+NATIVE_SHA256 = 'fcd570c9495832a26eeb5629c5e13f5f6aac67dccdf69929b24f924fd29b8ab2'
 SELF = Path(__file__).resolve()
 for name, pinned in (('mail_social_qualified.py', HELPER_SHA256),
                      ('sogo_qualified.py', SOGO_SHA256), ('sogo-native.py', NATIVE_SHA256)):
@@ -34,21 +34,28 @@ def execute(request):
                 set(invocation['requiredAssertions']) == ASSERTIONS | (RESTORE if phase == 'RESTORE' else set()))
     original = json.loads(common.private(context['originalSogoOracleFile']))
     source_browser = json.loads(common.private(context['originalSogoBrowserProofFile']))
-    common.need(source_browser['phase'] == 'INSTALL' and source_browser['nonce'] == original['nonce'] and
+    sogo_qualified.check_saved_draft(source_browser)
+    common.need(source_browser['phase'] == 'INSTALL' and source_browser['keyboardCompose'] is True and
+                source_browser['nonce'] == original['nonce'] and
                 source_browser['draftIdSha256'] == original['browserDraftIdSha256'] and
                 source_browser['originalAttachmentSha256'] == original['originalAttachmentSha256'] and
                 (request['sourceOracle'] is not None) == (phase == 'RESTORE') and
                 (phase != 'RESTORE' or request['sourceOracle'] == original))
     if phase == 'RESTORE':
         feature.stopped_source(context, original)
-        common.need(json.loads(common.private(context['sourceIsolationReceiptFile']))['groupwareContainerId'] ==
-                    original['groupwareContainerId'])
+        isolation = json.loads(common.private(context['sourceIsolationReceiptFile']))
+        common.need(all(isolation[key] == original[key] for key in
+                        ('sourceGenerationId', 'sourceDeployment', 'sourceRecipeSha256', 'groupwareContainerId')) and
+                    isolation['targetGenerationId'] == invocation['binding']['generationId'] != original['sourceGenerationId'] and
+                    isolation['sourceStoppedProofSha256'] == context['sourceStoppedProofSha256'])
     identity = feature.observed_client(dict(context, phase=phase, artifactDirectory=str(root),
         invocationId=invocation['invocationId']), invocation['binding']['generationId'])
-    common.need(original['sourceGenerationId'] == (identity['sourceGenerationId'] if phase == 'INSTALL' else
-                json.loads(common.private(context['sourceIsolationReceiptFile']))['sourceGenerationId']) and
-                (phase == 'RESTORE' or original['sourceRecipeSha256'] == identity['sourceRecipeSha256']) and
-                (phase != 'RESTORE' or original['sourceDeployment'] != identity['sourceDeployment']))
+    if phase == 'INSTALL':
+        common.need(all(identity[key] == original[key] for key in
+                        ('sourceGenerationId', 'sourceDeployment', 'sourceRecipeSha256', 'groupwareContainerId')))
+    else:
+        common.need(identity['sourceDeployment'] != original['sourceDeployment'] and
+                    identity['groupwareContainerId'] != original['groupwareContainerId'])
     # WEB is ALWAYS a second, genuine READ-ONLY browser session. Native INSTALL owns
     # the once-only draft creation and protected source proof.
     browser, artifacts = sogo_qualified.observe(context, identity, 'RESTORE', root,
@@ -58,7 +65,8 @@ def execute(request):
     result_file = root / 'sogo-browser-original.json'
     artifacts[result_file.name] = common.save(result_file, {'casePhase': phase,
         'originalDraftIdSha256': browser['draftIdSha256'], 'originalAttachmentSha256':
-            browser['originalAttachmentSha256'], 'foreignDavDenied': browser['foreignDavDenied']})
+            browser['originalAttachmentSha256'], 'foreignDavDenied': browser['foreignDavDenied'],
+            'foreignMailboxDenied': browser['foreignMailboxDenied']})
     return {'schemaVersion': 1, 'invocationId': invocation['invocationId'],
             'assertions': {key: True for key in sorted(ASSERTIONS | (RESTORE if phase == 'RESTORE' else set()))},
             'artifacts': artifacts, 'oracle': original}
