@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
+    'test-private-browser-transport.py': '5c798fe7d27a52417f4ec3dd545a64757e53a75a726f434fab91c0c005c9c7a0',
     'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
