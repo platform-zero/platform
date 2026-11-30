@@ -16,14 +16,14 @@ const customerName = s=>typeof s==='string' && /^Workshop customer [0-9a-f]{24}$
 const stamp = s=>typeof s==='string' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?$/.test(s);
 const keys = (v,a)=>v && Object.keys(v).sort().join('|')===a.slice().sort().join('|');
 function binding(p) {
-  need(keys(p,['siteId','policySha256','bundleSha256','actors','company']) && uuid(p.siteId) && pin(p.policySha256) && pin(p.bundleSha256) && p.company===COMPANY && keys(p.actors,roles));
+  need(keys(p,['siteId','policySha256','imageSha256','actors','company']) && uuid(p.siteId) && pin(p.policySha256) && pin(p.imageSha256) && p.company===COMPANY && keys(p.actors,roles));
   const rows = roles.map(role=>{
     const a=p.actors[role]; need(keys(a,['login','email','subject']) && uuid(a.subject) && /^[a-z][a-z0-9]{2,23}$/.test(a.login) && !/^(admin|administrator|system|root|guest|default|support|rssobserver|p0verify|true|false|null|yes|off)$/.test(a.login));
     need(a.email===a.login+(role==='operator'?'@p0.invalid':'@p0.home.arpa'));
     return [role,a.login,a.email,a.subject,groups[role]];
   });
   need(rows[0][1]!==rows[1][1] && rows[0][3]!==rows[1][3]);
-  return hash(['erp-desk-1',p.siteId,p.policySha256,p.bundleSha256,COMPANY,...rows]);
+  return hash(['erp-desk-1',p.siteId,p.policySha256,p.imageSha256,COMPANY,...rows]);
 }
 function original(o,b) {
   need(keys(o,['binding','companyCreated','customerId','customerCreated','customerName']) && o.binding===b && stamp(o.companyCreated) && stamp(o.customerCreated) && key(o.customerId) && customerName(o.customerName));

@@ -18,7 +18,7 @@
          return manifest.cases.single { it.evidenceKey() == key }.also {
 --- a/qualification/scripts/qualified-runner.py
 +++ b/qualification/scripts/qualified-runner.py
-@@ -368,6 +368,7 @@
+@@ -368,10 +368,11 @@
      require(len(args) == 12, 'Expected one fixed appliance browser invocation')
      mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
      selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
@@ -26,6 +26,11 @@
                  'searxng--workflow--web--browser': ('searxng', 'search'),
                  'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
      require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+-            consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
++            consent == ('--no-effects' if mode.startswith('--check') else '--use-disposable-erp-policy' if key == 'erpnext--workflow--web--browser' else '--accept-disposable-qbt-notice') and
+             key in selected, 'Unsupported case or missing disposable policy choice')
+     service, selector = selected[key]
+     require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
 @@ -395,6 +396,10 @@
      if service == 'wikijs':
          helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
@@ -45,8 +50,8 @@
  HOST_CODE = {
 -    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
 -    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
-+    'test-private-browser-transport.py': '0a252db7df22e79b9b1251c7fcd177092e29f0ea0302b6e3d7820478dd0fc214',
-+    'tests/private-browser-transport.sh': '3e005cb4dc14a5a4da38e4b62880cc13e4aaccbb8b6b656ee0f83771894edde6',
++    'test-private-browser-transport.py': '75d201b2cafcf3a53230040b75cea180c9f4eaa8b3fafe4724e6c33ca1c044fa',
++    'tests/private-browser-transport.sh': 'a3c9e97eccf74343f9cb102470d864f62acc73924187d8341b0958813553e869',
      'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
      'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
  }
@@ -98,7 +103,8 @@
 -    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
 +    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or erp), wikijs=wiki, erpnext=erp,
                             searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
-                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
+-                           accept_disposable_qbt_notice=not check_only, playwright_module=module,
++                           accept_disposable_qbt_notice=not check_only and not erp, playwright_module=module,
                             chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
 -                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
 +                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki or erp else 300, cold_seconds=7200,
@@ -135,3 +141,15 @@
 -    label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
 +    label = 'ERPNext' if erp else ('Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak'))
      print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
+@@ -193,7 +193,8 @@
+     /** Select the existing v2 runner/adapter and bind its exact files. This scoped local appliance case
+      * neither consumes a historical generation nor writes an activation/whole-phase result. */
+     internal fun applianceBrowserCommand(manifestPath: Path, key: String, checkOnly: Boolean, args: List<String>): List<String> {
+-        require(args.size == 8 && args.last() == (if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice"))
++        require(args.size == 8 && args.last() == (if (checkOnly) "--no-effects" else if (key == "erpnext--workflow--web--browser")
++            "--use-disposable-erp-policy" else "--accept-disposable-qbt-notice"))
+         val manifest = manifestPath.toAbsolutePath().normalize()
+         val root = manifest.parent.parent
+         require(manifest == root.resolve("cases/manifest.json") && manifest.toRealPath() == manifest &&

@@ -102,7 +102,18 @@
      if wiki:
          print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
      print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
-@@ -963,7 +990,10 @@
+@@ -957,13 +984,20 @@
+         require(digest(browser) == args.chromium_sha256, 'selected Chromium SHA-256 did not match')
+         if getattr(args, 'searxng', False):
+             admit_search_code()
+-    require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
++    # ERP passes the complete explicit local policy byte-for-byte. No suite acceptance;
++    # site-commission independently refuses a choice incompatible with the selected release.
++    require(args.accept_disposable_qbt_notice or (case is not None and getattr(args,'erpnext',False) and
++            case.binding['case']=='erpnext--workflow--web--browser' and args.erp_policy_sha==sha(args.erp_policy)),
++            'requires explicit site operator policy')
+     require(1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 65536 and
+             1 <= args.boot_seconds <= 14400 and 1 <= args.runner_seconds <= 14400 and
              1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
              1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
      standalone_image(image)
@@ -114,15 +125,15 @@
      before = file_identity(image)
      work.mkdir(mode=0o700)
      work.chmod(0o700)  # clear inherited setgid
-@@ -1003,6 +1033,7 @@
+@@ -1003,6 +1037,7 @@
          if searxng:
              observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
          observer_args += (phase, policy_sha, observer_seconds)
-+        if getattr(args,'erpnext',False): observer_args += ('erpnext',)
++        if getattr(args,'erpnext',False): observer_args += ('erpnext',args.erp_image_sha)
          if getattr(args,'wikijs',False): observer_args += ('wikijs',)
          if searxng:
              observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
-@@ -1018,6 +1049,7 @@
+@@ -1018,6 +1053,7 @@
            os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
      if phase != 'legacy':
          ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
@@ -130,7 +141,7 @@
          if getattr(args,'wikijs',False): ns += ['--wikijs']
          if searxng:
              ns += ['--searxng']
-@@ -1091,6 +1123,8 @@
+@@ -1091,6 +1127,8 @@
              if command[:1] == ['--cycle-phase']:
                  root, phase, policy_sha, *command = command[1:]
                  options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
@@ -146,11 +157,11 @@
      set -- "${@:1:$#-1}"
  fi
 -[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
-+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == erpnext || $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
++[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 7 && $6 == erpnext && $7 =~ ^[a-f0-9]{64}$ ) || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
  phase=${3:-legacy}
  op=H
  if (( $# >= 5 )); then
-@@ -283,7 +283,52 @@
+@@ -283,7 +283,64 @@
  fi
  mark handoff
  public_pins=()
@@ -165,15 +176,27 @@
 +    # The setup user, not either test actor, produces these two immutable original
 +    # observations at the separate human ceremony. Never start or resume setup.
 +    receipt=$site/erpnext
++    slot=$site/site-render/slots/erp-restricted-sub
++    [[ -f $slot && ! -L $slot && $(stat -c '%u:%g:%a:%h:%s' "$slot") == 0:0:400:1:32 ]]
++    hex=$(od -An -tx1 -v -N16 "$slot" | tr -d '[:space:]'); variant=$(( (16#${hex:16:1} & 3) | 8 ))
++    printf -v other '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
++    # Offer the human operator an exact public projection on the ORIGINAL site.
++    # No credential minting or guest-provided image choice. Never republish on return.
++    erp_projection() {
++        printf '{"siteId":"%s","policySha256":"%s","imageSha256":"%s","company":"Wattle Creek Workshop","actors":{"operator":{"login":"labowner","email":"labowner@p0.invalid","subject":"%s"},"restricted":{"login":"%s","email":"%s@p0.home.arpa","subject":"%s"}}}\n' "$site_id" "$policy_hash" "$1" "$subject" "$visitor" "$visitor" "$other"
++    }
++    if [[ $phase == first-use ]]; then
++        [[ ! -e $receipt && ! -L $receipt ]]
++        tmp=$(mktemp -- "$site/.erp-request.XXXXXXXX"); erp_projection "$7" > "$tmp"; chmod 0400 -- "$tmp"; sync -f "$tmp"
++        ln -T -- "$tmp" "$site/erp-setup-request.json"; rm -- "$tmp"; sync -f "$site"
++    fi
++    [[ -f $site/erp-setup-request.json && ! -L $site/erp-setup-request.json && $(stat -c '%u:%g:%a:%h' "$site/erp-setup-request.json") == 0:0:400:1 ]]
++    erp_projection "$7" | cmp -s -- "$site/erp-setup-request.json" -
 +    until [[ -f $receipt/setup.company.json ]]; do (( SECONDS < deadline )) || exit 1; sleep 2; done
 +    [[ -d $receipt && ! -L $receipt && $(stat -c '%u:%g:%a' -- "$receipt") == 0:0:700 ]]
 +    for f in setup.intent.json setup.company.json; do
 +        [[ -f $receipt/$f && ! -L $receipt/$f && $(stat -c '%u:%g:%a:%h' "$receipt/$f") == 0:0:600:1 && $(stat -c %s "$receipt/$f") -le 1024 && $(wc -l < "$receipt/$f") == 0 ]]
 +    done
-+    slot=$site/site-render/slots/erp-restricted-sub
-+    [[ -f $slot && ! -L $slot && $(stat -c '%u:%g:%a:%h:%s' "$slot") == 0:0:400:1:32 ]]
-+    hex=$(od -An -tx1 -v -N16 "$slot" | tr -d '[:space:]'); variant=$(( (16#${hex:16:1} & 3) | 8 ))
-+    printf -v other '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
 +    root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
 +    op=J; [[ $phase != first-use ]] || op=E
 +    erp_grant() {
@@ -204,7 +227,7 @@
      [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
      for service in wikijs mail; do
          until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
-@@ -437,8 +482,9 @@
+@@ -437,8 +494,9 @@
                V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
  my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
  my $wiki = $kind eq 'W' || $kind eq 'X';
@@ -216,7 +239,7 @@
  open my $wire, '+<:raw', $port or die;
  my $chunk = 16384;
  sub emit {
-@@ -468,7 +514,11 @@
+@@ -468,7 +526,11 @@
      my $data = do {local $/; <$in>};
      die unless defined($data) && length($data) <= $chunk;
      my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
@@ -229,7 +252,7 @@
      else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
      emit($kind, 0, $data);
  }
-@@ -548,7 +598,7 @@
+@@ -548,7 +610,7 @@
      my $bytes = take($len);
      if ($op eq 'O' || $op eq 'M') {
          die unless $id > $last;

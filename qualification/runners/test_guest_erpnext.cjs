@@ -3,7 +3,7 @@
 const {test}=require('node:test'), A=require('node:assert/strict');
 const C=require('./guest_erpnext_contract.cjs'), UI=require('./guest_erpnext_phase.cjs');
 const {edgeGate}=require('./guest_erpnext_signin.cjs');
-const p={siteId:'00000000-0000-4000-8000-000000000001',company:C.company.name,policySha256:'a'.repeat(64),bundleSha256:'b'.repeat(64),
+const p={siteId:'00000000-0000-4000-8000-000000000001',company:C.company.name,policySha256:'a'.repeat(64),imageSha256:'b'.repeat(64),
  actors:Object.fromEntries(['operator','restricted'].map((r,i)=>[r,{login:r,email:r+'@'+(i?'p0.home.arpa':'p0.invalid'),subject:'00000000-0000-4000-8000-00000000000'+(i+2)}]))};
 const o={binding:C.binding(p),companyCreated:'2026-01-01 00:00:00.000001',customerCreated:'2026-01-02 12:00:01.000020',customerId:'CUST-1',customerName:'Workshop customer '+'a'.repeat(24)};
 test('original site, subjects, original Company and source keys are not interchangeable',()=>{

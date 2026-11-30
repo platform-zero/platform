@@ -23,7 +23,7 @@ PROPOSALS = ROOT / 'qualification/coordination/browser-audit/erpnext-proposals'
 
 def fixture():
     policy = b'P0-COMMISSION-ERP1\nowner-login=operator\nowner-email=operator@p0.invalid\nqbittorrent=not-accepted\nowner-mail=private-delivery\nerp-restricted=restricted\nOffline display text only.\n'
-    p = {'siteId':'00000000-0000-4000-8000-000000000001','company':w.COMPANY,'policySha256':w.digest(policy),'bundleSha256':'b'*64,'actors':{}}
+    p = {'siteId':'00000000-0000-4000-8000-000000000001','company':w.COMPANY,'policySha256':w.digest(policy),'imageSha256':'b'*64,'actors':{}}
     for i,r in enumerate(w.GROUPS):
         p['actors'][r] = {'login':r,'email':r + ('@p0.invalid' if not i else '@p0.home.arpa'),
                           'subject':'00000000-0000-4000-8000-00000000000'+str(i+2)}
@@ -50,7 +50,7 @@ class Worker(unittest.TestCase):
             reads['/api/resource/Company?limit_page_length=2']={'data':[]}
             with self.assertRaises(ValueError): w.finish_operator_setup(identity,root,p,policy,*setup,pin)
             reads['/api/resource/Company?limit_page_length=2']={'data':[{'name':w.COMPANY}]}
-            reads['/api/resource/Company/Wattle%20Creek%20Workshop']={'data':dict(doctype='Company',name=w.COMPANY,company_name=w.COMPANY,
+            reads['/api/resource/Company/Wattle%20Creek%20Workshop']={'data':dict(doctype='Company',owner=setup[0],name=w.COMPANY,company_name=w.COMPANY,
                 country='Australia',abbr='WCW',default_currency='AUD',creation='2026-01-01 01:23:45.123456')}
             w.finish_operator_setup(identity,root,p,policy,*setup,pin)
             with self.assertRaises(ValueError): w.finish_operator_setup(identity,root,p,policy,*setup,pin)

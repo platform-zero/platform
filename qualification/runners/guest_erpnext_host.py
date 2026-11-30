@@ -42,7 +42,7 @@ def packet(data, phase, policy, policy_pin, image_pin):
     fields = data.split(b'\n', 9); need(len(fields) == 10)
     site, ph, owner_sub, visitor_sub, *leaves = [v.decode('ascii') for v in fields[:7]]
     need(ph == policy_pin and all(w.match(w.HEX,v) for v in leaves))
-    p = {'siteId':site,'policySha256':ph,'bundleSha256':image_pin,'company':w.COMPANY,'actors':{
+    p = {'siteId':site,'policySha256':ph,'imageSha256':image_pin,'company':w.COMPANY,'actors':{
         'operator':{'login':'labowner','email':'labowner@p0.invalid','subject':owner_sub},
         'restricted':{'login':visitor,'email':visitor+'@p0.home.arpa','subject':visitor_sub}}}
     bind = w.check_policy(policy,p)
@@ -101,7 +101,7 @@ def checked(root, phase, image_pin, policy_pin, previous, source_oracle):
     bytes to the attempt, not just a process exit or phase-named success file."""
     with identity.fixture(root) as parent:
         rawsite = identity.private(parent,'site-custody.json'); site = identity.read_json(rawsite)
-        p = site['projection']; need(p['bundleSha256'] == image_pin and p['policySha256'] == policy_pin)
+        p = site['projection']; need(p['imageSha256'] == image_pin and p['policySha256'] == policy_pin)
         bind = w.check_policy(identity.private(parent,'erp-policy'),p)
         native = identity.read_json(identity.private(parent,'erp-native.json'))
         need(set(native) == set(w.GROUPS) and site['nativePins'] == {r:w.digest(v.encode()) for r,v in native.items()})

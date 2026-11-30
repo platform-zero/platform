@@ -46,8 +46,8 @@ def digest(b):
 
 
 def binding(p):
-    need(set(p) == {'siteId', 'policySha256', 'bundleSha256', 'company', 'actors'} and p['company'] == COMPANY and
-         match(UUID, p['siteId']) and all(match(HEX, p[k]) for k in ('bundleSha256', 'policySha256')) and set(p['actors']) == set(GROUPS))
+    need(set(p) == {'siteId', 'policySha256', 'imageSha256', 'company', 'actors'} and p['company'] == COMPANY and
+         match(UUID, p['siteId']) and all(match(HEX, p[k]) for k in ('imageSha256', 'policySha256')) and set(p['actors']) == set(GROUPS))
     rows = []
     for role, groups in GROUPS.items():
         a = p['actors'][role]
@@ -56,7 +56,7 @@ def binding(p):
              match(UUID, a['subject']) and a['email'] == a['login'] + ('@p0.invalid' if role == 'operator' else '@p0.home.arpa'))
         rows.append([role, a['login'], a['email'], a['subject'], groups])
     need(rows[0][1] != rows[1][1] and rows[0][3] != rows[1][3])
-    return digest(raw(['erp-desk-1', p['siteId'], p['policySha256'], p['bundleSha256'], COMPANY, *rows]))
+    return digest(raw(['erp-desk-1', p['siteId'], p['policySha256'], p['imageSha256'], COMPANY, *rows]))
 
 
 def check_policy(policy, p):
@@ -107,10 +107,35 @@ def finish_operator_setup(identity, records, p, policy, expected, native_get, in
         need(identity.read_json(data) == {'binding':bind, 'defaults':DEFAULTS, 'setupActorSha256':actor})
         need(native_get('/api/resource/Company?limit_page_length=2')['data'] == [{'name':COMPANY}])
         doc = native_get('/api/resource/Company/Wattle%20Creek%20Workshop')['data']
-        need(all(doc.get(k) == v for k,v in {'doctype':'Company','name':COMPANY,'company_name':COMPANY,
+        need(all(doc.get(k) == v for k,v in {'doctype':'Company','owner':expected,'name':COMPANY,'company_name':COMPANY,
              'country':DEFAULTS['country'],'default_currency':DEFAULTS['currency'],'abbr':DEFAULTS['company_abbr']}.items()) and match(STAMP, doc.get('creation')))
         return identity.save(identity.browser_helper(), records, fd, 'setup.company.json',
             {'binding':bind, 'sourceIntent':intent_pin, 'companyCreated':doc['creation']})
+
+
+def operator_witness(identity, records, projection_bytes, policy, expected, session, *, intent_pin=None):
+    """Operator-side only. Supply the immutable ERP1 request + policy and the
+    legitimate setup user's existing authenticated HTTPS session (requests API)
+    on a trusted route to THIS site. No login, wizard, account creation or cookie
+    import in the browser lane. Before and after the human operation, in order.
+    """
+    need(0 < len(projection_bytes) <= 2048 and session.trust_env is False and session.verify not in (False, None) and
+         (session.verify is True or isinstance(session.verify, str) and Path(session.verify).is_absolute()))
+    p = identity.read_json(projection_bytes); check_policy(policy,p)
+    origin = 'https://erp.p0.home.arpa'
+    def native_get(path):
+        need(path in {'/api/method/frappe.auth.get_logged_user', '/api/resource/User/'+quote(expected,safe=''),
+                      '/api/resource/Company?limit_page_length=1', '/api/resource/Company?limit_page_length=2',
+                      '/api/resource/Company/'+quote(COMPANY,safe='')})
+        with session.get(origin+path, allow_redirects=False, timeout=10, stream=True, headers={'Accept':'application/json'}) as r:
+            need(r.status_code == 200 and r.url == origin+path and not r.history and
+                 r.headers.get('Content-Type','').split(';')[0] == 'application/json')
+            data = r.raw.read(65537, decode_content=True); need(0 < len(data) <= 65536)
+            return identity.read_json(data)
+    if intent_pin is None:
+        return begin_operator_setup(identity,records,p,policy,expected,native_get)
+    need(match(HEX,intent_pin))
+    return finish_operator_setup(identity,records,p,policy,expected,native_get,intent_pin)
 
 
 def check_oracle(o, bind):
