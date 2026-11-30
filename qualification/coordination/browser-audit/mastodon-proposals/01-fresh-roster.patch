@@ -54,23 +54,39 @@
          [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
 --- a/image/commission-policy.py
 +++ b/image/commission-policy.py
-@@ -17,4 +17,5 @@
+@@ -9,4 +9,18 @@
+
+
++def mastodon_record(login, email, terms, private_mail, accepted):
++    """One service-specific fresh-site encoding for the operator and the v2 case."""
++    if (login,email) != ('labowner','labowner@p0.invalid') or private_mail or type(accepted) is not bool:
++        raise ValueError('disposable Mastodon roster requires the scoped owner and no mailbox')
++    if not terms.strip() or re.search(rb'[\x00-\x09\x0b-\x1f\x7f<>]|^(P0-COMMISSION-|[a-z][a-z0-9-]*=)',terms,re.M):
++        raise ValueError('invalid social notice or mixed policy directive')
++    terms.decode('utf-8',errors='strict')
++    choice = b'accept-notice' if accepted else b'not-accepted'
++    record = (b'P0-COMMISSION-MASTODON-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
++              b'qbittorrent='+choice+b'\nmastodon=disposable-people\n'+terms)
++    if len(record)>49152: raise ValueError('record too large')
++    return record
++
++
+ def main():
+     p = argparse.ArgumentParser(description=__doc__)
+@@ -17,4 +31,5 @@
      p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
      rosters = p.add_mutually_exclusive_group()
 +    rosters.add_argument('--mastodon-roster', action='store_true', help='fresh disposable labowner site: provision two ordinary native Mastodon people; no mail or group grants')
      rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
      rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
-@@ -39,4 +40,10 @@
-     version = 'V2' if a.private_owner_mail else 'V1'
-     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
+@@ -47,4 +62,7 @@
+         mail += ''.join(f'{kind}-{role}={user}\n' for role,user in zip(roles, people))
+     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
 +    if a.mastodon_roster:
-+        if a.private_owner_mail or (a.owner_login, a.owner_email) != ('labowner','labowner@p0.invalid'):
-+            p.error('Mastodon roster requires the disposable social owner and no mailbox')
-+        if re.search(rb'^(P0-COMMISSION-|[a-z][a-z0-9-]*=)', terms, re.M):
-+            p.error('mixed disposable roster or policy directive')
-+        version, mail = 'MASTODON-V1', 'mastodon=disposable-people\n'
-     if a.wiki_roster or a.seafile_roster:
-         kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
++        try: record = mastodon_record(a.owner_login,a.owner_email,terms,a.private_owner_mail,a.accept_qbittorrent_notice)
++        except ValueError as error: p.error(str(error))
+     if len(record) > 49152:
+         p.error('record too large')
 --- a/image/guest/site-commission.sh
 +++ b/image/guest/site-commission.sh
 @@ -25,5 +25,5 @@

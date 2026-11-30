@@ -54,16 +54,18 @@
          binding, row, tuple(map(Path, (image, new_dir, chromium, pw, notice))), verify, save,
 --- a/qualification/runners/appliance_keycloak_case.py
 +++ b/qualification/runners/appliance_keycloak_case.py
-@@ -19,6 +19,6 @@
+@@ -19,7 +19,8 @@
 
  HOST_CODE = {
 -    'test-private-browser-transport.py': '5c798fe7d27a52417f4ec3dd545a64757e53a75a726f434fab91c0c005c9c7a0',
 -    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
-+    'test-private-browser-transport.py': 'c0cc1a05a4eb781c88dd63a067bca9497e6fb38643e901ecc3c5a00ca89e8d6a',
-+    'tests/private-browser-transport.sh': '1dcca792dd234ed409a0249362c95631efca0cd3756cb6c25934f72eaf41a2c2',
++    'test-private-browser-transport.py': '6538d93ac255a945fb91e6328b92a3a55a88ab67017f2a8ee98997722627823b',
++    'tests/private-browser-transport.sh': '6e1ae4f97783a083629a60d03df402e131bf6b06a6ffa517dff2d50147576419',
      'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
++    'commission-policy.py': '2a6930da35a039a59a628636039ecb4a7846abafa9ff371ef3424e685d17c76a',
      'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
-@@ -28,5 +28,7 @@
+ }
+@@ -28,5 +29,7 @@
  SEARXNG = 'searxng--workflow--web--browser'
  WIKI = 'wikijs--workflow--web--browser'
 -ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
@@ -72,14 +74,14 @@
 +ORIGINS = {MASTODON:'https://social.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
  PHASES = ('first-use', 'reboot', 'restore')
 
-@@ -126,5 +128,5 @@
+@@ -126,5 +129,5 @@
          self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
 -    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
 +    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, social=None):
          self.unchanged()
          need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
-@@ -138,4 +140,8 @@
+@@ -138,4 +141,8 @@
          else:
              need(search is None)
 +        if self.binding['case'] == MASTODON:
@@ -88,7 +90,7 @@
 +        else: need(social is None)
          if self.binding['case']==WIKI:
              need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
-@@ -205,4 +211,8 @@
+@@ -205,4 +212,8 @@
      search = binding['case'] == SEARXNG
      wiki = binding['case'] == WIKI
 +    social = binding['case'] == MASTODON
@@ -97,7 +99,7 @@
 +                  image.stat().st_mode & 0o222 == 0, 'read-only disposable social roster image')
      if wiki:
          admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
-@@ -237,22 +247,22 @@
+@@ -237,22 +248,22 @@
      finally:
          sys.path.pop(0)
 -    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
@@ -110,7 +112,7 @@
 -    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
 +                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if (wiki or social) else 300, cold_seconds=7200,
 +                           shutdown_seconds=900, no_issuer_trace=social, settle_within_boot=True)
-+    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, social)).hexdigest()
++    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, social, args.accept_disposable_qbt_notice)).hexdigest()
      need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
 -         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
 +         (wiki or social or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
@@ -127,7 +129,7 @@
 +        label = 'Mastodon' if social else ('Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak'))
          print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
          return
-@@ -275,4 +285,4 @@
+@@ -275,4 +286,4 @@
      need(case.index == 3 and case.pending is None)
      case.unchanged()
 -    label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
