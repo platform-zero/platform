@@ -1,0 +1,195 @@
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -71,9 +71,31 @@
+                 "Wiki.js archive differs from the pinned v2.5.317 linux/amd64 config"
+             }
+             val inventory = AcquiredInventory(1, "acquired", verified)
++            val forgejoRoster = setOf("v2/forgejo/r5", "v3/caddy/r3").all { it in selected.fragments } &&
++                verified.single { it.product == "forgejo" }.imageId == "b5ae2a0d5d9abdf9a4ac005f65d8971068789d4f5e19a3b8b541e26e8d8a3c0f"
+             val specs = boot.map { fragment ->
+                 val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
+-                if (fragment.id == "private-portal" && fragment.revision == 1) spec.copy(processes = listOf(GuestPortalWiring.probe(spec.processes.single())))
++                if (forgejoRoster && fragment.product == "forgejo") spec.copy(processes = spec.processes.map { p ->
++                    if (p.id != "forgejo-owner-init") p else {
++                        require(p.oneShot && p.entrypoint == "/bin/sh" && p.environmentFile == "forgejo-migration.env" &&
++                            p.command.size == 2 && p.command.first() == "-ec" && "set -C" in p.command.last())
++                        p.copy(command = listOf("-ec", p.command.last() + "\n" + """
++                            if [ "${'$'}{P0_FORGEJO_ROSTER:-off}" = fresh-disposable-v1 ]; then
++                                mkdir -m 700 /bootstrap/forgejo-people
++                                for name in fjowner fjcollab fjvisitor; do
++                                    d=/bootstrap/forgejo-people
++                                    printf '%s\n' "${'$'}name" > "${'$'}d/${'$'}name.intent"
++                                    sync
++                                    /usr/local/bin/forgejo --work-path /data --config /etc/forgejo/app.ini admin user create --username "${'$'}name" --email "${'$'}name@localhost.invalid" --random-password --random-password-length 64 --admin=false --must-change-password=true > "${'$'}d/${'$'}name.result" 2>/dev/null
++                                    chmod 0400 "${'$'}d/${'$'}name.result"
++                                done
++                                sync
++                            else
++                                test "${'$'}{P0_FORGEJO_ROSTER:-off}" = off
++                            fi
++                        """.trimIndent()))
++                    }
++                }) else if (fragment.id == "private-portal" && fragment.revision == 1) spec.copy(processes = listOf(GuestPortalWiring.probe(spec.processes.single())))
+                 else if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
+                     if (it.id in setOf("huly-redpanda", "huly-redpanda-acl")) HulyGuestRedpanda.project(it)
+                     else it.copy(readiness = HulyRuntime.guestProbe(it.id, it.readiness))
+@@ -143,6 +165,12 @@
+                     siteRendered += file; Files.writeString(templates.resolve(file.name),file.text)
+                 }
+             }
++            if (forgejoRoster) {
++                val dir = Files.createDirectory(stage.resolve("site-forgejo-templates"))
++                val env = siteRendered.single { it.name == "forgejo-migration.env" }.text
++                require("P0_FORGEJO_ROSTER" !in env)
++                Files.writeString(dir.resolve("forgejo-migration.env"), env.trimEnd('\n') + "\nP0_FORGEJO_ROSTER=fresh-disposable-v1\n")
++            }
+             if (GuestOwnerMail.available(boot)) {
+                 val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))
+                 val contents = siteRendered.associate { it.name to it.text }
+--- a/image/commission-policy.py
++++ b/image/commission-policy.py
+@@ -16,6 +16,7 @@
+     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
+     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
+     rosters = p.add_mutually_exclusive_group()
++    rosters.add_argument('--forgejo-roster', action='store_true', help='fresh disposable site only: three ordinary Forgejo accounts without repository grants or mail')
+     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
+     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
+@@ -45,6 +46,13 @@
+                 not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
+             p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
+         mail += ''.join(f'{kind}-{role}={user}\n' for role,user in zip(roles, people))
++    if a.forgejo_roster:
++        if a.private_owner_mail or a.owner_login in {'fjowner','fjcollab','fjvisitor'}:
++            p.error('Forgejo standalone roster requires a distinct site login and no mailbox')
++        if re.match(rb'(?:[A-Za-z0-9-]+=|P0-COMMISSION-)', terms):
++            p.error('mixed or unknown Forgejo profile fields before notice')
++        version = 'FORGEJO1'
++        mail = 'forgejo-roster=owner-collaborator-nonmember\n'
+     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
+     if len(record) > 49152:
+         p.error('record too large')
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -24,7 +24,7 @@
+     {
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-FORGEJO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
+@@ -33,7 +33,13 @@
+     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
+     # An opt-in is a versioned field, never inferred from an address or notice text.
+     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
+-    if [[ $line1 != P0-COMMISSION-V1 ]]; then
++    forgejo_roster=off
++    if [[ $line1 == P0-COMMISSION-FORGEJO1 ]]; then
++        case $login in fjowner|fjcollab|fjvisitor) fail 'site owner overlaps Forgejo roster';; esac
++        [[ $(awk 'NR==5{print;exit}' "$1") == forgejo-roster=owner-collaborator-nonmember ]] || fail 'missing Forgejo roster choice'
++        [[ ! $(awk 'NR==6{print;exit}' "$1") =~ ^([A-Za-z0-9-]+=|P0-COMMISSION-) ]] || fail 'mixed Forgejo profile fields'
++        forgejo_roster=enrolled; terms_start=6
++    elif [[ $line1 != P0-COMMISSION-V1 ]]; then
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+     fi
+@@ -82,6 +88,10 @@
+     requirements=${3:-/usr/share/p0/site-policy.list}
+     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
++    if [[ $forgejo_roster == enrolled ]]; then
++        f=$(dirname -- "$requirements")/site-forgejo-templates/forgejo-migration.env
++        [[ -f $f && ! -L $f && ! -L ${f%/*} ]] || fail 'release lacks the fresh Forgejo roster'
++    fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
+     if [[ $seafile_roster == enrolled ]]; then
+         templates=$(dirname -- "$requirements")/site-seafile-templates
+@@ -103,6 +113,7 @@
+     if [[ $1 == value ]]; then
+         case $3 in
+             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
++            forgejo-roster) printf %s "$forgejo_roster";;
+             wiki-roster) printf %s "$wiki_roster";;
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
+             seafile-roster) printf %s "$seafile_roster";;
+--- a/image/guest/site-render.sh
++++ b/image/guest/site-render.sh
+@@ -90,6 +90,11 @@
+ declare -A source_dir
+ for name in "${names[@]}"; do source_dir[$name]=$templates; done
+ if present "$site/commission.policy"; then
++    if [[ $("$policy_helper" value "$site" forgejo-roster) == enrolled ]]; then
++        name=forgejo-migration.env; alternate=$bundle/site-forgejo-templates
++        [[ ${purposes[$name]-} == BOOTSTRAP && -d $alternate && ! -L $alternate ]] || die 'missing original Forgejo bootstrap binding'
++        source_dir[$name]=$alternate
++    fi
+     mail=$("$policy_helper" value "$site" owner-mail)
+     if [[ $mail == private-delivery ]]; then
+         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
+--- a/image/build-debian13.sh
++++ b/image/build-debian13.sh
+@@ -60,10 +60,11 @@
+     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
+     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+ done < "$bundle/inputs.tsv"
+-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
++for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-forgejo-templates; do
+     [[ -d $bundle/$alternate ]] || continue
+     [[ ! -L $bundle/$alternate ]]
+     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
++    if [[ $alternate == site-forgejo-templates ]]; then names=(forgejo-migration.env); fi
+     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
+     for name in "${names[@]}"; do
+         [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
+--- a/image/guest/owner-access.sh
++++ b/image/guest/owner-access.sh
+@@ -14,6 +14,9 @@
+           slot=$1; field=${slot%-*};;
+     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
+           slot=$1; field=${slot%-*};;
++    forgejo-owner-initial) login=fjowner;;
++    forgejo-collaborator-initial) login=fjcollab;;
++    forgejo-nonmember-initial) login=fjvisitor;;
+     keycloak) slot=keycloak-owner-password; field=owner-login;;
+     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
+           slot=owner-mail-reader; field=owner-login;;
+@@ -25,6 +28,23 @@
+     qbittorrent) slot=qbt-native; field=owner-login;;
+     *) fail 'unknown local owner login (BookStack and Firefly use the commissioned OIDC identity)';;
+ esac
++if [[ $1 == forgejo-*-initial ]]; then
++    [[ $(/usr/libexec/p0/site-commission value "$site" forgejo-roster) == enrolled ]] || fail 'no opted-in Forgejo roster'
++    unit=p0v3-vm-forgejo-owner-init; state=$site/initializers
++    cmp -s -- "$state/plan.tsv" /usr/share/p0/initializers.tsv || fail 'different initializer plan'
++    identity=$(awk -F '\t' -v u="$unit" '$1==u {print $2}' "$state/plan.tsv")
++    [[ $identity =~ ^[a-f0-9]{64}$ && $(<"$state/$unit.started") == "$identity" && $(<"$state/$unit.completed") == "$identity" ]] || fail 'uncertain original native issuance'
++    people=$site/volumes/forgejo-bootstrap/forgejo-people
++    [[ $(realpath -e -- "$people") == "$people" && $(stat -c '%u:%g:%a' "$people") == 1000:1000:700 ]] || fail 'foreign roster custody'
++    result=$people/$login.result
++    [[ -f $result && ! -L $result && $(stat -c '%u:%a:%h' "$result") == 1000:400:1 && $(stat -c %s "$result") -lt 512 ]] || fail 'unsafe roster result'
++    # One-use root-owned export claim. Never read /bootstrap/owner.result.
++    mkdir -- "$state/$unit.$login.handoff"; sync -f "$state"
++    mapfile -t lines < "$result"; prefix="generated random password is '"
++    [[ ${#lines[@]} == 2 && ${lines[1]} == "New user '$login' has been successfully created!" && ${lines[0]} == "$prefix"*"'" ]] || fail 'unexpected Forgejo acknowledgement'
++    initial=${lines[0]#"$prefix"}; initial=${initial%\'}
++    [[ ${#initial} == 64 && $initial != *[![:print:]]* ]] || fail 'invalid generated password'
++else
+ login=$(/usr/libexec/p0/site-commission value "$site" "$field")
+ # The local SMTP envelope alias retains the original commissioned email address.
+ # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
+@@ -35,10 +55,11 @@
+ key=$site/site-render/slots/$slot
+ [[ -f $key && ! -L $key && $(stat -c '%u:%g:%a:%h:%s' "$key") == 0:0:400:1:32 &&
+    -f $site/site-render/complete && ! -L $site/site-render/complete ]] || fail 'no original credential for this selection'
++fi
+ # Do not publish to a recorder, tty, stdout, symlink or shared directory. Never overwrite.
+ path=$2; [[ $path == /* && $path != */ && ${path##*/} != .* && $path != *$'\n'* ]] || fail 'give a new absolute filename'
+ dir=$(dirname -- "$path")
+ [[ $(realpath -es -- "$dir") == "$(realpath -e -- "$dir")" && $(stat -c '%u:%g:%a' -- "$dir") == 0:0:700 ]] || fail 'output parent must be a private root-owned directory'
+ tmp=$(mktemp -- "$dir/.p0-owner.XXXXXXXX"); trap 'rm -f -- "$tmp"' EXIT
+-{ printf 'login=%s\ninitial-password=' "$login"; od -An -v -tx1 -- "$key" | tr -d '[:space:]'; printf '\n'; } > "$tmp"
++{ printf 'login=%s\ninitial-password=' "$login"; if [[ $1 == forgejo-*-initial ]]; then printf '%s' "$initial"; else od -An -v -tx1 -- "$key" | tr -d '[:space:]'; fi; printf '\n'; } > "$tmp"
+ chmod 0400 "$tmp"; sync -f "$tmp"; ln -T -- "$tmp" "$path" || fail 'refusing to replace an output file'; rm -- "$tmp"; sync -f "$dir"
