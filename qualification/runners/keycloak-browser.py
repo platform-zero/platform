@@ -121,7 +121,9 @@ def owner_browser_credentials(context, target, phase, root, h):
     h.need(type(flag) is bool and flag == (target == 'keycloak' and phase == 'INSTALL'),
            'Only Keycloak WEB INSTALL may perform the sealed owner first use')
     proofs = root / 'owner-proofs'
-    h.need(Path(context['originalOnboardingCustodyFile']) == proofs / 'identity-original-owner.json' and
+    h.need(proofs.resolve(strict=True) == proofs and proofs.is_dir() and proofs.stat().st_uid == os.getuid() and
+           (proofs.stat().st_mode & 0o777) == 0o700 and
+           Path(context['originalOnboardingCustodyFile']) == proofs / 'identity-original-owner.json' and
            Path(context['newPasswordFile']) == proofs / 'identity-operator-password.txt' and
            re.fullmatch(r'[a-f0-9]{64}', context['originalOnboardingCustodySha256']),
            'Selected owner source and case-local password path required')
@@ -137,8 +139,8 @@ def owner_browser_credentials(context, target, phase, root, h):
         h.need(Path(context['custodyDirectory']) == proofs and
                'originalTotpFile' not in context and
                re.fullmatch(r'[a-f0-9]{64}', custody['temporaryPassword']) and
-               not Path(context['newPasswordFile']).exists() and
-               not (proofs / 'identity-browser-totp.json').exists(),
+               not os.path.lexists(context['newPasswordFile']) and
+               not os.path.lexists(proofs / 'identity-browser-totp.json'),
                'Original first-use custody must be unspent and case-local')
         return custody, custody['temporaryPassword'], True
     h.need('custodyDirectory' not in context and
@@ -166,11 +168,71 @@ def parameters_at(url, endpoint, h):
     return {k: v[0] for k, v in q.items()}
 
 
-def check_account_authorization(url, h):
-    q = parameters_at(url, 'https://auth.datamancy.net/realms/p0v3/protocol/openid-connect/auth', h)
-    h.need(q.get('client_id') == 'account-console' and q.get('redirect_uri') == ACCOUNT and
+EDGE_CALLBACK = 'https://keycloak-auth.datamancy.net/oauth2/callback'
+AUTHORIZATION = 'https://auth.datamancy.net/realms/p0v3/protocol/openid-connect/auth'
+STATUS = 'https://onboarding.datamancy.net/status'
+
+
+def check_authorization(url, onboarding, h):
+    q = parameters_at(url, AUTHORIZATION, h)
+    client, redirect = ('p0v3-edge', EDGE_CALLBACK) if onboarding else ('account-console', ACCOUNT)
+    if onboarding:
+        h.need(q.get('state') and sorted(q.get('scope', '').split()) == ['email', 'groups', 'openid', 'profile'],
+               'Expected selected edge authorization')
+    h.need(not {'request', 'request_uri', 'kc_action'}.intersection(q) and
+           q.get('client_id') == client and q.get('redirect_uri') == redirect and
            q.get('response_type') == 'code' and q.get('code_challenge_method') == 'S256' and
-           re.fullmatch(r'[A-Za-z0-9_-]{43}', q.get('code_challenge', '')), 'Expected native console S256')
+           re.fullmatch(r'[A-Za-z0-9_-]{43}', q.get('code_challenge', '')), 'Expected selected client and S256')
+    return q.get('state')
+
+
+def credential_form(page, selector, onboarding, h):
+    form = page.locator(selector)
+    form.wait_for(state='visible', timeout=20000)
+    action, method = form.evaluate('f => [f.action, f.method]')
+    q = parameters_at(action, 'https://auth.datamancy.net/realms/p0v3/login-actions/authenticate', h)
+    h.need(page.url.split('?', 1)[0] in {AUTHORIZATION, action.split('?', 1)[0]} and
+           method == 'post' and q.get('client_id') == ('p0v3-edge' if onboarding else 'account-console') and
+           q.get('tab_id') and q.get('session_code') and q.get('execution'), 'Wrong native sign-in form')
+    return form
+
+
+def native_submit(form, h):
+    submit = form.locator('input[type=submit]:visible, button[type=submit]:visible')
+    h.need(submit.evaluate("b => !b.hasAttribute('formaction') && !b.hasAttribute('formmethod') && "
+                           "!b.hasAttribute('formtarget') && ['', '_self'].includes(b.form.target)"))
+    return submit
+
+
+def check_status(page, replies, state, h):
+    h.need(page.url == STATUS and len(replies) == 1 and replies[0].status == 200 and
+           replies[0].headers.get('content-type', '').split(';')[0] == 'application/json',
+           'Missing protected status response')
+    callback = replies[0].request.redirected_from
+    h.need(callback is not None and callback.method == 'GET', 'Missing browser gateway return')
+    params = parameters_at(callback.url, EDGE_CALLBACK, h)
+    issuer = 'https://auth.datamancy.net/realms/p0v3'
+    h.need(state and params.get('state') == state and params.get('code') and params.get('iss', issuer) == issuer and
+           set(params) <= {'code', 'state', 'iss', 'session_state'}, 'Foreign or unsolicited gateway return')
+    expected = {'identity': 'authenticated', 'requiredActions': 'native-readback-pending', 'next': ACCOUNT}
+
+    def unique(items):
+        h.need(len(dict(items)) == len(items), 'Ambiguous onboarding status')
+        return dict(items)
+
+    rendered = json.loads(page.locator('pre:visible').inner_text(), object_pairs_hook=unique)
+    h.need(rendered == expected and replies[0].json() == expected, 'Not the selected onboarding status document')
+
+
+def check_owner_profile(page, replies, custody, h):
+    # Only observe the stock console's own profile fetch, never fetch on its behalf.
+    field = page.locator('form input[name=username]:visible')
+    field.wait_for(state='visible', timeout=20000)
+    h.need(page.url == ACCOUNT and field.input_value() == custody['username'] and
+           len(replies) == 1 and replies[0].status == 200, 'Missing original Personal Info control or response')
+    profile = replies[0].json()
+    h.need(profile.get('id') == custody['subject'] and profile.get('username') == custody['username'],
+           'Rendered profile belongs to a different subject')
 
 
 def sync_directory(path):
@@ -224,10 +286,7 @@ def native_required_actions(page, directory, secret, initial, h):
             h.save_custody(directory, 'identity-browser-totp.json', {'seed': seed, 'algorithm': 'sha256'})
             sync_directory(directory)
             form.locator('input[name=totp]').fill(h.totp(seed, 'sha256'))
-        submit = form.locator('input[type=submit]:visible, button[type=submit]:visible')
-        h.need(submit.evaluate("b => !b.hasAttribute('formaction') && !b.hasAttribute('formmethod') && "
-                               "!b.hasAttribute('formtarget') && ['', '_self'].includes(b.form.target)"))
-        submit.click()
+        native_submit(form, h).click()
 
 
 def execute(request, browser_factory=None, restore_check=None):
@@ -278,26 +337,42 @@ def execute(request, browser_factory=None, restore_check=None):
     instance = None
     try:
         instance = browser_factory()
-        browser_context = instance.new_context(ignore_https_errors=False, service_workers='block', accept_downloads=False)
-        page = browser_context.new_page()
+        onboarding = target == 'identity-onboarding'
         allowed = {'auth.datamancy.net', 'onboarding.datamancy.net',
-                   'keycloak-auth.datamancy.net'} if target == 'identity-onboarding' else {'auth.datamancy.net'}
-        page.route('**/*', lambda route: route.continue_() if
-                   urlsplit(route.request.url).scheme == 'https' and
-                   urlsplit(route.request.url).hostname in allowed and
-                   urlsplit(route.request.url).port is None else route.abort())
-        if target == 'identity-onboarding':
+                   'keycloak-auth.datamancy.net'} if onboarding else {'auth.datamancy.net'}
+
+        def fresh_page():
+            ctx = instance.new_context(ignore_https_errors=False, service_workers='block', accept_downloads=False)
+            ctx.route('**/*', lambda route: route.continue_() if
+                      urlsplit(route.request.url).scheme == 'https' and
+                      urlsplit(route.request.url).netloc in allowed else route.abort())
+            return ctx.new_page()
+
+        page = fresh_page()
+        profiles, statuses = [], []
+
+        def observe(reply):
+            if reply.request.method != 'GET' or reply.frame != page.main_frame:
+                return
+            if reply.url == ACCOUNT + '?userProfileMetadata=true' and reply.request.resource_type == 'fetch':
+                profiles.append(reply)
+            elif onboarding and reply.url == STATUS and reply.request.is_navigation_request():
+                statuses.append(reply)
+
+        page.on('response', observe)
+        if onboarding:
             # Selected Caddy / redirects to gateway /oauth2/start, then Keycloak;
             # /status is authenticated JSON, NOT an invented landing-page link.
             page.goto(url, wait_until='domcontentloaded')
-            page.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/'), timeout=30000)
         else:
             page.goto(ACCOUNT, wait_until='domcontentloaded')
-            page.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/protocol/openid-connect/auth\?'), timeout=30000)
-            check_account_authorization(page.url, h)
-        page.locator('input[name=username]').fill(custody['username'])
-        page.locator('input[name=password]').fill(password)
-        page.locator('#kc-login').click()
+        page.wait_for_url(re.compile('^' + re.escape(AUTHORIZATION) + r'\?'), timeout=30000)
+        state = check_authorization(page.url, onboarding, h)
+        form = credential_form(page, '#kc-form-login', onboarding, h)
+        submit = native_submit(form, h)
+        form.locator('input[name=username]').fill(custody['username'])
+        form.locator('input[name=password]').fill(password)
+        submit.click()
         if first_use:
             # The original owner UI, not the future native test user, issues these
             # actual first-use credentials. Persist the proposed new secret before
@@ -312,23 +387,24 @@ def execute(request, browser_factory=None, restore_check=None):
             native_required_actions(page, directory, secret, password, h)
         else:
             enrolled = json.loads(h.private(context['originalTotpFile']))
-            page.locator('input[name=otp]').wait_for(timeout=20000)
-            page.locator('input[name=otp]').fill(h.totp(enrolled['seed'], enrolled['algorithm']))
-            page.locator('input[type=submit]').first.click()
-        if target == 'identity-onboarding':
+            form = credential_form(page, '#kc-otp-login-form', onboarding, h)
+            submit = native_submit(form, h)
+            form.locator('input[name=otp]').fill(h.totp(enrolled['seed'], enrolled['algorithm']))
+            submit.click()
+        if onboarding:
             page.wait_for_url(re.compile(r'^https://onboarding\.datamancy\.net/status$'), timeout=30000)
-            h.need('"identity":"authenticated"' in page.locator('body').inner_text().replace(' ', ''),
-                   'Selected onboarding route did not complete authenticated gateway entry')
-            page.goto('https://auth.datamancy.net/realms/p0v3/account/', wait_until='domcontentloaded')
-        page.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/account/'), timeout=30000)
-        h.need(custody['username'].lower() in page.locator('body').inner_text().lower(),
-               'Account UI does not show original identity')
-        # Browser-only denial: a fresh context never inherits the OIDC session or original user data.
-        other = instance.new_context(ignore_https_errors=False, service_workers='block')
-        denied = other.new_page()
-        denied.goto('https://auth.datamancy.net/realms/p0v3/account/')
-        denied.wait_for_url(re.compile(r'^https://auth\.datamancy\.net/realms/p0v3/protocol/openid-connect/auth'))
-        h.need(custody['username'].lower() not in denied.locator('body').inner_text().lower(),
+            check_status(page, statuses, state, h)
+            page.goto(ACCOUNT, wait_until='domcontentloaded')
+        page.wait_for_url(ACCOUNT, timeout=30000)
+        check_owner_profile(page, profiles, custody, h)
+        # Challenge the protected route itself in a fresh, equally confined context.
+        denied = fresh_page()
+        denied.goto(STATUS if onboarding else ACCOUNT, wait_until='domcontentloaded')
+        denied.wait_for_url(re.compile('^' + re.escape(AUTHORIZATION) + r'\?'), timeout=30000)
+        check_authorization(denied.url, onboarding, h)
+        username = credential_form(denied, '#kc-form-login', onboarding, h).locator('input[name=username]')
+        h.need(username.is_visible() and username.input_value() == '' and
+               custody['username'].lower() not in denied.locator('body').inner_text().lower(),
                'Anonymous context exposed recovered account')
         # Retain only the outcomes of the two actual DOM checks, never a screen or page body.
         proof = root / 'identity-browser-ui.json'
