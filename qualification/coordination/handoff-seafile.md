@@ -57,4 +57,29 @@ node image/tests/private-browser-searxng/test-account-sso.cjs
 
 Coordinator checks after integration: 9 identity/custody and 13 Node identity/file contract tests; the existing loopback-only synthetic file UI passed. Shared-consumer checks also passed: 4 mail, 19 Keycloak browser helper, 3 Wiki.js host, 9 scoped executor, 31 lifecycle and 8 search-transport controls. None issues a live Seafile receipt.
 
-Controls cover wrong tab/client/state, duplicate or recovered required action, premature callback, re-redemption, wrong mailbox/subject, excess groups, reordered grants, uncertain phase retry, wrong original pins/credentials, missing INSTALL and anonymous UserInfo disclosure. These are source/record/parser controls only. The prior synthetic file browser did **not** qualify the new first-use flow; native launch and shared transport/custody integration remain outstanding.
+Controls cover wrong tab/client/state, duplicate or recovered required action, premature callback, re-redemption, wrong mailbox/subject, excess groups, reordered grants, uncertain phase retry, wrong original pins/credentials, missing INSTALL and anonymous UserInfo disclosure. These are source/record/parser controls only. The prior synthetic file browser did **not** qualify the new first-use flow.
+
+### Executable fresh native component — source and no-effects admission only
+
+`image/tests/private-browser-seafile/component.py` has two public operations. `admit` requires a clean pinned checkout, the 399-file metadata and `images.tsv` pins above, all 18 required units (8 one-shots), nine archive configs matching the compiled IDs and all referenced compressed layer bytes, pinned Playwright/core and Chromium, mapped UID/GID ranges, tools and headroom. It does not create the proposed work directory, unpack images, open a listener or run Podman. Fresh additionally verifies **decompressed** layer diff IDs before loading into a new disk VFS store and checking the loaded ID/RootFS. No site/actor allocation before image/network admission. Use a never-existing work name; no resume, cleanup or diagnosis by replay.
+
+```sh
+# In the independently reviewed, clean candidate checkout. Record/verify REV before scheduling.
+REV=$(git rev-parse HEAD)
+B=/mnt/media/p0-files4.9P6Q55CV/bundle
+PW=$HOME/.npm/_npx/520e866687cefe78/node_modules/playwright
+NEW=/mnt/media/p0-files4.9P6Q55CV/seafile-component-a0001
+H=image/tests/private-browser-seafile/component.py
+/usr/bin/python3 -IB "$H" admit "$REV" "$B" "$PW" "$NEW"
+/usr/bin/python3 -IB image/tests/private-browser-seafile/test-component.py "$B"
+
+# FUTURE ONLY: coordinator owns the exclusive native slot, reviews headroom and
+# explicitly approves the disposable V4 commissioning notice. Not run by the worker.
+systemd-run --user --scope --unit=p0-seafile-component -p MemoryMax=16G \
+  -p MemorySwapMax=0 -p TasksMax=4096 -- /usr/bin/python3 -IB "$H" fresh \
+  "$REV" "$B" "$PW" "$NEW" --slot-and-notice-approved
+```
+
+Estimate (not measured RSS): 27.7 GiB cumulative public VFS image layers before shared-layer savings; allow **56 GiB disk and 1.2M free inodes** for import staging, containers, original state, independent stopped copy and private custody. Disk scratch only (not `/tmp` or host engine storage). Ten concurrent compiled daemon memory allowances total 9 GiB. Budget **10–13 GiB peak resident working set** including Chromium, native engine and one-shots; require 14 GiB headroom, a 16 GiB/no-swap scope, at most four CPUs and a two-hour hard timeout. Bounded tmpfs for browser profiles, engine runtime and temporary mounts, not layers. The retained fresh directory is **private**, not a public image cache.
+
+Fresh runs the actual policy encoder, guest PKI/renderer, per-role owner-access and the compiled check/begin/complete initializer hooks in an unprivileged mapped namespace. Local-only Podman projects compiled argv, mounts, users, internal networks/aliases and readiness; no host socket, published ports, substituted servers or new grants. The sandboxed browser has only loopback, raw TLS to Caddy, and on INSTALL only, IMAPS to Stalwart. The original native password hashes are in the phase projection; the integrated `file_exchange` spends the file-login fence. INSTALL seals actual verified identities and credential row commitments (read-only PG transaction) and three single-message mailbox STATUS observations. After clean service stops, seal the store and independently copy it. Before either recovery login verify original stopped state, initializer skips, issuer rows/credential commitments and a zero new-mail counter; a native namespace input fence drops and counts inbound mail connections throughout recovery. No temporary password, mailbox password or IMAPS listener on recovery. Restart runs on the original; the last run uses the separate INSTALL copy with the stopped restart source mounted read-only and rehashed. Only `*.component-intent`/`*.component-witness` stages (`install`, `restart`, `stopped-copy`), **not appliance receipts**. Runtime compatibility/readiness/actual UI remain unestablished until the coordinator runs a fresh approved slot.
