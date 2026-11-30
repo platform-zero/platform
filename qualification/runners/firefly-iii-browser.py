@@ -77,7 +77,9 @@ def native_first_use(page, name, artifacts, principal, phase, original_url=None)
 def original_page(page, url):
     response = page.goto(url, wait_until='domcontentloaded', timeout=30000)
     require(response is not None and response.status == 200 and page.url == response.url == url and
-            response.request.redirected_from is None, 'expected exact original Firefly detail page')
+            response.request.redirected_from is None and
+            (response.header_value('content-type') or '').partition(';')[0].strip().lower() == 'text/html',
+            'expected exact original Firefly HTML detail page')
 
 
 def outsider_denials(page, oracle):
@@ -98,14 +100,25 @@ def outsider_denials(page, oracle):
     page.get_by_text(oracle['firstUseOutsiderName'], exact=True).first.wait_for(timeout=15000)
 
 
-def readback(page, oracle):
+def visible_readback(page, oracle):
+    """Original Core detail pages only. An API representation is not a page witness."""
     account = oracle['accountUrl']; transaction = oracle['transactionUrl']
+    require(re.fullmatch(r'https://firefly\.datamancy\.net/accounts/show/[1-9]\d*', account) and
+            re.fullmatch(r'https://firefly\.datamancy\.net/transactions/show/[1-9]\d*', transaction),
+            'expected Core UI detail URLs')
     original_page(page, transaction)
     page.get_by_text(oracle['expenseName'], exact=True).first.wait_for(timeout=30000)
     page.get_by_text('-€' + oracle['amount'], exact=True).first.wait_for(timeout=30000)
-    source_id = account.rsplit('/', 1)[-1]; transaction_id = transaction.rsplit('/', 1)[-1]
-    # Legacy same-session API corroborates IDs and amounts, not realm identity.
-    # The appliance's separate bearer-only native path is NOT this transport.
+    original_page(page, account)
+    page.get_by_text(oracle['accountName'], exact=True).first.wait_for(timeout=30000)
+    page.get_by_text('€' + oracle['balance'], exact=True).first.wait_for(timeout=30000)
+    page.get_by_text(oracle['expenseName'], exact=True).first.wait_for(timeout=30000)
+
+
+def legacy_api_crosscheck(page, oracle):
+    """Adapter-issued reads, not requests made by the stock forms or autocomplete."""
+    source_id = oracle['accountUrl'].rsplit('/', 1)[-1]
+    transaction_id = oracle['transactionUrl'].rsplit('/', 1)[-1]
     details = page.evaluate('''async ({source,transaction}) => {
         const headers={Accept:'application/json','X-CSRF-TOKEN':document.querySelector('meta[name=csrf-token]').content,
             'X-Requested-With':'XMLHttpRequest'};
@@ -126,10 +139,13 @@ def readback(page, oracle):
             Decimal(str(lines[0]['amount'])) == Decimal(oracle['amount']) and
             Decimal(str(wallet['current_balance'])) == Decimal(oracle['balance']),
             'original Firefly withdrawal or calculated balance changed')
-    original_page(page, account)
-    page.get_by_text(oracle['accountName'], exact=True).first.wait_for(timeout=30000)
-    page.get_by_text('€' + oracle['balance'], exact=True).first.wait_for(timeout=30000)
-    page.get_by_text(oracle['expenseName'], exact=True).first.wait_for(timeout=30000)
+
+
+def readback(page, oracle):
+    visible_readback(page, oracle)
+    # Additional mandatory check for the legacy lane only. Its success or refusal
+    # says nothing about the underlying requests made by a stock Core UI submit.
+    legacy_api_crosscheck(page, oracle)
 
 
 def execute(request, browser_factory=None):

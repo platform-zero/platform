@@ -24,15 +24,20 @@ O = dict(accountUrl=web.ORIGIN + 'accounts/show/7', transactionUrl=web.ORIGIN + 
 
 
 class Page:
-    def __init__(self, *, status, final=None, body='', navigation=False):
+    def __init__(self, *, status, final=None, body='', navigation=False, mime='text/html; charset=UTF-8'):
         self.status, self.final, self.body, self.navigation = status, final, body, navigation
+        self.mime = mime
+        self.visible = {O['transactionUrl']: {O['expenseName'], '-€12.34'},
+                        O['accountUrl']: {O['accountName'], '€87.66', O['expenseName']},
+                        O['firstUseOutsiderUrl']: {O['firstUseOutsiderName']}}
         self.urls, self.texts = [], []
 
     def goto(self, url, **kwargs):
         self.urls.append(url)
         self.url = self.final or url
         return SimpleNamespace(url=self.url, status=200 if url == O['firstUseOutsiderUrl'] else self.status,
-                               request=SimpleNamespace(redirected_from=None))
+                               request=SimpleNamespace(redirected_from=None),
+                               header_value={'content-type': self.mime}.get)
 
     def locator(self, selector):
         if selector == 'body':
@@ -45,7 +50,11 @@ class Page:
         if not exact:
             raise AssertionError('non-exact financial locator')
         self.texts.append((self.url, text))
-        return Mock()
+
+        def wait_for(*, timeout, state='visible'):
+            if state != 'visible' or text not in self.visible.get(self.url, set()):
+                raise LookupError('missing visible financial detail')
+        return SimpleNamespace(first=SimpleNamespace(wait_for=wait_for))
 
 
 class FireflyControls(unittest.TestCase):
@@ -68,8 +77,19 @@ class FireflyControls(unittest.TestCase):
             with self.subTest(status=status), self.assertRaises(ValueError):
                 web.login(Page(status=status, final=final), {})
 
+    def test_visible_witness_does_not_request_api_or_accept_api_urls(self):
+        page = Page(status=200)  # No evaluate, request client or fabricated API responses.
+        web.visible_readback(page, O)
+        self.assertEqual(page.urls, [O['transactionUrl'], O['accountUrl']])
+        for field, path in [('transactionUrl', 'api/v1/transactions/8'), ('accountUrl', 'api/v1/accounts/7')]:
+            page = Page(status=200)
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'Core UI detail URLs'):
+                web.visible_readback(page, O | {field: web.ORIGIN + path})
+            self.assertEqual(page.urls, [])
+
     def test_detail_readback_requires_exact_ids_single_expense_and_visible_balance(self):
-        for bad in (None, 'wrong_id', 'split', 'wrong_wallet', 'wrong_balance', 'wrong_description'):
+        for bad in (None, 'wrong_id', 'split', 'wrong_wallet', 'wrong_balance', 'wrong_description',
+                    'api_only_balance', 'api_only_expense', 'json_document'):
             with self.subTest(bad=bad):
                 page = Page(status=200)
                 line = dict(source_id='7', source_name=O['accountName'], destination_name=O['merchantName'],
@@ -80,7 +100,19 @@ class FireflyControls(unittest.TestCase):
                                     'attributes': {'transactions': [line] * (2 if bad == 'split' else 1)}},
                     'account': {'id': '7', 'attributes': {'name': 'other' if bad == 'wrong_wallet' else O['accountName'],
                                 'currency_code': 'EUR', 'current_balance': '100' if bad == 'wrong_balance' else '87.660'}}})
-                if bad:
+                if bad in ('api_only_balance', 'api_only_expense', 'json_document'):
+                    # The mock native reply above has every correct field. It must
+                    # never rescue a missing visible detail or a JSON document.
+                    if bad == 'json_document':
+                        page.mime = 'application/json'
+                    elif bad == 'api_only_balance':
+                        page.visible[O['accountUrl']].remove('€87.66')
+                    else:
+                        page.visible[O['transactionUrl']].remove(O['expenseName'])
+                    with self.assertRaises((LookupError, ValueError)):
+                        web.readback(page, O)
+                    page.evaluate.assert_not_called()
+                elif bad:
                     with self.assertRaises(ValueError):
                         web.readback(page, O)
                 else:
