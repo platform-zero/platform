@@ -51,11 +51,14 @@ def control(d):
     run(*cmd,*roster,record,expect=2,cwd=d)
     run(*cmd,'--private-owner-mail','--mas-roster','exampleowner','examplesecond','examplethird',record,expect=2,cwd=d)
     run(*cmd,'--private-owner-mail',*roster,record,cwd=d)
-    assert record.read_bytes().startswith(b'P0-COMMISSION-V5\n') and b'qbittorrent=not-accepted\n' in record.read_bytes()
+    assert record.read_bytes().startswith(b'P0-COMMISSION-MAS1\n') and b'qbittorrent=not-accepted\n' in record.read_bytes()
     parser=(d/'image/guest/site-commission.sh').read_text().split('declare -A people\n',1)[1].split('has_site_history()',1)[0]
     source='set -euo pipefail\nexport LC_ALL=C\nfail(){ exit 7; }\ndeclare -A people\n'+parser+'validate "$1"; printf "%s" "$mas_roster"'
     assert run('bash','-c',source,'--',record,cwd=d)=='enrolled'
-    record.write_bytes(record.read_bytes().replace(b'examplethird', b'examplefirst'))
+    clean = record.read_bytes()
+    for bad in (clean.replace(b'MAS1', b'V5'), clean+b'wiki-member-a=examplefirst\n'):
+        record.write_bytes(bad); run('bash','-c',source,'--',record,cwd=d,expect=7)
+    record.write_bytes(clean.replace(b'examplethird', b'examplefirst'))
     run('bash','-c',source,'--',record,cwd=d,expect=7)
     ordinary=d/'ordinary'; run(*cmd,ordinary,cwd=d)
     assert run('bash','-c',source,'--',ordinary,cwd=d)=='off'
@@ -95,7 +98,7 @@ def control(d):
     tmpl=renderer.read_text().split('internal fun serverInputs(',1)[1].split('"mas.yaml" to """',1)[1].split('""".trimIndent()',1)[0]
     (d/'mas.template').write_text(textwrap.dedent(tmpl).strip('\n').replace('$allowedUsernames','')+'\n')
     print(run('java','-Xmx128m','-cp',cp([*lib,d/'classes']),'net.datamancy.platform.Mas_roster_offlineKt',d/'mas.template',cwd=d).strip())
-    print('OK: four patches applied to temporary copies; shell syntax, fresh V5, no-mail/duplicate rejection, V1 unchanged')
+    print('OK: four patches applied to temporary copies; shell syntax, fresh MAS1, mixed/unknown profile rejection, no-mail/duplicate rejection, V1 unchanged')
 
 
 if __name__ == '__main__':

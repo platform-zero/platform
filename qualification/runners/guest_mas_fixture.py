@@ -31,7 +31,8 @@ def actors(policy, policy_pin, realm_bytes, realm_pin):
     pinned(policy, policy_pin, 49152)
     pinned(realm_bytes, realm_pin, 2**20)
     lines = policy.split(b'\n', 8)
-    need(len(lines) == 9 and lines[0] == b'P0-COMMISSION-V5' and lines[4] == b'owner-mail=private-delivery')
+    need(len(lines) == 9 and lines[0] == b'P0-COMMISSION-MAS1' and lines[4] == b'owner-mail=private-delivery')
+    need(not re.search(rb'^(?:P0-COMMISSION-|[a-z][a-z0-9-]*=)', lines[8], re.M))
     def login(line, key):
         m = re.fullmatch(re.escape(key) + rb'=([a-z][a-z0-9]{2,23})', line)
         need(m is not None and m[1].decode() not in RESERVED)

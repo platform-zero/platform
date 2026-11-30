@@ -13,7 +13,7 @@ sha = lambda b: hashlib.sha256(b).hexdigest()
 class MasFixture(unittest.TestCase):
     def setUp(self):
         names = ['exampleowner','personone','persontwo','personthree']
-        self.policy = ('P0-COMMISSION-V5\nowner-login=exampleowner\nowner-email=exampleowner@p0.invalid\n'
+        self.policy = ('P0-COMMISSION-MAS1\nowner-login=exampleowner\nowner-email=exampleowner@p0.invalid\n'
             'qbittorrent=not-accepted\nowner-mail=private-delivery\nmas-member-a=personone\n'
             'mas-member-b=persontwo\nmas-nonmember=personthree\nExample notice.\n').encode()
         self.realm = dict(realm='p0v3',verifyEmail=True,registrationAllowed=False,
@@ -30,7 +30,7 @@ class MasFixture(unittest.TestCase):
         r=self.project()
         self.assertEqual({x['login'] for x in r.values()},{'personone','persontwo','personthree'})
         self.assertTrue(all(set(x)=={'sub','email','login'} for x in r.values()))
-        for policy in (self.policy.replace(b'V5',b'V2'), self.policy.replace(b'persontwo',b'personthree')):
+        for policy in (self.policy.replace(b'MAS1',b'V5'), self.policy+b'wiki-member-a=personone\n', self.policy.replace(b'persontwo',b'personthree')):
             with self.assertRaises(ValueError): self.project(policy)
         with self.assertRaises(ValueError): self.project(pin='0'*64)
 

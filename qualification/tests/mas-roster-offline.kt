@@ -47,7 +47,9 @@ fun main(args: Array<String>) {
     val base = Files.readString(Path.of(args.single())); val out = GuestMasRoster.templates(delivery,base)
     check(out.keys == delivery.keys+"mas.yaml" && out.getValue("identity-runtime.env") == "unchanged")
     val literals = "literals: ['{{p0:policy:mas-member-a}}', '{{p0:policy:mas-member-b}}']"
-    check(literals in out.getValue("mas.yaml") && out.getValue("mas.yaml").replace(literals,"literals: []") == base)
+    val mapping = "template: '{{ \"{{p0:policy:mas-member-a}}\" if user.sub == \"{{p0:uuid:mas-member-a-sub}}\" else \"{{p0:policy:mas-member-b}}\" if user.sub == \"{{p0:uuid:mas-member-b-sub}}\" else \"mas_not_enrolled\" }}'"
+    val conf = out.getValue("mas.yaml")
+    check(literals in conf && mapping in conf && conf.replace(mapping,"template: '{{ user.preferred_username }}'").replace(literals,"literals: []") == base)
     val r = Json.parseToJsonElement(out.getValue("identity-realm.json")).jsonObject
     val users = r.getValue("users").jsonArray; check(users.size==4 && users.first().jsonObject.keys==setOf("id"))
     val clients=r.getValue("clients").jsonArray; check(clients.last().jsonObject.keys==setOf("clientId"))
