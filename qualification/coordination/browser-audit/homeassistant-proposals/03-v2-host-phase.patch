@@ -17,7 +17,14 @@
          return manifest.cases.single { it.evidenceKey() == key }.also {
 --- a/qualification/scripts/qualified-runner.py
 +++ b/qualification/scripts/qualified-runner.py
-@@ -369,7 +369,8 @@
+@@ -365,11 +365,15 @@
+     """Scoped guest execution, not a legacy C1 invocation or a whole-phase acceptance result."""
+     import runpy
+     import resource
++    if args[1:2] == ['homeassistant--workflow--web--browser']:
++        require(len(args)==13 and args[-2]=='--opt-in-home-checklist','Explicit fresh home roster required')
++        args=args[:-2]+args[-1:]
+     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
      mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
      selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
                  'searxng--workflow--web--browser': ('searxng', 'search'),
@@ -27,7 +34,7 @@
      require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
              consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
              key in selected, 'Unsupported case or missing disposable policy choice')
-@@ -392,6 +393,9 @@
+@@ -392,6 +396,9 @@
              {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
      files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
      helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
@@ -94,15 +101,21 @@
          if self.binding['case'] == SEARXNG:
              need(isinstance(search, tuple) and len(search) == 2 and all(hexpin(v) for v in search))
              ui, oracle = search
-@@ -204,6 +211,11 @@
+@@ -199,11 +206,16 @@
+             b'native anonymous account UI identity disclosure\n': 'anonymous-disclosure'}.get(raw, 'browser-incomplete')
+
+
+-def execute(binding, row, paths, verify_case, save, check_only):
++def execute(binding, row, paths, verify_case, save, check_only, *, home_authority=None):
+     image, root, browser, module, notice = paths
      need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
      search = binding['case'] == SEARXNG
      wiki = binding['case'] == WIKI
 +    home=binding['case']==HOME
 +    if home:
 +        admission(binding['imageSha256'] in HOME_RELEASES and image.stat().st_mode&0o222==0,'home release held')
-+        helper=runpy.run_path(str(Path(__file__).with_name('homeassistant_participation.py')))
-+        binding=dict(binding,homeAuthoritySha256=helper['sha'](helper['public_authority']()))
++        need(callable(home_authority)); binding=dict(binding,homeAuthoritySha256=hashlib.sha256(home_authority()).hexdigest())
++    else: need(home_authority is None)
      if wiki:
          admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
      need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
@@ -372,3 +385,30 @@
          $last = $id;
          my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
              PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Main.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Main.kt
+@@ -30,8 +30,9 @@
+ }
+
+ internal fun runApplianceBrowserGate(checkOnly: Boolean, args: List<String>, error: (String) -> Unit): Int {
+-    if (args.size != 10) {
+-        error("Expected: MANIFEST CASE IMAGE IMAGE_SHA NEW_CASE_DIR CHROMIUM CHROMIUM_SHA PLAYWRIGHT NOTICE " +
++    val home = args.getOrNull(1) == "homeassistant--workflow--web--browser"
++    if (args.size != (if (home) 11 else 10) || (home && args[9] != "--opt-in-home-checklist")) {
++        error("Expected: MANIFEST CASE IMAGE IMAGE_SHA NEW_CASE_DIR CHROMIUM CHROMIUM_SHA PLAYWRIGHT NOTICE " + (if (home) "--opt-in-home-checklist " else "") +
+             if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice")
+         return 2
+     }
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
+@@ -193,7 +193,9 @@
+     /** Select the existing v2 runner/adapter and bind its exact files. This scoped local appliance case
+      * neither consumes a historical generation nor writes an activation/whole-phase result. */
+     internal fun applianceBrowserCommand(manifestPath: Path, key: String, checkOnly: Boolean, args: List<String>): List<String> {
+-        require(args.size == 8 && args.last() == (if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice"))
++        val home = key == "homeassistant--workflow--web--browser"
++        require(args.size == (if (home) 9 else 8) && (!home || args[7] == "--opt-in-home-checklist") &&
++            args.last() == (if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice"))
+         val manifest = manifestPath.toAbsolutePath().normalize()
+         val root = manifest.parent.parent
+         require(manifest == root.resolve("cases/manifest.json") && manifest.toRealPath() == manifest &&

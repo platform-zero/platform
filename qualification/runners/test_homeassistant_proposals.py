@@ -38,7 +38,9 @@ class ProposalControls(unittest.TestCase):
 
     def test_opt_in_distinct_fresh_policy_only(self):
         name = 'image/commission-policy.py'
-        for i, opts in enumerate([[], ['--private-owner-mail']]):
+        for i, opts in enumerate([[], ['--private-owner-mail'],
+                ['--private-owner-mail','--wiki-roster','writerone','writertwo','visitorone'],
+                ['--private-owner-mail','--seafile-roster','readerone','outsiderone']]):
             a, b = [self.work / (s+str(i)) for s in ('old','new')]
             self.assertEqual(self.encode(ROOT/name, a, *opts), 0)
             self.assertEqual(self.encode(self.work/name, b, *opts), 0)
@@ -52,8 +54,11 @@ class ProposalControls(unittest.TestCase):
         check = 'set -eu; fail(){ exit 1; };\n' + parser + '\nvalidate "$1"; [[ $home_checklist == enrolled && $wiki_roster:$seafile_roster == off:off && ${people[home-regular]} == exampleb ]]'
         def parse(): return subprocess.run(['bash', '-c', check, '_', str(file)], capture_output=True, timeout=5).returncode
         self.assertEqual(parse(), 0)
-        file.write_text(file.read_text().replace('home-regular=exampleb','home-regular=examplea'))
-        self.assertNotEqual(parse(), 0)
+        valid=file.read_text()
+        for altered in [valid.replace('home-regular=exampleb','home-regular=examplea'),
+                        valid.replace('P0-COMMISSION-HOMEASSISTANT1','P0-COMMISSION-V5'),
+                        valid.replace('offline parser control','seafile-reader=examplec\noffline parser control')]:
+            file.write_text(altered);self.assertNotEqual(parse(), 0)
         for opts in [['--home-checklist','exampleb'], ['--private-owner-mail','--home-checklist','examplea'],
                      ['--private-owner-mail','--home-checklist','exampleb','--wiki-roster','uaa','ubb','ucc']]:
             dst = self.work/'refused'

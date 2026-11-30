@@ -10,7 +10,7 @@ const authorize=u=>u.origin===HOME && u.pathname==='/auth/authorize' &&
 // HA portion of the trusted v2 per-hop policy. All other hosts/issuer hops
 // remain subject to the separate existing S256 + bound callback/session policy.
 function appGate(phase,role,a) {
-  const ws=socketGate(phase,role); let state='edge',flow,nativeState,callbackBase,code;
+  const ws=socketGate(phase,role); let state='edge',flow,nativeState,callbackBase,code,bad=false;
   const policy=(u,method,type,main,body)=>{
     if (!main || u.origin!==HOME || u.username || u.password || u.hash) return false;
     if (state==='edge') return u.href===base && method==='GET' && type==='Document';
@@ -48,7 +48,8 @@ function appGate(phase,role,a) {
     }
     return false;
   };
-  return {policy, connect:ws.connect,historyRead:ws.historyRead,arm:ws.arm,confirm:ws.confirm, done(){need(state==='app');ws.done();},
+  return {policy(...args){let allowed=false;try{allowed=policy(...args);return allowed;}finally{if(!allowed && !['GET','HEAD'].includes(args[1]))bad=true;}},
+    connect:ws.connect,historyRead:ws.historyRead,arm:ws.arm,confirm:ws.confirm, done(){need(!bad && state==='app');ws.done();},
     verified(){need(state==='edge');state='ready';ws.afterGateway();},
     form(data){need(state==='start' && data?.type==='form' && /^[0-9a-f]{32}$/.test(data.flow_id));flow=data.flow_id;state='form';},
     submit(){need(state==='form');state='submit';}};

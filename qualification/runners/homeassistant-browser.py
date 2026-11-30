@@ -154,6 +154,7 @@ def execute(request):
 def execute_appliance_browser(*args):
     import runpy
     a.require(args[0]['case']=='homeassistant--workflow--web--browser','Foreign appliance case')
-    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
+    authority=runpy.run_path(str(Path(__file__).with_name('homeassistant_participation.py')))['public_authority']
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args, home_authority=authority)
 
 if __name__ == '__main__': a.cli(execute)

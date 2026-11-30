@@ -33,8 +33,13 @@ async function enroll(page,g,s,a,role,ask){
     await nativeSubmit(page,'#'+id,page.url(),ok,fields,url=>s.arm(url,step));
   }
   await page.waitForURL(u=>s.matches(u,'VERIFY_EMAIL'));await page.getByRole('heading',{name:'Email verification',exact:true}).waitFor();
-  const url=await ask(role,'redeem-mail');s.link(url);const back=await page.goto(url,{waitUntil:'commit'});
-  need(back.url()===entry && back.status()===200 && g.callback(new URL(back.request().redirectedFrom().url())));
+  const expected=a.login+(role==='owner'?'@p0.invalid':'@p0.home.arpa');
+  need((await page.locator('p.instruction').allInnerTexts()).some(t=>t.split(/[\s,;]+/).some(w=>w.replace(/\.$/,'')===expected)));
+  const url=await ask(role,'redeem-mail');s.link(url);
+  const [back]=await Promise.all([page.waitForResponse(r=>r.url()===entry && r.request().frame()===page.mainFrame() &&
+    r.request().isNavigationRequest() && r.request().redirectedFrom() && g.callback(new URL(r.request().redirectedFrom().url()))),page.goto(url,{waitUntil:'commit'})]);
+  const callback=back.request().redirectedFrom(),redeem=callback.redirectedFrom();need((back.status()===200 || back.status()===302) && redeem?.url()===url &&
+    !redeem.redirectedFrom() && [302,303,307].includes((await redeem.response()).status()) && await (await callback.response()).headerValue('location')===entry);
   const response=await page.goto(SESSION,{waitUntil:'commit'});need(response.url()===SESSION && !response.request().redirectedFrom() && !response.fromServiceWorker());
   const h={};for(const k of ['user','preferred-username','email','groups'])h[k]=await response.headerValues('x-auth-request-'+k);
   edge(role,a,response.status(),h);
