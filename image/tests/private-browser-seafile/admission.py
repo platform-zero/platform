@@ -142,7 +142,9 @@ def admit(b,pw,new,revision):
          not new.is_relative_to(b) and not new.is_relative_to(REPO) and not str(new).startswith(('/tmp/','/run/')),'fresh-work')
     public_tree(b); units=[unit(b,n) for n in ORDER]; rows=dict(x.split('\t') for x in (b/'images.tsv').read_text().splitlines())
     need({u['Image'][0] for u in units}=={rows[n+'.oci'] for n in IM},'image-closure')
-    cost=sum(archive(b/'images'/(n+'.oci'),rows[n+'.oci'])[1] for n in IM);need(cost<32*GIB,'vfs-budget')
+    # Bounded while another component owns the disk: seek over layer data.
+    # Fresh checks each payload AND diff_id before creating original site state.
+    cost=sum(archive(b/'images'/(n+'.oci'),rows[n+'.oci'],full=False)[1] for n in IM);need(cost<32*GIB,'vfs-budget')
     tool=runpy.run_path(str(REPO/'qualification/runners/appliance_keycloak_case.py'))
     need(tool['playwright_tree'](pw)==tool['PW_TREE'] and digest(CHROME)==ELF,'browser-pins')
     for name in ('systemd-run','timeout','curl','sync','umount','mountpoint','sha256sum','cmp','od','iconv','awk','sed','grep','tr','mktemp','ln','cut','podman','unshare','newuidmap','newgidmap','mount','ip','nsenter','setpriv','openssl','cc','certutil','bash','nft','node','python3','flock','rsync','findmnt'):
