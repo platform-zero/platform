@@ -1,0 +1,13 @@
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+index d764d65..7af6efc 100644
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -2179,7 +2179,7 @@
+         "restore-isolation",
+         "bootstrap-not-replayed"
+       ],
+-      "url": "https://login.datamancy.net/"
++      "url": "https://matrix-auth.datamancy.net/"
+     },
+     {
+       "serviceId": "matrix-authentication-service",

@@ -1,0 +1,248 @@
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+index fbfe9d8..992f96b 100644
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -146,4 +146,5 @@ internal object CanonicalGuestCompiler {
+                 }
+             }
++            require(!selected.disposableMasChat || GuestMasRoster.capable(boot))
+             if (GuestOwnerMail.available(boot)) {
+                 val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))
+@@ -157,4 +158,11 @@ internal object CanonicalGuestCompiler {
+                     }
+                 }
++                if (selected.disposableMasChat) {
++                    val dir = Files.createDirectory(stage.resolve("site-mas-templates"))
++                    for ((name, text) in GuestMasRoster.templates(delivery, contents.getValue("mas.yaml"))) {
++                        require(name in contents)
++                        Files.writeString(dir.resolve(name), text)
++                    }
++                }
+                 if (GuestSeafileRoster.available(boot)) {
+                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
+@@ -186,5 +194,6 @@ internal object CanonicalGuestCompiler {
+             lines("site-pki.tsv", pki.rows())
+             lines("site-render.tsv", siteRendered.map { it.row() })
+-            lines("site-policy.list", GuestSiteRender.policyFields(siteRendered))
++            lines("site-policy.list", GuestSiteRender.policyFields(siteRendered) +
++                listOfNotNull("mas-roster".takeIf { selected.disposableMasChat }))
+             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
+                 val input = inputs.first()
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+index b8117c9..ffb076c 100644
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+@@ -45,5 +45,6 @@ internal object GuestFederationSiteInputs {
+                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
+                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
+-                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments)),
++                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments),
++                        GuestMasRoster.capable(fragments)),
+                     "mail-generation" to hex("mail-generation") + "\n",
+                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestMasRoster.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestMasRoster.kt
+new file mode 100644
+index 0000000..477d124
+--- /dev/null
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestMasRoster.kt
+@@ -0,0 +1,34 @@
++package net.datamancy.platform
++
++import kotlinx.serialization.json.*
++
++/** Alternate inputs only; the immutable fresh-site policy selects all five together. */
++internal object GuestMasRoster {
++    fun capable(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
++        fs.any { it.id == "private-matrix-authentication-service" && it.revision == 3 &&
++            it.providerNetworks["synapse"] == listOf(GuestMasPeer.net) } &&
++        fs.any { it.id == "private-element" && it.revision == 2 } &&
++        fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
++
++    fun templates(delivery: Map<String,String>, baseMas: String): Map<String,String> {
++        val roles = listOf("member-a", "member-b", "nonmember")
++        val principals = roles.map { role -> val key = "mas-$role"
++            GuestRosterPrincipal(key, key.replace("-", ""), "$key-issuer", "$key-mailbox", null) }
++        val alternate = guestRosterTemplates(delivery, "matrix-mas", principals)
++        val realm = Json.parseToJsonElement(alternate.getValue("identity-realm.json")).jsonObject
++        val clients = realm.getValue("clients").jsonArray
++        val client = clients.single { it.jsonObject["clientId"] == JsonPrimitive("matrix-mas") }.jsonObject
++        require(client["serviceAccountsEnabled"] == JsonPrimitive(false) && client["directAccessGrantsEnabled"] == JsonPrimitive(false) &&
++            listOf("profile", "email").all { name -> realm.getValue("clientScopes").jsonArray.any { it.jsonObject["name"] == JsonPrimitive(name) } } &&
++            "optionalClientScopes" !in client)
++        val revised = JsonObject(client + mapOf("fullScopeAllowed" to JsonPrimitive(false),
++            "optionalClientScopes" to JsonArray(listOf("profile", "email").map(::JsonPrimitive))))
++        // Do not synthesize MAS rows. First real upstream login links the original issuer sub.
++        val empty = "registration:\n      allowed_usernames:\n        literals: []"
++        require(baseMas.split(empty).size == 2)
++        val names = roles.take(2).joinToString(", ") { "'{{p0:policy:mas-$it}}'" }
++        return alternate + mapOf("identity-realm.json" to JsonObject(realm + ("clients" to
++            JsonArray(clients.map { if (it == client) revised else it }))).toString(),
++            "mas.yaml" to baseMas.replace(empty, empty.removeSuffix("[]") + "[$names]"))
++    }
++}
+diff --git a/image/build-debian13.sh b/image/build-debian13.sh
+index dcc5f3e..669c22a 100755
+--- a/image/build-debian13.sh
++++ b/image/build-debian13.sh
+@@ -61,9 +61,10 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
+     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+ done < "$bundle/inputs.tsv"
+-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
++for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-mas-templates; do
+     [[ -d $bundle/$alternate ]] || continue
+     [[ ! -L $bundle/$alternate ]]
+     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
++    if [[ $alternate == site-mas-templates ]]; then names+=(mas.yaml); fi
+     for name in "${names[@]}"; do
+         [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
+diff --git a/image/commission-policy.py b/image/commission-policy.py
+index 0ad0cd0..34d3735 100755
+--- a/image/commission-policy.py
++++ b/image/commission-policy.py
+@@ -17,4 +17,5 @@ def main():
+     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
+     rosters = p.add_mutually_exclusive_group()
++    rosters.add_argument('--mas-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh disposable chat: two allowed MAS logins and one upstream-only identity; requires private verification delivery')
+     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
+     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+@@ -39,7 +40,10 @@ def main():
+     version = 'V2' if a.private_owner_mail else 'V1'
+     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
+-    if a.wiki_roster or a.seafile_roster:
+-        kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
+-            'seafile','V4',('reader','outsider'),a.seafile_roster)
++    if a.wiki_roster or a.seafile_roster or a.mas_roster:
++        if a.seafile_roster:
++            kind, version, roles, people = 'seafile','V4',('reader','outsider'),a.seafile_roster
++        else:
++            kind, version = ('mas','V5') if a.mas_roster else ('wiki','V3')
++            roles, people = ('member-a','member-b','nonmember'), a.mas_roster or a.wiki_roster
+         if not a.private_owner_mail or len(set(people + [a.owner_login])) != len(roles) + 1 or any(
+                 not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
+diff --git a/image/guest/owner-access.sh b/image/guest/owner-access.sh
+index 28a3180..065699f 100755
+--- a/image/guest/owner-access.sh
++++ b/image/guest/owner-access.sh
+@@ -15,4 +15,6 @@ case $1 in
+     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
+           slot=$1; field=${slot%-*};;
++    mas-member-a-issuer|mas-member-b-issuer|mas-nonmember-issuer|mas-member-a-mailbox|mas-member-b-mailbox|mas-nonmember-mailbox)
++          slot=$1; field=${slot%-*};;
+     keycloak) slot=keycloak-owner-password; field=owner-login;;
+     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
+@@ -29,5 +31,5 @@ login=$(/usr/libexec/p0/site-commission value "$site" "$field")
+ # The local SMTP envelope alias retains the original commissioned email address.
+ # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
+-if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
++if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == mas-*-mailbox ]]; then login+=@p0.home.arpa; fi
+ for dir in "$site/site-render" "$site/site-render/slots"; do
+     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
+diff --git a/image/guest/site-commission.sh b/image/guest/site-commission.sh
+index 391d725..a2dfa80 100755
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -25,5 +25,5 @@ validate() {
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-V5 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+@@ -33,12 +33,13 @@ validate() {
+     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
+     # An opt-in is a versioned field, never inferred from an address or notice text.
+-    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
++    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; mas_roster=off
+     if [[ $line1 != P0-COMMISSION-V1 ]]; then
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+     fi
+-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
++    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-V5 ]]; then
+         local field value line kind; local -A seen=(["$login"]=1); local -a roles
+         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
++        elif [[ $line1 == P0-COMMISSION-V5 ]]; then kind=mas; roles=(member-a member-b nonmember); mas_roster=enrolled
+         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
+         for field in "${roles[@]}"; do
+@@ -84,4 +85,15 @@ if [[ $1 == enroll ]]; then
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
++    if grep -Fxq mas-roster "$requirements"; then
++        [[ $mas_roster == enrolled ]] || fail 'disposable chat image requires fresh MAS enrollment'
++    fi
++    if [[ $mas_roster == enrolled ]]; then
++        grep -Fxq mas-roster "$requirements" || fail 'release does not declare the disposable chat peer'
++        templates=$(dirname -- "$requirements")/site-mas-templates
++        [[ -d $templates && ! -L $templates ]] || fail 'release has no disposable MAS roster'
++        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json mas.yaml; do
++            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete MAS roster templates'
++        done
++    fi
+     if [[ $seafile_roster == enrolled ]]; then
+         templates=$(dirname -- "$requirements")/site-seafile-templates
+@@ -106,4 +118,6 @@ else
+             wiki-roster) printf %s "$wiki_roster";;
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
++            mas-roster) printf %s "$mas_roster";;
++            mas-member-a|mas-member-b|mas-nonmember) [[ $mas_roster == enrolled ]] || fail 'no MAS roster'; printf %s "${people[$3]}";;
+             seafile-roster) printf %s "$seafile_roster";;
+             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
+diff --git a/image/guest/site-render.sh b/image/guest/site-render.sh
+index 12c82c5..6229048 100755
+--- a/image/guest/site-render.sh
++++ b/image/guest/site-render.sh
+@@ -95,8 +95,10 @@ if present "$site/commission.policy"; then
+         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
+         alternate_names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+-        case $wiki_choice:$files_choice in
+-            off:off) alternate=$bundle/site-mail-templates;;
+-            enrolled:off) alternate=$bundle/site-wiki-templates;;
+-            off:enrolled) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
++        chat_choice=$("$policy_helper" value "$site" mas-roster)
++        case $wiki_choice:$files_choice:$chat_choice in
++            off:off:enrolled) alternate=$bundle/site-mas-templates; alternate_names+=(mas.yaml);;
++            off:off:off) alternate=$bundle/site-mail-templates;;
++            enrolled:off:off) alternate=$bundle/site-wiki-templates;;
++            off:enrolled:off) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
+             *) die 'invalid roster selection';;
+         esac
+@@ -126,4 +128,6 @@ walk_template() {
+                     wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
+                     seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) ]] || die 'foreign Seafile roster binding';;
++                    mas-member-a|mas-member-b|mas-nonmember)
++                        [[ ${source_dir[$name]} == "$bundle/site-mas-templates" && ( $name == identity-realm.json || $name == mail-seed.json || ( $name == mas.yaml && $slot != mas-nonmember ) ) ]] || die 'foreign MAS roster binding';;
+                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
+                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
+diff --git a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+index ec9c165..49039e9 100644
+--- a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
++++ b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+@@ -39,5 +39,5 @@ internal object MailRuntime {
+     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
+-        seafileRosterCapable: Boolean = false): String {
+-        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable))
++        seafileRosterCapable: Boolean = false, masRosterCapable: Boolean = false): String {
++        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || masRosterCapable))
+         // Keep native provisioning, response checks and durable fences verbatim.
+         // Narrow the compatibility script's fixture import to the empty directory.
+@@ -52,5 +52,6 @@ internal object MailRuntime {
+             val allowed = listOfNotNull("{'mailbox', 'sender'}",
+                 "{'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}".takeIf { wikiRosterCapable },
+-                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable })
++                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable },
++                "{'mailbox', 'sender', 'masmembera', 'masmemberb', 'masnonmember'}".takeIf { masRosterCapable })
+             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
+                 else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
+diff --git a/image/guest/prepare-site.sh b/image/guest/prepare-site.sh
+index 39947ba..b0fe69a 100755
+--- a/image/guest/prepare-site.sh
++++ b/image/guest/prepare-site.sh
+@@ -143,4 +143,7 @@ if [[ -s $bundle/site-policy.list ]]; then
+     fi
+     /usr/libexec/p0/site-commission verify "$site"
++    if grep -Fxq mas-roster "$bundle/site-policy.list"; then
++        [[ $(/usr/libexec/p0/site-commission value "$site" mas-roster) == enrolled ]] || die 'chat image requires its original enrolled site'
++    fi
+ fi
+ # Issue fresh identities (or verify their original custody and outputs) before checking readiness.
