@@ -1,0 +1,398 @@
+diff --git a/image/test-private-browser-transport.py b/image/test-private-browser-transport.py
+index d0bdce7..d223016 100644
+--- a/image/test-private-browser-transport.py
++++ b/image/test-private-browser-transport.py
+@@ -233,4 +233,8 @@ def runner_command(args, browser, phase):
+     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
+             'expected the pinned guest Keycloak browser runner')
++    if getattr(args,'mas',False):
++        require(phase in PHASES and not (args.account_ui_readback or args.searxng or args.wikijs), 'mixed MAS authority')
++        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_mas_host.py')),SEARCH_PHASE[phase],str(args.run/'mas'),
++                sha(policy(args.planka_notice,mas=True)),str(module),str(browser),args.chromium_sha256]
+     if getattr(args, 'wikijs', False):
+         require(phase in PHASES and not args.account_ui_readback and not args.searxng, 'mixed wiki case authorities')
+@@ -363,4 +367,5 @@ class Bridge:
+         self.streams = {}
+         self.tasks = set()
++        self.mas_readback = None
+         self.next_id = 1
+         self.failure = asyncio.get_running_loop().create_future()
+@@ -409,4 +414,6 @@ class Bridge:
+         while True:
+             op, sid, data = await frame(self.rx)
++            if self.mas_readback is not None and (op,sid)==(b'J',0):
++                require(not self.mas_readback.done() and 0<len(data)<=4096,'unexpected MAS snapshot'); self.mas_readback.set_result(data); continue
+             require(0 < sid < self.next_id and ((op == b'D' and data) or
+                     (op in (b'F', b'R') and not data)), 'invalid virtio stream frame')
+@@ -493,5 +500,8 @@ async def connect(path, seconds):
+
+ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
+-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
++                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, mas=False):
++    if mas:
++        require(phase in PHASES and not (wikijs or searxng or owner_delivery) and custody_root is not None and
++                command[:6]==['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_mas_host.py')),SEARCH_PHASE[phase],str(custody_root/'mas'),policy_sha] and len(command)==9,'foreign MAS worker')
+     if wikijs:
+         require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
+@@ -503,5 +513,5 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+     require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+             'owner delivery requires strict first use on the private search route')
+-    namespace_setup(work, outer_net, owner_delivery or (wikijs and phase=='first-use'))
++    namespace_setup(work, outer_net, owner_delivery or ((wikijs or mas) and phase=='first-use'))
+     rx, tx = await connect(work / 'browser.sock', boot_budget)
+     bridge = Bridge(rx, tx)
+@@ -513,6 +523,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+         except (TimeoutError, asyncio.IncompleteReadError):
+             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
+-        if wikijs:
+-            require((op,sid)==((b'W' if phase=='first-use' else b'X'),0), 'foreign wiki handoff')
++        if wikijs or mas:
++            expected=(b'K' if phase=='first-use' else b'Y') if mas else (b'W' if phase=='first-use' else b'X')
++            require((op,sid)==(expected,0),'foreign scoped handoff')
+             async with AsyncExitStack() as servers:
+                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
+@@ -523,6 +534,11 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+                 runner_wait=asyncio.create_task(proc.communicate(data));del data
+                 done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
+-                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private wiki runner stopped')
++                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private scoped runner stopped')
+                 runner_wait.result()
++                if mas:
++                    bridge.mas_readback=asyncio.get_running_loop().create_future()
++                    await bridge.send(b'J',0)
++                    snapshot=await asyncio.wait_for(bridge.mas_readback,35)
++                    runpy.run_path(str(RUNNER.with_name('guest_mas_host.py')))['settle'](custody_root/'mas',SEARCH_PHASE[phase],snapshot)
+             return
+         require(op == HANDOFF[phase] and sid == 0, 'unexpected guest handoff kind')
+@@ -625,5 +641,8 @@ def checked_delivery(fixture, pins=None):
+
+
+-def policy(notice, owner_mail=False, wiki=False):
++def policy(notice, owner_mail=False, wiki=False, mas=False):
++    if mas:
++        require(not owner_mail and not wiki, 'mixed MAS commissioning profile')
++        return runpy.run_path(str(RUNNER.with_name('guest_mas_host.py')))['policy'](policy(notice,owner_mail=True))
+     with notice.open('rb') as source:
+         content = source.read(2049).decode('utf-8')
+@@ -844,5 +863,10 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+     account_ui = getattr(args, 'account_ui_readback', False)
+     wiki = getattr(args, 'wikijs', False)
+-    if wiki:
++    mas = getattr(args,'mas',False)
++    if mas:
++        require(case is not None and not (wiki or owner_mail or searxng or account_ui) and case.binding['case']=='matrix-authentication-service--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'],'wrong MAS case')
++        case.publish('vm/mas-gate.json',case.binding)
++        wk=runpy.run_path(str(RUNNER.with_name('guest_mas_host.py'))); wr=work/'mas'; sealed={}
++    elif wiki:
+         require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
+         wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
+@@ -869,4 +893,6 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+             if search_prior is not None:
+                 require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed before boot')
++            if mas and index:
++                require(sealed == wk['fingerprints'](wr), 'original MAS custody changed before recovery')
+             witness_fresh(work / 'keycloak', phase)
+             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
+@@ -874,11 +900,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
+-            if wiki:
+-                current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
++            if wiki or mas:
++                current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original scoped custody changed'); sealed=current
+                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
+                 require(file_identity(image)==root_id,'release changed')
+                 if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'original disk changed')
+-                private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,'originalWikiOracle':oracle}))
+-                case.completed(phase,sitepin,sha(private_read(wr/(SEARCH_PHASE[phase]+'.result.json'))), source_hash if phase=='restore' else None,wiki=oracle)
++                private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,('originalMasAccounts' if mas else 'originalWikiOracle'):oracle}))
++                case.completed(phase,sitepin,sha(private_read(wr/(SEARCH_PHASE[phase]+('.result' if mas else '.result.json')))), source_hash if phase=='restore' else None,**({'mas':oracle} if mas else {'wiki':oracle}))
+                 continue
+             checked_witness(work, phase, account_ui=account_ui)
+@@ -920,4 +946,5 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+         except Exception:
+             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
++    if mas: return
+     if wiki:
+         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
+@@ -964,5 +991,5 @@ def launch(args, command, *, case=None):
+             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
+     standalone_image(image)
+-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
++    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False),getattr(args,'mas',False))
+     before = file_identity(image)
+     work.mkdir(mode=0o700)
+@@ -1004,4 +1031,5 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
+         observer_args += (phase, policy_sha, observer_seconds)
++        if getattr(args,'mas',False): observer_args += ('mas',)
+         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
+         if searxng:
+@@ -1011,7 +1039,8 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+         observer_args += ('issuer-trace',)
+         issuer_trace = IssuerTrace()
++    public={'p0-commission-v1': commission} if commission is not None else {}
++    if getattr(args,'mas',False): public['p0-mas-readback']=RUNNER.with_name('guest_mas_links.sh').read_bytes()
+     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
+-                      public_credentials={'p0-commission-v1': commission} if commission is not None else {},
+-                      import_credentials=('p0-commission-v1',) if commission is not None else ())
++                      public_credentials=public, import_credentials=tuple(public))
+     ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
+           sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
+@@ -1019,4 +1048,5 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+     if phase != 'legacy':
+         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
++        if getattr(args,'mas',False): ns += ['--mas']
+         if getattr(args,'wikijs',False): ns += ['--wikijs']
+         if searxng:
+@@ -1092,4 +1122,6 @@ def main():
+                 root, phase, policy_sha, *command = command[1:]
+                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
++                if command[:1] == ['--mas']:
++                    options['mas']=True; command=command[1:]
+                 if command[:1] == ['--wikijs']:
+                     options['wikijs']=True; command=command[1:]
+diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-browser-transport.sh
+index d4c8c53..de7d85a 100644
+--- a/image/tests/private-browser-transport.sh
++++ b/image/tests/private-browser-transport.sh
+@@ -13,5 +13,5 @@ if [[ ${!#} == issuer-trace ]]; then
+     set -- "${@:1:$#-1}"
+ fi
+-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
++[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == mas || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+ phase=${3:-legacy}
+ op=H
+@@ -284,17 +284,28 @@ fi
+ mark handoff
+ public_pins=()
+-if [[ ${6:-} == wikijs ]]; then
+-    [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
+-    for service in wikijs mail; do
++if [[ ${6:-} == wikijs || ${6:-} == mas ]]; then
++    if [[ $6 == mas ]]; then
++        [[ $(/usr/libexec/p0/site-commission value "$site" mas-roster) == enrolled && $(head -1 "$site/commission.policy") == P0-COMMISSION-MAS1 && -f $CREDENTIALS_DIRECTORY/p0-mas-readback ]]
++        members=(member-a:chatfirst member-b:chatsecond nonmember:chatoutside); scope=mas; kinds=(issuer mailbox)
++        services=(mas synapse element-web mail); names=(matrix-auth.p0.home.arpa chat.p0.home.arpa matrix.p0.home.arpa)
++    else
++        [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
++        members=(member-a:wikieditora member-b:wikieditorb nonmember:wikivisitor); scope=wiki; kinds=(password reader)
++        services=(wikijs mail); names=(wiki.p0.home.arpa)
++    fi
++    for service in "${services[@]}"; do
+         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+     done
+-    wiki=wiki.p0.home.arpa; root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
++    pins=(); root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
++    for wiki in "${names[@]}"; do
+     until chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$wiki" -verify_hostname "$wiki" -verify_return_error -CAfile "$root" -no-CApath -no-CAstore </dev/null); do (( SECONDS < deadline )) || exit 1; sleep 2; done
+     pin=$(printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum); unset chain
++    pins+=("${pin%% *}"); done
+     op=X; [[ $phase != first-use ]] || op=W
++    if [[ $scope == mas ]]; then op=Y; [[ $phase != first-use ]] || op=K; fi
+     {
+-        printf '%s\n' "$site_id" "$policy_hash" "$leaf" "${pin%% *}"
++        printf '%s\n' "$site_id" "$policy_hash" "$leaf" "${pins[@]}"
+         for role in member-a member-b nonmember; do
+-            seed=$site/site-render/slots/wiki-$role-sub
++            seed=$site/site-render/slots/$scope-$role-sub
+             [[ -f $seed && ! -L $seed && $(stat -c '%u:%g:%a:%h:%s' "$seed") == 0:0:400:1:32 ]]
+             hex=$(od -An -tx1 -v -N16 "$seed" | tr -d '[:space:]'); variant=$(( (16#${hex:16:1} & 3) | 8 ))
+@@ -302,9 +313,9 @@ if [[ ${6:-} == wikijs ]]; then
+         done
+         cat "$ca" "$root"
+-        if [[ $op == W ]]; then
+-            for pair in member-a:wikieditora member-b:wikieditorb nonmember:wikivisitor; do
+-                for kind in password reader; do
+-                    /usr/libexec/p0/owner-access "wiki-${pair%:*}-$kind" "$private/actor"
+-                    expected=${pair#*:}; [[ $kind != reader ]] || expected+=@p0.home.arpa
++        if [[ $phase == first-use ]]; then
++            for pair in "${members[@]}"; do
++                for kind in "${kinds[@]}"; do
++                    /usr/libexec/p0/owner-access "$scope-${pair%:*}-$kind" "$private/actor"
++                    expected=${pair#*:}; [[ $kind != reader && $kind != mailbox ]] || expected+=@p0.home.arpa
+                     { IFS= read -r login && IFS= read -r pass && ! IFS= read -r extra && [[ -z $extra && $login == "login=$expected" && $pass =~ ^initial-password=[0-9a-f]{64}$ ]]; } < "$private/actor" || exit 1
+                     printf '%s\n' "${pass#initial-password=}"; unset pass; rm "$private/actor"
+@@ -315,5 +326,5 @@ if [[ ${6:-} == wikijs ]]; then
+         fi
+     } > "$private/handoff"
+-    if [[ $op == W ]]; then
++    if [[ $phase == first-use ]]; then
+         mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+         private_ipv4 "$mail_ip"; public_pins=("$mail_ip")
+@@ -438,6 +449,7 @@ my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[
+ my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
+ my $wiki = $kind eq 'W' || $kind eq 'X';
+-if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
+-my $expected_prefix = $wiki ? qr/(?!)/ : ($prefix{$kind} or die);
++my $mas = $kind eq 'K' || $kind eq 'Y';
++if ($kind eq 'W' || $kind eq 'K') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
++my $expected_prefix = ($wiki || $mas) ? qr/(?!)/ : ($prefix{$kind} or die);
+ open my $wire, '+<:raw', $port or die;
+ my $chunk = 16384;
+@@ -468,6 +480,7 @@ sub take {
+     my $data = do {local $/; <$in>};
+     die unless defined($data) && length($data) <= $chunk;
+-    my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
+-    if ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
++    my $extra = ($kind eq 'W' || $kind eq 'K') ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
++    if ($mas) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){5}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
++    elsif ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
+     else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
+     emit($kind, 0, $data);
+@@ -489,5 +502,5 @@ if (defined $mail_handoff) {
+     emit('A', 0, $data);
+ }
+-my $mail_opened = 0;
++my $mail_opened = 0; my $projected = 0;
+ my $read = IO::Select->new($wire);
+ my $write = IO::Select->new();
+@@ -545,9 +558,16 @@ while (1) {
+     next unless $wire_ready;
+     my ($op, $id, $len) = unpack('aNN', take(9));
++    if ($mas && $op eq 'J') {
++        die if $id || $len || $projected++;
++        open my $snapshot, '-|', '/bin/bash', "$ENV{CREDENTIALS_DIRECTORY}/p0-mas-readback" or die;
++        my $rows=do {local $/; <$snapshot>}; close $snapshot or die;
++        die unless defined($rows) && length($rows)<=4096 && $rows =~ /\A[\w.\@\t\n-]+\z/;
++        emit('J',0,$rows); next;
++    }
+     die unless $id && $op =~ /\A[OMDFR]\z/ && ($op eq 'D' ? ($len && $len <= $chunk) : !$len);
+     my $bytes = take($len);
+     if ($op eq 'O' || $op eq 'M') {
+         die unless $id > $last;
+-        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W') || ++$mail_opened > ($kind eq 'W' ? 3 : 1));
++        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W' && $kind ne 'K') || ++$mail_opened > (($kind eq 'W' || $kind eq 'K') ? 3 : 1));
+         $last = $id;
+         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+index 7af6efc..0255e78 100644
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -2163,4 +2163,8 @@
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
++        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
++        "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs",
++        "runners/guest_mas_links.sh", "runners/guest_mas_host.py", "runners/guest_mas_account.cjs", "runners/guest_mas_enrollment.cjs",
++        "runners/guest_mas_phase.cjs", "runners/guest_mas_driver.cjs", "runners/guest_mas_fixture.py",
+         "runners/matrix_qualified.py",
+         "scripts/MatrixIdentityBrowserProbe.java",
+diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/runners/appliance_keycloak_case.py
+index 2583cc9..50770d1 100644
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -19,6 +19,6 @@ from uuid import uuid4
+
+ HOST_CODE = {
+-    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
+-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
++    'test-private-browser-transport.py': '358f85b7de7edaf28f120db8cd3b99b27f4c4bc47f559dc7951713fa5539adbe',
++    'tests/private-browser-transport.sh': '0dbb3d386b7546f4dfe15e0ed32e8ce9e962c0462885e1c8b806e0311cb150ec',
+     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
+@@ -28,5 +28,7 @@ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++MAS = 'matrix-authentication-service--workflow--web--browser'
++MAS_REVIEWED_IMAGES = frozenset()  # Owner admission; no current image qualified for execution.
++ORIGINS = {MAS: 'https://matrix-auth.p0.home.arpa/account/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+
+@@ -126,5 +128,5 @@ class Case:
+         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
+
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, mas=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+@@ -142,4 +144,8 @@ class Case:
+             extra['originalHandbookOracleSha256']=wiki
+         else: need(wiki is None)
++        if self.binding['case']==MAS:
++            need(hexpin(mas) and (not self.index or mas==self.mas_oracle)); self.mas_oracle=mas
++            extra['originalMasAccountsSha256']=mas
++        else: need(mas is None)
+         if self.binding.get('privateOwnerDelivery'):
+             need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
+@@ -205,4 +211,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
++    mas = binding['case'] == MAS
++    if mas:
++        admission((check_only or binding['imageSha256'] in MAS_REVIEWED_IMAGES) and image.stat().st_mode & 0o222 == 0, 'MAS live admission held')
+     if wiki:
+         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+@@ -237,13 +246,13 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     finally:
+         sys.path.pop(0)
+-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
++    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or mas), wikijs=wiki, mas=mas,
+                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
+                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
+                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
+-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
++                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki or mas else 300, cold_seconds=7200,
+                            shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
+-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
++    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, mas)).hexdigest()
+     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
+-         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
++         (wiki or mas or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+     if search:
+         tr['admit_search_code']()
+@@ -254,4 +263,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
+         tr['standalone_image'](image)
+         verify()  # Admission must still describe the exact installed bytes after reading the image.
++        if mas:
++            cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
++            print('MAS source closure checked; live admission held.'); return
+         label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
+@@ -275,4 +287,4 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     need(case.index == 3 and case.pending is None)
+     case.unchanged()
+-    label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++    label = 'MAS' if mas else ('Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak'))
+     print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+diff --git a/qualification/scripts/qualified-runner.py b/qualification/scripts/qualified-runner.py
+index 9118809..77e7e46 100755
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -370,4 +370,5 @@ def appliance_browser(args):
+     selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
++                'matrix-authentication-service--workflow--web--browser': ('matrix-authentication-service','matrix-auth'),
+                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+@@ -396,4 +397,8 @@ def appliance_browser(args):
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
++    if service == 'matrix-authentication-service':
++        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_mas_links.sh','guest_mas_host.py','guest_mas_account.cjs','guest_mas_enrollment.cjs','guest_mas_phase.cjs','guest_mas_driver.cjs','guest_mas_fixture.py']
++        expected = {'runners/'+name for name in [*helpers,'matrix_qualified.py']} | {'scripts/'+'MatrixIdentityBrowserProbe.java','cases/official-clients.json'}
++        require(sorted(row['runnerFiles']) == sorted(expected), 'Foreign MAS dependency set')
+     if service == 'searxng':
+         helpers += ['guest_owner_mail.py', 'guest_searxng.py', 'guest_searxng.cjs', 'guest_multi_origin.cjs', 'guest_https_relay.py']
+diff --git a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+index 76e8926..5eba686 100644
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+@@ -107,4 +107,5 @@ object Coverage {
+         val (adapter, selector) = when (key) {
+             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
++            "matrix-authentication-service--workflow--web--browser" -> "matrix-authentication-service-browser" to "matrix-auth"
+             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
+             else -> error("Unsupported appliance browser definition")
+@@ -112,5 +113,10 @@ object Coverage {
+         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
+             if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
++            else if (adapter == "matrix-authentication-service-browser") setOf("guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_mas_links.sh", "guest_mas_host.py", "guest_mas_account.cjs", "guest_mas_enrollment.cjs", "guest_mas_phase.cjs", "guest_mas_driver.cjs", "guest_mas_fixture.py")
+             else emptySet()
++        if (adapter == "matrix-authentication-service-browser") {
++            val expected = helpers.map { "runners/$it" }.toSet() + setOf("runners/matrix_qualified.py", "scripts/MatrixIdentityBrowserProbe.java", "cases/official-clients.json")
++            require(manifest.applianceCases.none { it.evidenceKey() == key } && manifest.cases.single { it.evidenceKey() == key }.runnerFiles == expected)
++        }
+         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+         return manifest.cases.single { it.evidenceKey() == key }.also {

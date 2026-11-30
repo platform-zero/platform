@@ -1,0 +1,57 @@
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+index a9e0eec..fbfe9d8 100644
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
+ internal object CanonicalGuestCompiler {
+     @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
+         val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
+-        val referenceModules: List<String> = emptyList())
++        val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false)
+     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
+         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
+         val network: String, val operations: List<String>)
+@@ -41,9 +41,11 @@ internal object CanonicalGuestCompiler {
+         require(selected.schemaVersion == 1 && selected.fragments.isNotEmpty() &&
+             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
+         val source = selected.fragments.sorted().map(::load)
+-        val wired = GuestIngressWiring.project(GuestOwnerMail.wire(source.filter { it.taskBytes == null }.map {
++        val fragments = source.filter { it.taskBytes == null }.map {
+             GuestPortalWiring.project(GuestFireflyImporterWiring.project(GuestErpWiring.project(it.fragment)))
+-        })).associateBy { it.product }
++        }
++        val peers = if (selected.disposableMasChat) GuestMasPeer.wire(fragments) else fragments
++        val wired = GuestIngressWiring.project(GuestOwnerMail.wire(peers)).associateBy { it.product }
+         val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
+         val definitions = loaded.map { it.fragment }
+         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestMasPeer.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestMasPeer.kt
+new file mode 100644
+index 0000000..643a0e0
+--- /dev/null
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestMasPeer.kt
+@@ -0,0 +1,24 @@
++package net.datamancy.platform
++
++/** Build opt-in for a separate fresh disposable image, not a change to installed units. */
++internal object GuestMasPeer {
++    const val net = "mas-synapse-peer"
++    fun wire(fs: List<GraphFragment>): List<GraphFragment> {
++        require(fs.none { net in it.networks })
++        val mas = fs.single { it.product == "matrix-authentication-service" }
++        val synapse = fs.single { it.product == "synapse" }
++        require(mas.id == "private-matrix-authentication-service" && mas.revision == 3 &&
++            synapse.id == "private-synapse" && synapse.revision == 1 && "synapse" in mas.providers &&
++            "synapse" !in mas.providerProcesses && "synapse" !in mas.providerNetworks)
++        for ((f, id, port) in listOf(Triple(mas, "mas", 8080), Triple(synapse, "synapse", 8008))) {
++            val p = f.processes.single { it.id == id }
++            require(!p.oneShot && p.readinessHttpPort == port && id in f.restore.processes)
++        }
++        // validateClosure attaches the target provider's named daemon (not its jobs).
++        // renderGuest already assigns both process short names on this private network.
++        val projected = mas.copy(networks = mas.networks + net,
++            providerNetworks = mas.providerNetworks + ("synapse" to listOf(net)),
++            processes = mas.processes.map { if (it.id == "mas") it.copy(networks = it.networks + net) else it }).validate()
++        return fs.map { if (it === mas) projected else it }
++    }
++}
