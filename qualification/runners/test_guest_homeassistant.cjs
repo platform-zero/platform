@@ -71,7 +71,7 @@ test('one fenced UI frame, only for the regular user and only for the intended h
     {...transition,service_data:{entity_id:C.trigger}},{...transition,target:{entity_id:C.result}},{...transition,service:'turn_off'}])A.equal(triggerFrame(f),false);
   for(const phase of ['reboot','restore'])for(const role of C.roles){
     const x=socketGate(phase,role);x.afterGateway();A.throws(()=>x.arm());const m=transport(x);authenticate(m);
-    m.send({id:1,...C.period(event)});x.done();m.send(transition);A.equal(m.trace.sent,2);A.throws(()=>x.done());
+    m.send({id:1,...x.historyRead(event)});x.done();m.send(transition);A.equal(m.trace.sent,2);A.throws(()=>x.done());
   }
   const x=socketGate('install','owner');x.afterGateway();A.throws(()=>x.arm());A.equal(transport(x,socketURL+'?other').trace.closed,1);
 });

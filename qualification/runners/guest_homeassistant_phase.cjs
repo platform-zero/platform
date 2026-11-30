@@ -41,16 +41,15 @@ async function detail(page,id) {
   await bar.getByRole('textbox').fill(id);await bar.getByText(C.names[id],exact).click();
   const dialog=page.locator('ha-more-info-dialog');await dialog.getByText(C.names[id],exact).waitFor();return dialog;
 }
-async function history(page,e) {
+async function history(page,e,g) {
   need(C.ruleState(await state(page,C.automation))===e.ruleTime); // original, still enabled, not triggered again on boot
   await expectState(page,C.result,'on');const dialog=await detail(page,C.result);
   need(await dialog.getByRole('switch').getAttribute('aria-checked')==='true');
   await dialog.getByText(/^(History|Activity)$/i).waitFor();await dialog.locator('state-history-charts').waitFor();
   // The visible result/chart is separate from this exact historical read. Do
   // not claim the chart label alone displays a microsecond-precise event time.
-  const q=C.period(e);
   for(let i=0;i<6;i++) {
-    const rows=await readWS(page,q);
+    const rows=await readWS(page,g.historyRead(e));
     if(rows?.[C.result]?.some(v=>v.s==='on')) {C.recorded(rows,e);return;}
     if(i<5) await sleep(1000);
   }
@@ -102,15 +101,15 @@ async function homePhase({phase,site,actors,original,journal,withEdgePage,passwo
       await login(page,role,actors[role],g,password);await work(page,g);g.done();
     });
   };
-  await visit('owner',async owner=>{
+  await visit('owner',async (owner,og)=>{
     await roster(owner,actors);
     await visit('regular',async (regular,g)=>{
       if(phase==='install')event=await installTransition(regular,actors.regular,journal,g);
       else {await expectState(regular,C.trigger,'on');await expectState(regular,C.result,'on');}
-      await history(regular,event);await denied(regular,actors.regular);
+      await history(regular,event,g);await denied(regular,actors.regular);
     });
     await owner.goto(C.HOME+'/',{waitUntil:'domcontentloaded'});await actor(owner,'owner',actors.owner.haId);
-    await history(owner,event);
+    await history(owner,event,og);
   });
   need(contexts.size===2);return {binding,event}; // private INSTALL source; not evidence of a phase pass by itself
 }

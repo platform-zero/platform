@@ -45,7 +45,7 @@ class ProposalControls(unittest.TestCase):
             self.assertEqual(a.read_bytes(), b.read_bytes())
         file = self.work/'chosen'
         self.assertEqual(self.encode(self.work/name, file, '--private-owner-mail', '--home-checklist', 'exampleb'), 0)
-        self.assertTrue(file.read_text().startswith('P0-COMMISSION-V5-HOME\n'))
+        self.assertTrue(file.read_text().startswith('P0-COMMISSION-HOMEASSISTANT1\n'))
         # Run just the proposed parser against public bytes, NOT enroll/verify or a site directory.
         code = (self.work/'image/guest/site-commission.sh').read_text()
         parser = code[code.index('declare -A people'):code.index('has_site_history()')]

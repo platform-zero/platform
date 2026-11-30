@@ -136,7 +136,7 @@
          kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
 -            'seafile','V4',('reader','outsider'),a.seafile_roster)
 +            'seafile','V4',('reader','outsider'),a.seafile_roster) if a.seafile_roster else (
-+            'home','V5-HOME',('regular',),a.home_checklist)
++            'home','HOMEASSISTANT1',('regular',),a.home_checklist)
          if not a.private_owner_mail or len(set(people + [a.owner_login])) != len(roles) + 1 or any(
                  not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
              p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
@@ -147,7 +147,7 @@
          IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
      } < "$1" || fail 'truncated policy'
 -    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
-+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-V5-HOME ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-HOMEASSISTANT1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
      login=${line2#owner-login=}; email=${line3#owner-email=}
      # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
      [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -162,10 +162,10 @@
          terms_start=6; owner_mail=private-delivery
      fi
 -    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
-+    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-V5-HOME ]]; then
++    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-HOMEASSISTANT1 ]]; then
          local field value line kind; local -A seen=(["$login"]=1); local -a roles
          if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
-+        elif [[ $line1 == P0-COMMISSION-V5-HOME ]]; then kind=home; roles=(regular); home_checklist=enrolled
++        elif [[ $line1 == P0-COMMISSION-HOMEASSISTANT1 ]]; then kind=home; roles=(regular); home_checklist=enrolled
          else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
          for field in "${roles[@]}"; do
              line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}

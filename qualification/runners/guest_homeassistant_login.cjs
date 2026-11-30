@@ -41,7 +41,7 @@ function appGate(phase,role,a) {
     }
     return false;
   };
-  return {policy, connect:ws.connect,arm:ws.arm,confirm:ws.confirm, done(){need(state==='app');ws.done();},
+  return {policy, connect:ws.connect,historyRead:ws.historyRead,arm:ws.arm,confirm:ws.confirm, done(){need(state==='app');ws.done();},
     verified(){need(state==='edge');state='ready';ws.afterGateway();},
     form(data){need(state==='start' && data?.type==='form' && /^[0-9a-f]{32}$/.test(data.flow_id));flow=data.flow_id;state='form';},
     submit(){need(state==='form');state='submit';}};
