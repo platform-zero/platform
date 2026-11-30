@@ -1,0 +1,74 @@
+--- a/qualification/runners/observability_native.py
++++ b/qualification/runners/observability_native.py
+@@ -31,8 +31,7 @@
+     'alertmanager': ('caddy', frozenset({'GET', 'POST'}),
+         ('/api/v2/status', '/api/v2/alerts', '/api/v2/silences', '/api/v2/silence')),
+     'alloy': ('alloy', frozenset({'GET', 'POST'}), ('/loki/api/v1/push', '/loki/api/v1/query_range')),
+-    'grafana': ('caddy', frozenset({'GET', 'POST'}), ('/api/datasources', '/api/dashboards/',
+-        '/api/org/users', '/api/admin/users', '/api/users/lookup')),
++    'grafana': ('caddy', frozenset({'GET', 'POST'}), ()),  # Exact call sites below; no prefix routes.
+     'loki': ('loki', frozenset({'GET'}), ('/loki/api/v1/query_range',)),
+     'prometheus': ('caddy', frozenset({'GET'}), ('/api/v1/query', '/api/v1/query_range', '/api/v1/rules', '/api/v1/alerts')),
+     'node-exporter': ('node', frozenset({'GET'}), ('/metrics',)),
+@@ -173,11 +172,58 @@
+                  'Public native adapter must execute inside A13 exact-host qualified client')
+             self.public_ca = activation(self.context['caFile'], self.context['caSha256'])
+
++    def _grafana_operation(self, tag, method, path, body, unauthorized, principal, expect_denied):
++        """Only the operations issued by the pinned Grafana predecessor; not an API prefix grant."""
++        if type(unauthorized) is not bool or type(expect_denied) is not bool:
++            return False
++        if method == 'GET' and body is None:
++            actor = (tag, principal, unauthorized, expect_denied)
++            if re.fullmatch(r'/api/dashboards/uid/p0-[0-9a-f]{12}', path):
++                return actor in (('original-dashboard-readback', 'OWNER', False, False),
++                                ('viewer-original-dashboard', 'VIEWER', False, False),
++                                ('unprivileged-original-denial', 'OWNER', True, False))
++            if path == '/api/admin/stats':
++                return actor in (('admin-stats-read', 'OWNER', False, False),
++                                ('viewer-admin-denial', 'VIEWER', False, True))
++            return principal == 'OWNER' and not unauthorized and not expect_denied and (tag, path) in (
++                ('original-users-readback', '/api/org/users'), ('sealed-datasource-readback', '/api/datasources'),
++                ('real-prometheus-proxy', '/api/datasources/proxy/uid/p0-prometheus/api/v1/query?'
++                 'query=p0v3_synthetic_probe%7Bfixture%3D%22node-exporter%22%7D'))
++        if method != 'POST' or self.phase != 'INSTALL' or unauthorized or not isinstance(body, dict):
++            return False
++        # The adapter seals these exact create bodies before calling request().
++        # _public still journals every attempted send exclusively, including the denial.
++        if (tag, path, principal, expect_denied) == ('original-viewer-create', '/api/admin/users', 'OWNER', False):
++            if set(body) != {'name', 'login', 'email', 'password'}:
++                return False
++            name = 'grafana-viewer-create.intent.json'
++            fields = {'viewer': body['login'], 'credentialSha256': self.context['viewerAuthorizationSha256']}
++        elif path == '/api/dashboards/db' and set(body) == {'dashboard', 'overwrite'} and body['overwrite'] is False:
++            uid = 'p0-' + digest(self.invocation['invocationId'].encode())[:12]
++            if not isinstance(body['dashboard'], dict) or body['dashboard'].get('uid') != uid:
++                return False
++            name = 'grafana-dashboard-create.intent.json'
++            if (tag, principal, expect_denied) == ('viewer-dashboard-write-denial', 'VIEWER', True):
++                if body['dashboard'] != {'uid': uid, 'title': 'P0 original observability ' + uid}:
++                    return False
++                original = load_json(self.case / name)
++                return (original.get('uid') == uid and original.get('phase') == 'INSTALL' and
++                        SHA.fullmatch(original.get('bodySha256', '')))
++            if (tag, principal, expect_denied) != ('original-dashboard-create', 'OWNER', False):
++                return False
++            fields = {'uid': uid}
++        else:
++            return False
++        payload = json.dumps(body, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
++        return load_json(self.case / name) == dict(fields, phase='INSTALL', bodySha256=digest(payload))
++
+     def request(self, service, tag, method, path, body=None, unauthorized=False, principal='OWNER', expect_denied=False):
+         need(service == self.service and SLUG.fullmatch(tag) and method in FIXED[service][1] and
+-             isinstance(path, str) and any(path == prefix or
+-                 path.startswith(prefix + '/') or path.startswith(prefix + '?') for prefix in FIXED[service][2]) and
+-             '..' not in path and '\\' not in path and '#' not in path and '%2f' not in path.lower(),
++             isinstance(path, str) and '..' not in path and '\\' not in path and '#' not in path and
++             '%2f' not in path.lower() and
++             (self._grafana_operation(tag, method, path, body, unauthorized, principal, expect_denied)
++              if service == 'grafana' else any(path == prefix or path.startswith(prefix + '/') or
++                 path.startswith(prefix + '?') for prefix in FIXED[service][2])),
+              'Foreign native method, path, case or product')
+         if service == 'alertmanager':
+             need((path == '/api/v2/status' and method == 'GET' and body is None) or

@@ -7,12 +7,14 @@ this file never changes host DNS, CA trust, or a source listener. No API-only su
 if not __debug__:
     raise SystemExit('Optimized Python refused before imports or effects')
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import time
 from urllib.parse import urlsplit
 
 HOST = 'https://grafana.datamancy.net/'
@@ -33,14 +35,18 @@ def private(path, limit=1048576):
     return path.read_bytes()
 
 
-def decode(path):
+def decode_bytes(raw):
     def distinct(pairs):
         value = {}
         for key, item in pairs:
             require(key not in value, 'Duplicate Grafana JSON key')
             value[key] = item
         return value
-    return json.loads(private(path), object_pairs_hook=distinct)
+    return json.loads(raw, object_pairs_hook=distinct)
+
+
+def decode(path):
+    return decode_bytes(private(path))
 
 
 def emit(path, payload):
@@ -75,13 +81,82 @@ def login(page, principal):
             re.fullmatch(r'[a-z][a-z0-9_.-]{2,45}', principal['username']) and
             re.fullmatch(r'[a-f0-9]{64}', principal['password']), 'Foreign Grafana scoped principal')
     page.goto(HOST + 'login', wait_until='domcontentloaded', timeout=30000)
-    require(page.url.startswith(HOST), 'Grafana browser escaped exact origin')
+    require(page.url.startswith(HOST) and urlsplit(page.url).path == '/login', 'Not the original Grafana login')
     page.locator('input[name="user"]').fill(principal['username'], timeout=10000)
     page.locator('input[name="password"]').fill(principal['password'], timeout=10000)
     page.get_by_role('button', name=re.compile('log in|sign in', re.I)).click(timeout=10000)
     page.wait_for_url(re.compile(r'^https://grafana\.datamancy\.net/(?!login)'), timeout=30000)
-    require(principal['username'] in page.locator('body').inner_text() or
-            page.get_by_role('navigation').count() > 0, 'Grafana login lacked actual UI identity')
+    verify_profile(page, principal['username'])
+
+
+def verify_profile(page, username):
+    page.goto(HOST + 'profile', wait_until='domcontentloaded', timeout=30000)
+    field = page.get_by_role('textbox', name='Username', exact=True)
+    field.wait_for(state='visible', timeout=15000)
+    require(page.url == HOST + 'profile' and field.input_value() == username,
+            'Grafana profile does not show the original native login')
+
+
+WINDOW_MS = 15 * 60 * 1000
+
+
+def validate_sample(headers, cells, end_ms, expected=None):
+    # The native oracle has one time series. Do not match the panel title, an axis
+    # tick or an unrelated number elsewhere on the page. Bind a rendered row to
+    # its labelled column in panel 1's stock Data inspector.
+    require(len(headers) == len(cells) == 2 and headers[0] == 'Time' and
+            re.fullmatch(r'p0v3_synthetic_probe\{[^{}]*\}', headers[1]) and
+            'fixture="node-exporter"' in [p.strip() for p in headers[1].split('{')[1][:-1].split(',')] and
+            re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?', cells[0]) and
+            re.fullmatch(r'42(?:\.0+)?', cells[1]), 'No rendered original Grafana sample')
+
+    timestamp = datetime.fromisoformat(cells[0]).replace(tzinfo=timezone.utc)
+    require(end_ms - WINDOW_MS <= timestamp.timestamp() * 1000 <= end_ms,
+            'Grafana rendered sample outside original absolute range')
+    sample = {'column': headers[1], 'timeUTC': cells[0], 'value': cells[1]}
+    require(expected is None or sample == expected, 'Grafana original rendered sample changed')
+    return sample
+
+
+def dashboard(page, oracle, end_ms, expected=None):
+    require(type(end_ms) is int and 0 < end_ms - WINDOW_MS < end_ms < 10**13,
+            'Invalid original Grafana dashboard time range')
+    path = '/d/' + oracle['dashboardUid']
+    page.goto(HOST.rstrip('/') + path, wait_until='domcontentloaded', timeout=30000)
+    page.get_by_text(oracle['dashboardTitle'], exact=True).first.wait_for(state='visible', timeout=15000)
+    page.get_by_text(oracle['metricLabel'], exact=True).first.wait_for(state='visible', timeout=15000)
+    uri = urlsplit(page.url)
+    require(page.url.startswith(HOST) and re.fullmatch(re.escape(path) + r'(?:/[a-z0-9-]+)?/?', uri.path),
+            'Foreign original dashboard route')
+    page.goto(HOST.rstrip('/') + uri.path + f'?inspect=1&inspectTab=data&from={end_ms-WINDOW_MS}&to={end_ms}&timezone=utc',
+              wait_until='domcontentloaded', timeout=30000)
+    drawer = page.get_by_role('dialog').filter(has_text='Inspect: ' + oracle['metricLabel'])
+    table = drawer.locator('table:visible, [role="table"]:visible, [role="grid"]:visible')
+    header = table.get_by_role('columnheader')
+    rows = table.get_by_role('row').filter(has=page.get_by_text(re.compile(r'^42(?:\.0+)?$')))
+    if expected is not None:
+        rows = rows.filter(has=page.get_by_text(expected['timeUTC'], exact=True))
+    row = rows.first
+    row.wait_for(state='visible', timeout=15000)
+    require(table.count() == 1 and urlsplit(page.url).path == uri.path and page.url.startswith(HOST),
+            'Expected original panel data inspector')
+    cells = row.locator('td:visible, [role="cell"]:visible, [role="gridcell"]:visible')
+    return validate_sample(header.all_inner_texts(), cells.all_inner_texts(), end_ms, expected)
+
+
+def viewer_denial(page):
+    # A 401/login redirect, blank shell, missing Save button, or generic gateway
+    # 403 cannot witness a signed-in native refusal. Never submit a dashboard.
+    target = HOST + 'dashboard/new'
+    response = page.goto(target, wait_until='domcontentloaded', timeout=30000)
+    main = page.get_by_role('main')
+    denial = main.get_by_text(re.compile(
+        r'^(?:access denied|permission denied|you do not have permission to (?:create|save) dashboards?)[.!]?$', re.I))
+    denial.first.wait_for(state='visible', timeout=15000)
+    require(response is not None and response.status == 200 and page.url == target and
+            page.get_by_role('navigation').first.is_visible() and
+            not page.get_by_role('button', name=re.compile(r'^save dashboard$', re.I)).count(),
+            'Missing signed-in Grafana refusal')
 
 
 def execute(request, browser_factory=None):
@@ -89,7 +164,7 @@ def execute(request, browser_factory=None):
     invocation = request['invocation']; context = request['context']; phase = invocation['binding']['phase']
     require(invocation['serviceId'] == 'grafana' and invocation['surface'] == 'WEB' and
             invocation['variant'] == 'BROWSER' and phase in ('INSTALL', 'RESTORE') and
-            request['url'] == context['origin'] == HOST, 'Foreign Grafana official UI case')
+            request['url'] == context['origin'] == HOST and invocation['journey'] == 'workflow', 'Foreign Grafana official UI case')
     required = {'browser-workflow', 'browser-authorization-denial'}
     if phase == 'RESTORE':
         required |= {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}
@@ -99,21 +174,28 @@ def execute(request, browser_factory=None):
         native_file = Path(context['sourceNativeObservationFile'])
         require(original_file.name == 'oracle.json' and native_file == original_file.parent / 'native-result.json' and
                 HEX.fullmatch(context['sourceNativeOracleSha256']) and
-                HEX.fullmatch(context['sourceNativeObservationSha256']) and
-                hashlib.sha256(private(original_file)).hexdigest() == context['sourceNativeOracleSha256'] and
-                hashlib.sha256(private(native_file)).hexdigest() == context['sourceNativeObservationSha256'],
+                HEX.fullmatch(context['sourceNativeObservationSha256']), 'Foreign native source reference')
+        raw = private(original_file); observation = private(native_file)
+        require(hashlib.sha256(raw).hexdigest() == context['sourceNativeOracleSha256'] and
+                hashlib.sha256(observation).hexdigest() == context['sourceNativeObservationSha256'],
                 'Original native Grafana browser oracle must be the completed prior native case')
-        native = decode(native_file)
+        native = decode_bytes(observation)
         require(native['schemaVersion'] == 2 and native['serviceId'] == 'grafana' and
+                (native['surface'], native['variant'], native['journey']) == ('HEADLESS', 'NATIVE', 'workflow') and
                 native['phase'] == 'INSTALL' and native['generationId'] == invocation['binding']['generationId'] and
                 native['artifacts']['oracle.json'] == context['sourceNativeOracleSha256'] and
-                native['assertions'] and all(native['assertions'].values()),
+                set(native['assertions']) == {'authorization-denial', 'dashboard-query', 'role-denial'} and
+                all(v is True for v in native['assertions'].values()),
                 'Grafana original account/dashboard oracle lacks successful native source provenance')
-        oracle = decode(original_file)
+        oracle = decode_bytes(raw)
+        require(oracle['sourceGenerationId'] == native['generationId'], 'Foreign native oracle generation')
     else:
         oracle = request['sourceOracle']
     require(oracle['kind'] == 'grafana-original-dashboard' and
             re.fullmatch(r'p0-[a-f0-9]{12}', oracle['dashboardUid']) and
+            oracle['dashboardTitle'] == 'P0 original observability ' + oracle['dashboardUid'] and
+            oracle['metricLabel'] == 'p0v3_synthetic_probe' and
+            all(type(oracle[k]) is int and oracle[k] > 0 for k in ('dashboardId', 'viewerUserId')) and
             HEX.fullmatch(oracle['dashboardSha256']) and
             oracle['datasourceUids'] == ['p0-loki', 'p0-prometheus'], 'Missing original native dashboard evidence')
     if phase == 'RESTORE':
@@ -125,25 +207,32 @@ def execute(request, browser_factory=None):
         require(request['sourceOracle'] is None and 'targetIsolationProofSha256' not in context,
                 'Install inherited restoration authority')
     principals_file = Path(context['scopedAccountFile'])
+    raw = private(principals_file)
     require(HEX.fullmatch(context['scopedAccountSha256']) and
-            hashlib.sha256(private(principals_file)).hexdigest() == context['scopedAccountSha256'],
+            hashlib.sha256(raw).hexdigest() == context['scopedAccountSha256'],
             'Grafana browser owner/viewer account bundle changed')
-    principals = decode(principals_file)
+    principals = decode_bytes(raw)
     viewer_input = Path(context['originalViewerInputFile'])
+    raw = private(viewer_input)
     require(HEX.fullmatch(oracle['viewerCredentialSha256']) and
-            hashlib.sha256(private(viewer_input)).hexdigest() == oracle['viewerCredentialSha256'],
+            hashlib.sha256(raw).hexdigest() == oracle['viewerCredentialSha256'],
             'Restored Grafana viewer password was regenerated')
-    original_viewer = decode(viewer_input)
+    original_viewer = decode_bytes(raw)
     owner_environment = Path(context['originalAdminEnvironmentFile'])
-    require(HEX.fullmatch(context['originalAdminEnvironmentSha256']) and
-            hashlib.sha256(private(owner_environment)).hexdigest() == context['originalAdminEnvironmentSha256'],
+    raw = private(owner_environment)
+    admin_sha = hashlib.sha256(raw).hexdigest()
+    require(admin_sha == context['originalAdminEnvironmentSha256'] and
+            (phase == 'INSTALL' or oracle['adminEnvironmentSha256'] == admin_sha),
             'Original Grafana administrator input changed')
-    lines = [line.split('=', 1) for line in private(owner_environment).decode('ascii').splitlines()]
+    if phase == 'INSTALL':
+        oracle = dict(oracle, adminEnvironmentSha256=admin_sha)
+    lines = [line.split('=', 1) for line in raw.decode('ascii').splitlines()]
     require(all(len(line) == 2 and line[0].startswith('GF_') for line in lines) and
             len(set(line[0] for line in lines)) == len(lines),
             'Original Grafana admin environment contains a duplicate or foreign assignment')
     config = dict(lines)
-    require(set(principals) == {'owner', 'reader'} and
+    require(config['GF_SECURITY_ADMIN_USER'] == 'p0v3_private_operator' and
+            original_viewer['username'] == 'p0-observer' and set(principals) == {'owner', 'reader'} and
             principals['reader'] == {'username': original_viewer['username'],
                                      'password': original_viewer['password']} and
             principals['owner'] == {'username': config['GF_SECURITY_ADMIN_USER'],
@@ -177,33 +266,32 @@ def execute(request, browser_factory=None):
                 route.continue_()
             else:
                 route.abort()
-        owner = browser.new_context(ignore_https_errors=False, service_workers='block')
+        owner = browser.new_context(ignore_https_errors=False, service_workers='block', timezone_id='UTC')
         page = owner.new_page()
         page.route('**/*', same_host)
         login(page, principals['owner'])
-        page.goto(HOST + 'd/' + oracle['dashboardUid'], wait_until='networkidle', timeout=30000)
-        text = page.locator('body').inner_text(timeout=15000)
-        require(oracle['dashboardTitle'] in text and oracle['metricLabel'] in text,
-                'Original Grafana dashboard and true Prometheus query absent from UI')
+        end_ms = int(time.time()) * 1000 if phase == 'INSTALL' else oracle['rangeEndMs']
+        expected = None if phase == 'INSTALL' else oracle['renderedSample']
+        require(phase == 'INSTALL' or isinstance(expected, dict), 'Missing original rendered Grafana sample')
+        sample = dashboard(page, oracle, end_ms, expected)
+        if phase == 'INSTALL':
+            oracle.update(rangeEndMs=end_ms, renderedSample=sample)
         screenshot = page.screenshot(full_page=False)
-        reader = browser.new_context(ignore_https_errors=False, service_workers='block')
+        reader = browser.new_context(ignore_https_errors=False, service_workers='block', timezone_id='UTC')
         restricted = reader.new_page()
         restricted.route('**/*', same_host)
         login(restricted, principals['reader'])
-        restricted.goto(HOST + 'd/' + oracle['dashboardUid'], wait_until='networkidle', timeout=30000)
-        require(oracle['dashboardTitle'] in restricted.locator('body').inner_text(),
-                'Read-only Grafana viewer cannot see original dashboard')
-        restricted.goto(HOST + 'dashboard/new', wait_until='domcontentloaded', timeout=30000)
-        require(restricted.url.startswith(HOST) and
-                (restricted.get_by_text(re.compile('permission|access denied|forbidden', re.I)).count() > 0 or
-                 restricted.get_by_role('button', name=re.compile('save dashboard', re.I)).count() == 0),
-                'Viewer UI can write a Grafana dashboard')
+        dashboard(restricted, oracle, end_ms, sample)
+        viewer_denial(restricted)
+        verify_profile(restricted, principals['reader']['username'])
         anonymous = browser.new_context(ignore_https_errors=False, service_workers='block')
         forbidden = anonymous.new_page()
         forbidden.route('**/*', same_host)
         refusal = forbidden.goto(HOST + 'd/' + oracle['dashboardUid'], wait_until='domcontentloaded', timeout=30000)
-        require((refusal is not None and refusal.status in (401, 403) or
-                 urlsplit(forbidden.url).path.startswith('/login')) and
+        require(refusal is not None and forbidden.url.startswith(HOST) and
+                (refusal.status in (401, 403) or refusal.status == 200 and
+                 urlsplit(forbidden.url).path == '/login' and
+                 forbidden.locator('input[name="password"]').is_visible()) and
                 oracle['dashboardTitle'] not in forbidden.locator('body').inner_text(),
                 'Fresh anonymous Chromium context can read original Grafana dashboard')
     finally:
@@ -225,6 +313,13 @@ def execute(request, browser_factory=None):
             'assertions': {name: True for name in sorted(required)},
             'artifacts': {'grafana-original-browser.png': hashlib.sha256(screenshot).hexdigest(),
                           'grafana-original-browser.json': digest}}
+
+
+def execute_appliance_browser(*args):
+    # Same scoped v2 gate, not the legacy QClient predecessor or a standalone launcher.
+    import runpy
+    require(args[0]['case'] == 'grafana--workflow--web--browser', 'Foreign appliance selection')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
 
 
 def main():
