@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import re
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
 
 
 def main():
-    assert __debug__ and os.getuid()==13000 and not os.isatty(0) and not os.isatty(1)
+    assert __debug__ and os.getuid()==os.geteuid()==13000 and all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (0,1))
     code=Path('/tmp/sf-code');sys.path.insert(0,str(code))
     result=phase_worker(sys.stdin.buffer.read(16385),code,Path('/tmp/sf-records'),Path('/tmp/sf-files'))
     sys.stdout.buffer.write(json.dumps(result,separators=(',',':')).encode())
@@ -55,19 +56,18 @@ def phase_worker(data,code,records,files):
 
 
 def settled_mail(roots,p,credentials,sf):
-        # Settled store checkpoint: read-only STATUS, not another retrieval,
-        # redemption, resend, or a recovery credential. Keep mailbox values private.
-        context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT);context.load_verify_locations(cadata=roots['mail'].decode('ascii'))
-        counts=[]
-        for role in sf.ROLES:
-            with imaplib.IMAP4_SSL('mail',2993,ssl_context=context,timeout=10) as imap:
-                cert=imap.sock.getpeercert();sf.need(('DNS','mail') in cert['subjectAltName'] and
-                    hashlib.sha256(imap.sock.getpeercert(True)).hexdigest()==p['mail']['leafDerSha256'])
-                sf.need(imap.login(p['actors'][role]['login']+'@p0.home.arpa',credentials[role]['mailPassword'])[0]=='OK')
-                status,rows=imap.status('INBOX','(MESSAGES UIDNEXT UIDVALIDITY)');sf.need(status=='OK' and len(rows)==1)
-                row=rows[0];sf.need(len(row)<180 and re.search(rb'\bMESSAGES 1\b',row) and re.search(rb'\bUIDNEXT [1-9][0-9]*\b',row) and
-                                   re.search(rb'\bUIDVALIDITY [1-9][0-9]*\b',row));counts.append(role.encode()+b':'+row)
-        return hashlib.sha256(b'\n'.join(counts)).hexdigest()
+    # Read-only STATUS, not another retrieval, redemption or resend.
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT);context.load_verify_locations(cadata=roots['mail'].decode('ascii'))
+    counts=[]
+    for role in sf.ROLES:
+        with imaplib.IMAP4_SSL('mail',2993,ssl_context=context,timeout=10) as imap:
+            cert=imap.sock.getpeercert();sf.need(('DNS','mail') in cert['subjectAltName'] and
+                hashlib.sha256(imap.sock.getpeercert(True)).hexdigest()==p['mail']['leafDerSha256'])
+            sf.need(imap.login(p['actors'][role]['login']+'@p0.home.arpa',credentials[role]['mailPassword'])[0]=='OK')
+            status,rows=imap.status('INBOX','(MESSAGES UIDNEXT UIDVALIDITY)');sf.need(status=='OK' and len(rows)==1)
+            row=rows[0];sf.need(len(row)<180 and re.search(rb'\bMESSAGES 1\b',row) and re.search(rb'\bUIDNEXT [1-9][0-9]*\b',row) and
+                               re.search(rb'\bUIDVALIDITY [1-9][0-9]*\b',row));counts.append(role.encode()+b':'+row)
+    return hashlib.sha256(b'\n'.join(counts)).hexdigest()
 
 
 if __name__=='__main__':

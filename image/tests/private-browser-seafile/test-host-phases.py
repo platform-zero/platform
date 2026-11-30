@@ -6,7 +6,6 @@ from contextlib import contextmanager, ExitStack, nullcontext, redirect_stdout
 import io
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile

@@ -1,6 +1,7 @@
 """Private disposable byte fixtures only: never enroll, encode a real notice or start a service."""
 from contextlib import ExitStack
 import builtins
+import io
 import os
 from pathlib import Path
 import sys
@@ -12,6 +13,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import operator_policy as op
 import stopped_tree as st
 import state
+import component
 
 REV='1'*40
 FIX=b'P0-COMMISSION-V4\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=not-accepted\nowner-mail=private-delivery\nseafile-reader=filesreader\nseafile-outsider=filesoutsider\ncontrol only\n'
@@ -25,8 +27,19 @@ class Controls(unittest.TestCase):
     def put(self,p,raw):
         with os.fdopen(os.open(p,os.O_EXCL|os.O_CREAT|os.O_WRONLY,0o600),'wb') as f:f.write(raw)
 
-    def take(self,required=False):
-        with op.slot_custody(self.work) as fd:return op.install_input(fd,self.work,REV,qbt_required=required)
+    def take(self,required=False,approved=FIX):
+        pin=op.sha(op.receipt(self.work,REV,op.sha(approved)))
+        with op.slot_custody(self.work) as fd:return op.install_input(fd,self.work,REV,pin,qbt_required=required)
+
+    def test_cli_separates_public_admission_from_slot_and_private_input(self):
+        base=['component.py','admit',REV,str(self.d),str(self.d),str(self.work)];pin=op.sha(FIX)
+        buf=io.TextIOWrapper(io.BytesIO())
+        with patch.object(component,'admit') as public,patch.object(component,'scope',side_effect=AssertionError('unexpected scope')),patch.object(sys,'stdout',buf),patch('resource.setrlimit'):
+            with patch.object(sys,'argv',base+['--approved-policy-sha256',pin]):component.main()
+            self.assertTrue(buf.buffer.getvalue()==op.receipt(self.work,REV,pin));self.assertEqual(public.call_count,1)
+            for tail in ([],['--fresh-slot-approved'],['--admission-sha256',pin],['--slot-and-notice-approved'],['--fresh-slot-approved','--approved-policy-sha256',pin]):
+                with patch.object(sys,'argv',[base[0],'fresh',*base[2:],*tail]),self.assertRaisesRegex(op.Refusal,'^operation$'):component.main()
+            self.assertEqual(public.call_count,1);self.assertFalse(list(self.d.iterdir()))
 
     def test_separate_prior_binding_no_missing_or_changed_input(self):
         with self.assertRaisesRegex(op.Refusal,'^custody-file-unavailable$'):self.take()
@@ -34,6 +47,9 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(op.Refusal,'^custody-file-unavailable$'):self.take()
         self.put(self.offer,FIX+b'changed')
         with self.assertRaisesRegex(op.Refusal,'^changed-install-policy$'):self.take()
+        # Even replacement of BOTH local input files cannot change the prior admission.
+        self.adm.unlink();self.put(self.adm,op.receipt(self.work,REV,op.sha(FIX+b'changed')))
+        with self.assertRaisesRegex(op.Refusal,'^prior-policy-admission$'):self.take()
         self.assertFalse(self.work.exists());self.assertFalse(list(self.d.glob('*.spent')))
 
     def test_canonical_bytes_both_decisions_pass_through_no_default(self):
@@ -42,7 +58,7 @@ class Controls(unittest.TestCase):
             self.put(self.d/(self.work.name+'.admission'),op.receipt(self.work,REV,pin));self.put(self.d/(self.work.name+'.install-policy'),data)
             if data==FIX:
                 with self.assertRaisesRegex(op.Refusal,'^selected-release-requires-operator-acceptance$'):self.take(True)
-            got=self.take(data!=FIX); self.assertTrue(got==(pin,data))
+            got=self.take(data!=FIX,approved=data); self.assertTrue(got==(pin,data))
             with self.assertRaisesRegex(op.Refusal,'^used-attempt$'):self.take()
             self.assertFalse(any(self.work.iterdir()))
 

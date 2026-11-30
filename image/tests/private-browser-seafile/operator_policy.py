@@ -60,12 +60,13 @@ def checked(data, pin, *, qbt_required):
     except UnicodeError:raise Refusal('v4-policy-text') from None
 
 
-def install_input(fd, work, revision, *, qbt_required):
+def install_input(fd, work, revision, binding_pin, *, qbt_required):
     """Called once under the private slot lock BEFORE any namespace/site/image effects.
     The admission file is an operator trust input, not a digest computed from the offer.
     One custody directory for the whole campaign. Never adopt or erase spent intents.
     """
     binding=read_private(fd,work.name+'.admission',1024)
+    need(sha(binding)==binding_pin,'prior-policy-admission')  # independently retained at admission, not TOFU
     try:pin=json.loads(binding)['approvedPolicySha256']
     except (KeyError,ValueError,TypeError):raise Refusal('prior-policy-admission') from None
     need(isinstance(pin,str) and receipt(work,revision,pin)==binding,'prior-policy-admission')

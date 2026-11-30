@@ -108,20 +108,20 @@ def publish_component(work,label,prior,rev,p,store,mail_tree,issuer,frozen,w,cus
     born(work/(label+'.component-witness'),record);return sha(record)
 
 
-def inside(b,pw,work,rev,outer):
+def inside(b,pw,work,rev,outer,binding_pin):
     need(os.getpid()==1 and os.getuid()==0 and os.geteuid()==0 and len(outer.split(','))==4 and
          all(a!=b for a,b in zip(namespaces().split(','),outer.split(','))) and
          all(int(row.split()[1])!=0 for row in Path('/proc/self/uid_map').read_text().splitlines()) and
          git('rev-parse','HEAD')==rev and not os.path.lexists(work),'mapped-isolation');scope()
     os.umask(0o077);os.sched_setaffinity(0,sorted(os.sched_getaffinity(0))[:4])
     with slot_custody(work) as custody, ExitStack() as lifetime:
-        component_lifecycle(b,pw,work,rev,custody,lifetime)
+        component_lifecycle(b,pw,work,rev,custody,lifetime,binding_pin)
 
 
-def component_lifecycle(b,pw,work,rev,custody,lifetime):
+def component_lifecycle(b,pw,work,rev,custody,lifetime,binding_pin):
     stage('public-closure');source_closure();public_tree(b);ids=dict(l.split('\t') for l in (b/'images.tsv').read_text().splitlines())
     stage('install-policy-admission')
-    approved,policy=install_input(custody,work,rev,qbt_required='qbt-legal' in (b/'site-policy.list').read_text().splitlines())
+    approved,policy=install_input(custody,work,rev,binding_pin,qbt_required='qbt-legal' in (b/'site-policy.list').read_text().splitlines())
     stage('private-namespaces');isolate(pw)
     intent=work/'component-only.intent';born(intent,('seafile-v4-native-component-only\n'+rev+'\n'+BUNDLE+'\n'+approved+'\n').encode())
     engine=Engine(b,work);stage('local-images-and-networks');engine.load(ids)
@@ -206,10 +206,11 @@ def run_phases(work,rev,lifetime,engine,approved,p,creds,native):
 def main():
     import resource
     resource.setrlimit(resource.RLIMIT_CORE,(0,0));need(__debug__ and len(sys.argv)>=6,'usage');op,rev,*args=sys.argv[1:];b,pw,work=map(Path,args[:3]);tail=args[3:]
+    fresh_args=len(tail)>=3 and tail[:2]==['--fresh-slot-approved','--admission-sha256'] and re.fullmatch('[0-9a-f]{64}',tail[2])
     if op=='_component':
-        need(len(tail)==2 and tail[0]=='--fresh-slot-approved','inside-arguments');inside(b,pw,work,rev,tail[1]);return
+        need(fresh_args and len(tail)==4,'inside-arguments');inside(b,pw,work,rev,tail[3],tail[2]);return
     need((op=='admit' and len(tail)==2 and tail[0]=='--approved-policy-sha256') or
-         (op=='fresh' and tail==['--fresh-slot-approved']),'operation')
+         (op=='fresh' and fresh_args and len(tail)==3),'operation')
     binding=receipt(work,rev,tail[1]) if op=='admit' else None
     stage('read-only-admission');admit(b,pw,work,rev)
     if op=='admit':sys.stdout.buffer.write(binding);return
