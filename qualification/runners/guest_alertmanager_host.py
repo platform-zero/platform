@@ -100,11 +100,15 @@ def original_pin(site,actors,witness):
     return sha(record(['guest-alertmanager-silence-v1',site,sha(witness),*[[r,actors[r]['subject'],actors[r]['login'],actors[r]['email'],actors[r]['firstUseSha256']] for r in ROLES]]))
 
 def get_actors(root,b):
-    actors={}
+    actors={}; factors=set(); sitepin=sha(record(b))
     for r,a in b['actors'].items():
-        raw=private(root/(r+'.identity')); need(raw==record({'actor':a,'siteSha256':sha(record(b)),
-            'firstUseIntentSha256':sha(private(root/(r+'.first-use.intent'))),
-            'factorPins':[sha(private(root/(r+s))) for s in ('.replacement','.totp')]}))
+        intent=private(root/(r+'.first-use.intent')); digest=sha(intent)
+        need(intent==record({'actor':a,'siteSha256':sitepin,'action':'first-use-once'}) and private(root/(r+'.redeem.intent'))==digest.encode())
+        password=private(root/(r+'.replacement')); seed=private(root/(r+'.totp'))
+        need(re.fullmatch(HEX,password) and re.fullmatch(rb'[A-Z2-7]{16,128}',seed) and password not in factors and seed not in factors)
+        factors.update((password,seed))
+        raw=private(root/(r+'.identity')); need(raw==record({'actor':a,'siteSha256':sitepin,
+            'firstUseIntentSha256':digest,'factorPins':[sha(password),sha(seed)]}))
         actors[r]=dict(a,firstUseSha256=sha(raw))
     return actors
 
@@ -128,6 +132,7 @@ def enroll(root,b,initial,identity,trust,module,browser,mail):
         actor=b['actors'][role]; mailbox=actor['login']+'@p0.home.arpa'
         intent=save(root/(role+'.first-use.intent'),record({'actor':actor,'siteSha256':sha(record(b)),'action':'first-use-once'}))
         old,reader=vals[2*index:2*index+2]; replacement=secrets.token_hex(32); need(replacement.encode() not in vals)
+        if index: need(replacement.encode()!=private(root/'operator.replacement'))
         save(root/(role+'.replacement'),replacement.encode())
         with mail._inbox(ca,leaf,reader,mailbox) as box, identity.browser_pipe(module,browser,'login') as pipe:
             # The selected stock account-console flow submits both required actions,
@@ -135,7 +140,9 @@ def enroll(root,b,initial,identity,trust,module,browser,mail):
             pipe.send({'username':actor['login'],'email':actor['email'],'password':old.decode(),
                 'replacement':replacement,'verifyDelivery':True})
             prompt=pipe.receive(130); need(set(prompt)=={'seed'} and re.fullmatch(identity.SEED,prompt['seed']))
-            seed=prompt['seed']; save(root/(role+'.totp'),seed.encode())
+            seed=prompt['seed']
+            if index: need(seed.encode()!=private(root/'operator.totp'))
+            save(root/(role+'.totp'),seed.encode())
             pipe.send({'otp':identity.browser_helper().totp(seed,'sha256')})
             need(pipe.receive(125)=={'verificationPrompt':True})
             save(root/(role+'.redeem.intent'),intent.encode())

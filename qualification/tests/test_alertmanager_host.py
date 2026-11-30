@@ -45,8 +45,8 @@ class Host(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup); self.tmp=Path(self.tmp.name)
         self.root=self.tmp/'vm/alertmanager';self.root.parent.mkdir();self.site=self.tmp/'synthetic-site';self.site.mkdir(); self.notice=self.tmp/'notice';self.notice.write_text('offline notice only\n');self.pol=host.sha(transport.policy(self.notice,alerts=True))
         self.case=host.save(self.tmp/'case-intent.json',host.record({'case':host.KEY,'policySha256':self.pol,'mode':'scoped-appliance-browser','origin':'https://alerts.p0.home.arpa/'}))
-    def producer(self,phase,ok=True):
-        r=subprocess.run(['bash','-c',SYNTHETIC,'offline',RUN/'guest_alertmanager_native.sh',self.site,phase,self.case,SUB[0],self.pol,SUB[1],'d'*64],capture_output=True,timeout=10)
+    def producer(self,phase,ok=True,daemon=SYNTHETIC):
+        r=subprocess.run(['bash','-c',daemon,'offline',RUN/'guest_alertmanager_native.sh',self.site,phase,self.case,SUB[0],self.pol,SUB[1],'d'*64],capture_output=True,timeout=10)
         self.assertEqual(r.returncode==0,ok);return r.stdout
     def frame(self,native,first):
         prefix=('\n'.join([SUB[0],self.pol,'b'*64,'c'*64,'d'*64])+'\n').encode(); people=('\n'.join(SUB[1:3])+'\n').encode()
@@ -123,6 +123,13 @@ class Host(unittest.TestCase):
                 self.assertIn('live admission held',out.getvalue());self.assertFalse(target.exists())
                 with self.assertRaises(Exception):runner['appliance_browser'](['--execute-appliance-browser',*argv[1:]])
                 self.assertFalse(target.exists())
+
+    def test_lost_native_ack_is_never_reissued(self):
+        lost=SYNTHETIC.replace('>> "$site/attempts";', '>> "$site/attempts"; return 1;')
+        self.assertNotEqual(lost,SYNTHETIC);self.producer('first-use',False,lost)
+        self.assertTrue((self.site/'alertmanager-qualification/create.intent').is_file())
+        self.producer('first-use',False);self.producer('reboot',False);self.producer('restore',False)
+        self.assertEqual(len((self.site/'attempts').read_bytes().splitlines()),1)
 
     def test_missing_or_foreign_native_never_spends_first_use(self):
         native=self.producer('first-use');first=self.frame(native,True);faults=[first.replace(native,b''),first.replace(native.splitlines()[1],b'0'*64),
