@@ -31,7 +31,8 @@ def run():
                 sp.run(args,cwd=cwd,env=env,stdin=sp.DEVNULL,stdout=log,stderr=sp.STDOUT,timeout=timeout,check=True)
             b.need(not any_vm(),'VM slot occupied')
             cmd(['git','worktree','add','--detach',src,q['rev']],cfg['repo'],90)
-            qdir=src/'qualification';cmd(['./gradlew','--offline','--console=plain','installDist'],qdir,900)
+            qdir=src/'qualification';cmd(['./gradlew','--offline','--no-daemon','--max-workers=2','--console=plain',
+                '-Dorg.gradle.jvmargs=-Xmx4g','-Pkotlin.compiler.execution.strategy=in-process','installDist'],qdir,900)
             cli=qdir/'build/install/p0-v3-acceptance/bin/p0-v3-acceptance';image=Path(q['image']);b.need(sha(image)==q['sha'],'release pin mismatch')
             args=[qdir/'cases/manifest.json',q['lane']+'--workflow--web--browser',image,q['sha'],case,cfg['browser'],cfg['browserpin'],cfg['playwright'],cfg['notice']]
             cmd([cli,'check-appliance-browser-case',*args,'--no-effects'],src,600)
