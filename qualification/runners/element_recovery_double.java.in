@@ -1,0 +1,134 @@
+// Compiled ONLY in a temporary directory, with the proposed login methods inserted below.
+// No Playwright, keys, filesystem custody, network or browser. Unknown effects fail the test.
+import java.net.URI;
+import java.util.*;
+import java.util.regex.Pattern;
+
+class ElementRecoveryDouble {
+    static final String ELEMENT="https://element.invalid", KC_HOST="kc.invalid", SERVER="test.invalid";
+    static String phase, role, scenario;
+    static JsonObject state;
+    static Page page;
+    static int creates, fills, opened;
+    static boolean durableAttempt;
+    static final class JsonObject extends HashMap<String,Object> {
+        JsonObject getAsJsonObject(String k){return (JsonObject)super.get(k);}
+        Value get(String k){return new Value(super.get(k));}
+        boolean has(String k){return containsKey(k);}
+        void addProperty(String k,Object v){put(k,v);}
+    }
+    record Value(Object v) {
+        String getAsString(){return (String)v;} boolean getAsBoolean(){return (boolean)v;}
+    }
+    static void require(boolean ok){if(!ok)throw new IllegalStateException();} // probe's guard
+    static void verify(boolean ok){if(!ok)throw new AssertionError(scenario);}
+    static JsonObject user(){return state.getAsJsonObject("users").getAsJsonObject(role);}
+    static void save(){
+        if(user().has("keyCreationAttempted") && scenario.equals("intent-not-saved"))throw new IllegalStateException();
+        durableAttempt=user().has("keyCreationAttempted");
+    }
+    static String freshOtp(JsonObject ignored){return "dummy";}
+    static String elementHost(){return URI.create(ELEMENT).getHost();}
+    enum AriaRole {BUTTON}
+    static class Browser {Page newPage(){opened++;return page;}}
+    static Browser context(Browser b){return b;}
+    static class Page {
+        String url; boolean authenticated, used;
+        String url(){return url;}
+        void navigate(String unused){url="https://"+KC_HOST;}
+        void setDefaultTimeout(int ignored){} void waitForTimeout(int ignored){}
+        void waitForURL(java.util.function.Predicate<String> predicate){require(predicate.test(url));}
+        void waitForFunction(String js,Object arg){
+            if(arg instanceof Map<?,?> args){
+                verify(js.contains("getUserId()") && args.get("server").equals(SERVER));
+                require(authenticated && !scenario.equals("foreign-mxid") && args.get("who").equals(role));
+            }
+        }
+        static class GetByRoleOptions {
+            Object name; GetByRoleOptions setName(Object n){name=n;return this;}
+            GetByRoleOptions setExact(boolean v){return this;}
+        }
+        Locator getByRole(AriaRole r,GetByRoleOptions o){return new Locator(o.name);}
+        Locator locator(String selector){return new Locator(selector);}
+        Locator getByText(Pattern text){return new Locator(text);}
+    }
+    static class TimeoutError extends RuntimeException {}
+    static class Locator {
+        static class GetByRoleOptions extends Page.GetByRoleOptions {}
+        Object target; Locator(Object t){target=t;}
+        Locator getByRole(AriaRole r,Page.GetByRoleOptions o){verify(target.equals(".mx_Dialog"));return new Locator(o.name);}
+        Locator first(){return this;} Locator last(){return this;}
+        Locator getByText(Pattern text){return new Locator("display");}
+        int count(){
+            if(target instanceof Pattern p){
+                String prompt=switch(scenario){case "mixed-setup"->"Create recovery key";
+                    case "late-setup"->page.used?"Finish set up":"";default->"";};
+                return p.matcher(prompt).matches()?1:0;
+            }
+            return switch(target.toString()){
+                case "input[name=password-new]"->scenario.equals("password-setup")?1:0;
+                case "input[name=totpSecret]"->scenario.equals("totp-setup")?1:0;
+                case "Not now"->scenario.equals("dismiss-setup")?1:0; default->throw new AssertionError(target);
+            };
+        }
+        void waitFor(){if(target.equals("display") && scenario.equals("display-timeout") ||
+            target.equals("Use recovery key") && scenario.equals("create-only"))throw new TimeoutError();}
+        String innerText(){verify(target.equals("display"));return "A".repeat(48);}
+        String inputValue(){throw new AssertionError("read enrollment secret");}
+        void fill(String value){
+            switch(target.toString()){
+                case "#username"->verify(value.equals(role));
+                case "#password", "input[name=otp]"->verify(value.equals("dummy"));
+                case ".mx_Dialog [title='Recovery key']"->{verify(value.equals(role+"-dummy"));fills++;}
+                case ".mx_Dialog input:visible,.mx_Dialog textarea:visible"->verify(value.equals("A".repeat(48)));
+                default->throw new AssertionError("unexpected fill: "+target);
+            }
+        }
+        void click(){
+            switch(target.toString()){
+                case "#kc-login", "Continue", "Done", "Finish set up"->{}
+                case "Close dialog"->{if(scenario.equals("close-timeout"))throw new TimeoutError();}
+                case "input[type=submit],button[type=submit]"->{
+                    page.url=scenario.equals("unrecognized-consent")?"https://mas.invalid":ELEMENT;page.authenticated=true;
+                }
+                case "Use recovery key"->page.used=true;
+                case "Create recovery key"->{verify(durableAttempt && !user().has("recoveryKey"));creates++;}
+                default->throw new AssertionError("unexpected click: "+target);
+            }
+        }
+    }
+
+    // PATCHED_LOGIN_METHODS
+
+    static void init(String name,String who,boolean withKey){
+        role=who;scenario=name;creates=fills=opened=0;durableAttempt=false;page=new Page();
+        state=new JsonObject();JsonObject users=new JsonObject();state.put("users",users);
+        for(String r:List.of("owner","reader")){
+            JsonObject u=new JsonObject();users.put(r,u);u.put("changed",true);u.put("enrolled",true);
+            u.put("totpSecret","dummy");u.put("password","dummy");if(withKey)u.put("recoveryKey",r+"-dummy");
+        }
+    }
+    static void reject(boolean recoveryOnly)throws Exception{
+        try{qualifiedLogin(new Browser(),role,recoveryOnly);}catch(TimeoutError | IllegalStateException expected){return;}
+        throw new AssertionError("unexpected success: "+scenario);
+    }
+    public static void main(String[] args)throws Exception{
+        init("install","owner",false);qualifiedLogin(new Browser(),role,false);
+        verify(creates==1 && user().has("recoveryKey"));
+        init("intent-not-saved","owner",false);reject(false);verify(creates==0 && !durableAttempt);
+        for(String fail:List.of("display-timeout","close-timeout")){
+            init(fail,"owner",false);reject(false);verify(creates==1 && durableAttempt && !user().has("recoveryKey"));
+            reject(false);verify(creates==1 && opened==1); // same invocation, uncertain first attempt
+        }
+        for(String who:List.of("owner","reader")){
+            init("recover",who,true);qualifiedLogin(new Browser(),who,true);verify(creates==0 && fills==1);
+            for(String fail:List.of("password-setup","totp-setup","unrecognized-consent","foreign-mxid","create-only","mixed-setup","late-setup")){
+                init(fail,who,true);reject(true);verify(creates==0 && fills==0);
+            }
+            init("not-enrolled",who,true);user().put("enrolled",false);reject(true);verify(creates==0 && fills==0);
+            init("dismiss-setup",who,true);reject(true);verify(creates==0 && fills==1);
+            init("missing-original",who,false);state.put("elementRecoveryKey","other-dummy");
+            reject(true);verify(opened==0 && creates==0);
+        }
+    }
+}
