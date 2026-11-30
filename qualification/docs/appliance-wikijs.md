@@ -20,11 +20,22 @@ Local case: `/mnt/media/p0-wq.kpbuYjYu/case/` (do not resume). The original publ
 
 A fresh, loopback-only native fixture using the selected Wiki.js, PostgreSQL, Keycloak, Caddy and Stalwart images completed the stock three-actor browser workflow with private email redemption, phrase-only discovery, one edit, matching history, nonmember refusal and anonymous denial. The runtime can truncate **only the derived `pageTree`**, as required by the pinned navigation rebuild job. The browser distinguishes the literal stock login icon class from protected text. Ten synthetic controls passed separately. This was neither a VM run nor a cold restore. The canonical rebuild (read-only `fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f`) passed `qemu-img check`; its non-image bundle matched the component candidate. Only that image is admitted for the next invocation.
 
+## Second appliance invocation — INSTALL linked, REBOOT stopped
+
+Attempt 2 linked INSTALL: all three first uses, neutral home, the two-member procedure and history, both denials, native settlement, clean shutdown and fsck. The no-policy reboot reached the relay and read-only phase intent; its last bounded operation was `member-a-otp`. That was a request to custody, not evidence of an OTP POST, an accepted code, a committed callback, or an existing home. Member B was not entered. There is no reboot or restore result; the independent reviewer refused qualification. The site must not be resumed.
+
+The old recovery driver asked for the short-lived OTP before the issuer form was ready, and sampled URL/cookies after callback headers without waiting for the landing document. Also, the first home read navigated again instead of inspecting the landing. The synthetic controls distinguish these timing windows; they do **not** determine which, if any, stopped attempt 2. The recovery driver now admits the visible OTP field and exact issuer document/action **before** requesting the code, rechecks them at submit, and allows one POST only. It observes the POST status class and state-bound callback separately from the member's redirected 200 document, DOM commit and wiki cookie. A reads the search UI, title, exact unlinked neutral body on that same landing. A missing step stops the phase; waits do not repeat a navigation or submit.
+
+The updated three-phase component uses the actual browser worker, one new disposable site, new processes/contexts for each browser phase, the original three actors, and unchanged stock services throughout. Only INSTALL receives commissioning secrets. The two later phases require the original history pin; neither can enroll, redeem, or mutate content. All three component phases passed. The synthetic suite passed 10 tests (including delayed OTP readiness, delayed return commit, refused OTP action, OTP re-prompt with no retry, absent JWT and changed home). Three host custody/diagnostic controls passed. This exercises the browser's reboot/restore **paths**, not a boot, a disk restore, or an appliance receipt.
+
 ## Run the isolated controls
 
 ```sh
 # From repository root, as the unprivileged test owner; local pinned tools only.
 image/tests/run-wikijs-content.sh /absolute/path/to/node_modules/playwright /usr/lib/chromium/chromium
+python3 -B -m unittest discover -s qualification/runners -p test_wikijs_appliance.py
+# Heavy: coordinator component slot only, unprivileged owner, pinned public bundle.
+image/tests/private-browser-wikijs/run-component.sh /absolute/path/to/candidate/bundle /absolute/path/to/node_modules/playwright
 node --test image/tests/test-wikijs-auth.cjs
 python3 -B -m unittest discover -s qualification/runners -p test_guest_owner_mail.py
 image/tests/test-site-commission.sh

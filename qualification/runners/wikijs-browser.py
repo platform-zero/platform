@@ -26,8 +26,20 @@ PHASES = ('install','reboot','restore')
 OTP_STAGES = {'otp-before-submit','otp-return-2xx','otp-return-3xx','otp-return-4xx','otp-return-5xx','otp-return-other',
               'await-verify-location','await-verify-heading','await-verify-recipient'}
 
-REFUSAL_STAGES = {'callback-302','callback-403','callback-500','callback-other','admission-no-session','admission-message',
-                  'check-discovery','check-discovery-body','check-known','check-known-body'}
+RECOVERY_OTP_STAGES = {'await-original-otp-form','await-original-otp-action','original-otp-form-ready','original-otp-routed',
+                       *('original-otp-return-'+k for k in ('2xx','3xx','4xx','5xx','other'))}
+RETURN_STAGES = {'callback-302','callback-403','callback-500','callback-other','return-committed'}
+HOME_STAGES = {'await-home-title','await-home-body','neutral-home-read'}
+DENIAL_STAGES = {'check-discovery','check-discovery-body','check-known','check-known-body'}
+
+def observation_labels(role, first):
+    if role == 'anonymous': return DENIAL_STAGES
+    if role not in ROLES: return set()
+    labels = RETURN_STAGES | (OTP_STAGES if first else RECOVERY_OTP_STAGES)
+    if role == 'nonmember': return labels | DENIAL_STAGES | {'admission-no-session','admission-message'}
+    labels |= {'home-response','member-session'}
+    if role == 'member-a': labels |= HOME_STAGES | (set() if first else {'await-home-search'})
+    return labels
 
 def need(ok):
     if not ok: raise ValueError('wiki appliance contract refused')
@@ -103,8 +115,7 @@ def worker(phase,root,policy,module,elf,browserpin):
                     if set(msg)=={'enter'}:
                         role=msg['enter'];need(role==[*ROLES,'anonymous'][len(entered)]);entered.append(role);stage=role+'-entry';continue
                     if set(msg)=={'role','observed'}:
-                        need(msg['role']==role and ((first and role in ROLES and msg['observed'] in OTP_STAGES) or
-                             (role in ('nonmember','anonymous') and msg['observed'] in REFUSAL_STAGES)))
+                        need(msg['role']==role and msg['observed'] in observation_labels(role, first))
                         stage=role+'-'+msg['observed'];continue
                     if set(msg)=={'intent'}:
                         a=msg['intent'];need(first and a in ACTIONS-intents and private(root/(a+'.intent'))==f'wiki-install-v1\n{a}\n'.encode());intents.add(a);stage=a;pipe.send({'ok':True});continue
@@ -135,8 +146,8 @@ def worker(phase,root,policy,module,elf,browserpin):
         save(root/(phase+'.result.json'), record({'phase':phase,'intentSha256':sha(intent),'originalOracle':observed,'checked':['neutral-home','two-original-authors','unlinked-search','verified-nonmember-admission-denied','anonymous-denied']}));checks(root,phase,sitepin)
     except BaseException:
         # Never emit raw URLs, errors, credentials, mail or UI in diagnostics.
-        allowed={'tls','entry','anonymous-entry',*ACTIONS}|{r+'-'+s for r in ROLES for s in OTP_STAGES|{'entry','password','replacement','enroll','otp','link'}}
-        allowed |= {r+'-'+s for r in ('nonmember','anonymous') for s in REFUSAL_STAGES}
+        allowed={'tls','entry','anonymous-entry',*ACTIONS}|{r+'-'+s for r in ROLES for s in {'entry','password','replacement','enroll','otp','link'}}
+        allowed |= {r+'-'+s for r in (*ROLES, 'anonymous') for s in observation_labels(r, first)}
         save(root/(phase+'.stop'),(stage if stage in allowed else 'journey').encode());raise
 
 if __name__=='__main__':

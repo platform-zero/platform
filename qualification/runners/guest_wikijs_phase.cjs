@@ -22,7 +22,7 @@ async function wikiPhase({phase, withPage, custody, journal, originalPin}) {
     });
   }
   const pin = await actor('member-a', async a => {
-    await content.home(a, first ? journal : null);
+    await content.home(a, first ? journal : null, label=>custody.observe?.('member-a',label));
     if (first) await content.publish(a, journal);
     const bPin = await actor('member-b', async b => {
       if (first) await content.improve(b, journal);

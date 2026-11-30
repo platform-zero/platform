@@ -39,18 +39,22 @@ async function signIn(page, role, phase, custody, journal) {
   const state=authorization(page.url());
   // Arm one exact form action at a time. Route *all* frame form POSTs and
   // intercept them before a secret leaves the browser; forbid unsolicited POSTs.
-  let armed=null;
+  let armed=null, originalAction=null;
+  const observe=label=>custody.observe?.(role,label);
+  const nav=(r,method)=>r.request().isNavigationRequest() && r.request().frame()===page.mainFrame() && r.request().method()===method;
+  const homeURL=url=>[wiki+'/',wiki+'/en/home'].includes(url);
   const forms=async route=>{
     const req=route.request();
     if (req.method()==='GET') return route.fallback();
     if (req.method()!=='POST' || req.url()!==armed || req.frame()!==page.mainFrame()) return route.abort();
+    if (originalAction && armed===originalAction) observe('original-otp-routed');
     armed=null; return route.fallback();
   };
   await page.route(auth+'/**',forms);
-  const submit=async(sel,type,exec,values)=>{
-    const doc = parsed(page.url());
+  const submit=async(sel,type,exec,values,anchor=page.url(),target=null)=>{
+    const doc = parsed(anchor);
     need(doc.origin === auth && doc.pathname.startsWith(realm + '/') && one(doc.searchParams,'client_id','wikijs'));
-    await nativeSubmit(page,sel,doc.href,url=>actionURL(url,type,exec),values,url=>{need(!armed); armed=url; custody.armForm?.(role,url);});
+    await nativeSubmit(page,sel,doc.href,url=>actionURL(url,type,exec) && (!target || url===target),values,url=>{need(!armed); armed=url; custody.armForm?.(role,url);});
     need(armed===null);
   };
   try {
@@ -95,31 +99,58 @@ async function signIn(page, role, phase, custody, journal) {
       custody.observe?.(role,'await-verify-recipient');
       await page.locator('p.instruction').filter({hasText:'has been sent to your address '+mail}).waitFor();
     }
-    const finish=async()=>{
-      if (first) {
-        // Returned only after the parent's single-message, original-subject,
-        // recipient and private IMAPS checks; never resend on a timeout.
-        const link=await custody.verificationLink(role);
-        need(actionURL(link,'action-token') && new URL(link).searchParams.getAll('key').length===1);
-        await journal(role+'-redeem'); await page.goto(link,{waitUntil:'domcontentloaded'});
-      } else {
-        const otp=await custody.originalTotp(role); need(/^\d{6}$/.test(otp));
-        await submit('#kc-otp-login-form','authenticate',null,{otp});
-      }
-    };
-    const [response]=await Promise.all([page.waitForResponse(r=>r.request().isNavigationRequest() &&
-      r.request().frame()===page.mainFrame() && r.request().method()==='GET' && r.url().startsWith(callback+'?')),finish()]);
-    if (role==='nonmember') custody.observe?.(role,'callback-'+([302,403,500].includes(response.status())?response.status():'other'));
-    returned(response.url(),state);
+    let finish;
+    if (first) {
+      // Arm the response observers only after private mail admission, just
+      // before the single redemption. No resend or second navigation.
+      const link=await custody.verificationLink(role);
+      need(actionURL(link,'action-token') && new URL(link).searchParams.getAll('key').length===1);
+      await journal(role+'-redeem'); finish=()=>page.goto(link,{waitUntil:'domcontentloaded'});
+    } else {
+      const sel='#kc-otp-login-form', form=page.locator(sel);
+      observe('await-original-otp-form');
+      await form.locator('input[name=otp]').waitFor({state:'visible'});
+      observe('await-original-otp-action');
+      await page.waitForURL(u=>actionURL(u.href,'authenticate'),{waitUntil:'domcontentloaded'});
+      const [anchor,action]=await form.evaluate(f=>{
+        const fields=f.querySelectorAll('input[name=otp]');
+        if (fields.length!==1 || fields[0].form!==f || fields[0].disabled || fields[0].readOnly ||
+            !fields[0].getClientRects().length || f.method!=='post' || !['','_self'].includes(f.target)) return [];
+        return [f.ownerDocument.URL,f.action];
+      });
+      need(anchor && action && actionURL(anchor,'authenticate') && actionURL(action,'authenticate'));
+      originalAction=action;
+      observe('original-otp-form-ready');
+      const otp=await custody.originalTotp(role); need(/^\d{6}$/.test(otp));
+      finish=()=>Promise.all([page.waitForResponse(r=>nav(r,'POST') && r.url()===originalAction).then(r=>{
+        const kind=Math.floor(r.status()/100);
+        observe([2,3,4,5].includes(kind)?'original-otp-return-'+kind+'xx':'original-otp-return-other');
+      }), submit(sel,'authenticate',null,{otp},anchor,originalAction)]);
+    }
+    const member=role!=='nonmember';
+    // Response headers, a committed document, the session cookie and rendered
+    // content are distinct witnesses. Register before the one-time action.
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>nav(r,'GET') && r.url().startsWith(callback+'?')).then(r=>{
+        returned(r.url(),state);
+        observe('callback-'+([302,403,500].includes(r.status())?r.status():'other'));
+        need(r.status()===(member?302:403)); return r;
+      }),
+      member && page.waitForResponse(r=>nav(r,'GET') && homeURL(r.url()) &&
+        r.request().redirectedFrom()?.url().startsWith(callback+'?')).then(r=>{need(r.status()===200);observe('home-response');}),
+      finish()]);
+    await page.waitForURL(u=>member?homeURL(u.href):u.href===response.url(),{waitUntil:'domcontentloaded'});
+    observe('return-committed');
     const jwt=(await page.context().cookies(wiki)).filter(c=>c.name==='jwt');
-    if (role==='nonmember') {
-      need(response.status()===403 && page.url()===response.url() && !jwt.length);
+    if (!member) {
+      need(!jwt.length);
       custody.observe?.(role,'admission-no-session');
       await page.getByText('Handbook membership required',{exact:true}).waitFor();
       custody.observe?.(role,'admission-message');
       return 'wiki-admission-denied';
     }
-    need(response.status()===302 && [wiki+'/',wiki+'/en/home'].includes(page.url()) && jwt.length===1);
+    need(homeURL(page.url()) && jwt.length===1);
+    observe('member-session');
     return 'wiki-member-session';
   } finally { await page.unroute(auth+'/**',forms); }
 }

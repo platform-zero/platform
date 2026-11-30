@@ -97,7 +97,8 @@ test('missing home is a stop before publish, not a substitute page seed', async 
 test('home gets one separate install intent, neutral text and read-only readback', async () => {
   const f=fixture({emptyHome:true}); const dir=fs.mkdtempSync('/tmp/wiki-home-'); try {
     const a=await f.actor('writer'); await a.goto(origin+'/'); await ui.home(a,installJournal(dir,'install'));
-    await ui.home(await f.actor('reader'),null); assert.deepEqual(f.db.writes,['writer']);assert.deepEqual(fs.readdirSync(dir),['home.intent']);
+    const reader=await f.actor('reader');await reader.goto(origin+'/');await ui.home(reader,null);
+    assert.equal(f.db.audit.filter(([user])=>user==='reader').length,1);assert.deepEqual(f.db.writes,['writer']);assert.deepEqual(fs.readdirSync(dir),['home.intent']);
   } finally {await f.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
 test('ambiguous discovery never navigates to a guessed result', async () => {
@@ -127,11 +128,19 @@ test('authorization/callback reject downgrade, wrong client, duplicate code and 
   for(const url of [back+'&code=fake',back+'&iss=https://other.invalid',back.replace('/login/','/other/')]) assert.throws(()=>returned(url,'syntheticState'));
   assert.throws(()=>returned(back,'other'));
 });
-test('separate native forms, same-context first-use redemption, member return and verified admission refusal (synthetic)', async () => {
-  for(const [role,phase,login] of [['member-a','install','wikieditora'],['member-b','restore','wikieditorb'],['nonmember','install','wikivisitor']]) {
+test('one-time install and fresh recovery sign-ins distinguish OTP, callback, cookie, home and denial (synthetic)', async () => {
+  let original;
+  for(const [role,phase,mode='normal'] of [['member-a','install'],['member-a','reboot'],['member-a','restore'],['nonmember','install'],
+    ['member-a','restore','wrong-action'],['member-a','reboot','rejected'],['member-a','restore','no-jwt'],['member-a','reboot','wrong-home']]) {
+    const login=role==='member-a'?'wikieditora':'wikivisitor';
     const id=require('node:crypto').randomUUID(), intents=[], observed=[]; let signed=false, stage=0, enrollPosts=0;
     const first=phase==='install', isMember=role!=='nonmember', mail=login+'@p0.home.arpa';
-    const pass='f'.repeat(64), replacement='a'.repeat(64), seed='ABCDEFGHIJKLMNOP';
+    const replacement='a'.repeat(64), seed='ABCDEFGHIJKLMNOP';
+    const pass=first?'f'.repeat(64):original.password;
+    let page, recoveryPosts=0, codes=0, landings=0, callbackSeen, awaitForm, headersBeforeCommit=false;
+    const callbackHeaders=new Promise(ok=>{callbackSeen=()=>ok(true);});
+    const waitingForForm=new Promise(ok=>{awaitForm=()=>ok(true);});
+    const within=p=>Promise.race([p,new Promise(ok=>setTimeout(()=>ok(false),3000))]);
     const ctx=await browser.newContext({ignoreHTTPSErrors:false,extraHTTPHeaders:{'x-test-context':id}});
     const required=x=>issuer+'/login-actions/required-action?client_id=wikijs&execution='+x;
     const authn=issuer+'/login-actions/authenticate?client_id=wikijs';
@@ -143,14 +152,27 @@ test('separate native forms, same-context first-use redemption, member return an
       const at='https://'+req.headers.host+req.url;
       const go=url=>res.writeHead(302,{Location:url}).end();
       const html=s=>res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end(s);
-      if(at===origin+'/') return signed && isMember ? html('Welcome') : go(origin+'/login');
+      if(at===origin+'/') {
+        if(!signed || !isMember)return go(origin+'/login');
+        landings++;
+        // Callback headers arrive while the final main document cannot yet
+        // commit. A header event alone must not admit a session or a home.
+        if(!first && !await within(callbackHeaders))return res.writeHead(504).end();
+        return html(first?'Welcome':`<label>Search...<input></label><div class="headline">Member handbook</div><div class="contents">${mode==='wrong-home'?'Changed':'Welcome to the member handbook.'}</div>`);
+      }
       if(at===origin+'/login') return html(`<a href="/login/keycloak">Member sign-in</a>`);
       if(at===origin+'/login/keycloak') return go(authorize);
       if(at===authorize) return html(form('kc-form-login',authn,['username','password']));
+      if(at===issuer+'/fixture-form-ready' && req.method==='GET')return res.writeHead(await within(waitingForForm)?204:504).end();
       if(req.method==='POST') {
         let body=''; for await (const bytes of req) body+=bytes; const q=new URLSearchParams(body);
         if(at===authn && stage===0 && q.get('username')===login && q.get('password')===pass) {
-          stage++; return go(first?required('UPDATE_PASSWORD'):authn+'&otp=yes');
+          stage++;
+          if(first)return go(required('UPDATE_PASSWORD'));
+          // The response document becomes a native OTP form later, with a
+          // different history URL. Do not mint a short-lived code in advance.
+          const target=mode==='wrong-action'?origin+'/login':authn+'&execution=otp';
+          return html(`<div hidden id="later">${form('kc-otp-login-form',target,['otp'])}</div><script>fetch('${issuer}/fixture-form-ready').then(r=>{if(r.ok){history.replaceState(null,'',${JSON.stringify(authn+'&otp=yes')});later.hidden=false}})</script>`);
         }
         if(at===required('UPDATE_PASSWORD') && stage===1 && q.get('password-new')===replacement && q.get('password-confirm')===replacement) {stage++; return go(required('CONFIGURE_TOTP'));}
         if(at===required('CONFIGURE_TOTP')) {
@@ -162,7 +184,13 @@ test('separate native forms, same-context first-use redemption, member return an
             return html(prompt+`<script>setTimeout(()=>history.replaceState(null,'',${JSON.stringify(required('VERIFY_EMAIL'))}),120)</script>`);
           }
         }
-        if(at===authn && !first && stage===1 && q.get('otp')==='123456') {signed=true; return go(back);}
+        if(at===authn+'&execution=otp' && !first && stage===1) {
+          recoveryPosts++;
+          if(q.get('otp')!=='123456' || mode==='rejected') return html('Sign in required');
+          signed=true;
+          // Headers and form click finish BEFORE the scripted callback GET.
+          return html(`<script>setTimeout(()=>location.assign(${JSON.stringify(back)}),80)</script>`);
+        }
       }
       if(req.method==='GET') {
         if(at===required('UPDATE_PASSWORD') && stage===1) return html(form('kc-passwd-update-form',at,['password-new','password-confirm']));
@@ -170,22 +198,36 @@ test('separate native forms, same-context first-use redemption, member return an
         if(at===required('CONFIGURE_TOTP')+'&mode=manual' && stage===2) return html(form('kc-totp-settings-form',required('CONFIGURE_TOTP'),['totp'])+`<p id="kc-totp-secret-key">${seed}</p>`);
         if(at===required('VERIFY_EMAIL') && stage===3) return html(prompt);
         if(at===link && stage===3 && intents.includes(role+'-redeem')) {stage++; signed=true; return go(back);}
-        if(at===authn+'&otp=yes' && stage===1) return html(form('kc-otp-login-form',authn,['otp']));
-        if(at===back && signed && isMember) {res.setHeader('Set-Cookie','jwt=synthetic; Secure; Path=/'); return go(origin+'/');}
+        if(at===back && signed && isMember) {if(mode!=='no-jwt')res.setHeader('Set-Cookie','jwt=synthetic; Secure; Path=/'); return go(origin+'/');}
         if(at===back && signed && !isMember) return res.writeHead(403,{'Content-Type':'text/html'}).end('<span>Handbook membership required</span>');
         if(at===origin+live && signed && !isMember) return res.writeHead(403,{'Content-Type':'text/html'}).end('Unauthorized');
       }
       return res.writeHead(403).end();
     });
-    const custody={observe:(r,label)=>{assert.equal(r,role);observed.push(label);},password:r=>{assert.equal(r,role);return pass;},replacement:()=>replacement,enrollTotp:(r,s)=>{assert.equal(s,seed);return '123456';},
-      verificationLink:()=>link,originalTotp:()=>{assert.ok(!first);return '123456';}};
+    const custody={observe:(r,label)=>{assert.equal(r,role);observed.push(label);if(label==='await-original-otp-form')awaitForm();if(label==='callback-302'){headersBeforeCommit=page.url()!==origin+'/';callbackSeen();}},password:r=>{assert.equal(r,role);return pass;},replacement:()=>replacement,enrollTotp:(r,s)=>{assert.equal(s,seed);return '123456';},
+      verificationLink:()=>link,originalTotp:async()=>{codes++;assert.ok(!first && original.seed===seed);assert.ok(await page.locator('#kc-otp-login-form input[name=otp]').isVisible());assert.equal(page.url(),authn+'&otp=yes');return '123456';}};
     try {
-      const page=await ctx.newPage();page.setDefaultTimeout(3500);
-      assert.equal(await signIn(page,role,phase,custody,action=>intents.push(action)), isMember?'wiki-member-session':'wiki-admission-denied');
-      if (!isMember) await ui.denied(page);
+      page=await ctx.newPage();page.setDefaultTimeout(3500);page.setDefaultNavigationTimeout(3500);
+      const attempt=signIn(page,role,phase,custody,first?action=>intents.push(action):null);
+      if(['wrong-action','rejected','no-jwt'].includes(mode)) {
+        await assert.rejects(attempt);assert.ok(!observed.includes('member-session'));
+        assert.equal(observed.at(-1),{'wrong-action':'await-original-otp-action',rejected:'original-otp-return-2xx','no-jwt':'return-committed'}[mode]);
+      } else {
+        assert.equal(await attempt,isMember?'wiki-member-session':'wiki-admission-denied');
+        if (!isMember) await ui.denied(page);
+        if(first && isMember) original={password:replacement,seed};
+        if(!first){
+          const read=ui.home(page,null,label=>observed.push(label));
+          if(mode==='wrong-home')await assert.rejects(read,/wrong-neutral-home/);else await read;
+          assert.ok(headersBeforeCommit);assert.equal(landings,1); // no reload or substitution
+        }
+        assert.deepEqual(observed,[...(first?['otp-before-submit',isMember?'otp-return-2xx':'otp-return-3xx','await-verify-location','await-verify-heading','await-verify-recipient']:
+          ['await-original-otp-form','await-original-otp-action','original-otp-form-ready','original-otp-routed','original-otp-return-2xx']),
+          ...(isMember?['callback-302','home-response','return-committed','member-session']:['callback-403','return-committed','admission-no-session','admission-message']),
+          ...(first?[]:['await-home-search','await-home-title','await-home-body',...(mode==='wrong-home'?[]:['neutral-home-read'])])]);
+      }
       assert.deepEqual(intents,first?[role+'-first-use',role+'-redeem']:[]);
-      assert.equal(enrollPosts,first?1:0);
-      assert.deepEqual(observed,first?['otp-before-submit',isMember?'otp-return-2xx':'otp-return-3xx','await-verify-location','await-verify-heading','await-verify-recipient',...(isMember?[]:['callback-403','admission-no-session','admission-message'])]:[]);
+      assert.equal(enrollPosts,first?1:0);assert.equal(recoveryPosts,first || mode==='wrong-action'?0:1);assert.equal(codes,recoveryPosts);
     } finally {await ctx.close();handlers.delete(id);}
   }
 });
