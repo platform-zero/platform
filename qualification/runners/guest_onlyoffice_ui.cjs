@@ -48,7 +48,7 @@ async function upload(p,repo,bytes,spend,gate) {
   await shelf(p,repo,false,true);
   await p.locator('.dir-operation [aria-label="More operations"]').click();
   const [chooser]=await Promise.all([p.waitForEvent('filechooser'),p.getByText('Upload Files',exact).click()]);
-  await spend('upload');
+  gate.seed(bytes);await spend('upload');
   const [reply,target]=await Promise.all([
     p.waitForResponse(r=>matches(r,p,r.url(),'POST') && r.url().startsWith(FILES+'/seafhttp/upload-aj/')),
     p.waitForResponse(r=>matches(r,p,C.uploadLink(repo),'GET')).then(async r=>{

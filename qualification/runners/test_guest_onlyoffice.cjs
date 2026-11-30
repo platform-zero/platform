@@ -48,6 +48,15 @@ test('only one journal-armed private root grant/revocation to original Office ed
   assert.ok(d.write({...args,method:'DELETE',body:null,url:u}));d.done();
   for(const phase of ['reboot','restore'])assert.throws(()=>O.fileGate(phase,'author','grant-editor',repo,email).arm('grant-editor'));
 });
+test('signed upload URL cannot authorize a different file or a truncated body',()=>{
+  const seed=P.codec('seed',Buffer.alloc(0)),path=C.FILES+'/seafhttp/upload-aj/'+id(3);
+  const wire=Buffer.concat([Buffer.from('--boundary1\r\nContent-Disposition: form-data; name="file"; filename="Review.docx"\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n'),seed,Buffer.from('\r\n--boundary1--\r\n')]);
+  function attempt(bytes){const g=O.fileGate('install','author','upload',repo,actors.editor.email);g.seed(seed);g.arm('upload');g.uploadTarget(path);
+    return g.write({main:true,documentURL:C.FILES+'/library/'+repo+'/'+encodeURIComponent(O.LIB)+'/',method:'POST',url:path+'?ret-json=1',
+      proof:{type:'multipart/form-data; boundary=boundary1',entries:bytes&&[{bytes:bytes.toString('base64')}]}});}
+  assert.ok(attempt(wire));assert.equal(attempt(null),false);const changed=Buffer.from(wire);changed[wire.indexOf(seed)+3]^=1;
+  assert.equal(attempt(changed),false);assert.equal(attempt(wire.subarray(0,-4)),false);
+});
 function transport(bytes,link=url,uuid=fileUuid) {
   const r=(path,bytes)=>({path,bytes,status:200,redirected:false});return {
     nativeGet:async path=>r(path,Buffer.from(JSON.stringify(path.includes('/detail/')?{name:O.FILE,size:bytes.length,file_uuid:uuid}:link))),

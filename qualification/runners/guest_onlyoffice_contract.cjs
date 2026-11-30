@@ -92,23 +92,42 @@ function editorBoundary(repo) {
     }, ready() {need(!stopped && used);}, close() {stopped=true;}
   };
 }
+// Match complete multipart bytes, not just the destination returned by upload-link.
+// CDP may omit file entries. Absence/truncation is refusal BEFORE forwarding.
+function uploadBytes(proof, seed) {
+  if (!seed || !proof || !Array.isArray(proof.entries) || !proof.entries.length || proof.entries.length>16) return false;
+  const match=/^multipart\/form-data; boundary=([A-Za-z0-9-]{8,80})$/.exec(proof.type);
+  if (!match) return false;
+  const chunks=[];
+  for(const entry of proof.entries) {
+    if(!keys(entry,['bytes']) || typeof entry.bytes!=='string' || entry.bytes.length>16384) return false;
+    const b=Buffer.from(entry.bytes,'base64');if(b.toString('base64')!==entry.bytes)return false;chunks.push(b);
+  }
+  const sep='--'+match[1], body=Buffer.concat(chunks);
+  const part=Buffer.from(sep+'\r\nContent-Disposition: form-data; name="file"; filename="'+FILE+'"\r\n'+
+    'Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n');
+  const root=Buffer.from(sep+'\r\nContent-Disposition: form-data; name="parent_dir"\r\n\r\n/\r\n');
+  return ['', '\r\n'].some(end=>[[],[root]].some(prefix=>body.equals(Buffer.concat([...prefix,part,seed,Buffer.from('\r\n'+sep+'--'+end)]))));
+}
 // The session interceptor calls this before a Files business write (including
 // redirect hops). Unarmed, repeated, cross-role and recovery writes fail closed.
 function fileGate(phase,role,action,repo,email) {
   need(email==='officeeditor@p0.home.arpa');
-  const C=require('./guest_seafile_contract.cjs');let armed=false, used=false, refused=false, upload;
+  const C=require('./guest_seafile_contract.cjs');let armed=false, used=false, refused=false, upload, seed;
   return {
     arm(label) {need(phase==='install' && role==='author' && label===action && !armed && !used && !refused &&
       ['create','upload','grant-editor','revoke-editor'].includes(action));armed=true;},
+    seed(bytes) {need(phase==='install' && action==='upload' && role==='author' && !seed && !armed && !used &&
+      Buffer.isBuffer(bytes) && bytes.length>0 && bytes.length<=8192);seed=Buffer.from(bytes);},
     uploadTarget(raw) {
       need(armed && action==='upload' && !upload && typeof raw==='string' && raw.startsWith(FILES+'/seafhttp/upload-aj/') &&
         /^[a-f0-9-]{32,40}$/.test(raw.slice((FILES+'/seafhttp/upload-aj/').length)));upload=raw+'?ret-json=1';
     },
-    write({main,documentURL,url,method,body}) {
+    write({main,documentURL,url,method,body,proof}) {
       if (!armed || !main || used || refused) {refused=true;return false;}
       const atLibrary=repo && documentURL===FILES+'/library/'+encodeURIComponent(repo)+'/'+encodeURIComponent(LIB)+'/';
       let ok = action==='create' && documentURL===C.MINE && url===FILES+'/api2/repos/?from=web' && method==='POST' && body===JSON.stringify({name:LIB,passwd:''});
-      if (action==='upload') ok=atLibrary && method==='POST' && !!upload && url===upload;
+      if (action==='upload') ok=atLibrary && method==='POST' && !!upload && url===upload && uploadBytes(proof,seed);
       if (action==='grant-editor') ok=documentURL===C.MINE && method==='PUT' && url===C.grant(repo) && typeof body==='string' &&
         body.includes('name="permission"\r\n\r\nrw\r\n') && C.readerForm(body.replace('name="permission"\r\n\r\nrw\r\n','name="permission"\r\n\r\nr\r\n'),email);
       if (action==='revoke-editor') {

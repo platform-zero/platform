@@ -39,12 +39,12 @@ function actorSessions({browser,actors,custody,attachPausedTargets}) {
     // gateway response, native profile and all custody releases use this Office person.
     const edge=C.actorGate(s.role==='author'?'owner':'outsider',s.phase,C.LOGIN,actors.editor.email);
     let app=false,page,refused=false;
-    const policy=(u,m,t,main,body)=>{
+    const policy=(u,m,t,main,body,proof)=>{
       let ok=false;
       try {
         if(!app) ok=edge.policy(u,m,t,main,body); // no first-use path or business-write arm
         else if(m==='GET') ok=appHop(s,page.url(),u,m,t,main);
-        else if(u.origin===C.FILES && ['XHR','Fetch'].includes(t)) ok=s.fileGate.write({main,documentURL:page.url(),url:u.href,method:m,body});
+        else if(u.origin===C.FILES && ['XHR','Fetch'].includes(t)) ok=s.fileGate.write({main,documentURL:page.url(),url:u.href,method:m,body,proof});
       } finally {if(!ok && m!=='GET')refused=true;}
       return !!ok;
     };

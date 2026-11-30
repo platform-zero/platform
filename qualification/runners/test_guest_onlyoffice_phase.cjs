@@ -45,14 +45,16 @@ test('one fixture, two separately attributed edits, revocation, both signed-in d
   const response=(path,bytes)=>({status:200,path,redirected:false,bytes});
   const ownerTransport={nativeGet:async p=>response(p,Buffer.from(JSON.stringify(p.includes('/detail/')?
     {name:O.FILE,file_uuid:fileUuid,size:bytes.length}:signed))),transferGet:async p=>response(p,bytes)};
-  const written=(action,repoID,spend,url,method,body,beforeWrite)=>{
+  const written=(action,repoID,spend,url,method,body,beforeWrite,proof)=>{
     assert.equal(current.phase,'install');assert.equal(current.role,'author');assert.equal(current.repo,repoID);
     spend(action);assert.ok(fs.existsSync(path.join(root,'office-'+action+'.intent')));beforeWrite?.();
     const documentURL=action==='upload'?O.FILES+'/library/'+repo+'/'+encodeURIComponent(O.LIB)+'/':C.MINE;
-    assert.ok(current.fileGate.write({main:true,documentURL,url,method,body}));business.push(action);
+    assert.ok(current.fileGate.write({main:true,documentURL,url,method,body,proof}));business.push(action);
   };
   t.mock.method(U,'create',async(p,a,s)=>{assert.equal(a,actors.author);written('create',undefined,s,O.FILES+'/api2/repos/?from=web','POST',JSON.stringify({name:O.LIB,passwd:''}));return repo;});
-  t.mock.method(U,'upload',async(p,r,b,s,g)=>{const u=O.FILES+'/seafhttp/upload-aj/'+token;written('upload',repo,s,u+'?ret-json=1','POST',null,()=>g.uploadTarget(u));bytes=b;});
+  t.mock.method(U,'upload',async(p,r,b,s,g)=>{const u=O.FILES+'/seafhttp/upload-aj/'+token;g.seed(b);
+    const wire=Buffer.concat([Buffer.from('--abcdefgh\r\nContent-Disposition: form-data; name="file"; filename="Review.docx"\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n'),b,Buffer.from('\r\n--abcdefgh--')]);
+    written('upload',repo,s,u+'?ret-json=1','POST',null,()=>g.uploadTarget(u),{type:'multipart/form-data; boundary=abcdefgh',entries:[{bytes:wire.toString('base64')}]});bytes=b;});
   t.mock.method(U,'edit',async(p,r,shared,marker,s,b)=>{assert.equal(current.phase,'install');assert.equal(shared,grant);assert.equal(current.role,shared?'editor':'author');
     const a=current.action;s(a);assert.ok(fs.existsSync(path.join(root,'office-'+a+'.intent')));bytes=edited(bytes,marker);business.push(a);});
   t.mock.method(U,'changeShare',async(p,r,a,to,s)=>{assert.notEqual(to,grant);assert.equal(a,actors.editor);assert.equal(r,repo);
