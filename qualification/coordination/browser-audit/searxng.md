@@ -16,7 +16,7 @@
 
 **Outstanding:**
 
-- `shared harness` — `guest_searxng.cjs:run` checks GET status/headers/no `article h3`; POST only status/headers. Both accept plain-text result bytes and `DENIED` includes 404. Coordinator: require direct 403 at each exact URL, non-download text representation and a bounded body check for the two observed titles/fixture URLs before discarding it. Keep POST `redirect:'error'`; emit only checked statuses. Match `guest_searxng.py:STATUSES` in structured readback. Extract these predicates for direct testing. Preserve JS helper exports used by the Seafile runners; review/update `image/test-private-browser-transport.py:SEARCH_CODE`, its `appliance_keycloak_case.py:HOST_CODE` pin (Keycloak/search/Wiki executor) and affected case closures together. No shared file/pin edited.
+- `shared harness` — `guest_searxng.cjs:run` checks GET status/headers/no `article h3`; POST only status/headers. Both accept plain-text result bytes and `DENIED` includes 404. See the tested proposal below; the committed helpers and release wiring are unchanged.
 - `missing fixture/identity` — no original signed-in non-group actor in the owner-mail policy. Anonymous redirect and owner format denial do not prove a nonmember gets Caddy's 403. For that broader claim the identity/fixture owner would need a separately verified unentitled subject with recovery custody; no borrowing another roster or widening permissions.
 - `needs live evidence` — only an independently authorized fresh lifecycle on the exact current image and reviewed closure could qualify it. Native/API and historical QClient remain separate claims.
 
@@ -30,7 +30,13 @@ node image/tests/private-browser-searxng/test-account-sso.cjs
 python3 -B image/tests/private-browser-searxng/test-integration.py Integration.test_every_first_party_executable_is_pinned Integration.test_search_wait_observes_serving_jobs_on_every_handoff_mail_only_on_first_use Integration.test_actual_compiler_adapter_authorities_and_group -v
 # 3 passed: closure, handoff readiness, r10 route contract.
 node --test image/tests/private-browser-searxng/audit-csv-refusal.cjs
-# exit 1 (intentional reproducer): clean 403 passed; GET/POST 403 with result bytes and POST 404 each failed with “Missing expected rejection”.
+# Current unpatched baseline, expanded controls: exit 1 (11 passed / 32 failed, including GET/POST result disclosure and missing endpoints).
+bash image/tests/private-browser-searxng/check-csv-proposal.sh
+# Fresh temporary copies, zero-fuzz patch dry-run/apply: exit 0. Same JS controls 43/43; existing SSO control exit 0; Python status checks 1 positive + 12 negatives OK.
 ```
+
+**Coordinator review — [CSV proposal](proposals/searxng-csv-refusal.patch), not integrated.** Stock HTML search and the result oracle are untouched. Check the GET navigation and same-origin, redirect-error POST against direct main-frame responses at their exact URLs. Both require 403, text MIME, no disposition/encoding/ambiguous framing, an explicit 1–4096 byte length, completed transfer size matching that length *before* `body()`, and matching bytes. Admit only unambiguous corpus-free refusal text (`Forbidden` or `<p>CSV refused</p>`, optional line ending); no body leaves the check. The current product's actual body/framing and Chromium size reporting were **not observed**. A different representation must stop for review, not be accepted on status alone. Product and actor decisions remain open.
+
+**Pin impact, if integrated:** `image/test-private-browser-transport.py:SEARCH_CODE` would need `guest_searxng.cjs` → `5151f7abdf40b5537162bcb17ac7c9d07bcd7cab58b8b33a9450686bbb01bb0a`, `guest_searxng.py` → `f07e79217e6301284876d694840831c95a0520dd79197820a3038807c44228db`. Then recompute the transport entry in `appliance_keycloak_case.py:HOST_CODE` and affected `sourceClosureSha256` values (Keycloak/search/Wiki share that executor). Seafile consumers of the unchanged JS exports must review any dependent closure pin too. No manifest, image or Chromium repin proposed here.
 
 **Grade:** historical appliance evidence on the older image; source trace and isolated predicate controls on this branch. No current-release HTTP behavior, actor or disk recovery observed.
