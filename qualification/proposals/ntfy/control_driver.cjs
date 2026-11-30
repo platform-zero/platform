@@ -39,7 +39,9 @@ function identity(p){
 }
 async function main(){const mode=process.argv[2];if(mode==='fixture'){send({route:F.selectedRoutesJson,ca:F.ca,leaf:F.binding.nativeLeafSha256,sub:F.subject,grants:F.secrets});return;}
  const p=await recv();if(mode==='identity'){const result=await witness(identity(p),p,async(op,detail={})=>{send({role:p.role,op,...detail});return (await recv()).value;});send(result);return;}
- const store={phase:p.phase,root:p.root,posts:0,polls:0,self:[],event:p.phase==='install'?null:JSON.parse(fs.readFileSync(p.root+'/source-oracle.json')).original};const opt={password:{}};
+ const external=(op,d)=>JSON.parse(require('node:child_process').execFileSync('/usr/bin/python3',['-IB',__dirname+'/model_db.py',op],{input:JSON.stringify(d),env:{...process.env,CONTROL_PHASE:p.phase},timeout:4000}));
+ const store={phase:p.phase,root:p.root,posts:0,polls:0,self:[],event:null};const opt={password:{},publisher:p.publisher?.password,external};
+ if(p.phase!=='install'){const [id,event,topic,message,time,expires]=external('rows',{})[0];store.event={id,event,topic,message,time,expires};}
  F.nativeMock({mock:{method:(obj,key,fn)=>{obj[key]=fn;}}},store,opt);
  await journey(F.scenario(store,opt),p,async(role,op)=>{send({role,op});const v=(await recv()).value;if(op==='issuer-password')opt.password[role]=v;return v;});assert.equal(store.posts,p.phase==='install'?1:0);send({status:'phase-witness-written'});
 }

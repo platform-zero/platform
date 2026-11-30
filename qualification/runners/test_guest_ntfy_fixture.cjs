@@ -83,7 +83,8 @@ class Page {
                 opts.cache!=='no-store' || opts.headers.Authorization!=='Bearer '+secrets[this.role] || fields.token.value!=='' ||
                 fields.result.textContent!=='')throw Error('wrong-product-fetch');
             const headers={authorization:opts.headers.Authorization,...!this.opt.noGroupCookie&&{cookie:'_p0v3_edge=synthetic-'+this.role}};await this.ctx.hop(APP+path,'GET','Fetch',headers);
-            const allowed=this.role==='subscriber';let content=allowed?JSON.stringify(this.opt.replaced?{...this.store.event,id:'testEvent002'}:this.store.event)+'\n':forbidden;
+            const row=this.opt.external?this.opt.external('poll',{token:secrets[this.role]}):this.role==='subscriber'?this.store.event:null;
+            const allowed=row!==null;let content=allowed?JSON.stringify(this.opt.replaced?{...row,id:'testEvent002'}:row)+'\n':forbidden;
             let status=allowed?200:403;if(!allowed && this.opt.staleEdge){content='';status=401;}
             if(!allowed && this.opt.empty403)content='';if(!allowed && this.opt.refusalLeak)content+=this.store.event.message;
             this.response(APP+path,status,content,'fetch',headers,security);this.store.polls++;
@@ -147,14 +148,14 @@ function nativeMock(t,store,opt){
         o.lookup(o.hostname,{},(e,ip,f)=>assert(!e && ip==='127.0.0.1' && f===4));
         const req=new EventEmitter();req.end=message=>{
             let body;if(o.method==='POST'){
-                assert(store.phase==='install' && !o.headers.Authorization && o.auth==='ntfy-publisher:'+publisher.password && o.path==='/'+TOPIC &&
+                assert(store.phase==='install' && !o.headers.Authorization && o.auth==='ntfy-publisher:'+(opt.publisher??publisher.password) && o.path==='/'+TOPIC &&
                     fs.existsSync(path.join(store.root,'ntfy-publish.intent')) && o.headers['X-Firebase']==='no');store.posts++;
-                store.event={...item,message};if(opt.lostAck){req.emit('error',Error('uncertain'));return;}body=store.event;
+                store.event=opt.external?opt.external('post',{password:o.auth.split(':')[1],message}):{...item,message};if(opt.lostAck){req.emit('error',Error('uncertain'));return;}body=store.event;
             }else{
                 assert(o.method==='GET' && o.path==='/v1/account' && !message && !o.headers.Cookie);
-                if(o.auth){assert(store.phase==='install' && o.auth==='ntfy-publisher:'+publisher.password);body={username:'ntfy-publisher',role:'user'};}
+                if(o.auth){assert(store.phase==='install' && o.auth==='ntfy-publisher:'+(opt.publisher??publisher.password));body=opt.external?opt.external('self',{password:o.auth.split(':')[1]}):{username:'ntfy-publisher',role:'user'};}
                 else{const r=Object.keys(secrets).find(r=>o.headers.Authorization==='Bearer '+secrets[r]);assert(r);store.self.push(r);
-                    body={username:r==='nonsubscriber' && (opt.wrongNative || opt.nativeExpired && store.self.filter(v=>v===r).length===2)?'everyone':people[r],role:opt.admin?'admin':'user'};}
+                    body=opt.external?opt.external('self',{token:secrets[r]}):{username:r==='nonsubscriber' && (opt.wrongNative || opt.nativeExpired && store.self.filter(v=>v===r).length===2)?'everyone':people[r],role:opt.admin?'admin':'user'};}
             }
             const res=Readable.from([Buffer.from(JSON.stringify(body))]);res.statusCode=200;res.headers={'content-type':'application/json'};respond(res);
         };return req;

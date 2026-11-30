@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import runpy
 import socket
+import stat
 import ssl
 import subprocess
 import sys
@@ -45,10 +46,18 @@ def service_ip(service,network):
     need(any(v in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')));return ip
 
 
+def selected_json(site,name):
+    need(name in ('caddy.json','identity-realm.json'));path=site/'inputs'/name
+    need(path.resolve(strict=True)==path)
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+        st=os.fstat(f.fileno());need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and not st.st_mode&0o222 and 0<st.st_size<=4*1024*1024);b=f.read(st.st_size+1);need(len(b)==st.st_size)
+    return json.loads(b)
+
+
 def routes(site):
     # Bind the rendered, recipe-checked pair to the actual running Caddy
     # config via loopback in its namespace; GET precisely the two indices.
-    source=json.loads((site/'inputs/caddy.json').read_bytes())['apps']['http']['servers']['srv0']['routes']
+    source=selected_json(site,'caddy.json')['apps']['http']['servers']['srv0']['routes']
     pid=inspect('caddy','{{.State.Pid}}');need(re.fullmatch(r'[1-9][0-9]*',pid)); pair=[]
     for host in HOSTS[2:]:
         ids=[i for i,r in enumerate(source) if r.get('match')==[{'host':[host]}]];need(len(ids)==1);i=ids[0]
@@ -61,6 +70,7 @@ def observe(n,phase,work):
     first=phase=='first-use';need(first or phase in ('reboot','restore'));n.directory(work);site=n.SITE
     need(site.is_mount() and work.parent==Path('/run') and work.name.startswith('p0-browser.'));n.cmd([n.LIB/'site-commission','verify',site])
     o=n.Original(site,n.BUNDLE,n.RUN,(n.LIB/'ntfy-contract.json').read_bytes());seal,rows=o.verify();need(len(rows)==(0 if first else 1))
+    if not first:need(n.read(o.home/'publisher-issued')==n.raw(seal['publisher']) and not os.path.lexists(n.RUN/'publisher'))
     desc=inspect('ntfy','{{.Image}} {{.State.Running}}');need(desc.removeprefix('sha256:')==n.IMAGE+' true')
     mounts=inspect('ntfy','{{range .Mounts}}{{println .Source .Destination .RW}}{{end}}').splitlines()
     for dest,src,rw in [('/run/secrets/ntfy.yml',site/'inputs/ntfy-config.yml','false'),('/var/cache/ntfy',o.volume,'true')]:
@@ -78,7 +88,7 @@ def observe(n,phase,work):
         dest=work/'original-role';quiet(n.LIB/'owner-access',field,dest);b=n.read(dest);dest.unlink();return b.decode('ascii').splitlines()
     for role,(field,login) in ROLES.items():
         need(quiet(n.LIB/'site-commission','value',site,field)==login.encode());sub=str(uuid.UUID(bytes=n.read(site/'site-render/slots'/(field+'-sub'))[:16],version=4))
-        actors[role]={'login':login,'subject':sub,'email':login+'@p0.home.arpa'}
+        actors[role]={'login':login,'subject':sub,'email':login+'@p0.home.arpa'};need(actors[role]==seal['actors'][field])
         # Recovery reads retained host credentials, not new guest handoffs.
         if first:
             lhs,native,t=access(field+'-token');need(lhs=='issuer-login='+login and native=='native-login='+field and t.startswith('personal-token='));token=t[15:];need(n.sha(token.encode())==seal['tokens'][field]);grants[role]={'token':token}

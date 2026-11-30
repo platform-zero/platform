@@ -11,7 +11,7 @@ from native_fixture import require, SUB, VIS
 
 @contextmanager
 def first_use_link(core, original, role, ca, leaf_pin, password):
-    # `original` is the controller's verified V5 policy + rendered realm/mail
+    # `original` is the controller's verified NTFY1 policy + rendered realm/mail
     # projection. It precedes enrollment and is not created by this function.
     require(role in (SUB, VIS) and set(original['actors']) == {SUB, VIS})
     actors = original['actors']; person = actors[role]

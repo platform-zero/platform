@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
+from model_db import rpc
 import subprocess as sp
 import sys
 import tempfile
@@ -14,7 +16,7 @@ import zlib
 import guest_ntfy_host as h
 
 HERE=Path(__file__).resolve().parent; NODE=HERE/'control_driver.cjs'; x=json.loads(sp.check_output(['node',NODE,'fixture']))
-POL='a'*64; SID='00000000-0000-4000-8000-000000000009'; route=h.sha(x['route'].encode())
+SID,POL,*_=json.loads((Path(os.environ['CONTROL_STAGED'])/'seal').read_bytes())['binding'];  route=h.sha(x['route'].encode())
 
 
 class ExternalModel(h.External):
@@ -39,14 +41,18 @@ class ExternalModel(h.External):
 
 
 def packet(phase,root):
-    first=phase=='install';ca=x['ca'];p={'phase':'first-use' if first else phase,'site':SID,'policy':POL,'seal':'1'*64,'publisherPin':h.sha(b'0'*64),'pair':x['route'],
+    model=root.parent/'native-model';os.environ['CONTROL_MODEL']=str(model)
+    if phase=='install':shutil.copytree(os.environ['CONTROL_STAGED'],model)
+    if phase=='restore':
+        shutil.copytree(model/'source',model/'cold');assert all((model/'source'/k).read_bytes()==(model/'cold'/k).read_bytes() for k in ('auth.db','cache.db'))
+    seal=json.loads((model/'seal').read_bytes());first=phase=='install';ca=x['ca'];p={'phase':'first-use' if first else phase,'site':SID,'policy':POL,'seal':h.sha(h.raw(seal)),'publisherPin':seal['publisher'],'pair':x['route'],
        'actors':{},'pins':{},'ca':{'caddy':ca,'identity':ca},'endpoints':{},'cache':[]}
     for i,k in enumerate(h.HOSTS):p['endpoints'][k]={'authority':'caddy' if i else 'identity','caSha256':h.sha(ca.encode()),'leafDerSha256':x['leaf']}
-    for role,login,native in zip(h.ROLES,h.LOGINS,h.NATIVE):p['actors'][role]=dict(login=login,email=login+'@p0.home.arpa',subject=x['sub'][role]);p['pins'][native]=h.sha(x['grants'][role].encode())
+    for role,login,native in zip(h.ROLES,h.LOGINS,h.NATIVE):p['actors'][role]=seal['actors'][native];p['pins'][native]=seal['tokens'][native]
     if first:
-        p.update(mail={'ca':ca,'leaf':'e'*64},grants={role:{'token':x['grants'][role],'issuer':str(1+i)*64,'mailbox':str(3+i)*64} for i,role in enumerate(h.ROLES)},publisher='0'*64)
+        p.update(mail={'ca':ca,'leaf':'e'*64},grants={role:{'token':(model/h.NATIVE[i]).read_text(),'issuer':str(1+i)*64,'mailbox':str(3+i)*64} for i,role in enumerate(h.ROLES)},publisher=(model/'install-service').read_text());(model/'install-service').unlink()
     else:
-        e=json.loads(h.read(root/'reader/source-oracle.json'))['original'];p['cache']=[[e[k] for k in ('id','event','topic','message','time','expires')]+[1]]
+        p['cache']=rpc(model,phase,'rows',{})
     return p
 
 
@@ -56,14 +62,18 @@ class Test(unittest.TestCase):
             root=Path(wd)/'ntfy';ext=ExternalModel();original=None
             for phase in h.PHASES:
                 p=packet(phase,root);outer=h.sha(phase.encode());before=tuple(ext.calls)
+                volume=root.parent/'native-model'/('cold' if phase=='restore' else 'source')
+                hashes=lambda:[h.sha((volume/name).read_bytes()) for name in ('auth.db','cache.db')]
                 if phase!='install':
-                    for bad in (p|{'publisher':'0'*64},p|{'seal':'f'*64},p|{'cache':[]},p|{'pair':'[]'}):
+                    old=hashes();changed_id=[['Replacement1',*p['cache'][0][1:]]]
+                    for bad in (p|{'publisher':'0'*64},p|{'seal':'f'*64},p|{'cache':[]},p|{'cache':changed_id},p|{'pair':'[]'}):
                         with self.assertRaises(ValueError):h.worker(ext,phase,root,POL,route,outer,original,zlib.compress(h.raw(bad)))
-                    self.assertEqual(tuple(ext.calls),before)
+                    with self.assertRaises(ValueError):h.worker(ext,phase,root,POL,route,outer,'f'*64,zlib.compress(h.raw(p)))
+                    self.assertFalse((root/(phase+'.intent')).exists());self.assertEqual(old,hashes());self.assertEqual(tuple(ext.calls),before)
                 changed=copy.deepcopy(p);changed['actors']['nonsubscriber']=p['actors']['subscriber']
                 with self.assertRaises(ValueError):h.parse(zlib.compress(h.raw(changed)),phase,POL,route)
                 pin=h.worker(ext,phase,root,POL,route,outer,original,zlib.compress(h.raw(p)))
-                if original:self.assertEqual(original,pin)
+                if original:self.assertEqual(original,pin);self.assertEqual(old,hashes())
                 original=pin
             self.assertEqual(ext.calls.count('identity'),6);self.assertEqual(ext.calls.count('journey'),3);self.assertEqual(ext.calls.count('mailbox'),2)
             self.assertEqual(h.sha(h.read(root/'reader/source-oracle.json')),original)

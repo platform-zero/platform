@@ -30,7 +30,7 @@ def digest(value):
 
 
 def install(staging):
-    """Only an independently admitted fresh V5 INSTALL may supply this adapter.
+    """Only an independently admitted fresh NTFY1 INSTALL may supply this adapter.
     Intent is exclusive and durable BEFORE issuance; no recovery path here.
     """
     staging.require_fresh_opt_in_empty_volume()
@@ -68,7 +68,7 @@ def fixture_binding(site, people, pins):
                 p['mail'] == p['login'] + '@p0.home.arpa' and
                 all(re.fullmatch(h, p[k]) for k in ('firstUse', 'personalToken')))
     require(all(people[SUB][k] != people[VIS][k] for k in ('sub', 'firstUse', 'personalToken')))
-    return digest(['r3-ntfy-V5', site, people, pins])
+    return digest(['r3-ntfy-NTFY1-model', site, people, pins])
 
 
 def db_schema(db):

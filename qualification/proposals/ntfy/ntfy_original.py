@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 from contextlib import closing, contextmanager
 from urllib.parse import quote
 
@@ -108,6 +109,22 @@ class Original:
         need([l for l in (self.bundle/'images.tsv').read_text().splitlines() if l.startswith('ntfy.oci\t')]==['ntfy.oci\t'+IMAGE])
         return [sid.decode().strip(),sha(policy),IMAGE,CONFIG,sha(read(self.site/'site-render/complete'))]
 
+    def roster(self,initial=False):
+        # identity-realm.json is a retired BOOTSTRAP input. Inspect it before
+        # any initializer, never recreate/reopen it to authorize recovery.
+        policy=read(self.site/'commission.policy').decode().splitlines();realm=None;people={}
+        if initial:
+            p=self.site/'inputs/identity-realm.json';s=p.lstat();need(stat.S_ISREG(s.st_mode) and not s.st_mode&0o222)
+            realm=json.loads(read(p,uid=s.st_uid,mode=None,limit=4*1024*1024));need(realm['verifyEmail'] is True)
+        slots=self.site/'site-render/slots';directory(slots)
+        for field in PEOPLE:
+            login,=[s[len(field)+1:] for s in policy if s.startswith(field+'=')];need(re.fullmatch('[a-z][a-z0-9]{2,23}',login))
+            b=read(slots/(field+'-sub'));need(len(b)==32);sub=str(uuid.UUID(bytes=b[:16],version=4));email=login+'@p0.home.arpa'
+            if initial:
+                u,=[u for u in realm['users'] if u['username']==login];need(u['enabled'] is True and u['emailVerified'] is False and u['id']==sub and u['email']==email and u['groups']==['/ntfyweb'] and not u.get('realmRoles') and not u.get('clientRoles') and u['requiredActions']==['UPDATE_PASSWORD','CONFIGURE_TOTP'] and u['credentials']==[{'type':'password','temporary':True,'value':read(slots/(field+'-issuer')).hex()}])
+            people[field]=dict(subject=sub,login=login,email=email)
+        need(len({a['subject'] for a in people.values()})==len({a['login'] for a in people.values()})==2);return people
+
     def cli(self,stage,kind,*args,password=None):
         script='umask 077; '+('IFS= read -r NTFY_PASSWORD; export NTFY_PASSWORD; ' if password else '')+'exec ntfy "$@"'
         return cmd(['/usr/bin/podman','--remote=false','run','--rm','--pull=never','--network=none','--log-driver=none',
@@ -116,14 +133,15 @@ class Original:
             '--entrypoint=/bin/sh','sha256:'+IMAGE,'-ec',script,'ntfy-stage',kind,'--config=/run/secrets/ntfy.yml',*args],
             password+b'\n' if password else None)
 
-    def projection(self,volume,kind):
+    def projection(self,volume,kind,*,initial=False):
         with snapshot(volume,kind) as db, closing(sqlite3.connect(':memory:')) as ref:
             ddl(self.sql,kind,ref);need(schema(db)==schema(ref) and db.execute('PRAGMA quick_check').fetchall()==[('ok',)] and not db.execute('PRAGMA foreign_key_check').fetchall())
             version=db.execute('SELECT id,version,min_version FROM schemaVersion').fetchall();need(len(version)==1 and version[0][:2]==(1,9 if kind=='auth' else 17) and 1<=version[0][2]<=version[0][1])
             if kind=='cache':
                 rows=db.execute('SELECT mid,event,topic,message,time,expires,published FROM messages LIMIT 2').fetchall()
                 seq=db.execute("SELECT seq FROM sqlite_sequence WHERE name='messages'").fetchall()
-                need(len(rows)<=1 and seq==([(1,)] if rows else []));return version,rows
+                if initial:need(not rows and not seq and db.execute("SELECT value FROM stats WHERE key='messages'").fetchall()==[(0,)])
+                return version,rows
             cur=db.execute('SELECT * FROM user ORDER BY id');users=[dict(zip([c[0] for c in cur.description],r)) for r in cur];ids={u['id']:u['user'] for u in users}
             need(sorted(ids.values())==sorted(('*',*PEOPLE,PUB)) and len(users)==4 and ids.get('u_everyone')=='*')
             for u in users:
@@ -140,7 +158,7 @@ class Original:
     def install(self):
         bind=self.binding();directory(self.home);need(list(self.home.iterdir())==[self.home/'authorized'] and not list(self.volume.iterdir()))
         directory(self.run);need(read(self.home/'authorized')==read(self.run/'fresh')==bind[1].encode())
-        save(self.home/'started',raw(bind));(self.run/'fresh').unlink();sync(self.run)
+        people=self.roster(initial=True);save(self.home/'started',raw(bind));(self.run/'fresh').unlink();sync(self.run)
         stage=self.home/'staging';stage.mkdir(mode=0o700);os.chown(stage,65532,65532)
         for name in (*PEOPLE,PUB):
             secret=secrets.token_hex(32).encode();self.cli(stage,'user','add','--role=user',name,password=secret)
@@ -158,13 +176,13 @@ class Original:
         for name in ('auth.db','cache.db'):
             p=stage/name;s=p.lstat();need(stat.S_ISREG(s.st_mode) and s.st_nlink==1);os.chown(p,65532,65532,follow_symlinks=False);p.chmod(0o600);sync(p)
         need(set(p.name for p in stage.iterdir())=={'auth.db','cache.db'});auth,stored=self.projection(stage,'auth');need(stored==pins)
-        version,rows=self.projection(stage,'cache');need(not rows)
-        seal={'inodes':{k:(stage/k).lstat().st_ino for k in ('auth.db','cache.db')},'binding':bind,'authority':auth,'tokens':pins,'publisher':sha(read(self.run/'publisher')),'cacheVersion':version,'empty':sha(read(stage/'cache.db',uid=65532,mode=0o600,limit=32*1024**2))}
+        version,rows=self.projection(stage,'cache',initial=True);need(not rows)
+        seal={'actors':people,'inodes':{k:(stage/k).lstat().st_ino for k in ('auth.db','cache.db')},'binding':bind,'authority':auth,'initialAuth':sha(read(stage/'auth.db',uid=65532,mode=0o600,limit=32*1024**2)),'tokens':pins,'publisher':sha(read(self.run/'publisher')),'cacheVersion':version,'empty':sha(read(stage/'cache.db',uid=65532,mode=0o600,limit=32*1024**2))}
         for p in stage.iterdir():os.link(p,self.volume/p.name);p.unlink()
         sync(self.volume);stage.rmdir();save(self.home/'complete',raw(seal));self.verify()
 
     def verify(self):
-        bind=self.binding();directory(self.home);seal=json.loads(read(self.home/'complete'));need(seal['binding']==bind and read(self.home/'started')==raw(bind) and
+        bind=self.binding();directory(self.home);seal=json.loads(read(self.home/'complete'));need(read(self.home/'authorized')==bind[1].encode() and seal['actors']==self.roster() and seal['binding']==bind and read(self.home/'started')==raw(bind) and
             seal['inodes']=={k:(self.volume/k).lstat().st_ino if os.path.lexists(self.volume/k) else None for k in ('auth.db','cache.db')})
         auth,pins=self.projection(self.volume,'auth');need(auth==seal['authority'] and pins==seal['tokens'] and all(sha(read(self.home/(p+'-token')))==pins[p] for p in PEOPLE))
         version,rows=self.projection(self.volume,'cache');need(json.loads(raw(version))==seal['cacheVersion']);return seal,rows
@@ -172,7 +190,8 @@ class Original:
     def take_publisher(self,dest):
         # First boot only: tmpfs secret. Intent precedes release; consume before capture.
         seal,rows=self.verify();need(not rows and re.fullmatch(rb'[a-f0-9]{64}',read(self.run/'publisher')) and sha(read(self.run/'publisher'))==seal['publisher'])
-        need(dest.is_absolute() and dest.parent.resolve(strict=True)==dest.parent);directory(dest.parent);save(self.home/'publisher-issued',raw(seal['publisher']));save(dest,read(self.run/'publisher'));(self.run/'publisher').unlink();sync(self.run)
+        need(dest.is_absolute() and dest.parent.resolve(strict=True)==dest.parent and dest.is_relative_to('/run'));directory(dest.parent)
+        self.projection(self.volume,'cache',initial=True);save(self.home/'publisher-issued',raw(seal['publisher']));save(dest,read(self.run/'publisher'));(self.run/'publisher').unlink();sync(self.run)
 
 
 def main(argv):
@@ -186,7 +205,7 @@ def main(argv):
     if op=='install' and argv[2:]==[str(BUNDLE)]:adapter.install()
     elif op=='verify' and argv[2:]==[str(BUNDLE)]:adapter.verify()
     elif op=='verify-person' and tuple(argv[2:]) in ((p,) for p in PEOPLE):adapter.verify()
-    elif op=='install-publisher' and len(argv)==3:adapter.take_publisher(Path(argv[2]))
+    elif op=='install-publisher' and len(argv)==3 and re.fullmatch(r'/run/p0-browser\.[A-Za-z0-9]{8}/publisher',argv[2]):adapter.take_publisher(Path(argv[2]))
     else:raise ValueError('unknown operation')
 
 

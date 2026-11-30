@@ -49,8 +49,9 @@ class V2(unittest.TestCase):
                     def boot(args,image,browser,phase_dir,disk,uuid,commission,command,*,phase,custody_root,policy_sha):
                         self.assertEqual(commission,notice.read_bytes() if phase=='first-use' else None)
                         self.assertEqual(disk.name,'restored.raw' if phase=='restore' else 'site.raw');self.assertEqual(command[:3],['/usr/bin/python3','-IB',str(HERE/'guest_ntfy_host.py')]);self.assertEqual(command[5:7],[policy_sha,route]);self.assertEqual(command[9:],[str(pw),str(browser),brpin]);calls.append(phase)
-                        p=packet(command[3],Path(command[4]));p['policy']=policy_sha
-                        h.worker(ext,command[3],Path(command[4]),policy_sha,route,command[7],None if command[8]=='-' else command[8],zlib.compress(h.raw(p)))
+                        p=packet(command[3],Path(command[4]));self.assertEqual(p['policy'],policy_sha)
+                        wire=SimpleNamespace(buffer=io.BytesIO(zlib.compress(h.raw(p))))
+                        with patch.object(h,'External',return_value=ext),patch.object(h.sys,'argv',command[2:]),patch.object(h.sys,'stdin',wire):h.main()
                     def copy_disk(w,s,seconds):
                         restored=w/'restored.raw';shutil.copyfile(s,restored);return restored,glob['file_identity'](s),glob['digest'](s)
                     glob['run_phase']=boot;glob['cold_copy']=copy_disk

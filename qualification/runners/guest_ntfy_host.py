@@ -73,6 +73,10 @@ def validate_cache(cache,held):
     e=held['original'];need(cache==[[e['id'],e['event'],e['topic'],e['message'],e['time'],e['expires'],1]] and e['event']=='message' and e['topic']=='webservices-alerts' and e['expires']-e['time']==604800 and e['expires']>time.time())
 
 
+def actors_digest(site,actors):
+    return sha(raw([site,*[[r,actors[r]['subject'],actors[r]['login'],actors[r]['email']] for r in ROLES]]))
+
+
 def checks(root,phase,outer):
     first=json.loads(read(root/'install.result'));data=json.loads(read(root/(phase+'.result')));pin0=sha(read(root/'reader/source-oracle.json'))
     need(data['source']==first['source']==pin0 and data['phase']==phase and data['outer']==outer and data['site']==sha(read(root.parent/'site-custody.json')) and data['ui']==sha(read(root/'reader'/(phase+'.witness.json'))))
@@ -80,7 +84,7 @@ def checks(root,phase,outer):
     need(intent==[phase,data['site'],outer,None if phase=='install' else pin0])
     for i,r in enumerate(ROLES):
         blob=read(root/(phase+'-'+r+'.issuer'));need(data['issuer'][r]==sha(blob))
-        a,b,role,actorpin,cred=json.loads(blob);need((a,b,role)==(outer,data['site'],r) and pin(actorpin) and cred==sha(read(root/(r+'.custody'))))
+        a,b,role,actorpin,cred=json.loads(blob);need((a,b,role)==(outer,data['site'],r) and actorpin==actors_digest(base['site'],base['actors']) and cred==sha(read(root/(r+'.custody'))))
         need(token_digest(root,r)==base['pins'][NATIVE[i]])
         for op in (('temporary-password','change-password','enroll-totp','redeem-mail') if phase=='install' else ('enrolled-password','original-otp')):
             need(read(root/(phase+'-'+r+'-'+op+'.intent'))==raw([outer,b,r,op]))
@@ -131,10 +135,10 @@ def worker(ext,phase,root,policy,route,outer,source,frame):
     if first:root.mkdir(mode=0o700);reader.mkdir(mode=0o700);save(site,raw(base))
     else:
         need(read(site)==raw(base) and sha(read(reader/'source-oracle.json'))==source);validate_cache(p['cache'],json.loads(read(reader/'source-oracle.json')))
-    save(root/(phase+'.intent'),raw([phase,sitepin,outer,source]));creds={};issuer={};actors=p['actors'];actorpin=sha(json.dumps([p['site'],*[[r,actors[r]['subject'],actors[r]['login'],actors[r]['email']] for r in ROLES]],separators=(',',':')).encode())
+    save(root/(phase+'.intent'),raw([phase,sitepin,outer,source]));creds={};issuer={};actors=p['actors'];actorpin=actors_digest(p['site'],actors)
     with ext.admitted(p):
         for role in ROLES:
-            a=actors[role];path=root/(role+'.custody');c={'password':secrets.token_hex(32),'token':p['grants'][role]['token']} if first else json.loads(read(path));creds[role]=c
+            a=actors[role];path=root/(role+'.custody');c={'password':secrets.token_hex(32),'token':p['grants'][role]['token']} if first else json.loads(read(path));need(pin(c['password']) and all(prev['password']!=c['password'] for prev in creds.values()));creds[role]=c
             native=NATIVE[ROLES.index(role)];need(sha(c['token'].encode())==p['pins'][native]);
             with (ext.mailbox(p,role) if first else nullcontext()) as box, ext.driver('identity') as pipe:
                 pipe.send(dict(phase=phase,role=role,site=p['site'],actors=actors));seen=set()

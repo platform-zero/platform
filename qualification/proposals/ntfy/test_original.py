@@ -34,9 +34,16 @@ class NativeCLI:
             else:
                 action,label,user=args;assert kind=='token' and action=='add' and label=='--label='+user and data is None
                 # Fixed control-only wire strings; never registered at any product.
-                token='tk_'+('X' if user==n.PEOPLE[0] else 'Y')*29
+                token='tk_'+('s' if user==n.PEOPLE[0] else 'v')*29
                 db.execute('INSERT INTO user_token VALUES(?,?,?,0,\'invalid\',0,0)',(user,token,user));db.commit();return b'',f'token {token} created for user {user}, never expires\n'.encode()
             db.commit();return b'',b''
+
+
+def realm(site):
+    slot=site/'site-render/slots';slot.mkdir(mode=0o700,exist_ok=True);users=[]
+    for i,(field,login) in enumerate(zip(n.PEOPLE,('ntfyreader','ntfyvisitor'))):
+        b=n.uuid.UUID(f'00000000-0000-4000-8000-{1+i:012d}').bytes+bytes([31+i])*16;n.save(slot/(field+'-sub'),b);v=bytes([i+1])*32;n.save(slot/(field+'-issuer'),v);n.save(slot/(field+'-mailbox'),bytes([5+i])*32);users.append(dict(id=str(n.uuid.UUID(bytes=b[:16],version=4)),username=login,email=login+'@p0.home.arpa',enabled=True,emailVerified=False,groups=['/ntfyweb'],requiredActions=['UPDATE_PASSWORD','CONFIGURE_TOTP'],credentials=[dict(type='password',temporary=True,value=v.hex())]))
+    n.save(site/'inputs/identity-realm.json',n.raw(dict(verifyEmail=True,users=users)))
 
 
 class Control(unittest.TestCase):
@@ -44,7 +51,7 @@ class Control(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory(dir='/run');self.addCleanup(self.tmp.cleanup);root=Path(self.tmp.name)
         site=root/'site';site.mkdir();bundle=root/'bundle';bundle.mkdir();self.site=site
         for p in ('volumes','inputs','site-render','ntfy-original','volumes/ntfy'):(site/p).mkdir(mode=0o700)
-        os.chown(site/'volumes/ntfy',65532,65532);pol=b'P0-COMMISSION-NTFY1\n';sid=b'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n'
+        os.chown(site/'volumes/ntfy',65532,65532);realm(site);pol=b'P0-COMMISSION-NTFY1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=not-accepted\nowner-mail=private-delivery\nntfy-subscriber=ntfyreader\nntfy-visitor=ntfyvisitor\nSource control only.\n';sid=b'00000000-0000-4000-8000-000000000009\n'
         for name,val in [('commission.policy',pol),('site-id',sid),('site-render/complete',b'control'),('ntfy-original/authorized',n.sha(pol).encode())]:n.save(site/name,val)
         for name,val in [('inputs/.commission.sha256',pol),('.site-id.sha256',sid)]:n.save(site/name,(n.sha(val)+'  -\n').encode())
         n.save(site/'inputs/ntfy-config.yml',b'listen-http: ":8080"\nbase-url: "https://ntfy.p0.home.arpa"\ncache-file: /var/cache/ntfy/cache.db\nattachment-cache-dir: /var/cache/ntfy/attachments\nauth-file: /var/cache/ntfy/auth.db\nauth-default-access: deny-all\nenable-signup: false\nenable-login: false\ncache-duration: 168h\n');os.chown(site/'inputs/ntfy-config.yml',65532,65532)
@@ -73,6 +80,9 @@ class Control(unittest.TestCase):
             changed=db.read_bytes()
             with self.assertRaises(ValueError):self.o.verify()
             self.assertEqual(changed,db.read_bytes());db.write_bytes(baseline)
+        moved=self.o.volume/'auth.original';db.rename(moved);db.write_bytes(moved.read_bytes());os.chown(db,65532,65532);db.chmod(0o600)
+        with self.assertRaises(ValueError):self.o.verify()  # same bytes, replacement inode
+        db.unlink();moved.rename(db)
         (self.o.volume/'cache.db').unlink()
         with self.assertRaises(ValueError):self.o.verify()
         self.assertFalse((self.o.volume/'cache.db').exists());self.assertEqual(len(self.cli.calls),7)
