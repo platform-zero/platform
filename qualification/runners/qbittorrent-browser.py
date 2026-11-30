@@ -25,12 +25,12 @@ def native_original(request, phase, receipt=None):
     expected={'authorization-denial','private-torrent-transfer','public-swarm-disabled','session-history'}
     a.require(native['schemaVersion']==2 and native['serviceId']=='qbittorrent' and
         native['surface']=='HEADLESS' and native['variant']=='NATIVE' and
-        native['phase']=='INSTALL' and native['generationId']==generation and
+        native['phase']=='INSTALL' and native['journey']=='workflow' and native['generationId']==generation and
         native['artifacts']['oracle.json']==ctx['sourceNativeOracleSha256'] and
         set(native['assertions'])==expected and all(value is True for value in native['assertions'].values()) and
         set(oracle)=={'infoHash','length','downloadSha256','torrentSha256','originalTorrentName','addedOn'} and
         oracle['originalTorrentName']=='p0v3-original-private.bin' and oracle['length']==131072 and
-        isinstance(oracle['addedOn'],int) and oracle['addedOn']>0 and
+        type(oracle['addedOn']) is int and oracle['addedOn']>0 and
         re.fullmatch(r'[a-f0-9]{40}',oracle['infoHash']) and
         a.DIGEST.fullmatch(oracle['downloadSha256']) and a.DIGEST.fullmatch(oracle['torrentSha256']) and
         (phase=='INSTALL' or receipt['targetGeneration']==invocation['binding']['generationId']),
@@ -38,8 +38,8 @@ def native_original(request, phase, receipt=None):
     return oracle
 
 
-def webui_read(page, path, host='torrents.datamancy.net'):
-    a.require(path in ('/api/v2/torrents/info','/api/v2/app/preferences') or
+def webui_read(page, path, host):
+    a.require(path == '/api/v2/app/preferences' or
         re.fullmatch(r'/api/v2/torrents/info\?hashes=[a-f0-9]{40}',path),
         'Unreviewed browser WebUI readback')
     result=page.evaluate('''async ({path, origin}) => {
@@ -59,13 +59,23 @@ def original_webui_torrent(native, status, rows, settings):
     a.require(status==200 and isinstance(rows,list) and len(rows)==1 and isinstance(rows[0],dict) and
         rows[0]['hash']==native['infoHash'] and
         rows[0]['name']==native['originalTorrentName'] and
-        rows[0]['size']==native['length'] and rows[0]['progress']==1 and
-        rows[0]['downloaded']>=native['length'] and
+        rows[0]['size']==native['length'] and type(rows[0]['progress']) in (int,float) and
+        rows[0]['progress']==1 and type(rows[0]['downloaded']) is int and
+        type(rows[0].get('downloaded_session',0)) is int and
+        max(rows[0]['downloaded'],rows[0].get('downloaded_session',0))>=native['length'] and
         rows[0]['added_on']==native['addedOn'] and
         isinstance(settings,dict) and
         all(settings[name] is False for name in ('dht','pex','lsd','upnp')),
         'Browser original hash/byte count/history or private-swarm policy changed')
     return rows[0]['hash']
+
+
+def select_completed_row(page, name):
+    # The API row below is separate corroboration, not evidence of rendering.
+    row = page.get_by_role('row').filter(has=page.get_by_text(name, exact=True))
+    row.get_by_text(name, exact=True).click(timeout=25000)
+    percent = row.get_by_text(re.compile(r'^100(?:\.0+)?%$'))
+    percent.and_(page.locator(':visible')).first.wait_for(state='visible', timeout=15000)
 
 
 def execute(request):
@@ -89,25 +99,20 @@ def execute(request):
             a.limit_browser(stranger, host, request=request)
             stranger.goto(request['url'], wait_until='domcontentloaded', timeout=25000)
             stranger.locator('input#username').wait_for(timeout=15000)
+            stranger.locator('input#password').wait_for(timeout=15000)
             denied=webui_read(stranger,'/api/v2/torrents/info?hashes='+native['infoHash'],host)
-            a.require(denied['status'] in (401,403) and
-                native['infoHash'] not in denied['body'] and
-                native['originalTorrentName'] not in denied['body'] and
-                stranger.get_by_text(native['originalTorrentName'],exact=True).count()==0,
+            visible = stranger.locator('body').inner_text()
+            a.require(denied['status'] in (401,403) and all(value not in text
+                for value in (native['infoHash'],native['originalTorrentName'])
+                for text in (denied['body'],visible)),
                 'Anonymous official WebUI/API read original private transfer')
             owner = browser.new_page(ignore_https_errors=False)
             a.limit_browser(owner, host, request=request)
             owner.goto(request['url'], wait_until='domcontentloaded', timeout=25000)
             owner.locator('input#username').fill(context['qbittorrent']['owner']['username'])
             owner.locator('input#password').fill(context['qbittorrent']['owner']['password'])
-            owner.locator('input#login').click()
-            torrent = owner.get_by_text(native['originalTorrentName'], exact=True)
-            torrent.wait_for(timeout=25000)
-            torrent.click()
-            progress = owner.get_by_text('100.0%', exact=False)
-            progress.wait_for(timeout=15000)
-            a.require(native['originalTorrentName'] in owner.content(),
-                'Private original completed torrent not in official WebUI')
+            owner.locator('#login').click()
+            select_completed_row(owner, native['originalTorrentName'])
             # Read ONLY through this authenticated Chromium UI session: no native
             # token impersonation or newly downloaded surrogate file. The NATIVE
             # predecessor has separately SHA-verified actual target /downloads bytes.
