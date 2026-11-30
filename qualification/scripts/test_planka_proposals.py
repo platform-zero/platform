@@ -34,7 +34,7 @@ class PlankaProposals(unittest.TestCase):
         cmd = [sys.executable, '-B', str(self.tmp / 'image/commission-policy.py'), '--owner-login', 'specowner',
                '--owner-email', 'specowner@example.invalid', '--planka-notice', str(note)]
         roster = ['--planka-manual-roster', 'speceditor', 'specvisitor', 'a'*64, 'b'*64, 'c'*64]
-        for opt, version in [([], 'V1'), (roster, 'V5')]:
+        for opt, version in [([], 'V1'), (roster, 'PLANKA1')]:
             output = self.tmp / version
             subprocess.run(cmd + opt + [str(output)], check=True)
             data = output.read_bytes()

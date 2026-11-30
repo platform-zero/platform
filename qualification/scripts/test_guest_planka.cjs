@@ -10,7 +10,7 @@ const {plankaPhase,checkBoard,oracleOf,payload,refusal}=require('../runners/gues
 const roles=['setup','editor','nonmember'];
 function vector(){
   const keys=Object.fromEntries(roles.map(r=>[r,crypto.generateKeyPairSync('ed25519')]));
-  const policy=Buffer.from(['P0-COMMISSION-V5','owner-login=specowner','owner-email=specowner@example.invalid','qbittorrent=accept-notice',
+  const policy=Buffer.from(['P0-COMMISSION-PLANKA1','owner-login=specowner','owner-email=specowner@example.invalid','qbittorrent=accept-notice',
     'planka-editor=speceditor','planka-nonmember=specvisitor',...roles.map(r=>'planka-'+r+'-public-key='+keys[r].publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('hex')),'Offline unit vector, not a user agreement.',''].join('\n'));
   const binding={service:'planka--workflow--web--browser',policySha256:hash(policy),siteSha256:hash('offline unit vector'),caseId:crypto.randomUUID()};
   const b=fromPolicy(binding,policy),fixture={boardId:'2',projectId:'1',users:{setup:'11',editor:'12',nonmember:'13'}};
@@ -26,7 +26,7 @@ test('requires three individually signed manual receipts against the ORIGINAL po
     {...b,people:{...b.people,nonmember:b.people.editor}}])assert.throws(()=>verifyDecisions(bad,fixture,decisions,boardSignature));
   assert.throws(()=>verifyDecisions(b,{...fixture,boardId:'99'},decisions,boardSignature));
   assert.throws(()=>fromPolicy(binding,Buffer.concat([policy,Buffer.from('\n')])));
-  const old=Buffer.from(policy.toString().replace('V5','V1'));assert.throws(()=>fromPolicy({...binding,policySha256:hash(old)},old));
+  const old=Buffer.from(policy.toString().replace('PLANKA1','V1'));assert.throws(()=>fromPolicy({...binding,policySha256:hash(old)},old));
 });
 test('fences manual steps before handoff; an interrupted ceremony is not resumable in ANY phase',async t=>{
   const v=vector(),root=sandbox(t),actions=[];

@@ -12,17 +12,17 @@ const id = v => typeof v === 'string' && /^[1-9][0-9]{0,19}$/.test(v);
 const hash = s => crypto.createHash('sha256').update(s).digest('hex');
 const exact = (o, keys) => o && typeof o==='object' && !Array.isArray(o) && Object.keys(o).length===keys.length && keys.every(k=>Object.hasOwn(o,k));
 
-// Decode ONLY the bytes pinned by the existing lifecycle's policy commitment. V5 names
+// Decode ONLY the bytes pinned by the existing lifecycle's policy commitment. PLANKA1 names
 // humans and their independently supplied verification keys; it grants no Planka rights.
 function fromPolicy(outer,raw){
   need(outer.service==='planka--workflow--web--browser' && Buffer.isBuffer(raw) && raw.length<=49152 && hash(raw)===outer.policySha256,'wrong original policy');
   const lines=new TextDecoder('utf-8',{fatal:true}).decode(raw).split('\n');
   const field=k=>{const s=lines.shift();need(typeof s==='string' && s.startsWith(k+'='),'policy shape');return s.slice(k.length+1);};
-  need(lines.shift()==='P0-COMMISSION-V5','no Planka manual opt-in');const owner=field('owner-login'),setup=field('owner-email');
+  need(lines.shift()==='P0-COMMISSION-PLANKA1','no Planka manual opt-in');const owner=field('owner-login'),setup=field('owner-email');
   need(field('qbittorrent')==='accept-notice','wrong disposable policy');const editor=field('planka-editor'),nonmember=field('planka-nonmember');
   need(new Set([owner,editor,nonmember]).size===3,'duplicate roster');
   const people={};for(const [r,login] of [['setup',setup],['editor',editor],['nonmember',nonmember]])people[r]={login,publicKeyHex:field('planka-'+r+'-public-key')};
-  const notice=lines.join('\n');need(notice.trim() && !/[\x00-\x09\x0b-\x1f\x7f<>]/.test(notice),'wrong commissioned notice');
+  const notice=lines.join('\n');need(notice.trim() && !/^(?:P0-COMMISSION-|(?:wiki-|seafile-|planka-|owner-mail=|qbittorrent=|owner-login=|owner-email=))/m.test(notice) && !/[\x00-\x09\x0b-\x1f\x7f<>]/.test(notice),'wrong commissioned notice');
   const b={service:outer.service,caseId:outer.caseId,siteSha256:outer.siteSha256,policySha256:outer.policySha256,
     optIn:'fresh-manual-roster',noticeSha256:hash(notice),people};peopleOf(b);return b;
 }
