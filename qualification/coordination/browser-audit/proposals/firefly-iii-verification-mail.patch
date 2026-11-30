@@ -1,0 +1,11 @@
+--- a/qualification/runners/guest_owner_mail.py
++++ b/qualification/runners/guest_owner_mail.py
+@@ -39,7 +39,7 @@
+ def _verification_link(raw, subject, recipient, client_id):
+     # Internal to the pinned first-use workers. Seafile's caller binds these
+     # to one original V4 role at mailbox open, not to a URL supplied by a user.
+-    need(client_id in ('account-console', 'wikijs', 'p0v3-edge') and recipient != SENDER)
++    need(client_id in ('account-console', 'wikijs', 'p0v3-edge', 'firefly-sso') and recipient != SENDER)
+     need(0 < len(raw) <= LIMIT)
+     msg = BytesParser(policy=policy.default).parsebytes(raw)
+     for field, required in [('From', SENDER), ('To', recipient)]:

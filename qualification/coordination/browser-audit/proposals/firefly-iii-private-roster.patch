@@ -1,0 +1,269 @@
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -161,6 +161,13 @@
+                         Files.writeString(files.resolve(name), text)
+                     }
+                 }
++                if (GuestFireflyRoster.available(boot)) {
++                    val finance = Files.createDirectory(stage.resolve("site-firefly-templates"))
++                    for ((name, text) in GuestFireflyRoster.templates(delivery, contents)) {
++                        require(name in contents)
++                        Files.writeString(finance.resolve(name), text)
++                    }
++                }
+                 for ((name, text) in delivery) {
+                     require(name in contents)
+                     Files.writeString(alternates.resolve(name), text)
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+@@ -44,7 +44,8 @@
+                 "mailserver" -> mapOf(
+                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
+                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
+-                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments)),
++                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments),
++                        financeRosterCapable = GuestFireflyRoster.available(fragments)),
+                     "mail-generation" to hex("mail-generation") + "\n",
+                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
+                     // Stalwart can serve its native listeners with no accounts.
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestFireflyRoster.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestFireflyRoster.kt
+new file mode 100644
+--- /dev/null
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestFireflyRoster.kt
+@@ -0,0 +1,21 @@
++package net.datamancy.platform
++
++/** Alternates only. The unselected site keeps its original templates and subject count. */
++internal object GuestFireflyRoster {
++    fun available(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
++        fs.any { it.product == "firefly-iii" && it.id == "private-firefly-iii" && it.revision == 5 }
++
++    fun templates(delivery: Map<String, String>, files: Map<String, String>): Map<String, String> {
++        val roles = listOf("holder", "outsider").map { role ->
++            val field = "finance-$role"
++            GuestRosterPrincipal(field, "finance$role", "$field-issuer", "$field-mailbox", "/finance-web")
++        }
++        val proxy = files.getValue("firefly-sso.env").lines()
++        val allowed = "OAUTH2_PROXY_ALLOWED_GROUPS=admins,operators,users"
++        require(proxy.count { it.startsWith("OAUTH2_PROXY_ALLOWED_GROUPS=") } == 1 && allowed in proxy)
++        return guestRosterTemplates(delivery, "firefly-sso", roles, "finance-web") + mapOf(
++            "firefly-sso.env" to proxy.joinToString("\n") { if (it == allowed) "$it,finance-web" else it },
++            "firefly-onboarding.env" to files.getValue("firefly-onboarding.env") +
++                "P0_FINANCE_HOLDER_SUB={{p0:uuid:finance-holder-sub}}\nP0_FINANCE_OUTSIDER_SUB={{p0:uuid:finance-outsider-sub}}\n")
++    }
++}
+diff --git a/image/build-debian13.sh b/image/build-debian13.sh
+--- a/image/build-debian13.sh
++++ b/image/build-debian13.sh
+@@ -60,11 +60,12 @@
+     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
+     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+ done < "$bundle/inputs.tsv"
+-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
++for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-firefly-templates; do
+     [[ -d $bundle/$alternate ]] || continue
+     [[ ! -L $bundle/$alternate ]]
+     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
++    if [[ $alternate == site-firefly-templates ]]; then names+=(firefly-sso.env firefly-onboarding.env); fi
+     for name in "${names[@]}"; do
+         [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
+         install -D -m 0444 "$bundle/$alternate/$name" "$root/usr/share/p0/$alternate/$name"
+diff --git a/image/guest/owner-access.sh b/image/guest/owner-access.sh
+--- a/image/guest/owner-access.sh
++++ b/image/guest/owner-access.sh
+@@ -14,6 +14,8 @@
+           slot=$1; field=${slot%-*};;
+     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
+           slot=$1; field=${slot%-*};;
++    finance-holder-issuer|finance-outsider-issuer|finance-holder-mailbox|finance-outsider-mailbox)
++          slot=$1; field=${slot%-*};;
+     keycloak) slot=keycloak-owner-password; field=owner-login;;
+     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
+           slot=owner-mail-reader; field=owner-login;;
+@@ -28,7 +30,7 @@
+ login=$(/usr/libexec/p0/site-commission value "$site" "$field")
+ # The local SMTP envelope alias retains the original commissioned email address.
+ # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
+-if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
++if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == finance-*-mailbox ]]; then login+=@p0.home.arpa; fi
+ for dir in "$site/site-render" "$site/site-render/slots"; do
+     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
+ done
+diff --git a/image/guest/site-commission.sh b/image/guest/site-commission.sh
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -24,7 +24,7 @@
+     {
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-FINANCE-V1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
+@@ -32,14 +32,15 @@
+     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
+     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
+     # An opt-in is a versioned field, never inferred from an address or notice text.
+-    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
++    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; finance_roster=off
+     if [[ $line1 != P0-COMMISSION-V1 ]]; then
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+     fi
+-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
++    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-FINANCE-V1 ]]; then
+         local field value line kind; local -A seen=(["$login"]=1); local -a roles
+         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
++        elif [[ $line1 == P0-COMMISSION-FINANCE-V1 ]]; then kind=finance; roles=(holder outsider); finance_roster=enrolled
+         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
+         for field in "${roles[@]}"; do
+             line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
+@@ -83,6 +84,13 @@
+     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
++    if [[ $finance_roster == enrolled ]]; then
++        templates=$(dirname -- "$requirements")/site-firefly-templates
++        [[ -d $templates && ! -L $templates ]] || fail 'missing finance roster templates'
++        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json firefly-sso.env firefly-onboarding.env; do
++            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete finance roster templates'
++        done
++    fi
+     if [[ $seafile_roster == enrolled ]]; then
+         templates=$(dirname -- "$requirements")/site-seafile-templates
+         [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
+@@ -105,6 +113,8 @@
+             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+             wiki-roster) printf %s "$wiki_roster";;
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
++            finance-roster) printf %s "$finance_roster";;
++            finance-holder|finance-outsider) [[ $finance_roster == enrolled ]] || fail 'no finance roster'; printf %s "${people[$3]}";;
+             seafile-roster) printf %s "$seafile_roster";;
+             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
+             owner-mail) printf %s "$owner_mail";;
+diff --git a/image/guest/site-render.sh b/image/guest/site-render.sh
+--- a/image/guest/site-render.sh
++++ b/image/guest/site-render.sh
+@@ -94,10 +94,12 @@
+     if [[ $mail == private-delivery ]]; then
+         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
+         alternate_names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+-        case $wiki_choice:$files_choice in
+-            off:off) alternate=$bundle/site-mail-templates;;
+-            enrolled:off) alternate=$bundle/site-wiki-templates;;
+-            off:enrolled) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
++        finance_choice=$("$policy_helper" value "$site" finance-roster)
++        case $wiki_choice:$files_choice:$finance_choice in
++            off:off:off) alternate=$bundle/site-mail-templates;;
++            off:off:enrolled) alternate=$bundle/site-firefly-templates; alternate_names+=(firefly-onboarding.env firefly-sso.env);;
++            enrolled:off:off) alternate=$bundle/site-wiki-templates;;
++            off:enrolled:off) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
+             *) die 'invalid roster selection';;
+         esac
+         [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
+@@ -124,6 +126,7 @@
+                 case $slot in
+                     owner-login|owner-email) ;;
+                     wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
++                    finance-holder|finance-outsider) [[ ${source_dir[$name]} == "$bundle/site-firefly-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign finance roster binding';;
+                     seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) ]] || die 'foreign Seafile roster binding';;
+                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
+                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
+diff --git a/src/main/kotlin/net/datamancy/platform/FireflyCanonical.kt b/src/main/kotlin/net/datamancy/platform/FireflyCanonical.kt
+--- a/src/main/kotlin/net/datamancy/platform/FireflyCanonical.kt
++++ b/src/main/kotlin/net/datamancy/platform/FireflyCanonical.kt
+@@ -194,6 +194,34 @@
+         val siteOwner = siteOwnerIssuer != null
+         require(!siteOwner || freshRemoteSubjects && mintImporterClient &&
+             siteOwnerIssuer!!.matches(Regex("https://auth\\.[a-z0-9.-]+/realms/p0v3")))
++        val peopleBinding = if (!siteOwner) "" else """
++                ${d}subs = ['holder' => getenv('P0_FINANCE_HOLDER_SUB'), 'outsider' => getenv('P0_FINANCE_OUTSIDER_SUB')];
++                if (${d}subs === ['holder' => false, 'outsider' => false]) ${d}subs = [];
++                if (${d}subs && count(array_unique([${d}ownerSub, ...array_values(${d}subs)])) !== 3)
++                    throw new RuntimeException('Duplicate commissioned subject');
++                foreach (${d}subs as ${d}sub) if (!is_string(${d}sub) || !preg_match('/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}${d}/D', ${d}sub))
++                    throw new RuntimeException('Invalid commissioned subject');
++        """.trimEnd()
++        // Executed AFTER the site's original users-init intent is fsynced. No local passwords,
++        // no global owner role, no importer grant. Read back native role and memberships.
++        val peopleStore = if (!siteOwner) "" else """
++                ${d}stage = 'finance-people';
++                ${d}people = []; ${d}adminIds = [${d}ownerGroup->id];
++                foreach (${d}subs as ${d}role => ${d}sub) {
++                    ${d}person = ${d}repository->store(['blocked' => false, 'email' => ${d}sub]);
++                    ${d}group = ${d}factory->create(['title' => ${d}sub, 'user' => ${d}person]);
++                    ${d}person->user_group_id = ${d}group->id; ${d}person->save();
++                    ${d}person = ${d}repository->findByEmail(${d}sub);
++                    if (${d}person === null || ${d}person->email !== ${d}sub || ${d}person->blocked || ${d}person->hasRole('owner') ||
++                        in_array(${d}group->id, ${d}adminIds, true) || ${d}person->getAdministrationId() !== ${d}group->id ||
++                        ${d}person->groupMemberships()->count() !== 1 || !${d}person->groupMemberships()->where('user_group_id', ${d}group->id)
++                        ->whereHas('userRole', static fn (${d}r) => ${d}r->where('title', FireflyIII\Enums\UserRoleEnum::OWNER->value))->exists())
++                        throw new RuntimeException('Private finance administration mismatch');
++                    ${d}people[${d}role] = ['subject' => ${d}sub, 'user' => ${d}person->id, 'administration' => ${d}group->id];
++                    ${d}adminIds[] = ${d}group->id;
++                }
++                if (${d}repository->count() !== 1 + count(${d}subs)) throw new RuntimeException('Unexpected finance user count');
++        """.trimEnd()
+         val ownerBinding = if (siteOwner) """
+                 ${d}ownerSub = getenv('P0V3_OWNER_SUB');
+                 ${d}issuer = getenv('P0V3_OWNER_ISSUER');
+@@ -267,7 +295,7 @@
+                 });
+                 ${d}app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+                 ${d}stage = 'identity-binding';
+-                $ownerBinding
++                $ownerBinding$peopleBinding
+                 ${d}stage = 'repository-preflight';
+                 ${d}repository = app(FireflyIII\Repositories\User\UserRepositoryInterface::class);
+                 if (${d}repository->count() !== 0 || ${d}repository->getRole('owner') === null ||
+@@ -285,7 +313,7 @@
+                 if (${d}fp === false) throw new RuntimeException('No durable exclusive user intent');
+                 ${d}stage = 'intent-write';
+                 ${d}body = json_encode(['generation' => ${d}generation, 'ownerSub' => ${d}ownerSub,
+-                    ${if (siteOwner) "'issuer' => ${d}issuer," else "'outsiderSub' => ${d}outsiderSub, " +
++                    ${if (siteOwner) "...(${d}subs ? ['financeSubjects' => ${d}subs] : []), " else ""}${if (siteOwner) "'issuer' => ${d}issuer," else "'outsiderSub' => ${d}outsiderSub, " +
+                     "'ownerPasswordSha256' => hash('sha256', ${d}ownerPass), 'outsiderPasswordSha256' => hash('sha256', ${d}outsiderPass),"}
+                     'attempted' => true], JSON_THROW_ON_ERROR);
+                 if (fwrite(${d}fp, ${d}body) !== strlen(${d}body) || !fflush(${d}fp) || !fsync(${d}fp))
+@@ -351,13 +379,13 @@
+                     ${d}client->grant_types !== ['authorization_code']${if (siteOwner) " || ${d}client->skipsAuthorization(${d}owner, [])" else ""})
+                     throw new RuntimeException('Native importer client policy mismatch');
+                 """.trimIndent() else ""}
+-                ${d}stage = 'receipt-create';
++                ${d}stage = 'receipt-create';$peopleStore
+                 ${d}fp = fopen(${d}receipt, 'x');
+                 if (${d}fp === false) throw new RuntimeException('Protected native user receipt uncertain');
+                 ${d}stage = 'receipt-write';
+                 ${d}body = json_encode(['generation' => ${d}generation,
+                     'ownerSub' => ${d}ownerSub, 'ownerId' => ${d}owner->id, 'ownerGroupId' => ${d}ownerGroup->id,
+-                    'ownerRole' => 'owner', ${if (siteOwner) "'issuer' => ${d}issuer, 'importerClientId' => ${d}clientId" else
++                    'ownerRole' => 'owner', ${if (siteOwner) "...(${d}people ? ['financePeople' => ${d}people] : []), " else ""}${if (siteOwner) "'issuer' => ${d}issuer, 'importerClientId' => ${d}clientId" else
+                         "'outsiderSub' => ${d}outsiderSub, 'outsiderId' => ${d}outsider->id, 'outsiderGroupId' => ${d}outsiderGroup->id, 'outsiderRole' => 'user'"}], JSON_THROW_ON_ERROR);
+                 if (fwrite(${d}fp, ${d}body) !== strlen(${d}body) || !fflush(${d}fp) || !fsync(${d}fp))
+                     throw new RuntimeException('Original native ID persistence uncertain');
+diff --git a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+--- a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
++++ b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+@@ -39,6 +39,6 @@
+     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
+-        seafileRosterCapable: Boolean = false): String {
+-        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable))
++        seafileRosterCapable: Boolean = false, financeRosterCapable: Boolean = false): String {
++        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || financeRosterCapable))
+         // Keep native provisioning, response checks and durable fences verbatim.
+         // Narrow the compatibility script's fixture import to the empty directory.
+         val script = bootstrapScript()
+@@ -51,7 +51,8 @@
+             require(historical in hashing)
+             val allowed = listOfNotNull("{'mailbox', 'sender'}",
+                 "{'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}".takeIf { wikiRosterCapable },
+-                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable })
++                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable },
++                "{'mailbox', 'sender', 'financeholder', 'financeoutsider'}".takeIf { financeRosterCapable })
+             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
+                 else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
+             return before + start + "    if users != {} and ($refused):\n" +
