@@ -1,0 +1,10 @@
+[Unit]
+Description=Run one fresh-site case from the qualification board
+[Service]
+Type=exec
+UMask=0077
+Environment=PYTHONNOUSERSITE=1
+ExecStart=/usr/bin/python3 -B %h/.local/state/p0-pw-supervisor/bin/run_case.py
+Restart=no
+TimeoutStopSec=20min
+KillMode=control-group

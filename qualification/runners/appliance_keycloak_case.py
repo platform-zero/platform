@@ -205,7 +205,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
     search = binding['case'] == SEARXNG
     wiki = binding['case'] == WIKI
     if wiki:
-        admission(binding['imageSha256']=='4443c9f015918fb252cb070c681c71a1a3ba13d7f39156beb0fb6aad3c50c7d0' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+        admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
          root.parent.is_dir() and root.parent.stat().st_uid == os.getuid() and
          stat.S_IMODE(root.parent.stat().st_mode) == 0o700 and not os.path.lexists(root) and

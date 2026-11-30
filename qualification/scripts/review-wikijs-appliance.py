@@ -10,7 +10,7 @@ import stat
 import sys
 
 KEY = 'wikijs--workflow--web--browser'
-IMAGE = '4443c9f015918fb252cb070c681c71a1a3ba13d7f39156beb0fb6aad3c50c7d0'
+IMAGE = 'fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f'
 ROLES = {'member-a','member-b','nonmember'}
 
 def require(ok):
