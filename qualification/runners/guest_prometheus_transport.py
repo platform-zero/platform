@@ -7,6 +7,9 @@ import re
 import tempfile
 import time
 
+# Literal mounted r2 config: self-scrapes only, no rule_files. Never derive this
+# expected digest from the guest's own report or a browser response.
+CONFIG = '3d0c70e81be5abcb9c1c3b6f057bde17318eb3c73b2ac0ee1a10d3535d6ef68d'
 HOSTS = {'auth.p0.home.arpa': 'identity', 'keycloak-auth.p0.home.arpa': 'caddy', 'prometheus.p0.home.arpa': 'caddy'}
 
 
@@ -55,7 +58,7 @@ def _observe(core, packet, acknowledge, identity, search, relay, mail, owner_fd,
     phase = packet['phase']; first = phase == 'first-use'
     # Never pass the Case, its root, or its stopped-source lease into this namespace.
     need(phase in core.PHASES and core.hexpin(packet['phaseIntent']) and core.hexpin(p['policySha256']) and p['policySha256'] == packet['policySha256'] and
-         set(p) == {'site','policySha256','actors','endpoints','mail'} and p['site'] == packet['site'] and p['actors'] == packet['actors'] and
+         set(p) == {'site','policySha256','configSha256','actors','endpoints','mail'} and p['configSha256'] == CONFIG and p['site'] == packet['site'] and p['actors'] == packet['actors'] and
          set(p['endpoints']) == set(HOSTS) and set(roots) == ({'identity','caddy','mail'} if first else {'identity','caddy'}))
     for host, authority in HOSTS.items():
         ep = p['endpoints'][host]
@@ -83,7 +86,9 @@ def _observe(core, packet, acknowledge, identity, search, relay, mail, owner_fd,
     need(packet['trustPin'] == trust_pin and packet['ownerEnrollmentPin'] == owner_pin and
          records.name == 'prometheus-custody' and records.is_absolute() and records.resolve() == records)
     def run(packet, ack):
-        if first: records.mkdir(mode=0o700, exist_ok=False)
+        if first:
+            records.mkdir(mode=0o700, exist_ok=False)
+            records.chmod(0o700)  # clear an inherited setgid bit before opening custody
         identity.bind_namespace(); relay.admit_browser(browser, browser_sha, module)
         with identity.fixture(records) as fd, tempfile.TemporaryDirectory(prefix='p0metrics-') as tmp:
             excluded = None; saved = packet['excludedCustodyPin']

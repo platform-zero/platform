@@ -6,14 +6,17 @@
  HOST_CODE = {
 -    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
 -    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
-+    'test-private-browser-transport.py': '181b564eab498277ba9809400f30df74a1b9f3b4f5de0242fbff309f5f1cab8f',
-+    'tests/private-browser-transport.sh': '2357a3e35aa89c3e6b40ea98c5cd5774b93552665793b6ef2c0bc8a21f83913f',
++    'test-private-browser-transport.py': '08f67b372e49ad5e89543728e99c542212c4a772a229f04538d4588f278d34cf',
++    'tests/private-browser-transport.sh': '3d701a47c5cec6ce0c4aac06e8a8c48289673bbc41489f8c1af701605335bb3e',
      'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
      'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
  }
-@@ -30,6 +30,8 @@
+@@ -28,8 +28,10 @@
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
  ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
- # Receipt contract only. Do not admit this case through the generic Keycloak execute() path.
+-# Receipt contract only. Do not admit this case through the generic Keycloak execute() path.
++# Distinct fresh-roster path. Do not let a generic Keycloak image or receipt admit it.
  PROMETHEUS = 'prometheus--workflow--web--browser'
 +# Reviewed, roster-capable immutable images only. Empty until independent release review.
 +PROMETHEUS_IMAGES = frozenset()
@@ -199,7 +202,7 @@
 +    require(len(data)<=49152 and data.startswith(prefix) and len(need_fields)==3 and
 +            need_fields[0] in (b'qbittorrent=not-accepted',b'qbittorrent=accept-notice') and
 +            need_fields[1]==b'owner-mail=private-delivery' and need_fields[2].strip() and
-+            not re.search(rb'(?m)^(?:P0-COMMISSION-|(?:wiki-|seafile-|owner-|prometheus-)[a-z-]+=)',need_fields[2]) and
++            not re.search(rb'(?m)^(?:P0-COMMISSION-|qbittorrent=|(?:wiki-|seafile-|owner-|prometheus-)[a-z-]+=)',need_fields[2]) and
 +            all(c=='\n' or (c.isprintable() and c not in '<>') for c in need_fields[2].decode('utf-8')),
 +            'invalid disposable metrics commissioning record')
 +    return data
@@ -353,7 +356,7 @@
          until chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$name" \
              -verify_hostname "$name" -verify_return_error -CAfile "$private/caddy-ca.pem" \
              -no-CApath -no-CAstore </dev/null); do
-@@ -384,9 +389,32 @@
+@@ -384,9 +389,35 @@
      done
      cat -- "$private/caddy-ca.pem" >> "$private/public-pins"
      public_pins=("$private/public-pins")
@@ -367,7 +370,9 @@
 +        # Check the actual read-only config mount on every boot, not merely a
 +        # source-tree filename. Selected literal r2 has no rule_files stanza.
 +        config=$(timeout 5 podman --remote=false inspect --type container --format '{{range .Mounts}}{{if and (eq .Destination "/etc/prometheus/prometheus.yml") (not .RW)}}{{.Source}}{{end}}{{end}}' p0v3-vm-prometheus)
-+        [[ $config == /* && -f $config && ! -L $config && $(sha256sum < "$config" | cut -c1-64) == 3d0c70e81be5abcb9c1c3b6f057bde17318eb3c73b2ac0ee1a10d3535d6ef68d ]]
++        [[ $config == /* && -f $config && ! -L $config ]]
++        config_pin=$(sha256sum < "$config" | cut -c1-64)
++        [[ $config_pin == 3d0c70e81be5abcb9c1c3b6f057bde17318eb3c73b2ac0ee1a10d3535d6ef68d ]]
 +        seed=$site/site-render/slots/prometheus-excluded-sub
 +        [[ -f $seed && ! -L $seed && $(stat -c '%u:%g:%a:%h:%s' "$seed") == 0:0:400:1:32 ]]
 +        h=$(od -An -v -N16 -tx1 "$seed" | tr -d '[:space:]'); v=$(( (16#${h:16:1} & 3) | 8 ))
@@ -375,6 +380,7 @@
 +            printf '%s-%s-4%s-%x%s-%s\n' "${h:0:8}" "${h:8:4}" "${h:13:3}" "$v" "${h:17:3}" "${h:20:12}"
 +            openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum | cut -c1-64
 +            sha256sum < "$site/inputs/mail-ca.pem" | cut -c1-64
++            printf '%s\n' "$config_pin"
 +            if [[ $phase == first-use ]]; then
 +                for slot in issuer mailbox; do
 +                    /usr/libexec/p0/owner-access "prometheus-excluded-$slot" "$private/actor"
@@ -389,7 +395,7 @@
          [[ $phase == first-use && $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]
          mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
          private_ipv4 "$mail_ip"
-@@ -403,6 +431,10 @@
+@@ -403,6 +434,10 @@
          } < "$private/mail-owner" > "$private/mail-handoff"
          rm -- "$private/mail-owner"
          public_pins+=("$mail_ip" "$private/mail-handoff")
@@ -400,7 +406,7 @@
      fi
  fi
  # Only classify messages from the selected container for this boot. Do not copy the
-@@ -431,7 +463,8 @@
+@@ -431,7 +466,8 @@
  use IO::Socket::INET;
  use Socket qw(SHUT_WR);
  $SIG{PIPE} = 'IGNORE';
@@ -410,7 +416,7 @@
  $kind //= 'H'; # legacy raw PTY test
  my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/,
                V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
-@@ -487,6 +520,13 @@
+@@ -487,6 +523,13 @@
      my $data = do {local $/; <$in>};
      die unless length($data) <= $chunk && $data =~ /\A(?:[a-f0-9]{64}\n){2}-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n?\z/;
      emit('A', 0, $data);
@@ -418,13 +424,13 @@
 +if (defined $metrics) {
 +    die unless defined($public_pins) && ($kind eq 'V' || ($kind eq 'I' && defined($mail_handoff)));
 +    open my $in, '<:raw', $metrics or die; unlink $metrics or die;
-+    my $data = do {local $/; <$in>}; my $n = $kind eq 'I' ? 4 : 2;
++    my $data = do {local $/; <$in>}; my $n = $kind eq 'I' ? 5 : 3;
 +    die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){$n}\z/;
 +    emit('N', 0, $data);
  }
  my $mail_opened = 0;
  my $read = IO::Select->new($wire);
-@@ -548,7 +588,7 @@
+@@ -548,7 +591,7 @@
      my $bytes = take($len);
      if ($op eq 'O' || $op eq 'M') {
          die unless $id > $last;
@@ -540,3 +546,13 @@
          "runners/guest_prometheus_contract.cjs", "runners/guest_prometheus_phase.cjs", "runners/guest_prometheus_history.cjs"],
        "assertions": ["browser-workflow", "browser-authorization-denial"],
        "restoreAssertions": ["browser-workflow", "browser-authorization-denial", "source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"],
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -40,6 +40,7 @@
+     prometheus_roster=off
+     if [[ $line1 == P0-COMMISSION-PROMETHEUS-V1 ]]; then
+         [[ $login == labowner ]] || fail 'invalid disposable metrics owner'
++        if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|qbittorrent=|(wiki-|seafile-|owner-|prometheus-)[a-z-]+=)' >/dev/null; then fail 'mixed disposable commissioning record'; fi
+         prometheus_roster=enrolled
+     fi
+     if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then

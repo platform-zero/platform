@@ -51,21 +51,21 @@ def accept(root, phase, policy_pin, pins, extra, save):
     first=phase=='first-use'; need(phase in core.PHASES and pins[:2]==(b'P',0) and extra[:2]==(b'N',0))
     identity, edge, app, ca=pins[2].split(b'\n',3)
     need(all(re.fullmatch(HEX,v) for v in (identity,edge,app)) and re.fullmatch(CERT,ca) and len(ca)<=8192)
-    fields=extra[2].splitlines(); need(len(fields)==(5 if first else 3) and extra[2]==b'\n'.join(fields)+b'\n' and
+    fields=extra[2].splitlines(); need(len(fields)==(6 if first else 4) and fields[3].decode('ascii')==transport.CONFIG and extra[2]==b'\n'.join(fields)+b'\n' and
         re.fullmatch(UUID,fields[0]) and all(re.fullmatch(HEX,v) for v in fields[1:]))
     held=json.loads(private(root/'site-custody.json')); site=held['site']
     need(held['policySha256']==policy_pin and held['leafDerSha256']==identity.decode() and
          site['subject']!=fields[0].decode() and site['ownerLogin']=='labowner' and site['ownerEmail']=='labowner@p0.invalid')
     endpoints={host:{'authority':auth,'caSha256':capin,'leafDerSha256':leaf.decode()} for (host,auth),capin,leaf in
         zip(transport.HOSTS.items(),(site['caSha256'],sha(ca),sha(ca)),(identity,edge,app))}
-    projection={'site':held['siteId'],'policySha256':policy_pin,'actors':{
+    projection={'site':held['siteId'],'policySha256':policy_pin,'configSha256':fields[3].decode(),'actors':{
         'operator':{'login':site['ownerLogin'],'email':site['ownerEmail'],'subject':site['subject']},
         'excluded':{'login':'metricsvisitor','email':'metricsvisitor@p0.home.arpa','subject':fields[0].decode()}},
         'endpoints':endpoints,'mail':{'caSha256':fields[2].decode(),'leafDerSha256':fields[1].decode()}}
     for name,data in [('metrics-projection.json',raw(projection)),('metrics-caddy.pem',ca)]:
         if first: save(root/name,data)
         else: need(private(root/name)==data)
-    return fields[3:]  # first-use only; consumed by isolate(), not retained on original site
+    return fields[4:]  # first-use only; consumed by isolate(), not retained on original site
 
 
 class Channel:
