@@ -18,10 +18,13 @@ _a08 = _hub._a08
 
 
 def execute(request, browser_factory=None):
-    _a08.require(request['invocation']['serviceId'] == 'jupyter-notebook',
-                 'Notebook web source may not impersonate the Hub administrative target')
-    # HubBrowser.execute observes the real JupyterLab process at /user/alice/, reads
-    # its original raw notebook bytes and native cell ID, and denies outsider access.
+    invocation = request['invocation']
+    _a08.require(invocation['serviceId'] == 'jupyter-notebook' and
+                 invocation.get('journey') == 'workflow' and
+                 request.get('context', {}).get('managedHub') is True,
+                 'Expected the managed Hub Notebook workflow, not a standalone Notebook or guest')
+    # Only the legacy Hub-owned readback path. The Notebook case must never
+    # select the Hub INSTALL creation branch or acquire a standalone token.
     return _hub.execute(request, browser_factory)
 
 
