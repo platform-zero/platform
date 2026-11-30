@@ -1,0 +1,241 @@
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+index d764d65..244c493 100644
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -1570,6 +1570,17 @@
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
+         "runners/a08_collaboration.py",
++        "runners/appliance_keycloak_case.py",
++        "runners/jupyter-notebook-browser.py",
++        "runners/guest_jupyter_notebook_gate.py",
++        "runners/guest_https_relay.py",
++        "runners/guest_keycloak_browser.py",
++        "runners/guest_jupyter_notebook.cjs",
++        "runners/guest_jupyterhub_phase.cjs",
++        "runners/guest_jupyterhub_record.cjs",
++        "runners/guest_jupyterhub_login.cjs",
++        "runners/guest_multi_origin.cjs",
++        "runners/guest_searxng.cjs",
+         "cases/official-clients.json"
+       ],
+       "journey": "workflow",
+diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/runners/appliance_keycloak_case.py
+index 2583cc9..e9a277c 100644
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -80,7 +80,11 @@ class Case:
+         self.required = (row['assertions'], row['restoreAssertions'])
+         self.index, self.pending, self.original, self.fenced = 0, None, None, False
+         self.records, self.witnesses = {}, set()
+-        need(binding['case'] in ORIGINS)
++        self.notebook = None
++        if binding['case'] == 'jupyterhub--workflow--web--browser':
++            loader = Path(__file__).resolve().parents[1] / 'scripts/qualified-runner.py'
++            self.notebook = runpy.run_path(str(loader))['managed_notebook_adapter'](binding)
++        else: need(binding['case'] in ORIGINS)
+         self.search_oracle = self.delivery = None
+         self.id = str(uuid4())
+ 
+@@ -101,18 +105,28 @@ class Case:
+         self.root.chmod(0o700)
+         sync_parent(self.root.parent)
+         self.publish('case-intent.json', {'schemaVersion': 1, 'invocationId': self.id, **self.binding,
+-                                          'origin': ORIGINS[self.binding['case']], 'mode': 'scoped-appliance-browser'})
++                                          'origin': ('https://notebooks.p0.home.arpa/' if self.notebook else ORIGINS[self.binding['case']]),
++                                          'mode': 'scoped-appliance-browser'})
+ 
+     def begin(self, phase):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending is None and
+              'case-intent.json' in self.records)
+-        if self.index:
++        if self.index and self.notebook:
++            self.notebook['check_managed_site'](self)
++        elif self.index:
+             site = self.root / 'vm/site-custody.json'
+             need(site.resolve() == site and file_sha(site) == self.original)
+         self.pending = self.publish(phase + '-intent.json', {'invocationId': self.id, 'phase': phase,
+             'caseIntentSha256': self.records['case-intent.json'],
+             **({'installResultSha256': self.records['install-result.json']} if self.index else {})})
++        if self.notebook: self.notebook['begin_managed_readback'](self,phase)
++
++    def observe_managed_notebook(self, phase, policy, subjects, endpoints, authorities, driver):
++        """Single existing Hub process, after begin and inside the phase's TLS-admitted relay."""
++        need(self.notebook is not None)
++        self.unchanged()
++        self.notebook['observe_managed_readback'](self,phase,policy,subjects,endpoints,authorities,driver)
+ 
+     @contextmanager
+     def source_fence(self, source):
+@@ -153,6 +167,7 @@ class Case:
+             self.original = identity
+         need((phase == 'restore' and self.fenced and hexpin(cold_source)) or
+              (phase != 'restore' and not self.fenced and cold_source is None))
++        if self.notebook: extra.update(self.notebook['settle_managed_readback'](self,phase,identity))
+         payload = {'schemaVersion': 1, 'case': self.binding['case'], 'invocationId': self.id,
+                    'phaseIntentSha256': self.pending, 'siteOracleSha256': identity, 'strictUiWitnessSha256': witness, **extra}
+         if phase != 'reboot':
+diff --git a/qualification/runners/guest_jupyterhub_phase.cjs b/qualification/runners/guest_jupyterhub_phase.cjs
+index 4ba0fe0..0128622 100644
+--- a/qualification/runners/guest_jupyterhub_phase.cjs
++++ b/qualification/runners/guest_jupyterhub_phase.cjs
+@@ -135,22 +135,38 @@ async function denied(page,role,target) {
+   const r=await page.goto(target);need(r?.status()===403 && !r.request().redirectedFrom() && r.request().frame()===page.mainFrame() && r.url()===target && page.url()===target);
+   await signed(page,role); await page.getByRole('heading',{name:/^403\s*:\s*Forbidden$/i}).waitFor();
+   const text=await page.locator('body').innerText(); need(!text.includes(rec.code) && !text.includes('55') && await page.locator('.jp-Notebook').count()===0);
++  return {role,target:r.url(),status:r.status()};
+ }
+ async function stopped(io,role) {
+   const {journal,pending}=await io.workerState(role);  // native worker journal bytes; null only for absent .pending
+   need(Buffer.isBuffer(journal) && journal.equals(Buffer.from('stopped\n')) && pending===null);
+ }
+-async function hubPhase({phase,site,subjects,source,sourcePin},io) {
++// Called once by the selected Hub transport. No second Hub/Notebook actuator.
++async function hubPhase(packet,io) {
++  if(io.managedNotebook===true) return require('./guest_jupyter_notebook.cjs').managedDriver(packet,io,runPhase);
++  need(io.managedNotebook===undefined && !fs.existsSync(path.join(io.intentDirectory,'case-intent.json')));
++  return runPhase(packet,io);
++}
++async function runPhase({phase,site,subjects,source,sourcePin},io,managedLaunchPin) {
+   try {
+-    const people=binding(site,subjects); original(phase,sourcePin,source,people);
+-    const log=journal(io.intentDirectory,phase);
+-    try {return await run(phase,source,subjects,people,log,io);} finally {log.close();}
++    const people=binding(site,subjects);
++    // The v2 phase is one Hub operation in the existing host case directory.
++    // Freeze its target-independent source before spending ANY login or spawn.
++    const dep=managedLaunchPin===undefined ? null : require('./guest_jupyter_notebook.cjs').attach(
++      {phase,site,subjects,source,sourcePin},io.intentDirectory,{binding,original,recordPin},managedLaunchPin);
++    try {
++      if(dep){source=dep.source;sourcePin=dep.sourcePin;}
++      original(phase,sourcePin,source,people);
++      const log=journal(io.intentDirectory,phase);
++      try {const oracle=await run(phase,source,subjects,people,log,io,dep);return dep ? {oracle,readbackSha256:dep.finish(oracle)} : oracle;}
++      finally {log.close();}
++    } finally {dep?.close();}
+   } catch (_) {
+     // Browser, mail and file errors can carry private URLs, forms and paths.
+     throw Error('Hub phase uncertain; retain intents; no replay');
+   }
+ }
+-async function run(phase,source,subjects,people,log,io) {
++async function run(phase,source,subjects,people,log,io,dep) {
+   const first=phase==='install', contexts=new Set(), spent=new Set(), created={path:null};
+   const claim=async a=>{need(permitted(phase,a) && !spent.has(a)); spent.add(a); log.claim(a,people);};
+   await claim('begin'); // Must be O_EXCL + durable before first use, including edge enrollment.
+@@ -159,13 +175,20 @@ async function run(phase,source,subjects,people,log,io) {
+   const actor=async(role,fn)=>{
+     await claim('login-'+role);
+     const auth='https://auth.p0.home.arpa', forms=formGate(phase), writes=writeFence(role,phase,name,spent,created);
+-    return fresh(io.browser,[hub,auth,'https://keycloak-auth.p0.home.arpa'],auth,
+-      (u,m,type,main,body)=>io.policy(role,u,m,type,main,body)===true && slotHop(role,name,u,m,spent) &&
+-        (first || recoveryHop(role,name,u,m)) && forms.policy(u,m,type,main) && writes(u,m,body),async page=>{
++    let recoveryWrite=false;
++    await fresh(io.browser,[hub,auth,'https://keycloak-auth.p0.home.arpa'],auth,
++      (u,m,type,main,body)=>{
++        if(!first && u.origin===hub && u.pathname.startsWith('/user/') && !['GET','HEAD'].includes(m)) {
++          recoveryWrite=true;return false;
++        }
++        return io.policy(role,u,m,type,main,body)===true && slotHop(role,name,u,m,spent) &&
++          (first || recoveryHop(role,name,u,m)) && forms.policy(u,m,type,main) && writes(u,m,body);
++      },async page=>{
+       need(!contexts.has(page.context()) && page.context().pages().length===1); contexts.add(page.context());
+       await edgeLogin(page,role,phase,subjects[role],{grant:io.grant,...forms},claim);
+       await loginHub(page,role,{nativePassword:io.nativePassword,...forms}); forms.done(); await fn(page);
+     });
++    need(!recoveryWrite);
+   };
+   // Read-only export of the target member's actual stopped journal and original home;
+   // never use a stopped source mount as the independent restore witness.
+@@ -176,18 +199,19 @@ async function run(phase,source,subjects,people,log,io) {
+   await actor('alice',async a=>{
+     await start(a,'alice',claim);
+     if(first){const c=await rec.create(a,name,claim,path=>{need(created.path===null);created.path=path;}); oracle={people,name,...c,hash:rec.native(await io.aliceFile(name),c)};}
+-    await rec.read(a,name,oracle); need(rec.native(await io.aliceFile(name),oracle)===oracle.hash);
++    const document=await rec.read(a,name,oracle), hash=rec.native(await io.aliceFile(name),oracle);
++    need(hash===oracle.hash);dep?.owner(document,hash);
+     await actor('bob',async b=>{
+       if(first){await start(b,'bob',claim);await denied(a,'alice',hub+'/user/bob/lab');}
+       else await atHome(b,'bob',true); // No request for Bob's worker or spawn route.
+       const names=await io.bobWorkNames(); need(Array.isArray(names) && names.length<=256 && !names.includes(name));
+-      await denied(b,'bob',rec.paths(name).tree);
++      const refusal=await denied(b,'bob',rec.paths(name).tree);dep?.foreign(refusal);
+       if(first){await atHome(b,'bob',false);await claim('retire-bob');await b.locator('#stop').click();
+         await b.locator('#stop').waitFor({state:'hidden'});}
+       await atHome(b,'bob',true);await stopped(io,'bob');
+     });
+     await actor('outsider',async u=>{if(first) await start(u,'outsider',claim,true);
+-      await atHome(u,'outsider',true);await denied(u,'outsider',rec.paths(name).tree);await atHome(u,'outsider',true);});
++      await atHome(u,'outsider',true);const refusal=await denied(u,'outsider',rec.paths(name).tree);dep?.foreign(refusal);await atHome(u,'outsider',true);});
+     await atHome(a,'alice',false);await claim('stop-alice');await a.locator('#stop').click();
+     await a.locator('#stop').waitFor({state:'hidden'});await atHome(a,'alice',true);
+     await stopped(io,'alice');
+diff --git a/qualification/runners/guest_jupyterhub_record.cjs b/qualification/runners/guest_jupyterhub_record.cjs
+index fd41853..ae7ffb5 100644
+--- a/qualification/runners/guest_jupyterhub_record.cjs
++++ b/qualification/runners/guest_jupyterhub_record.cjs
+@@ -29,7 +29,8 @@ async function selected(page,name) {
+ }
+ async function stdout(c) {
+   const out=c.locator('.jp-OutputArea-output'), stream=c.locator('.jp-OutputArea-output[data-mime-type="application/vnd.jupyter.stdout"] pre');
+-  await stream.waitFor(); need(await out.count()===1 && ['55','55\n'].includes(await stream.innerText()));
++  await stream.waitFor(); const value=await stream.innerText(); need(await out.count()===1 && ['55','55\n'].includes(value));
++  return value.trimEnd();
+ }
+ async function create(page,name,claim,createdPath) {
+   const {contents}=paths(name);
+@@ -58,8 +59,10 @@ async function read(page,name,expected) {
+     r.request().method()==='GET' && r.url().split('?')[0]===contents),page.goto(tree)]);
+   need(nav?.status()===200 && nav.url()===tree && r.status()===200); const m=await r.json();
+   need(m.name===name && m.path===name && m.type==='notebook'); const original=cell(m.content);
+-  need(original.id===expected.id && original.count===expected.count); const c=await selected(page,name); await stdout(c);
++  need(original.id===expected.id && original.count===expected.count); const c=await selected(page,name); const output=await stdout(c);
+   const src=c.locator('.cm-content'), prompt=c.locator('.jp-InputArea-prompt');
+-  need(await src.isVisible() && await src.innerText()===code && await prompt.isVisible() && (await prompt.innerText()).trim()===`[${expected.count}]:`);
++  need(await src.isVisible() && await prompt.isVisible());const source=await src.innerText();
++  need(source===code && (await prompt.innerText()).trim()===`[${expected.count}]:` && page.url()===tree);
++  return {url:page.url(),name:m.name,...original,source,output};
+ }
+ module.exports={origin,code,paths,digest,native,create,read};
+diff --git a/qualification/scripts/qualified-runner.py b/qualification/scripts/qualified-runner.py
+index 9118809..7e79cd4 100755
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -361,6 +361,36 @@ def run(env):
+     save(root / "native-result.json", observation)
+ 
+ 
++def managed_notebook_adapter(binding):
++    """Existing Hub WEB closure, with Notebook as a dependent (never a second boot)."""
++    import runpy
++    require(binding['case'] == 'jupyterhub--workflow--web--browser', 'Wrong Notebook physical owner')
++    suite = Path(__file__).resolve().parents[1]
++    raw = (suite / 'cases/manifest.json').read_bytes()
++    require(digest(raw) == binding['manifestSha256'], 'Manifest changed')
++    doc = json.loads(raw)
++    def row(service):
++        matches = [r for r in doc['cases'] + doc.get('applianceCases', []) if
++                   (r['serviceId'],r['journey'],r['surface'],r['variant']) == (service,'workflow','WEB','BROWSER')]
++        require(len(matches) == 1, 'Ambiguous Hub/Notebook case'); return matches[0]
++    hub = row('jupyterhub'); adapter = row('jupyter-notebook')['adapter']
++    files = sorted({hub['runner'],hub['adapter'],*hub['runnerFiles']})
++    require(adapter == 'runners/jupyter-notebook-browser.py' and {adapter, 'runners/guest_jupyter_notebook_gate.py',
++            'runners/guest_jupyter_notebook.cjs', 'runners/guest_https_relay.py', 'runners/guest_keycloak_browser.py',
++            'runners/guest_jupyterhub_phase.cjs',
++            'runners/guest_jupyterhub_record.cjs', 'runners/guest_jupyterhub_login.cjs',
++            'runners/guest_multi_origin.cjs', 'runners/guest_searxng.cjs', 'runners/appliance_keycloak_case.py',
++            'runners/jupyterhub-browser.py', 'runners/a08_collaboration.py', 'scripts/qualified-runner.py'} <= set(files),
++            'Incomplete dependent source closure')
++    for name in files:
++        p = suite / name
++        require(re.fullmatch(r'(?:cases|scripts|runners)/[a-zA-Z0-9._-]+', name) and p.resolve() == p and
++                p.is_file() and p.stat().st_size <= 16777216, 'Foreign file in Hub closure')
++    require(digest(''.join(f'{n}\t{file_digest(suite/n)}\n' for n in files).encode()) == binding['sourceClosureSha256'],
++            'Dependent source changed')
++    return runpy.run_path(str(suite/adapter))
++
++
+ def appliance_browser(args):
+     """Scoped guest execution, not a legacy C1 invocation or a whole-phase acceptance result."""
+     import runpy
