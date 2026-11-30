@@ -1,0 +1,33 @@
+# qBittorrent — reviewable implementation; live admission held
+
+The service actor, host consumer and WebUI driver are implemented in this lane. The shared v2 wiring is a **proposal**, applied together in disposable source for offline tests only. Nothing has been integrated or live-qualified. Owner decision `684dc8c` approves a temporary inert peer; it is neither commissioning consent nor authority to dispatch.
+
+### Selected interface and actors
+
+`release/p0-canonical-full.json` selects `v3/qbittorrent/r1`: LinuxServer `5.3.0_v2.1.2-ls485`, amd64 image ID `d4f0b8622da58717c2baa61cc05e3d597b72032121a2cba9af29f0e334461346`. `QbittorrentRuntime.guestSiteInputs` owns the WebUI configuration. The guest browser origin `qbittorrent.p0.home.arpa` uses the gateway **and** the application's own login. `GuestIngressInputs.qbittorrent` exposes a separate native `/api/v2/*` route through Basic authentication. There is one local application account, not a fabricated nonmember or per-torrent grant. `torrents.datamancy.net` remains the historical manifest selector, not the guest origin. The independent legacy NATIVE prerequisite and its stronger claims remain separate.
+
+### Review path
+
+- `Coverage.applianceBrowser → QualifiedCaseExecutor.applianceBrowserCommand → qualified-runner.py:appliance_browser → qbittorrent-browser.py:execute_appliance_browser → appliance_keycloak_case.py:execute`. The existing case owns claims, phase intents, unchanged checks, source lease and results. No second deployment or catalog. The proposal binds the service source closure and guest script pin; the stock image is read-only. Only the opt-in disposable base adds the observer interpreter. No actor is installed as a service.
+- `launch → cycle → run_phase → qbittorrent_host.observe/consume ↔ qbittorrent-actor.py:guest/Local`. Only a new disposable disk may receive the operator's complete `P0-COMMISSION-QBITTORRENT1` profile; the case does not create consent. The second virtio port has a fixed message sequence, no guest command facility. The host generates 131072 inert bytes, independently verifies the canonical trackerless private metadata and journals its pins against the empty receiver before delivering bytes to the temporary peer. The actor reads the selected template and uses the original site verifier helper/slots (the bootstrap input may have retired).
+- **INSTALL:** measure both CIDs, image, PID/netns, mounts, internal data network and discovery settings. Recheck the original pair at attach and stop. Require the sole measured peer's actual downloaded counter, original row/added time, and bytes read from the receiver's mounted regular file. Journal exclusive intents before seed/import/attach/stop. Stop by CID, inspect stopped state, remove, verify absence by name and CID, target-only network and no unit or scratch before sealing the fence.
+- `isolated → guest_keycloak_browser → qbittorrent_guest_ui.exercise → qbittorrent_driver.cjs → guest_qbittorrent.cjs`. After the original Keycloak account and private delivery witnesses, a fresh browser shows anonymous denial and then a gateway-authenticated original subject **without** application access (stock login and exact-hash 403). Only then spend the one-shot local attempt, submit the separate application password, select the original row and see 100% **in that row**. Exact history corroborates the DOM; the DOM does not prove the transfer.
+- **No-policy reboot and RESTORE:** authenticate for readback only. Check new boot, original site, history and bytes, zero new session bytes, absent peer and scratch. After shutdown/fsck and the reboot UI check, `close_phase` pins the stopped source inode, timestamps and bytes. `cold_copy/capture` checks that cut; `cold-site.py:backup` hashes again under the exclusive lease **before** encryption. Only the independent restored disk boots, while `Case.source_fence` holds the original. `Case.completed` binds original owner UI, delivery, service UI, transfer fence and phase read evidence. No fixture reseed, reimport, policy injection, account reissuance or torrent mutation on recovery.
+
+### Reproduce and interpret the checks
+
+From the repository root, as an ordinary user, run:
+
+```sh
+qualification/coordination/browser-audit/proposals/check-qbittorrent-offline.sh
+```
+
+The script archives the lane commit, checks and applies the **entire** [shared proposal](proposals/qbittorrent-cold-cut.patch), and runs the original Python manifest entry through all three phases. Shared diff base: `6c5e85c` (shared file contents unchanged from `587c58e`). No Kotlin build. The control uses disposable local files, a local Unix socket, and doubles for QEMU/guest process and product I/O, issuer/mail/TLS, Chromium/CDP, disk setup/fsck and age. Case admission against the synthetic artifact inventory, protocol consumers, original byte comparisons, browser policy, durable intents, cold helper leases and completion checks run as code. No synthetic phase record survives the test.
+
+**Result:** 40 Python tests and 4 Node tests passed. The host-entry faults reject foreign started CID, digest-only receiver report, different target bytes, stopped-but-not-absent peer, wrong gateway subject, changed source inside the backup window, and different restore bytes before an application-login intent. Additional fixture controls reject a peer replacement at the original IP, replay and recovered session downloads. The authoring control proves that opting into the fixture does not accept the legal notice.
+
+### What remains external
+
+- **Shared harness — coordinator review/integration:** review the patch as one change across the two v2 selectors, existing manifest row, case publisher, transport/observer, cold helper, base and commission parser/author. Reconcile and repin against the integrated tree; retain other services' guards and historical V1–V4 profiles. The actual shared files here have not been changed.
+- **Product decision — operator only:** any future execution requires a fresh disposable image/site and an independently supplied complete profile with the operator's decision. No consent is supplied or requested in this handoff.
+- **Needs live evidence — admission owner, later only:** `Local.inspect/http/file/remove`, the selected stock login/assets and original row in `qbittorrent_driver.cjs`, guest firmware/serial delivery, actual daemon transfer, clean shutdown and independent encrypted recovery have not run on the product. Unexpected wire shapes or missing custody must stop the case. Historical native/component results are not substitutes. No dispatch, peer, browser, build or VM was run.

@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 spec = importlib.util.spec_from_file_location('a12_private', Path(__file__).with_name('a12_private.py'))
 a = importlib.util.module_from_spec(spec); spec.loader.exec_module(a)
 
-def parse_torrent(data):
+def parse_torrent(data, *, piece=None):
     """Exact single private torrent info dictionary, never a public magnet/tracker."""
     def item(offset, depth=0):
         a.require(depth < 24 and offset < len(data), 'Unbounded original private torrent')
@@ -45,10 +45,48 @@ def parse_torrent(data):
     info,span = torrent[b'info']
     a.require(isinstance(info,dict) and set(info) ==
         {b'length',b'name',b'piece length',b'pieces',b'private'} and info[b'private'][0] == 1 and
-        info[b'piece length'][0] == 262144 and len(info[b'pieces'][0]) == 20 and
+        info[b'piece length'][0] == 262144 and isinstance(info[b'pieces'][0], bytes) and
+        len(info[b'pieces'][0]) == 20 and (piece is None or info[b'pieces'][0] == piece) and
         info[b'length'][0] == 131072 and info[b'name'][0] == b'p0v3-original-private.bin',
         'Torrent was public or altered original one-piece metadata')
     return hashlib.sha1(data[span[0]:span[1]]).hexdigest(), info[b'length'][0]
+
+def session_cookie(status, body, headers):
+    # Selected 5.3.0, daemon port 8080; see commission-observer.sh:verify_qbt.
+    cookies = [value.split(';',1)[0] for key,value in headers if key.lower() == 'set-cookie'
+        and value.startswith('QBT_SID_8080=')]
+    a.require(status == 204 and body == b'' and len(cookies) == 1 and
+        re.fullmatch(r'QBT_SID_8080=[A-Za-z0-9+/]{32}',cookies[0]),
+        'Original torrent owner session not authenticated')
+    return cookies[0]
+
+
+def imported_original(call, cookie, info_hash, length, *, before):
+    # 5.3 can return structured per-file add results. Establish the state
+    # transition at the target; neither an HTTP 200 nor a nonempty body proves it.
+    path = '/api/v2/torrents/info?hashes=' + info_hash
+    for _ in range(1 if before else 20):
+        status, body, _headers = call('GET', path, cookie=cookie)
+        a.require(status == 200, 'Original torrent import readback denied')
+        rows = json.loads(body, object_pairs_hook=a.unique)
+        if before:
+            a.require(rows == [], 'Original torrent already present before one-use import')
+            return
+        if rows != []:
+            a.require(isinstance(rows,list) and len(rows)==1 and rows[0]['hash']==info_hash and
+                rows[0]['name']=='p0v3-original-private.bin' and rows[0]['size']==length and
+                rows[0]['progress']==0 and rows[0]['downloaded']==rows[0]['downloaded_session']==0,
+                'New original torrent not empty before private peer enrollment')
+            return
+        time.sleep(.25)  # repeat the read only, never the import
+    raise a.Refused('Original torrent import uncertain; no retry')
+
+
+def original_payload_digest(actual, expected):
+    a.require(a.DIGEST.fullmatch(actual) and actual == expected,
+        'Target file differs from the sealed original private payload')
+    return actual
+
 
 def execute(request):
     invocation = request['invocation']; context = request['context']; phase = invocation['binding']['phase']
@@ -69,10 +107,7 @@ def execute(request):
     status, result, headers = call('POST','/api/v2/auth/login',
         urlencode({'username':owner['username'],'password':owner['password']}).encode(),
         {'Content-Type':'application/x-www-form-urlencoded'})
-    cookies = [value.split(';',1)[0] for key,value in headers if key.lower() == 'set-cookie' and value.startswith('SID=')]
-    a.require(status == 200 and result == b'Ok.' and len(cookies) == 1 and
-        re.fullmatch(r'SID=[A-Za-z0-9_-]{16,512}',cookies[0]), 'Original torrent owner session not authenticated')
-    cookie = cookies[0]
+    cookie = session_cookie(status, result, headers)
     status, config, _ = call('GET','/api/v2/app/preferences',cookie=cookie)
     prefs = json.loads(config, object_pairs_hook=a.unique)
     a.require(status == 200 and all(prefs[name] is False for name in ('dht','pex','lsd','upnp')) and
@@ -114,12 +149,16 @@ def execute(request):
         info_hash, length = parse_torrent(torrent)
         boundary = b'----p0v3-original-private-torrent'
         body = b'--'+boundary+b'\r\nContent-Disposition: form-data; name="torrents"; filename="original.torrent"\r\nContent-Type: application/x-bittorrent\r\n\r\n'+torrent+b'\r\n--'+boundary+b'--\r\n'
+        imported_original(call, cookie, info_hash, length, before=True)
         a.evidence(request['artifactDirectory'],'qbittorrent-original-transfer-intent.json',
             {'invocationId':invocation['invocationId'],'torrentSha256':a.sha(torrent),
                 'infoHash':info_hash,'expectedPayloadSha256':context['privatePayloadSha256']})
         status, response, _ = call('POST','/api/v2/torrents/add',body,
             {'Content-Type':'multipart/form-data; boundary='+boundary.decode('ascii')},cookie)
-        a.require(status == 200 and response in (b'Ok.',b''), 'Original torrent import uncertain; no retry')
+        a.require(status == 200 and (response in (b'Ok.',b'') or
+            isinstance(json.loads(response,object_pairs_hook=a.unique),(list,dict))),
+            'Original torrent import uncertain; no retry')
+        imported_original(call, cookie, info_hash, length, before=False)
         # Exact protected host actor inspects TWO same-image processes and binds the
         # seeder IP; the actual target addPeers call uses this original WebUI session,
         # not a host-minted cookie, caller-provided peer address or tracker URL.
@@ -172,13 +211,13 @@ def execute(request):
         peer_result['targetGeneration'] == invocation['binding']['generationId'] and
         readback['infoHash'] == info_hash and readback['size'] == length and
         readback['isolationProofSha256'] == context['targetIsolationProofSha256'] and
-        re.fullmatch(r'[a-f0-9]{64}', readback['sha256']) and
         readback['containerId'] == peer_result['targetContainerId'] and
         ((phase == 'INSTALL' and re.fullmatch(r'[a-f0-9]{64}',
             peer_result['peerStoppedProofSha256']) is not None) or
          (phase == 'RESTORE' and peer_result['peerAbsent'] is True)),
         'Host actor did not bind original target downloaded bytes and real peer stop/absence')
-    oracle = {'infoHash':info_hash,'length':length,'downloadSha256':readback['sha256'],
+    oracle = {'infoHash':info_hash,'length':length,'downloadSha256':original_payload_digest(
+        readback['sha256'],context['privatePayloadSha256']),
         'torrentSha256':torrent_sha,'originalTorrentName':history['name'],'addedOn':history['added_on']}
     if phase == 'RESTORE': a.require(oracle == request['sourceOracle'], 'Original private torrent/session/bytes recreated')
     return a.complete(request, oracle, {'infoHash':info_hash,'downloadSha256':readback['sha256'],
