@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 spec = importlib.util.spec_from_file_location('a12_private', Path(__file__).with_name('a12_private.py'))
 a = importlib.util.module_from_spec(spec); spec.loader.exec_module(a)
 
-def parse_torrent(data):
+def parse_torrent(data, *, piece=None):
     """Exact single private torrent info dictionary, never a public magnet/tracker."""
     def item(offset, depth=0):
         a.require(depth < 24 and offset < len(data), 'Unbounded original private torrent')
@@ -45,7 +45,8 @@ def parse_torrent(data):
     info,span = torrent[b'info']
     a.require(isinstance(info,dict) and set(info) ==
         {b'length',b'name',b'piece length',b'pieces',b'private'} and info[b'private'][0] == 1 and
-        info[b'piece length'][0] == 262144 and len(info[b'pieces'][0]) == 20 and
+        info[b'piece length'][0] == 262144 and isinstance(info[b'pieces'][0], bytes) and
+        len(info[b'pieces'][0]) == 20 and (piece is None or info[b'pieces'][0] == piece) and
         info[b'length'][0] == 131072 and info[b'name'][0] == b'p0v3-original-private.bin',
         'Torrent was public or altered original one-piece metadata')
     return hashlib.sha1(data[span[0]:span[1]]).hexdigest(), info[b'length'][0]

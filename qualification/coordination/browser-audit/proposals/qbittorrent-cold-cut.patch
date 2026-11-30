@@ -1,0 +1,40 @@
+diff --git a/image/test-private-browser-transport.py b/image/test-private-browser-transport.py
+--- a/image/test-private-browser-transport.py
++++ b/image/test-private-browser-transport.py
+@@ -814,2 +814,2 @@
+-def cold_copy(work, source, timeout):
++def cold_copy(work, source, timeout, *, qbt_case=None):
+     key, archive, restored = (work / name for name in ('recovery.key', 'site.age', 'restored.raw'))
+@@ -826,2 +826,10 @@
+     source_hash = digest(source)
++    if qbt_case is not None:
++        require(qbt_case.binding['case'] == 'qbittorrent--workflow--web--browser' and
++                source == qbt_case.root / 'vm/site.raw', 'foreign torrent capture')
++        # Reopen the v2-pinned stop and reboot observations and fsync a single
++        # capture intent for THESE stopped bytes before the existing age backup.
++        qbt_case.unchanged()  # verify the source closure before loading its helper
++        runpy.run_path(str(RUNNER.with_name('qbittorrent_fixture.py')))['before_snapshot'](qbt_case, source_hash)
++        require(file_identity(source) == source_id, 'torrent source changed before capture')
+     cold_command(['backup', source, recipient.decode('ascii'), archive], 'encrypted cold backup failed', timeout)
+@@ -863,2 +871,5 @@
+-                disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
++                if case is not None and case.binding['case'] == 'qbittorrent--workflow--web--browser':
++                    disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds, qbt_case=case)
++                else:
++                    disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
+             command = runner_command(args, browser, phase)
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -2824,6 +2824,11 @@
+       "adapter": "runners/qbittorrent-browser.py",
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
+         "runners/portable_site.py",
+         "runners/a12_private.py",
++        "runners/qbittorrent_fixture.py",
++        "runners/qbittorrent-native.py",
++        "runners/guest_qbittorrent.cjs",
++        "runners/guest_multi_origin.cjs",
++        "runners/guest_searxng.cjs",
+         "cases/official-clients.json"
