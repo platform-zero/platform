@@ -1,5 +1,11 @@
-"""Apply the two DoneTick proposals to temporary source copies. No site or product."""
+"""Apply all DoneTick proposals and exercise real dispatch / phase code. No site or product."""
+from contextlib import contextmanager, nullcontext
+import hashlib
 import json
+import os
+import runpy
+import select
+from types import SimpleNamespace
 from pathlib import Path
 import re
 import shutil
@@ -19,7 +25,7 @@ class ProposalControls(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.copy = Path(temp.name)
-        for name in ('donetick-commission', 'donetick-browser-closure'):
+        for name in ('donetick-commission', 'donetick-browser-closure', 'donetick-v2-transport'):
             patch = HERE / 'proposals' / (name + '.patch')
             for rel in re.findall(r'^--- a/(\S+)$', patch.read_text(), re.M):
                 src = ROOT / rel
@@ -29,14 +35,35 @@ class ProposalControls(unittest.TestCase):
                 shutil.copyfile(src, dst)
             for opts in (['--check'], []):
                 subprocess.run(['git', 'apply', *opts, str(patch)], cwd=cls.copy, check=True)
+        suite = cls.copy / 'qualification'
+        doc = json.loads((suite/'cases/manifest.json').read_bytes())
+        cls.row, = (r for r in doc['cases'] if r['adapter']=='runners/donetick-browser.py')
+        for rel in [cls.row['runner'], cls.row['adapter'], *cls.row['runnerFiles'], '../image/ovmf_test.py', '../image/cold-site.py']:
+            if not (suite/rel).exists():
+                (suite/rel).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(ROOT/'qualification'/rel,suite/rel)
 
     def test_proposed_closure_changes_only_one_existing_web_row(self):
         name = 'qualification/cases/manifest.json'
         before = json.loads((ROOT / name).read_bytes())
         after = json.loads((self.copy / name).read_bytes())
         row, = (c for c in before['cases'] if c['adapter'] == 'runners/donetick-browser.py')
-        row['runnerFiles'] += ['runners/guest_multi_origin.cjs', 'runners/guest_donetick_tasks.cjs']
+        added = self.row['runnerFiles'][len(row['runnerFiles']):]
+        self.assertTrue({'runners/guest_donetick_case.py','runners/guest_donetick_driver.cjs','runners/guest_donetick_login.cjs','runners/guest_donetick_tasks.cjs'} <= set(added))
+        row['runnerFiles'] += added
         self.assertEqual(after, before)
+
+    def test_merged_v2_entry_is_held_before_paths_or_effects(self):
+        suite=self.copy/'qualification'; gate=runpy.run_path(str(suite/self.row['runner']))
+        sha=lambda b: hashlib.sha256(b).hexdigest()
+        names=sorted({self.row['runner'],self.row['adapter'],*self.row['runnerFiles']})
+        pins=''.join(f'{n}\t{sha((suite/n).read_bytes())}\n' for n in names)
+        args=['--check-appliance-browser','donetick--workflow--web--browser',sha((suite/'cases/manifest.json').read_bytes()),sha(pins.encode()),
+              'no-image','0'*64,'no-site','no-chromium','1'*64,'no-module','no-notice','--no-effects']
+        with self.assertRaisesRegex(ValueError,'held: reviewed typed-denial'):
+            gate['appliance_browser'](args)
+        case=runpy.run_path(str(suite/'runners/appliance_keycloak_case.py'))
+        for name,pin in case['HOST_CODE'].items(): self.assertEqual(pin,sha((self.copy/'image'/name).read_bytes()))
 
     def test_exact_alternate_selector_and_no_mixed_grants(self):
         source = (self.copy / 'image/guest/site-render.sh').read_text()
@@ -89,9 +116,57 @@ class ProposalControls(unittest.TestCase):
         out = self.policy('--private-owner-mail', *args)
         parsed = self.validate(out)
         self.assertEqual((parsed.returncode, parsed.stdout), (0, 'enrolled:false'))
-        self.assertIn('donetick-visitor=edgevisitor\n', out.read_text())
+        data=out.read_text();self.assertTrue(data.startswith('P0-COMMISSION-DONETICK1\n'))
+        self.assertIn('donetick-visitor=edgevisitor\n', data)
+        for wrong in (data.replace('DONETICK1','OTHER1'),data.replace('Synthetic notice.', 'wiki-nonmember=other\nSynthetic notice.')):
+            out.write_text(wrong);self.assertNotEqual(self.validate(out).returncode,0)
+        out.write_text(data)
         out.write_text(out.read_text().replace('=edgevisitor\n', '=testowner\n'))
         self.assertNotEqual(self.validate(out).returncode, 0)
+
+
+    def test_merged_host_commands_drive_original_ui_and_read_only_phases(self):
+        sys.path.insert(0,str(self.copy/'image'))
+        try: tr=runpy.run_path(str(self.copy/'image/test-private-browser-transport.py'))
+        finally: sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name);module=root/'no-browser';module.mkdir();model=root/'synthetic-ui';notice=root/'notice';notice.write_text('Disposable synthetic notice.')
+            args=SimpleNamespace(donetick=True,wikijs=False,account_ui_readback=False,searxng=False,private_owner_mail=False,
+                                 run=root,planka_notice=notice,playwright_module=module,chromium_sha256='0'*64,accept_disposable_qbt_notice=False)
+            fault=''
+            @contextmanager
+            def page_pipe(bind,cas):
+                self.assertEqual(len(bind['origins']),3);self.assertEqual(len(cas),2)
+                with subprocess.Popen(['node', HERE/'donetick_page_control.cjs',self.copy/'qualification/runners',model,fault],
+                                      stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as proc:
+                    def send(data):proc.stdin.write(json.dumps(data)+'\n');proc.stdin.flush()
+                    def receive(_):
+                        if not select.select([proc.stdout],[],[],5)[0]:raise ValueError('synthetic page stalled')
+                        s=proc.stdout.readline()
+                        if not s:raise ValueError('external page refused')
+                        return json.loads(s)
+                    try: yield SimpleNamespace(send=send,receive=receive);proc.stdin.close();self.assertEqual(proc.wait(timeout=5),0)
+                    finally:
+                        if proc.poll() is None:proc.kill()
+            io=SimpleNamespace(browser=page_pipe,inbox=lambda *_:nullcontext('synthetic reader'),otp=lambda _: '012345',
+                               link=lambda *_:'https://auth.p0.home.arpa/realms/p0v3/login-actions/action-token?client_id=p0v3-edge&key=a.b.c')
+            def frame(phase,policy):
+                def cert(s):return f'-----BEGIN CERTIFICATE-----\n{s}\n-----END CERTIFICATE-----\n'
+                rows=['aa000000-0000-4000-8000-000000000001',policy,'f'*64,*[c*64 for c in '123'],
+                      *[f'bb000000-0000-4000-8000-00000000000{i}' for i in range(4)]]
+                raw='\n'.join(rows)+'\n'+cert('AAAA')+cert('BBBB')
+                if phase=='install': raw+=''.join(f'{i:064x}\n' for i in range(12))+cert('CCCC')
+                return raw.encode()
+            def phase(key):
+                cmd=tr['runner_command'](args,root/'unused',key);self.assertEqual(cmd[3],tr['SEARCH_PHASE'][key]);w=runpy.run_path(cmd[2])
+                return w['phase_body'](cmd[3],Path(cmd[4]),cmd[5],frame(cmd[3],cmd[5]),'f'*64,io)
+            pin=phase('first-use');snapshot=model.read_bytes();self.assertEqual(phase('reboot'),pin)
+            pre=root/'before-restore';shutil.copytree(root/'donetick',pre)
+            for fault in ('actor','write'):
+                with self.assertRaisesRegex(ValueError,'external page refused'):phase('restore')
+                self.assertEqual(snapshot,model.read_bytes());shutil.rmtree(root/'donetick');shutil.copytree(pre,root/'donetick')
+            fault='';self.assertEqual(phase('restore'),pin);self.assertEqual(snapshot,model.read_bytes())
+            with self.assertRaises(FileExistsError):phase('restore')
 
 
 if __name__ == '__main__':

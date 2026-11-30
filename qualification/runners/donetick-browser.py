@@ -12,8 +12,15 @@ import os
 from pathlib import Path
 import re
 import secrets
+import runpy
+import sys
 from urllib.parse import quote, urlsplit
-from a09_business import assert_case, browser_args, decode, private, require, save, sealed_account
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # -IB guest worker / v2 run_path: no cwd-based imports
+try:
+    from a09_business import assert_case, browser_args, decode, private, require, save, sealed_account
+finally:
+    sys.path.pop(0)
 
 ORIGIN = 'https://donetick.datamancy.net/'
 ASSERTIONS = {'browser-workflow', 'browser-authorization-denial'}
@@ -202,11 +209,11 @@ def task_intents(root, phase):
     return spend
 
 
-def execute_appliance_browser(*_):
-    # No check or execute admission for the stock bundle. Source phase body:
-    # guest_donetick_tasks.cjs. Removing this hold needs reviewed artifact and
-    # original actor/denial bindings; no candidate digest or force flag is accepted.
-    raise ValueError('DoneTick appliance held: no reviewed typed-denial artifact')
+def execute_appliance_browser(binding, row, paths, verify, save_result, check_only):
+    require(binding['case'] == 'donetick--workflow--web--browser' and row['adapter'] == 'runners/donetick-browser.py',
+            'foreign appliance entry')
+    runpy.run_path(str(HERE/'guest_donetick_case.py'))['admit'](binding['imageSha256'], 0)
+    return runpy.run_path(str(HERE/'appliance_keycloak_case.py'))['execute'](binding, row, paths, verify, save_result, check_only)
 
 
 def main():

@@ -1,12 +1,22 @@
 --- a/qualification/cases/manifest.json
 +++ b/qualification/cases/manifest.json
-@@ -669,7 +669,8 @@
+@@ -669,7 +669,18 @@
        "adapter": "runners/donetick-browser.py",
        "implementedPhases": ["INSTALL", "RESTORE"],
        "runnerFiles": [
 -        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
 +        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py",
-+        "runners/guest_multi_origin.cjs", "runners/guest_donetick_tasks.cjs"
++        "runners/guest_donetick_case.py",
++        "runners/guest_donetick_driver.cjs",
++        "runners/guest_donetick_login.cjs",
++        "runners/guest_donetick_tasks.cjs",
++        "runners/guest_multi_origin.cjs",
++        "runners/guest_searxng.cjs",
++        "runners/guest_https_relay.py",
++        "runners/guest_owner_mail.py",
++        "runners/guest_keycloak_browser.py",
++        "runners/keykeeper-browser.py",
++        "runners/appliance_keycloak_case.py"
        ],
        "journey": "workflow",
        "variant": "BROWSER",

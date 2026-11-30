@@ -49,7 +49,8 @@ class DetailPage:
 class DetailControls(unittest.TestCase):
     def test_appliance_artifact_hold_has_no_override(self):
         with self.assertRaisesRegex(ValueError, 'held'):
-            adapter['execute_appliance_browser']()
+            adapter['execute_appliance_browser']({'case':'donetick--workflow--web--browser','imageSha256':'0'*64},
+                                                 {'adapter':'runners/donetick-browser.py'}, None, None, None, True)
 
     def test_task_intent_is_exclusive_and_never_reopened_for_recovery(self):
         with tempfile.TemporaryDirectory() as temp:

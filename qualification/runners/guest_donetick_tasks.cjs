@@ -136,22 +136,17 @@ async function assignedBrowserPhase(input,withAuthenticatedPage) {
   const used=new Set(), first=input.phase==='install'; let active=null;
   if(first) need(typeof input.intent==='function');
   const intent=first ? async(action,task)=>{ need(active); await input.intent(action); active.arm(action,task); } : input.intent;
-  return assignedPhase({...input,intent,use:(r,fn)=>withAuthenticatedPage(r,async p=>{
+  return assignedPhase({...input,intent,use:(r,fn)=>withAuthenticatedPage(r,async (p,bind)=>{
     need(!used.has(p.context()) && p.context().pages().length===1); used.add(p.context());
     // In addition to the transport's per-hop policy. This guard is installed
     // AFTER original issuer/native sign-in; a UI background write is a failure
     // even if the app ignores the network error. Never override an outer guard.
     need(!active); const fence=writeFence(r); active=fence; let refused=false;
-    await p.context().route('**/*',async route=>{
-      let ok=false;
-      try {
-        const req=route.request(), url=req.url(), m=req.method(), u=new URL(url);
-        ok=!refused && u.origin===APP && !u.username && !u.password && req.frame()===p.mainFrame() &&
-          (first ? ['GET','HEAD'].includes(m) || ['xhr','fetch'].includes(req.resourceType()) && fence.consume(url,m) :
-           recoveryRead(url,m,input.original));
-      } catch (_) { /* no frame or invalid URL: closed */ }
-      if(ok) return route.fallback();
-      refused=true; await route.abort();
+    bind((u,m,type,main)=>{
+      const ok=!refused && u.origin===APP && main && !u.username && !u.password &&
+        (first ? ['GET','HEAD'].includes(m) || ['XHR','Fetch'].includes(type) && fence.consume(u.href,m) : recoveryRead(u.href,m,input.original));
+      if(!ok && !['GET','HEAD'].includes(m)) refused=true;
+      return ok;
     });
     try {
       const ui=taskUI(p,input.people[r].login); await ui.identity(); const value=await fn(ui);
@@ -168,4 +163,4 @@ function recoveryRead(raw,method,original){
     '/api/v1/users/profile',listAPI,taskAPI,taskAPI+'/history'].includes(u.pathname) ||
     /^\/assets\/[a-zA-Z0-9_.-]+\.(?:css|js|woff2|svg|png)$/.test(u.pathname);
 }
-module.exports={assignedBrowserPhase, assignedPhase, recoveryRead, taskUI, writeFence};
+module.exports={assignedBrowserPhase, assignedPhase, recoveryRead, taskUI, writeFence, text, binding, oracle};
