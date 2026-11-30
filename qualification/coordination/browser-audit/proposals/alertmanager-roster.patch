@@ -1,0 +1,225 @@
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+index a9e0eec..142f891 100644
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -154,6 +154,12 @@ internal object CanonicalGuestCompiler {
+                         Files.writeString(team.resolve(name), text)
+                     }
+                 }
++                if (GuestAlertmanagerRoster.available(boot)) {
++                    val dir = Files.createDirectory(stage.resolve("site-alertmanager-templates"))
++                    for ((name, text) in GuestAlertmanagerRoster.templates(delivery)) {
++                        require(name in contents); Files.writeString(dir.resolve(name), text)
++                    }
++                }
+                 if (GuestSeafileRoster.available(boot)) {
+                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
+                     for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestAlertmanagerRoster.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestAlertmanagerRoster.kt
+new file mode 100644
+index 0000000..7dd207a
+--- /dev/null
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestAlertmanagerRoster.kt
+@@ -0,0 +1,13 @@
++package net.datamancy.platform
++
++/** No change to the operator or Caddy's GROUP matcher. The extra user has no groups. */
++internal object GuestAlertmanagerRoster {
++    fun available(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
++        fs.any { it.id == "private-alertmanager" && it.revision == 2 } &&
++        fs.any { it.id == "private-caddy" && it.revision == 3 } &&
++        fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
++
++    fun templates(delivery: Map<String,String>) = guestRosterTemplates(delivery, "p0v3-edge", listOf(
++        GuestRosterPrincipal("alertmanager-excluded", "alertsvisitor", "alertmanager-excluded-issuer",
++            "alertmanager-excluded-mailbox", null)))
++}
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+index b8117c9..cb1109f 100644
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+@@ -44,7 +44,8 @@ internal object GuestFederationSiteInputs {
+                 "mailserver" -> mapOf(
+                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
+                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
+-                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments)),
++                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments),
++                        GuestAlertmanagerRoster.available(fragments)),
+                     "mail-generation" to hex("mail-generation") + "\n",
+                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
+                     // Stalwart can serve its native listeners with no accounts.
+diff --git a/image/build-debian13.sh b/image/build-debian13.sh
+index dcc5f3e..0e13ed3 100755
+--- a/image/build-debian13.sh
++++ b/image/build-debian13.sh
+@@ -60,7 +60,7 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
+     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
+     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+ done < "$bundle/inputs.tsv"
+-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
++for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-alertmanager-templates; do
+     [[ -d $bundle/$alternate ]] || continue
+     [[ ! -L $bundle/$alternate ]]
+     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+diff --git a/image/commission-policy.py b/image/commission-policy.py
+index 0ad0cd0..1463b12 100755
+--- a/image/commission-policy.py
++++ b/image/commission-policy.py
+@@ -18,6 +18,7 @@ def main():
+     rosters = p.add_mutually_exclusive_group()
+     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
+     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
++    rosters.add_argument('--alertmanager-excluded', metavar='LOGIN', help='fresh private-mail site: one groupless identity, no Alertmanager grant')
+     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
+     p.add_argument('output', type=Path, help='new file in a trusted local directory')
+     a = p.parse_args()
+@@ -38,9 +39,13 @@ def main():
+         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
+     version = 'V2' if a.private_owner_mail else 'V1'
+     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
+-    if a.wiki_roster or a.seafile_roster:
++    if a.wiki_roster or a.seafile_roster or a.alertmanager_excluded is not None:
+         kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
+             'seafile','V4',('reader','outsider'),a.seafile_roster)
++        if a.alertmanager_excluded is not None:
++            kind, version, roles, people = 'alertmanager', 'ALERTMANAGER1', ('excluded',), [a.alertmanager_excluded]
++            if re.search(rb'^(?:P0-COMMISSION-|[a-z]+-(?:roster|member-a|member-b|nonmember|reader|outsider|excluded)=)',terms,re.M):
++                p.error('mixed profile in notice')
+         if not a.private_owner_mail or len(set(people + [a.owner_login])) != len(roles) + 1 or any(
+                 not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
+             p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
+diff --git a/image/guest/owner-access.sh b/image/guest/owner-access.sh
+index 28a3180..a0f668d 100755
+--- a/image/guest/owner-access.sh
++++ b/image/guest/owner-access.sh
+@@ -14,6 +14,7 @@ case $1 in
+           slot=$1; field=${slot%-*};;
+     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
+           slot=$1; field=${slot%-*};;
++    alertmanager-excluded-issuer|alertmanager-excluded-mailbox) slot=$1; field=alertmanager-excluded;;
+     keycloak) slot=keycloak-owner-password; field=owner-login;;
+     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
+           slot=owner-mail-reader; field=owner-login;;
+@@ -28,7 +29,7 @@ esac
+ login=$(/usr/libexec/p0/site-commission value "$site" "$field")
+ # The local SMTP envelope alias retains the original commissioned email address.
+ # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
+-if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
++if [[ $1 == mail || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
+ for dir in "$site/site-render" "$site/site-render/slots"; do
+     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
+ done
+diff --git a/image/guest/site-commission.sh b/image/guest/site-commission.sh
+index 391d725..ed75cf1 100755
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -24,7 +24,7 @@ validate() {
+     {
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-ALERTMANAGER1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
+@@ -32,14 +32,15 @@ validate() {
+     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
+     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
+     # An opt-in is a versioned field, never inferred from an address or notice text.
+-    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
++    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; alertmanager_roster=off
+     if [[ $line1 != P0-COMMISSION-V1 ]]; then
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+     fi
+-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
++    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-ALERTMANAGER1 ]]; then
+         local field value line kind; local -A seen=(["$login"]=1); local -a roles
+         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
++        elif [[ $line1 == P0-COMMISSION-ALERTMANAGER1 ]]; then kind=alertmanager; roles=(excluded); alertmanager_roster=enrolled
+         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
+         for field in "${roles[@]}"; do
+             line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
+@@ -48,6 +49,7 @@ validate() {
+             seen[$value]=1; people[$kind-$field]=$value; ((++terms_start))
+         done
+     fi
++    if [[ $alertmanager_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z]+-(roster|member-a|member-b|nonmember|reader|outsider|excluded)=)' >/dev/null; then fail 'mixed roster fields'; fi
+     tail -n +"$terms_start" -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
+     if tail -n +"$terms_start" -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
+     tail -n +"$terms_start" -- "$1" | grep -aE '[^[:space:]]' >/dev/null || fail 'missing Planka terms text'
+@@ -83,6 +85,13 @@ if [[ $1 == enroll ]]; then
+     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
++    if [[ $alertmanager_roster == enrolled ]]; then
++        templates=$(dirname -- "$requirements")/site-alertmanager-templates
++        [[ -d $templates && ! -L $templates ]] || fail 'release lacks Alertmanager roster'
++        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
++            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Alertmanager roster'
++        done
++    fi
+     if [[ $seafile_roster == enrolled ]]; then
+         templates=$(dirname -- "$requirements")/site-seafile-templates
+         [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
+@@ -107,6 +116,8 @@ else
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
+             seafile-roster) printf %s "$seafile_roster";;
+             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
++            alertmanager-roster) printf %s "$alertmanager_roster";;
++            alertmanager-excluded) [[ $alertmanager_roster == enrolled ]] || fail 'no Alertmanager roster'; printf %s "${people[$3]}";;
+             owner-mail) printf %s "$owner_mail";;
+             planka-terms) tail -n +"$terms_start" -- "$policy";;
+             qbt-legal) [[ $legal == true ]] || fail 'qBittorrent notice not accepted by site operator'; printf true;;
+diff --git a/image/guest/site-render.sh b/image/guest/site-render.sh
+index 12c82c5..15b8629 100755
+--- a/image/guest/site-render.sh
++++ b/image/guest/site-render.sh
+@@ -94,10 +94,12 @@ if present "$site/commission.policy"; then
+     if [[ $mail == private-delivery ]]; then
+         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
+         alternate_names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+-        case $wiki_choice:$files_choice in
+-            off:off) alternate=$bundle/site-mail-templates;;
+-            enrolled:off) alternate=$bundle/site-wiki-templates;;
+-            off:enrolled) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
++        alerts_choice=$("$policy_helper" value "$site" alertmanager-roster)
++        case $wiki_choice:$files_choice:$alerts_choice in
++            off:off:off) alternate=$bundle/site-mail-templates;;
++            off:off:enrolled) alternate=$bundle/site-alertmanager-templates;;
++            enrolled:off:off) alternate=$bundle/site-wiki-templates;;
++            off:enrolled:off) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
+             *) die 'invalid roster selection';;
+         esac
+         [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
+@@ -125,6 +127,7 @@ walk_template() {
+                     owner-login|owner-email) ;;
+                     wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
+                     seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) ]] || die 'foreign Seafile roster binding';;
++                    alertmanager-excluded) [[ ${source_dir[$name]} == "$bundle/site-alertmanager-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign alertmanager roster binding';;
+                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
+                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
+                     *) die "unknown policy marker in $name";;
+diff --git a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+index ec9c165..47425cf 100644
+--- a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
++++ b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+@@ -37,8 +37,8 @@ internal object MailRuntime {
+         .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
+ 
+     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
+-        seafileRosterCapable: Boolean = false): String {
+-        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable))
++        seafileRosterCapable: Boolean = false, alertmanagerRosterCapable: Boolean = false): String {
++        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || alertmanagerRosterCapable))
+         // Keep native provisioning, response checks and durable fences verbatim.
+         // Narrow the compatibility script's fixture import to the empty directory.
+         val script = bootstrapScript()
+@@ -50,6 +50,7 @@ internal object MailRuntime {
+             val historical = "user not in ('alice', 'bob', 'outsider') or "
+             require(historical in hashing)
+             val allowed = listOfNotNull("{'mailbox', 'sender'}",
++                "{'mailbox', 'sender', 'alertsvisitor'}".takeIf { alertmanagerRosterCapable },
+                 "{'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}".takeIf { wikiRosterCapable },
+                 "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable })
+             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
