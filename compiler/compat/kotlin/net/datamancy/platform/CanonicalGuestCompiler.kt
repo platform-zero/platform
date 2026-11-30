@@ -67,6 +67,9 @@ internal object CanonicalGuestCompiler {
                 val archive = Files.copy(source, images.resolve("$artifact.oci"), NOFOLLOW_LINKS)
                 acquired(artifact, archive, skopeo)
             }
+            if (boot.any(GuestWiki::selected)) require(verified.single { it.product == "wikijs" }.imageId == GuestWiki.imageId) {
+                "Wiki.js archive differs from the pinned v2.5.317 linux/amd64 config"
+            }
             val inventory = AcquiredInventory(1, "acquired", verified)
             val specs = boot.map { fragment ->
                 val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
@@ -143,7 +146,15 @@ internal object CanonicalGuestCompiler {
             if (GuestOwnerMail.available(boot)) {
                 val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))
                 val contents = siteRendered.associate { it.name to it.text }
-                for ((name, text) in GuestOwnerMail.templates(contents)) {
+                val delivery = GuestOwnerMail.templates(contents)
+                if (boot.any(GuestWiki::selected)) {
+                    val team = Files.createDirectory(stage.resolve("site-wiki-templates"))
+                    for ((name, text) in GuestWikiMembers.templates(delivery)) {
+                        require(name in contents)
+                        Files.writeString(team.resolve(name), text)
+                    }
+                }
+                for ((name, text) in delivery) {
                     require(name in contents)
                     Files.writeString(alternates.resolve(name), text)
                 }

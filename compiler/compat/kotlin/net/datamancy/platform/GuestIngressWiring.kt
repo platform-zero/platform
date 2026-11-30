@@ -133,6 +133,14 @@ internal object GuestIngressWiring {
             endpoints[product] = (endpoints[product].orEmpty() + endpoint.id).distinct()
             route.caInput?.let { addMount(product, CanonicalSharedYamlGraph.caddyUpstreamCa(owner, endpoint, it)) }
         }
+        products["wikijs"]?.let { wiki ->
+            val network = "wikijs-web"; val ca = RuntimeFile("wikijs-ca.pem", "/run/secrets/wikijs-ca.pem")
+            val daemon = wiki.processes.single { it.id == "wikijs" }
+            require(GuestWiki.selected(wiki) && !daemon.oneShot && network in daemon.networks && network in wiki.webNetworks &&
+                ca in daemon.files && ca.file in wiki.exportedInputs && network in wiki.providerNetworks["caddy"].orEmpty())
+            providers += wiki.product
+            addMount(wiki.product, ca)
+        }
         val scopedExports = mutableMapOf<String, List<String>>()
         for (front in CanonicalPrivateIngressTrust.frontLeaves.filter { it.hostname in routeHosts }) {
             require(routes.any { (product, route) -> product == front.product && route.host == front.hostname })

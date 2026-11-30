@@ -1,6 +1,6 @@
 # Canonical guest journey gaps — source-only qualification handoff
 
-**No VM was run and none of the 88 variants is certified here.** No private disks, secrets, reports, rendered site files, public endpoints or host Podman socket were used. The input is the current `release/p0-canonical-full.json` joined to `qualification/cases/manifest.json` on exact product ID. There are 42 selected products, 40 direct matches, and 88 variants; 87 declare both phases and have their referenced files. OpenBao is the exception. Gateway and Portal are selected but unmatched; don't assign them an alias or inherit a result. Source presence is not evidence that a VM supports a journey.
+**No VM was run and none of the 88 variants is certified here.** No private disks, secrets, reports, rendered site files, public endpoints or host Podman socket were used. This historical handoff used the 42-entry `release/p0-canonical-full.json` joined to `qualification/cases/manifest.json` on exact product ID. For the current 40-entry selection see [case inventory](../README.md#which-cases-apply-to-the-guest) and the [Wiki.js qualification boundary](../../docs/private-wikijs.md#qualification-boundary). At the time of this handoff there were 42 selected products, 40 direct matches, and 88 variants; 87 declare both phases and have their referenced files. OpenBao is the exception. Gateway and Portal are selected but unmatched; don't assign them an alias or inherit a result. Source presence is not evidence that a VM supports a journey.
 
 ## Shared gates (apply to every row)
 

@@ -39,6 +39,19 @@ class Delivery(unittest.TestCase):
                      message(link, sender=m.OWNER), b'A' * (m.LIMIT + 1)):
             with self.assertRaises(ValueError): m.verification_link(data, SUB)
 
+    def test_disjoint_wiki_recipient_subject_and_client(self):
+        people = sorted(m.WIKI_READERS)
+        self.assertEqual(len(people), 3)
+        for i, reader in enumerate(people):
+            subject = SUB[:-1] + str(i + 1)
+            link = url(sub=subject, eml=reader).replace('client_id=account-console','client_id=wikijs')
+            self.assertEqual(m.verification_link(message(link, to=reader), subject, recipient=reader), link)
+            for bad, addr, principal in [(link, people[(i+1) % 3], subject), (link, reader, 'other'),
+                                         (link.replace('&client_id=wikijs', ''), reader, subject),
+                                         (link.replace('client_id=wikijs','client_id=account-console'), reader, subject)]:
+                with self.assertRaises(ValueError): m.verification_link(message(bad, to=addr), principal, recipient=reader)
+            with self.assertRaises(ValueError): m.verification_link(message(link, to=reader), subject)
+
     def test_only_single_bounded_unseen_message_is_peeked(self):
         raw = message(url()); calls = []
         class Reader:

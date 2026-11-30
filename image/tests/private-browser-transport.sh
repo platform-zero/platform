@@ -12,7 +12,7 @@ if [[ ${!#} == issuer-trace ]]; then
     trace=yes
     set -- "${@:1:$#-1}"
 fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
@@ -282,6 +282,43 @@ if [[ $phase != legacy ]]; then
     unset tls
 fi
 mark handoff
+public_pins=()
+if [[ ${6:-} == wikijs ]]; then
+    [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
+    for service in wikijs mail; do
+        until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+    done
+    wiki=wiki.p0.home.arpa; root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+    until chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$wiki" -verify_hostname "$wiki" -verify_return_error -CAfile "$root" -no-CApath -no-CAstore </dev/null); do (( SECONDS < deadline )) || exit 1; sleep 2; done
+    pin=$(printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum); unset chain
+    op=X; [[ $phase != first-use ]] || op=W
+    {
+        printf '%s\n' "$site_id" "$policy_hash" "$leaf" "${pin%% *}"
+        for role in member-a member-b nonmember; do
+            seed=$site/site-render/slots/wiki-$role-sub
+            [[ -f $seed && ! -L $seed && $(stat -c '%u:%g:%a:%h:%s' "$seed") == 0:0:400:1:32 ]]
+            hex=$(od -An -tx1 -v -N16 "$seed" | tr -d '[:space:]'); variant=$(( (16#${hex:16:1} & 3) | 8 ))
+            printf '%s-%s-4%s-%x%s-%s\n' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
+        done
+        cat "$ca" "$root"
+        if [[ $op == W ]]; then
+            for pair in member-a:wikieditora member-b:wikieditorb nonmember:wikivisitor; do
+                for kind in password reader; do
+                    /usr/libexec/p0/owner-access "wiki-${pair%:*}-$kind" "$private/actor"
+                    expected=${pair#*:}; [[ $kind != reader ]] || expected+=@p0.home.arpa
+                    { IFS= read -r login && IFS= read -r pass && ! IFS= read -r extra && [[ -z $extra && $login == "login=$expected" && $pass =~ ^initial-password=[0-9a-f]{64}$ ]]; } < "$private/actor" || exit 1
+                    printf '%s\n' "${pass#initial-password=}"; unset pass; rm "$private/actor"
+                done
+            done
+            openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum | cut -c1-64
+            cat "$site/inputs/mail-ca.pem"
+        fi
+    } > "$private/handoff"
+    if [[ $op == W ]]; then
+        mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+        private_ipv4 "$mail_ip"; public_pins=("$mail_ip")
+    fi
+else
 {
     # Non-first-use phases cannot invoke owner-access or open the owner file.
     if [[ $phase == legacy || $phase == first-use ]]; then
@@ -301,6 +338,7 @@ mark handoff
     # Only the single explicitly named public CA, never a key, seed or directory.
     cat -- "$ca"
 } > "$private/handoff"
+fi
 
 # Debian essential perl-base; no guest package installs. Wire: !BII header
 # (one ASCII opcode, stream ID, payload length); H/I/V handoff once (ID 0),
@@ -320,7 +358,6 @@ await_search_services() {
         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || return 1; sleep 2; done
     done
 }
-public_pins=()
 if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
     root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
     end=$((SECONDS + 120))
@@ -398,7 +435,10 @@ my ($port, $ip, $handoff, $kind, $public_pins, $mail_ip, $mail_handoff) = @ARGV;
 $kind //= 'H'; # legacy raw PTY test
 my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/,
               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
-my $expected_prefix = $prefix{$kind} or die;
+my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
+my $wiki = $kind eq 'W' || $kind eq 'X';
+if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
+my $expected_prefix = $wiki ? qr/(?!)/ : ($prefix{$kind} or die);
 open my $wire, '+<:raw', $port or die;
 my $chunk = 16384;
 sub emit {
@@ -426,8 +466,10 @@ sub take {
     open my $in, '<:raw', $handoff or die;
     unlink $handoff or die;
     my $data = do {local $/; <$in>};
-    die unless defined($data) && length($data) <= $chunk &&
-        $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/;
+    die unless defined($data) && length($data) <= $chunk;
+    my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
+    if ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
+    else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
     emit($kind, 0, $data);
 }
 if (defined $public_pins) {
@@ -506,7 +548,7 @@ while (1) {
     my $bytes = take($len);
     if ($op eq 'O' || $op eq 'M') {
         die unless $id > $last;
-        die if $op eq 'M' && (!defined($mail_handoff) || $mail_opened++);
+        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W') || ++$mail_opened > ($kind eq 'W' ? 3 : 1));
         $last = $id;
         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
             PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);

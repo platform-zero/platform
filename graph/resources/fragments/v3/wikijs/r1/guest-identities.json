@@ -1,0 +1,6 @@
+{
+  "identities": [{"id":"wikijs", "authority":"wikijs", "cn":"wikijs", "usage":"server", "dns":["wikijs"]}],
+  "outputs": {
+    "wikijs-ca.pem":["ca:wikijs"], "wikijs.pem":["cert:wikijs"], "wikijs-key.pem":["key:wikijs"]
+  }
+}

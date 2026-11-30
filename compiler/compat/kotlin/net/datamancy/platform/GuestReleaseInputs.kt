@@ -37,6 +37,12 @@ internal object GuestReleaseInputs {
                 addOutput(template.output, if (ref == "v3/firefly-iii/r5" && template.output == "finance-bootstrap-app.php")
                     GuestFireflyImporterWiring.bindLaravelKey(bytes) else bytes)
             }
+            if (ref == "v3/wikijs/r1") {
+                // Upstream i18next interpolation is application data, not P0 template syntax.
+                val bytes = requireNotNull(javaClass.getResourceAsStream(base + "wikijs-en.json")).use { it.readAllBytes() }
+                require(ReleaseLocks.sha256(bytes) == "48c96b34a58126b7012a8731a7a654a837d4925a86d4bf2d1ba64da2a2f5463f")
+                addOutput("wikijs-en.json", bytes.decodeToString(throwOnInvalidSequence = true))
+            }
             if (ref == "v3/planka/r2") {
                 addOutput("planka-database.js", CanonicalLocalServiceInputs.plankaDatabase)
                 addOutput("planka-enroll.js", PlankaRuntime.guestEnrollmentSource())

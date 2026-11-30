@@ -50,7 +50,12 @@ internal object GuestIngressInputs {
         val declarations = reference.modules.flatMap { module -> module.privateRoutes.map { module.id to it } }
         val labels = declarations.map { it.second.label }
         require(labels.distinct().size == labels.size && labels.containsAll(reference.routes.map { it.label }))
-        val byHost = declarations.groupBy { it.second.host }.mapValues { (_, routes) ->
+        val active = declarations.filter { (owner, route) -> when {
+            route.policy == "REDIRECT" -> owner in selected && "portal" in selected
+            route.policy in setOf("CONTROL", "FOLDED") -> true // retained explicit denial, no upstream
+            else -> owner in selected
+        } }
+        val byHost = active.groupBy { it.second.host }.mapValues { (_, routes) ->
             val (owner, first) = routes.first()
             require(routes.all { (product, route) ->
                 owner == product && route.copy(label = first.label, aliasOf = first.aliasOf) == first
@@ -67,11 +72,11 @@ internal object GuestIngressInputs {
         require(server.getValue("listen") == strings(":443") && source.obj("admin").getValue("listen") ==
             JsonPrimitive("127.0.0.1:2019"))
         val originalHosts = mutableSetOf<String>()
-        val routes = server.getValue("routes").jsonArray.map { original ->
+        val routes = server.getValue("routes").jsonArray.mapNotNull { original ->
             val shape = original.jsonObject
             val name = shape.getValue("match").jsonArray.single().jsonObject.getValue("host").jsonArray.single().jsonPrimitive.content
             require(originalHosts.add(name))
-            val declaration = byHost.getValue(name)
+            val declaration = byHost[name] ?: return@mapNotNull null
             val route = GuestIngressWiring.guestEndpoint(declaration)
             val dial = route.process?.let { "$it:${route.port}" }
             val issuerHost = host(name).takeIf { dial == "keycloak:8443" }
@@ -116,20 +121,44 @@ internal object GuestIngressInputs {
             require(upstreams == permitted) { "Adapted upstreams differ from the selected peer policy for $name" }
             result
         }
-        require(originalHosts == byHost.keys) { "Adapter hosts differ from the canonical module-owned policy" }
+        require(originalHosts == declarations.map { it.second.host }.toSet()) { "Adapter hosts differ from the canonical module-owned policy" }
         val tls = rebase(apps.obj("tls")).jsonObject
         val automation = tls.obj("automation")
         val (issuedLocally, mounted) = automation.getValue("policies").jsonArray.map { it.jsonObject }
             .partition { it["issuers"] == JsonArray(listOf(obj("module" to JsonPrimitive("internal")))) }
-        val mountedHosts = mounted.single().getValue("subjects").jsonArray
-        val internalHosts = issuedLocally.single().getValue("subjects").jsonArray
-        require((mountedHosts + internalHosts).sortedBy { it.jsonPrimitive.content } ==
-            byHost.keys.map(::host).sorted().map(::JsonPrimitive))
-        val guestTls = tls.with("automation", automation.with("policies", JsonArray(issuedLocally)))
+        val activeHosts = byHost.keys.map(::host).map(::JsonPrimitive).toSet()
+        val mountedHosts = JsonArray(mounted.single().getValue("subjects").jsonArray.filter { it in activeHosts })
+        val local = issuedLocally.single()
+        val internalHosts = local.getValue("subjects").jsonArray.filter { it in activeHosts }
+        require((mountedHosts + internalHosts).toSet() == activeHosts)
+        val wiki = selected["wikijs"]?.let { f ->
+            val endpoint = f.processes.single { it.id == "wikijs" }
+            require(GuestWiki.selected(f) && !endpoint.oneShot && "wikijs-web" in f.webNetworks &&
+                "wikijs-web" in endpoint.networks && "wikijs-web" in f.providerNetworks["caddy"].orEmpty() &&
+                endpoint.readinessHttpPort == 3000 && endpoint.readinessHttpPath == "/healthz")
+            // The setup wizard runs only inside a separate bootstrap namespace. Also deny its write route at ingress.
+            val tlsTransport = obj("protocol" to JsonPrimitive("http"), "tls" to obj("server_name" to JsonPrimitive("wikijs"),
+                "ca" to obj("provider" to JsonPrimitive("file"), "pem_files" to strings("/run/secrets/wikijs-ca.pem"))))
+            val serving = proxy("wikijs:3443", obj("set" to obj("Host" to strings(GuestWiki.host)))).with("transport", tlsTransport)
+            rule(obj("host" to strings(GuestWiki.host)), subroute(listOf(
+                rule(obj("path" to strings("/finalize")), response(403)), rule(null, strip(), serving))))
+                .with("terminal", JsonPrimitive(true))
+        }
+        val policies = rebase(server.getValue("tls_connection_policies")).jsonArray.filter { p ->
+            val sni = p.jsonObject["match"]?.jsonObject?.getValue("sni")?.jsonArray
+            sni == null || sni.single() in mountedHosts
+        }
+        val tags = policies.flatMap { it.jsonObject["certificate_selection"]?.jsonObject?.getValue("any_tag")?.jsonArray.orEmpty() }.toSet()
+        val certs = tls.obj("certificates")
+        val leaves = certs.getValue("load_files").jsonArray.filter { it.jsonObject.getValue("tags").jsonArray.single() in tags }
+        val localHosts = internalHosts + listOfNotNull(wiki?.let { JsonPrimitive(GuestWiki.host) })
+        val guestTls = tls.with("certificates", certs.with("load_files", JsonArray(leaves))).with("automation",
+            automation.with("policies", JsonArray(listOf(local.with("subjects", JsonArray(localHosts))))))
         // The mounted leaves must match their SANs: never fall back to issuance for them.
         val autoHttps = server.obj("automatic_https").with("skip_certificates", mountedHosts)
         val guestServer = rebase(JsonObject(server - "routes")).jsonObject
-            .with("routes", JsonArray(routes + respond(404))).with("automatic_https", autoHttps)
+            .with("tls_connection_policies", JsonArray(policies))
+            .with("routes", JsonArray(routes + listOfNotNull(wiki) + respond(404))).with("automatic_https", autoHttps)
         // Namespace-only 443 and loopback admin. Publication is not part of this input.
         val guestHttp = http.with("servers", obj("srv0" to guestServer))
         val pki = obj("certificate_authorities" to obj("local" to obj("install_trust" to JsonPrimitive(false))))

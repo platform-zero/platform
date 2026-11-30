@@ -1,0 +1,23 @@
+port: 3000
+bindIP: '$(BIND_IP)'
+offline: true
+ssl:
+  enabled: $(WIKI_TLS)
+  port: 3443
+  provider: custom
+  format: pem
+  key: /run/secrets/wikijs-key.pem
+  cert: /run/secrets/wikijs.pem
+dataPath: /wiki/data
+db:
+  type: postgres
+  host: postgres
+  port: 5432
+  db: wikijs
+  user: '$(DB_USER)'
+  pass: '$(DB_PASS)'
+  ssl: true
+  sslOptions:
+    auto: false
+    rejectUnauthorized: true
+    ca: /run/secrets/postgres-ca.pem

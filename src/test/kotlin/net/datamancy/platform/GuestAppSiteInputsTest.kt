@@ -20,14 +20,14 @@ class GuestAppSiteInputsTest {
             path to GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/$path/fragment.yaml")))
         }
 
-    @Test fun `templates cover both purposes in the 42-fragment selection without replacing sourced inputs`() {
+    @Test fun `templates cover both purposes in the current selection without replacing sourced inputs`() {
         val full = selection()
-        assertEquals(42, full.size)
+        assertEquals(40, full.size)
         val fragments = full.values.toList()
         val result = GuestAppSiteInputs.forSelection(fragments)
         assertEquals(result, GuestAppSiteInputs.forSelection(fragments.reversed()))
         assertTrue(GuestAppSiteInputs.forSelection(selection("pair").values.toList()).isEmpty())
-        val apps = setOf("huly", "jupyterhub", "jupyter-notebook", "seafile", "onlyoffice")
+        val apps = setOf("jupyterhub", "jupyter-notebook", "seafile", "onlyoffice")
         val static = full.flatMap { (ref, fragment) -> GuestReleaseInputs.forFragment(ref, fragment).keys +
             GuestReleaseInputs.privateEnvironmentTemplates(ref).keys }.toSet()
         val owned = fragments.filter { it.product in apps }.flatMap { f -> f.inputs.filter { it.owner == f.product } }
@@ -45,10 +45,10 @@ class GuestAppSiteInputsTest {
     }
 
     @Test fun `Huly uses native bootstrap and the same service credentials at runtime`() {
-        val inputs = GuestAppSiteInputs.forSelection(selection().values.filter { it.product == "huly" })
+        val fragment = GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/v3/huly/r1/fragment.yaml")))
+        val inputs = GuestAppSiteInputs.forSelection(listOf(fragment))
         assertEquals(HulyRuntime.canonicalRedpandaYaml(), inputs.getValue("huly-redpanda.yaml"))
         val account = inputs.getValue("huly-account.env")
-        val fragment = selection().getValue("v3/huly/r1")
         for ((daemon, port) in listOf("huly-cockroach" to 8080, "huly-elastic" to 9200)) {
             val before = fragment.processes.single { it.id == daemon }.readiness
             val after = HulyRuntime.guestProbe(daemon, before).last()

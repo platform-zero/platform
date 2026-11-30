@@ -1,5 +1,21 @@
 {
   "schemaVersion": 2,
+  "applianceCases": [
+    {
+      "serviceId": "wikijs",
+      "surface": "WEB",
+      "action": "Two original members publish, find and improve one procedure; verified nonmember and anonymous discovery and page denial",
+      "runner": "scripts/qualified-runner.py",
+      "adapter": "runners/wikijs-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": ["runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py", "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_wikijs_login.cjs", "runners/guest_wikijs_content.cjs", "runners/guest_wikijs_journal.cjs", "runners/guest_wikijs_phase.cjs", "runners/guest_wikijs_driver.cjs"],
+      "journey": "workflow",
+      "variant": "BROWSER",
+      "assertions": ["browser-workflow", "browser-authorization-denial"],
+      "restoreAssertions": ["browser-workflow", "browser-authorization-denial", "source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"],
+      "url": "https://wiki.p0.home.arpa/"
+    }
+  ],
   "targets": [
     {
       "serviceId": "alertmanager",

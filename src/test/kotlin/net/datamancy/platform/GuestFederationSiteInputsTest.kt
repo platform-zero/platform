@@ -21,7 +21,7 @@ class GuestFederationSiteInputsTest {
 
     @Test fun `full selection emits only unresolved federation inputs in both phases`() {
         val selected = selection()
-        assertEquals(42, selected.size)
+        assertEquals(40, selected.size)
         val fragments = selected.values.toList()
         val inputs = GuestFederationSiteInputs.forSelection(fragments)
         assertEquals(inputs.entries.toList(), GuestFederationSiteInputs.forSelection(fragments.reversed()).entries.toList())

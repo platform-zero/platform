@@ -93,6 +93,7 @@ if present "$site/commission.policy"; then
     mail=$("$policy_helper" value "$site" owner-mail)
     if [[ $mail == private-delivery ]]; then
         alternate=$bundle/site-mail-templates
+        if [[ $("$policy_helper" value "$site" wiki-roster) == enrolled ]]; then alternate=$bundle/site-wiki-templates; fi
         [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
         for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
             [[ ${source_dir[$name]+present} ]] || die 'incomplete owner mail selection'
@@ -116,6 +117,7 @@ walk_template() {
             if [[ $format == policy ]]; then
                 case $slot in
                     owner-login|owner-email) ;;
+                    wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
                     *) die "unknown policy marker in $name";;

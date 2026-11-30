@@ -464,6 +464,7 @@ internal object IdentityRuntime {
                 "p0v3-edge" -> CanonicalAuthGatewaySource.guestClient(zone, "{{p0:hex:oidc-gateway}}")
                 "matrix-mas" -> browserClient(id, "https://matrix-auth.$zone", "{{p0:hex:oidc-mas}}",
                     "/upstream/callback/${MatrixIdentityRuntime.PROVIDER}", explicitNarrowScope = false)
+                "wikijs" -> GuestWiki.client()
                 "bookstack" -> browserClient(id, "https://bookstack.$zone", "{{p0:hex:oidc-bookstack}}",
                     "/oidc/callback", pkce = false)
                 "firefly-sso", "firefly-importer-sso" -> FreshFinanceSsoSource.guestClient(id)
@@ -472,7 +473,7 @@ internal object IdentityRuntime {
         })
         // These are product-access memberships, not realm-management client roles.
         val ownerGroups = setOf("operators", "users")
-        val groupClients = setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso")
+        val groupClients = setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso", "wikijs")
         val scopedConsole = clientIds.any { it in groupClients }
         val realm = canonicalRealm(clients, groupClients, ownerGroups) {
             add(buildJsonObject {

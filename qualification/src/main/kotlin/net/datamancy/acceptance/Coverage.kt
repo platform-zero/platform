@@ -42,6 +42,8 @@ data class CoverageManifest(
     val schemaVersion: Int,
     val targets: List<Target>,
     val cases: List<FunctionalCase>,
+    // Same v2 definition/closure; appliance-only cases never enter historical activation trials.
+    val applianceCases: List<FunctionalCase> = emptyList(),
 )
 
 object Coverage {
@@ -93,6 +95,15 @@ object Coverage {
     /** Explicit appliance adapters; a historical manifest URL is a selector, never the destination. */
     internal fun applianceBrowser(manifest: CoverageManifest, key: String): FunctionalCase {
         require(manifest.schemaVersion == 2)
+        if (key == "wikijs--workflow--web--browser") {
+            require(manifest.cases.none { it.evidenceKey() == key })
+            return manifest.applianceCases.single { it.evidenceKey() == key }.also {
+                val base = setOf("browser-workflow", "browser-authorization-denial")
+                require(it.runner == "scripts/qualified-runner.py" && it.adapter == "runners/wikijs-browser.py" &&
+                    it.url == "https://wiki.p0.home.arpa/" && it.implementedPhases == ExecutionPhase.entries.toSet() &&
+                    it.assertions == base && it.restoreAssertions == base + setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"))
+            }
+        }
         val (adapter, selector) = when (key) {
             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
             "searxng--workflow--web--browser" -> "searxng-browser" to "search"

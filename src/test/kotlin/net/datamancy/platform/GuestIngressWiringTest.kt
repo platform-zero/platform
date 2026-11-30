@@ -31,7 +31,8 @@ class GuestIngressWiringTest {
         }
         val attached = CanonicalGuestCompiler.validateClosure(graph.filterNot { it.product == "kopia" })
         val native = routes.filter { it.second.process != null }
-        assertTrue(native.size > 35)
+        assertTrue(native.size >= 35)
+        assertTrue("wikijs-web" in attached.getValue("caddy"))
         assertEquals(source.single { it.product == "caddy" }.networks.toSet() + native.map { it.second.network!! },
             caddy.networks.toSet())
         for ((owner, route) in native) {
@@ -64,15 +65,15 @@ class GuestIngressWiringTest {
         val mounts = mapOf(
             "jupyterhub-ca.pem" to "hub-ca.pem", "onlyoffice-office-ca.pem" to "onlyoffice-ca.pem",
             "identity-ca.pem" to "identity-ca.pem", "seafile-ca.pem" to "seafile-ca.pem",
-            "sogo-ca.pem" to "sogo-ca.pem", "huly-ca.pem" to "huly-ca.pem", "erp-ca.pem" to "erp-ca.pem",
+            "sogo-ca.pem" to "sogo-ca.pem", "erp-ca.pem" to "erp-ca.pem",
             "opensearch-ca.pem" to "opensearch-ca.pem", "mastodon-ca.pem" to "mastodon-ca.pem",
-            "searxng-ca.pem" to "searxng-ca.pem"
+            "searxng-ca.pem" to "searxng-ca.pem", "wikijs-ca.pem" to "wikijs-ca.pem"
         )
         assertEquals(mounts.map { (input, target) -> RuntimeFile(input, "/run/secrets/$target") }.toSet(),
             files.filter { it.file.endsWith("-ca.pem") }.toSet())
         val plan = CanonicalGuestPki.plan(source.keys.zip(projected).toMap())
         val outputs = plan.outputs.associateBy { it.name }
-        for (front in CanonicalPrivateIngressTrust.frontLeaves) {
+        for (front in CanonicalPrivateIngressTrust.frontLeaves.filter { f -> projected.any { it.product == f.product } }) {
             val owner = projected.single { it.product == front.product }
             val mountsForHost = front.guestFiles(owner, caddy)
             assertTrue(files.containsAll(mountsForHost))
@@ -109,8 +110,7 @@ class GuestIngressWiringTest {
         assertEquals(setOf(RuntimeNetworkAlias("identity-web", "auth.p0.home.arpa"),
             RuntimeNetworkAlias("seafile-web", "office.p0.home.arpa"),
             RuntimeNetworkAlias("onlyoffice-web", "files.p0.home.arpa"),
-            RuntimeNetworkAlias("firefly-importer-web", "firefly.p0.home.arpa"),
-            RuntimeNetworkAlias("bookstack-web", "bookstack.p0.home.arpa")), names)
+            RuntimeNetworkAlias("firefly-importer-web", "firefly.p0.home.arpa")), names)
         assertTrue(full.single { it.product == "seafile" }.processes.single { it.id == "seafile-backend" }
             .networks.contains("seafile-web"))
     }

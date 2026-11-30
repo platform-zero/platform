@@ -33,4 +33,20 @@ openssl rand 32 > "$site/site-render/slots/owner-mail-reader"; chmod 0400 "$site
 handoff mail /root/reader; [[ ! -s /root/stdout && $(stat -c '%a:%h' /root/reader) == 400:1 ]]
 { printf 'login=labowner@p0.home.arpa\ninitial-password='; od -An -tx1 -v "$site/site-render/slots/owner-mail-reader" | tr -d '[:space:]'; printf '\n'; } | cmp - /root/reader
 if handoff mail /root/reader || handoff keycloak-mail-submit /root/sender || handoff mail-recovery-admin /root/admin; then exit 1; fi
+if handoff wiki-member-a-reader /root/wiki; then exit 1; fi
+# Third independent site: six distinct outputs; none exports an operator or sender.
+mount -t tmpfs -o mode=0700 tmpfs "$site"; mkdir "$site/inputs" /root/site-wiki-templates
+printf '%s\n' P0-COMMISSION-V3 owner-login=labowner owner-email=labowner@p0.invalid qbittorrent=not-accepted owner-mail=private-delivery wiki-member-a=writer wiki-member-b=editor wiki-nonmember=visitor 'Local test notice' | /usr/libexec/p0/site-commission enroll "$site" /root/plan
+mkdir -p "$site/site-render/slots"; printf original > "$site/site-render/complete"
+for pair in member-a:writer member-b:editor nonmember:visitor; do
+    for kind in reader password; do
+        slot=wiki-${pair%:*}-$kind; file=$site/site-render/slots/$slot
+        openssl rand 32 > "$file"; chmod 0400 "$file"
+        handoff "$slot" "/root/$slot"; [[ ! -s /root/stdout && $(stat -c '%a:%h' "/root/$slot") == 400:1 ]]
+        name=${pair#*:}; if [[ $kind == reader ]]; then name+=@p0.home.arpa; fi
+        { printf 'login=%s\ninitial-password=' "$name"; od -An -tx1 -v "$file" | tr -d '[:space:]'; printf '\n'; } | cmp - "/root/$slot"
+        if handoff "$slot" "/root/$slot"; then exit 1; fi
+    done
+done
+if handoff wiki-unknown-password /root/bad || handoff keycloak-mail-submit /root/sender; then exit 1; fi
 echo 'PASS: local owner handoff, no plaintext stdout or arbitrary master grant, protected no-replace output.'

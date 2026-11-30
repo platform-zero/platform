@@ -1,0 +1,132 @@
+schemaVersion: 2
+id: private-wikijs
+revision: 1
+product: wikijs
+artifacts: [postgres-timescale, wikijs]
+providers: [postgres, keycloak, caddy]
+networks: [db-admin, wikijs-data, wikijs-web, identity-web]
+providerNetworks:
+  postgres: [wikijs-data]
+  caddy: [wikijs-web]
+  keycloak: [identity-web]
+webNetworks: [wikijs-web]
+exportedInputs: [wikijs-ca.pem]
+volumes:
+  - {id: wikijs-data, userId: 1000}
+inputs:
+  - {name: postgres-ca.pem, owner: postgres, purpose: RUNTIME, consumers: [wikijs-db-init, wikijs-init, wikijs-db-finalize, wikijs]}
+  - {name: wikijs-ca.pem, owner: wikijs, purpose: RUNTIME, consumers: [wikijs]}
+  - {name: wikijs.pem, owner: wikijs, purpose: RUNTIME, consumers: [wikijs]}
+  - {name: wikijs-key.pem, owner: wikijs, purpose: RUNTIME, consumers: [wikijs]}
+  - {name: identity-ca.pem, owner: keycloak, purpose: RUNTIME, consumers: [wikijs]}
+  - {name: wikijs-admin.env, owner: wikijs, purpose: BOOTSTRAP, consumers: [wikijs-db-init, wikijs-db-finalize]}
+  - {name: wikijs-init.env, owner: wikijs, purpose: BOOTSTRAP, consumers: [wikijs-init]}
+  - {name: wikijs-en.json, owner: wikijs, purpose: BOOTSTRAP, consumers: [wikijs-init]}
+  - {name: wikijs-init.cjs, owner: wikijs, purpose: BOOTSTRAP, consumers: [wikijs-init]}
+  - {name: wikijs.env, owner: wikijs, purpose: RUNTIME, consumers: [wikijs]}
+  - {name: wikijs.yml, owner: wikijs, purpose: RUNTIME, consumers: [wikijs-init, wikijs]}
+  - {name: wikijs-member.yml, owner: wikijs, purpose: RUNTIME, consumers: [wikijs]}
+  - {name: wikijs-auth.js, owner: wikijs, purpose: RUNTIME, consumers: [wikijs]}
+  - {name: wikijs-no-setup.js, owner: wikijs, purpose: RUNTIME, consumers: [wikijs]}
+templates:
+  - {output: wikijs.yml, resource: wikijs.yml, format: LITERAL, parameters: {}}
+  - {output: wikijs-init.cjs, resource: wikijs-init.cjs, format: LITERAL, parameters: {}}
+  - {output: wikijs-member.yml, resource: wikijs-member.yml, format: LITERAL, parameters: {}}
+  - {output: wikijs-auth.js, resource: wikijs-auth.js, format: LITERAL, parameters: {}}
+  - {output: wikijs-no-setup.js, resource: wikijs-no-setup.js, format: LITERAL, parameters: {}}
+processes:
+  - id: wikijs-db-init
+    artifact: postgres-timescale
+    userId: 999
+    oneShot: true
+    networks: [db-admin]
+    environmentFile: wikijs-admin.env
+    files:
+      - {file: postgres-ca.pem, target: /run/secrets/postgres-ca.pem}
+    entrypoint: /bin/sh
+    command:
+      - -ec
+      - |
+        psql -X -v ON_ERROR_STOP=1 <<SQL
+        CREATE ROLE wikijs_migrate LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '$WIKI_MIGRATE';
+        CREATE ROLE wikijs LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '$WIKI_RUNTIME';
+        CREATE DATABASE wikijs OWNER wikijs_migrate;
+        REVOKE ALL ON DATABASE wikijs FROM PUBLIC;
+        GRANT CONNECT ON DATABASE wikijs TO wikijs;
+        SQL
+  - id: wikijs-init
+    artifact: wikijs
+    userId: 1000
+    oneShot: true
+    networks: [wikijs-data]
+    memoryMiB: 1024
+    entrypoint: /usr/local/bin/node
+    command: [/run/secrets/wikijs-init.cjs]
+    environmentFile: wikijs-init.env
+    volumes:
+      - {volume: wikijs-data, target: /wiki/data}
+    tmpfs: [/tmp]
+    files:
+      - {file: postgres-ca.pem, target: /run/secrets/postgres-ca.pem}
+      - {file: wikijs.yml, target: /run/secrets/wikijs.yml}
+      - {file: wikijs-en.json, target: /run/secrets/wikijs-en.json}
+      - {file: wikijs-init.cjs, target: /run/secrets/wikijs-init.cjs}
+  - id: wikijs-db-finalize
+    artifact: postgres-timescale
+    userId: 999
+    oneShot: true
+    networks: [db-admin]
+    environmentFile: wikijs-admin.env
+    files:
+      - {file: postgres-ca.pem, target: /run/secrets/postgres-ca.pem}
+    entrypoint: /bin/sh
+    command:
+      - -ec
+      - |
+        psql -X -d wikijs -v ON_ERROR_STOP=1 --single-transaction <<'SQL'
+        REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+        GRANT USAGE ON SCHEMA public TO wikijs;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO wikijs;
+        GRANT TRUNCATE ON TABLE public."pageTree" TO wikijs;
+        GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO wikijs;
+        ALTER ROLE wikijs_migrate NOLOGIN;
+        SQL
+  - id: wikijs
+    artifact: wikijs
+    userId: 1000
+    networks: [wikijs-data, wikijs-web, identity-web]
+    memoryMiB: 1024
+    environmentFile: wikijs.env
+    volumes:
+      - {volume: wikijs-data, target: /wiki/data}
+    tmpfs: [/tmp]
+    entrypoint: /usr/local/bin/node
+    command: [server]
+    files:
+      - {file: wikijs-ca.pem, target: /run/secrets/wikijs-ca.pem}
+      - {file: wikijs.pem, target: /run/secrets/wikijs.pem}
+      - {file: wikijs-key.pem, target: /run/secrets/wikijs-key.pem}
+      - {file: identity-ca.pem, target: /run/secrets/identity-ca.pem}
+      - {file: postgres-ca.pem, target: /run/secrets/postgres-ca.pem}
+      - {file: wikijs.yml, target: /run/secrets/wikijs.yml}
+      - {file: wikijs-no-setup.js, target: /wiki/server/setup.js}
+      - {file: wikijs-member.yml, target: /wiki/server/modules/authentication/keycloak/definition.yml}
+      - {file: wikijs-auth.js, target: /wiki/server/modules/authentication/keycloak/authentication.js}
+    readinessHttpPort: 3000
+    readinessHttpPath: /healthz
+install:
+  processes: [wikijs-db-init, wikijs-init, wikijs-db-finalize, wikijs]
+  dependencies:
+    wikijs-db-init: [postgres]
+    wikijs-init: [wikijs-db-init]
+    wikijs-db-finalize: [wikijs-init]
+    wikijs: [wikijs-db-finalize, caddy]
+  databaseAccess:
+    - {consumer: wikijs-init, provider: postgres, volume: postgres, database: wikijs, principal: wikijs_migrate, credentialFile: wikijs-init.env, network: wikijs-data}
+    - {consumer: wikijs, provider: postgres, volume: postgres, database: wikijs, principal: wikijs, credentialFile: wikijs.env, network: wikijs-data}
+restore:
+  processes: [wikijs]
+  dependencies:
+    wikijs: [postgres, caddy]
+  databaseAccess:
+    - {consumer: wikijs, provider: postgres, volume: postgres, database: wikijs, principal: wikijs, credentialFile: wikijs.env, network: wikijs-data}

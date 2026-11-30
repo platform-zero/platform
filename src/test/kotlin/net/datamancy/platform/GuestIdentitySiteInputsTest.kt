@@ -17,14 +17,14 @@ class GuestIdentitySiteInputsTest {
             ref to GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/$ref/fragment.yaml")))
         }
 
-    @Test fun `canonical selection emits only unsourced private identity and portal inputs`() {
+    @Test fun `canonical selection emits only selected private identity inputs`() {
         val selected = selection()
-        assertEquals(42, selected.size)
+        assertEquals(40, selected.size)
         val fragments = selected.values.toList()
         val templates = GuestIdentitySiteInputs.forSelection(fragments)
         assertEquals(templates, GuestIdentitySiteInputs.forSelection(fragments.reversed()))
         assertEquals(setOf("identity-db-admin.env", "identity-migration.env", "identity-runtime.env",
-            "identity-realm.json", "portal-services.yaml", "portal.env"), templates.keys)
+            "identity-realm.json"), templates.keys)
         val sourced = selected.flatMap { (ref, fragment) ->
             GuestReleaseInputs.forFragment(ref, fragment).keys + GuestReleaseInputs.privateEnvironmentTemplates(ref).keys
         } + CanonicalGuestPki.plan(selected).outputs.map { it.name }
@@ -32,13 +32,7 @@ class GuestIdentitySiteInputsTest {
         assertFalse(templates.values.any { "datamancy.net" in it || "BEGIN PRIVATE KEY" in it })
         assertEquals(setOf(FragmentInputPurpose.BOOTSTRAP, FragmentInputPurpose.RUNTIME),
             fragments.flatMap { it.inputs }.filter { it.name in templates }.map { it.purpose }.toSet())
-        assertContains(templates.getValue("portal.env"), "HOMEPAGE_ALLOWED_HOSTS=portal.p0.home.arpa,p0.home.arpa,portal:3000\n")
-        val links = Regex("href: (https://[^/]+/)").findAll(templates.getValue("portal-services.yaml"))
-            .map { it.groupValues[1] }.toList()
-        assertEquals(links.distinct().sorted(), links)
-        assertContains(links, "https://portal.p0.home.arpa/")
-        assertContains(links, "https://auth.p0.home.arpa/")
-        assertFalse(links.any { "-native." in it || "keycloak-auth." in it })
+        assertFalse(templates.values.any { "bookstack" in it || "portal.p0.home.arpa" in it })
     }
 
     @Test fun `private owner delivery changes neither identity nor default grants and uses disjoint local principals`() {
@@ -74,10 +68,36 @@ class GuestIdentitySiteInputsTest {
         assertFalse(runtime.files.any { it.file in setOf("mail-users.json", "mail-bootstrap.env") })
     }
 
+    @Test fun `wiki roster adds three unverified identities with disjoint read-only mailboxes`() {
+        val fs = selection().values.toList()
+        val delivery = GuestOwnerMail.templates(GuestIdentitySiteInputs.forSelection(fs) + GuestFederationSiteInputs.forSelection(fs))
+        val team = GuestWikiMembers.templates(delivery)
+        fun obj(m: Map<String,String>, k: String) = Json.parseToJsonElement(m.getValue(k)).jsonObject
+        val realm = obj(team, "identity-realm.json")
+        val users = realm.getValue("users").jsonArray.map { it.jsonObject }
+        assertEquals(4, users.size); assertEquals(obj(delivery, "identity-realm.json").getValue("users").jsonArray.single(), users.first())
+        assertFalse("defaultGroups" in realm); assertEquals(JsonPrimitive(true), realm["verifyEmail"])
+        val readers = obj(team, "mail-users.json")
+        val accounts = Json.parseToJsonElement(team.getValue("mail-seed.json")).jsonArray.single { it.jsonObject["method"] == JsonPrimitive("x:Account/set") }.jsonObject.getValue("arguments").jsonObject.getValue("create").jsonObject
+        assertEquals(accounts.keys, readers.keys); assertEquals(5, readers.values.distinct().size)
+        for ((index, role) in listOf("member-a", "member-b", "nonmember").withIndex()) {
+            val person = users[index + 1]; val id = role.replace("-", ""); val account = accounts.getValue(id).jsonObject
+            assertEquals(JsonPrimitive("{{p0:uuid:wiki-$role-sub}}"), person["id"])
+            assertEquals(JsonPrimitive("{{p0:policy:wiki-$role}}@p0.home.arpa"), person["email"])
+            assertEquals(JsonPrimitive(false), person["emailVerified"]); assertFalse("clientRoles" in person || "realmRoles" in person)
+            assertEquals(if (index < 2) listOf(JsonPrimitive("/users")) else emptyList(), person.getValue("groups").jsonArray.toList())
+            val pass = person.getValue("credentials").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(true), pass["temporary"]); assertEquals(JsonPrimitive("{{p0:hex:wiki-$role-password}}"), pass["value"])
+            assertEquals(JsonPrimitive("{{p0:hex:wiki-$role-reader}}"), readers[id]); assertFalse(pass["value"] in readers.values)
+            assertEquals(person["username"], account["name"]); assertEquals(accounts.getValue("mailbox").jsonObject["permissions"], account["permissions"])
+            assertEquals(JsonPrimitive("@password:$id"), account.getValue("credentials").jsonObject.getValue("0").jsonObject["secret"])
+        }
+    }
+
     @Test fun `guest portal mounts inert release defaults and checks native loopback health`() {
         val ref = "v3/portal/r1"
         val selected = selection()
-        val source = selected.getValue(ref)
+        val source = GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/$ref/fragment.yaml")))
         val guest = GuestPortalWiring.project(source)
         val original = source.processes.single()
         val portal = guest.processes.single()
@@ -113,7 +133,7 @@ class GuestIdentitySiteInputsTest {
         val redirectAndSlot = mapOf(
             "p0v3-edge" to ("https://keycloak-auth.p0.home.arpa/oauth2/callback" to "oidc-gateway"),
             "matrix-mas" to ("https://matrix-auth.p0.home.arpa/upstream/callback/${MatrixIdentityRuntime.PROVIDER}" to "oidc-mas"),
-            "bookstack" to ("https://bookstack.p0.home.arpa/oidc/callback" to "oidc-bookstack"),
+            "wikijs" to ("https://wiki.p0.home.arpa/login/keycloak/callback" to "oidc-wikijs"),
             "firefly-sso" to ("https://firefly.p0.home.arpa/oauth2/callback" to "oidc-firefly"),
             "firefly-importer-sso" to ("https://firefly-importer.p0.home.arpa/oauth2/callback" to "oidc-firefly-importer"))
         assertEquals(redirectAndSlot.keys, clients.keys)
@@ -128,7 +148,10 @@ class GuestIdentitySiteInputsTest {
             when (id) {
                 "p0v3-edge" -> assertContains(core.getValue("auth-gateway.env"), "OAUTH2_PROXY_CLIENT_SECRET={{p0:hex:$slot}}\n")
                 "matrix-mas" -> assertContains(federation.getValue("mas.yaml"), "client_secret: '{{p0:hex:$slot}}'")
-                "bookstack" -> assertContains(business.getValue("bookstack-runtime.env"), "OIDC_CLIENT_SECRET={{p0:hex:$slot}}\n")
+                "wikijs" -> {
+                    assertEquals(JsonPrimitive("S256"), client.getValue("attributes").jsonObject["pkce.code.challenge.method"])
+                    assertContains(GuestWiki.inputs().getValue("wikijs.env"), "WIKI_CLIENT_SECRET={{p0:hex:$slot}}\n")
+                }
             }
             if (id.startsWith("firefly")) {
                 val env = business.getValue("$id.env")
@@ -178,7 +201,15 @@ class GuestIdentitySiteInputsTest {
                 role.getValue("composites").jsonObject.getValue("client").jsonObject.getValue("account")
             })
         assertFalse("defaultDefaultClientScopes" in realm || "defaultOptionalClientScopes" in realm || "attributes" in realm)
-        assertTrue(clients.filterKeys { it != "account-console" }.values.none { "protocolMappers" in it })
+        assertTrue(clients.filterKeys { it !in setOf("account-console", "wikijs") }.values.none { "protocolMappers" in it })
+        val wiki = clients.getValue("wikijs").getValue("protocolMappers").jsonArray.map { it.jsonObject }
+        assertEquals(setOf("preferred_username", "email", "email_verified"), wiki.map {
+            assertEquals(JsonPrimitive("oidc-usermodel-property-mapper"), it["protocolMapper"])
+            val cfg = it.getValue("config").jsonObject
+            assertEquals(JsonPrimitive("true"), cfg["userinfo.token.claim"])
+            assertEquals(JsonPrimitive("false"), cfg["id.token.claim"])
+            cfg.getValue("claim.name").jsonPrimitive.content
+        }.toSet())
         val mappers = console.getValue("protocolMappers").jsonArray.map { it.jsonObject }
         assertEquals(4, mappers.size)
         assertEquals(buildJsonObject {

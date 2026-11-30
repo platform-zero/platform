@@ -29,10 +29,12 @@ class GuestIngressInputsTest {
 
     @Test fun completeGraphKeepsModulePoliciesAndPrivateTls() {
         val (manifest, _) = CanonicalGraphCaddyfile.guestPolicyTemplate()
-        val declared = requireNotNull(manifest.integratedReference).modules.flatMap { it.privateRoutes }
+        val declared = requireNotNull(manifest.integratedReference).modules
+            .filterNot { it.id in setOf("huly", "portal", "bookstack") }.flatMap { it.privateRoutes }
+            .filterNot { it.special == "apex-redirect" }
         assertEquals(setOf("caddy.json"), inputs.keys)
-        assertEquals(declared.map { CanonicalGraphCaddyfile.guestHost(it.host) }.toSet(), siteRoutes.keys)
-        assertEquals(45, siteRoutes.size)
+        assertEquals(declared.map { CanonicalGraphCaddyfile.guestHost(it.host) }.toSet() + GuestWiki.host, siteRoutes.keys)
+        assertEquals(39, siteRoutes.size)
         assertEquals(setOf(":443"), server.getValue("listen").jsonArray.map { it.jsonPrimitive.content }.toSet())
         assertTrue(server.obj("automatic_https").getValue("disable_redirects").jsonPrimitive.boolean)
         assertEquals("127.0.0.1:2019", tree.obj("admin").getValue("listen").jsonPrimitive.content)
@@ -49,14 +51,14 @@ class GuestIngressInputsTest {
                 t["server_name"] == JsonPrimitive(r.tlsName) && "insecure_skip_verify" !in t })
         }
         val leafFiles = apps.obj("tls").obj("certificates").getValue("load_files").jsonArray.toString()
-        for (prefix in listOf("identity", "office", "files", "work", "groupware", "finance-ingress")) {
+        for (prefix in listOf("identity", "office", "files", "groupware", "finance-ingress")) {
             assertContains(leafFiles, "/run/secrets/$prefix-web.pem")
             assertContains(leafFiles, "/run/secrets/$prefix-web-key.pem")
         }
         val local = apps.obj("tls").obj("automation").getValue("policies").jsonArray.single().jsonObject
         assertEquals(JsonPrimitive("internal"), local.getValue("issuers").jsonArray.single().jsonObject["module"])
         val mounted = server.obj("automatic_https").getValue("skip_certificates").jsonArray.toSet()
-        assertEquals(setOf("auth", "office", "files", "work", "groupware", "firefly")
+        assertEquals(setOf("auth", "office", "files", "groupware", "firefly")
             .map { JsonPrimitive("$it.${GuestIdentitySiteInputs.ZONE}") }.toSet(), mounted)
         assertEquals(siteRoutes.keys, (mounted + local.getValue("subjects").jsonArray).map { it.jsonPrimitive.content }.toSet())
         val explicitSni = server.getValue("tls_connection_policies").jsonArray.flatMap { policy ->
@@ -68,8 +70,11 @@ class GuestIngressInputsTest {
         assertContains(dialed(site("firefly")), "firefly-native-api:8081")
         assertEquals(setOf("synapse:8008"), dialed(site("api.matrix")))
         assertContains(site("api.matrix").toString(), "/_synapse/admin/*")
-        assertContains(site("www").toString(), "https://${GuestIdentitySiteInputs.ZONE}{http.request.uri}")
-        assertContains(site("portal").toString(), "https://matrix.${GuestIdentitySiteInputs.ZONE}")
+        assertEquals(setOf("wikijs:3443"), dialed(site("wiki")))
+        assertContains(site("wiki").toString(), "/run/secrets/wikijs-ca.pem")
+        assertContains(site("wiki").toString(), "\"server_name\":\"wikijs\"")
+        assertContains(site("wiki").toString(), "/finalize")
+        assertTrue(listOf("portal", "homepage", "www", "bookstack", "api.bookstack", "work").none { "$it.${GuestIdentitySiteInputs.ZONE}" in siteRoutes })
         for ((host, status) in mapOf("control" to 503, "api" to 503, "onboarding" to 503, "mail" to 404, "kopia" to 503)) {
             assertTrue(dialed(site(host)).isEmpty())
             assertEquals(setOf(status), statuses(site(host)))
@@ -111,7 +116,16 @@ class GuestIngressInputsTest {
         assertContains(site("qbittorrent-native").toString(), "/api/v2/*")
         assertEquals(setOf("qbittorrent:8080"), dialed(site("qbittorrent-native")))
 
-        val book = site("api.bookstack")
+        assertFalse("bookstack-internal" in text)
+    }
+
+    @Test fun archivedBookStackStillGetsItsScopedGrantWhenExplicitlySelected() {
+        val ref = "v3/bookstack/r4"
+        val books = GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/$ref/fragment.yaml")))
+        val maria = GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/v3/mariadb/r2/fragment.yaml")))
+        val old = GuestIngressInputs.forSelection(full().filterNot { it.product == "mariadb" } + maria + books).getValue("caddy.json")
+        val book = nodes(Json.parseToJsonElement(old)).single { (it["match"] as? JsonArray)?.firstOrNull()?.jsonObject?.get("host") ==
+            JsonArray(listOf(JsonPrimitive("api.bookstack.${GuestIdentitySiteInputs.ZONE}"))) }
         val gate = nodes(book).single { it["path"] != null && it["header"] != null }
         assertEquals(listOf("/api", "/api/*"), gate.getValue("path").jsonArray.map { it.jsonPrimitive.content })
         assertContains(gate.obj("header").toString(), "{{p0:hex:bookstack-internal}}")
@@ -151,7 +165,7 @@ class GuestIngressInputsTest {
         assertEquals(emptyMap(), GuestIngressInputs.forSelection(fragments - ingress))
         assertFailsWith<IllegalArgumentException> { GuestIngressInputs.forSelection(fragments + ingress) }
         assertFailsWith<IllegalArgumentException> { GuestIngressInputs.forSelection(fragments - ingress + ingress.copy(revision = 2)) }
-        assertFailsWith<IllegalArgumentException> { GuestIngressInputs.forSelection(fragments.filterNot { it.product == "qbittorrent" }) }
+        assertFailsWith<IllegalArgumentException> { GuestIngressInputs.forSelection(fragments.map { if (it.product == "qbittorrent") it.copy(webNetworks = emptyList()) else it }) }
     }
 
     private fun JsonObject.obj(key: String) = getValue(key).jsonObject

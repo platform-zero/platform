@@ -31,11 +31,14 @@ def report(selection, manifest, suite):
     targets = [row['serviceId'] for row in cases['targets']]
     if len(set(targets)) != len(targets):
         raise ValueError('duplicate manifest target')
+    scoped = cases.get('applianceCases', [])
+    if any((r['serviceId'], r['journey'], r['surface'], r['variant']) != ('wikijs','workflow','WEB','BROWSER') for r in scoped):
+        raise ValueError('unsupported appliance-only case')
     seen = set()
-    for row in cases['cases']:
+    for row in cases['cases'] + scoped:
         name = row['serviceId']
         key = (name, row['journey'], row['surface'], row['variant'])
-        if key in seen or name not in targets:
+        if key in seen or (row not in scoped and name not in targets):
             raise ValueError('duplicate or undeclared case')
         seen.add(key)
         if name not in products:

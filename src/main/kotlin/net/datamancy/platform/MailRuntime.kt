@@ -36,7 +36,8 @@ internal object MailRuntime {
     private fun bootstrapScript(): String = requireNotNull(javaClass.getResourceAsStream("/runtime/mail-bootstrap.py"))
         .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
 
-    internal fun siteBootstrapScript(ownerMailCapable: Boolean = false): String {
+    internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false): String {
+        require(!wikiRosterCapable || ownerMailCapable)
         // Keep native provisioning, response checks and durable fences verbatim.
         // Narrow the compatibility script's fixture import to the empty directory.
         val script = bootstrapScript()
@@ -47,7 +48,10 @@ internal object MailRuntime {
         if (ownerMailCapable) {
             val historical = "user not in ('alice', 'bob', 'outsider') or "
             require(historical in hashing)
-            return before + start + "    if users != {} and (set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']):\n" +
+            // Keep the original owner-only initializer bytes for selections without Wiki.js.
+            val refused = if (wikiRosterCapable) "set(users) not in ({'mailbox', 'sender'}, {'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}) or len(set(users.values())) != len(users)"
+                else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
+            return before + start + "    if users != {} and ($refused):\n" +
                 "        raise RuntimeError('Unexpected private mail principals')\n" + hashing.replace(historical, "") + end + after
         }
         return before + "    if json.loads((configuration / 'users.json').read_text()) != {}:\n" +

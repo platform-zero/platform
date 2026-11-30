@@ -368,7 +368,8 @@ def appliance_browser(args):
     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
     selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
-                'searxng--workflow--web--browser': ('searxng', 'search')}
+                'searxng--workflow--web--browser': ('searxng', 'search'),
+                'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
             consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
             key in selected, 'Unsupported case or missing disposable policy choice')
@@ -380,17 +381,20 @@ def appliance_browser(args):
     raw = manifest.read_bytes()
     require(digest(raw) == manifest_pin, 'Manifest changed')
     doc = json.loads(raw)
-    rows = [r for r in doc['cases'] if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
+    rows = [r for r in doc['cases'] + doc.get('applianceCases', []) if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
             (service, 'workflow', 'WEB', 'BROWSER')]
     require(doc['schemaVersion'] == 2 and len(rows) == 1, 'Missing or ambiguous browser case')
     row = rows[0]
     base = {'browser-workflow', 'browser-authorization-denial'}
     require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'].split('/') == ['runners', service + '-browser.py'] and
-            row['url'] == f'https://{selector}.datamancy.net/' and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
+            row['url'] == ('https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/') and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
             set(row['assertions']) == base and set(row['restoreAssertions']) == base |
             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
+    if service == 'wikijs':
+        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                    'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
     if service == 'searxng':
         helpers += ['guest_owner_mail.py', 'guest_searxng.py', 'guest_searxng.cjs', 'guest_multi_origin.cjs', 'guest_https_relay.py']
     require(all('runners/' + name in files for name in helpers), 'Incomplete browser adapter closure')

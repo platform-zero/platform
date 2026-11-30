@@ -1,0 +1,38 @@
+# Wiki.js handbook browser case — implementation and limits
+
+**Qualification requires an uninterrupted appliance invocation and independent receipt review.** The case is declared in the v2 manifest's `applianceCases` section and dispatched by the existing scoped browser gate. It does not enter the historical whole-trial activation suite. The checked-in Playwright phase body is `runners/guest_wikijs_phase.cjs`. Separate modules handle stock login forms, durable one-use intents, and wiki content. They do not start a VM, accept a site URL or take operator credentials.
+
+- On INSTALL only, A first creates a neutral home page using the stock visual editor under its own `home` intent. No search hint, procedure link, title or excerpt is on that page. On all boots A checks the original home text and absence of links; later phases cannot create it.
+- Member A selects the stock visual editor and publishes a procedure under `handbook/`. Member B starts in a separate context at `/` with only a phrase from its short description (the stock DB engine searches titles/descriptions), selects the one rendered result, and changes an instruction. No content is written via SQL or a test-issued GraphQL request.
+- Both read the edited text and the stock History view. The comparison uses the page ID and update timestamp of the live version, the archived version ID/date, original author names, and the published page metadata. History data is observed from the navigation and the UI's own query; only a digest is returned. Reboot/restore may read, not enroll, redeem or edit.
+- Nonmember admission requires an issuer authorization with S256, a state-bound code return, the specific Wiki.js membership 403 and no Wiki.js JWT. In the same context, the discovery entry must lead to login and the known page must be 403 without protected text. This is **not** a denial from inside a wiki session. An additional untouched anonymous context gets its own denial check.
+- An opt-in V3 fresh-site [commissioning policy](../../image/commissioning.md) now defines the three ordinary test actors, in addition to (not instead of) the owner. Verification is not set by policy. Each has a separate read-only mailbox and must redeem real private mail on first use. The host must admit the original subject, recipient, private mail CA/leaf and one message before returning a link to the same browser. `guest_owner_mail.py` checks the wiki recipient/client binding separately from the owner/account-console binding.
+
+## First appliance invocation — STOP, not qualified
+
+One no-effects-admitted invocation on the read-only `4443c9f0…` image booted one fresh no-NIC site. The external Chromium witness admitted the private TLS endpoints, opened the first actor's private mailbox, reached native password change and TOTP setup, and recorded the original enrollment seed under private custody. Its last bounded host stage was **`member-a-enroll`**. There is no verification redemption intent, home/procedure write intent, INSTALL result, reboot check or RESTORE result. The record does **not** say whether Keycloak accepted the TOTP submission or issued a message. No resend, credential retry, site reuse or second VM was performed.
+
+The v2 runner exited 1 on first use; independent review refused qualification. After QEMU exited, a read-only check under a disk lease returned `e2fsck -fn` exit 0, and all 52 selected initializer pairs contained the original release identities. The release image SHA-256 was unchanged. These are native observations on the stopped INSTALL disk, not browser or restore evidence.
+
+Local case: `/mnt/media/p0-wq.kpbuYjYu/case/` (do not resume). The original public source closure `1ffdf7780c88657add6cf719cfe7c3190b91ef45e0474090683f372e3bc022d2` is retained separately from the site. The follow-up host code observes the status class of the single TOTP POST and the verification-page location, heading and recipient separately. It allows time for Keycloak to update browser history, without changing the required issuer, client or action and without a second POST. All nine isolated browser controls passed, including both a delayed same-document history update after one 2xx POST and a redirect after one 3xx POST. Post-change `check-appliance-browser-case --no-effects` admitted the runner without creating a case directory. Neither check establishes what happened on the stopped site. The next live test must start from a fresh site, not that actor's uncertain enrollment.
+
+## Run the isolated controls
+
+```sh
+# From repository root, as the unprivileged test owner; local pinned tools only.
+image/tests/run-wikijs-content.sh /absolute/path/to/node_modules/playwright /usr/lib/chromium/chromium
+node --test image/tests/test-wikijs-auth.cjs
+python3 -B -m unittest discover -s qualification/runners -p test_guest_owner_mail.py
+image/tests/test-site-commission.sh
+image/tests/test-owner-access.sh
+```
+
+The nine browser/contract controls run the installed Chromium in a loopback-only namespace against **synthetic** HTTPS pages, including a synthetic issuer. They cover visibility, search ambiguity, repeated write refusal, form transitions, missing home, callback rejection, disclosure despite HTTP 403 and revision drift. They are not a live Keycloak session, real email verification, VM or independent disk recovery. The 40-entry roster-capable image built with SHA-256 `4443c9f015918fb252cb070c681c71a1a3ba13d7f39156beb0fb6aad3c50c7d0`; `qemu-img check` and 254 compiled input bindings passed. Image construction alone is not a browser result.
+
+## Fresh-site discovery and scoped invocation
+
+Wiki.js 2.5.317's `server/controllers/common.js` renders `welcome` when `home` is absent. The stock `client/components/welcome.vue` contains **Create Home Page** and **Administration**, with neither `nav-header` nor `search-results`. Creating `handbook/shift-log` would not create `home`. The driver therefore stops before publishing when the start page has no search. A synthetic searchable start page tests the selectors; it does not solve the product prerequisite.
+
+The neutral home-page write was approved. `guest_wikijs_driver.cjs` runs outside Debian behind the no-NIC TLS relay. The case exports only the initial passwords for the three explicitly commissioned human logins and their individual IMAPS reader passwords, once, and checks the original subjects, policy, site and CA/leaf pins on later boots. The owner, SMTP sender, setup admin and service credentials never go to Playwright. A per-hop guard admits one journaled page mutation at a time and none on reboot/restore.
+
+Use `check-appliance-browser-case` and then `execute-appliance-browser-case` with case key `wikijs--workflow--web--browser` and the [scoped CLI contract](appliance-playwright.md). The scoped gate requires the read-only roster-capable image digest above. Use a new private parent, not an existing site or a prior output. Only an uninterrupted run with stopped-source fencing, independently decrypted byte-exact restore, ACPI shutdown, offline fsck and unchanged release/source can publish all three results. Review them separately with `python3 qualification/scripts/review-wikijs-appliance.py NEW_CASE_DIR IMAGE`. A stop is not a receipt and is not resumable.

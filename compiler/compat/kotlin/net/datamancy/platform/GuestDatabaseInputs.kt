@@ -22,6 +22,10 @@ internal object GuestDatabaseInputs {
                     Triple("mariadb", "shared-mariadb", 2) -> CanonicalMariaOfficeSource.databaseInputs(
                         hex("mariadb-root"), hex("mariadb-health"), mariaPair("mariadb-seafile"),
                         mariaPair("mariadb-bookstack"), mariaPair("mariadb-erp"), hex("mariadb-erp-cutover"))
+                    Triple("mariadb", "shared-mariadb", 3) -> CanonicalMariaOfficeSource.databaseInputs(
+                        hex("mariadb-root"), hex("mariadb-health"), mariaPair("mariadb-seafile"),
+                        null, mariaPair("mariadb-erp"), hex("mariadb-erp-cutover"))
+                    Triple("wikijs", "private-wikijs", 1) -> GuestWiki.inputs()
                     else -> emptyMap()
                 }
                 val owned = fragment.inputs.filter { it.owner == fragment.product }.map { it.name }.toSet()
@@ -47,7 +51,8 @@ internal object GuestDatabaseInputs {
         Triple("synapse", "synapse", listOf("synapse")),
         Triple("matrix-authentication-service", "mas", listOf("mas")),
         Triple("mastodon", "mastodon", listOf("mastodon_runtime", "mastodon_migration")),
-        Triple("sogo", "sogo", listOf("sogo")))
+        Triple("sogo", "sogo", listOf("sogo")),
+        Triple("wikijs", "wikijs", listOf("wikijs_migrate", "wikijs")))
 
     private fun postgresRoles(fragments: List<GraphFragment>): Map<String, List<String>> = buildMap {
         val selected = fragments.associateBy { it.product }

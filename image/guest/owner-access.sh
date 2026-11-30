@@ -10,6 +10,8 @@ fail() { printf 'p0-owner-access: %s\n' "$*" >&2; exit 1; }
 site=/var/lib/p0
 mountpoint -q "$site" || fail 'P0SITE is not mounted'
 case $1 in
+    wiki-member-a-password|wiki-member-b-password|wiki-nonmember-password|wiki-member-a-reader|wiki-member-b-reader|wiki-nonmember-reader)
+          slot=$1; field=${slot%-*};;
     keycloak) slot=keycloak-owner-password; field=owner-login;;
     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
           slot=owner-mail-reader; field=owner-login;;
@@ -24,7 +26,7 @@ esac
 login=$(/usr/libexec/p0/site-commission value "$site" "$field")
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
-if [[ $1 == mail ]]; then login+=@p0.home.arpa; fi
+if [[ $1 == mail || $1 == wiki-*-reader ]]; then login+=@p0.home.arpa; fi
 for dir in "$site/site-render" "$site/site-render/slots"; do
     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
 done

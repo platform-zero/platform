@@ -15,6 +15,7 @@ def main():
     p.add_argument('--planka-notice', type=Path, required=True, help='operator-provided UTF-8 plain text; no HTML or control characters')
     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
+    p.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
     p.add_argument('output', type=Path, help='new file in a trusted local directory')
     a = p.parse_args()
@@ -35,6 +36,12 @@ def main():
         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
     version = 'V2' if a.private_owner_mail else 'V1'
     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
+    if a.wiki_roster:
+        if not a.private_owner_mail or len(set(a.wiki_roster + [a.owner_login])) != 4 or any(
+                not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in a.wiki_roster):
+            p.error('wiki roster requires three distinct non-reserved logins and private mail')
+        version = 'V3'
+        mail += ''.join(f'wiki-{role}={user}\n' for role,user in zip(('member-a','member-b','nonmember'), a.wiki_roster))
     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
     if len(record) > 49152:
         p.error('record too large')

@@ -1,0 +1,9 @@
+key: keycloak
+title: Member sign-in
+description: Private appliance sign-in for handbook editors.
+author: P0
+color: blue-grey darken-2
+useForm: false
+isAvailable: true
+scopes: [openid]
+props: {}

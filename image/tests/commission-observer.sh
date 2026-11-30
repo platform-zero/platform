@@ -232,6 +232,13 @@ verify_issuer() {
     reply=$(edge_get auth.p0.home.arpa "$site/inputs/identity-ca.pem" /realms/p0v3/.well-known/openid-configuration) || return 1
     [[ $reply =~ ^HTTP/1\.[01]\ 200 && $reply == *'"issuer":"https://auth.p0.home.arpa/realms/p0v3"'* ]]
 }
+wiki_serving() {
+    local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt reply
+    reply=$(edge_get wiki.p0.home.arpa "$ca" /healthz) || return 1
+    [[ $reply =~ ^HTTP/1\.[01]\ 200[[:space:]] && ${reply#*$'\r\n\r\n'} == '{"ok":true}' ]] || return 1
+    reply=$(edge_get wiki.p0.home.arpa "$ca" /finalize) || return 1
+    [[ $reply =~ ^HTTP/1\.[01]\ 403[[:space:]] ]]
+}
 bookstack_edges() {
     local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt reply token
     [[ -s $ca ]] || return 1
@@ -381,14 +388,28 @@ report_native() {
         if verify_issuer; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
     native_record issuer-https "$state"
-    if [[ ${active[p0v3-vm-caddy.service]-} == active && ${source[bookstack-api.php]+yes} ]]; then
-        if bookstack_edges denied; then state=verified; else state=failed; auth_ok=no; fi
-    else state=not-ready; fi
-    native_record anonymous-denial "$state"
-    if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-bookstack.service]-} == active ]]; then
-        if bookstack_edges allowed; then state=verified; else state=failed; auth_ok=no; fi
-    else state=not-ready; fi
-    native_record bookstack-grant "$state"
+    if [[ ${selected[p0v3-vm-wikijs.service]+yes} ]]; then
+        local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt reply
+        state=not-ready
+        if [[ ${active[p0v3-vm-wikijs.service]-} == active && ${active[p0v3-vm-caddy.service]-} == active ]]; then
+            if wiki_serving; then state=verified
+            else state=failed; auth_ok=no; fi
+        fi
+        native_record wiki-serving "$state"
+        if reply=$(edge_get qbittorrent-native.p0.home.arpa "$ca" /api/v2/app/version) && [[ $reply =~ ^HTTP/1\.[01]\ 401 ]]; then state=verified
+        else state=failed; auth_ok=no; fi
+        native_record anonymous-denial "$state"
+    fi
+    if [[ ${selected[p0v3-vm-bookstack.service]+yes} ]]; then
+        if [[ ${active[p0v3-vm-caddy.service]-} == active && ${source[bookstack-api.php]+yes} ]]; then
+            if bookstack_edges denied; then state=verified; else state=failed; auth_ok=no; fi
+        else state=not-ready; fi
+        native_record anonymous-denial "$state"
+        if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-bookstack.service]-} == active ]]; then
+            if bookstack_edges allowed; then state=verified; else state=failed; auth_ok=no; fi
+        else state=not-ready; fi
+        native_record bookstack-grant "$state"
+    fi
     if [[ ${active[p0v3-vm-caddy.service]-} == active && ${active[p0v3-vm-qbittorrent.service]-} == active ]]; then
         if verify_qbt; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
@@ -397,10 +418,12 @@ report_native() {
         if verify_erp; then state=verified; else state=failed; auth_ok=no; fi
     else state=not-ready; fi
     native_record erp-serving-cutover "$state"
-    if [[ ${active[p0v3-vm-portal.service]-} == active && ${active[p0v3-vm-auth-gateway.service]-} == active ]]; then
-        if verify_portal_login_redirect; then state=verified; else state=failed; auth_ok=no; fi
-    else state=not-ready; fi
-    native_record portal-login-redirect "$state"
+    if [[ ${selected[p0v3-vm-portal.service]+yes} ]]; then
+        if [[ ${active[p0v3-vm-portal.service]-} == active && ${active[p0v3-vm-auth-gateway.service]-} == active ]]; then
+            if verify_portal_login_redirect; then state=verified; else state=failed; auth_ok=no; fi
+        else state=not-ready; fi
+        native_record portal-login-redirect "$state"
+    fi
 }
 
 report_custody() {
@@ -528,7 +551,7 @@ observe_history() {
 finish_ready() {
     if [[ $auth_ok != yes ]]; then final rejected native-check-failed
     elif [[ -n $history ]] &&
-        ! { [[ $history == prometheus-history && $expected == 135 && $require_policy == yes &&
+        ! { [[ $history == prometheus-history && ( $expected == 115 || $expected == 135 ) && $require_policy == yes &&
                $native_complete == yes && $initializers_ok == yes && $rss_ok == yes ]] && observe_history; }; then
         final rejected prometheus-history-failed
     else final ready native-systemd; fi
@@ -593,7 +616,7 @@ main() {
     report_files
     if commission_ok; then policy=yes; check commissioning ok; else check commissioning invalid; fi
     if file_is "$site/site-id" 0:0:400; then identity=yes; check site-id ok; else check site-id invalid; fi
-    if [[ $expected == 135 ]] || has "$bundle/tasks/kopia.json"; then
+    if [[ $expected == 115 || $expected == 135 ]] || has "$bundle/tasks/kopia.json"; then
         if manual_kopia_ok; then kopia=yes; check kopia manual; else check kopia invalid; fi
     else kopia=yes; check kopia not-selected; fi
 

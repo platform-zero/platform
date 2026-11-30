@@ -643,7 +643,7 @@ class Lifecycle(unittest.TestCase):
     def test_guest_handoff_shell_does_not_open_owner_file_after_first_use(self):
         script = tr.GUEST.read_text()
         start = script.index('{\n    # Non-first-use phases')
-        end = script.index('\n\n# Debian essential', start)
+        end = script.index('\nfi\n\n# Debian essential', start)
         owner = self.work / 'owner-probe'
         owner.write_text('#!/bin/bash\nprintf "called\\n" >> "$MARK"\nprintf "login=labowner\\ninitial-password=%s\\n" "$INITIAL" > "$2"\n')
         owner.chmod(0o700)

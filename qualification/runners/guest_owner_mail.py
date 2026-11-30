@@ -28,10 +28,15 @@ def need(ok):
         raise ValueError('private owner delivery refused')
 
 
-def verification_link(raw, subject):
+WIKI_READERS = frozenset(n + '@p0.home.arpa' for n in ('wikieditora', 'wikieditorb', 'wikivisitor'))
+
+
+def verification_link(raw, subject, *, recipient=OWNER):
+    need(recipient == OWNER or recipient in WIKI_READERS)
+    client_id = 'account-console' if recipient == OWNER else 'wikijs'
     need(0 < len(raw) <= LIMIT)
     msg = BytesParser(policy=policy.default).parsebytes(raw)
-    for field, required in [('From', SENDER), ('To', OWNER)]:
+    for field, required in [('From', SENDER), ('To', recipient)]:
         need(len(msg.get_all(field, [])) == 1)
         addr = msg[field].addresses
         need(len(addr) == 1 and addr[0].addr_spec == required)
@@ -43,12 +48,12 @@ def verification_link(raw, subject):
     u = urlsplit(links[0]); need(u.scheme == 'https' and u.netloc == 'auth.p0.home.arpa' and u.path == PATH and not u.fragment)
     pairs = parse_qsl(u.query, strict_parsing=True, keep_blank_values=True, max_num_fields=5)
     q = dict(pairs); need(len(q) == len(pairs) and 'key' in q and set(q) <= {'key','client_id','tab_id','client_data','execution'})
-    need(q.get('client_id', 'account-console') == 'account-console' and re.fullmatch(r'[\w-]+\.[\w-]+\.[\w-]+', q['key'], re.ASCII))
+    need(q.get('client_id', 'account-console') == client_id and re.fullmatch(r'[\w-]+\.[\w-]+\.[\w-]+', q['key'], re.ASCII))
     # A routing/same-owner check, NOT token authentication. Only Keycloak may consume
     # its signed expiring action token and attest completion via the real browser.
     payload = q['key'].split('.')[1]; claim = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
     need(claim.get('iss') == ISSUER and claim.get('sub') == subject and claim.get('typ') == 'verify-email' and
-         claim.get('eml', claim.get('email')) == OWNER)
+         claim.get('eml', claim.get('email')) == recipient)
     return links[0]
 
 
@@ -59,7 +64,8 @@ def uids(client):
 
 
 @contextmanager
-def inbox(ca, pin, password):
+def inbox(ca, pin, password, *, mailbox=MAILBOX):
+    need(mailbox == MAILBOX or mailbox in WIKI_READERS)
     need(re.fullmatch(rb'[a-f0-9]{64}', pin) and re.fullmatch(rb'[a-f0-9]{64}', password))
     trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); trust.load_verify_locations(cadata=ca.decode('ascii'))
     need(trust.cert_store_stats() == {'x509': 1, 'crl': 0, 'x509_ca': 1})
@@ -67,14 +73,14 @@ def inbox(ca, pin, password):
     try:
         need(hashlib.sha256(client.sock.getpeercert(binary_form=True)).hexdigest().encode() == pin and
              ('DNS','mail') in client.sock.getpeercert().get('subjectAltName', ()))
-        need(client.login(MAILBOX, password.decode('ascii'))[0] == 'OK')
+        need(client.login(mailbox, password.decode('ascii'))[0] == 'OK')
         need(client.select('INBOX', readonly=True)[0] == 'OK' and not uids(client))
         yield client
     finally:
         with suppress(OSError, imaplib.IMAP4.error): client.logout()
 
 
-def await_link(client, subject, seconds=90):
+def await_link(client, subject, seconds=90, *, recipient=OWNER):
     end = time.monotonic() + seconds
     while not (uid := uids(client)):
         need(time.monotonic() < end); time.sleep(0.5)
@@ -84,4 +90,4 @@ def await_link(client, subject, seconds=90):
     status, rows = client.uid('fetch', uid, f'(BODY.PEEK[]<0.{LIMIT}>)')
     literals = [r[1] for r in rows if isinstance(r, tuple) and len(r) == 2]
     need(status == 'OK' and len(literals) == 1 and len(literals[0]) == int(size[1]))
-    return verification_link(literals[0], subject)
+    return verification_link(literals[0], subject, recipient=recipient)

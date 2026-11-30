@@ -29,7 +29,8 @@ class CanonicalGuestClosureTest {
         val boot = all - kopia
         val attachment = CanonicalGuestCompiler.validateClosure(boot)
         assertContains(attachment.getValue("seafile-files"), "office-data")
-        assertContains(attachment.getValue("auth-gateway"), "portal-web")
+        assertContains(attachment.getValue("caddy"), "wikijs-web")
+        assertFalse(attachment.values.any { "portal-web" in it })
         assertContains(attachment.getValue("mail"), "mail-data")
         assertContains(attachment.getValue("social"), "mastodon-web")
         assertFalse("mastodon-rss-feature" in attachment)
@@ -119,7 +120,7 @@ class CanonicalGuestClosureTest {
             .getValue("fragments").jsonArray.map { it.jsonPrimitive.content }
         val plan = CanonicalGuestPki.plan(refs.zip(all).toMap()); val files = plan.outputs.associateBy { it.name }
         assertEquals(all.flatMap { it.inputs }.map { it.name }.filter { it.endsWith(".pem") }.toSet(), files.keys)
-        assertEquals(71, files.values.count { it.purpose == FragmentInputPurpose.RUNTIME })
+        assertEquals(59, files.values.count { it.purpose == FragmentInputPurpose.RUNTIME })
         assertEquals(files.getValue("postgres-ca.pem").refs, files.getValue("firefly-db-ca.pem").refs)
         assertEquals(files.getValue("mastodon-ca.pem").refs, files.getValue("mastodon-rss-ca.pem").refs)
         assertEquals(listOf("postgres-key.pem", "postgres.pem"), CanonicalGuestPki.plan(mapOf("v2/postgres/r1" to pg)).outputs.map { it.name })
@@ -133,17 +134,25 @@ class CanonicalGuestClosureTest {
         }
     }
 
+    @Test fun `wiki runtime may truncate only the derived navigation tree`() {
+        val wiki = fragments().single { it.product == "wikijs" }
+        val finalize = wiki.processes.single { it.id == "wikijs-db-finalize" }.command.joinToString("\n")
+        assertEquals(listOf("GRANT TRUNCATE ON TABLE public.\"pageTree\" TO wikijs;"),
+            finalize.lineSequence().filter { it.contains("TRUNCATE", ignoreCase = true) }.map(String::trim).toList())
+        assertContains(finalize, "ALTER ROLE wikijs_migrate NOLOGIN;")
+    }
+
     @Test fun `shared bus rejects unrelated reuse and an attachment rejects a foreign endpoint`() {
         val boot = fragments().filterNot { it.product == "kopia" }
-        val portal = boot.single { it.product == "portal" }
+        val wiki = boot.single { it.product == "wikijs" }
         val networkError = assertFailsWith<IllegalArgumentException> {
-            CanonicalGuestCompiler.validateClosure(boot - portal + portal.copy(networks = portal.networks + "metrics-private"))
+            CanonicalGuestCompiler.validateClosure(boot - wiki + wiki.copy(networks = wiki.networks + "metrics-private"))
         }
         assertContains(networkError.message.orEmpty(), "Undeclared peer of shared network metrics-private")
         val endpointError = assertFailsWith<IllegalArgumentException> {
-            CanonicalGuestCompiler.validateClosure(boot - portal + portal.copy(providerProcesses =
-                portal.providerProcesses + ("keycloak-auth-gateway" to listOf("social"))))
+            CanonicalGuestCompiler.validateClosure(boot - wiki + wiki.copy(providerProcesses =
+                wiki.providerProcesses + ("keycloak" to listOf("social"))))
         }
-        assertContains(endpointError.message.orEmpty(), "process IDs not supplied by keycloak-auth-gateway")
+        assertContains(endpointError.message.orEmpty(), "process IDs not supplied by keycloak")
     }
 }

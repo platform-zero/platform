@@ -51,6 +51,7 @@ internal object GuestIdentitySiteInputs {
                     if (gateway != null) add("p0v3-edge")
                     if (mas != null) add("matrix-mas")
                     if (bookstack != null) add("bookstack")
+                    if (byProduct["wikijs"]?.let(GuestWiki::selected) == true) add("wikijs")
                     if (finance != null) {
                         add("firefly-sso")
                         add("firefly-importer-sso")

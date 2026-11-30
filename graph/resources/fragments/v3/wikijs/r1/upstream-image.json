@@ -1,0 +1,10 @@
+{
+  "images": [{
+    "product": "wikijs",
+    "source": "https://github.com/Requarks/wiki-v2/releases/tag/v2.5.317",
+    "reference": "docker.io/requarks/wiki:2.5.317",
+    "pinnedImage": "docker.io/requarks/wiki@sha256:1c7b37a0171577903883c50ffc8fcff98f6de323c80fb629061a4e06562dcf1d",
+    "imageId": "3f949405b08d268a431a0afd232ba31fa29a9246133c31220a35090ad7f0bda6",
+    "architecture": "amd64", "os": "linux"
+  }]
+}

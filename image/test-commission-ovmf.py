@@ -48,7 +48,7 @@ ROWS = re.compile(MARK + '(?:' + '|'.join((
     r'custody rss (?:no-handoff|native-disabled|unverified)',
     r'valkey clocks-ms(?: [0-9]{1,13}){3}',
     r'valkey first-probe (?:deadline-before-entry|deadline-after-entry|native-probe-rejected|engine-or-exec-error) [0-9]{1,6}',
-    r'native (?:valkey-acl|owner-db|issuer-https|anonymous-denial|bookstack-grant|qbittorrent-session|erp-serving-cutover|portal-login-redirect) (?:verified|failed|not-ready)',
+    r'native (?:valkey-acl|owner-db|issuer-https|anonymous-denial|bookstack-grant|wiki-serving|qbittorrent-session|erp-serving-cutover|portal-login-redirect) (?:verified|failed|not-ready)',
     fr'trace {UNIT} (?:erp-native-site-install|schema|mastodon-redis-bridge|erp-redis-bridge):[0-9]{{1,5}}',
     fr'reason {UNIT} (?:permission|authentication|readonly|absent|collision|tls|connection|dns|timeout|memory|configuration|uninitialized|uncertain|perf-event|async-io|cpu-affinity|rpk-config|cache-access|database|privilege|executable)',
     fr'file {NAME} (?:release|site|fresh-env|site-pki|site-render) (?:ok|missing|unsafe|retired)',
@@ -155,16 +155,17 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
              and len(units) == args.expect_units + 2 and {'p0-site-prepare.service', 'p0-appliance.service'} <= units.keys(),
              f'{phase}: incomplete or mismatched evidence; see {output}')
         if outcome == 'ready':
-            if args.expect_units == 135 or 'p0v3-vm-valkey.service' in units:
+            if args.expect_units in (115, 135) or 'p0v3-vm-valkey.service' in units:
                 need([row for row in rows if row.startswith(MARK + 'native valkey-acl ')] ==
                      [MARK + 'native valkey-acl verified'], f'{phase}: missing or inconsistent Valkey ACL evidence')
             need(MARK + 'check units ready' in rows and set(units.values()) <= {'ready', 'completed', 'prior-completion'}
                  and initializer_continuity(units, int(plans[0][1]), phase)
                  and set(files.values()) <= {'ok', 'retired'}
-                 and (args.expect_units != 135 or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
+                 and (args.expect_units not in (115, 135) or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
                       MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
-                      MARK + 'native bookstack-grant verified', MARK + 'native qbittorrent-session verified',
-                      MARK + 'native erp-serving-cutover verified', MARK + 'native portal-login-redirect verified'} <= set(rows)),
+                      MARK + 'native qbittorrent-session verified', MARK + 'native erp-serving-cutover verified'} <= set(rows))
+                 and (args.expect_units != 135 or {MARK + 'native bookstack-grant verified', MARK + 'native portal-login-redirect verified'} <= set(rows))
+                 and (args.expect_units != 115 or (MARK + 'native wiki-serving verified' in rows and 'p0v3-vm-wikijs.service' in units)),
                  f'{phase}: inconsistent readiness evidence; see {output}')
         else:
             need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
@@ -257,7 +258,7 @@ def main():
                         help='require the partial Prometheus history check on a new full commissioning, reboot and cold restore')
     parser.add_argument('--report-only', action='store_true',
                         help='boot an existing run disk with a read-only observer, without policy injection (normal services still run)')
-    parser.add_argument('--expect-units', type=int, default=135, help='exact selected service count (full: 135, plus manual Kopia)')
+    parser.add_argument('--expect-units', type=int, default=115, help='exact selected service count (current full: 115; historical full: 135)')
     parser.add_argument('--without-commission', action='store_true', help='only for smaller profiles that do not select a commissioning policy')
     parser.add_argument('--seconds', type=int, default=1800, help='guest observation budget per boot; unclaimed capped at 120s')
     parser.add_argument('--shutdown-seconds', type=int, default=180, help='ACPI shutdown budget per boot')
@@ -267,10 +268,10 @@ def main():
     if not (1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 32768 and 1 <= args.seconds <= 86400
             and 1 <= args.shutdown_seconds <= 3600 and 1 <= args.expect_units <= 135):
         parser.error('out-of-range CPU, memory, time or unit count')
-    if args.prometheus_history and (args.expect_units != 135 or not args.reboot or not args.cold_restore
+    if args.prometheus_history and (args.expect_units not in (115, 135) or not args.reboot or not args.cold_restore
                                     or args.report_only or args.without_commission):
         parser.error('--prometheus-history requires a new full commissioning with --reboot and --cold-restore')
-    if args.without_commission and args.expect_units == 135:
+    if args.without_commission and args.expect_units in (115, 135):
         parser.error('full profile requires commissioning')
     if args.report_only and args.reboot:
         parser.error('--report-only already selects a single credential-free reboot')
@@ -553,6 +554,24 @@ verify_erp
             observed = subprocess.run(['bash', '-c', program, 'bash', OBSERVER, case], capture_output=True)
             self.assertEqual((observed.returncode, observed.stdout, observed.stderr),
                              (int(case != 'valid'), b'', b''), case)
+
+    def test_wiki_native_requires_exact_health_and_closed_setup(self):
+        program = r'''
+source "$1"; site=/fixture; scenario=$2
+edge_get() {
+    [[ $1 == wiki.p0.home.arpa && $2 == /fixture/volumes/caddy-data/caddy/pki/authorities/local/root.crt && $# == 3 ]] || return 1
+    case $3 in
+        /healthz) [[ $scenario != bad-cert ]] || return 1
+            printf 'HTTP/1.0 200 OK\r\n\r\n'; if [[ $scenario == static ]]; then printf 'setup'; else printf '{"ok":true}'; fi;;
+        /finalize) if [[ $scenario == open ]]; then printf 'HTTP/1.0 200 OK'; else printf 'HTTP/1.0 403 Forbidden'; fi;;
+        *) return 1;;
+    esac
+}
+wiki_serving
+'''
+        for scenario in ('ok', 'static', 'open', 'bad-cert'):
+            result = subprocess.run(['bash', '-c', program, 'bash', OBSERVER, scenario], capture_output=True)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (int(scenario != 'ok'), b'', b''))
 
     def test_portal_login_redirect_requires_private_pkce_issuer(self):
         program = r'''

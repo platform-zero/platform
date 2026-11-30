@@ -16,6 +16,7 @@ inputs=$site/inputs
 policy=$site/commission.policy; claim=$inputs/.commission.sha256
 exists() { [[ -e $1 || -L $1 ]]; }
 file() { [[ -f $1 && ! -L $1 && $(stat -c '%u:%g:%a:%h' -- "$1") == 0:0:400:1 ]]; }
+declare -A wiki_people
 validate() {
     local line1 line2 line3 line4 size
     size=$(stat -c %s -- "$1"); (( size > 0 && size <= 49152 )) || fail 'invalid policy length'
@@ -23,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -31,10 +32,20 @@ validate() {
     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
-    terms_start=5; owner_mail=off
-    if [[ $line1 == P0-COMMISSION-V2 ]]; then
+    terms_start=5; owner_mail=off; wiki_roster=off
+    if [[ $line1 != P0-COMMISSION-V1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
+    fi
+    if [[ $line1 == P0-COMMISSION-V3 ]]; then
+        local field value line; local -A seen=(["$login"]=1)
+        for field in member-a member-b nonmember; do
+            line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
+            [[ $line == "wiki-$field=$value" && $value =~ ^[a-z][a-z0-9]{2,23}$ && ! ${seen[$value]+yes} ]] || fail 'invalid or duplicate wiki principal'
+            case $value in admin|administrator|root|guest|system|default|support|rssobserver|true|false|null|yes|off|p0verify) fail 'reserved wiki principal';; esac
+            seen[$value]=1; wiki_people[$field]=$value; ((++terms_start))
+        done
+        wiki_roster=enrolled
     fi
     tail -n +"$terms_start" -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
     if tail -n +"$terms_start" -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
@@ -70,6 +81,7 @@ if [[ $1 == enroll ]]; then
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
+    if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
     if grep -Fxq qbt-legal "$requirements" && [[ $legal != true ]]; then fail 'selected qBittorrent requires the operator to accept its legal notice; site not commissioned'; fi
     if exists "$claim" || exists "$policy" || has_site_history; then
         verify; cmp -s -- "$policy" "$tmp" || fail 'refusing a different owner, notice or policy on an existing site'; exit 0
@@ -83,6 +95,8 @@ else
     if [[ $1 == value ]]; then
         case $3 in
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+            wiki-roster) printf %s "$wiki_roster";;
+            wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${wiki_people[${3#wiki-}]}";;
             owner-mail) printf %s "$owner_mail";;
             planka-terms) tail -n +"$terms_start" -- "$policy";;
             qbt-legal) [[ $legal == true ]] || fail 'qBittorrent notice not accepted by site operator'; printf true;;

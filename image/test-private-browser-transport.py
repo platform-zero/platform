@@ -58,6 +58,7 @@ import resource
 import secrets
 import shutil
 import signal
+import runpy
 import ssl
 import stat
 import struct
@@ -88,7 +89,7 @@ HEX = rb'[a-f0-9]{64}'
 INIT_READY = b'P0-BROWSER native-initializers-settled'
 RUNNER = GUEST.parents[2] / 'qualification/runners/guest_keycloak_browser.py'
 ACCOUNT_UI = '--account-ui-readback'
-RUNNER_SHA256 = '00caeae360374c831c92982ca866a13d075a6c09f788696427b7c68c7739eb38'
+RUNNER_SHA256 = '71082f999b97925e1cf3ad9995bf1b8db5bebe6c36def431b1d75b42b33960f3'
 COLD_TOOL = GUEST.parents[1] / 'cold-site.py'
 CREDENTIALS = ('replacement.txt', 'enrolled-totp.json')
 SITE_INPUTS = ('site.json', 'identity-ca.pem')
@@ -99,7 +100,7 @@ SEARCH_RUNNER = RUNNER.with_name('guest_searxng.py')
 # Complete first-party executable closure (the Keycloak script, including its
 # embedded Node driver, retains the standalone lifecycle pin above).
 SEARCH_CODE = {
-    'guest_owner_mail.py': 'f14b1402293acc17fbe6efe373ab10af9a452769798dcfa8501ec6e0e626f779',
+    'guest_owner_mail.py': '01f6bc486f2a4d20726ebbdd0731a0bc058339034d5a1b9d0afe1c904d7fe433',
     'guest_searxng.py': '1acaed12ea78255edf5791c51d49ee1248541133c72c42ecce421f7eb251b014',
     # Early admission uses the same transitive pin that Keycloak checks at runtime.
     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
@@ -231,6 +232,10 @@ def runner_command(args, browser, phase):
             'expected a canonical local Playwright directory')
     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
             'expected the pinned guest Keycloak browser runner')
+    if getattr(args, 'wikijs', False):
+        require(phase in PHASES and not args.account_ui_readback and not args.searxng, 'mixed wiki case authorities')
+        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],
+                str(args.run/'wikijs'),sha(policy(args.planka_notice, wiki=True)),str(module),str(browser),args.chromium_sha256]
     return ['/usr/bin/python3', '-IB', str(RUNNER), '--fixture', str(FIXTURE_ALIAS), '--phase', phase,
             '--chromium', str(browser), '--chromium-sha256', args.chromium_sha256, '--playwright-module', str(module),
             *([ACCOUNT_UI] if getattr(args, 'account_ui_readback', False) else [])]
@@ -487,13 +492,17 @@ async def connect(path, seconds):
 
 
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
+    if wikijs:
+        require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
+                command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
+                'foreign wiki runner')
     if searxng:
         require(phase in PHASES and custody_root is not None, 'SearXNG requires a new named lifecycle')
         search_command(custody_root, phase, command, 'run')  # before accepting credentials
     require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
             'owner delivery requires strict first use on the private search route')
-    namespace_setup(work, outer_net, owner_delivery)
+    namespace_setup(work, outer_net, owner_delivery or (wikijs and phase=='first-use'))
     rx, tx = await connect(work / 'browser.sock', boot_budget)
     bridge = Bridge(rx, tx)
     receiver = runner_wait = None
@@ -503,6 +512,19 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
+        if wikijs:
+            require((op,sid)==((b'W' if phase=='first-use' else b'X'),0), 'foreign wiki handoff')
+            async with AsyncExitStack() as servers:
+                await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
+                if phase=='first-use':
+                    await servers.enter_async_context(await asyncio.start_server(lambda r,w:bridge.accept(r,w,b'M'),LOOP,2993,limit=CHUNK*2))
+                receiver=asyncio.create_task(bridge.receive())
+                proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=runner_env(work,browser),stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                runner_wait=asyncio.create_task(proc.communicate(data));del data
+                done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
+                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private wiki runner stopped')
+                runner_wait.result()
+            return
         require(op == HANDOFF[phase] and sid == 0, 'unexpected guest handoff kind')
         root = custody_root or work
         fixture = root / 'keycloak'
@@ -602,13 +624,16 @@ def checked_delivery(fixture, pins=None):
     return sha(result)
 
 
-def policy(notice, owner_mail=False):
+def policy(notice, owner_mail=False, wiki=False):
     with notice.open('rb') as source:
         content = source.read(2049).decode('utf-8')
     require(len(content.encode()) <= 2048 and content.strip() and
             all(c == '\n' or (c.isprintable() and c not in '<>') for c in content),
             'expected a short, public disposable Planka notice')
     version, choice = ('V2', 'owner-mail=private-delivery\n') if owner_mail else ('V1', '')
+    if wiki:
+        require(not owner_mail, 'mixed identity policy'); version='V3'
+        choice='owner-mail=private-delivery\nwiki-member-a=wikieditora\nwiki-member-b=wikieditorb\nwiki-nonmember=wikivisitor\n'
     return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
             'qbittorrent=accept-notice\n' + choice + content.rstrip('\n') + '\n').encode()
 
@@ -817,7 +842,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     owner_mail = getattr(args, 'private_owner_mail', False)
     searxng = getattr(args, 'searxng', False)
     account_ui = getattr(args, 'account_ui_readback', False)
-    if case is not None:
+    wiki = getattr(args, 'wikijs', False)
+    if wiki:
+        require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
+        wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
+    elif case is not None:
         expected_case = ('searxng' if searxng else 'keycloak') + '--workflow--web--browser'
         require(account_ui and case.binding['case'] == expected_case and root_hash == case.image_sha and
                 policy_sha == case.binding['policySha256'], 'wrong case image, policy or UI predicate')
@@ -844,6 +873,14 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
+            if wiki:
+                current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
+                sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
+                require(file_identity(image)==root_id,'release changed')
+                if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'original disk changed')
+                private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,'originalWikiOracle':oracle}))
+                case.completed(phase,sitepin,sha(private_read(wr/(SEARCH_PHASE[phase]+'.result.json'))), source_hash if phase=='restore' else None,wiki=oracle)
+                continue
             checked_witness(work, phase, account_ui=account_ui)
             if prior is not None:
                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture or prior evidence changed')
@@ -882,6 +919,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
+    if wiki:
+        print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
     if searxng:
         print('Verified SearXNG guest journeys; historical QClient binding not established.')
@@ -924,7 +963,7 @@ def launch(args, command, *, case=None):
             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
     standalone_image(image)
-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False))
+    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
     before = file_identity(image)
     work.mkdir(mode=0o700)
     work.chmod(0o700)  # clear inherited setgid
@@ -964,6 +1003,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         if searxng:
             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
+        if getattr(args,'wikijs',False): observer_args += ('wikijs',)
         if searxng:
             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
     issuer_trace = None
@@ -978,6 +1018,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
     if phase != 'legacy':
         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
+        if getattr(args,'wikijs',False): ns += ['--wikijs']
         if searxng:
             ns += ['--searxng']
             if phase == 'first-use' and getattr(args, 'private_owner_mail', False): ns += ['--owner-delivery']
@@ -1050,6 +1091,8 @@ def main():
             if command[:1] == ['--cycle-phase']:
                 root, phase, policy_sha, *command = command[1:]
                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
+                if command[:1] == ['--wikijs']:
+                    options['wikijs']=True; command=command[1:]
                 if command[:1] == ['--searxng']:
                     options['searxng'] = True
                     command = command[1:]

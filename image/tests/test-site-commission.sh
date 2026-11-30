@@ -80,4 +80,22 @@ cp -a "$site" "$w/mail-restored"; "$lib/site-render" "$w/mail-restored" "$b" yes
 printf x >> "$b/site-mail-templates/mail-users.json"; if "$lib/site-render" "$w/mail-restored" "$b" yes >/dev/null 2>&1; then exit 1; fi
 site=$w/mail-bad; mkdir -p "$site/inputs"; sed 's/@p0.invalid/@other.invalid/' "$w/mail-policy" > "$w/nondelivery"
 refuse 'invalid local owner mailbox choice' commission < "$w/nondelivery"
+# V3 is a distinct, opt-in fresh-site contract. Reject duplicates/reserved names
+# in the guest independently of the host encoder; preserve notice and identities.
+wiki=(--private-owner-mail --wiki-roster writera editorb visitorc)
+python3 "$here/../commission-policy.py" "${args[@]}" "${wiki[@]}" "$w/team"
+refuse 'does not provide the requested wiki roster' commission < "$w/team"
+mkdir "$b/site-wiki-templates"
+for bad in 'member-b=writera' 'member-b=labowner' 'member-b=p0verify' 'member-b=not.a.login'; do
+    sed "s/member-b=editorb/$bad/" "$w/team" > "$w/bad-team"
+    if commission < "$w/bad-team" 2>/dev/null; then exit 1; fi
+    [[ ! -e $site/commission.policy && ! -e $site/inputs/.commission.sha256 ]]
+done
+cp "$b/site-mail-templates/"* "$b/site-wiki-templates/"
+printf '%s\n' '{{p0:policy:wiki-member-a}} {{p0:policy:wiki-member-b}} {{p0:policy:wiki-nonmember}} {{p0:uuid:wiki-member-a-sub}}' > "$b/site-wiki-templates/identity-realm.json"
+commission < "$w/team"; [[ $("$lib/site-commission" value "$site" wiki-roster) == enrolled ]]
+"$lib/site-commission" value "$site" planka-terms | cmp - "$w/notice"
+"$lib/site-render" "$site" "$b" no; grep -Eq '^writera editorb visitorc [0-9a-f-]{36}$' "$site/inputs/identity-realm.json"
+cp -a "$site" "$w/team-restored"; "$lib/site-render" "$w/team-restored" "$b" yes; diff -qr "$site" "$w/team-restored"
+refuse 'refusing a different' commission < "$w/mail-policy"
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

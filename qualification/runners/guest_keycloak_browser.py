@@ -722,7 +722,7 @@ def execute(root, fd, phase, browser, browser_sha, module, stage, account_ui=Fal
                 stage[0] = 'private owner mailbox admission'
                 source = Path(__file__).resolve().with_name('guest_owner_mail.py')
                 require(source.resolve(strict=True) == source)
-                code = source.read_bytes(); require(sha(code) == 'f14b1402293acc17fbe6efe373ab10af9a452769798dcfa8501ec6e0e626f779')
+                code = source.read_bytes(); require(sha(code) == '01f6bc486f2a4d20726ebbdd0731a0bc058339034d5a1b9d0afe1c904d7fe433')
                 mail = ModuleType('private_owner_mail'); exec(compile(code, str(source), 'exec'), mail.__dict__)
                 password, pin, authority = private(fd, 'owner-mail.handoff').split(b'\n', 2)
                 mail_intent = save(helper, root, fd, 'owner-mail.intent.json', {'firstUseIntentSha256': intent_sha,
