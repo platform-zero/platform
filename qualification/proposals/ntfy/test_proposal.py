@@ -15,7 +15,7 @@ import native_fixture as n
 from first_use import first_use_link
 
 HERE = Path(__file__).resolve().parent
-GUEST = '684dc8c'
+GUEST = '9933c23'
 BROWSER = '38801f0'
 
 
@@ -27,7 +27,7 @@ def preview(name, base):
     out = {}
     for part in re.split(rb'(?m)^--- a/', (HERE / name).read_bytes())[1:]:
         path = part.splitlines()[0].decode()
-        with tempfile.TemporaryDirectory(dir=HERE) as tmp:
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             src = Path(tmp) / 'source'
             src.write_bytes(source(base, path))
             out[path] = sp.run(['patch', '--batch', '--fuzz=0', '-s', '-o', '-', src], cwd=tmp,
@@ -52,7 +52,7 @@ class Proposals(unittest.TestCase):
         self.assertNotIn(b'labowner', browser['qualification/runners/guest_ntfy_edge.cjs'])
 
     def policy(self, code, opts):
-        with tempfile.TemporaryDirectory(dir=HERE) as tmp:
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             wd = Path(tmp); (wd/'notice').write_text('offline synthetic text\n')
             p = sp.run([sys.executable, '-IB', '-', '--owner-login', 'example', '--owner-email', 'example@p0.invalid',
                         '--planka-notice', 'notice', *opts, 'record'], cwd=tmp, input=code,
@@ -66,10 +66,10 @@ class Proposals(unittest.TestCase):
             a = self.policy(source(GUEST, path), opts)
             self.assertIsNotNone(a); self.assertEqual(self.policy(self.files[path], opts), a)
 
-    def test_explicit_v5(self):
+    def test_explicit_ntfy1(self):
         opts = ['--ntfy-roster', 'ntfyreader', 'ntfyvisitor']
         code = self.files['image/commission-policy.py']
-        record = self.policy(code, ['--private-owner-mail', *opts]); self.assertTrue(record.startswith(b'P0-COMMISSION-V5\n'))
+        record = self.policy(code, ['--private-owner-mail', *opts]); self.assertTrue(record.startswith(b'P0-COMMISSION-NTFY1\n'))
         self.assertIn(b'ntfy-subscriber=ntfyreader\nntfy-visitor=ntfyvisitor\n', record)
         for invalid in (opts, ['--private-owner-mail', *opts, '--wiki-roster','one','two','three'],
                         *(['--private-owner-mail','--ntfy-roster','ntfyreader', bad] for bad in ('ntfyreader','example','root','p0verify'))):

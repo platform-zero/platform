@@ -21,10 +21,13 @@
                      for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {
 --- a/compiler/compat/kotlin/net/datamancy/platform/GuestIngressInputs.kt
 +++ b/compiler/compat/kotlin/net/datamancy/platform/GuestIngressInputs.kt
-@@ -171,14 +171,18 @@
+@@ -168,17 +168,21 @@
+         return mapOf(config to text)
+     }
+ 
 -    /** V4-only alternative: keep every TLS/proxy/subject guard and every other host intact. */
-+    /** Explicit roster alternatives: keep every TLS/proxy/subject guard and every other host intact. */
 -    fun filesRoster(base: String): String {
++    /** Explicit roster alternatives: keep every TLS/proxy/subject guard and every other host intact. */
 +    fun ntfyRoster(base: String): String = scopedRoster(base, "ntfy.p0.home.arpa", "admins|operators", "ntfy_permitted", "ntfyweb")
 +
 +    fun filesRoster(base: String): String = scopedRoster(base, "files.p0.home.arpa", "admins|operators|users", "permitted", "files-web")
@@ -47,6 +50,26 @@
          fun change(v: JsonElement): JsonElement = when (v) {
              is JsonObject -> JsonObject(v.mapValues { (k, x) -> if (k == "header_regexp" && x == old) alternative else change(x) })
              is JsonArray -> JsonArray(v.map(::change))
+--- a/image/build-debian13-base.sh
++++ b/image/build-debian13-base.sh
+@@ -1,6 +1,8 @@
+ #!/usr/bin/env bash
+ # Produce the Debian base tar used by the image assembler.
+ set -euo pipefail
++extra=
++if [[ $# == 4 && $4 == --ntfy-capable ]]; then extra=,python3; set -- "$1" "$2" "$3"; fi
+ [[ $# == 3 ]] || { echo 'usage: build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR' >&2; exit 2; }
+ export LC_ALL=C TZ=UTC
+ umask 022
+@@ -11,7 +13,7 @@
+ root=$work/root
+ mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
+     --aptopt='APT::Install-Recommends "false"' \
+-    --include=systemd-sysv,dbus,openssl,util-linux,linux-image-amd64,live-boot,live-boot-initramfs-tools,initramfs-tools,isolinux,syslinux-common,podman,crun,netavark,aardvark-dns,nftables \
++    --include=systemd-sysv,dbus,openssl,util-linux,linux-image-amd64,live-boot,live-boot-initramfs-tools,initramfs-tools,isolinux,syslinux-common,podman,crun,netavark,aardvark-dns,nftables$extra \
+     trixie "$root" \
+     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/$1/ trixie main" \
+     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/$2/ trixie-security main"
 --- a/image/build-debian13.sh
 +++ b/image/build-debian13.sh
 @@ -60,10 +60,11 @@
@@ -62,6 +85,22 @@
      if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
      for name in "${names[@]}"; do
          [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
+@@ -80,6 +81,15 @@
+ for helper in prepare-site fresh-env site-identity site-commission owner-access site-pki site-render site-vapid initializer guest-ready rss-token-handoff; do
+     install -D -m 0755 "$here/guest/$helper.sh" "$root/usr/libexec/p0/$helper"
+ done
++# Only a capable base has the Python stdlib SQLite binding. Other releases
++# still build and refuse NTFY1 at commissioning, not during a later boot.
++if [[ -d $bundle/site-ntfy-templates && -x $root/usr/bin/python3 ]] && compgen -G "$root/usr/lib/python3.*/lib-dynload/_sqlite3*.so" >/dev/null; then
++    install -D -m0755 "$here/guest/ntfy_original.py" "$root/usr/libexec/p0/ntfy-original"
++    install -D -m0444 "$here/guest/native-contract.json" "$root/usr/libexec/p0/ntfy-contract.json"
++    install -D -m0755 "$here/guest/ntfy_observe.py" "$root/usr/libexec/p0/ntfy-observe"
++    mkdir -p "$root/etc/systemd/system/p0v3-vm-ntfy.service.d"
++    printf '[Service]\nExecStartPre=/usr/libexec/p0/ntfy-original prestart /var/lib/p0\n' > "$root/etc/systemd/system/p0v3-vm-ntfy.service.d/20-ntfy-original.conf"
++fi
+ if [[ -e $bundle/tasks ]]; then
+     install -D -m 0644 "$bundle/tasks/kopia.json" "$root/usr/share/p0/tasks/kopia.json"
+     install -D -m 0755 "$bundle/tasks/kopia-task" "$root/usr/libexec/p0/kopia-task"
 --- a/image/commission-policy.py
 +++ b/image/commission-policy.py
 @@ -16,6 +16,7 @@
@@ -81,7 +120,7 @@
 -            'seafile','V4',('reader','outsider'),a.seafile_roster)
 +    if a.wiki_roster or a.seafile_roster or a.ntfy_roster:
 +        if a.ntfy_roster:
-+            kind, version, roles, people = 'ntfy','V5',('subscriber','visitor'),a.ntfy_roster
++            kind, version, roles, people = 'ntfy','NTFY1',('subscriber','visitor'),a.ntfy_roster
 +        elif a.wiki_roster:
 +            kind, version, roles, people = 'wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster
 +        else:
@@ -131,15 +170,29 @@
  chmod 0400 "$tmp"; sync -f "$tmp"; ln -T -- "$tmp" "$path" || fail 'refusing to replace an output file'; rm -- "$tmp"; sync -f "$dir"
 --- a/image/guest/prepare-site.sh
 +++ b/image/guest/prepare-site.sh
-@@ -193,3 +193,14 @@
+@@ -180,6 +180,15 @@
+ fi
+ # Commit inputs before durably pinning the original UUID. Refuse a partial publication on reboot.
+ if [[ $initialized == no ]]; then sync -f "$inputs"; fi
++ntfy_roster=off
++if [[ -e $site/commission.policy ]]; then ntfy_roster=$(/usr/libexec/p0/site-commission value "$site" ntfy-roster); fi
++if [[ $ntfy_roster:$initialized == enrolled:no ]]; then
++    mkdir -m0700 -- "$site/ntfy-original"
++    sha256sum < "$site/commission.policy" | cut -c1-64 | tr -d '\n' > "$site/ntfy-original/authorized"
++    chmod 0400 "$site/ntfy-original/authorized"; sync -f "$site"
++    mkdir -m0700 -- /run/p0-ntfy-install
++    install -m0400 -- "$site/ntfy-original/authorized" /run/p0-ntfy-install/fresh
++fi
+ site_identity_commit "$site" "$initialized"
+ sync -f "$site"
+ 
+@@ -193,3 +202,12 @@
          podman image exists "$image" || die "expected config is not present for $archive"
      fi
  done < "$bundle/images.tsv"
 +
 +# The pre-commit lifecycle is authoritative. A partial INSTALL now has a
 +# site-id and cannot re-enter the constructor. Never call it from RESTORE.
-+ntfy_roster=off
-+if [[ -e $site/commission.policy ]]; then ntfy_roster=$(/usr/libexec/p0/site-commission value "$site" ntfy-roster); fi
 +case $ntfy_roster:$initialized in
 +    off:*) [[ ! -e $site/ntfy-original && ! -L $site/ntfy-original ]] || die 'foreign ntfy fixture';;
 +    enrolled:no) /usr/libexec/p0/ntfy-original install "$site" "$bundle";;
@@ -153,7 +206,7 @@
          IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
      } < "$1" || fail 'truncated policy'
 -    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
-+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-V5 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
      login=${line2#owner-login=}; email=${line3#owner-email=}
      # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
      [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -168,10 +221,10 @@
          terms_start=6; owner_mail=private-delivery
      fi
 -    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
-+    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-V5 ]]; then
++    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 ]]; then
          local field value line kind; local -A seen=(["$login"]=1); local -a roles
          if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
-+        elif [[ $line1 == P0-COMMISSION-V5 ]]; then kind=ntfy; roles=(subscriber visitor); ntfy_roster=enrolled
++        elif [[ $line1 == P0-COMMISSION-NTFY1 ]]; then kind=ntfy; roles=(subscriber visitor); ntfy_roster=enrolled
          else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
          for field in "${roles[@]}"; do
              line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
