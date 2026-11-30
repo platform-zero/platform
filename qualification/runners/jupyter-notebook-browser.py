@@ -4,6 +4,7 @@ if not __debug__:
     raise SystemExit('Optimized Python refused before imports or effects')
 import argparse
 import importlib.util
+from functools import cache
 from pathlib import Path
 
 
@@ -19,8 +20,23 @@ _a08 = _hub._a08
 
 # Internal dependent entry points, called only from the original v2 Hub Case.
 # The standalone historical C1 entry below is never used for a guest.
+def check_managed_site(case):
+    sibling('guest_jupyter_notebook_gate.py').read_at(case.root/'vm', 'site-custody.json', case.original)
+
+
 def begin_managed_readback(case, phase):
     sibling('guest_jupyter_notebook_gate.py').start(case, phase)
+
+
+@cache
+def managed_transport():
+    # Lazily import the guest-only closure, never on a legacy C1 invocation.
+    return sibling('guest_https_relay.py'), sibling('guest_keycloak_browser.py')
+
+
+def observe_managed_readback(case, phase, policy, subjects, endpoints, authorities, driver):
+    sibling('guest_jupyter_notebook_gate.py').observe(case, phase, policy, subjects, endpoints, authorities,
+                                                     driver, *managed_transport())
 
 
 def settle_managed_readback(case, phase, identity):

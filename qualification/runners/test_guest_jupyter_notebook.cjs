@@ -1,142 +1,128 @@
 'use strict';
-// In-memory contract controls, no browser, cookies, kernel, filesystem or product.
-const {test} = require('node:test');
-const assert = require('node:assert/strict');
-const {createHash} = require('node:crypto');
-const boundary = require('./guest_multi_origin.cjs');
-const {notebookPhase} = require('./guest_jupyter_notebook.cjs');
-const bytes = v => Buffer.from(JSON.stringify(v));
-const sha = b => createHash('sha256').update(b).digest('hex');
-const host = 'https://notebooks.p0.home.arpa', name = 'p0v3-' + 'a'.repeat(24) + '.ipynb';
-const target = host + '/user/alice/lab/tree/' + name, source = 'print(sum(range(11)))';
-function fixture(opts = {}) {
-  const cell = {id:'original-test-id', cell_type:'code', execution_count:2, source:[source],
-    outputs:[{output_type:'stream', name:'stdout', text:['55\n']}], ...opts.cell};
-  const raw = bytes({nbformat:4, nbformat_minor:5, metadata:{}, cells:[cell]});
-  const oracle = bytes({owner:'alice', otherUser:'bob', deniedUser:'outsider', notebookName:name,
-    sourceCode:source, executionCount:2, output:'55', cellId:'original-test-id', rawSha256:sha(raw), ...opts.oracle});
-  const site = sha('synthetic site');
-  const hubInstall = bytes({schemaVersion:1, case:'jupyterhub--workflow--web--browser', phase:'INSTALL', invocationId:'00000000-0000-4000-8000-000000000001',
-    siteOracleSha256:site, phaseIntentSha256:sha('synthetic intent'), strictUiWitnessSha256:sha('synthetic witness'),
-    originalHubNotebookOracleSha256:sha(oracle), assertions:{'browser-workflow':true,'browser-authorization-denial':true},
-    ...opts.install});
-  return {raw, args:{hubInstall, oracleBytes:oracle, gate:{siteOracleSha256:site, hubInstallSha256:sha(hubInstall)},
-    phase:'install', originalPin:null}};
+// External browser, identity, TLS-hop and worker-I/O model for the source overlay
+// test only. No socket, child browser, kernel, credential or service. Calls the
+// original Hub entry; never intercept its login, create/read, denial or journal.
+const assert=require('node:assert/strict'), fs=require('node:fs'), path=require('node:path');
+const {hubPhase}=require('./guest_jupyterhub_phase.cjs'), rec=require('./guest_jupyterhub_record.cjs');
+const {entry}=require('./guest_jupyterhub_login.cjs');
+const [root,phase,fault='none']=process.argv.slice(2);
+const hub=rec.origin, realm='https://auth.p0.home.arpa/realms/p0v3', edge='https://keycloak-auth.p0.home.arpa';
+const roles=['alice','bob','outsider'], subjects=Object.fromEntries(roles.map((r,i)=>[r,`00000000-0000-4000-8000-00000000000${i}`]));
+const site=rec.digest(fs.readFileSync(path.join(root,'vm/site-custody.json'))), running=new Set(), contexts=new Set();
+const store=path.join(root,'synthetic-worker-data');
+let disk=phase==='install'?{}:JSON.parse(fs.readFileSync(store));
+if(fault==='changed-file')disk.doc.metadata={changed:true};
+const authn=realm+'/login-actions/authenticate?client_id=p0v3-edge&execution=x&tab_id=t&session_code=s';
+const required=k=>realm+'/login-actions/required-action?client_id=p0v3-edge&execution='+k+'&tab_id=t';
+const cb=edge+'/oauth2/callback';
+const authURL=realm+'/protocol/openid-connect/auth?'+new URLSearchParams({client_id:'p0v3-edge',redirect_uri:cb,response_type:'code',
+  state:'mock',code_challenge_method:'S256',code_challenge:'A'.repeat(43),scope:'email groups openid profile'});
+let actorCount=0;
+class Context {
+  constructor(){this.role=roles[actorCount++];assert(this.role);contexts.add(this);}
+  pages(){return [this.page];} cookies(){return [];} async newPage(){return this.page=new Page(this);}
+  setDefaultTimeout(){} setDefaultNavigationTimeout(){} on(){} async routeWebSocket(_pattern,cb){this.ws=cb;} async route(){}
+  async newCDPSession(){return {on:(_e,cb)=>this.hop=cb,send:async cmd=>{
+    if(cmd==='Page.getFrameTree')return {frameTree:{frame:{id:'main'}}};
+    if(cmd==='Fetch.continueRequest')this.allowed=true;
+  }};}
+  async allow(url,method,type,body){this.allowed=false;await this.hop({requestId:'1',request:{url,method,headers:{},postData:body&&JSON.stringify(body)},resourceType:type,frameId:'main'});return this.allowed;}
+  async close(){contexts.delete(this);}
 }
-
-// Execute the actual panel callback against a tiny observed DOM. The sidebar
-// and unrelated nodes are deliberately outside the panel/tab lookup.
-function panelView(probe, current, opt) {
-  const node = (children={}, innerText='') => ({innerText, getClientRects:()=>[{}],
-    querySelectorAll:s=>children[s] || []});
-  const label = node({},opt.tab ?? name), tab = node({'.lm-TabBar-tabLabel':[label]});
-  tab.matches = s => s === '.lm-TabBar-tab.lm-mod-current';
-  const cell = node({'.jp-OutputArea-output':[node()], '.jp-OutputArea-output pre':[node({},opt.output ?? '55\n')],
-    '.jp-InputArea-editor .cm-content':[node({},opt.source ?? source)], '.jp-InputPrompt':[node({},opt.count ?? '[2]:')]});
-  cell.matches = s => s === '.jp-CodeCell'; cell.getAttribute = k => k === 'data-cell-id' ? opt.domId ?? null : null;
-  const panel = node({'.jp-Notebook .jp-Cell':opt.twoCells ? [cell,cell] : [cell]});
-  panel.getAttribute = k => k === 'aria-labelledby' ? opt.labelledBy ?? 'active-tab' : '';
-  const dom = {document:{getElementById:id=>id === 'active-tab' ? tab : null}, location:{href:current},
-    getComputedStyle:()=>({visibility:'visible'})};
-  Object.assign(global,dom);
-  try { return probe(panel); } finally { for (const k of Object.keys(dom)) delete global[k]; }
-}
-function harness(t, opt={}) {
-  const {raw,args} = fixture(opt), log=[];
-  args.browser = {contexts:()=>[]};
-  let role;
-  args.hubActor = who => {
-    role = who;
-    return {policy:()=>false, signIn:async()=>{log.push('login:'+who);}};
-  };
-  t.mock.method(boundary, 'fresh', async (browser, origins, issuer, policy, action) => {
-    assert.deepEqual(origins,[host,'https://auth.p0.home.arpa','https://keycloak-auth.p0.home.arpa']);
-    let current = host + '/hub/home';
-    const page = {url:()=>current,
-      evaluate:async (fn,url)=>{
-        assert.equal(policy(new URL(url),'GET','Fetch',true),true);
-        let data;
-        if (url === host + '/hub/api/user') {
-          log.push('who:'+role);
-          data=bytes({name:opt.switched && role === 'bob' ? 'alice' : role, admin:!!opt.admin});
-        } else {
-          assert.equal(url,host+'/user/alice/files/'+name); assert.equal(role,'alice'); log.push('raw');
-          data=opt.oversize ? Buffer.alloc(65537) : opt.changed ? Buffer.concat([raw,Buffer.from('\n')]) : raw;
-        }
-        const original=global.fetch;
-        global.fetch=async (at,init)=>{
-          assert.equal(at,url); assert.equal(init.method,'GET'); assert.equal(init.redirect,'error');
-          assert.equal(init.mode,'same-origin'); assert.equal(init.credentials,'same-origin');
-          return {url,status:200,body:new Response(data).body};
-        };
-        try { return await fn(url); } finally { global.fetch=original; }
-      },
-      goto:async url=>{
-        assert.equal(url,target); assert.equal(policy(new URL(url),'GET','Document',true),true);
-        for (const forbidden of ['https://standalone.p0.home.arpa/lab',host+'/hub/spawn',host+'/user/bob/lab',
-                                 host+'/user/alice/terminals/1',host+'/user/alice/lab/tree/other.ipynb'])
-          assert.equal(policy(new URL(forbidden),'GET','Document',true),false);
-        if (opt.save) assert.equal(policy(new URL(host+'/user/alice/api/contents/'+name),'PUT','XHR',true),false);
-        const auth = new URL(host+'/hub/api/oauth2/authorize');
-        auth.search = new URLSearchParams({client_id:'jupyterhub-user-alice', redirect_uri:host+'/user/alice/oauth_callback',
-          response_type:'code',state:'synthetic-state'}).toString();
-        assert.equal(policy(auth,'GET','Document',true),true);
-        const callback = new URL(host+'/user/alice/oauth_callback?code=synthetic&state=other-state');
-        assert.equal(policy(callback,'GET','Document',true),false);
-        callback.searchParams.set('state','synthetic-state');
-        assert.equal(policy(callback,'GET','Document',true),role === 'alice');
-        assert.equal(policy(callback,'GET','Document',true),false);
-        current = role === 'alice' ? opt.url ?? url : opt.denialURL ?? auth.href;
-        return {url:()=>current,status:()=>role === 'alice' ? 200 : opt.status ?? 403};
-      },
-      locator:selector=>{
-        if (selector === '#jp-main-dock-panel .jp-NotebookPanel.jp-mod-current:visible') {
-          assert.equal(role,'alice');
-          return {waitFor:async()=>{}, locator:s=>{assert.equal(s,'.jp-CodeCell .jp-OutputArea-output pre'); return {waitFor:async()=>{}};},
-            evaluate:async probe=>panelView(probe,current,opt)};
-        }
-        if (selector === 'body') return {innerText:async()=>opt.body ?? 'You do not have permission to access this server.'};
-        assert.equal(selector,'.jp-Notebook, input[type=password]');return {count:async()=>opt.leak ? 1 : 0};
-      }};
-    await action(page);
-  });
-  return {args,log};
-}
-
-test('all three phases read the same external Hub original with distinct simulated actors',async t=>{
-  const {args,log}=harness(t);
-  const witnesses = new Set();
-  for (const phase of ['install','reboot','restore']) {
-    args.phase=phase; const {originalHubInstallSha256:pin, notebookUiSha256:ui}=await notebookPhase(args);
-    assert.equal(pin,args.gate.hubInstallSha256); args.originalPin=pin;
-    assert.match(ui,/^[0-9a-f]{64}$/); assert.notEqual(ui,pin); witnesses.add(ui);
+class Page {
+  constructor(ctx){this.ctx=ctx;this.role=ctx.role;this.at='about:blank';this.req=[];this.res=[];this.frame={};this.keyboard={press:async key=>{
+    assert.equal(phase,'install');assert.equal(this.role,'alice');
+    if(key==='Control+Enter') {assert.equal(this.source,rec.code);this.ran=true;return;} // inert kernel I/O only
+    assert.equal(key,'Control+s');assert(this.ran);disk.doc={nbformat:4,cells:[{id:'control-cell',execution_count:1,cell_type:'code',source:[this.source],outputs:[{output_type:'stream',name:'stdout',text:['55\n']}]}]};
+    await this.emit(rec.paths(disk.name).contents,'PUT',200,{name:disk.name,path:disk.name,type:'notebook'},null,{content:disk.doc});
+  }};}
+  on(){} context(){return this.ctx;} url(){return this.at;} mainFrame(){return this.frame;}
+  async waitForURL(u){assert(typeof u==='function'?u(new URL(this.at)):u===this.at);}
+  waitForRequest(pred){return new Promise(resolve=>this.req.push({pred,resolve}));}
+  waitForResponse(pred){return new Promise(resolve=>this.res.push({pred,resolve}));}
+  async emit(url,method,status,data,from=null,body=null,kind='XHR'){
+    assert(await this.ctx.allow(url,method,kind,body), 'blocked control hop: '+new URL(url).pathname);
+    const req={method:()=>method,url:()=>url,frame:()=>this.frame,redirectedFrom:()=>from,isNavigationRequest:()=>kind==='Document',postDataJSON:()=>body};
+    const response={url:()=>url,request:()=>req,frame:()=>this.frame,status:()=>status,json:async()=>data,
+      headerValues:async key=>[{'x-auth-request-user':subjects[this.role], 'x-auth-request-email':this.role+'@p0.home.arpa',
+        'x-auth-request-groups':'notebooks-web','x-auth-request-preferred-username':this.role}[key]]};
+    for(const [wait,item] of [[this.req,req],[this.res,response]])for(const x of [...wait])if(x.pred(item)){wait.splice(wait.indexOf(x),1);x.resolve(item);}
+    return response;
   }
-  assert.equal(witnesses.size,3);
-  assert.deepEqual(log,Array(3).fill(['login:alice','who:alice','raw','who:alice','login:bob','who:bob','who:bob',
-    'login:outsider','who:outsider','who:outsider']).flat());
-});
-for (const [why, opts] of Object.entries({
-  'Hub landing':{url:host+'/hub/home'}, 'other active URL':{url:target+'-other'}, 'sidebar name only':{tab:'other.ipynb'},
-  'wrong active tab relation':{labelledBy:'other-tab'}, 'wrong DOM source':{source:'different'}, 'different count':{count:'[3]:'},
-  'extra cell':{twoCells:true}, 'different displayed output':{output:'155'}, 'different original bytes':{changed:true},
-  'oversized native read':{oversize:true}, 'wrong visible cell id':{domId:'substitute-cell'},
-  'other native cell id':{cell:{id:'replaced-cell'}},
-  'matching digest but wrong stored stdout':{cell:{outputs:[{output_type:'stream',name:'stdout',text:'155\n'}]}},
-  'matching digest but stored stderr':{cell:{outputs:[{output_type:'stream',name:'stderr',text:'55\n'}]}},
-  'not the authenticated Bob':{switched:true}, 'setup administrator':{admin:true},
-  'anonymous login':{denialURL:host+'/hub/login'}, 'blank error':{body:''}, 'denial with visible code':{body:'Not allowed '+source},
-  'notebook on refusal':{leak:true}, 'unavailable worker':{status:503}, 'soft denial':{status:200},
-  'wrong OAuth client':{denialURL:host+'/hub/api/oauth2/authorize?client_id=wrong'}, 'autosave attempted':{save:true},
-  'standalone case':{install:{case:'jupyter-notebook--workflow--web--browser'}},
-  'standalone claim on a Hub case':{install:{physicalOwner:'standalone'}}, 'alternate URL in oracle':{oracle:{url:host+'/lab'}},
-  'another site':{install:{siteOracleSha256:sha('other')}}, 'not completed':{install:{assertions:{'browser-workflow':true}}},
-})) test(`refuses ${why}`,async t=>{const {args}=harness(t,opts); await assert.rejects(notebookPhase(args),/notebook-/);});
-test('recovery must use BOTH held pins before opening any page',async t=>{
-  const {args,log}=harness(t); args.phase='restore';
-  await assert.rejects(notebookPhase(args),/phase-source/);
-  args.originalPin=sha('even a valid target Hub record cannot replace the held original');
-  await assert.rejects(notebookPhase(args),/phase-source/);
-  args.originalPin=args.gate.hubInstallSha256; args.hubInstall=Buffer.concat([args.hubInstall,Buffer.from('\n')]);
-  await assert.rejects(notebookPhase(args),/hub-install-pin/);
-  assert.deepEqual(log,[]);
-});
+  async callback(){this.edge=true;this.at=entry;return await this.emit(entry,'GET',200,null,{url:()=>cb+'?state=mock&code=c'},null,'Document');}
+  async goto(u){this.at=u;this.forbidden=false;
+    if(u===entry && !this.edge){this.at=authURL;return this.emit(authURL,'GET',200,null,null,null,'Document');}
+    if(u.startsWith(realm+'/login-actions/action-token')){await this.emit(u,'GET',200,null,null,null,'Document');return this.callback();}
+    if(u===edge+'/oauth2/auth')return this.emit(u,'GET',202,null,null,null,'Document');
+    if(u===hub+'/hub/api/user')return this.emit(u,'GET',200,{name:this.role,admin:false,pending:null,server:running.has(this.role)?'/user/'+this.role+'/':null},null,null,'Document');
+    if(u.startsWith(hub+'/user/') && !u.startsWith(hub+'/user/'+this.role+'/')){this.forbidden=true;return this.emit(u,'GET',fault==='soft-denial'?200:403,null,null,null,'Document');}
+    if(u.startsWith(hub+'/user/alice/lab/tree/')){
+      assert(running.has('alice'));assert.equal(u,rec.paths(disk.name).tree);
+      const nav=await this.emit(u,'GET',200,null,null,null,'Document');
+      if(fault==='recovery-write')assert.equal(await this.ctx.allow(rec.paths(disk.name).contents,'PUT','XHR',{}),false);
+      await this.emit(rec.paths(disk.name).contents,'GET',200,{name:disk.name,path:disk.name,type:'notebook',content:disk.doc});
+      if(fault==='landing')this.at=hub+'/hub/home';return nav;
+    }
+    return this.emit(u,'GET',200,null,null,null,'Document');
+  }
+  loc(s){return new Loc(this,s);} locator(s){return this.loc(s);} getByText(s){return this.loc(String(s));}
+  getByRole(kind,opts){if(kind==='tab'){assert.equal(opts.name,fault==='other-tab' && disk.name!=='Untitled.ipynb'?'other.ipynb':disk.name);assert(opts.exact&&opts.selected);}
+    return this.loc(kind==='tab'?'tab':kind==='heading'&&this.forbidden?'forbidden heading':String(opts?.name||kind));}
+}
+class Loc {
+  constructor(p,s){this.p=p;this.s=s;} locator(s){return new Loc(this.p,this.s+' '+s);} getByText(s){return this.locator(String(s));}
+  getByRole(k,o){return this.locator(o?.name||k);} filter(){return this;} first(){return this;}
+  async waitFor(opt){if(this.s==='forbidden heading')assert(this.p.forbidden);if(this.s==='#stop')assert.equal(running.has(this.p.role),opt?.state!=='hidden');}
+  async isVisible(){if(this.s==='#stop')return running.has(this.p.role);
+    if(this.s.startsWith('#login_widget '))return [this.p.role,'a[href="/hub/logout"]'].includes(this.s.slice(14)) && !((fault==='wrong-role')&&this.p.forbidden);
+    return true;}
+  async count(){return this.p.forbidden && this.s==='.jp-Notebook'?0:1;}
+  async innerText(){if(this.s==='#kc-totp-secret-key')return 'A'.repeat(16); if(this.s==='body')return '403 : Forbidden';
+    if(this.s.endsWith(' pre'))return '55\n';if(this.s.endsWith(' .cm-content'))return fault==='wrong-cell'?'other':disk.doc.cells[0].source[0];
+    if(this.s.endsWith('.jp-InputArea-prompt'))return '[1]:';throw Error('unexpected innerText');}
+  async allInnerTexts(){return ['has been sent to your address '+this.p.role+'@p0.home.arpa.'];}
+  async getAttribute(k){if(this.s==='tab')return 'doc-panel'; if(k==='id')return this.p.at.includes('UPDATE_PASSWORD')?'kc-passwd-update-form':'kc-totp-settings-form';
+    if(this.s==='#start')return '/hub/spawn/'+this.p.role;if(this.s==='a#mode-manual')return this.p.at+'&mode=manual';throw Error('unexpected attribute');}
+  async evaluate(fn,arg){const p=this.p,s=this.s;
+    const action=s.startsWith('#kc-form-login')||s.startsWith('#kc-otp-login-form')?authn:p.at;
+    const form={action,method:'post',target:'',ownerDocument:{URL:p.at},querySelectorAll:()=>[{form,getClientRects:()=>[1]}],hasAttribute:()=>false};
+    return fn(form,arg);}
+  async fill(v){if(this.s.endsWith('textbox'))this.p.nextName=v;else{assert.equal(v,rec.code);this.p.source=v;}}
+  async click(){const p=this.p,s=this.s;
+    if(s.includes('input[type=submit]') || s.includes('button[type="submit"]')){
+      const url=s.startsWith('#kc-form-login')||s.startsWith('#kc-otp-login-form')?authn:p.at;
+      const quota=s.includes('spawn_form')&&p.role==='outsider';await p.emit(url,'POST',quota?403:200,null,null,null,'Document');
+      if(s.startsWith('#kc-form-login'))p.at=phase==='install'?required('UPDATE_PASSWORD'):authn;
+      else if(s.startsWith('#kc-otp-login-form'))await p.callback();
+      else if(s.startsWith('#kc-passwd-update-form'))p.at=required('CONFIGURE_TOTP');
+      else if(s.startsWith('#kc-totp-settings-form'))p.at=required('VERIFY_EMAIL');
+      else if(s.startsWith('form#spawn_form')){if(!quota){running.add(p.role);p.at=hub+'/user/'+p.role+'/lab';}}
+      else p.at=hub+'/hub/home';return;
+    }
+    if(s==='a#mode-manual'){p.at+='&mode=manual';return;}
+    if(s==='#start'){p.at=hub+'/hub/spawn/'+p.role;await p.emit(p.at,'GET',200,null,null,null,'Document');return;}
+    if(s==='#stop'){await p.emit(hub+'/hub/api/users/'+p.role+'/server','DELETE',204,null);running.delete(p.role);return;}
+    if(s.includes('Python 3')){assert.equal(phase,'install');disk.name='Untitled.ipynb';p.at=hub+'/user/alice/lab/tree/'+disk.name;
+      await p.emit(hub+'/user/alice/api/contents','POST',201,{name:disk.name,path:disk.name,type:'notebook'},null,{type:'notebook'});return;}
+    if(s==='dialog Rename'){await p.emit(hub+'/user/alice/api/contents/'+disk.name,'PATCH',200,{},null,{path:p.nextName});disk.name=p.nextName;p.at=rec.paths(disk.name).tree;}
+  }
+}
+const io={managedNotebook:true,intentDirectory:root,browser:{newContext:async()=>new Context()},
+  // Bound synthetic outer ingress; production Hub form/slot/write fences and CDP still run.
+  policy:(_r,u)=>[hub,'https://auth.p0.home.arpa',edge].includes(u.origin),
+  nativePassword:async()=>'b'.repeat(64),grant:async(r,kind)=>{
+    if(kind==='verification-link')return realm+'/login-actions/action-token?client_id=p0v3-edge&key=x.'+Buffer.from(JSON.stringify({iss:realm,sub:subjects[r],typ:'verify-email',eml:r+'@p0.home.arpa'})).toString('base64url')+'.x';
+    if(['enroll-totp','original-otp'].includes(kind))return '000000';return (kind==='issuer-initial'?'a':'d').repeat(64);
+  },workerState:async r=>({journal:Buffer.from((running.has(r)?'running':'stopped')+'\n'),pending:null}),
+  aliceFile:async n=>{assert.equal(n,disk.name);return Buffer.from(JSON.stringify(disk.doc));},bobWorkNames:async()=>[]};
+async function main(){const packet={phase,subjects,site};if(fault==='swap-subjects')[packet.subjects.alice,packet.subjects.bob]=[packet.subjects.bob,packet.subjects.alice];
+  const api=require('./guest_jupyterhub_phase.cjs');
+  if(fault==='target-source'){packet.source={people:api.binding(site,subjects),name:disk.name,id:'other-cell',count:1,hash:rec.digest('target')};packet.sourcePin=api.recordPin(packet.source);}
+  const oracle=await hubPhase(packet,io);assert.equal(contexts.size,0);assert.equal(running.size,0);
+  const r=JSON.parse(fs.readFileSync(path.join(root,`notebook-${phase}-readback.json`)));
+  assert.deepEqual(oracle,r.source);assert.equal(api.recordPin(oracle),r.sourcePin);
+  if(fault==='after-ack')throw Error('synthetic driver failed after readback');
+  if(phase==='install')fs.writeFileSync(store,JSON.stringify(disk),{flag:'wx',mode:0o600});}
+// Unfulfilled test-side event wait must be a failure even when the JS event loop drains.
+const budget=setTimeout(()=>process.exit(2),3000);
+main().then(()=>{clearTimeout(budget);process.stdin.destroy();},()=>process.exit(1));

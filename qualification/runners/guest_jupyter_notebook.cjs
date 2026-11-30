@@ -25,17 +25,21 @@ function output(dir,name,value) {
   const raw=Buffer.from(JSON.stringify(value)+'\n');need(raw.length<=16384);
   const fd=fs.openSync(`/proc/self/fd/${dir}/${name}`,c.O_WRONLY|c.O_CREAT|c.O_EXCL|c.O_NOFOLLOW,0o600);
   try {fs.writeFileSync(fd,raw); fs.fsyncSync(fd);} finally {fs.closeSync(fd);}
-  fs.fsyncSync(dir);
+  fs.fsyncSync(dir);return rec.digest(raw);
 }
 // Open before Hub's first durable intent, bind recovery to the off-target INSTALL
 // result. Do not take a target-supplied oracle even if it is self-consistent.
-function attach(packet,dirPath,{binding,original,recordPin}) {
+function attach(packet,dirPath,{binding,original,recordPin},launchPin) {
   const {phase,site,subjects}=packet, people=binding(site,subjects);
   need(['install','reboot','restore'].includes(phase) && path.isAbsolute(dirPath) && fs.realpathSync(dirPath)===dirPath);
   const dir=fs.openSync(dirPath,c.O_DIRECTORY|c.O_NOFOLLOW|c.O_RDONLY);
   try {
     const st=fs.fstatSync(dir); need(st.uid===process.getuid() && (st.mode&0o7777)===0o700);
+    const [launch,lp]=input(dir,`notebook-${phase}-launch.json`);
     const [r,pin]=input(dir,`notebook-${phase}-input.json`);
+    need(hex(launchPin) && launchPin===lp && hex(launch.tlsSha256) && keys(launch,'phase site people tlsSha256 inputSha256 phaseIntentSha256 caseIntentSha256') &&
+      launch.phase===phase && launch.site===site && launch.people===people && launch.inputSha256===pin &&
+      launch.phaseIntentSha256===r.phaseIntentSha256 && launch.caseIntentSha256===r.caseIntentSha256);
     const [intent,phasePin]=input(dir,(phase==='install'?'first-use':phase)+'-intent.json');
     const [claim,casePin]=input(dir,'case-intent.json');
     need(keys(r,'phase case invocationId phaseIntentSha256 caseIntentSha256 site source sourcePin installResultSha256') &&
@@ -65,8 +69,24 @@ function attach(packet,dirPath,{binding,original,recordPin}) {
           document.name===oracle.name && document.id===oracle.id && document.count===oracle.count &&
           document.source===rec.code && document.output==='55' && document.nativeSha256===oracle.hash &&
           denials.length===2 && denials.every(d=>d.target===document.url && d.status===403));
-        output(dir,`notebook-${phase}-readback.json`,{phase,site,requestSha256:pin,source:oracle,sourcePin,document,denials});
+        return output(dir,`notebook-${phase}-readback.json`,{phase,site,requestSha256:pin,source:oracle,sourcePin,document,denials});
       }};
   } catch(e){fs.closeSync(dir);throw e;}
 }
-module.exports={attach};
+// Entry on the Hub driver's PRIVATE host channel. No CLI, arbitrary URLs,
+// providers from a request, or path handoffs. The parent already owns this
+// single Hub io (including browser, trust, original actors and target mounts).
+async function managedDriver(packet,io,runPhase) {
+  const chunks=[]; let size=0;
+  for await(const chunk of process.stdin.iterator({destroyOnReturn:false})) {
+    size+=chunk.length;need(size<=256);chunks.push(chunk);
+    if(chunk.includes(10))break;
+  }
+  const line=Buffer.concat(chunks);need(line.indexOf(10)===line.length-1 && line.length>1);
+  const msg=JSON.parse(line.toString('ascii'));
+  need(keys(msg,'phase launchSha256') && msg.phase===packet.phase && hex(msg.launchSha256));
+  const {oracle,readbackSha256}=await runPhase(packet,io,msg.launchSha256);
+  need(hex(readbackSha256));process.stdout.write(JSON.stringify({launchSha256:msg.launchSha256,readbackSha256})+'\n');
+  return oracle; // Keep the original Hub producer's public phase interface.
+}
+module.exports={attach,managedDriver};
