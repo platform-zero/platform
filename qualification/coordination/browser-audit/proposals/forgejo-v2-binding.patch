@@ -1,6 +1,199 @@
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -1010,7 +1010,11 @@
+       "adapter": "runners/forgejo-browser.py",
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
+-        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
++        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py",
++        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
++        "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_forgejo_driver.cjs",
++        "runners/guest_forgejo_worker.py", "runners/guest_forgejo_phase.cjs", "runners/guest_forgejo_ui.cjs",
++        "runners/guest_forgejo_contract.cjs"
+       ],
+       "journey": "workflow",
+       "variant": "BROWSER",
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -367,7 +367,8 @@
+     import resource
+     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
+     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+-    selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
++    selected = {'forgejo--workflow--web--browser': ('forgejo', 'forgejo'),
++                'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
+                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+@@ -392,6 +393,9 @@
+             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
+     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
+     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
++    if service == 'forgejo':
++        helpers += ['guest_https_relay.py','guest_multi_origin.cjs','guest_forgejo_driver.cjs',
++                    'guest_forgejo_contract.cjs','guest_forgejo_ui.cjs','guest_forgejo_phase.cjs','guest_forgejo_worker.py']
+     if service == 'wikijs':
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
+@@ -411,7 +415,7 @@
+     verify()
+     binding = {'case': key, 'manifestSha256': manifest_pin, 'sourceClosureSha256': closure_pin,
+                'imageSha256': image_pin, 'chromiumSha256': chromium_pin}
+-    runpy.run_path(str(suite / row['adapter']))['execute_appliance_browser'](
++    return runpy.run_path(str(suite / row['adapter']))['execute_appliance_browser'](
+         binding, row, tuple(map(Path, (image, new_dir, chromium, pw, notice))), verify, save,
+         mode == '--check-appliance-browser')
+
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -18,8 +18,8 @@
+ from uuid import uuid4
+
+ HOST_CODE = {
+-    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
+-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
++    'test-private-browser-transport.py': '555032feba643bf43c6279ee8e006933fbe368edffc10c576124b16c28a83377',
++    'tests/private-browser-transport.sh': '9fc36460c3fdf558bd197bf9653414999f3c2ab81599166c92d417bdb747a178',
+     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
+ }
+@@ -27,7 +27,10 @@
+ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++# No Forgejo roster image admitted. Only coordinator-reviewed read-only digests go here.
++FORGEJO_IMAGES = frozenset()
++FORGEJO = 'forgejo--workflow--web--browser'
++ORIGINS = {FORGEJO: 'https://forgejo.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+
+
+@@ -125,7 +128,7 @@
+                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
+         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
+
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, forgejo=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+              and witness not in self.witnesses)
+@@ -137,6 +140,12 @@
+             extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
+         else:
+             need(search is None)
++        if self.binding['case'] == FORGEJO:
++            need(hexpin(forgejo) and (not self.index or self.forgejo_oracle == forgejo))
++            self.forgejo_oracle = forgejo
++            extra['originalPrivateIssueSha256'] = forgejo
++        else:
++            need(forgejo is None)
+         if self.binding['case']==WIKI:
+             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
+             extra['originalHandbookOracleSha256']=wiki
+@@ -202,8 +211,41 @@
+ def execute(binding, row, paths, verify_case, save, check_only):
+     image, root, browser, module, notice = paths
+     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
++    forgejo = binding['case'] == FORGEJO
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
++    image_dir = Path(__file__).resolve().parents[2] / 'image'
++    def verify_sources():
++        verify_case()
++        need(all((image_dir / n).resolve() == image_dir / n and file_sha(image_dir / n) == pin
++                 for n, pin in HOST_CODE.items()))
++    verify_sources()
++    site_gib = 52
++    # Trusted local transport, not code supplied by a case context. Its other imports are stdlib + pinned ovmf_test.
++    sys.path.insert(0, str(image_dir))
++    try:
++        tr = runpy.run_path(str(image_dir / 'test-private-browser-transport.py'))
++        cold = runpy.run_path(str(image_dir / 'cold-site.py'))
++    finally:
++        sys.path.pop(0)
++    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or forgejo), wikijs=wiki, forgejo=forgejo,
++                           searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
++                           accept_disposable_qbt_notice=not check_only, playwright_module=module,
++                           chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
++                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if (wiki or forgejo) else 300, cold_seconds=7200,
++                           shutdown_seconds=900, no_issuer_trace=forgejo, settle_within_boot=True)
++    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, forgejo=forgejo, accepted=(not check_only or not forgejo))).hexdigest()
++    need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
++         (forgejo or wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
++    if forgejo:
++        # Source preflight returns the exact commands used by cycle; it is not
++        # image admission, legal consent, a phase execution or a v2 receipt.
++        commands = tuple(tr['runner_command'](args,browser,p) for p in PHASES)
++        if check_only:
++            print('Forgejo source plan only; no image admission or effects.')
++            return commands
++        admission(binding['imageSha256'] in FORGEJO_IMAGES and image.stat().st_mode & 0o222 == 0,
++                  'reviewed read-only Forgejo roster image required')
+     if wiki:
+         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
+@@ -214,37 +256,17 @@
+          len(os.fsencode(root / 'vm/first-use/browser.sock')) < 108 and
+          hexpin(binding['imageSha256']) and hexpin(binding['chromiumSha256']) and
+          image.is_file() and browser.is_file() and os.access(browser, os.X_OK))
+-    image_dir = Path(__file__).resolve().parents[2] / 'image'
+
+     def verify():
+-        verify_case()
+-        need(all((image_dir / n).resolve() == image_dir / n and file_sha(image_dir / n) == pin
+-                 for n, pin in HOST_CODE.items()))
++        verify_sources()
+         admission(playwright_tree(module) == PW_TREE, 'Playwright distribution')
+         admission(file_sha(browser) == binding['chromiumSha256'], 'Chromium digest')
+
+     # Source + logical age archive + separately allocated restore all live on this filesystem.
+     # Refuse a known-impossible recovery before spending first use; this is not a space reservation.
+-    site_gib = 52
+     admission(shutil.disk_usage(root.parent).free >= (3 * site_gib + 1) * 1024**3, 'cold recovery capacity')
+     verify()
+     admission(file_sha(image) == binding['imageSha256'], 'release image digest')
+-    # Trusted local transport, not code supplied by a case context. Its other imports are stdlib + pinned ovmf_test.
+-    sys.path.insert(0, str(image_dir))
+-    try:
+-        tr = runpy.run_path(str(image_dir / 'test-private-browser-transport.py'))
+-        cold = runpy.run_path(str(image_dir / 'cold-site.py'))
+-    finally:
+-        sys.path.pop(0)
+-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
+-                           searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
+-                           accept_disposable_qbt_notice=not check_only, playwright_module=module,
+-                           chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
+-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
+-                           shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
+-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
+-    need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
+-         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+     if search:
+         tr['admit_search_code']()
+         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
+@@ -253,7 +275,7 @@
+     if check_only:
+         tr['standalone_image'](image)
+         verify()  # Admission must still describe the exact installed bytes after reading the image.
+-        label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++        label = 'Forgejo' if forgejo else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
+         return
+     case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
+@@ -274,5 +296,5 @@
+         raise
+     need(case.index == 3 and case.pending is None)
+     case.unchanged()
+-    label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++    label = 'Forgejo' if forgejo else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+     print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
 --- a/qualification/runners/guest_https_relay.py
 +++ b/qualification/runners/guest_https_relay.py
-@@ -64,5 +64,8 @@
+@@ -61,8 +61,11 @@
+             raise
+
+
 -def relay_trust(identity, root, endpoints, authorities):
 +def relay_trust(identity, root, endpoints, authorities, *, forgejo_only=False):
      """The controller supplies independent pins, not TOFU from this listener."""
@@ -19,56 +212,330 @@
      path, context = trusts['identity']
      trusts['identity'] = path, PinnedIssuer(context, identity.HOST, endpoints[identity.HOST]['leafDerSha256'])
      return trusts
---- a/qualification/runners/appliance_keycloak_case.py
-+++ b/qualification/runners/appliance_keycloak_case.py
-@@ -27,5 +27,6 @@
- KEYCLOAK = 'keycloak--workflow--web--browser'
- SEARXNG = 'searxng--workflow--web--browser'
- WIKI = 'wikijs--workflow--web--browser'
--ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
-+FORGEJO = 'forgejo--workflow--web--browser'
-+ORIGINS = {FORGEJO: 'https://forgejo.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
- PHASES = ('first-use', 'reboot', 'restore')
-@@ -128,4 +129,4 @@
--    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
-+    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, forgejo=None):
-         self.unchanged()
-         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
-              and witness not in self.witnesses)
-@@ -137,6 +138,12 @@
-             extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
-         else:
-             need(search is None)
-+        if self.binding['case'] == FORGEJO:
-+            need(hexpin(forgejo) and (not self.index or self.forgejo_oracle == forgejo))
-+            self.forgejo_oracle = forgejo
-+            extra['originalPrivateIssueSha256'] = forgejo
-+        else:
-+            need(forgejo is None)
-         if self.binding['case']==WIKI:
-             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
-             extra['originalHandbookOracleSha256']=wiki
-@@ -202,6 +209,8 @@
- def execute(binding, row, paths, verify_case, save, check_only):
-     image, root, browser, module, notice = paths
-     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
-+    # Do not fall through to the Keycloak transport or issue an admission.
-+    admission(binding['case'] != FORGEJO, 'Forgejo roster image and exact guest handoff not pinned')
-     search = binding['case'] == SEARXNG
-     wiki = binding['case'] == WIKI
+--- a/image/test-private-browser-transport.py
++++ b/image/test-private-browser-transport.py
+@@ -104,7 +104,7 @@
+     'guest_searxng.py': '1acaed12ea78255edf5791c51d49ee1248541133c72c42ecce421f7eb251b014',
+     # Early admission uses the same transitive pin that Keycloak checks at runtime.
+     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
+-    'guest_https_relay.py': '22e2e1e978d05f74fa8cc34b29c327aba613e13fc3348161648bdaef8ebca6e6',
++    'guest_https_relay.py': 'c98b2a58b139fcc6dc4965c0d4be586b5df3bdc1eea85ef9d5c71c41f403d788',
+     'guest_searxng.cjs': '6b63730479f91bce6252105c2c036a2b911adebdff7cce21d7557f39ff9cd1ad',
+     'guest_multi_origin.cjs': 'db25dc8e6a951d097e301b7d3d6619ddc0169c4eb24a1e7a216e6bae70e51215',
+ }
+@@ -232,6 +232,10 @@
+             'expected a canonical local Playwright directory')
+     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
+             'expected the pinned guest Keycloak browser runner')
++    if getattr(args,'forgejo',False):
++        require(phase in PHASES and not any(getattr(args,k,False) for k in ('wikijs','searxng','private_owner_mail','account_ui_readback')), 'mixed Forgejo authority')
++        policy_sha = sha(policy(args.planka_notice,forgejo=True,accepted=args.accept_disposable_qbt_notice))
++        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_forgejo_worker.py')),'--v2-guest',SEARCH_PHASE[phase],str(args.run/'forgejo'),policy_sha,str(module),str(browser),args.chromium_sha256]
+     if getattr(args, 'wikijs', False):
+         require(phase in PHASES and not args.account_ui_readback and not args.searxng, 'mixed wiki case authorities')
+         return ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],
+@@ -492,7 +496,13 @@
+
+
+ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
+-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
++                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, forgejo_pin=None):
++    forgejo = forgejo_pin is not None
++    if forgejo:
++        require(phase in PHASES and custody_root is not None and not (wikijs or searxng or owner_delivery) and
++                (forgejo_pin == '-' if phase == 'first-use' else re.fullmatch('[a-f0-9]{64}',forgejo_pin)) and
++                command[:7] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_forgejo_worker.py')),'--v2-guest',SEARCH_PHASE[phase],str(custody_root/'forgejo'),policy_sha] and
++                len(command)==10 and command[8]==str(browser), 'foreign Forgejo browser handoff')
+     if wikijs:
+         require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
+                 command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
+@@ -512,17 +522,29 @@
+             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
+         except (TimeoutError, asyncio.IncompleteReadError):
+             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
+-        if wikijs:
+-            require((op,sid)==((b'W' if phase=='first-use' else b'X'),0), 'foreign wiki handoff')
++        if wikijs or forgejo:
++            if forgejo:
++                require((op,sid)==((b'J' if phase=='first-use' else b'K'),0),'foreign Forgejo handoff')
++                fw = runpy.run_path(str(RUNNER.with_name('guest_forgejo_worker.py')))
++                binding = fw['unpack'](data,SEARCH_PHASE[phase],policy_sha)[0]
++                saved = custody_root/'site-custody.json'
++                if phase=='first-use':
++                    (custody_root/'forgejo').mkdir(mode=0o700); (custody_root/'forgejo').chmod(0o700)
++                    private_file(saved,record(binding))
++                else: require(private_read(saved)==record(binding),'changed Forgejo site')
++                command = [*command,forgejo_pin]
++            else: require((op,sid)==((b'W' if phase=='first-use' else b'X'),0), 'foreign wiki handoff')
+             async with AsyncExitStack() as servers:
+                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
+-                if phase=='first-use':
++                if wikijs and phase=='first-use':
+                     await servers.enter_async_context(await asyncio.start_server(lambda r,w:bridge.accept(r,w,b'M'),LOOP,2993,limit=CHUNK*2))
+                 receiver=asyncio.create_task(bridge.receive())
+-                proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=runner_env(work,browser),stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
++                env=runner_env(work,browser)
++                if forgejo: env={k:v for k,v in env.items() if not k.startswith('P0_BROWSER_')}
++                proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=env,stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                 runner_wait=asyncio.create_task(proc.communicate(data));del data
+                 done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
+-                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private wiki runner stopped')
++                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private scoped UI runner stopped')
+                 runner_wait.result()
+             return
+         require(op == HANDOFF[phase] and sid == 0, 'unexpected guest handoff kind')
+@@ -624,7 +646,7 @@
+     return sha(result)
+
+
+-def policy(notice, owner_mail=False, wiki=False):
++def policy(notice, owner_mail=False, wiki=False, *, forgejo=False, accepted=True):
+     with notice.open('rb') as source:
+         content = source.read(2049).decode('utf-8')
+     require(len(content.encode()) <= 2048 and content.strip() and
+@@ -634,8 +656,12 @@
      if wiki:
---- a/qualification/cases/manifest.json
-+++ b/qualification/cases/manifest.json
-@@ -1010,7 +1010,11 @@
-       "adapter": "runners/forgejo-browser.py",
-       "implementedPhases": ["INSTALL", "RESTORE"],
-       "runnerFiles": [
--        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
-+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py",
-+        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
-+        "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_forgejo_driver.cjs",
-+        "runners/guest_forgejo_worker.py", "runners/guest_forgejo_phase.cjs", "runners/guest_forgejo_ui.cjs",
-+        "runners/guest_forgejo_contract.cjs"
-       ],
-       "journey": "workflow",
-       "variant": "BROWSER",
+         require(not owner_mail, 'mixed identity policy'); version='V3'
+         choice='owner-mail=private-delivery\nwiki-member-a=wikieditora\nwiki-member-b=wikieditorb\nwiki-nonmember=wikivisitor\n'
++    if forgejo:
++        require(not (owner_mail or wiki) and not re.match(r'(?:[A-Za-z0-9-]+=|P0-COMMISSION-)',content),'mixed Forgejo commissioning profiles')
++        version='FORGEJO1'; choice='forgejo-roster=owner-collaborator-nonmember\n'
++    legal = 'accept-notice' if accepted else 'not-accepted'
+     return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+-            'qbittorrent=accept-notice\n' + choice + content.rstrip('\n') + '\n').encode()
++            f'qbittorrent={legal}\n' + choice + content.rstrip('\n') + '\n').encode()
+
+
+ def new_site(work, site_gib):
+@@ -843,7 +869,12 @@
+     searxng = getattr(args, 'searxng', False)
+     account_ui = getattr(args, 'account_ui_readback', False)
+     wiki = getattr(args, 'wikijs', False)
+-    if wiki:
++    forgejo = getattr(args,'forgejo',False)
++    if forgejo:
++        require(case is not None and case.binding['case']=='forgejo--workflow--web--browser' and
++                not (wiki or searxng or owner_mail or account_ui) and root_hash==case.image_sha and policy_sha==case.binding['policySha256'],'foreign Forgejo lifecycle')
++        fw=runpy.run_path(str(RUNNER.with_name('guest_forgejo_worker.py'))); sealed={}; original=None
++    elif wiki:
+         require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
+         wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
+     elif case is not None:
+@@ -868,11 +899,21 @@
+                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture changed before boot')
+             if search_prior is not None:
+                 require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed before boot')
+-            witness_fresh(work / 'keycloak', phase)
++            if forgejo and index:
++                _,_,_,before=fw['verify_phase'](work/'forgejo',SEARCH_PHASE[PHASES[index-1]],original,policy_sha)
++                require(before==sealed,'original Forgejo custody changed before boot')
++            if not forgejo: witness_fresh(work / 'keycloak', phase)
+             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
+             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
+                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+-                          command, phase=phase, custody_root=work, policy_sha=policy_sha)
++                          command, phase=phase, custody_root=work, policy_sha=policy_sha,
++                          **({'forgejo_pin':original or '-'} if forgejo else {}))
++            if forgejo:
++                binding,original,witness,current=fw['verify_phase'](work/'forgejo',SEARCH_PHASE[phase],original,policy_sha)
++                require(all(current.get(k)==v for k,v in sealed.items()) and private_read(work/'site-custody.json')==record(binding) and file_identity(image)==root_id,'changed original Forgejo source'); sealed=current
++                if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'changed cold source')
++                case.completed(phase,sha(record(binding)),witness,source_hash if phase=='restore' else None,forgejo=original)
++                continue
+             if wiki:
+                 current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
+                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
+@@ -919,6 +960,7 @@
+             raise TransportError(f'{phase}: {exc}') from None
+         except Exception:
+             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
++    if forgejo: return
+     if wiki:
+         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
+     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
+@@ -963,7 +1005,8 @@
+             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
+             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
+     standalone_image(image)
+-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
++    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False),
++                        forgejo=getattr(args,'forgejo',False),accepted=args.accept_disposable_qbt_notice)
+     before = file_identity(image)
+     work.mkdir(mode=0o700)
+     work.chmod(0o700)  # clear inherited setgid
+@@ -980,8 +1023,25 @@
+         print('Private no-NIC browser runner exited successfully; disposable disk checked clean.')
+
+
++def namespace_command(args, work, browser, phase, custody_root, policy_sha, command, forgejo_pin=None):
++    searxng = getattr(args,'searxng',False)
++    ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
++          sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
++          os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
++    if phase != 'legacy':
++        ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
++        if forgejo_pin is not None: ns += ['--forgejo',forgejo_pin]
++        if getattr(args,'wikijs',False): ns += ['--wikijs']
++        if searxng:
++            ns += ['--searxng']
++            if phase == 'first-use' and getattr(args, 'private_owner_mail', False): ns += ['--owner-delivery']
++    ns += command
++    return ns
++
++
+ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+-              phase='legacy', custody_root=None, policy_sha=None):
++              phase='legacy', custody_root=None, policy_sha=None, forgejo_pin=None):
++    require((forgejo_pin is not None)==getattr(args,'forgejo',False),'mixed Forgejo transport')
+     require(phase in HANDOFF and (commission is not None) == (phase in ('legacy', 'first-use')),
+             'invalid phase commission topology')
+     qmp, serial, vars_file = (work / name for name in ('qmp.sock', 'browser.sock', 'vars.fd'))
+@@ -1003,6 +1063,7 @@
+         if searxng:
+             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
+         observer_args += (phase, policy_sha, observer_seconds)
++        if forgejo_pin is not None: observer_args += ('forgejo',)
+         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
+         if searxng:
+             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
+@@ -1013,16 +1074,7 @@
+     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
+                       public_credentials={'p0-commission-v1': commission} if commission is not None else {},
+                       import_credentials=('p0-commission-v1',) if commission is not None else ())
+-    ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
+-          sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
+-          os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
+-    if phase != 'legacy':
+-        ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
+-        if getattr(args,'wikijs',False): ns += ['--wikijs']
+-        if searxng:
+-            ns += ['--searxng']
+-            if phase == 'first-use' and getattr(args, 'private_owner_mail', False): ns += ['--owner-delivery']
+-    ns += command
++    ns = namespace_command(args,work,browser,phase,custody_root,policy_sha,command,forgejo_pin)
+     # On the full scoped appliance the issuer and the other initializer branches boot
+     # concurrently. An early browser handoff must not discard their remaining boot window.
+     boot_deadline = time.monotonic() + args.boot_seconds
+@@ -1091,6 +1143,8 @@
+             if command[:1] == ['--cycle-phase']:
+                 root, phase, policy_sha, *command = command[1:]
+                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
++                if command[:1] == ['--forgejo']:
++                    options['forgejo_pin']=command[1]; command=command[2:]
+                 if command[:1] == ['--wikijs']:
+                     options['wikijs']=True; command=command[1:]
+                 if command[:1] == ['--searxng']:
+--- a/image/tests/private-browser-transport.sh
++++ b/image/tests/private-browser-transport.sh
+@@ -12,7 +12,7 @@
+     trace=yes
+     set -- "${@:1:$#-1}"
+ fi
+-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
++[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == forgejo || $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+ phase=${3:-legacy}
+ op=H
+ if (( $# >= 5 )); then
+@@ -96,6 +96,10 @@
+ host=auth.p0.home.arpa
+ ca=$site/inputs/identity-ca.pem
+ sub=$site/site-render/slots/site-owner-sub
++if [[ ${6:-} == forgejo ]]; then
++    [[ $trace == no && $(/usr/libexec/p0/site-commission value "$site" forgejo-roster) == enrolled ]]
++    host=forgejo.p0.home.arpa; ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
++fi
+ private=$(mktemp -d /run/p0-browser.XXXXXXXX)
+ trap 'rm -rf -- "$private"; if [[ -n $watcher ]]; then wait "$watcher" || :; fi' EXIT
+
+@@ -131,6 +135,14 @@
+     # service that initializes its storage or imports the release archives.
+     timeout 5 systemctl is-active --quiet p0-site-prepare.service || return 1
+     [[ -c $port && -f $ca && ! -L $ca && -s $ca && $(stat -c %s "$ca") -le 8192 ]] || return 1
++    if [[ $host == forgejo.p0.home.arpa ]]; then
++        timeout 5 systemctl is-active --quiet p0v3-vm-forgejo.service || return 1
++        ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-forgejo-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy) || return 1
++        private_ipv4 "$ip" || return 1
++        # The stock UI itself is checked by the client. Here prove the named TLS edge is ready.
++        timeout 8 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null >/dev/null || return 1
++        return 0
++    fi
+     ip=$(identity_ip p0v3-vm-caddy) || return 1
+     caddy=present network=no
+     private_ipv4 "$ip" || return 1
+@@ -247,11 +259,13 @@
+ done
+ mark subject
+ chmod 0600 -- "$port"
++if [[ ${6:-} != forgejo ]]; then
+ [[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
+ hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
+ [[ $hex =~ ^[a-f0-9]{32}$ ]]
+ variant=$(( (16#${hex:16:1} & 3) | 8 ))
+ printf -v subject '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
++fi
+ if [[ $phase != legacy ]]; then
+     mark custody
+     imported=${CREDENTIALS_DIRECTORY:?}/p0-commission-v1
+@@ -283,7 +297,21 @@
+ fi
+ mark handoff
+ public_pins=()
+-if [[ ${6:-} == wikijs ]]; then
++forgejo_handoff() {
++    # Private tmpfs to one frame. No admin result, shell evaluation, or actor export after INSTALL.
++    printf '%s\n' "$site_id" "$policy_hash" "$leaf"
++    cat -- "$ca"
++    if [[ $phase == first-use ]]; then
++        for role in owner collaborator nonmember; do
++            /usr/libexec/p0/owner-access "forgejo-$role-initial" "$private/actor" || return 1
++            cat -- "$private/actor" && rm -- "$private/actor" || return 1
++        done
++    fi
++}
++if [[ ${6:-} == forgejo ]]; then
++    op=K; [[ $phase != first-use ]] || op=J
++    forgejo_handoff > "$private/handoff"
++elif [[ ${6:-} == wikijs ]]; then
+     [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
+     for service in wikijs mail; do
+         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+@@ -408,6 +436,7 @@
+ # Only classify messages from the selected container for this boot. Do not copy the
+ # journal out: OAuth events may include session IDs, redirect URIs and client data.
+ # These labels are diagnostics, never success assertions.
++if [[ ${6:-} != forgejo ]]; then
+ (
+     journalctl -b -f -q -n 0 -o cat CONTAINER_NAME=p0v3-vm-keycloak | while IFS= read -r line; do
+         case $line in
+@@ -421,6 +450,7 @@
+         esac
+     done
+ ) &
++fi
+ mark relay
+ /usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" "${public_pins[@]}" <<'PERL'
+ use strict;
+@@ -438,7 +468,9 @@
+ my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
+ my $wiki = $kind eq 'W' || $kind eq 'X';
+ if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
+-my $expected_prefix = $wiki ? qr/(?!)/ : ($prefix{$kind} or die);
++my $forgejo = $kind eq 'J' || $kind eq 'K';
++die if $forgejo && defined($public_pins);
++my $expected_prefix = ($wiki || $forgejo) ? qr/(?!)/ : ($prefix{$kind} or die);
+ open my $wire, '+<:raw', $port or die;
+ my $chunk = 16384;
+ sub emit {
+@@ -468,7 +500,11 @@
+     my $data = do {local $/; <$in>};
+     die unless defined($data) && length($data) <= $chunk;
+     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
+-    if ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
++    if ($forgejo) {
++        my $people = $kind eq 'J' ? qr/login=fjowner\ninitial-password=[ -~]{64}\nlogin=fjcollab\ninitial-password=[ -~]{64}\nlogin=fjvisitor\ninitial-password=[ -~]{64}\n/ : qr//;
++        die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){2}$cert$people\z/;
++    }
++    elsif ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
+     else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
+     emit($kind, 0, $data);
+ }

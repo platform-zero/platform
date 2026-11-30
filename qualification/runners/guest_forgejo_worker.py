@@ -11,6 +11,7 @@ import re
 import runpy
 import secrets
 import tempfile
+import sys
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
@@ -120,6 +121,43 @@ def check_intents(fd):
         need(guest.private(fd, 'forgejo-' + a + '.intent') == ('forgejo-install-v1\n' + a + '\n').encode())
 
 
+def unpack(raw, phase, policy):
+    need(phase in ('install','reboot','restore') and len(raw) <= 16384 and re.fullmatch(HEX, policy))
+    site, pol, leaf, tail = raw.split(b'\n', 3)
+    m = re.match(rb'-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+/=]+\n)+-----END CERTIFICATE-----\n', tail)
+    need(m and pol == policy.encode() and re.fullmatch(guest.UUID.encode(), site) and re.fullmatch(HEX.encode(), leaf))
+    ca = m[0]; tail = tail[m.end():]; initial = None
+    if phase == 'install':
+        initial = {}
+        for role, login in NAMES.items():
+            frame = re.match(b'login=' + login.encode() + rb'\ninitial-password=[ -~]{64}\n', tail)
+            need(frame); initial[role] = frame[0]; tail = tail[frame.end():]
+        initial_passwords(initial)
+    need(not tail)
+    return dict(case='forgejo--workflow--web--browser', siteId=site.decode(), policySha256=policy,
+                caSha256=sha(ca), leafSha256=leaf.decode()), ca, initial
+
+
+def verify_phase(root, phase, known_pin, policy):
+    # Owner reopens the private envelope, actual intents and distinct readback bytes;
+    # never turn a child's exit status or claimed success packet into a result.
+    with guest.fixture(root) as fd:
+        raw = guest.private(fd,'install.original'); pin = sha(raw); sealed = guest.read_json(raw)
+        need(set(sealed) == {'binding','record','replacementHashes'} and raw == encode(sealed) and
+             (known_pin == pin or known_pin is None and phase == 'install'))
+        check_record(sealed['record']); check_intents(fd)
+        binding = sealed['binding']; need(binding['policySha256'] == policy)
+        need(sealed['replacementHashes'] == {k:sha(guest.private(fd,k+'.replacement')) for k in NAMES})
+        phases = ('install','reboot','restore'); seen = phases[:phases.index(phase)+1]
+        expected = {'install.original', *(k+'.replacement' for k in NAMES), *('forgejo-'+a+'.intent' for a in ACTIONS)}
+        for p in seen:
+            expected.update((p+'.attempt',p+'.readback'))
+            need(guest.private(fd,p+'.readback') == readback(fd,p,binding,pin))
+        need(set(os.listdir(fd)) == expected)
+        fingerprints = {k:sha(guest.private(fd,k)) for k in expected}
+    return binding, pin, fingerprints[phase+'.readback'], fingerprints
+
+
 def worker(phase, root, binding, ca, initial, original_pin, module, elf, browser_sha):
     # Inputs are from an independently pinned v2 first-use/reboot/cold-restore
     # handoff, not a user-supplied origin, session, browser or replacement CA.
@@ -148,3 +186,19 @@ def worker(phase, root, binding, ca, initial, original_pin, module, elf, browser
         witness = readback(fd, phase, binding, pin)
         save(fd, phase + '.readback', witness)
         return pin, sha(witness)
+
+
+def main(argv, stdin):
+    need(len(argv)==8 and argv[0]=='--v2-guest')
+    _, phase, directory, policy, module, elf, browser_sha, pin = argv
+    need(pin=='-' if phase=='install' else re.fullmatch(HEX,pin))
+    root=Path(directory); need(root.name=='forgejo' and root.resolve(strict=True)==root)
+    binding, ca, initial = unpack(stdin.read(16385),phase,policy)
+    with guest.fixture(root.parent) as fd:
+        need(guest.private(fd,'site-custody.json')==encode(binding))
+    worker(phase,root,binding,ca,initial,None if phase=='install' else pin,Path(module),Path(elf),browser_sha)
+
+
+if __name__=='__main__':
+    try: main(sys.argv[1:],sys.stdin.buffer)
+    except Exception: raise SystemExit('Forgejo guest phase stopped; preserve original intents') from None

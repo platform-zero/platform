@@ -34,7 +34,7 @@ class ForgejoProposal(unittest.TestCase):
             self.assertNotIn('owner.result',shell)
             note = stage/'note'; note.write_text('Synthetic plain text, not accepted.'); output=stage/'record'
             cmd=[sys.executable,'-B',stage/'image/commission-policy.py','--owner-login','labowner','--owner-email','labowner@p0.invalid','--planka-notice',note]
-            for args,version in [([], 'V1'), (['--forgejo-roster'], 'V1-FORGEJO')]:
+            for args,version in [([], 'V1'), (['--forgejo-roster'], 'FORGEJO1')]:
                 subprocess.run(cmd + args + [output],check=True)
                 self.assertTrue(output.read_text().startswith('P0-COMMISSION-'+version+'\n'))
                 self.assertIn('qbittorrent=not-accepted\n',output.read_text()); output.unlink()
