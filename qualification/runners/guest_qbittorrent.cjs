@@ -52,12 +52,13 @@ async function gateway(page, owner) {
   need(r && r.url() === SESSION && r.request().method() === 'GET' && r.request().isNavigationRequest() &&
     r.frame() === page.mainFrame() && !r.request().redirectedFrom() && !r.fromServiceWorker());
   const subjects = await r.headerValues('x-auth-request-user'), names = await r.headerValues('x-auth-request-preferred-username');
-  if (!owner) { need(r.status() === 401 && !subjects.length && !names.length); return; }
+  if (!owner) { need(r.status() === 401 && !subjects.length && !names.length); return r.status(); }
   need(r.status() === 202 && /^[a-z][a-z0-9-]{0,31}$/.test(owner.login) && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(owner.subject) &&
     subjects.length === 1 && subjects[0] === owner.subject && names.length === 1 && names[0] === owner.login);
+  return subjects[0];
 }
 async function anonymous(page,o) {
-  original(o); await gateway(page,null);
+  original(o); const status = await gateway(page,null);
   const r = await page.goto(ROOT, {waitUntil:'domcontentloaded'});
   need(r && r.status() === 200 && authorization(new URL(r.url()),'p0v3-edge','https://keycloak-auth.p0.home.arpa/oauth2/callback',ROOT));
   const first = r.request().redirectedFrom(), redirect = await first?.response();
@@ -67,6 +68,7 @@ async function anonymous(page,o) {
   await page.locator('#kc-form-login').waitFor({state:'visible'});
   const text = await page.locator('body').innerText();
   need(!text.includes(NAME) && !text.includes(o.infoHash));
+  return status;
 }
 async function read(page,path) {
   return page.evaluate(async ({path,root}) => {
@@ -90,7 +92,7 @@ function matchingHistory(o,r) {
 // SAME fresh context. readLocal supplies only the commissioned qbt-native slot,
 // not the issuer password. journal spends one login intent per browser phase.
 async function ownerHistory(page,o,owner,gate,readLocal,journal) {
-  original(o); need(owner); await gateway(page,owner); gate.localOnly();
+  original(o); need(owner); const gatewayOwner = await gateway(page,owner); gate.localOnly();
   const entry = await page.goto(ROOT, {waitUntil:'domcontentloaded'});
   need(entry && entry.url() === ROOT && entry.status() === 200 && !entry.request().redirectedFrom());
   await page.locator('input#username').waitFor({state:'visible'});
@@ -109,8 +111,12 @@ async function ownerHistory(page,o,owner,gate,readLocal,journal) {
   need(gate.used() && response.status() === 204 && !response.fromServiceWorker());
   const row = page.getByRole('row').filter({has:page.getByText(NAME,{exact:true})});
   await row.getByText(NAME,{exact:true}).click();
-  await row.getByText(/^100(?:\.0+)?%$/).and(page.locator(':visible')).first().waitFor({state:'visible'});
+  const complete = row.getByText(/^100(?:\.0+)?%$/).and(page.locator(':visible')).first();
+  await complete.waitFor({state:'visible'});
+  const progress = (await complete.innerText()).trim(); need(/^100(?:\.0+)?%$/.test(progress));
   const result = await read(page,info(o)); need(result.status === 200);
   const rows = JSON.parse(result.body); need(Array.isArray(rows) && rows.length === 1 && matchingHistory(o,rows[0]));
+  const fields = ['hash','size','name','added_on','progress','downloaded','downloaded_session'];
+  return {row:Object.fromEntries(fields.map(k=>[k,rows[0][k]])),gatewayOwner,denial:denied.status,progress};
 }
 module.exports = {appBoundary,gateway,anonymous,ownerHistory,matchingHistory};

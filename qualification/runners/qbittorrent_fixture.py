@@ -69,8 +69,16 @@ def publish(case, stage, previous, **data):
 
 
 def custody(case):
-    raw = a.protected(case.root/'vm/site-custody.json',16384)
-    site = json.loads(raw,object_pairs_hook=a.unique)
+    path = case.root/'vm/site-custody.json'
+    if not path.exists():
+        # Only during original native handshake before the stock browser relay.
+        need(case.index == 0 and case.original is None)
+        site = load(case,'qbt-site.json')
+        raw = json.dumps(site,sort_keys=True,separators=(',',':')).encode()
+    else:
+        raw = a.protected(path,16384)
+        site = json.loads(raw,object_pairs_hook=a.unique)
+        if 'qbt-site.json' in case.records: need(site == load(case,'qbt-site.json'))
     need(site['site']['disposable'] is True and site['policySha256'] == case.binding['policySha256'])
     return a.sha(raw), site
 

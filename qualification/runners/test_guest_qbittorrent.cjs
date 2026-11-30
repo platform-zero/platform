@@ -71,7 +71,7 @@ test('same context, local login and visible original row precede history corrobo
     }
     assert.ok(gate.policy(login,'POST','XHR',true,new URLSearchParams({username:arg.login,password:arg.password}).toString())); seen.push('submit');
   };
-  const q = {click:async()=>seen.push('select'),and:()=>({first:()=>({waitFor:async()=>seen.push('visible')})})};
+  const q = {click:async()=>seen.push('select'),and:()=>({first:()=>({waitFor:async()=>seen.push('visible'),innerText:async()=>'100%'})})};
   page.getByText=(name,opts)=>{assert.equal(name,o.originalTorrentName);assert.ok(opts.exact);return 'filename';};
   page.getByRole=role=>{assert.equal(role,'row');return {filter:({has})=>{assert.equal(has,'filename');return {getByText:()=>q};}};};
   await ownerHistory(page,o,actor,gate,async()=>{seen.push('local');return password;},async()=>seen.push('intent'));
