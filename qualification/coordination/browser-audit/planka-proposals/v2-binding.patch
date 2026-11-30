@@ -1,0 +1,62 @@
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -125,7 +125,23 @@
+                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
+         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
+
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def planka_inputs(self):
++        # Only the synchronous fresh-site lifecycle may request this callback's inputs.
++        self.unchanged()
++        need(self.binding['case'] == 'planka--workflow--web--browser' and self.pending and self.index < 3)
++        site = self.root / 'vm/site-custody.json'
++        st = site.lstat()
++        need(site == site.resolve() and stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600 and
++             st.st_uid == os.getuid() and st.st_nlink == 1 and 0 < st.st_size <= 16384)
++        identity = file_sha(site)
++        need(not self.index or identity == self.original)
++        return {'binding': {'service': self.binding['case'], 'caseId': self.id,
++                            'siteSha256': identity, 'policySha256': self.binding['policySha256']},
++                'phase': ('install', 'reboot', 'restore')[self.index],
++                'root': str(self.root / 'vm/planka'),
++                'originalPin': self.planka_original if self.index else None}
++
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, planka=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+              and witness not in self.witnesses)
+@@ -137,6 +153,20 @@
+             extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
+         else:
+             need(search is None)
++        # Pin the checked private original board/card/actors across no-policy reads.
++        # Does not add an admitted key or accept an external success receipt.
++        if self.binding['case'] == 'planka--workflow--web--browser':
++            source = self.planka_inputs()
++            oracle = self.root / 'vm/planka/planka-install-oracle.json'
++            st = oracle.lstat()
++            need(hexpin(planka) and oracle.resolve() == oracle and stat.S_ISREG(st.st_mode) and
++                 st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o600 and st.st_nlink == 1 and
++                 0 < st.st_size <= 8192 and file_sha(oracle) == planka and identity == source['binding']['siteSha256'] and
++                 (not self.index or source['originalPin'] == planka))
++            self.planka_original = planka
++            extra['originalPlankaOracleSha256'] = planka
++        else:
++            need(planka is None)
+         if self.binding['case']==WIKI:
+             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
+             extra['originalHandbookOracleSha256']=wiki
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -2684,6 +2684,11 @@
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
+         "runners/planka-native.py",
++        "runners/appliance_keycloak_case.py",
++        "runners/guest_multi_origin.cjs",
++        "runners/guest_planka_transport.cjs",
++        "runners/guest_planka_custody.cjs",
++        "runners/guest_planka_phase.cjs",
+         "cases/official-clients.json"
+       ],
+       "journey": "workflow",
