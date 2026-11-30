@@ -1,40 +1,629 @@
+diff --git a/image/build-debian13-base.sh b/image/build-debian13-base.sh
+index 29bd5ab..9f8ae03 100755
+--- a/image/build-debian13-base.sh
++++ b/image/build-debian13-base.sh
+@@ -9,9 +9,11 @@ umask 022
+ work=$(mktemp -d --tmpdir="$(dirname -- "$3")" .p0-base.XXXXXXXX)
+ trap 'rm -rf -- "$work"' EXIT
+ root=$work/root
++# Optional disposable observer interpreter; no actor/unit is installed.
++case ${P0_DISPOSABLE_QBT_OBSERVER:-0} in 0) observer_pkg=;; 1) observer_pkg=,python3;; *) exit 2;; esac
+ mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
+     --aptopt='APT::Install-Recommends "false"' \
+-    --include=systemd-sysv,dbus,openssl,util-linux,linux-image-amd64,live-boot,live-boot-initramfs-tools,initramfs-tools,isolinux,syslinux-common,podman,crun,netavark,aardvark-dns,nftables \
++    --include=systemd-sysv,dbus,openssl,util-linux,linux-image-amd64,live-boot,live-boot-initramfs-tools,initramfs-tools,isolinux,syslinux-common,podman,crun,netavark,aardvark-dns,nftables${observer_pkg} \
+     trixie "$root" \
+     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/$1/ trixie main" \
+     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/$2/ trixie-security main"
+diff --git a/image/commission-policy.py b/image/commission-policy.py
+index 0ad0cd0..59e094c 100755
+--- a/image/commission-policy.py
++++ b/image/commission-policy.py
+@@ -16,6 +16,7 @@ def main():
+     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
+     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
+     rosters = p.add_mutually_exclusive_group()
++    rosters.add_argument('--qbittorrent-private-peer', action='store_true', help='fresh disposable transfer fixture only; does not accept any notice')
+     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
+     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
+@@ -38,6 +39,12 @@ def main():
+         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
+     version = 'V2' if a.private_owner_mail else 'V1'
+     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
++    if a.qbittorrent_private_peer:
++        if not a.private_owner_mail or a.owner_login != 'labowner' or re.search(rb'^(P0-COMMISSION-|[a-z][a-z0-9-]*=)',terms,re.M):
++            p.error('private peer requires the disposable owner, verification delivery and an unmixed profile')
++        version = 'QBITTORRENT1'
++        mail += 'qbt-fixture=temporary-private-original-v1\n'
++        if not terms.endswith(b'\n'): terms += b'\n'
+     if a.wiki_roster or a.seafile_roster:
+         kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
+             'seafile','V4',('reader','outsider'),a.seafile_roster)
+diff --git a/image/guest/site-commission.sh b/image/guest/site-commission.sh
+index 391d725..685f341 100755
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -24,7 +24,7 @@ validate() {
+     {
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-QBITTORRENT1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
+@@ -37,6 +37,13 @@ validate() {
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+     fi
++    qbt_fixture=off
++    if [[ $line1 == P0-COMMISSION-QBITTORRENT1 ]]; then
++        [[ $login == labowner && $(awk 'NR==6 {print;exit}' "$1") == qbt-fixture=temporary-private-original-v1 ]] || fail 'invalid disposable transfer choice'
++        terms_start=7; qbt_fixture=temporary-private-original-v1
++        if tail -n +7 "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed commissioning profile'; fi
++    fi
++    if [[ $qbt_fixture == off ]] && grep -aq '^qbt-fixture=' "$1"; then fail 'transfer opt-in requires its own profile'; fi
+     if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
+         local field value line kind; local -A seen=(["$login"]=1); local -a roles
+         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
+@@ -82,6 +89,7 @@ if [[ $1 == enroll ]]; then
+     requirements=${3:-/usr/share/p0/site-policy.list}
+     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
++    if [[ $qbt_fixture != off ]] && ! grep -Fxq qbt-legal "$requirements"; then fail 'release lacks selected qBittorrent'; fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
+     if [[ $seafile_roster == enrolled ]]; then
+         templates=$(dirname -- "$requirements")/site-seafile-templates
+@@ -107,6 +115,7 @@ else
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
+             seafile-roster) printf %s "$seafile_roster";;
+             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
++            qbt-fixture) printf %s "$qbt_fixture";;
+             owner-mail) printf %s "$owner_mail";;
+             planka-terms) tail -n +"$terms_start" -- "$policy";;
+             qbt-legal) [[ $legal == true ]] || fail 'qBittorrent notice not accepted by site operator'; printf true;;
+diff --git a/image/cold-site.py b/image/cold-site.py
+index 7c87389..c01bafa 100755
+--- a/image/cold-site.py
++++ b/image/cold-site.py
+@@ -5,6 +5,8 @@ import argparse
+ import ctypes
+ import errno
+ import fcntl
++import hashlib
++import re
+ import os
+ from pathlib import Path
+ import signal
+@@ -116,12 +118,18 @@ def new_output(path):
+             os.fsync(parent)
+
+
+-def backup(source, recipient, output):
++def backup(source, recipient, output, *, expected_source=None):
+     with opened(source, os.O_RDWR | os.O_NONBLOCK) as raw:
+         check_file(raw)
+         with new_output(output) as target:
+             with cold_lease(raw):
+                 check_site(raw)
++                if expected_source is not None:
++                    require(re.fullmatch('[0-9a-f]{64}', expected_source), 'invalid source fence pin')
++                    with os.fdopen(os.dup(raw),'rb') as reader:
++                        require(hashlib.file_digest(reader,'sha256').hexdigest() == expected_source,
++                                'stopped source differs from peer-fenced cut')
++                    os.lseek(raw,0,os.SEEK_SET)
+                 age(["--encrypt", "--recipient", recipient], source=raw, target=target)
+                 require(fcntl.fcntl(raw, fcntl.F_GETLEASE) == fcntl.F_WRLCK, "cold lease was broken")
+
+@@ -143,6 +151,7 @@ def main():
+     encrypt.add_argument("source", type=Path)
+     encrypt.add_argument("recipient")
+     encrypt.add_argument("output", type=Path)
++    encrypt.add_argument('--expected-source-sha256', help='compare the original source cut under its exclusive lease before encryption')
+     decrypt = modes.add_parser("restore", help="authenticate and publish a new standalone raw P0SITE")
+     decrypt.add_argument("archive", type=Path)
+     decrypt.add_argument("identity", type=Path)
+@@ -151,7 +160,7 @@ def main():
+     os.umask(0o077)
+     try:
+         if args.mode == "backup":
+-            backup(args.source, args.recipient, args.output)
++            backup(args.source, args.recipient, args.output, expected_source=args.expected_source_sha256)
+         else:
+             restore(args.archive, args.identity, args.output)
+     except (Refused, OSError) as error:
 diff --git a/image/test-private-browser-transport.py b/image/test-private-browser-transport.py
+index d0bdce7..20557f6 100644
 --- a/image/test-private-browser-transport.py
 +++ b/image/test-private-browser-transport.py
-@@ -814,2 +814,2 @@
+@@ -287,7 +287,11 @@ def fixture_fingerprints(work, phases):
+             {name: sha(private_read(work / 'keycloak' / name)) for name in files})
+
+
+-def accept_search_pins(root, phase, op, sid, data):
++def qbt_source():
++    return runpy.run_path(str(RUNNER.with_name('qbittorrent_host.py')))
++
++
++def accept_search_pins(root, phase, op, sid, data, *, qbittorrent=False):
+     fields = data.split(b'\n', 3)
+     require(phase in PHASES and (op, sid) == (b'P', 0) and len(fields) == 4 and
+             all(re.fullmatch(HEX, pin) for pin in fields[:3]) and
+@@ -304,11 +308,11 @@ def accept_search_pins(root, phase, op, sid, data):
+     require(fields[0].decode() == custody['leafDerSha256'] and sha(identity_ca) == custody['site']['caSha256'],
+             'SearXNG issuer disagrees with original handoff')
+     endpoints = {host: {'authority': authority, 'caSha256': sha(ca), 'leafDerSha256': pin.decode()}
+-                 for host, authority, ca, pin in zip(SEARCH_HOSTS, ('identity', 'caddy', 'caddy'),
++                 for host, authority, ca, pin in zip((*SEARCH_HOSTS[:2],'qbittorrent.p0.home.arpa') if qbittorrent else SEARCH_HOSTS, ('identity', 'caddy', 'caddy'),
+                                                      (identity_ca, caddy_ca, caddy_ca), fields)}
+     projection = record({'schemaVersion': 1, 'siteId': custody['siteId'], 'policySha256': custody['policySha256'],
+                          'subject': custody['site']['subject'], 'endpoints': endpoints})
+-    records = root / 'searxng'
++    records = root / ('qbittorrent' if qbittorrent else 'searxng')
+     if phase == 'first-use':
+         records.mkdir(mode=0o700)
+         records.chmod(0o700)
+@@ -492,7 +496,9 @@ async def connect(path, seconds):
+
+
+ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
+-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
++                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, qbittorrent=False):
++    require(not qbittorrent or (not wikijs and not searxng and phase in PHASES and custody_root is not None and
++            command[:3]==['/usr/bin/python3','-IB',str(RUNNER)]), 'mixed transfer authorities')
+     if wikijs:
+         require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
+                 command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
+@@ -500,7 +506,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+     if searxng:
+         require(phase in PHASES and custody_root is not None, 'SearXNG requires a new named lifecycle')
+         search_command(custody_root, phase, command, 'run')  # before accepting credentials
+-    require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
++    require(not owner_delivery or ((searxng or qbittorrent) and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+             'owner delivery requires strict first use on the private search route')
+     namespace_setup(work, outer_net, owner_delivery or (wikijs and phase=='first-use'))
+     rx, tx = await connect(work / 'browser.sock', boot_budget)
+@@ -532,12 +538,12 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+             witness_fresh(fixture, phase)
+         handoff(data, root, phase, policy_sha)
+         del data
+-        if searxng:
++        if searxng or qbittorrent:
+             try:
+                 pins = await asyncio.wait_for(frame(rx), 5)
+             except (TimeoutError, asyncio.IncompleteReadError):
+                 raise TransportError('missing SearXNG public pins frame') from None
+-            accept_search_pins(root, phase, *pins)
++            accept_search_pins(root, phase, *pins, qbittorrent=qbittorrent)
+             if owner_delivery:
+                 op, ident, data = await asyncio.wait_for(frame(rx), 5)
+                 require((op, ident) == (b'A', 0) and len(data) < 8400 and
+@@ -547,7 +553,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+                 private_file(fixture / 'owner-mail.handoff', data)
+                 del data, password
+             index = PHASES.index(phase)
+-            before = search_fingerprints(root, PHASES[:index])
++            before = search_fingerprints(root, PHASES[:index]) if searxng else None
+             original_owner = fixture_fingerprints(root, PHASES[:index]) if index else None
+         if phase != 'legacy':
+             paths = (root / 'site-custody.json', *(fixture / n for n in (*SITE_INPUTS, 'replacement.txt')))
+@@ -574,7 +580,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+             require(runner_wait.result() == 0, 'browser runner failed; inspect its redacted result record')
+             if phase != 'legacy':
+                 require(sealed == tuple(sha(private_read(path)) for path in paths), 'named runner changed its inputs')
+-            if searxng:
++            if searxng or qbittorrent:
+                 if phase == 'first-use':
+                     (fixture / 'initial.txt').unlink()
+                 checked_witness(root, phase, account_ui=command[-1:] == [ACCOUNT_UI])
+@@ -587,8 +593,13 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+                 if original_owner is not None:
+                     require(original_owner == fixture_fingerprints(root, PHASES[:index]), 'named runner changed original owner custody')
+                 owner = fixture_fingerprints(root, PHASES[:index + 1])
+-                require(before == search_fingerprints(root, PHASES[:index]), 'named runner changed SearXNG inputs')
+-                extra = search_command(root, phase, command, 'run')
++                if searxng:
++                    require(before == search_fingerprints(root, PHASES[:index]), 'named runner changed SearXNG inputs')
++                    extra = search_command(root, phase, command, 'run')
++                else:
++                    require(command[-1]==ACCOUNT_UI and command[7:-1:2]==['--chromium','--chromium-sha256','--playwright-module'], 'foreign browser arguments')
++                    extra = ['/usr/bin/python3','-IB',str(RUNNER.with_name('qbittorrent_guest_ui.py')),str(root),phase,
++                             command[8],command[12],command[10],RUNNER_SHA256]
+                 proc = await asyncio.create_subprocess_exec(
+                     'unshare', '-U', '--map-user=1000', '--map-group=1000',
+                     'setpriv', '--no-new-privs', '--', *extra,
+@@ -599,7 +610,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+                 require(runner_wait in done and receiver not in done and bridge.failure not in done and
+                         runner_wait.result() == 0, 'SearXNG browser failed, timed out or lost its relay')
+                 require(owner == fixture_fingerprints(root, PHASES[:index + 1]) and absent(fixture / 'initial.txt') and
+-                        before == search_fingerprints(root, PHASES[:index]), 'SearXNG changed original custody')
++                        (qbittorrent or before == search_fingerprints(root, PHASES[:index])), 'application changed original custody')
+     finally:
+         for task in (receiver, runner_wait):
+             if task is not None:
+@@ -811,7 +822,7 @@ def cold_command(arguments, error, timeout):
+         require(rc == 0, error)
+
+
 -def cold_copy(work, source, timeout):
 +def cold_copy(work, source, timeout, *, qbt_case=None):
      key, archive, restored = (work / name for name in ('recovery.key', 'site.age', 'restored.raw'))
-@@ -826,2 +826,10 @@
+     require(all(absent(path) for path in (key, archive, restored)), 'cold artifact path already exists')
+     # age streams the whole logical disk, including holes; a raw restore allocates it too.
+@@ -824,7 +835,10 @@ def cold_copy(work, source, timeout):
+     require(re.fullmatch(rb'age1[0-9a-z]{58}', recipient), 'invalid disposable age recipient')
+     source_id = file_identity(source)
      source_hash = digest(source)
+-    cold_command(['backup', source, recipient.decode('ascii'), archive], 'encrypted cold backup failed', timeout)
 +    if qbt_case is not None:
-+        require(qbt_case.binding['case'] == 'qbittorrent--workflow--web--browser' and
-+                source == qbt_case.root / 'vm/site.raw', 'foreign torrent capture')
-+        # Reopen the v2-pinned stop and reboot observations and fsync a single
-+        # capture intent for THESE stopped bytes before the existing age backup.
-+        qbt_case.unchanged()  # verify the source closure before loading its helper
-+        runpy.run_path(str(RUNNER.with_name('qbittorrent_fixture.py')))['before_snapshot'](qbt_case, source_hash)
-+        require(file_identity(source) == source_id, 'torrent source changed before capture')
-     cold_command(['backup', source, recipient.decode('ascii'), archive], 'encrypted cold backup failed', timeout)
-@@ -863,2 +871,5 @@
++        qbt_case.unchanged(); qbt_source()['capture'](qbt_case,source,source_hash)
++        require(file_identity(source)==source_id,'source changed at transfer cut')
++    cold_command(['backup', source, recipient.decode('ascii'), archive]+(['--expected-source-sha256',source_hash] if qbt_case is not None else []), 'encrypted cold backup failed', timeout)
+     cold_command(['restore', archive, key, restored], 'authenticated no-clobber cold restore failed', timeout)
+     st = restored.lstat()
+     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid() and
+@@ -843,7 +857,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+     searxng = getattr(args, 'searxng', False)
+     account_ui = getattr(args, 'account_ui_readback', False)
+     wiki = getattr(args, 'wikijs', False)
+-    if wiki:
++    qb = getattr(args,'qbittorrent',False)
++    if qb:
++        require(case is not None and case.binding['case']=='qbittorrent--workflow--web--browser' and owner_mail and not (wiki or searxng) and
++                root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'foreign disposable transfer case')
++    elif wiki:
+         require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
+         wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
+     elif case is not None:
+@@ -860,7 +878,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+                 if recovery != work:
+                     recovery.mkdir(mode=0o700, exist_ok=False)
+                     recovery.chmod(0o700)
 -                disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
-+                if case is not None and case.binding['case'] == 'qbittorrent--workflow--web--browser':
-+                    disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds, qbt_case=case)
-+                else:
-+                    disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
++                disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds, **({'qbt_case':case} if qb else {}))
              command = runner_command(args, browser, phase)
+             phase_dir = work / phase
+             phase_dir.mkdir(mode=0o700)
+@@ -872,7 +890,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
+             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
+                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+-                          command, phase=phase, custody_root=work, policy_sha=policy_sha)
++                          command, phase=phase, custody_root=work, policy_sha=policy_sha, **({'qbt_case':case} if qb else {}))
+             if wiki:
+                 current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
+                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
+@@ -898,6 +916,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+             if phase == 'restore':
+                 require(file_identity(source) == source_id and digest(source) == source_hash and digest(image) == root_hash,
+                         'original cold source or release bytes changed')
++            if qb:
++                case.qbt_ui = qbt_source()['close_phase'](case,phase,source,source_hash if phase=='restore' else None)
+             private_file(phase_dir / 'verified.json', record({'phase': phase, 'namedBrowserWitness': True,
+                          'identityMatched': True, 'nativeInitializersSettled': True, 'policyInjected': index == 0,
+                          'cleanShutdown': True, 'offlineFsck': True,
+@@ -908,7 +928,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+                             if phase == 'restore' else {})}))
+             if case is not None:
+                 case.completed(phase, sha(private_read(work / 'site-custody.json')),
+-                               sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
++                               case.qbt_ui if qb else sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
+                                source_hash if phase == 'restore' else None,
+                                **({'delivery': original_delivery} if owner_mail else {}),
+                                search=(sha(private_read(work / 'searxng' / (SEARCH_PHASE[phase] + '.result.json'))),
+@@ -957,13 +977,17 @@ def launch(args, command, *, case=None):
+         require(digest(browser) == args.chromium_sha256, 'selected Chromium SHA-256 did not match')
+         if getattr(args, 'searxng', False):
+             admit_search_code()
+-    require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
++    if getattr(args,'qbittorrent',False):
++        require(case is not None and case.binding['case']=='qbittorrent--workflow--web--browser' and not args.accept_disposable_qbt_notice,
++                'qBittorrent requires the original operator profile; never synthesize consent')
++    else: require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
+     require(1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 65536 and
+             1 <= args.boot_seconds <= 14400 and 1 <= args.runner_seconds <= 14400 and
+             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
+             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
+     standalone_image(image)
+-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
++    commission = (qbt_source()['policy'](args.planka_notice) if getattr(args,'qbittorrent',False) else
++        policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False)))
+     before = file_identity(image)
+     work.mkdir(mode=0o700)
+     work.chmod(0o700)  # clear inherited setgid
+@@ -981,7 +1005,7 @@ def launch(args, command, *, case=None):
+
+
+ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+-              phase='legacy', custody_root=None, policy_sha=None):
++              phase='legacy', custody_root=None, policy_sha=None, qbt_case=None):
+     require(phase in HANDOFF and (commission is not None) == (phase in ('legacy', 'first-use')),
+             'invalid phase commission topology')
+     qmp, serial, vars_file = (work / name for name in ('qmp.sock', 'browser.sock', 'vars.fd'))
+@@ -1010,14 +1034,23 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+     if phase in ('legacy', 'first-use') and not getattr(args, 'no_issuer_trace', False):
+         observer_args += ('issuer-trace',)
+         issuer_trace = IssuerTrace()
++    public = {'p0-commission-v1':commission} if commission is not None else {}
++    if qbt_case is not None:
++        require(getattr(args,'qbittorrent',False) and phase in PHASES and not searxng and issuer_trace is None,'mixed transfer observer')
++        observer_args += ('qbittorrent-mail' if phase=='first-use' else 'qbittorrent',)
++        qbt_case.unchanged(); public['p0-qbt-actor'] = GUEST.with_name('qbittorrent-actor.py').read_bytes()
++        vm += ['-chardev',f'socket,id=qbt,path={work / "qbt.sock"},server=on,wait=off',
++               '-device','virtserialport,bus=browser_bus.0,chardev=qbt,name=p0.disposable.qbt']
+     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
+-                      public_credentials={'p0-commission-v1': commission} if commission is not None else {},
+-                      import_credentials=('p0-commission-v1',) if commission is not None else ())
++                      public_credentials=public, import_credentials=tuple(public))
+     ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
+           sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
+           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
+     if phase != 'legacy':
+         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
++        if qbt_case is not None:
++            ns += ['--qbittorrent']
++            if phase=='first-use': ns += ['--owner-delivery']
+         if getattr(args,'wikijs',False): ns += ['--wikijs']
+         if searxng:
+             ns += ['--searxng']
+@@ -1033,6 +1066,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+         drain.start()
+         grace_started = False
+         try:
++            if qbt_case is not None: qbt_source()['observe'](qbt_case,phase,work,args.boot_seconds+args.runner_seconds)
+             with subprocess.Popen(ns, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as witness:
+                 try:
+                     while witness.poll() is None:
+@@ -1091,6 +1125,9 @@ def main():
+             if command[:1] == ['--cycle-phase']:
+                 root, phase, policy_sha, *command = command[1:]
+                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
++                if command[:1] == ['--qbittorrent']:
++                    options['qbittorrent']=True; command=command[1:]
++                    if command[:1]==['--owner-delivery']: options['owner_delivery']=True; command=command[1:]
+                 if command[:1] == ['--wikijs']:
+                     options['wikijs']=True; command=command[1:]
+                 if command[:1] == ['--searxng']:
+diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-browser-transport.sh
+index d4c8c53..1af1232 100644
+--- a/image/tests/private-browser-transport.sh
++++ b/image/tests/private-browser-transport.sh
+@@ -12,7 +12,7 @@ if [[ ${!#} == issuer-trace ]]; then
+     trace=yes
+     set -- "${@:1:$#-1}"
+ fi
+-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
++[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || $6 == qbittorrent || ( ( $6 == searxng-mail || $6 == qbittorrent-mail ) && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+ phase=${3:-legacy}
+ op=H
+ if (( $# >= 5 )); then
+@@ -353,12 +353,20 @@ fi
+ await_search_services() {
+     local service
+     local -a services=(auth-gateway searxng searxng-web)
+-    case $1 in searxng) :;; searxng-mail) services+=(mail);; *) return 1;; esac
++    case $1 in searxng) :;; searxng-mail) services+=(mail);; qbittorrent) services=(auth-gateway qbittorrent);; qbittorrent-mail) services=(auth-gateway qbittorrent mail);; *) return 1;; esac
+     for service in "${services[@]}"; do
+         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || return 1; sleep 2; done
+     done
+ }
+-if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
++if [[ ${6:-} == searxng || ${6:-} == searxng-mail || ${6:-} == qbittorrent || ${6:-} == qbittorrent-mail ]]; then
++    app=websearch.p0.home.arpa
++    if [[ $6 == qbittorrent* ]]; then
++        app=qbittorrent.p0.home.arpa
++        [[ $(/usr/libexec/p0/site-commission value "$site" qbt-fixture) == temporary-private-original-v1 && -x /usr/bin/python3 ]]
++        await_search_services "$6"
++        # Host must seal and verify this phase's native observation before the app relay opens.
++        timeout -k 2 "$5" /usr/bin/python3 -IB "$CREDENTIALS_DIRECTORY/p0-qbt-actor" "$phase" "$site_id" "$policy_hash" "$subject" "$leaf"
++    fi
+     root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+     end=$((SECONDS + 120))
+     until [[ -f $root && ! -L $root && -s $root && $(stat -c %s -- "$root") -le 8192 ]]; do
+@@ -367,7 +375,7 @@ if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
+     done
+     cp -- "$root" "$private/caddy-ca.pem"
+     printf '%s\n' "$leaf" > "$private/public-pins"
+-    for name in keycloak-auth.p0.home.arpa websearch.p0.home.arpa; do
++    for name in keycloak-auth.p0.home.arpa "$app"; do
+         until chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$name" \
+             -verify_hostname "$name" -verify_return_error -CAfile "$private/caddy-ca.pem" \
+             -no-CApath -no-CAstore </dev/null); do
+@@ -386,7 +394,7 @@ if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
+     public_pins=("$private/public-pins")
+     await_search_services "$6"
+     mark search-ready
+-    if [[ $6 == searxng-mail ]]; then
++    if [[ $6 == searxng-mail ]] || [[ $6 == qbittorrent-mail ]]; then
+         [[ $phase == first-use && $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]
+         mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+         private_ipv4 "$mail_ip"
 diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+index d764d65..f0d95aa 100644
 --- a/qualification/cases/manifest.json
 +++ b/qualification/cases/manifest.json
-@@ -2824,6 +2824,11 @@
+@@ -2824,6 +2824,10 @@
        "adapter": "runners/qbittorrent-browser.py",
        "implementedPhases": ["INSTALL", "RESTORE"],
        "runnerFiles": [
++        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
++        "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs",
++        "runners/guest_searxng.py", "runners/guest_searxng.cjs", "runners/qbittorrent_fixture.py", "runners/qbittorrent-native.py",
++        "runners/qbittorrent_host.py", "runners/qbittorrent_driver.cjs", "runners/qbittorrent_guest_ui.py", "runners/guest_qbittorrent.cjs",
          "runners/portable_site.py",
          "runners/a12_private.py",
-+        "runners/qbittorrent_fixture.py",
-+        "runners/qbittorrent-native.py",
-+        "runners/guest_qbittorrent.cjs",
-+        "runners/guest_multi_origin.cjs",
-+        "runners/guest_searxng.cjs",
          "cases/official-clients.json"
+diff --git a/qualification/scripts/qualified-runner.py b/qualification/scripts/qualified-runner.py
+index 9118809..73398ad 100755
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -369,9 +369,11 @@ def appliance_browser(args):
+     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+     selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
+-                'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
++                'wikijs--workflow--web--browser': ('wikijs', 'wiki'),
++                'qbittorrent--workflow--web--browser': ('qbittorrent','torrents')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+-            consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
++            consent == ('--no-effects' if mode.startswith('--check') else
++                        '--use-owner-qbt-profile' if key == 'qbittorrent--workflow--web--browser' else '--accept-disposable-qbt-notice') and
+             key in selected, 'Unsupported case or missing disposable policy choice')
+     service, selector = selected[key]
+     require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
+@@ -392,6 +394,10 @@ def appliance_browser(args):
+             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
+     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
+     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
++    if service == 'qbittorrent':
++        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.py',
++            'guest_searxng.cjs','qbittorrent_fixture.py','qbittorrent-native.py','qbittorrent_host.py',
++            'qbittorrent_guest_ui.py','qbittorrent_driver.cjs','guest_qbittorrent.cjs']
+     if service == 'wikijs':
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
+diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/runners/appliance_keycloak_case.py
+index 2583cc9..ab8163f 100644
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -18,16 +18,17 @@ from types import SimpleNamespace
+ from uuid import uuid4
+
+ HOST_CODE = {
+-    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
+-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
++    'test-private-browser-transport.py': '6aa5168d8b20062dd1398acce595454f36c5e0c9a9175f591dcb82a2e1f7d3d0',
++    'tests/private-browser-transport.sh': '3bf927600274f80a092cf39ba0b6b8fcef05a9ea9ae6d91de3a9d3fba86cf8e0',
+     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+-    'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
++    'cold-site.py': 'ada768ca85d38e950db1d1b31eb28574c39202773af7d758c6763c63a3a2441a',
+ }
+ PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  # 1.58.2 + matching core
+ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++QBT = 'qbittorrent--workflow--web--browser'
++ORIGINS = {QBT:'https://qbittorrent.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+
+
+@@ -141,8 +142,16 @@ class Case:
+             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
+             extra['originalHandbookOracleSha256']=wiki
+         else: need(wiki is None)
++        if self.binding['case']==QBT:
++            need(witness == self.qbt_ui and hexpin(self.records.get('qbt-'+phase+'-app-login-intent.json')))
++            need(self.binding.get('privateOwnerDelivery') is True)
++            named='vm/keycloak/'+phase+'.result.json'
++            need(named not in self.records); self.records[named]=file_sha(self.root/named)
++            extra['originalOwnerUiSha256']=self.records[named]
++            extra['originalTransferFenceSha256'] = self.records['qbt-fence.json']
++            if phase != 'first-use': extra['targetReadSha256'] = self.records['qbt-'+phase+'-read.json']
+         if self.binding.get('privateOwnerDelivery'):
+-            need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
++            need(self.binding['case'] in (SEARXNG,QBT) and hexpin(delivery) and (not self.index or self.delivery == delivery))
+             self.delivery = delivery
+             extra['originalPrivateDeliverySha256'] = delivery
+         else:
+@@ -204,6 +213,8 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
++    qbt = binding['case'] == QBT
++    if qbt: admission(image.stat().st_mode & 0o222 == 0,'read-only disposable transfer image')
+     if wiki:
+         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
+@@ -220,6 +231,9 @@ def execute(binding, row, paths, verify_case, save, check_only):
+         verify_case()
+         need(all((image_dir / n).resolve() == image_dir / n and file_sha(image_dir / n) == pin
+                  for n, pin in HOST_CODE.items()))
++        if qbt:
++            actor_path=image_dir/'tests/qbittorrent-actor.py'
++            need(actor_path.resolve()==actor_path and file_sha(actor_path)=='20835271402963e5fc919f06af938f5a817121df4e0a5db6dbe24d3e405cfb6d')
+         admission(playwright_tree(module) == PW_TREE, 'Playwright distribution')
+         admission(file_sha(browser) == binding['chromiumSha256'], 'Chromium digest')
+
+@@ -236,13 +250,14 @@ def execute(binding, row, paths, verify_case, save, check_only):
+         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
+     finally:
+         sys.path.pop(0)
+-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
+-                           searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
+-                           accept_disposable_qbt_notice=not check_only, playwright_module=module,
++    q = tr['qbt_source']() if qbt else None
++    args = SimpleNamespace(qbittorrent=qbt, image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
++                           searxng=search, private_owner_mail=search or qbt, planka_notice=notice, new_recovery_dir=None,
++                           accept_disposable_qbt_notice=not qbt and not check_only, playwright_module=module,
+                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
+                            boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
+-                           shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
+-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
++                           shutdown_seconds=900, no_issuer_trace=qbt, settle_within_boot=True)
++    policy_pin = hashlib.sha256(q['policy'](notice) if qbt else tr['policy'](notice, search, wiki)).hexdigest()
+     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
+          (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+     if search:
+@@ -254,9 +269,10 @@ def execute(binding, row, paths, verify_case, save, check_only):
+         tr['standalone_image'](image)
+         verify()  # Admission must still describe the exact installed bytes after reading the image.
+         label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++        if qbt: label = 'qBittorrent'
+         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
+         return
+-    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
++    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search or qbt else {}), **({'qbittorrentFixture':q['f'].OPTION,'qbittorrentImageId':q['IMAGE']} if qbt else {})), row, verify, save, cold)
+     signal.signal(signal.SIGTERM, signal.default_int_handler)
+     case.claim()
+     try:
+@@ -275,4 +291,5 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     need(case.index == 3 and case.pending is None)
+     case.unchanged()
+     label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++    if qbt: label = 'qBittorrent'
+     print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+diff --git a/qualification/src/main/kotlin/net/datamancy/acceptance/Main.kt b/qualification/src/main/kotlin/net/datamancy/acceptance/Main.kt
+index 6ae3e41..758324d 100644
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Main.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Main.kt
+@@ -32,7 +32,7 @@ fun main(args: Array<String>) {
+ internal fun runApplianceBrowserGate(checkOnly: Boolean, args: List<String>, error: (String) -> Unit): Int {
+     if (args.size != 10) {
+         error("Expected: MANIFEST CASE IMAGE IMAGE_SHA NEW_CASE_DIR CHROMIUM CHROMIUM_SHA PLAYWRIGHT NOTICE " +
+-            if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice")
++            if (checkOnly) "--no-effects" else "case-specific final argument (--use-owner-qbt-profile requires a complete operator profile instead of NOTICE)")
+         return 2
+     }
+     return try {
+diff --git a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+index 76e8926..ca4ae76 100644
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+@@ -107,10 +107,12 @@ object Coverage {
+         val (adapter, selector) = when (key) {
+             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
+             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
++            "qbittorrent--workflow--web--browser" -> "qbittorrent-browser" to "torrents"
+             else -> error("Unsupported appliance browser definition")
+         }
+         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
+             if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
++            else if (adapter == "qbittorrent-browser") setOf("qbittorrent_fixture.py", "qbittorrent-native.py", "qbittorrent_host.py", "qbittorrent_guest_ui.py", "qbittorrent_driver.cjs", "guest_qbittorrent.cjs", "guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_searxng.py", "guest_searxng.cjs")
+             else emptySet()
+         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+         return manifest.cases.single { it.evidenceKey() == key }.also {
+diff --git a/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt b/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
+index 028eb96..494645b 100644
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/QualifiedCaseExecutor.kt
+@@ -193,7 +193,7 @@ object QualifiedCaseExecutor {
+     /** Select the existing v2 runner/adapter and bind its exact files. This scoped local appliance case
+      * neither consumes a historical generation nor writes an activation/whole-phase result. */
+     internal fun applianceBrowserCommand(manifestPath: Path, key: String, checkOnly: Boolean, args: List<String>): List<String> {
+-        require(args.size == 8 && args.last() == (if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice"))
++        require(args.size == 8 && args.last() == (if (checkOnly) "--no-effects" else if (key == "qbittorrent--workflow--web--browser") "--use-owner-qbt-profile" else "--accept-disposable-qbt-notice"))
+         val manifest = manifestPath.toAbsolutePath().normalize()
+         val root = manifest.parent.parent
+         require(manifest == root.resolve("cases/manifest.json") && manifest.toRealPath() == manifest &&
