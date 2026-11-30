@@ -29,6 +29,13 @@ def accounts(client):
     return rows
 
 
+def verify_viewer(rows, login, user_id):
+    matches = [row for row in rows if row.get('login') == login]
+    need(len(matches) == 1 and type(matches[0].get('userId')) is int and
+         matches[0]['userId'] == user_id and matches[0]['role'] == 'Viewer',
+         'Original organization user ID or Viewer role changed')
+
+
 def datasource_query(client, uid, path, tag):
     need(uid in ('p0-prometheus', 'p0-loki'), 'Foreign Grafana datasource')
     status, data = client.request('grafana', tag, 'GET', '/api/datasources/proxy/uid/' + uid + path)
@@ -79,10 +86,7 @@ def workflow(request, client):
         need(created in (200, 201) and type(new_user['id']) is int and new_user['id'] > 0,
              'Native Grafana viewer creation not accepted; never retry')
         user_id = new_user['id']
-        users = accounts(client)
-        matches = [row for row in users if row.get('login') == viewer['username'] and row.get('id') == user_id]
-        need(len(matches) == 1 and matches[0]['role'] == 'Viewer',
-             'Original newly provisioned Grafana user is not a read-only viewer')
+        verify_viewer(accounts(client), viewer['username'], user_id)
         uid = 'p0-' + hashlib.sha256(invocation['invocationId'].encode()).hexdigest()[:12]
         title = 'P0 original observability ' + uid
         dashboard = {'uid': uid, 'title': title, 'schemaVersion': 41,
@@ -113,10 +117,7 @@ def workflow(request, client):
              'Restored Grafana may only read original user/dashboard/source identities')
         uid = oracle['dashboardUid']; title = oracle['dashboardTitle']
         user_id = oracle['viewerUserId']; dashboard_id = oracle['dashboardId']
-        users = accounts(client)
-        matches = [row for row in users if row.get('login') == viewer['username'] and row.get('id') == user_id]
-        need(len(matches) == 1 and matches[0]['role'] == 'Viewer',
-             'Restored Grafana viewer ID, role or account changed')
+        verify_viewer(accounts(client), viewer['username'], user_id)
         artifacts = {}
     current, original = client.request('grafana', 'original-dashboard-readback', 'GET', '/api/dashboards/uid/' + uid)
     need(current == 200 and original['dashboard']['uid'] == uid and
@@ -134,6 +135,10 @@ def workflow(request, client):
     else:
         need(oracle['dashboardSha256'] == dashboard_sha,
              'Restored Grafana dashboard original content/permissions rewritten')
+    read, visible = client.request('grafana', 'viewer-original-dashboard', 'GET',
+        '/api/dashboards/uid/' + uid, principal='VIEWER')
+    need(read == 200 and contents(visible['dashboard']) == dashboard_sha,
+         'Authenticated original Viewer cannot read the owner dashboard')
     # A Viewer must not gain server-admin authority even if it can read the dashboard.
     # During INSTALL only, probe an already existing original UID with overwrite=false:
     # even if a policy is broken, no second dashboard can be inserted as a side effect.
@@ -141,10 +146,15 @@ def workflow(request, client):
         denied_write, _ = client.request('grafana', 'viewer-dashboard-write-denial', 'POST',
             '/api/dashboards/db', {'dashboard': {'uid': uid, 'title': title}, 'overwrite': False},
             principal='VIEWER', expect_denied=True)
-        need(denied_write in (401, 403), 'Viewer can write original Grafana dashboard')
-    denied, _ = client.request('grafana', 'viewer-admin-denial', 'GET', '/api/admin/users',
-                               principal='VIEWER', expect_denied=True)
-    need(denied in (401, 403), 'Viewer unexpectedly gained global Grafana administrator role')
+        need(denied_write == 403, 'Viewer can write original Grafana dashboard')
+    # /api/admin/users is a user creation POST, not a positive-control GET.
+    status, stats = client.request('grafana', 'admin-stats-read', 'GET', '/api/admin/stats')
+    need(status == 200 and isinstance(stats, dict) and type(stats.get('users')) is int and stats['users'] > 0,
+         'Server administrator statistics not readable by original operator')
+    denied, refusal = client.request('grafana', 'viewer-admin-denial', 'GET', '/api/admin/stats',
+                                     principal='VIEWER', expect_denied=True)
+    need(denied == 403 and isinstance(refusal, dict) and refusal.get('message'),
+         'Missing signed-in Grafana application refusal')
     absent, _ = client.request('grafana', 'unprivileged-original-denial', 'GET',
                                '/api/dashboards/uid/' + uid, unauthorized=True)
     need(absent in (401, 403), 'Unprivileged client could enumerate original Grafana dashboard')
