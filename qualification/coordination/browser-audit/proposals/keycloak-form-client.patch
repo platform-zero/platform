@@ -1,0 +1,147 @@
+--- a/qualification/runners/guest_keycloak_browser.py
++++ b/qualification/runners/guest_keycloak_browser.py
+@@ -410,15 +410,46 @@
+     await ctx.routeWebSocket('**/*', socket => socket.close());
+     return ctx;
+ }
+-async function formFor(page, selector, action, execution) {
++// This driver starts only the stock account console. Bind continuations to the
++// native login form's tab, never to a client/tab supplied by a credential packet.
++function accountAction(url, action, execution, tab) {
++    const target = new URL(url), q = target.searchParams, actualTab = q.get('tab_id');
++    need(permitted(url) && !target.hash && target.pathname === realm.pathname + '/login-actions/' + action &&
++        only(q, 'client_id', 'account-console') && actualTab && only(q, 'tab_id', actualTab) &&
++        (tab === undefined || actualTab === tab) && (execution === undefined || only(q, 'execution', execution)));
++    return actualTab;
++}
++async function formFor(page, selector, action, execution, tab) {
+     const form = page.locator(selector);
+     await form.waitFor({state: 'visible'});
+-    const [url, method] = await form.evaluate(form => [form.action, form.method]);
+-    const target = new URL(url);
+-    need(permitted(page.url()) && permitted(url) && method === 'post' &&
+-        target.pathname === realm.pathname + '/login-actions/' + action &&
+-        (execution === undefined || only(target.searchParams, 'execution', execution)));
+-    return form;
++    const destination = () => form.evaluate((f, selector) => {
++        const b = f.querySelector(selector);
++        return b && b.form === f && ['', '_self'].includes(f.target) &&
++            !['formaction', 'formmethod', 'formtarget'].some(k => b.hasAttribute(k)) ? [f.action, f.method] : [];
++    }, submit);
++    const doc = page.url(), [url, method] = await destination();
++    need(permitted(doc) && method === 'post');
++    const boundTab = accountAction(url, action, execution, tab);
++    return {form, tab: boundTab, async click() {
++        // Recheck after field fill / custody waits, immediately before the single native click.
++        const [current, method] = await destination();
++        need(page.url() === doc && current === url && method === 'post');
++        await form.locator(submit).first().click();
++    }};
++}
++async function manualEnrollment(page, tab) {
++    const manual = page.locator('a#mode-manual');
++    const target = new URL(await manual.getAttribute('href'), page.url());
++    accountAction(target.href, 'required-action', 'CONFIGURE_TOTP', tab);
++    need(only(target.searchParams, 'mode', 'manual'));
++    await manual.click();
++    const key = page.locator('#kc-totp-secret-key');
++    await key.waitFor({state: 'visible'});
++    need(page.url() === target.href);
++    const bound = await formFor(page, '#kc-totp-settings-form', 'required-action', 'CONFIGURE_TOTP', tab);
++    const seed = (await key.innerText()).replace(/\s+/g, '').toUpperCase();
++    need(/^[A-Z2-7]{16,128}$/.test(seed));
++    return {bound, seed};
+ }
+ ''' + ACCOUNT_QUERY_GUARD + ACCOUNT_DOM + r'''
+ async function loginForm(page) {
+@@ -455,10 +486,11 @@
+                 only(url.searchParams, 'userProfileMetadata', 'true') && response.request().method() === 'GET' &&
+                 response.request().resourceType() === 'fetch') profileStatus = response.status();
+         });
+-        let form = await loginForm(page);
+-        await form.locator('input[name=username]').fill(username);
+-        await form.locator('input[name=password]').fill(password);
+-        await form.locator(submit).first().click();
++        let bound = await loginForm(page);
++        const tab = bound.tab;
++        await bound.form.locator('input[name=username]').fill(username);
++        await bound.form.locator('input[name=password]').fill(password);
++        await bound.click();
+         async function otpInput(f, field, message) {
+             failureStage = 'otp-input';
+             emit(message);
+@@ -479,45 +511,37 @@
+                 need(!seen.has(id)); seen.add(id);
+                 if (id === 'kc-passwd-update-form') {
+                     submitStage = 'password-submit';
+-                    form = await formFor(page, '#' + id, 'required-action', 'UPDATE_PASSWORD');
+-                    await form.locator('input[name=password-new]').fill(replacement);
+-                    await form.locator('input[name=password-confirm]').fill(replacement);
++                    bound = await formFor(page, '#' + id, 'required-action', 'UPDATE_PASSWORD', tab);
++                    await bound.form.locator('input[name=password-new]').fill(replacement);
++                    await bound.form.locator('input[name=password-confirm]').fill(replacement);
+                 } else {
+                     need(id === 'kc-totp-settings-form');
+-                    form = await formFor(page, '#' + id, 'required-action', 'CONFIGURE_TOTP');
++                    bound = await formFor(page, '#' + id, 'required-action', 'CONFIGURE_TOTP', tab);
+                     need(await page.locator('#kc-totp-secret-qr-code').isVisible());
+                     // Keycloak 26.8.1's hidden totpSecret is NOT the authenticator's
+                     // Base32 entry key. Follow its native manual setup link and read the
+                     // same visible key offered to a human who cannot scan the QR code.
+-                    const manual = page.locator('a#mode-manual');
+-                    const target = new URL(await manual.getAttribute('href'), page.url());
+-                    need(permitted(target.href) && target.pathname === realm.pathname + '/login-actions/required-action' &&
+-                        only(target.searchParams, 'mode', 'manual'));
+-                    await manual.click();
+-                    const key = page.locator('#kc-totp-secret-key');
+-                    await key.waitFor({state: 'visible'});
+-                    form = await formFor(page, '#' + id, 'required-action', 'CONFIGURE_TOTP');
+-                    const seed = (await key.innerText()).replace(/\s+/g, '').toUpperCase();
+-                    need(/^[A-Z2-7]{16,128}$/.test(seed));
+-                    await otpInput(form, 'totp', {seed});
++                    const manual = await manualEnrollment(page, tab);
++                    bound = manual.bound;
++                    await otpInput(bound.form, 'totp', {seed: manual.seed});
+                     submitStage = 'enroll-submit';
+                 }
+                 if (step === 0) {
+                     failureStage = submitStage;
+-                    await form.locator(submit).first().click();
++                    await bound.click();
+                     if (submitStage === 'enroll-submit') failureStage = 'remaining-action';
+                 }
+             }
+         } else {
+-            form = await formFor(page, '#kc-otp-login-form', 'authenticate');
+-            await otpInput(form, 'otp', {otpPrompt: true});
++            bound = await formFor(page, '#kc-otp-login-form', 'authenticate', undefined, tab);
++            await otpInput(bound.form, 'otp', {otpPrompt: true});
+         }
+         // The stock account console redeems its own authorization code.
+         failureStage = submitStage;
+         let link;
+         if (verifyDelivery) {
+             need(replacement !== null && email !== undefined);
+-            await form.locator(submit).first().click();
++            await bound.click();
+             const at = new URL(page.url());
+             need(permitted(at.href) && at.pathname === realm.pathname + '/login-actions/required-action');
+             await page.getByRole('heading', {name: 'Email verification', exact: true}).waitFor({state: 'visible'});
+@@ -531,7 +555,7 @@
+         }
+         const [reply] = await Promise.all([
+             page.waitForResponse(r => r.url() === oidc + 'token' && r.request().method() === 'POST', {timeout: 30000}),
+-            (verifyDelivery ? page.goto(link, {waitUntil: 'domcontentloaded'}) : form.locator(submit).first().click())
++            (verifyDelivery ? page.goto(link, {waitUntil: 'domcontentloaded'}) : bound.click())
+                 .then(() => { failureStage = 'token-exchange'; })
+         ]);
+         failureStage = 'token-status';
+@@ -567,7 +591,7 @@
+         const anonymousPage = await anonymous.newPage();
+         const denied = await loginForm(anonymousPage);
+         failureStage = 'anonymous-field';
+-        need(await denied.locator('input[name=username]').inputValue() === '');
++        need(await denied.form.locator('input[name=username]').inputValue() === '');
+         const anonymousUi = email === undefined ? undefined :
+             await anonymousPage.evaluate(anonymousDisclosure, dom) ? 'disclosed' : 'denied';
+         await anonymous.close();
