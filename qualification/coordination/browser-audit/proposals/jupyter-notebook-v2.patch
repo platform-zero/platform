@@ -1,0 +1,48 @@
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -1510,6 +1510,8 @@
+       "adapter": "runners/jupyter-notebook-browser.py",
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
++        "runners/guest_jupyter_notebook.cjs",
++        "runners/guest_multi_origin.cjs",
+         "runners/jupyterhub-browser.py",
+         "runners/a08_collaboration.py",
+         "cases/official-clients.json"
+diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/runners/appliance_keycloak_case.py
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -125,8 +125,31 @@ class Case:
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None,
++                  hub_oracle=None, notebook=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+              and witness not in self.witnesses)
+         extra = {}
++        if self.binding['case'] == 'jupyterhub--workflow--web--browser':
++            # Exact bytes recorded by Hub's authorized original save and readback.
++            # `unchanged` checks each registered record's bytes before completion.
++            need(hexpin(hub_oracle) and hub_oracle == self.records.get('hub-notebook-oracle.json'))
++            extra['originalHubNotebookOracleSha256'] = hub_oracle
++        else:
++            need(hub_oracle is None)
++        if self.binding['case'] == 'jupyter-notebook--workflow--web--browser':
++            # Coordinator registers these *original, verified* same-site Hub INSTALL
++            # bytes in the existing private records before Notebook observation.
++            # Never register a target-selected record or trust a driver-supplied pin.
++            need(isinstance(notebook, dict) and set(notebook) == {'originalHubInstallSha256', 'notebookUiSha256'})
++            source = notebook['originalHubInstallSha256']
++            ui = notebook['notebookUiSha256']
++            need(hexpin(source) and source == self.records.get('hub-install-result.json') and
++                 (not self.index or source == self.original_notebook_source) and
++                 hexpin(ui) and ui not in {source, witness} and ui not in self.witnesses)
++            self.original_notebook_source = source
++            self.witnesses.add(ui)
++            extra.update(originalHubInstallSha256=source, notebookUiSha256=ui)
++        else:
++            need(notebook is None)
+         if self.binding['case'] == SEARXNG:
+             need(isinstance(search, tuple) and len(search) == 2 and all(hexpin(v) for v in search))
+             ui, oracle = search
