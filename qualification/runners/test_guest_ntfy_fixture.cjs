@@ -66,8 +66,8 @@ class Page {
         this.href=url;
         if(url===GROUP){this.proofs++;return this.response(url,this.proofs===2 && this.opt.expiredGroup?401:202,'','document',{cookie:'_p0v3_edge=synthetic-'+this.role},
             {'x-auth-request-user':this.opt.wrongSubject===this.role?subject.subscriber:subject[this.role],
-             'x-auth-request-preferred-username':this.role==='subscriber'?'labowner':'ntfyvisitor',
-             'x-auth-request-groups':this.role==='subscriber'?'operators':this.opt.broadGroup?'operators':'ntfyweb'});}
+             'x-auth-request-preferred-username':this.role==='subscriber'?'ntfyreader':'ntfyvisitor',
+             'x-auth-request-groups':this.role==='nonsubscriber' && this.opt.broadGroup?'operators,ntfyweb':'ntfyweb'});}
         if(url===POLL)return this.response(url,this.opt.anon403?403:401,this.opt.anonLeak?marker:'','document',{},security);
         assert(url===HOME);await this.ctx.hop(SCRIPT,'GET','Script');
         this.response(SCRIPT,200,this.opt.badScript?'other':js,'script',{},{...security,'content-type':'text/javascript; charset=utf-8'});
@@ -94,8 +94,8 @@ class Page {
     issuerForm(){const self=this,nodes={};const form={ownerDocument:{URL:this.href},action:formURL,method:'post',target:'',
         querySelectorAll(q){const name=q.match(/^input\[name="([a-z]+)"\]$/)[1];nodes[name]={name,form,getClientRects:()=>[1]};return [nodes[name]];}};
         return {waitFor:async()=>{},evaluate:async(f,v)=>f(form,v),locator:()=>({count:async()=>1,evaluate:async f=>f({hasAttribute:()=>false}),click:async()=>{
-            await self.ctx.hop(formURL,'POST');self.submitted++;if(self.submitted===1){assert(nodes.username.value===(self.role==='subscriber'?'labowner':'ntfyvisitor'));
-                assert(nodes.password.value==='3'.repeat(64));self.href=formURL;return;}
+            await self.ctx.hop(formURL,'POST');self.submitted++;if(self.submitted===1){assert(nodes.username.value===(self.role==='subscriber'?'ntfyreader':'ntfyvisitor'));
+                assert(nodes.password.value===(self.opt.password?.[self.role]??'3'.repeat(64)));self.href=formURL;return;}
             assert(nodes.otp.value==='000000');const cb=CALLBACK+'?code=one&state=state';await self.ctx.hop(cb);const r=self.response(cb,302,'');
             await self.ctx.hop(HOME);self.href=HOME;self.response(HOME,200,html,'document',{},{},r.request());
         }})};}

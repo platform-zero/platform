@@ -9,7 +9,7 @@ const records=require('./guest_ntfy_records.cjs');const {check,journey,phaseInte
 const {js,html,ca,secrets,subject,T,item,marker,forbidden,routePair,selectedRoutesJson,binding,publisher,formURL,authURL,scenario,nativeMock,ask}=require('./test_guest_ntfy_fixture.cjs');
 const held=oracle(binding,item,T),pin=sha(JSON.stringify(held));
 function boot(t,phase='restore'){
-    const root=fs.mkdtempSync(path.join(__dirname,'.ntfy-ctl-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+    const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'ntfy-control-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
     if(phase!=='install'){
         records.save(root,'source-oracle.json',held);intent(root,binding,marker);
         for(const p of phase==='restore'?['install','reboot']:['install']){

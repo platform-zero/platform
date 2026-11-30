@@ -72,7 +72,7 @@ async function main(){
     try{
         const [module,elf,mode]=process.argv.slice(2);
         const nics=os.networkInterfaces();
-        need(process.argv.length===5 && ['untrusted','journey'].includes(mode) && !process.stdin.isTTY &&
+        need(process.argv.length===5 && ['untrusted','journey','identity'].includes(mode) && !process.stdin.isTTY &&
             process.getuid()!==0 && process.getuid()===process.geteuid() && Object.keys(nics).length===1 && nics.lo?.every(ip=>ip.internal) &&
             !['DEBUG','NODE_DEBUG','NODE_OPTIONS','PWDEBUG','SSLKEYLOGFILE','NODE_TLS_REJECT_UNAUTHORIZED'].some(k=>process.env[k]),'private-admission');
         process.umask(0o077);
@@ -89,12 +89,14 @@ async function main(){
                 const input=require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
                 const recv=async()=>{const {done,value}=await input.next();need(!done && Buffer.byteLength(value)<=98304,'input-limit');return JSON.parse(value);};
                 const configuration=await recv();
-                await journey(browser,configuration,async(role,op)=>{
-                    send({role,op});const response=await recv();need(keys(response,['value']) && typeof response.value==='string','custody');return response.value;
-                });
+                const request=async(role,op,detail={})=>{
+                    send({role,op,...detail});const response=await recv();need(keys(response,['value']) && typeof response.value==='string','custody');return response.value;
+                };
+                if(mode==='identity')send(await require('./guest_ntfy_identity.cjs').witness(browser,configuration,(op,detail)=>request(configuration.role,op,detail)));
+                else await journey(browser,configuration,request);
             }
         }finally{await browser.close();}
-        send({status:mode==='untrusted'?'untrusted-refused':'phase-witness-written'});
+        if(mode!=='identity')send({status:mode==='untrusted'?'untrusted-refused':'phase-witness-written'});
     }catch(err){send({failureStage:stages.has(err.message)?err.message:stage});process.exitCode=1;}
     finally{process.stdin.destroy();}
 }

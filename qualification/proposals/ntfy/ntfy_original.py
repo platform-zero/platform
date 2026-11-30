@@ -156,15 +156,16 @@ class Original:
             tok=found[0];need(all(not s or re.fullmatch(status,s) or s==tok+b'\n' for s in (out,err)));save(self.home/(name+'-token'),tok);pins[name]=sha(tok)
         with closing(sqlite3.connect(stage/'cache.db')) as db:ddl(self.sql,'cache',db)
         for name in ('auth.db','cache.db'):
-            p=stage/name;os.chown(p,65532,65532);p.chmod(0o600);sync(p)
+            p=stage/name;s=p.lstat();need(stat.S_ISREG(s.st_mode) and s.st_nlink==1);os.chown(p,65532,65532,follow_symlinks=False);p.chmod(0o600);sync(p)
         need(set(p.name for p in stage.iterdir())=={'auth.db','cache.db'});auth,stored=self.projection(stage,'auth');need(stored==pins)
         version,rows=self.projection(stage,'cache');need(not rows)
-        seal={'binding':bind,'authority':auth,'tokens':pins,'publisher':sha(read(self.run/'publisher')),'cacheVersion':version,'empty':sha(read(stage/'cache.db',uid=65532,mode=0o600,limit=32*1024**2))}
+        seal={'inodes':{k:(stage/k).lstat().st_ino for k in ('auth.db','cache.db')},'binding':bind,'authority':auth,'tokens':pins,'publisher':sha(read(self.run/'publisher')),'cacheVersion':version,'empty':sha(read(stage/'cache.db',uid=65532,mode=0o600,limit=32*1024**2))}
         for p in stage.iterdir():os.link(p,self.volume/p.name);p.unlink()
         sync(self.volume);stage.rmdir();save(self.home/'complete',raw(seal));self.verify()
 
     def verify(self):
-        bind=self.binding();directory(self.home);seal=json.loads(read(self.home/'complete'));need(seal['binding']==bind and read(self.home/'started')==raw(bind))
+        bind=self.binding();directory(self.home);seal=json.loads(read(self.home/'complete'));need(seal['binding']==bind and read(self.home/'started')==raw(bind) and
+            seal['inodes']=={k:(self.volume/k).lstat().st_ino if os.path.lexists(self.volume/k) else None for k in ('auth.db','cache.db')})
         auth,pins=self.projection(self.volume,'auth');need(auth==seal['authority'] and pins==seal['tokens'] and all(sha(read(self.home/(p+'-token')))==pins[p] for p in PEOPLE))
         version,rows=self.projection(self.volume,'cache');need(json.loads(raw(version))==seal['cacheVersion']);return seal,rows
 

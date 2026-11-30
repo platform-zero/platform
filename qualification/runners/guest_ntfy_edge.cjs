@@ -5,14 +5,16 @@ const {authorization,authn,validCallback}=require('./guest_searxng.cjs');
 const AUTH='https://auth.p0.home.arpa', EDGE='https://keycloak-auth.p0.home.arpa';
 const HOME=APP+'/', CALLBACK=EDGE+'/oauth2/callback', GROUP=EDGE+'/oauth2/auth';
 const POLL=APP+'/'+TOPIC+'/json?poll=1', SCRIPT=APP+'/p0-ntfy-client.js';
-const ROSTER=Object.freeze({subscriber:'labowner',nonsubscriber:'ntfyvisitor'});
-function guard(role){
+const ROSTER=Object.freeze({subscriber:'ntfyreader',nonsubscriber:'ntfyvisitor'});
+function guard(role,enrollment=null){
     need(Object.hasOwn(ROSTER,role) || role==='anonymous','unknown-actor');
     let phase='entry',state,form,posts=0,tokenPin;
+    const signed=()=>enrollment?posts===1 && enrollment.redeemed():posts===2;
     return {
-        arm(url){need(phase==='login' && !form && authn(url) && posts<2,'issuer-form');form=url;},
+        arm(url){need(phase==='login' && !form && authn(url) && posts<(enrollment?1:2),'issuer-form');
+            if(enrollment)enrollment.bindTab(new URL(url).searchParams.get('tab_id'));form=url;},
         callback(raw){return state!=null && validCallback(parsed(raw),state);},
-        admitted(){need(phase==='returned' && posts===2,'missing-return');phase='before-group';},
+        admitted(){need(phase==='returned' && signed(),'missing-return');phase='before-group';},
         reader(){need(phase==='group-check','missing-group');phase='need-reader';},
         armPoll(pin){need(phase==='reader' && !tokenPin && /^[a-f0-9]{64}$/.test(pin),'unarmed-reader');tokenPin=pin;phase='armed';},
         spent(){need(phase==='spent','missing-page-poll');},
@@ -53,7 +55,7 @@ function guard(role){
                 if(!doc || method!=='GET')return false;
                 if(phase==='start' && u.pathname==='/oauth2/start' && one(u.searchParams,'rd',HOME) &&
                     [...u.searchParams.keys()].every(k=>k==='rd'))return true;
-                if(phase==='login' && posts===2 && validCallback(u,state)){phase='callback';return true;}
+                if(phase==='login' && signed() && validCallback(u,state)){phase='callback';return true;}
                 if(phase==='before-group' && !redirect && u.href===GROUP){phase='group-check';return true;}
                 return false;
             }
@@ -63,6 +65,7 @@ function guard(role){
             if(method==='GET' && phase==='start' && authorization(u,'p0v3-edge',CALLBACK,HOME)){
                 phase='login';state=u.searchParams.get('state');return true;
             }
+            if(enrollment && phase==='login' && posts===1)return enrollment.policy(u,method);
             if(method==='GET' && phase==='login' && posts===1 && u.pathname==='/realms/p0v3/login-actions/authenticate' &&
                 one(u.searchParams,'client_id','p0v3-edge') && [...u.searchParams.keys()].every(k=>
                     ['client_id','execution','tab_id','session_code','client_data'].includes(k)))return true;
@@ -82,8 +85,7 @@ async function groupProof(page,role,custody){
     const sent=(await r.request().headerValue('cookie')??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith('_p0v3_edge='));
     need(sent.length===1 && sent[0]==='_p0v3_edge='+cookies[0].value,'group-cookie-binding');
     const groups=(await r.headerValue('x-auth-request-groups')??'').split(',').map(s=>s.trim());
-    const originalGroup=groups.some(s=>['admins','operators'].includes(s));
-    need(role==='subscriber' ? originalGroup || groups.includes('ntfyweb') : groups.includes('ntfyweb') && !originalGroup,'group-admission');
+    need(groups.length===1 && groups[0]==='ntfyweb','group-admission');
     return sha(cookies[0].value); // memory only, same admitted session on the page's poll
 }
 async function groupLogin(page,role,custody,g){
