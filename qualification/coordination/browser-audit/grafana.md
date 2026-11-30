@@ -31,3 +31,12 @@
 - `python3 -IB qualification/runners/test_grafana_browser_audit.py -v` — 4 passed (rendered row vs title/no data/wrong series/value/time; authenticated refusal vs login/blank/gateway; profile; org user ID/role).
 - `python3 -IB qualification/runners/test_observability_adapters.py ObservabilityAdapterSourceTest.test_grafana_browser_foreign_host_and_native_client_fake_claim_fail_closed -v` — 1 passed.
 - `python3 -IB qualification/runners/test_grafana_browser_audit.py --shared-paths` — **exit 1 as expected**. `GET /api/org/users` reached the terminal in-memory stub; dashboard POST, UID GET and admin stats GET were rejected before it. No transport initialization or I/O. Shared fix proposed, not applied.
+
+## Follow-up: native allowlist proposal only
+
+[`proposals/grafana-native-allowlist.patch`](proposals/grafana-native-allowlist.patch) targets only the Grafana branch of `observability_native.py` (base blob `6355d150`). It matches the existing predecessor's method, exact path/query or full UID pattern, operation tag and principal/denial mode. Owner creates must match their case-local INSTALL intent/body digest. The existing Viewer denial probe is INSTALL-only, `overwrite: false`, and limited to the same journaled UID after the adapter's readback. The existing exclusive pre-send journal, QClient and recovery proof checks stay in place. No shared file or pin changed.
+
+- `python3 -IB qualification/runners/test_grafana_native_proposal.py -v` — **7 passed** against a temporary patched source copy. Request controls use in-memory intents and terminate before transport; near matches, altered or missing intent, wrong principal, and POSTs during RESTORE or reboot were rejected.
+- `python3 -IB qualification/runners/test_grafana_browser_audit.py --shared-paths` — with real operation tags, **exit 1 on baseline** (three rejected); **exit 0 on temporary patched copy** (all four reached the stub). Its `-v` suite still passes all 4 controls.
+
+Coordinator review/integration and re-pinning remain outstanding. Product, actor, dashboard and metric decisions remain **open**; no appliance admission or live evidence.

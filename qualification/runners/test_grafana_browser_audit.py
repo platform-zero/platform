@@ -1,9 +1,10 @@
 """Grafana predicate controls only. No browser, product, case directory or result files."""
+import hashlib
 import importlib.util
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -82,13 +83,22 @@ def shared_path_control():
     transport.phase = 'INSTALL'
     transport.service = 'grafana'
     transport._public = lambda tag, method, path, *args: path
-    paths = [('GET', '/api/org/users'), ('POST', '/api/dashboards/db'),
-             ('GET', '/api/dashboards/uid/p0-012345abcdef'), ('GET', '/api/admin/stats')]
+    transport.invocation = {'invocationId': 'offline-control'}
+    transport.case = Path('/never-opened')
+    uid = 'p0-' + hashlib.sha256(b'offline-control').hexdigest()[:12]
+    payload = {'dashboard': {'uid': uid}, 'overwrite': False}
+    seal = {'uid': uid, 'phase': 'INSTALL', 'bodySha256': native.contents(payload)}
+    paths = [('original-users-readback', 'GET', '/api/org/users'),
+             ('original-dashboard-create', 'POST', '/api/dashboards/db'),
+             ('original-dashboard-readback', 'GET', '/api/dashboards/uid/' + uid),
+             ('admin-stats-read', 'GET', '/api/admin/stats')]
     ok = True
-    for method, path in paths:
+    for tag, method, path in paths:
         try:
-            body = {'dashboard': {'uid': 'p0-012345abcdef'}, 'overwrite': False} if method == 'POST' else None
-            reached = transport.request('grafana', 'path-control', method, path, body) == path
+            body = payload if method == 'POST' else None
+            with patch('observability_native.load_json', side_effect={
+                    transport.case / 'grafana-dashboard-create.intent.json': seal}.__getitem__):
+                reached = transport.request('grafana', tag, method, path, body) == path
         except ValueError as exc:
             if str(exc) != 'Foreign native method, path, case or product':
                 raise
