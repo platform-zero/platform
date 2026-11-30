@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Real Kopia HTML UI readback using pinned Java Playwright jars and Chromium. No downloads/install."""
+"""Historical Kopia server UI case, not an adapter for the canonical manual guest task."""
 import sys
 if sys.flags.optimize:
     raise SystemExit("optimized Python is refused")
@@ -12,7 +12,10 @@ import re
 import stat
 import subprocess
 import tempfile
-from urllib.parse import urlsplit
+
+# Historical case authority only; the manual appliance has no serving equivalent.
+CASE_HOST = "backup.datamancy.net"
+CASE_ORIGIN = "https://" + CASE_HOST
 
 spec = importlib.util.spec_from_file_location("kopia_native", Path(__file__).with_name("kopia-native.py"))
 native = importlib.util.module_from_spec(spec)
@@ -83,12 +86,9 @@ def probe(request, execute=native.bounded_run):
         raise ValueError("foreign browser invocation")
     context = request["context"]
     browser = context["browser"]
-    origin = request["url"]
-    url = urlsplit(origin)
-    approved = context["approvedHost"]
-    if not re.fullmatch(r"[a-z][a-z0-9-]*\.datamancy\.net", approved) or url.scheme != "https" or url.hostname != approved or url.port not in (None, 443) or url.path not in ("", "/") or url.query or url.fragment or url.username or url.password:
+    if context["approvedHost"] != CASE_HOST or request["url"] not in (CASE_ORIGIN, CASE_ORIGIN + "/"):
         raise ValueError("exact approved HTTPS host required")
-    origin = origin.rstrip("/")
+    origin = CASE_ORIGIN
     if not re.fullmatch(r"[A-Za-z0-9+/]{43}=", browser["spkiSha256Base64"]):
         raise ValueError("browser TLS pin required")
     receipt_bytes = native.private_file(context["receiptFile"])
@@ -97,6 +97,8 @@ def probe(request, execute=native.bounded_run):
     receipt = json.loads(receipt_bytes)
     if not re.fullmatch(r"[a-z0-9]{20,100}", receipt["rootObjectId"]) or not re.fullmatch(r"[a-f0-9]{32,64}", receipt["snapshotId"]) or not re.fullmatch(r"q-[a-f0-9]{12}", receipt["generation"]) or any(not re.fullmatch(r"[a-f0-9]{64}", receipt[key]) for key in ("manifestSha256", "bundleSha256")):
         raise ValueError("invalid snapshot root binding")
+    if phase == "INSTALL" and receipt["generation"] != invocation["binding"]["generationId"]:
+        raise ValueError("snapshot receipt is not from the install generation")
     oracle = {key: receipt[key] for key in ("snapshotId", "rootObjectId", "generation", "bundleSha256", "manifestSha256")}
     if (phase == "RESTORE" and request["sourceOracle"] != oracle) or (phase == "INSTALL" and request["sourceOracle"] is not None):
         raise ValueError("original browser snapshot oracle mismatch")
@@ -123,7 +125,8 @@ def probe(request, execute=native.bounded_run):
         if result.returncode or len(result.stdout) > 4096:
             raise ValueError("browser readback failed; no retry")
         observed = json.loads(result.stdout)
-        if observed != {"rootObjectId": receipt["rootObjectId"], "manifestSha256": receipt["manifestSha256"], "anonymousDenied": True}:
+        if (observed != {"rootObjectId": receipt["rootObjectId"], "manifestSha256": receipt["manifestSha256"], "anonymousDenied": True}
+                or observed["anonymousDenied"] is not True):
             raise ValueError("browser did not establish exact manifest and denial")
         audits = native.restore_admission(request, receipt, execute) if phase == "RESTORE" else []
         screenshot.chmod(0o600)

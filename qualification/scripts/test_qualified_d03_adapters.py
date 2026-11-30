@@ -276,6 +276,26 @@ browser_adapter = importlib.util.module_from_spec(browser_spec)
 browser_spec.loader.exec_module(browser_adapter)
 
 
+class KopiaBrowserSurfaceTests(unittest.TestCase):
+    def test_historical_origin_is_not_a_selected_serving_route(self):
+        root = Path(__file__).resolve().parents[2]
+        manifest = json.loads((root / 'qualification/cases/manifest.json').read_bytes())
+        case, = [r for r in manifest['cases'] if (r['serviceId'], r['variant']) == ('kopia', 'BROWSER')]
+        self.assertEqual(browser_adapter.CASE_ORIGIN + '/', case['url'])
+        self.assertFalse(any(r['serviceId'] == 'kopia' for r in manifest['applianceCases']))
+
+        fragments = root / 'graph/resources/fragments'
+        ref, = [r for r in json.loads((root / 'release/p0-canonical-full.json').read_bytes())['fragments']
+                if r.split('/')[1] == 'kopia']
+        task = json.loads((fragments / ref / 'task.json').read_bytes())
+        self.assertEqual(('manual', 'none'), (task['lifecycle'], task['network']))
+        policy = json.loads((fragments / 'v3/canonical/r10/manifest.yaml').read_bytes())
+        module, = [m for m in policy['integratedReference']['modules'] if m['id'] == 'kopia']
+        route, = module['privateRoutes']
+        self.assertEqual(('kopia.datamancy.net', 'FOLDED', None),
+                         (route['host'], route['policy'], route.get('process')))
+
+
 class KopiaBrowserAdapterTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -294,7 +314,7 @@ class KopiaBrowserAdapterTests(unittest.TestCase):
         jar, jar_hash = file("playwright.jar", b"synthetic jar pin")
         credentials, _ = file("ui-credentials.json", b'{"username":"operator","password":"synthetic-only-password"}')
         self.request = {"schemaVersion": 1, "invocation": {"invocationId": "browser-unit", "serviceId": "kopia", "surface": "WEB", "variant": "BROWSER",
-            "binding": {"phase": "INSTALL"}, "requiredAssertions": ["browser-workflow", "browser-authorization-denial"]},
+            "binding": {"phase": "INSTALL", "generationId": receipt['generation']}, "requiredAssertions": ["browser-workflow", "browser-authorization-denial"]},
             "url": "https://backup.datamancy.net", "context": {"approvedHost": "backup.datamancy.net", "receiptFile": receipt_file,
             "receiptSha256": receipt_hash, "browser": {"java": java, "javaSha256": java_hash, "chromium": chrome,
             "chromiumSha256": chrome_hash, "classpath": {jar: jar_hash}, "credentialsFile": credentials, "spkiSha256Base64": "A" * 43 + "="}},
@@ -315,7 +335,7 @@ class KopiaBrowserAdapterTests(unittest.TestCase):
         self.assertIn('r.status()==401||r.status()==403', source)
         self.assertIn('r.request().method().equals("GET")', source)
         self.assertNotIn('setIgnoreHTTPSErrors', source)
-        self.assertEqual(self.request['url'], config['origin'])
+        self.assertEqual(self.request['url'].rstrip('/'), config['origin'])
         self.assertEqual(snapshot_oracle(self.receipt)['manifestSha256'], config['manifestSha256'])
         Path(config['screenshot']).write_bytes(b'\x89PNG\r\n\x1a\nsynthetic test-owned image')
         observed = {'rootObjectId': self.receipt['rootObjectId'],
@@ -323,7 +343,29 @@ class KopiaBrowserAdapterTests(unittest.TestCase):
                     'anonymousDenied': self.anonymous_denied}
         return subprocess.CompletedProcess(argv, 0, json.dumps(observed).encode(), b"")
 
+    def test_context_cannot_retarget_the_historical_browser_case(self):
+        # Both fields agree, but this is not the case's manifest authority.
+        self.request['url'] = 'https://other.datamancy.net/'
+        self.request['context']['approvedHost'] = 'other.datamancy.net'
+        with self.assertRaisesRegex(ValueError, 'approved HTTPS'):
+            browser_adapter.probe(self.request, self.execute)
+        self.assertEqual([], self.calls)
+
+    def test_install_cannot_adopt_another_generations_receipt(self):
+        self.request['invocation']['binding']['generationId'] = 'q-abcdef123456'
+        with self.assertRaisesRegex(ValueError, 'generation'):
+            browser_adapter.probe(self.request, self.execute)
+        self.assertEqual([], self.calls)
+
+    def test_numeric_denial_is_not_a_browser_observation(self):
+        self.anonymous_denied = 1  # Python equality alone equates this with True.
+        with self.assertRaisesRegex(ValueError, 'exact manifest and denial'):
+            browser_adapter.probe(self.request, self.execute)
+        self.assertFalse((self.root / 'kopia-browser.json').exists())
+        self.assertFalse((self.root / 'kopia-browser.png').exists())
+
     def test_browser_download_and_unauthorized_context_bind_original_manifest(self):
+        self.request['url'] += '/'  # Exact manifest spelling, normalized for relative UI routes.
         result = browser_adapter.probe(self.request, self.execute)
         self.assertEqual(snapshot_oracle(self.receipt), result['oracle'])
         self.assertEqual(1, len(self.calls))
