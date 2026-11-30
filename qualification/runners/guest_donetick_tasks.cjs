@@ -144,7 +144,7 @@ async function assignedBrowserPhase(input,withAuthenticatedPage) {
     need(!active); const fence=writeFence(r); active=fence; let refused=false;
     bind((u,m,type,main)=>{
       const ok=!refused && u.origin===APP && main && !u.username && !u.password &&
-        (first ? ['GET','HEAD'].includes(m) || ['XHR','Fetch'].includes(type) && fence.consume(u.href,m) : recoveryRead(u.href,m,input.original));
+        (first ? installRead(u,m) || ['XHR','Fetch'].includes(type) && fence.consume(u.href,m) : recoveryRead(u.href,m,input.original));
       if(!ok && !['GET','HEAD'].includes(m)) refused=true;
       return ok;
     });
@@ -153,6 +153,15 @@ async function assignedBrowserPhase(input,withAuthenticatedPage) {
       need(!refused); fence.done(); return value;
     } finally { active=null; }
   })});
+}
+function installRead(u,m){
+  if(!['GET','HEAD'].includes(m) || u.origin!==APP || u.search || u.hash)return false;
+  return ['/','/circle','/lists','/chores','/api/v1/lists/','/api/v1/chores/',
+    '/api/v1/circles/','/api/v1/circles/members','/api/v1/users/profile'].includes(u.pathname) ||
+    /^\/(?:chores?|lists)\/[1-9][0-9]*$/.test(u.pathname) ||
+    /^\/api\/v1\/(?:chores|lists)\/[1-9][0-9]*$/.test(u.pathname) ||
+    /^\/api\/v1\/chores\/[1-9][0-9]*\/history$/.test(u.pathname) ||
+    /^\/assets\/[a-zA-Z0-9_.-]+\.(?:css|js|woff2|svg|png)$/.test(u.pathname);
 }
 function recoveryRead(raw,method,original){
   const u=new URL(raw);

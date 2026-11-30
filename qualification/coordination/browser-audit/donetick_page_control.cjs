@@ -4,15 +4,15 @@
 // and oracle comparisons are production code. Never return a canned phase result.
 const fs=require('node:fs'), path=require('node:path'), assert=require('node:assert/strict');
 const base=path.resolve(process.argv[2]), file=process.argv[3], fault=process.argv[4];
-const {journey}=require(path.join(base,'guest_donetick_driver.cjs'));
+const {serve,channel}=require(path.join(base,'guest_donetick_driver.cjs'));
 const APP='https://donetick.p0.home.arpa', HOME=APP+'/', AUTH='https://auth.p0.home.arpa', EDGE='https://keycloak-auth.p0.home.arpa';
 const cb=EDGE+'/oauth2/callback', actions=AUTH+'/realms/p0v3/login-actions/';
-const lines=require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
-const read=async()=>JSON.parse((await lines.next()).value);
 async function control(){
- const packet=await read(); const state=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{};
- const before=JSON.stringify(state), seen=new Set(); let r;
- const ask=async m=>{if(m.enter)r=m.enter;process.stdout.write(JSON.stringify(m)+'\n');return (await read()).value;};
+ const ipc=channel(),state=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{};
+ const before=JSON.stringify(state), seen=new Set(); let packet,r;
+ // Observe the actual worker/driver protocol without fabricating its output.
+ const wire={recv:async()=>{const m=await ipc.recv();if(!packet)packet=m;return m;},
+   send:m=>{if(m.enter)r=m.enter;ipc.send(m);}};
  async function open(browser,_orig,_issuer,policy,work){
   const role=r,actor=packet.people[r],first=packet.phase==='install' && !seen.has(r);seen.add(r);
   let doc=HOME,id=0,after=false, pending=[],filter='',dialog='',field={},shown=0;
@@ -102,8 +102,7 @@ async function control(){
     waitForURL:async u=>assert.ok(typeof u==='function'?u(new URL(doc)):doc===u),waitForResponse:match=>new Promise(resolve=>pending.push([match,resolve]))};
   const result=await work(p);assert.equal(pending.length,0);return result;
  }
- const o=await journey({contexts:()=>[]},packet,ask,open);
+ await serve({contexts:()=>[]},wire,open);
  if(packet.phase==='install')fs.writeFileSync(file,JSON.stringify(state),{flag:'wx',mode:0o600});else assert.equal(before,JSON.stringify(state));
- process.stdout.write(JSON.stringify({original:o})+'\n');
 }
 control().catch(()=>{process.exitCode=1;}).finally(()=>process.stdin.destroy());

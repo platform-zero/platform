@@ -36,20 +36,28 @@ async function journey(browser,input,ask,open=fresh){
   await actor('visitor',async()=>{}); // signIn checks the subject/group headers AND original document 403.
   need(seen.size===4);return o;
 }
-async function run(){
-  const [pw,elf,mode]=process.argv.slice(2);need(process.argv.length===5 && ['untrusted','run'].includes(mode));
+function channel(){
   const lines=require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
   const recv=async()=>{const s=(await lines.next()).value;need(typeof s==='string'&&s.length<=16384);return JSON.parse(s);};
-  const send=p=>process.stdout.write(JSON.stringify(p)+'\n');const browser=await launch(pw,elf,origins);
+  return {recv,send:p=>process.stdout.write(JSON.stringify(p)+'\n')};
+}
+async function serve(browser,{recv,send},open=fresh){
+  const o=await journey(browser,await recv(),async msg=>{
+    send(msg);const r=await recv();need(Object.keys(r).join()==='value');return r.value;
+  },open);
+  send({original:o});
+}
+async function run(){
+  const [pw,elf,mode]=process.argv.slice(2);need(process.argv.length===5 && ['untrusted','run'].includes(mode));
+  const ipc=channel(),browser=await launch(pw,elf,origins);
   try{
     if(mode==='untrusted'){
       for(const o of origins)await fresh(browser,[o],o,(u,m)=>u.href===o+'/' && m==='GET',async p=>{
         let denied=false;try{await p.goto(o+'/');}catch(e){denied=String(e.message).includes('net::ERR_CERT_AUTHORITY_INVALID');}need(denied);});
-      send({untrusted:3});return;
+      ipc.send({untrusted:3});return;
     }
-    const o=await journey(browser,await recv(),async msg=>{send(msg);const r=await recv();need(Object.keys(r).join()==='value');return r.value;});
-    send({original:o});
+    await serve(browser,ipc);
   }finally{await browser.close();}
 }
 if(require.main===module)run().catch(()=>{process.exitCode=1;}).finally(()=>process.stdin.destroy());
-module.exports={journey};
+module.exports={serve,channel};

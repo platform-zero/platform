@@ -2,7 +2,6 @@
 from contextlib import contextmanager, nullcontext
 import hashlib
 import json
-import os
 import runpy
 import select
 from types import SimpleNamespace
@@ -82,7 +81,7 @@ class ProposalControls(unittest.TestCase):
         self.assertNotEqual(select('off', 'enrolled', 'enrolled').returncode, 0)
 
     def test_shell_syntax_only_including_initializer(self):
-        for script in ('build-debian13.sh', 'guest/site-commission.sh', 'guest/site-render.sh', 'guest/owner-access.sh'):
+        for script in ('build-debian13.sh', 'guest/site-commission.sh', 'guest/site-render.sh', 'guest/owner-access.sh', 'tests/private-browser-transport.sh'):
             subprocess.run(['bash', '-n', self.copy / 'image' / script], check=True)
         source = (self.copy / 'src/main/kotlin/net/datamancy/platform/DonetickRuntime.kt').read_text()
         body = source.split('fun guestActorEnrollmentSource(): String = """\n')[1].split('""".trimIndent()')[0]
@@ -156,16 +155,19 @@ class ProposalControls(unittest.TestCase):
                       *[f'bb000000-0000-4000-8000-00000000000{i}' for i in range(4)]]
                 raw='\n'.join(rows)+'\n'+cert('AAAA')+cert('BBBB')
                 if phase=='install': raw+=''.join(f'{i:064x}\n' for i in range(12))+cert('CCCC')
+                if fault=='subject': raw=raw.replace('bb000000-','cc000000-',1)
                 return raw.encode()
             def phase(key):
                 cmd=tr['runner_command'](args,root/'unused',key);self.assertEqual(cmd[3],tr['SEARCH_PHASE'][key]);w=runpy.run_path(cmd[2])
                 return w['phase_body'](cmd[3],Path(cmd[4]),cmd[5],frame(cmd[3],cmd[5]),'f'*64,io)
             pin=phase('first-use');snapshot=model.read_bytes();self.assertEqual(phase('reboot'),pin)
-            pre=root/'before-restore';shutil.copytree(root/'donetick',pre)
-            for fault in ('actor','write'):
-                with self.assertRaisesRegex(ValueError,'external page refused'):phase('restore')
-                self.assertEqual(snapshot,model.read_bytes());shutil.rmtree(root/'donetick');shutil.copytree(pre,root/'donetick')
-            fault='';self.assertEqual(phase('restore'),pin);self.assertEqual(snapshot,model.read_bytes())
+            for fault in ('actor','write','subject'):
+                # Each negative runs against a separate disposable copy. Never resume an uncertain attempt.
+                args.run=root/fault;shutil.copytree(root/'donetick',args.run/'donetick');shutil.copyfile(root/'site-custody.json',args.run/'site-custody.json');(args.run/'site-custody.json').chmod(0o600)
+                with self.assertRaises(ValueError):phase('restore')
+                self.assertEqual(snapshot,model.read_bytes());self.assertFalse((args.run/'donetick/restore.result.json').exists())
+                self.assertEqual((args.run/'donetick/restore.intent.json').exists(), fault!='subject')
+            args.run=root;fault='';self.assertEqual(phase('restore'),pin);self.assertEqual(snapshot,model.read_bytes())
             with self.assertRaises(FileExistsError):phase('restore')
 
 
