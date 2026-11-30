@@ -2,7 +2,13 @@
 
 Readout of 22 committed source-audit handoffs at baseline `f1deca3`, plus the four original lanes. This is a decision sheet, not a release change, a test queue or evidence of a product failure. The fixes in worker branches still need coordinator review. No Android scope.
 
-## Decisions worth making once
+## Owner disposition — approved defaults
+
+Proceed with source implementation and offline controls for fresh, explicitly opted-in, service-scoped people and harmless original records; no grants on existing sites or legal/terms acceptance by the suite. This includes the ntfy manual reader, distinct personal tokens/denied actor, write-only publisher and seven-day cache; a private, inert qBittorrent peer stopped before capture; Hub-only notebook access with separate assigned homes and an unallocated user; private Matrix chat and original key recovery; real historical metric/dashboard data and saved Alertmanager silence. Keep Kopia manual, Keycloak account first-use native, the disabled onboarding page out of appliance UI claims, and the Jellyfin hold intact. Do not count a deliberately unavailable surface as passed. Keep higher-strength legacy claims visible and separate. This decision does not admit a VM, service, Android run or a new queue.
+
+**Three choices were not assigned defaults:** (1) require browser calls through Element, or defer; (2) require an alert actually received by a private receiver, or defer; (3) identify the roles authorized to initialize the disposable OpenBao vault and hold separate recovery shares, or defer its initialized UI case. Work independent of those choices may proceed. No automatic unseal and no credential values requested.
+
+## Original decision rationale
 
 1. **People.** Approve named, app-scoped, separately credentialed test people on explicitly opted-in disposable sites: a permitted person, a collaborator or viewer where the workflow requires one, and a signed-in person without access. They do not inherit each other's permissions. Never use a setup admin, a bot or a visitor who simply isn't signed in to stand in for a person. Decide who may grant each membership. Never retrofit a real site.
 2. **What people do.** Approve neutral, invented records for each supported workflow, created through normal product actions once. Recovery reads the same original; it never recreates it. Some workflows need an authorized, one-time commissioning step before any ordinary user can begin (company setup, home automation, private mail, etc.). Keep that separate from the human workflow. Do not automate site terms or legal consent on someone's behalf.
@@ -14,7 +20,7 @@ Readout of 22 committed source-audit handoffs at baseline `f1deca3`, plus the fo
 
 | Service | What is missing or needs a decision |
 |---|---|
-| Wiki.js | No product choice. Attempt 3 produced INSTALL, reboot and restore receipts. The timed offline final review did not finish; no pass claimed, no replay needed. |
+| Wiki.js | No blocker on the pinned handbook case. Attempt 3 [passed independent review](../../docs/appliance-wikijs.md#qualified-appliance-result) using its own INSTALL, reboot and restore receipts. |
 | Seafile | Owner → read-only reader → nonmember journey is already agreed. V4 component preflight passed without starting anything; real sharing/recovery and independent review remain engineering work. |
 | ntfy | Reader UI decision is settled. Approve an app-only reader, a separately signed-in denied person, a write-only publisher, personal tokens, and seven-day retention. No shared reader, staff rights, or stock SPA change. |
 | Jellyfin | Keep native media access on hold. The pinned build has a historical anonymous HTTP 200, not a recorded anonymous body match in the reviewed summary. Engineering should audit retained evidence/provenance; don't qualify on UI hiding or rerun the same build. A reviewed fixed artifact would be needed to lift the existing admission hold. |

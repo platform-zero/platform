@@ -8,6 +8,18 @@
 - Nonmember admission requires an issuer authorization with S256, a state-bound code return, the specific Wiki.js membership 403 and no Wiki.js JWT. In the same context, the discovery entry must lead to login and the known page must be 403 without protected text. This is **not** a denial from inside a wiki session. An additional untouched anonymous context gets its own denial check.
 - An opt-in V3 fresh-site [commissioning policy](../../image/commissioning.md) now defines the three ordinary test actors, in addition to (not instead of) the owner. Verification is not set by policy. Each has a separate read-only mailbox and must redeem real private mail on first use. The host must admit the original subject, recipient, private mail CA/leaf and one message before returning a link to the same browser. `guest_owner_mail.py` checks the wiki recipient/client binding separately from the owner/account-console binding.
 
+## Qualified appliance result
+
+Board attempt **3** at `81869eb2c9fcd0849bc7618d9ae13c4007df682d` passed independent review for `wikijs--workflow--web--browser` on the pinned 40-entry image `fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f`. Its own fresh INSTALL exercised original three-person first use, neutral home, publish/discover/edit, original author history, nonmember and anonymous refusal. No-policy reboot and independent encrypted restore retained the original handbook witness, with stopped-source fencing, settled native initializers, clean shutdown, offline fsck and unchanged source disk/release image. The pinned offline reviewer linked the following phase receipts from that one invocation:
+
+| Phase | SHA-256 |
+|---|---|
+| INSTALL | `5a9f7ffb161ad582763eb44faaf89c29435c5739a450d3874e3734fbd0c51955` |
+| No-policy reboot | `eb316596c7011635cb74abe8393cf6f7a617950daf57548389cd720ebd39617a` |
+| Independent RESTORE | `a69f59a692ff9425061dcc64e3a91c63835f340fef0451c5810dcc8f963c762b` |
+
+Only this scoped handbook case and image are qualified. No prior INSTALL was reused. Later roster changes, other services and Android do not inherit this result.
+
 ## First appliance invocation — STOP, not qualified
 
 One no-effects-admitted invocation on the read-only `4443c9f0…` image booted one fresh no-NIC site. The external Chromium witness admitted the private TLS endpoints, opened the first actor's private mailbox, reached native password change and TOTP setup, and recorded the original enrollment seed under private custody. Its last bounded host stage was **`member-a-enroll`**. There is no verification redemption intent, home/procedure write intent, INSTALL result, reboot check or RESTORE result. The record does **not** say whether Keycloak accepted the TOTP submission or issued a message. No resend, credential retry, site reuse or second VM was performed.
@@ -16,7 +28,7 @@ The v2 runner exited 1 on first use; independent review refused qualification. A
 
 Local case: `/mnt/media/p0-wq.kpbuYjYu/case/` (do not resume). The original public source closure `1ffdf7780c88657add6cf719cfe7c3190b91ef45e0474090683f372e3bc022d2` is retained separately from the site. The follow-up host code observes the status class of the single TOTP POST and the verification-page location, heading and recipient separately. It allows time for Keycloak to update browser history, without changing the required issuer, client or action and without a second POST. All nine isolated browser controls passed, including both a delayed same-document history update after one 2xx POST and a redirect after one 3xx POST. Post-change `check-appliance-browser-case --no-effects` admitted the runner without creating a case directory. Neither check establishes what happened on the stopped site. The next live test must start from a fresh site, not that actor's uncertain enrollment.
 
-## Current candidate — component passed, appliance receipts required
+## Pre-qualification candidate — component passed, appliance receipts still required at that stage
 
 A fresh, loopback-only native fixture using the selected Wiki.js, PostgreSQL, Keycloak, Caddy and Stalwart images completed the stock three-actor browser workflow with private email redemption, phrase-only discovery, one edit, matching history, nonmember refusal and anonymous denial. The runtime can truncate **only the derived `pageTree`**, as required by the pinned navigation rebuild job. The browser distinguishes the literal stock login icon class from protected text. Ten synthetic controls passed separately. This was neither a VM run nor a cold restore. The canonical rebuild (read-only `fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f`) passed `qemu-img check`; its non-image bundle matched the component candidate. Only that image is admitted for the next invocation.
 
