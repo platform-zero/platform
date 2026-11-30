@@ -65,6 +65,7 @@ class Page {
     this.href=this.form();
   }
   locator(selector){const p=this,form={action:this.form(),method:'post',target:'',ownerDocument:{URL:this.href},
+    querySelector:s=>s==='input[type=submit], button[type=submit]'?{form,hasAttribute:()=>false}:null,
     querySelectorAll:s=>[{form,disabled:false,readOnly:false,getClientRects:()=>[1],name:s.match(/name="(.*?)"/)[1],
       set value(v){if(this.name==='username')p.user=v;}}]};
     const at={locator:s=>p.locator(selector+' '+s),first:()=>at,waitFor:async()=>{},count:async()=>1,
