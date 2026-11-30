@@ -117,11 +117,12 @@ async function plankaPhase({phase,browser,root,binding,policy,password,originalP
     const raw=privateRecord(root,'oracle',phase);need(hash(raw)===originalPin,'original INSTALL oracle changed');original=JSON.parse(raw);
     need(original.custody===custody && original.boardId===f.boardId && original.name===name && id(original.cardId),'foreign INSTALL oracle');
   }
+  need(typeof password==='function' && pin(password.pin) && (first || original.delivery===password.pin),'original native password delivery changed');
   const fence=action=>slot(root,phase,action,casePin(b));fence('phase');
   const passwordPins=new Set(),displayNames=new Set();
   async function originalPassword(role){need(['editor','nonmember'].includes(role),'no setup credential');const s=await password(role);
     need(typeof s==='string' && !passwordPins.has(hash(s)),'distinct actor custody');passwordPins.add(hash(s));return s;}
-  let result;
+  let result;const views=[];
   for(const role of ['editor','nonmember','anonymous']){
     const g=guard(phase,role,f);if(original||result)g.bindCard((original||result).cardId);
     await fresh(browser,[ORIGIN],ORIGIN,g.http,async page=>{
@@ -133,13 +134,15 @@ async function plankaPhase({phase,browser,root,binding,policy,password,originalP
         checkBoard(project,await get(page,token,boardPath),f,b,name);await page.goto(ORIGIN+'/boards/'+f.boardId);await text(page,'Board '+name).first().waitFor();
         const cid=first?await create(page,g,token,f,name,(action,m,p,pred)=>{fence(action);g.arm(m,p,pred);}):original.cardId;
         const cp='/api/cards/'+cid;result=oracleOf(await get(page,token,boardPath),(await get(page,token,cp)).item,(await get(page,token,cp+'/comments')).items,f,custody,name);
+        result.delivery=password.pin;
         need(result.cardId===cid && (first || hash(stable(result))===originalPin),'replaced fixture');await ownerView(page,result);
       }else await refusal(page,session,result);
-      g.spent();clean();
+      g.spent();clean();views.push({actorId:f.users[role]??null,boardId:result.boardId,cardId:result.cardId,
+        decision:role==='editor'?'original-in-done':session?'signed-in-refusal':'login-required'});
     });
   }
   // The existing v2 callback pins this original only after the whole phase settles.
   // No alternate path/oracle import, and no new oracle file on no-policy phases.
-  return first ? privateRecord(root,'oracle','install',stable(result)) : originalPin;
+  return {pin:first ? privateRecord(root,'oracle','install',stable(result)) : originalPin,views};
 }
 module.exports={plankaPhase,checkBoard,oracleOf,refusal,payload};

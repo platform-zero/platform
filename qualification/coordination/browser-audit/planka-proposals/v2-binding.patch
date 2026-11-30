@@ -1,6 +1,84 @@
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+@@ -106,11 +106,13 @@
+         }
+         val (adapter, selector) = when (key) {
+             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
++            "planka--workflow--web--browser" -> "planka-browser" to "planka"
+             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
+             else -> error("Unsupported appliance browser definition")
+         }
+         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
+             if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
++            else if (adapter == "planka-browser") setOf("planka-native.py", "guest_planka_host.py", "guest_planka_driver.cjs", "guest_planka_attended.cjs", "guest_planka_custody.cjs", "guest_planka_phase.cjs", "guest_planka_transport.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+             else emptySet()
+         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+         return manifest.cases.single { it.evidenceKey() == key }.also {
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -368,6 +368,7 @@
+     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
+     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+     selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
++                'planka--workflow--web--browser': ('planka', 'planka'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
+                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+@@ -392,6 +393,8 @@
+             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
+     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
+     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
++    if service == 'planka':
++        helpers += ['planka-native.py','guest_planka_host.py','guest_planka_driver.cjs','guest_planka_attended.cjs','guest_planka_custody.cjs','guest_planka_phase.cjs','guest_planka_transport.cjs','guest_multi_origin.cjs','guest_https_relay.py']
+     if service == 'wikijs':
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -2684,6 +2684,17 @@
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
+         "runners/planka-native.py",
++        "runners/guest_planka_host.py",
++        "runners/guest_planka_driver.cjs",
++        "runners/guest_planka_attended.cjs",
++        "runners/guest_https_relay.py",
++        "runners/keykeeper-browser.py",
++        "runners/guest_keycloak_browser.py",
++        "runners/appliance_keycloak_case.py",
++        "runners/guest_multi_origin.cjs",
++        "runners/guest_planka_transport.cjs",
++        "runners/guest_planka_custody.cjs",
++        "runners/guest_planka_phase.cjs",
+         "cases/official-clients.json"
+       ],
+       "journey": "workflow",
 --- a/qualification/runners/appliance_keycloak_case.py
 +++ b/qualification/runners/appliance_keycloak_case.py
-@@ -125,7 +125,23 @@
+@@ -18,8 +18,8 @@
+ from uuid import uuid4
+
+ HOST_CODE = {
+-    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
+-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
++    'test-private-browser-transport.py': '78814722b5610eebef8d0cafd289291e26ff1a267128251c56322c6c203d77bb',
++    'tests/private-browser-transport.sh': '88a354e1a0ae3c17aa457eede52efad0e750f10cd50f439adffa7d664c42c286',
+     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
+ }
+@@ -27,7 +27,10 @@
+ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++PLANKA = 'planka--workflow--web--browser'
++# No reviewed appliance media for this attended case. No CLI or environment override.
++PLANKA_MEDIA = frozenset()
++ORIGINS = {PLANKA: 'https://planka.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+
+
+@@ -125,7 +128,23 @@
                  need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
          self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
@@ -25,7 +103,7 @@
          self.unchanged()
          need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
               and witness not in self.witnesses)
-@@ -137,6 +153,20 @@
+@@ -137,6 +156,20 @@
              extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
          else:
              need(search is None)
@@ -46,17 +124,321 @@
          if self.binding['case']==WIKI:
              need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
              extra['originalHandbookOracleSha256']=wiki
---- a/qualification/cases/manifest.json
-+++ b/qualification/cases/manifest.json
-@@ -2684,6 +2684,11 @@
-       "implementedPhases": ["INSTALL", "RESTORE"],
-       "runnerFiles": [
-         "runners/planka-native.py",
-+        "runners/appliance_keycloak_case.py",
-+        "runners/guest_multi_origin.cjs",
-+        "runners/guest_planka_transport.cjs",
-+        "runners/guest_planka_custody.cjs",
-+        "runners/guest_planka_phase.cjs",
-         "cases/official-clients.json"
-       ],
-       "journey": "workflow",
+@@ -199,11 +232,19 @@
+             b'native anonymous account UI identity disclosure\n': 'anonymous-disclosure'}.get(raw, 'browser-incomplete')
+
+
++def admit_physical_planka_image(image, digest):
++    admission(digest in PLANKA_MEDIA and not image.stat().st_mode & 0o222 and file_sha(image) == digest,
++              'Planka held: reviewed read-only PLANKA1 media required')
++
++
+ def execute(binding, row, paths, verify_case, save, check_only):
+     image, root, browser, module, notice = paths
+     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
++    planka = binding['case'] == PLANKA
++    if planka:
++        admit_physical_planka_image(image, binding['imageSha256'])
+     if wiki:
+         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
+@@ -236,24 +277,24 @@
+         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
+     finally:
+         sys.path.pop(0)
+-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
++    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or planka), wikijs=wiki, planka=planka,
+                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
+                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
+                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
+-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
+-                           shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
+-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
++                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=1800 if planka else (900 if wiki else 300), cold_seconds=7200,
++                           shutdown_seconds=900, no_issuer_trace=planka, settle_within_boot=True)
++    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, planka)).hexdigest()
+     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
+-         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
++         (planka or wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+     if search:
+         tr['admit_search_code']()
+         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
+-    if wiki:
++    if planka or wiki:
+         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
+     if check_only:
+         tr['standalone_image'](image)
+         verify()  # Admission must still describe the exact installed bytes after reading the image.
+-        label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++        label = 'Planka' if planka else ('Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak'))
+         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
+         return
+     case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
+@@ -274,5 +315,5 @@
+         raise
+     need(case.index == 3 and case.pending is None)
+     case.unchanged()
+-    label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++    label = 'Planka' if planka else ('Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak'))
+     print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+--- a/image/test-private-browser-transport.py
++++ b/image/test-private-browser-transport.py
+@@ -225,6 +225,10 @@
+     quiet(['mount', '--bind', fixture, FIXTURE_ALIAS], 'cannot bind the short owner-private fixture path')
+
+
++def planka_code():
++    return runpy.run_path(str(RUNNER.with_name('guest_planka_host.py')))
++
++
+ def runner_command(args, browser, phase):
+     require(re.fullmatch(HEX, args.chromium_sha256.encode('ascii')), 'expected independent Chromium SHA-256')
+     module = args.playwright_module
+@@ -232,6 +236,10 @@
+             'expected a canonical local Playwright directory')
+     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
+             'expected the pinned guest Keycloak browser runner')
++    if getattr(args, 'planka', False):
++        require(phase in PHASES and not (args.wikijs or args.searxng or args.account_ui_readback or args.private_owner_mail), 'mixed Planka case')
++        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_planka_host.py')),SEARCH_PHASE[phase],
++                str(args.run/'planka'),sha(policy(args.planka_notice,planka=True)),str(module),str(browser),args.chromium_sha256]
+     if getattr(args, 'wikijs', False):
+         require(phase in PHASES and not args.account_ui_readback and not args.searxng, 'mixed wiki case authorities')
+         return ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],
+@@ -444,7 +452,7 @@
+             await asyncio.wait_for(self.tx.wait_closed(), 5)
+
+
+-def namespace_setup(work, outer_net, mail=False):
++def namespace_setup(work, outer_net, mail=False, planka=False):
+     require(os.getuid() == 0 and os.readlink('/proc/self/ns/net') != outer_net and os.getpid() == 1,
+             'refusing to set up a listener outside its private PID/network namespace')
+     links = json.loads(quiet(['ip', '-j', 'link'], 'cannot inspect namespace links', capture=True))
+@@ -453,7 +461,8 @@
+     # Non-root runner, with no ambient capabilities, can connect to loopback:443.
+     Path('/proc/sys/net/ipv4/ip_unprivileged_port_start').write_text('443\n')
+     mail_alias = ' mail' if mail else ''
+-    private_file(work / 'hosts', f'127.0.0.1 localhost {HOST}{mail_alias}\n::1 localhost\n'.encode())
++    host = 'planka.p0.home.arpa' if planka else HOST
++    private_file(work / 'hosts', f'127.0.0.1 localhost {host}{mail_alias}\n::1 localhost\n'.encode())
+     private_file(work / 'nsswitch', b'passwd: files\ngroup: files\nhosts: files\n')
+     for source, target in (('hosts', '/etc/hosts'), ('nsswitch', '/etc/nsswitch.conf')):
+         quiet(['mount', '--bind', work / source, target], 'cannot install private name resolution')
+@@ -492,7 +501,10 @@
+
+
+ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
+-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
++                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, planka=False):
++    if planka:
++        require(not (wikijs or searxng or owner_delivery) and phase in PHASES and custody_root is not None and
++                command[:6]==['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_planka_host.py')),SEARCH_PHASE[phase],str(custody_root/'planka'),policy_sha] and len(command)==9 and command[7]==str(browser), 'foreign Planka worker')
+     if wikijs:
+         require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
+                 command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
+@@ -502,7 +514,8 @@
+         search_command(custody_root, phase, command, 'run')  # before accepting credentials
+     require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+             'owner delivery requires strict first use on the private search route')
+-    namespace_setup(work, outer_net, owner_delivery or (wikijs and phase=='first-use'))
++    if planka: namespace_setup(work, outer_net, planka=True)
++    else: namespace_setup(work, outer_net, owner_delivery or (wikijs and phase=='first-use'))
+     rx, tx = await connect(work / 'browser.sock', boot_budget)
+     bridge = Bridge(rx, tx)
+     receiver = runner_wait = None
+@@ -512,17 +525,20 @@
+             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
+         except (TimeoutError, asyncio.IncompleteReadError):
+             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
+-        if wikijs:
+-            require((op,sid)==((b'W' if phase=='first-use' else b'X'),0), 'foreign wiki handoff')
++        if wikijs or planka:
++            require((op,sid)==((b'B' if planka else (b'W' if phase=='first-use' else b'X')),0), 'foreign service handoff')
+             async with AsyncExitStack() as servers:
+                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
+-                if phase=='first-use':
++                if wikijs and phase=='first-use':
+                     await servers.enter_async_context(await asyncio.start_server(lambda r,w:bridge.accept(r,w,b'M'),LOOP,2993,limit=CHUNK*2))
+                 receiver=asyncio.create_task(bridge.receive())
+-                proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=runner_env(work,browser),stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
++                env=runner_env(work,browser)
++                if planka:
++                    for k in ('P0_BROWSER_URL','P0_BROWSER_LOGIN','P0_BROWSER_FIXTURE'): env.pop(k)
++                proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=env,stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                 runner_wait=asyncio.create_task(proc.communicate(data));del data
+                 done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
+-                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private wiki runner stopped')
++                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private service worker stopped')
+                 runner_wait.result()
+             return
+         require(op == HANDOFF[phase] and sid == 0, 'unexpected guest handoff kind')
+@@ -624,7 +640,10 @@
+     return sha(result)
+
+
+-def policy(notice, owner_mail=False, wiki=False):
++def policy(notice, owner_mail=False, wiki=False, planka=False):
++    if planka:
++        require(not (owner_mail or wiki),'mixed commissioning profiles')
++        return planka_code()['policy'](notice)
+     with notice.open('rb') as source:
+         content = source.read(2049).decode('utf-8')
+     require(len(content.encode()) <= 2048 and content.strip() and
+@@ -843,7 +862,10 @@
+     searxng = getattr(args, 'searxng', False)
+     account_ui = getattr(args, 'account_ui_readback', False)
+     wiki = getattr(args, 'wikijs', False)
+-    if wiki:
++    planka = getattr(args,'planka',False)
++    if planka:
++        pk=planka_code(); require(case is not None and case.binding['case']==pk['KEY'] and not (wiki or searxng or owner_mail or account_ui) and root_hash==case.image_sha and policy_sha==case.binding['policySha256'],'wrong Planka source')
++    elif wiki:
+         require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
+         wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
+     elif case is not None:
+@@ -861,6 +883,7 @@
+                     recovery.mkdir(mode=0o700, exist_ok=False)
+                     recovery.chmod(0o700)
+                 disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
++            if planka: pk['prepare'](case,work,phase,commission)
+             command = runner_command(args, browser, phase)
+             phase_dir = work / phase
+             phase_dir.mkdir(mode=0o700)
+@@ -868,11 +891,17 @@
+                 require(prior == fixture_fingerprints(work, PHASES[:index]), 'original fixture changed before boot')
+             if search_prior is not None:
+                 require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed before boot')
+-            witness_fresh(work / 'keycloak', phase)
++            if not planka: witness_fresh(work / 'keycloak', phase)
+             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
+             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
+                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
++            if planka:
++                oracle,witness=pk['checked'](work/'planka',SEARCH_PHASE[phase]); sitepin=sha(private_read(work/'site-custody.json'))
++                require(file_identity(image)==root_id,'release changed')
++                if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'original source changed')
++                case.completed(phase,sitepin,witness,source_hash if phase=='restore' else None,planka=oracle)
++                continue
+             if wiki:
+                 current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
+                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
+@@ -919,6 +948,8 @@
+             raise TransportError(f'{phase}: {exc}') from None
+         except Exception:
+             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
++    if planka:
++        print('Completed scoped Planka browser lifecycle.'); return
+     if wiki:
+         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
+     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
+@@ -963,7 +994,7 @@
+             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
+             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
+     standalone_image(image)
+-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
++    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False),getattr(args,'planka',False))
+     before = file_identity(image)
+     work.mkdir(mode=0o700)
+     work.chmod(0o700)  # clear inherited setgid
+@@ -1003,6 +1034,7 @@
+         if searxng:
+             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
+         observer_args += (phase, policy_sha, observer_seconds)
++        if getattr(args,'planka',False): observer_args += ('planka',)
+         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
+         if searxng:
+             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
+@@ -1018,6 +1050,7 @@
+           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
+     if phase != 'legacy':
+         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
++        if getattr(args,'planka',False): ns += ['--planka']
+         if getattr(args,'wikijs',False): ns += ['--wikijs']
+         if searxng:
+             ns += ['--searxng']
+@@ -1091,6 +1124,8 @@
+             if command[:1] == ['--cycle-phase']:
+                 root, phase, policy_sha, *command = command[1:]
+                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
++                if command[:1] == ['--planka']:
++                    options['planka']=True; command=command[1:]
+                 if command[:1] == ['--wikijs']:
+                     options['wikijs']=True; command=command[1:]
+                 if command[:1] == ['--searxng']:
+--- a/image/tests/private-browser-transport.sh
++++ b/image/tests/private-browser-transport.sh
+@@ -12,7 +12,7 @@
+     trace=yes
+     set -- "${@:1:$#-1}"
+ fi
+-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
++[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == planka || $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+ phase=${3:-legacy}
+ op=H
+ if (( $# >= 5 )); then
+@@ -224,6 +224,15 @@
+     printf '\nP0-BROWSER issuer-v1 sample %s %s %s %s %s %s %s %s %s\n' \
+         "$1" "$prepare" "$images" "$initializers" "$caddy" "$network" "$tls" "$http" "$kc" > /dev/ttyS0
+ }
++if [[ ${6:-} == planka ]]; then
++    [[ $phase != legacy && $(/usr/libexec/p0/site-commission value "$site" planka-manual-roster) == manual ]]
++    host=planka.p0.home.arpa; ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
++    until [[ -c $port && -s $ca ]] && timeout 5 systemctl is-active --quiet p0v3-vm-planka.service &&
++        ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-planka-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy) && private_ipv4 "$ip" &&
++        timeout 8 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null; do
++        (( SECONDS < deadline )) || exit 1; sleep 1
++    done
++else
+ mark issuer
+ sample_at=$((SECONDS + 60))
+ # Short budgets can sample before 60s, but never extend the issuer deadline.
+@@ -246,12 +255,13 @@
+     sleep 1
+ done
+ mark subject
+-chmod 0600 -- "$port"
+ [[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
+ hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
+ [[ $hex =~ ^[a-f0-9]{32}$ ]]
+ variant=$(( (16#${hex:16:1} & 3) | 8 ))
+ printf -v subject '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
++fi
++chmod 0600 -- "$port"
+ if [[ $phase != legacy ]]; then
+     mark custody
+     imported=${CREDENTIALS_DIRECTORY:?}/p0-commission-v1
+@@ -283,7 +293,11 @@
+ fi
+ mark handoff
+ public_pins=()
+-if [[ ${6:-} == wikijs ]]; then
++if [[ ${6:-} == planka ]]; then
++    # One exact verified app leaf/CA and nonsecret original site/policy binding. No user slot, token or mail.
++    op=B; planka_phase=$phase; [[ $phase != first-use ]] || planka_phase=install
++    { printf '%s\n' "$planka_phase" "$site_id" "$policy_hash" "$leaf"; cat "$ca"; } > "$private/handoff"
++elif [[ ${6:-} == wikijs ]]; then
+     [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
+     for service in wikijs mail; do
+         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+@@ -438,7 +452,7 @@
+ my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
+ my $wiki = $kind eq 'W' || $kind eq 'X';
+ if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
+-my $expected_prefix = $wiki ? qr/(?!)/ : ($prefix{$kind} or die);
++my $expected_prefix = ($wiki || $kind eq 'B') ? qr/(?!)/ : ($prefix{$kind} or die);
+ open my $wire, '+<:raw', $port or die;
+ my $chunk = 16384;
+ sub emit {
+@@ -468,7 +482,8 @@
+     my $data = do {local $/; <$in>};
+     die unless defined($data) && length($data) <= $chunk;
+     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
+-    if ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
++    if ($kind eq 'B') { die unless !defined($public_pins) && $data =~ /\A(?:install|reboot|restore)\n[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){2}$cert\z/; }
++    elsif ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
+     else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
+     emit($kind, 0, $data);
+ }

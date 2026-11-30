@@ -354,6 +354,12 @@ def execute(request, playwright_factory=None, native_factory=None):
             driver.stop()
 
 
+def execute_appliance_browser(binding, row, paths, verify, save_case, check_only):
+    require(binding['case'] == 'planka--workflow--web--browser', 'Foreign appliance case')
+    host = runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))
+    return host['execute'](binding, row, paths, verify, save_case, check_only)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--request', required=True)

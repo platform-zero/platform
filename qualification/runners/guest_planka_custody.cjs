@@ -137,4 +137,4 @@ function requireManual(root,b,custody) {
   const p=casePin(b);for(const step of ['manual-start',...manualSteps])slot(root,'install',step,p,true);
   slot(root,'install','manual-complete',custody,true);
 }
-module.exports={ORIGIN,need,pin,id,hash,exact,fromPolicy,termsMessage,boardMessage,verifyDecisions,slot,casePin,privateRecord,manualInstall,requireManual};
+module.exports={ORIGIN,need,pin,id,hash,exact,fromPolicy,termsMessage,boardMessage,verifySignature,verifyDecisions,slot,casePin,privateRecord,manualInstall,requireManual};

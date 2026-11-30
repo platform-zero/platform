@@ -19,8 +19,8 @@ class PlankaProposals(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(prefix='planka-source-')
         self.addCleanup(scratch.cleanup)
         self.tmp = Path(scratch.name)
-        for path in ['image/commission-policy.py', 'image/guest/site-commission.sh',
-                     'qualification/runners/appliance_keycloak_case.py', 'qualification/cases/manifest.json']:
+        paths = {line[6:] for p in PROPOSALS.glob('*.patch') for line in p.read_text().splitlines() if line.startswith('--- a/')}
+        for path in sorted(paths):
             dest = self.tmp / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / path, dest)
@@ -48,11 +48,18 @@ class PlankaProposals(unittest.TestCase):
             self.assertNotEqual(subprocess.run(cmd + invalid + [str(output)], capture_output=True).returncode, 0)
             self.assertFalse(output.exists())
         subprocess.run(['bash', '-n', str(self.tmp / 'image/guest/site-commission.sh')], check=True)
+        policy = runpy.run_path(str(ROOT/'qualification/runners/guest_planka_host.py'))['policy']
+        raw=(self.tmp/'PLANKA1').read_bytes().replace(b'specowner',b'labowner').replace(b'example.invalid',b'p0.invalid').replace(b'not-accepted',b'accept-notice')
+        p=self.tmp/'host-policy';p.write_bytes(raw);p.chmod(0o600);self.assertEqual(policy(p),raw)
+        for wrong in (raw.replace(b'PLANKA1',b'V5'),raw.replace(b'PLANKA1',b'UNKNOWN1'),raw+b'wiki-nonmember=specvisitor\n'):
+            p.write_bytes(wrong)
+            with self.assertRaises(ValueError): policy(p)
 
     def test_existing_gate_stays_closed_and_binds_its_own_phase_inputs(self):
         source = runpy.run_path(str(self.tmp / 'qualification/runners/appliance_keycloak_case.py'))
         key = 'planka--workflow--web--browser'
-        self.assertNotIn(key, source['ORIGINS'])
+        self.assertEqual(source['ORIGINS'][key], 'https://planka.p0.home.arpa/')
+        self.assertFalse(source['PLANKA_MEDIA'])
         c = object.__new__(source['Case'])  # Exercise input derivation only. No claim/begin/result or receipt.
         c.unchanged = lambda: None
         c.root, c.id, c.index, c.pending = self.tmp, 'test-id', 0, 'test'
