@@ -25,7 +25,13 @@ Keep the Jellyfin lane blocked on the current v12.4 selection; do not allocate a
 
 Eight in-memory controls at lane revision `0126eca` passed in a network-isolated test run. Their stock Web observation, adapter-issued decision, and independently required native evidence are distinct. No product, real browser, or appliance was exercised by those controls; no Jellyfin runner was added to live dispatch.
 
-## ntfy admission hold
+## ntfy: resume the shipped reader suite; keep stock SPA admission on hold
+
+The selected appliance browser journey is the GROUP-protected **Private notifications → Read cached messages** page that `GuestIngressInputs.ntfy` serves from `CanonicalFreshNtfySource.browserPage` and `browserScript`. This is a product interface, not an impersonation of the upstream SPA. The existing ntfy worker may fix its lane-local Playwright suite and run lightweight offline controls against this surface. No appliance board resume, product/permission changes, component launch, or queue entry follows this decision.
+
+Retain a journaled single INSTALL publication; prove the intended subscriber sees the original retained event on the page after genuine sign-in, a different admitted human with their own valid but unauthorized native token gets a real native topic refusal, and an untouched anonymous context gets the separate edge refusal. Bind event ID, topic, content, creation time and expiry to the INSTALL oracle; later boots read the same unexpired event with no publisher grant, new publication, or ACL repair. No stock Subscribe dialog, invented endpoint, test-issued positive read, shared token, or new privileged role. Preserve personal-token custody and the shipped per-hop header boundaries. A canonical least-privilege actor fixture and explicit retention are still prerequisites, not authorized changes. Report them separately from suite defects and live evidence gaps.
+
+**Separate upstream SPA compatibility claim (unchanged):**
 
 Keep the stock-browser case blocked on the selected v2.35.0. Lane `8305081` reviewed the stock Web assets embedded in the pinned ELF (`573de72b…`): cached polling exists, but no supported per-user subscription mode satisfying credential safety and read-only recovery was identified. A browser-managed Basic challenge is not an approved fix. The appliance's protected manual poll page is not stock Web; an anonymous edge refusal is not a signed-in native ACL denial. Do not expose the stock credential path, commission a roster, relax guards, or dispatch this pin on the strength of the 13 synthetic controls. Reconsider on a separately selected, reviewed client/transport that can meet these requirements, not another attempt against the current site or release.
 
