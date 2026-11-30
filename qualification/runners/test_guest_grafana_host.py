@@ -37,7 +37,7 @@ class HostCustody(unittest.TestCase):
         pipe = SimpleNamespace(send=self.sent.append, receive=lambda timeout:next(messages))
         with self.assertRaisesRegex(ValueError,'no replay'):
             g.exchange(**({'identity':self.identity,'mail':None,'pipe':pipe,'phase':'restore','root':Path('/never-opened'),
-                         'site':self.site,'native':self.native,'actors':self.actors,'source_pin':self.held,'projection_pin':self.projection_pin}|overrides))
+                         'site':self.site,'native':self.native,'predecessor':self.source['oracle']['history'],'actors':self.actors,'source_pin':self.held,'projection_pin':self.projection_pin}|overrides))
 
     def test_changed_native_subject_or_endpoint_projection_stops_before_grant(self):
         foreign = deepcopy(self.actors); foreign['maintainer']['subject'] = '11111111-4321-4321-baaa-111111111111'

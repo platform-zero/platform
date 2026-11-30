@@ -65,18 +65,18 @@ def sequence(phase):
     return [item for group in first for item in group] + [(r,{op}) for r in ROLES for op in LOGIN]
 
 
-def exchange(*, identity, mail, pipe, phase, root, site, actors, native, projection_pin, initial=None, source_pin=None):
+def exchange(*, identity, mail, pipe, phase, root, site, actors, native, projection_pin, predecessor, initial=None, source_pin=None):
     """initial: install-only protected issuer/mail inputs, never available on recovery.
     source_pin: independent INSTALL-private bundle sha from the admitted v2 owner.
     Returns a private commitment, not an appliance result or authorization to run.
     """
     try:
-        return _exchange(identity, mail, pipe, phase, root, site, actors, native, initial, source_pin, projection_pin)
+        return _exchange(identity, mail, pipe, phase, root, site, actors, native, initial, source_pin, projection_pin, predecessor)
     except Exception:
         raise ValueError('Grafana private phase uncertain; no replay') from None
 
 
-def _exchange(identity, mail, pipe, phase, root, site, actors, native, initial, source_pin, projection_pin):
+def _exchange(identity, mail, pipe, phase, root, site, actors, native, initial, source_pin, projection_pin, predecessor):
     need(hex32(projection_pin))
     first = phase == 'install'
     steps = sequence(phase)
@@ -98,7 +98,7 @@ def _exchange(identity, mail, pipe, phase, root, site, actors, native, initial, 
         original = None
         if not first:
             raw = identity.private(fd, 'grafana-source.private'); need(sha(raw) == source_pin)
-            held = identity.read_json(raw); original = held['oracle']; check_oracle(original,binding)
+            held = identity.read_json(raw); original = held['oracle']; check_oracle(original,binding); need(original['history'] == predecessor)
             need(held['projectionSha256'] == projection_pin and held['binding'] == original['binding'] == binding and
                  set(held['credentialPins']) == set(ROLES))
         secrets_for = {r:{} for r in ROLES}
@@ -109,7 +109,7 @@ def _exchange(identity, mail, pipe, phase, root, site, actors, native, initial, 
                      re.fullmatch(identity.SEED, data['seed']) and sha(data['password'].encode()) == original['issuerPins'][r]); secrets_for[r] = data
         anchor = save(f'grafana-{phase}-host.intent', {'binding':binding,'projectionSha256':projection_pin,'original':source_pin,'phase':phase})
         pipe.send({'phase':phase,'site':site,'actors':actors,'original':original,'originalPin':pin(original) if original else None,
-                   'journalRoot':str(root) if first else None})
+                   'journalRoot':str(root) if first else None, 'predecessor':predecessor})
         seen = set(); boxes = {}; otp_step = {}
         for r, allowed in steps:
             msg = pipe.receive(timeout=120); op = msg.get('grant')
@@ -141,7 +141,7 @@ def _exchange(identity, mail, pipe, phase, root, site, actors, native, initial, 
             pipe.send({'value':value})
         packet = pipe.receive(timeout=180); need(set(packet) == {'oracle'}); current = packet['oracle']
         check_oracle(current,binding)
-        need(current['issuerPins'] == {r:sha(secrets_for[r]['password'].encode()) for r in ROLES} and
+        need(current['history'] == predecessor and current['issuerPins'] == {r:sha(secrets_for[r]['password'].encode()) for r in ROLES} and
              (first or pin(current) == pin(original)))
         if first:
             return save('grafana-source.private', {'binding':binding,'projectionSha256':projection_pin,'oracle':current,'credentialPins':{r:pin(secrets_for[r]) for r in ROLES}})
@@ -149,7 +149,7 @@ def _exchange(identity, mail, pipe, phase, root, site, actors, native, initial, 
 
 
 def guest_phase(*, identity, relay, mail, projection, projection_pin, authorities, module, elf, elf_sha,
-                phase, root, native, initial=None, source_pin=None):
+                phase, root, native, predecessor, initial=None, source_pin=None):
     """For the existing v2 worker *after* durable intent, independent site pin and lease.
     No manifest admission, arbitrary hosts, new TLS exception or VM transport here.
     """
@@ -177,7 +177,7 @@ def guest_phase(*, identity, relay, mail, projection, projection_pin, authoritie
                     for db in dbs: identity.local_command('/usr/bin/certutil','-A','-d',f'sql:{db}','-n',ca.stem,'-t','C,,','-i',ca)
                 with relay.driver(identity, script, module, elf, 'journey') as pipe:
                     result = exchange(identity=identity,mail=mail,pipe=pipe,phase=phase,root=root,site=projection['site'],actors=projection['actors'],
-                                      native=native,projection_pin=projection_pin,initial=initial,source_pin=source_pin)
+                                      native=native,projection_pin=projection_pin,predecessor=predecessor,initial=initial,source_pin=source_pin)
                 return result
     except Exception:
         raise ValueError('Grafana private guest handoff refused; no replay') from None

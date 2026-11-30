@@ -72,7 +72,7 @@ async function nativeLogin(page,g,role,a,grant){const r=await page.goto(C.LOGIN,
     !r.request().redirectedFrom() && r.request().method()==='POST'),page.getByRole('button',{name:/^(?:log in|sign in)$/i}).click()]);
   need(reply.status()===200);await profile(page,role,a);}
 async function panel(page,g,m,history){await page.goto(C.APP+g.view,{waitUntil:'domcontentloaded'});
-  await page.getByText(m.title,{exact:true}).first.waitFor({state:'visible'});
+  await page.getByText(m.title,{exact:true}).first().waitFor({state:'visible'});
   // Never take an unrelated table from a drawer, nav or another panel. These
   // scoped stock panel selectors/accessible names still need a 13.3 DOM witness.
   const panel=page.locator('main [data-panelid="1"], main [data-testid="data-testid Panel container"], '+
@@ -85,11 +85,11 @@ async function denial(page,a){const target=C.APP+'/dashboard/new',r=await page.g
   await page.getByRole('main').getByText(/^(?:access denied|permission denied|you do not have permission to create dashboards?)[.!]?$/i).waitFor({state:'visible'});
   need(page.url()===target && r.status()===200 && !r.request().redirectedFrom() && await page.getByRole('navigation').first().isVisible() && !await page.getByRole('button',{name:/^save dashboard$/i}).count());
   await profile(page,'viewer',a);}
-async function grafanaPhase({browser,phase,site,actors,original,originalPin,journalRoot,custody}){
+async function grafanaPhase({browser,phase,site,actors,original,originalPin,journalRoot,predecessor,custody}){
   let stage='inputs',log;try{const b=C.input({phase,site,actors,original,originalPin,journalRoot}),first=phase==='install';
     need(typeof custody==='function' && browser.contexts().length===0);const m=C.model(b);
-    const at=first?Math.floor((Date.now()/1000-90)/60)*60:original.history.at;
-    const issuerPins={};let history=original?.history,id=original?.id,datasourceId=original?.datasourceId,dashboardSha256=original?.dashboardSha256;
+    const at=predecessor.at;C.windowAt(at);need(C.keys(predecessor,['at','value','scrape']) && (first || C.pin(predecessor)===C.pin(original.history)));
+    const issuerPins={};const history=predecessor;let id=original?.id,datasourceId=original?.datasourceId,dashboardSha256=original?.dashboardSha256;
     if(first){log=journal(journalRoot,phase,'content');for(const role of C.roles){stage=role+'-first-use';const actor=actors[role],setup=enrollment();
       const g=gate({role,phase,actor,model:m,at,setup});log.spend('enroll-'+role,b);
       issuerPins[role]=await fresh(browser,origins,C.AUTH,g.policy,async page=>{const h=await edge(page,g,actor,(k,v)=>custody(role,k,v),setup);g.done();return h;});}}
@@ -100,7 +100,7 @@ async function grafanaPhase({browser,phase,site,actors,original,originalPin,jour
         const ds=g.bindDatasource(await localJSON(page,'/api/datasources/uid/p0-prometheus'));
         if(datasourceId)need(ds===datasourceId);else datasourceId=ds;
         const [v,t]=C.queries(at);
-        const s=C.sample(at,await localJSON(page,v),await localJSON(page,t));if(history)need(C.pin(history)===C.pin(s));else history=s;
+        const s=C.sample(at,await localJSON(page,v),await localJSON(page,t));need(C.pin(history)===C.pin(s));
         if(first && role==='maintainer'){stage='create-dashboard';log.spend('create-dashboard',C.pin([b,m,s]));
           const ack=await localJSON(page,'/api/dashboards/db',g.armSave());need(ack.status==='success' && ack.uid===m.uid && C.pos(ack.id) && ack.version===1);id=ack.id;}
         stage=role+'-dashboard';const current=C.stored(role,m,id,await localJSON(page,g.byUid),actors.maintainer.login);
@@ -112,4 +112,4 @@ async function grafanaPhase({browser,phase,site,actors,original,originalPin,jour
     const oracle={binding:b,uid:m.uid,id,datasourceId,dashboardSha256,issuerPins,history};need(browser.contexts().length===0 && (first || C.pin(oracle)===originalPin));
     return oracle; // private v2 host pipe only; never a qualification result
   }catch(_){throw Error('grafana-'+stage);}finally{log?.close();}}
-module.exports={grafanaPhase,journal};
+module.exports={origins,grafanaPhase,journal};

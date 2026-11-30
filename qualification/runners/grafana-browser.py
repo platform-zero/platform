@@ -315,6 +315,13 @@ def execute(request, browser_factory=None):
                           'grafana-original-browser.json': digest}}
 
 
+def execute_appliance_browser(*args):
+    # Same scoped v2 gate, not the legacy QClient predecessor or a standalone launcher.
+    import runpy
+    require(args[0]['case'] == 'grafana--workflow--web--browser', 'Foreign appliance selection')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
+
+
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--request', required=True); parser.add_argument('--result', required=True)
     args = parser.parse_args()

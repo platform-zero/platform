@@ -15,7 +15,7 @@ async function main(){const [modulePath,elf,mode]=process.argv.slice(2);
     await fresh(browser,[origin],origin,(u,m)=>u.href===origin+'/' && m==='GET',async page=>{let denied=false;
       try{await page.goto(origin+'/');}catch(e){denied=e.message.includes('net::ERR_CERT_AUTHORITY_INVALID');}need(denied);});}}
     finally{await browser.close();}send({untrusted:origins});return;}
-  const packet=await recv();need(C.keys(packet,['phase','site','actors','original','originalPin','journalRoot']));C.input(packet);
+  const packet=await recv();need(C.keys(packet,['phase','site','actors','original','originalPin','journalRoot','predecessor']));C.input(packet);
   const browser=await launch(modulePath,elf,origins);let oracle;
   try{oracle=await grafanaPhase({...packet,browser,custody:async(role,grant,detail={})=>{send({role,grant,...detail});
     const answer=await recv();need(C.keys(answer,['value']));return answer.value;}});}finally{await browser.close();}
