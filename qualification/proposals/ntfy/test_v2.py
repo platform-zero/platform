@@ -1,0 +1,71 @@
+"""Exercise appliance_browser -> execute -> cycle -> selected command -> worker.
+Only in the disposable copy. No VM, disk image, legal acceptance or case data.
+Substitute external release inventory, capacity, boot, storage and wire/DOM I/O.
+All emulator-side files live in the TemporaryDirectory and are destroyed.
+"""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+import zlib
+
+from test_host import ExternalModel,packet,route,SID
+import guest_ntfy_host as h
+
+HERE=Path(__file__).resolve().parent; Q=HERE.parent; KEY='ntfy--workflow--web--browser'
+
+
+class V2(unittest.TestCase):
+    def test_v2(self):
+        os.umask(0o077)
+        with tempfile.TemporaryDirectory(dir='/var/tmp',prefix='ntfy-source-') as tmp:
+            d=Path(tmp);root=d/'case';pw=d/'node_modules/playwright';browser=d/'model';image=d/'inventory';notice=d/'policy'
+            image.write_bytes(b'not an image');image.chmod(0o400);browser.write_bytes(b'not Chromium');browser.chmod(0o700)
+            for m in (pw,pw.parent/'playwright-core'):m.mkdir(parents=True);(m/'package.json').write_text('{}')
+            # Explicit non-consent. This record cannot commission the full graph;
+            # no system under test may rewrite it or interpret it as acceptance.
+            notice.write_bytes(b'P0-COMMISSION-NTFY1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=not-accepted\nowner-mail=private-delivery\nntfy-subscriber=ntfyreader\nntfy-visitor=ntfyvisitor\nSource control only.\n')
+            manifest=(Q/'cases/manifest.json').read_bytes();doc=json.loads(manifest);row=next(r for r in doc['cases'] if r['serviceId']=='ntfy' and r['variant']=='BROWSER')
+            files=sorted({row['runner'],row['adapter'],*row['runnerFiles']});pins=h.sha(''.join(f'{n}\t{h.sha((Q/n).read_bytes())}\n' for n in files).encode())
+            real=runpy.run_path;entry=real(str(Q/'scripts/qualified-runner.py'))['appliance_browser'];ap=real(str(HERE/'appliance_keycloak_case.py'))
+            imagepin=h.sha(image.read_bytes());brpin=h.sha(browser.read_bytes());args=[KEY,h.sha(manifest),pins,str(image),imagepin,str(root),str(browser),brpin,str(pw),str(notice)]
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(ValueError):entry(['--check-appliance-browser',*args,'--no-effects'])
+            self.assertFalse(root.exists());calls=[];ext=ExternalModel()
+            def load(path,*a,**kw):
+                module=real(path,*a,**kw);name=Path(path).name
+                if name=='guest_ntfy_host.py':module['REVIEWED']={imagepin:route} # external independent inventory only in THIS source-copy process
+                if name=='appliance_keycloak_case.py':module['execute'].__globals__['PW_TREE']=ap['playwright_tree'](pw)
+                if name=='cold-site.py':module['check_site']=lambda fd:self.assertEqual(os.pread(fd,16,0),b'synthetic volume') # not a real ext4 envelope
+                if name=='test-private-browser-transport.py':
+                    glob=module['cycle'].__globals__
+                    def boot(args,image,browser,phase_dir,disk,uuid,commission,command,*,phase,custody_root,policy_sha):
+                        self.assertEqual(commission,notice.read_bytes() if phase=='first-use' else None)
+                        self.assertEqual(disk.name,'restored.raw' if phase=='restore' else 'site.raw');self.assertEqual(command[:3],['/usr/bin/python3','-IB',str(HERE/'guest_ntfy_host.py')]);self.assertEqual(command[5:7],[policy_sha,route]);self.assertEqual(command[9:],[str(pw),str(browser),brpin]);calls.append(phase)
+                        p=packet(command[3],Path(command[4]));self.assertEqual(p['policy'],policy_sha)
+                        wire=SimpleNamespace(buffer=io.BytesIO(zlib.compress(h.raw(p))))
+                        with patch.object(h,'External',return_value=ext),patch.object(h.sys,'argv',command[2:]),patch.object(h.sys,'stdin',wire):h.main()
+                    def copy_disk(w,s,seconds):
+                        restored=w/'restored.raw';shutil.copyfile(s,restored);return restored,glob['file_identity'](s),glob['digest'](s)
+                    glob['run_phase']=boot;glob['cold_copy']=copy_disk
+                    def start(args,cmd,*,case):
+                        # Replace QEMU allocator/launcher, not pre/postflight cycle, fence, Case or service worker.
+                        work=args.run;work.mkdir();disk=work/'site.raw';disk.write_bytes(b'synthetic volume')
+                        module['cycle'](args,image,browser,work,disk,SID,module['policy'](notice,ntfy=True),case=case)
+                    module['launch']=start
+                return module
+            with patch.object(runpy,'run_path',load),patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=1<<40)),contextlib.redirect_stdout(io.StringIO()):
+                entry(['--execute-appliance-browser',*args,'--use-original-ntfy1-policy'])
+            self.assertEqual(calls,['first-use','reboot','restore']);i=json.loads(h.read(root/'install-result.json'));r=json.loads(h.read(root/'restore-result.json'))
+            self.assertEqual(i['originalNtfyOracleSha256'],r['originalNtfyOracleSha256']);self.assertEqual(r['sourceInstallSha256'],h.sha(h.read(root/'install-result.json')))
+            self.assertEqual(notice.read_bytes().splitlines()[3],b'qbittorrent=not-accepted')
+
+
+if __name__=='__main__':unittest.main()

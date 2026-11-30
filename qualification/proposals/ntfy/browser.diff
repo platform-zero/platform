@@ -1,0 +1,43 @@
+--- a/qualification/runners/guest_ntfy_edge.cjs
++++ b/qualification/runners/guest_ntfy_edge.cjs
+@@ -5,7 +5,7 @@
+ const AUTH='https://auth.p0.home.arpa', EDGE='https://keycloak-auth.p0.home.arpa';
+ const HOME=APP+'/', CALLBACK=EDGE+'/oauth2/callback', GROUP=EDGE+'/oauth2/auth';
+ const POLL=APP+'/'+TOPIC+'/json?poll=1', SCRIPT=APP+'/p0-ntfy-client.js';
+-const ROSTER=Object.freeze({subscriber:'labowner',nonsubscriber:'ntfyvisitor'});
++const ROSTER=Object.freeze({subscriber:'ntfyreader',nonsubscriber:'ntfyvisitor'});
+ function guard(role){
+     need(Object.hasOwn(ROSTER,role) || role==='anonymous','unknown-actor');
+     let phase='entry',state,form,posts=0,tokenPin;
+@@ -82,8 +82,7 @@
+     const sent=(await r.request().headerValue('cookie')??'').split(';').map(s=>s.trim()).filter(s=>s.startsWith('_p0v3_edge='));
+     need(sent.length===1 && sent[0]==='_p0v3_edge='+cookies[0].value,'group-cookie-binding');
+     const groups=(await r.headerValue('x-auth-request-groups')??'').split(',').map(s=>s.trim());
+-    const originalGroup=groups.some(s=>['admins','operators'].includes(s));
+-    need(role==='subscriber' ? originalGroup || groups.includes('ntfyweb') : groups.includes('ntfyweb') && !originalGroup,'group-admission');
++    need(groups.length===1 && groups[0]==='ntfyweb','group-admission');
+     return sha(cookies[0].value); // memory only, same admitted session on the page's poll
+ }
+ async function groupLogin(page,role,custody,g){
+--- a/qualification/runners/test_guest_ntfy_fixture.cjs
++++ b/qualification/runners/test_guest_ntfy_fixture.cjs
+@@ -66,8 +66,8 @@
+         this.href=url;
+         if(url===GROUP){this.proofs++;return this.response(url,this.proofs===2 && this.opt.expiredGroup?401:202,'','document',{cookie:'_p0v3_edge=synthetic-'+this.role},
+             {'x-auth-request-user':this.opt.wrongSubject===this.role?subject.subscriber:subject[this.role],
+-             'x-auth-request-preferred-username':this.role==='subscriber'?'labowner':'ntfyvisitor',
+-             'x-auth-request-groups':this.role==='subscriber'?'operators':this.opt.broadGroup?'operators':'ntfyweb'});}
++             'x-auth-request-preferred-username':this.role==='subscriber'?'ntfyreader':'ntfyvisitor',
++             'x-auth-request-groups':this.role==='nonsubscriber' && this.opt.broadGroup?'operators,ntfyweb':'ntfyweb'});}
+         if(url===POLL)return this.response(url,this.opt.anon403?403:401,this.opt.anonLeak?marker:'','document',{},security);
+         assert(url===HOME);await this.ctx.hop(SCRIPT,'GET','Script');
+         this.response(SCRIPT,200,this.opt.badScript?'other':js,'script',{},{...security,'content-type':'text/javascript; charset=utf-8'});
+@@ -94,7 +94,7 @@
+     issuerForm(){const self=this,nodes={};const form={ownerDocument:{URL:this.href},action:formURL,method:'post',target:'',
+         querySelectorAll(q){const name=q.match(/^input\[name="([a-z]+)"\]$/)[1];nodes[name]={name,form,getClientRects:()=>[1]};return [nodes[name]];}};
+         return {waitFor:async()=>{},evaluate:async(f,v)=>f(form,v),locator:()=>({count:async()=>1,evaluate:async f=>f({hasAttribute:()=>false}),click:async()=>{
+-            await self.ctx.hop(formURL,'POST');self.submitted++;if(self.submitted===1){assert(nodes.username.value===(self.role==='subscriber'?'labowner':'ntfyvisitor'));
++            await self.ctx.hop(formURL,'POST');self.submitted++;if(self.submitted===1){assert(nodes.username.value===(self.role==='subscriber'?'ntfyreader':'ntfyvisitor'));
+                 assert(nodes.password.value==='3'.repeat(64));self.href=formURL;return;}
+             assert(nodes.otp.value==='000000');const cb=CALLBACK+'?code=one&state=state';await self.ctx.hop(cb);const r=self.response(cb,302,'');
+             await self.ctx.hop(HOME);self.href=HOME;self.response(HOME,200,html,'document',{},{},r.request());
