@@ -27,13 +27,14 @@ def jar(group, name, version):
 
 
 def control(d):
-    for part in ('peer', 'roster', 'verification', 'selector'):
+    run('git','init','-q',cwd=d)
+    for part in ('peer', 'roster', 'verification', 'selector','entry'):
         patch = PROPOSALS/f'matrix-authentication-service-{part}.patch'
         for src in re.findall(r'^--- a/([^\n]+)$', patch.read_text(), re.M):
             dst = d/src
             if not dst.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT/src, dst)
+                shutil.copy2(ROOT/src, dst)
         run('git','apply','--check',patch,cwd=d)
         run('git','apply',patch,cwd=d)
     manifest = Path('qualification/cases/manifest.json')
@@ -41,7 +42,10 @@ def control(d):
     row, = (r for r in old['cases'] if r['serviceId']=='matrix-authentication-service' and r['variant']=='BROWSER')
     assert row['url'] == 'https://login.datamancy.net/'
     row['url'] = 'https://matrix-auth.datamancy.net/'
-    assert old == proposed  # no new admission/row, phases or closure change
+    next_row, = (r for r in proposed['cases'] if r['adapter']==row['adapter'])
+    assert set(row['runnerFiles']) < set(next_row['runnerFiles']);row['runnerFiles']=next_row['runnerFiles']
+    assert old == proposed  # no second row or other product changes
+    print(run('python3','-B',ROOT/'qualification/tests/mas_v2_boundary.py',d,ROOT,cwd=d).strip())
     # Validate the public fresh record without invoking root commissioning or touching any site.
     for f in ('guest/owner-access.sh','guest/site-render.sh','guest/site-commission.sh','guest/prepare-site.sh','build-debian13.sh'):
         run('bash','-n',d/'image'/f,cwd=d)
@@ -98,11 +102,11 @@ def control(d):
     tmpl=renderer.read_text().split('internal fun serverInputs(',1)[1].split('"mas.yaml" to """',1)[1].split('""".trimIndent()',1)[0]
     (d/'mas.template').write_text(textwrap.dedent(tmpl).strip('\n').replace('$allowedUsernames','')+'\n')
     print(run('java','-Xmx128m','-cp',cp([*lib,d/'classes']),'net.datamancy.platform.Mas_roster_offlineKt',d/'mas.template',cwd=d).strip())
-    print('OK: four patches applied to temporary copies; shell syntax, fresh MAS1, mixed/unknown profile rejection, no-mail/duplicate rejection, V1 unchanged')
+    print('OK: five patches applied to temporary copies; shell syntax, fresh MAS1, mixed/unknown profile rejection, no-mail/duplicate rejection, V1 unchanged')
 
 
 if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('run without optimization')
-    with tempfile.TemporaryDirectory(prefix='mas-source-') as tmp:
+    with tempfile.TemporaryDirectory(dir=ROOT,prefix='.m') as tmp:
         control(Path(tmp))

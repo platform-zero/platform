@@ -15,7 +15,7 @@ function action(raw, type, execution) {
 // custody is held by the admitted caller, not data from the page. Storage for
 // replacement/seed is exclusive before their submission, mail is already armed for
 // just this actor/sub and the fixed matrix-mas client (no resend or other mailbox).
-async function firstUse(page, phase, role, roster, custody, journalDir, policyPin) {
+async function firstUse(page, phase, role, roster, custody, journalDir, policyPin, clientEntry) {
   need(phase === 'install' && ['member-a','member-b','nonmember'].includes(role));
   const actor = roster[role]; // immutable output of guest_mas_fixture.actors, not a form-provided user
   need(masAccount.validLogin(actor.login) && actor.email === actor.login+'@p0.home.arpa' &&
@@ -24,7 +24,8 @@ async function firstUse(page, phase, role, roster, custody, journalDir, policyPi
   const authNav = page.waitForRequest(r=>r.isNavigationRequest() && r.frame() === page.mainFrame() &&
     r.method() === 'GET' && r.url().split('?')[0] === issuer+'/protocol/openid-connect/auth');
   const [request] = await Promise.all([authNav,(async()=>{
-    await page.goto(origin+'/account/');
+    if (clientEntry && role !== 'nonmember') await clientEntry();
+    else await page.goto(origin+'/account/');
     if (new URL(page.url()).origin === origin) await page.getByRole('link',{name:'Private Keycloak',exact:true}).click();
   })()]);
   const state = masAccount.upstreamState(request.url());
@@ -39,7 +40,7 @@ async function firstUse(page, phase, role, roster, custody, journalDir, policyPi
   async function submit(selector, type, execution, values) {
     const doc = parsed(page.url());
     need(doc.origin === auth && (doc.href === request.url() || action(doc.href,type,execution)));
-    await nativeSubmit(page, selector, doc.href, url=>action(url,type,execution), values, url=>{need(!armed);armed=url;});
+    await nativeSubmit(page, selector, doc.href, url=>action(url,type,execution), values, url=>{need(!armed);armed=url;custody.armForm?.(url);});
     need(!armed);
   }
   try {
@@ -76,6 +77,7 @@ async function firstUse(page, phase, role, roster, custody, journalDir, policyPi
     need(action(link,'action-token') && new URL(link).searchParams.getAll('key').length === 1);
     await masAccount.observeReturn(page,state,()=>page.goto(link,{waitUntil:'domcontentloaded'}));
     if (role === 'nonmember') return await masAccount.denialPage(page);
+    if (clientEntry) return; // Caller finishes the originating stock chat PKCE redirect, then reads MAS.
     // No generic Continue/Allow click, terms acceptance or second authorization. An
     // unexpected confirmation or other account stops the case rather than guessing.
     await page.waitForURL(u=>u.origin === origin && u.pathname.startsWith('/account/'));

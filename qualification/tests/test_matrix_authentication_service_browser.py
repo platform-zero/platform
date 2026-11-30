@@ -16,7 +16,7 @@ SPEC = importlib.util.spec_from_file_location('mas_browser', SUITE / ROW['adapte
 ADAPTER = importlib.util.module_from_spec(SPEC)
 with patch.object(sys, 'path', [str(SUITE / 'runners'), *sys.path]):
     SPEC.loader.exec_module(ADAPTER)
-import matrix_qualified as matrix
+    import matrix_qualified as matrix
 
 
 def invocation():
@@ -62,7 +62,7 @@ class LogicalSelector(unittest.TestCase):
     def test_original_mas_selector(self):
         self.assert_reaches_artifact_checks('https://matrix-auth.datamancy.net/')
 
-    @unittest.expectedFailure  # shared manifest still declares login.datamancy.net
+    @(unittest.expectedFailure if ROW['url'] == 'https://login.datamancy.net/' else lambda f: f)
     def test_declared_selector_reaches_same_gate(self):
         self.assert_reaches_artifact_checks(ROW['url'])
 
