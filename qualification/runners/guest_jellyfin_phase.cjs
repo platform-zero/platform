@@ -51,12 +51,6 @@ function favoriteIntent(directory,fixturePin) {
         fs.fsyncSync(dir);
     } finally { fs.closeSync(dir); }
 }
-async function visitKnown(page,n,locator) {
-    await page.goto(ui.knownDetail(locator,n),{waitUntil:'domcontentloaded'});
-    // Stock Web can show sign-in, deny detail, or display metadata. NONE of
-    // those is counted as a playback denial. Next comes actual negotiation.
-    need(page.url().split('#')[0] === ui.INDEX);
-}
 // Kept separate so the entire actor/phase sequence can be tested in-process
 // without launching Chromium. `withPage` is a transport boundary, not proof.
 async function phaseBody({phase,native:n,readback,sourcePin,withPage,password,journal}) {
@@ -64,7 +58,7 @@ async function phaseBody({phase,native:n,readback,sourcePin,withPage,password,jo
     need(first ? sourcePin === null && typeof journal === 'function' :
         ['reboot','restore'].includes(phase) && sourcePin === original && journal === null);
     nativeReadback(phase,n,original,readback);
-    const seen = new Set(); let locator, restricted, anonymous;
+    const seen = new Set(), stockWeb = {}, adapterPlaybackDecision = {}; let locator;
     for (const role of ROLES) {
         const g = ui.gate(role,n,phase);
         let completed = false;
@@ -73,18 +67,18 @@ async function phaseBody({phase,native:n,readback,sourcePin,withPage,password,jo
             need(!completed && !seen.has(ctx) && ctx.pages().length === 1 && ctx.pages()[0] === page &&
                 (await ctx.cookies()).length === 0 && page.url() === 'about:blank');
             seen.add(ctx);
-            const token = await ui.enter(page,role,n,password,g);
+            const token = role === 'anonymous' ? null : await ui.enter(page,role,n,password,g);
             if (role !== 'anonymous') await ui.self(page,role,n,token);
             if (role === 'allowed') {
                 locator = await ui.originalItem(page,n);
                 await ui.favoriteWitness(page,n,g,first ? () => journal(original) : null);
-                await ui.negotiation(page,role,n,token,g);
+            } else stockWeb[role] = await ui.deniedView(page,role,n,locator);
+            // Separate categories in the evidence packet: an adapter request
+            // cannot populate stockWeb, and neither replaces nativeReadback.
+            adapterPlaybackDecision[role] = await ui.adapterDecision(page,role,n,token,g);
+            if (role === 'allowed') {
                 await ui.play(page,n,g);
-            } else {
-                await visitKnown(page,n,locator);
-                const status = await ui.negotiation(page,role,n,token,g);
-                if (role === 'restricted') restricted = status;
-                else anonymous = status;
+                stockWeb.allowed = 'original-wav-progress';
             }
             if (role !== 'anonymous') await ui.self(page,role,n,token);
             need(!g.login && !g.favorite && !g.start);
@@ -92,9 +86,11 @@ async function phaseBody({phase,native:n,readback,sourcePin,withPage,password,jo
         });
         need(completed);
     }
-    need(seen.size === ROLES.length && [403,404].includes(restricted) && [401,403,404].includes(anonymous));
-    return {sourcePin:original, nativeReadbackSha256:readback.receiptSha256, player:'original-wav-progress',
-        restrictedPlaybackStatus:restricted, anonymousPlaybackStatus:anonymous};
+    need(seen.size === ROLES.length && stockWeb.allowed === 'original-wav-progress' &&
+        stockWeb.restricted === 'known-item-denial-visible' && stockWeb.anonymous === 'known-item-sign-in-visible' &&
+        adapterPlaybackDecision.allowed === 200 && [403,404].includes(adapterPlaybackDecision.restricted) &&
+        [401,403,404].includes(adapterPlaybackDecision.anonymous));
+    return {sourcePin:original, nativeReadbackSha256:readback.receiptSha256, stockWeb, adapterPlaybackDecision};
 }
 async function runScopedJellyfin({browser,phase,native,readback,sourcePin,password,journalDirectory}) {
     admitLive(native); // before custody, disk, browser, authentication or any request

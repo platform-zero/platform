@@ -44,7 +44,7 @@ function actors(state,opts={}) {
         async withPage(role,g,action) {
             state.entries.push(role);
             let url = 'about:blank', name = '', password = '', session = null, time = 0;
-            let mediaURL, ctx; const waits = [];
+            let mediaURL, ctx, visitedKnown=false; const waits = [];
             function ok(path,method='GET',type='Fetch',body) {
                 assert.ok(g.policy(new URL(path,ui.APP),method,type,true,body),'request-policy');
             }
@@ -60,10 +60,18 @@ function actors(state,opts={}) {
                     User:opts.privileged ? {...user(role,n),Policy:{...user(role,n).Policy,IsAdministrator:true}} : user(role,n)}}));
                 url = ui.INDEX+'#!/home';
             }
+            function visible(kind) {
+                if (kind==='denial') return role==='restricted' && !!session && (visitedKnown || opts.stale) && !opts.noMessage;
+                if (kind==='title' || kind==='play') return role==='allowed' && !!session || visitedKnown && opts.exposed===kind;
+                if (kind==='favorite') return role==='allowed' && !!session;
+                return url!=='about:blank' && (!session && !(visitedKnown && opts.blankAnonymous) ||
+                    visitedKnown && role==='restricted' && opts.loginOnRestriction);
+            }
             function select(kind) {
-                return {count:async()=>1, first(){return this;}, or(){return this;}, filter(){return this;},
-                    locator:s=>select(s), waitFor:async()=>{}, isVisible:async()=>true,
-                    inputValue:async()=>'', fill:async value=>{ if (kind.includes('password')) password=value; else name=value; },
+                return {count:async()=>visible(kind)?1:0, first(){return this;}, or(){return this;}, filter(){return this;},
+                    locator:s=>select(s), waitFor:async({state='visible'}={})=>assert.equal(!!visible(kind),state!=='hidden','stock-view'),
+                    isVisible:async()=>!!visible(kind), inputValue:async()=>opts.prefilled && role==='anonymous'?'x':'',
+                    fill:async value=>{ if (kind.includes('password')) password=value; else name=value; },
                     evaluate:async func=>func({getAttribute:a=>a==='aria-pressed'?String(state.favorite):null}),
                     async click() {
                         if (kind.includes('submit')) return login();
@@ -84,11 +92,17 @@ function actors(state,opts={}) {
             }
             const page = {url:()=>url,context:()=>ctx,locator:s=>select(s),reload:async()=>{},
                 getByRole:(_role,{name})=>select(String(name).includes('favorite')?'favorite':String(name).includes('Play')?'play':'manual'),
-                getByText(title) { assert.equal(title,ui.TITLE); assert.ok(session && role==='allowed'); return select('title'); },
+                getByText(label) {
+                    if (label instanceof RegExp && label.test('Access denied')) return select('denial');
+                    assert.equal(label,ui.TITLE); return select('title');
+                },
                 async goto(next) {
                     const u = new URL(next); const hash = u.hash; u.hash = ''; ok(u.href,'GET','Document');
-                    assert.ok(!hash || next === itemLink(n)); if (hash) state.views.push(role);
-                    url = next; return response(u.href,'GET',200);
+                    assert.ok(!hash || next === itemLink(n));
+                    if (hash) { visitedKnown=true; state.views.push(role); }
+                    url = hash && role==='anonymous' ? ui.INDEX+'#!/login' :
+                        hash && opts.wrongView ? ui.INDEX+'#!/home' : next;
+                    return response(u.href,'GET',200);
                 }, waitForURL:async pred=>assert.ok(pred(new URL(url))),
                 waitForResponse:predicate=>new Promise(resolve=>waits.push({predicate,resolve})),
                 async waitForFunction(fn,arg) {
@@ -159,8 +173,9 @@ test('selection: native APP route, generated three-second tone, restore excludes
 });
 test('same-file playback and distinct restricted/anonymous start decisions on INSTALL, reboot and restore',async()=>{
     const f=fixture(), first=await run(f,'install');
-    assert.equal(first.player,'original-wav-progress'); assert.equal(first.restrictedPlaybackStatus,403);
-    assert.equal(first.anonymousPlaybackStatus,401);
+    assert.deepEqual(first.stockWeb,{allowed:'original-wav-progress',restricted:'known-item-denial-visible',
+        anonymous:'known-item-sign-in-visible'});
+    assert.deepEqual(first.adapterPlaybackDecision,{allowed:200,restricted:403,anonymous:401});
     for (const later of ['reboot','restore']) {
         const result=await run(f,later,first.sourcePin);
         assert.notEqual(result.nativeReadbackSha256,first.nativeReadbackSha256);
@@ -169,6 +184,15 @@ test('same-file playback and distinct restricted/anonymous start decisions on IN
     const roles = Array(3).fill(['allowed','restricted','anonymous']).flat();
     assert.deepEqual(f.entries,roles); assert.deepEqual(f.views,roles); assert.deepEqual(f.playbacks,roles);
     assert.deepEqual(f.writes,['intent','favorite']);
+});
+test('native denials cannot replace stock Web states after known-link navigation',async()=>{
+    for (const [role,opts] of [['restricted',{noMessage:true}],['restricted',{stale:true}],['restricted',{wrongView:true}],
+        ['restricted',{loginOnRestriction:true}],['restricted',{exposed:'title'}],['restricted',{exposed:'play'}],
+        ['anonymous',{blankAnonymous:true}],['anonymous',{prefilled:true}]]) {
+        const f=fixture(); await assert.rejects(run(f,'install',null,opts));
+        assert.equal(f.entries.at(-1),role);
+        assert.ok(!f.playbacks.includes(role)); // never substitute an adapter-issued decision for this missing UI
+    }
 });
 test('readback fences changed actor, item, bytes, native source, site and release before login',async()=>{
     const f=fixture(); const {sourcePin}=await run(f,'install');

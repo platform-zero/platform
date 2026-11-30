@@ -20,7 +20,7 @@ function knownDetail(raw,n) {
     return raw;
 }
 const playback = n => `/Items/${n.itemId}/PlaybackInfo`;
-// A start-playback decision for this file, not an item/details visibility GET.
+// Supplementary adapter-issued playback decision, NOT a stock Web user action.
 const START = JSON.stringify({IsPlayback:true, StartTimeTicks:0, AutoOpenLiveStream:false,
     EnableDirectPlay:true, EnableDirectStream:false, EnableTranscoding:false});
 function audio(u,n) {
@@ -90,15 +90,19 @@ async function loginForm(page) {
     need(page.url().split('#')[0] === INDEX && await password.count() === 1);
     return page.locator('form:visible').filter({has:page.locator('input[type="password"]:visible')});
 }
-async function enter(page,role,n,custody,g) {
-    const landing = await page.goto(INDEX,{waitUntil:'domcontentloaded'});
-    need(landing?.status() === 200 && landing.url() === INDEX);
+async function emptySignIn(page) {
     const form = await loginForm(page);
     const name = form.locator('input[type="text"]:visible');
     const pw = form.locator('input[type="password"]:visible');
     const submit = form.locator('button[type="submit"]:visible,input[type="submit"]:visible');
     need(await name.count() === 1 && await name.inputValue() === '' && await pw.inputValue() === '' && await submit.count() === 1);
-    if (role === 'anonymous') return null;
+    return {name,pw,submit};
+}
+async function enter(page,role,n,custody,g) {
+    need(Object.hasOwn(names,role));
+    const landing = await page.goto(INDEX,{waitUntil:'domcontentloaded'});
+    need(landing?.status() === 200 && landing.url() === INDEX);
+    const {name,pw,submit} = await emptySignIn(page);
     const secret = await custody(role);
     need(pin(secret));
     await name.fill(names[role]); await pw.fill(secret);
@@ -112,10 +116,9 @@ async function enter(page,role,n,custody,g) {
     await pw.waitFor({state:'hidden'});
     return auth.AccessToken; // private, only this fresh context, never in a locator, file or result
 }
-// Self-read and playback-start negotiation, in the same origin as the
-// actual browser login. Never ask a Media endpoint for bytes in a denied role.
-// Playback negotiation denial is necessary browser evidence; it is NOT proof
-// that direct media delivery is protected (independent native admission).
+// Adapter-issued requests in the browser origin. Neither the session self-read
+// nor a playback decision below is a stock Web UI observation. Neither proves
+// native protection of media bytes. Do not request media bytes in a denied role.
 async function inspect({operation,item,token,origin,start}) {
     if (location.origin !== origin || !['self','playback'].includes(operation)) throw Error('origin-or-operation');
     const path = operation === 'self' ? '/Users/Me' : '/Items/' + item + '/PlaybackInfo';
@@ -163,7 +166,7 @@ async function self(page,role,n,token) {
     const r = await page.evaluate(inspect,{operation:'self',origin:APP,item:n.itemId,token});
     need(r.status === 200); checkUser(r.user,role,n);
 }
-async function negotiation(page,role,n,token,g) {
+async function adapterDecision(page,role,n,token,g) {
     need(role === 'anonymous' ? token === null : Object.hasOwn(names,role) && id(token));
     g.start = true;
     const r = await page.evaluate(inspect,{operation:'playback',origin:APP,item:n.itemId,token,start:START});
@@ -171,6 +174,27 @@ async function negotiation(page,role,n,token,g) {
     if (role === 'allowed') need(r.status === 200 && r.original === true);
     else need(r.clean === true && (role === 'restricted' ? [403,404] : [401,403,404]).includes(r.status));
     return r.status;
+}
+async function deniedView(page,role,n,locator) {
+    const link = knownDetail(locator,n);
+    need(role === 'restricted' || role === 'anonymous');
+    // Evidence from the stock Web document after a *known item* navigation,
+    // not from an adapter fetch. Prefer a false stop to guessing that an empty
+    // shell, missing tile, or hidden button is the app's denial message.
+    const refusal = page.getByText(/^(?:Access denied|Not found|Unauthorized|No access)[.!]?$/i).filter({visible:true});
+    if (role === 'restricted') need(await refusal.count() === 0); // not stale from sign-in
+    else need(page.url() === 'about:blank'); // first destination, no pre-opened login page
+    await page.goto(link,{waitUntil:'domcontentloaded'});
+    if (role === 'restricted') {
+        await refusal.waitFor({state:'visible'});
+        need(await refusal.count() === 1 && page.url() === link && await page.locator('input[type="password"]:visible').count() === 0);
+    } else {
+        await emptySignIn(page); // visible stock sign-in form; never fill or submit
+        need(page.url().split('#')[0] === INDEX);
+    }
+    need(await page.getByText(TITLE,{exact:true}).filter({visible:true}).count() === 0 &&
+        await page.getByRole('button',{name:/^(Play|Play Now)$/i}).count() === 0);
+    return role === 'restricted' ? 'known-item-denial-visible' : 'known-item-sign-in-visible';
 }
 async function originalItem(page,n) {
     const tone = page.getByText(TITLE,{exact:true}).filter({visible:true});
@@ -249,4 +273,4 @@ async function play(page,n,g) {
     checkBytes(await response.body(),n);
 }
 module.exports = {APP,INDEX,TITLE,names,need,id,pin,sha,knownDetail,playback,START,gate,checkUser,enter,
-    inspect,self,negotiation,originalItem,favoriteWitness,checkMedia,checkBytes,play};
+    inspect,self,adapterDecision,deniedView,originalItem,favoriteWitness,checkMedia,checkBytes,play};
