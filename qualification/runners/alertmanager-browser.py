@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Alertmanager Chromium UI and original Keykeeper authorization, no alert replay."""
+"""Alertmanager silence detail on the canonical QClient route; no alert replay."""
 if not __debug__:
     raise SystemExit('Optimized Python is prohibited before imports/effects')
 import argparse
@@ -7,8 +7,7 @@ from datetime import datetime, timezone
 import importlib.util
 import json
 from pathlib import Path
-import sys
-from urllib.parse import urlsplit
+import re
 
 
 def shared():
@@ -31,6 +30,20 @@ def same_instant(actual, original):
         return False
 
 
+def require_silence_detail(page, silence_url, native):
+    """Check the rendered detail independently of any subsequent browser API GET."""
+    comment = native['silenceComment']
+    page.get_by_text(comment, exact=True).first.wait_for(state='visible', timeout=30000)
+    body = page.locator('body').inner_text()
+    # The generated comment already contains the entire case value. Seeing it
+    # twice via substring locators was not evidence of a rendered matcher.
+    case = re.escape(native['labels']['case'])
+    matcher = rf'(?<![\w-])case\s*=\s*(?:"{case}"|{case}(?![\w-]))'
+    if (page.url != silence_url or comment not in body or
+            not re.search(matcher, body.replace(comment, ''))):
+        raise ValueError('Original silence detail URL, visible comment and equality matcher required')
+
+
 def original_durable_silence(native, row, status):
     """The original persisted silence, not the expired in-memory alert, is the readback."""
     h = shared()
@@ -42,9 +55,8 @@ def original_durable_silence(native, row, status):
         row.get('createdBy') == native['silenceCreatedBy'] and
         row.get('comment') == native['silenceComment'] and
         isinstance(row.get('matchers'), list) and len(row['matchers']) == 1 and
-        all(isinstance(m,dict) and set(m) == {'name','value','isRegex','isEqual'} for m in row['matchers']) and
-        {tuple(sorted(m.items())) for m in row['matchers']} ==
-            {tuple(sorted(m.items())) for m in native['silenceMatchers']} and
+        isinstance(row['matchers'][0], dict) and row['matchers'][0].get('isRegex') is False and
+        row['matchers'][0].get('isEqual') is True and row['matchers'] == native['silenceMatchers'] and
         isinstance(status.get('config'),dict) and
         isinstance(status['config'].get('original'),str) and
         h.digest(status['config']['original'].encode()) == native['configSha256'] and
@@ -76,11 +88,9 @@ def execute(request, browser_factory=None):
         # official silence UI, including after isolated RESTORE without any POST.
         silence_url = 'https://alerts.datamancy.net/#/silences/' + native['silenceId']
         response = page.goto(silence_url, wait_until='networkidle', timeout=30000)
-        h.need(response is not None and response.status == 200 and
-               urlsplit(page.url).hostname == 'alerts.datamancy.net',
-               'Original Alertmanager silence UI not served on approved HTTPS host')
-        page.get_by_text(native['silenceComment'],exact=False).first.wait_for(timeout=30000)
-        page.get_by_text(native['labels']['case'],exact=False).first.wait_for(timeout=15000)
+        h.need(response is not None and response.status == 200,
+               'Original Alertmanager silence UI not served')
+        require_silence_detail(page, silence_url, native)
         observed = h.browser_json(page,'https://alerts.datamancy.net',
             '/api/v2/silence/' + native['silenceId'])
         status = h.browser_json(page,'https://alerts.datamancy.net','/api/v2/status')
@@ -106,6 +116,15 @@ def execute(request, browser_factory=None):
     finally:
         if browser is not None: browser.close()
         if playwright is not None: playwright.stop()
+
+
+def execute_appliance_browser(binding, row, paths, verify, save, check_only):
+    # The coordinator-reviewed v2 gate (not a canonical QClient or a second controller).
+    import runpy
+    if binding['case'] != 'alertmanager--workflow--web--browser' or row['serviceId'] != 'alertmanager':
+        raise ValueError('foreign appliance case')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](
+        binding, row, paths, verify, save, check_only)
 
 
 def main():

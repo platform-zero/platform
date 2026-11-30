@@ -1,0 +1,399 @@
+diff --git a/image/test-private-browser-transport.py b/image/test-private-browser-transport.py
+index d0bdce7..047a18a 100644
+--- a/image/test-private-browser-transport.py
++++ b/image/test-private-browser-transport.py
+@@ -232,6 +232,9 @@ def runner_command(args, browser, phase):
+             'expected a canonical local Playwright directory')
+     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
+             'expected the pinned guest Keycloak browser runner')
++    if getattr(args, 'alertmanager', False):
++        require(phase in PHASES and not args.account_ui_readback and not args.searxng and not args.wikijs,'mixed Alertmanager case')
++        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_alertmanager_host.py')),SEARCH_PHASE[phase],str(args.run/'alertmanager'),sha(policy(args.planka_notice, alerts=True, consent=args.accept_disposable_qbt_notice)),str(module),str(browser),args.chromium_sha256]
+     if getattr(args, 'wikijs', False):
+         require(phase in PHASES and not args.account_ui_readback and not args.searxng, 'mixed wiki case authorities')
+         return ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],
+@@ -492,7 +495,9 @@ async def connect(path, seconds):
+ 
+ 
+ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
+-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
++                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, alertmanager=False):
++    if alertmanager:
++        require(not (wikijs or searxng or owner_delivery) and phase in PHASES and custody_root is not None and len(command)==9 and command[:6]==['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_alertmanager_host.py')),SEARCH_PHASE[phase],str(custody_root/'alertmanager'),policy_sha], 'foreign Alertmanager runner')
+     if wikijs:
+         require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
+                 command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
+@@ -502,7 +507,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+         search_command(custody_root, phase, command, 'run')  # before accepting credentials
+     require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+             'owner delivery requires strict first use on the private search route')
+-    namespace_setup(work, outer_net, owner_delivery or (wikijs and phase=='first-use'))
++    namespace_setup(work, outer_net, owner_delivery or ((wikijs or alertmanager) and phase=='first-use'))
+     rx, tx = await connect(work / 'browser.sock', boot_budget)
+     bridge = Bridge(rx, tx)
+     receiver = runner_wait = None
+@@ -512,8 +517,9 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
+         except (TimeoutError, asyncio.IncompleteReadError):
+             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
+-        if wikijs:
+-            require((op,sid)==((b'W' if phase=='first-use' else b'X'),0), 'foreign wiki handoff')
++        if wikijs or alertmanager:
++            kinds=(b'Y',b'Z') if alertmanager else (b'W',b'X')
++            require((op,sid)==(kinds[phase!='first-use'],0), 'foreign roster handoff')
+             async with AsyncExitStack() as servers:
+                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
+                 if phase=='first-use':
+@@ -624,7 +630,7 @@ def checked_delivery(fixture, pins=None):
+     return sha(result)
+ 
+ 
+-def policy(notice, owner_mail=False, wiki=False):
++def policy(notice, owner_mail=False, wiki=False, *, alerts=False, consent=False):
+     with notice.open('rb') as source:
+         content = source.read(2049).decode('utf-8')
+     require(len(content.encode()) <= 2048 and content.strip() and
+@@ -634,6 +640,10 @@ def policy(notice, owner_mail=False, wiki=False):
+     if wiki:
+         require(not owner_mail, 'mixed identity policy'); version='V3'
+         choice='owner-mail=private-delivery\nwiki-member-a=wikieditora\nwiki-member-b=wikieditorb\nwiki-nonmember=wikivisitor\n'
++    if alerts:
++        require(not owner_mail and not wiki, 'mixed Alertmanager policy')
++        legal='accept-notice' if consent else 'not-accepted'
++        return (f'P0-COMMISSION-ALERTMANAGER1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent={legal}\nowner-mail=private-delivery\nalertmanager-excluded=alertsvisitor\n'+content.rstrip('\n')+'\n').encode()
+     return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+             'qbittorrent=accept-notice\n' + choice + content.rstrip('\n') + '\n').encode()
+ 
+@@ -843,13 +853,18 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+     searxng = getattr(args, 'searxng', False)
+     account_ui = getattr(args, 'account_ui_readback', False)
+     wiki = getattr(args, 'wikijs', False)
+-    if wiki:
++    alerts = getattr(args, 'alertmanager', False)
++    if alerts:
++        require(case is not None and not (wiki or owner_mail or searxng or account_ui) and case.binding['case']=='alertmanager--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong Alertmanager case')
++        wk=runpy.run_path(str(RUNNER.with_name('guest_alertmanager_host.py'))); wr=work/'alertmanager'; sealed={}
++    elif wiki:
+         require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
+         wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
+     elif case is not None:
+         expected_case = ('searxng' if searxng else 'keycloak') + '--workflow--web--browser'
+         require(account_ui and case.binding['case'] == expected_case and root_hash == case.image_sha and
+                 policy_sha == case.binding['policySha256'], 'wrong case image, policy or UI predicate')
++    if alerts: args.alerts_casepin=case.records['case-intent.json']
+     for index, phase in enumerate(PHASES):
+         try:
+             if case is not None:
+@@ -873,13 +888,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
+                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
+-            if wiki:
++            if wiki or alerts:
+                 current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
+                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
+                 require(file_identity(image)==root_id,'release changed')
+                 if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'original disk changed')
+-                private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,'originalWikiOracle':oracle}))
+-                case.completed(phase,sitepin,sha(private_read(wr/(SEARCH_PHASE[phase]+'.result.json'))), source_hash if phase=='restore' else None,wiki=oracle)
++                private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,('originalSilenceOracle' if alerts else 'originalWikiOracle'):oracle}))
++                case.completed(phase,sitepin,sha(private_read(wr/(SEARCH_PHASE[phase]+'.result.json'))), source_hash if phase=='restore' else None,**{('silence' if alerts else 'wiki'):oracle})
+                 continue
+             checked_witness(work, phase, account_ui=account_ui)
+             if prior is not None:
+@@ -919,6 +934,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+             raise TransportError(f'{phase}: {exc}') from None
+         except Exception:
+             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
++    if alerts: return
+     if wiki:
+         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
+     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
+@@ -963,7 +979,7 @@ def launch(args, command, *, case=None):
+             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
+             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
+     standalone_image(image)
+-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
++    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False), alerts=getattr(args,'alertmanager',False), consent=args.accept_disposable_qbt_notice)
+     before = file_identity(image)
+     work.mkdir(mode=0o700)
+     work.chmod(0o700)  # clear inherited setgid
+@@ -1003,6 +1019,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+         if searxng:
+             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
+         observer_args += (phase, policy_sha, observer_seconds)
++        if getattr(args,'alertmanager',False): observer_args += ('alertmanager', args.alerts_casepin)
+         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
+         if searxng:
+             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
+@@ -1010,14 +1027,17 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+     if phase in ('legacy', 'first-use') and not getattr(args, 'no_issuer_trace', False):
+         observer_args += ('issuer-trace',)
+         issuer_trace = IssuerTrace()
++    public={'p0-commission-v1': commission} if commission is not None else {}
++    if getattr(args,'alertmanager',False):
++        public['p0-alertmanager-native']=RUNNER.with_name('guest_alertmanager_native.sh').read_bytes()
+     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
+-                      public_credentials={'p0-commission-v1': commission} if commission is not None else {},
+-                      import_credentials=('p0-commission-v1',) if commission is not None else ())
++                      public_credentials=public, import_credentials=tuple(public))
+     ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
+           sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
+           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
+     if phase != 'legacy':
+         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
++        if getattr(args,'alertmanager',False): ns += ['--alertmanager']
+         if getattr(args,'wikijs',False): ns += ['--wikijs']
+         if searxng:
+             ns += ['--searxng']
+@@ -1091,6 +1111,8 @@ def main():
+             if command[:1] == ['--cycle-phase']:
+                 root, phase, policy_sha, *command = command[1:]
+                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
++                if command[:1] == ['--alertmanager']:
++                    options['alertmanager']=True; command=command[1:]
+                 if command[:1] == ['--wikijs']:
+                     options['wikijs']=True; command=command[1:]
+                 if command[:1] == ['--searxng']:
+diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-browser-transport.sh
+index d4c8c53..0f99ad1 100644
+--- a/image/tests/private-browser-transport.sh
++++ b/image/tests/private-browser-transport.sh
+@@ -12,7 +12,9 @@ if [[ ${!#} == issuer-trace ]]; then
+     trace=yes
+     set -- "${@:1:$#-1}"
+ fi
+-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
++alerts_case=
++if [[ $# == 7 && $6 == alertmanager && $7 =~ ^[a-f0-9]{64}$ ]]; then alerts_case=$7; set -- "${@:1:6}"; fi
++[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == alertmanager || $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+ phase=${3:-legacy}
+ op=H
+ if (( $# >= 5 )); then
+@@ -283,7 +285,41 @@ if [[ $phase != legacy ]]; then
+ fi
+ mark handoff
+ public_pins=()
+-if [[ ${6:-} == wikijs ]]; then
++if [[ ${6:-} == alertmanager ]]; then
++    [[ $(/usr/libexec/p0/site-commission value "$site" alertmanager-excluded) == alertsvisitor ]]
++    [[ $alerts_case =~ ^[a-f0-9]{64}$ ]]
++    source "${CREDENTIALS_DIRECTORY:?}/p0-alertmanager-native"
++    timeout 5 systemctl is-active --quiet p0v3-vm-alertmanager.service
++    root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
++    op=Z; [[ $phase != first-use ]] || op=Y
++    {
++        printf '%s\n' "$site_id" "$policy_hash" "$leaf"
++        for h in keycloak-auth.p0.home.arpa alerts.p0.home.arpa; do
++            chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$h" -verify_hostname "$h" -verify_return_error -CAfile "$root" -no-CApath -no-CAstore </dev/null)
++            pin=$(printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum); printf '%s\n' "${pin%% *}"
++        done
++        alerts_native_original "$phase" "$alerts_case" "$site_id" "$policy_hash" "$subject" "${pin%% *}"
++        printf '%s\n' "$subject"
++        slot=$site/site-render/slots/alertmanager-excluded-sub
++        [[ $(realpath -e "$slot") == "$slot" && $(stat -c '%u:%g:%a:%h:%s' "$slot") == 0:0:400:1:32 ]]
++        hex=$(od -An -tx1 -v -N16 "$slot" | tr -d '[:space:]'); variant=$(( (16#${hex:16:1} & 3) | 8 ))
++        printf '%s-%s-4%s-%x%s-%s\n' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
++        cat "$ca" "$root"
++        if [[ $op == Y ]]; then
++            for pair in keycloak:labowner mail:labowner@p0.home.arpa alertmanager-excluded-issuer:alertsvisitor alertmanager-excluded-mailbox:alertsvisitor@p0.home.arpa; do
++                /usr/libexec/p0/owner-access "${pair%%:*}" "$private/actor"
++                { IFS= read -r login && IFS= read -r pass && ! IFS= read -r extra && [[ -z $extra && $login == "login=${pair#*:}" && $pass =~ ^initial-password=[0-9a-f]{64}$ ]]; } < "$private/actor" || exit 1
++                printf '%s\n' "${pass#initial-password=}"; unset pass; rm "$private/actor"
++            done
++            openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum | cut -c1-64
++            cat "$site/inputs/mail-ca.pem"
++        fi
++    } > "$private/handoff"
++    if [[ $op == Y ]]; then
++        mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
++        private_ipv4 "$mail_ip"; public_pins=("$mail_ip")
++    fi
++elif [[ ${6:-} == wikijs ]]; then
+     [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
+     for service in wikijs mail; do
+         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+@@ -437,8 +473,9 @@ my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[
+               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
+ my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
+ my $wiki = $kind eq 'W' || $kind eq 'X';
+-if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
+-my $expected_prefix = $wiki ? qr/(?!)/ : ($prefix{$kind} or die);
++my $alerts = $kind eq 'Y' || $kind eq 'Z';
++if ($kind eq 'W' || $kind eq 'Y') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
++my $expected_prefix = ($wiki || $alerts) ? qr/(?!)/ : ($prefix{$kind} or die);
+ open my $wire, '+<:raw', $port or die;
+ my $chunk = 16384;
+ sub emit {
+@@ -468,7 +505,11 @@ sub take {
+     my $data = do {local $/; <$in>};
+     die unless defined($data) && length($data) <= $chunk;
+     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
+-    if ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
++    if ($alerts) {
++        my $initial = $kind eq 'Y' ? qr/(?:[a-f0-9]{64}\n){5}$cert/ : qr//;
++        die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){6}[a-f0-9-]{36}\n[A-Za-z0-9+\/=]{1,5464}\n(?:[a-f0-9-]{36}\n){2}$cert$cert$initial\z/;
++    }
++    elsif ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
+     else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
+     emit($kind, 0, $data);
+ }
+@@ -548,7 +589,7 @@ while (1) {
+     my $bytes = take($len);
+     if ($op eq 'O' || $op eq 'M') {
+         die unless $id > $last;
+-        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W') || ++$mail_opened > ($kind eq 'W' ? 3 : 1));
++        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W' && $kind ne 'Y') || ++$mail_opened > ($kind eq 'W' ? 3 : $kind eq 'Y' ? 2 : 1));
+         $last = $id;
+         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
+             PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+index d764d65..4ba707d 100644
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -443,6 +443,10 @@
+       "runnerFiles": [
+         "runners/portable_site.py",
+         "runners/prometheus-browser.py",
++        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
++        "runners/guest_alertmanager_native.sh", "runners/guest_alertmanager_host.py", "runners/guest_alertmanager_driver.cjs", "runners/guest_alertmanager_phase.cjs",
++        "runners/guest_alertmanager_contract.cjs", "runners/guest_multi_origin.cjs", "runners/guest_searxng.cjs",
++        "runners/guest_owner_mail.py", "runners/guest_https_relay.py",
+         "runners/a12_private.py",
+         "cases/official-clients.json"
+       ],
+diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/runners/appliance_keycloak_case.py
+index 2583cc9..65c7678 100644
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -18,8 +18,8 @@ from types import SimpleNamespace
+ from uuid import uuid4
+ 
+ HOST_CODE = {
+-    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
+-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
++    'test-private-browser-transport.py': 'e80e8692755391fdce9602189a3510b6718908d72b2d8859a567d861e916e4ad',
++    'tests/private-browser-transport.sh': 'acae432b1bfb978cb79b9c0e85431aa974d45c830078a81e832c1eb16707932e',
+     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
+ }
+@@ -27,7 +27,8 @@ PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  #
+ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++ALERTS = 'alertmanager--workflow--web--browser'
++ORIGINS = {ALERTS: 'https://alerts.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+ 
+ 
+@@ -125,7 +126,7 @@ class Case:
+                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
+         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
+ 
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, silence=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+              and witness not in self.witnesses)
+@@ -141,6 +142,10 @@ class Case:
+             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
+             extra['originalHandbookOracleSha256']=wiki
+         else: need(wiki is None)
++        if self.binding['case']==ALERTS:
++            need(hexpin(silence) and (not self.index or self.silence_oracle==silence)); self.silence_oracle=silence
++            extra['originalSilenceOracleSha256']=silence
++        else: need(silence is None)
+         if self.binding.get('privateOwnerDelivery'):
+             need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
+             self.delivery = delivery
+@@ -204,6 +209,8 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
++    alerts = binding['case'] == ALERTS
++    if alerts: admission(check_only, 'Alertmanager live admission held pending review and release pin')
+     if wiki:
+         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
+@@ -236,23 +243,27 @@ def execute(binding, row, paths, verify_case, save, check_only):
+         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
+     finally:
+         sys.path.pop(0)
+-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
++    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or alerts), wikijs=wiki, alertmanager=alerts,
+                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
+                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
+                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
+-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
++                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if (wiki or alerts) else 300, cold_seconds=7200,
+                            shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
+-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
++    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, alerts=alerts, consent=not check_only)).hexdigest()
+     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
+-         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
++         (wiki or alerts or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+     if search:
+         tr['admit_search_code']()
+         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
+     if wiki:
+         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
++    if alerts:
++        cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
+     if check_only:
+         tr['standalone_image'](image)
+         verify()  # Admission must still describe the exact installed bytes after reading the image.
++        if alerts:
++            print('Source closure checked; Alertmanager live admission held.'); return
+         label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
+         return
+diff --git a/qualification/scripts/qualified-runner.py b/qualification/scripts/qualified-runner.py
+index 9118809..7a780df 100755
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -367,13 +367,15 @@ def appliance_browser(args):
+     import resource
+     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
+     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+-    selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
++    selected = {'alertmanager--workflow--web--browser': ('alertmanager', 'alerts'),
++                'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
+                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+             consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
+             key in selected, 'Unsupported case or missing disposable policy choice')
+     service, selector = selected[key]
++    require(service != 'alertmanager' or mode=='--check-appliance-browser', 'Alertmanager live admission held')
+     require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
+             'Mixed case authorities')
+     suite = Path(__file__).resolve().parents[1]
+@@ -392,6 +394,8 @@ def appliance_browser(args):
+             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
+     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
+     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
++    if service == 'alertmanager':
++        helpers += ['guest_alertmanager_native.sh','guest_alertmanager_host.py','guest_alertmanager_driver.cjs','guest_alertmanager_phase.cjs','guest_alertmanager_contract.cjs','guest_multi_origin.cjs','guest_searxng.cjs','guest_owner_mail.py','guest_https_relay.py']
+     if service == 'wikijs':
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
+diff --git a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+index 76e8926..c144e82 100644
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+@@ -106,11 +106,13 @@ object Coverage {
+         }
+         val (adapter, selector) = when (key) {
+             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
++            "alertmanager--workflow--web--browser" -> "alertmanager-browser" to "alerts"
+             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
+             else -> error("Unsupported appliance browser definition")
+         }
+         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
+-            if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
++            if (adapter == "alertmanager-browser") setOf("guest_alertmanager_native.sh", "guest_alertmanager_host.py", "guest_alertmanager_driver.cjs", "guest_alertmanager_phase.cjs", "guest_alertmanager_contract.cjs", "guest_multi_origin.cjs", "guest_searxng.cjs", "guest_owner_mail.py", "guest_https_relay.py")
++            else if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+             else emptySet()
+         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+         return manifest.cases.single { it.evidenceKey() == key }.also {
