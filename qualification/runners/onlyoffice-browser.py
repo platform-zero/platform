@@ -325,6 +325,24 @@ def execute(request, browser_factory=None, client_factory=_seafile.Client):
             'artifacts': {'onlyoffice-browser.png': screenshot, 'onlyoffice-browser-proof.json': descriptor}}
 
 
+def execute_appliance_browser(binding, row, paths, verify, save, check_only):
+    """v2 check only. Never substitute the C1 execute path for an Office guest.
+
+    The selected host cannot establish Office child/socket authority. Diagnose
+    that *before* inspecting an image or an existing site, let alone launching.
+    """
+    _a08.require(check_only and binding['case'] == 'onlyoffice--workflow--web--browser' and
+                 row['adapter'] == 'runners/onlyoffice-browser.py' and row['url'] == ORIGIN,
+                 'Office appliance live dispatch is not admitted')
+    verify()
+    host = sibling('guest_onlyoffice_host.py')
+    try:
+        host.preflight()
+    except host.TransportHeld:
+        print('HELD: selected Office child document and socket cannot be forwarded with proven authority.')
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--request', required=True)
     parser.add_argument('--result', required=True); args = parser.parse_args()

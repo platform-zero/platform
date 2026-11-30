@@ -1,12 +1,25 @@
 diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
 --- a/qualification/cases/manifest.json
 +++ b/qualification/cases/manifest.json
-@@ -2466,7 +2466,17 @@
+@@ -2466,7 +2466,30 @@
        "adapter": "runners/onlyoffice-browser.py",
        "implementedPhases": ["INSTALL", "RESTORE"],
        "runnerFiles": [
          "runners/a08_collaboration.py",
          "runners/seafile-native.py",
++        "runners/appliance_keycloak_case.py",
++        "runners/keykeeper-browser.py",
++        "runners/guest_keycloak_browser.py",
++        "runners/guest_owner_mail.py",
++        "runners/guest_https_relay.py",
++        "runners/guest_seafile_identity.py",
++        "runners/guest_seafile_identity.cjs",
++        "runners/guest_seafile_phase.cjs",
++        "runners/guest_seafile_journal.cjs",
++        "runners/guest_seafile_driver.cjs",
++        "runners/guest_onlyoffice_custody.py",
++        "runners/guest_onlyoffice_host.py",
++        "runners/guest_onlyoffice_driver.cjs",
 +        "runners/guest_multi_origin.cjs",
 +        "runners/guest_searxng.cjs",
 +        "runners/guest_seafile_contract.cjs",

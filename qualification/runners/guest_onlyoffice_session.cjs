@@ -31,8 +31,13 @@ function appHop(s,documentURL,u,method,type,main) {
     (s.action==='grant-editor' && u.href===C.FILES+'/api2/search-user/?q=officeeditor%40p0.home.arpa') ||
     (s.action==='upload' && (u.href===C.uploadLink(s.repo) || u.pathname===prefix+'file-uploaded-bytes/'));
 }
-function actorSessions({browser,actors,custody,attachPausedTargets}) {
-  need(multi.officeGuardVersion===1 && typeof custody==='function' && typeof attachPausedTargets==='function' && browser.contexts().length===0);
+function heldByTransport() {
+  // Consult the very predicate used for a non-main-frame request in fresh().
+  // Do not accept an attestor from options or reinterpret an event after connection.
+  return typeof multi.allowedChildOrigin!=='function' || !multi.allowedChildOrigin(C.AUTH,O.OFFICE);
+}
+function actorSessions({browser,actors,pipe}) {
+  need(!heldByTransport() && pipe && browser.contexts().length===0);
   return async (s,fn)=>{
     const actor=actors[s.role], origins=[C.AUTH,C.EDGE,C.FILES,...(s.boundary?[O.OFFICE]:[])];
     // owner vs files-web selects the existing GROUP policy *only*. The subject,
@@ -53,10 +58,11 @@ function actorSessions({browser,actors,custody,attachPausedTargets}) {
       page=p;
       await login(p,edge,s.role,actor,async(role,grant)=>{
         need(role===s.role && ['enrolled-password','original-otp','seafile-password'].includes(grant));
-        return custody(role,grant);
+        await pipe.send({role,action:s.action,grant});const message=await pipe.receive();
+        need(C.keys(message,['value']));return message.value;
       },()=>{});
       need(!refused);app=true;await fn(p);
-    },s.boundary?{boundary:s.boundary,attachPausedTargets}:null);
+    },s.action==='upload');
     need(!refused && browser.contexts().length===0);
   };
 }
@@ -79,4 +85,4 @@ async function anonymous(browser,repo,markers) {
   });
   need(step==='done' && !refused && browser.contexts().length===0);
 }
-module.exports={actorSessions,appHop,anonymous};
+module.exports={heldByTransport,actorSessions,appHop,anonymous};

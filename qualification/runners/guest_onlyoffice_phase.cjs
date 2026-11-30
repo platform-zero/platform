@@ -43,13 +43,17 @@ async function profile(p,role,actor) {
     h.groups[0].split(',').map(g=>g.trim()).sort().join(',')===(role==='author'?'operators,users':'files-web'));
   await account(p,actor);
 }
-async function phaseBody({phase,site,actors,policyBytes,policyPin,bundlePin,sourceBytes,sourcePin,installRecords,browser,custody,attachPausedTargets}) {
+function admit({phase,site,actors,policyBytes,policyPin,bundlePin,sourceBytes,sourcePin,installRecords}) {
   const install=phase==='install',binding=O.siteBinding(phase,site,actors,policyBytes,policyPin,bundlePin);
-  const withActor=sessions.actorSessions({browser,actors,custody,attachPausedTargets});
-  const seen=new WeakSet();
   need(install ? sourceBytes===null && sourcePin===null && typeof installRecords==='string' :
     ['reboot','restore'].includes(phase) && installRecords==null);
-  const prior=install?null:original(sourceBytes,sourcePin,binding);
+  return {install,binding,prior:install?null:original(sourceBytes,sourcePin,binding)};
+}
+async function phaseBody(input) {
+  const {phase,actors,sourcePin,installRecords,browser,pipe}=input;
+  const {install,binding,prior}=admit(input);
+  const withActor=sessions.actorSessions({browser,actors,pipe});
+  const seen=new WeakSet();
   let repo=prior?.repo,fileUuid=prior?.fileUuid,finalHash=prior?.sha256;
   const markers=install?['Author review '+randomBytes(16).toString('hex'),'Editor review '+randomBytes(16).toString('hex')]:[prior.authorText,prior.editorText];
   const paragraphs=[sourceText,...markers];const j=install?O.journal(installRecords,phase,binding):null;
@@ -99,4 +103,4 @@ async function runOffice(input) {
   try { return await phaseBody(input); }
   catch (_) { throw Error('Office phase refused; preserve original intent'); } // no private Playwright URLs or responses
 }
-module.exports={original,codec,saved,runOffice};
+module.exports={original,codec,saved,admit,runOffice};

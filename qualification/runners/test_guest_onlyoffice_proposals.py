@@ -1,5 +1,8 @@
 """Proposal checks on disposable copies of public source only. Never commission a site."""
 from pathlib import Path
+import hashlib
+import json
+import os
 import re
 import runpy
 import shutil
@@ -64,11 +67,32 @@ class ReviewCopies(unittest.TestCase):
         self.assertEqual(lines[3:6], ['qbittorrent=not-accepted','owner-mail=private-delivery','office=dedicated-document'])
         self.assertNotEqual(encode('--private-owner-mail'), 0)  # cannot replace
 
-    def test_transport_seam_only_with_bound_frame_and_preconnect_origin(self):
-        self.stage('guarded-child.patch')
-        for f in ('onlyoffice_child_control','guest_onlyoffice_contract','guest_seafile_contract','guest_searxng'):
-            self.copy(R / (f+'.cjs'))
-        subprocess.run(['node',str(self.root/R/'onlyoffice_child_control.cjs')], check=True)
+    def test_combined_tree_v2_entry_and_phase_host(self):
+        patches = sorted(PATCH.glob('*.patch'))
+        for src in {s for p in patches for s in re.findall(r'^--- a/(.+)$',p.read_text(),re.M)}:
+            self.copy(src)
+        subprocess.run(['git','apply',*map(str,patches)],cwd=self.root,check=True)
+        manifest=self.root/'qualification/cases/manifest.json'
+        doc=json.loads(manifest.read_bytes()); row,=[r for r in doc['cases']+doc.get('applianceCases',[])
+            if (r['serviceId'],r['surface'],r['variant'])==('onlyoffice','WEB','BROWSER')]
+        sha=lambda b: hashlib.sha256(b).hexdigest()
+        pins=''
+        for name in sorted({row['runner'],row['adapter'],*row['runnerFiles']}):
+            f=self.root/'qualification'/name
+            if not f.exists(): self.copy(Path('qualification')/name)
+            pins+=f'{name}\t{sha(f.read_bytes())}\n'
+        for name in ('onlyoffice_child_control.cjs','test_guest_onlyoffice.cjs','test_guest_onlyoffice_phase.cjs','test_guest_onlyoffice_host.py'):
+            self.copy(R/name)
+        suite=self.root/'qualification'; cmd=[sys.executable,'-IB',str(suite/row['runner']),'--check-appliance-browser',
+            'onlyoffice--workflow--web--browser',sha(manifest.read_bytes()),sha(pins.encode()),'no-image','0'*64,
+            str(self.root/'not-allocated'),'no-browser','0'*64,'no-module','no-notice','--no-effects']
+        def call(cmd): return subprocess.run(cmd,cwd=self.root,env={'PATH':'/usr/bin:/bin','LANG':'C'},capture_output=True)
+        r=call(cmd); self.assertNotEqual(r.returncode,0);self.assertIn(b'HELD: selected Office child document',r.stdout)
+        cmd[3]='--execute-appliance-browser';cmd[-1]='--accept-disposable-qbt-notice'
+        r=call(cmd);self.assertNotEqual(r.returncode,0);self.assertNotIn(b'HELD:',r.stdout);self.assertFalse((self.root/'not-allocated').exists())
+        subprocess.run(['node',str(self.root/R/'onlyoffice_child_control.cjs')],cwd=self.root,check=True)
+        subprocess.run(['node','--test',str(self.root/R/'test_guest_onlyoffice.cjs'),str(self.root/R/'test_guest_onlyoffice_phase.cjs')],cwd=self.root,check=True)
+        subprocess.run([sys.executable,'-IB',str(self.root/R/'test_guest_onlyoffice_host.py')],cwd=self.root,check=True)
 
 
 if __name__ == '__main__': unittest.main()
