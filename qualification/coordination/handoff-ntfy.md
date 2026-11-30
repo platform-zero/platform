@@ -4,6 +4,12 @@
 
 **Dependencies, not suite passes:** independently admitted original subject→personal native grant/ACL roster and actual completed first use for both people; an app-only GROUP admission for the second person (never grant broad roles); explicit durable cache retention; owner projection of the effective WEB/native pair and TLS/same-target binding on each boot; outer lifecycle and reviewer. Current closed guest does not supply these. Proposals only: no product, policy, route, manifest or shared harness edits and no dispatch request.
 
+### Fresh native fixture proposal — owner disposition `684dc8c`
+
+[Review packet and integration gates](../proposals/ntfy/README.md). The guest diff targets the owner's V4 baseline; the separate lane browser diff targets `38801f0`. Neither is applied. V5 would enroll **two non-owner humans**, both only `ntfyweb`, with separate native regular accounts and personal tokens; only the subscriber has a read row. INSTALL alone provisions the one-topic write-only service grant. The protected handoffs, prepublish empty-cache seal, exact auth projection, 168h config and external original receipt are separate from first-use and browser evidence. No V1–V4, stock SPA or existing-site grant change.
+
+11 offline proposal controls passed, plus all 33 existing reader controls with the proposed aliases and stricter group witness in a disposable copy. No privileged/native adapter has been admitted or packaged: V5 is fail-closed without it. Real issuer first use, native staging/SQLite version and credential semantics, durable snapshot continuity and per-boot same-target binding remain integration gates. No component or VM run or dispatch requested.
+
 ### Event 5 — historical upstream stock-client review: still blocked (not the appliance reader)
 
 **No supported stock mode meeting the contract was evidenced.** The poll exists; a credential-safe authenticated *subscription lifecycle* was not found. This supersedes the earlier Basic-challenge compatibility hypothesis. No route, roster, grant, component or dispatch requested.
