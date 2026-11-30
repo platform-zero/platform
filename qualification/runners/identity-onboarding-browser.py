@@ -7,7 +7,7 @@ from pathlib import Path
 import runpy
 import sys
 
-IDENTITY_BROWSER_SHA256 = '5b765cc697875a87939385431dd6ded2d9c795f699e6bc7e1650face9a4eb60c'
+IDENTITY_BROWSER_SHA256 = '38e759c629f7595fd7700b2888844cb785a5cf34725e6f0512dd492d3ee4fc97'
 try:
     helper = Path(__file__).resolve().with_name('keycloak-browser.py')
     if helper.is_symlink() or hashlib.sha256(helper.read_bytes()).hexdigest() != IDENTITY_BROWSER_SHA256:

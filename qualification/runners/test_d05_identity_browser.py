@@ -120,13 +120,77 @@ class IdentityBrowserTest(unittest.TestCase):
         auth = 'https://auth.datamancy.net/realms/p0v3/protocol/openid-connect/auth?'
         q = dict(client_id='account-console', redirect_uri=identity.ACCOUNT, response_type='code',
                  code_challenge='a' * 43, code_challenge_method='S256')
-        identity.check_account_authorization(auth + urlencode(q), keeper)
+        identity.check_authorization(auth + urlencode(q), False, keeper)
         for key in q:
             with self.subTest(key=key):
                 with self.assertRaises(RuntimeError):
-                    identity.check_account_authorization(auth + urlencode(dict(q, **{key: 'wrong'})), keeper)
+                    identity.check_authorization(auth + urlencode(dict(q, **{key: 'wrong'})), False, keeper)
                 with self.assertRaises(RuntimeError):
-                    identity.check_account_authorization(auth + urlencode(q) + '&' + urlencode({key: q[key]}), keeper)
+                    identity.check_authorization(auth + urlencode(q) + '&' + urlencode({key: q[key]}), False, keeper)
+
+    def test_edge_login_is_not_an_account_login_or_an_arbitrary_realm_page(self):
+        q = dict(client_id='p0v3-edge', redirect_uri=identity.EDGE_CALLBACK, response_type='code', state='opaque',
+                 scope='openid profile email groups', code_challenge='a' * 43, code_challenge_method='S256')
+        def check(params, endpoint=identity.AUTHORIZATION):
+            identity.check_authorization(endpoint + '?' + urlencode(params), True, keeper)
+        check(q)
+        for change in [dict(client_id='account-console'), dict(redirect_uri=identity.ACCOUNT), dict(state=''),
+                       dict(scope='openid'), dict(code_challenge_method='plain'), dict(kc_action='other')]:
+            with self.subTest(change=change), self.assertRaises(RuntimeError): check(q | change)
+        with self.assertRaises(RuntimeError): check(q, identity.REQUIRED)
+
+    def test_form_must_post_to_the_selected_native_client(self):
+        page = Mock(url=identity.AUTHORIZATION)
+        form = page.locator.return_value
+        endpoint = 'https://auth.datamancy.net/realms/p0v3/login-actions/authenticate?'
+        q = dict(client_id='p0v3-edge', execution='step', session_code='session', tab_id='tab')
+        for action, method, valid in [(endpoint + urlencode(q), 'post', True),
+                                      (endpoint + urlencode(q | {'client_id': 'account-console'}), 'post', False),
+                                      (endpoint + urlencode(q), 'get', False), (identity.ACCOUNT, 'post', False)]:
+            form.evaluate.return_value = [action, method]
+            if valid: self.assertIs(identity.credential_form(page, '#kc-form-login', True, keeper), form)
+            else:
+                with self.assertRaises(RuntimeError): identity.credential_form(page, '#kc-form-login', True, keeper)
+
+    def test_profile_needs_visible_owner_and_the_original_subject_not_a_namesake(self):
+        actor = {'username': 'owner', 'subject': '11111111-1111-4111-8111-111111111111'}
+        page, reply = Mock(url=identity.ACCOUNT), Mock(status=200)
+        page.locator.return_value.input_value.return_value = 'owner'
+        reply.json.return_value = {'id': actor['subject'], 'username': 'owner'}
+        identity.check_owner_profile(page, [reply], actor, keeper)
+        page.locator.assert_called_once_with('form input[name=username]:visible')
+        for changed in [{'id': 'other'}, {'username': 'homeowner'}]:
+            reply.json.return_value = {'id': actor['subject'], 'username': 'owner'} | changed
+            with self.assertRaises(RuntimeError): identity.check_owner_profile(page, [reply], actor, keeper)
+        reply.json.return_value = {'id': actor['subject'], 'username': 'owner'}
+        page.locator.return_value.input_value.return_value = 'homeowner'
+        with self.assertRaises(RuntimeError): identity.check_owner_profile(page, [reply], actor, keeper)
+
+    def test_status_is_a_rendered_exact_document_not_text_inside_an_error(self):
+        page, reply = Mock(url=identity.STATUS), Mock(status=200, headers={'content-type': 'application/json'})
+        data = {'identity': 'authenticated', 'requiredActions': 'native-readback-pending', 'next': identity.ACCOUNT}
+        reply.json.return_value = data
+        state = 'original-state'
+        callback = reply.request.redirected_from
+        callback.method = 'GET'
+        callback.url = identity.EDGE_CALLBACK + '?state=original-state&code=synthetic'
+        pre = page.locator.return_value
+        pre.inner_text.return_value = json.dumps(data)
+        identity.check_status(page, [reply], state, keeper)
+        with self.assertRaises(RuntimeError): identity.check_status(page, [reply], 'foreign-state', keeper)
+        for status, text in [(503, json.dumps(data)), (200, json.dumps({'error': data})),
+                             (200, json.dumps(data | {'next': identity.EDGE_CALLBACK})),
+                             (200, '{"identity":"other",' + json.dumps(data)[1:])]:
+            reply.status, pre.inner_text.return_value = status, text
+            with self.assertRaises(RuntimeError): identity.check_status(page, [reply], state, keeper)
+
+    def test_first_use_refuses_unprotected_or_preclaimed_destinations_before_launch(self):
+        request = self.request('keycloak')
+        self.proofs.chmod(0o755)
+        with self.assertRaises(RuntimeError): identity.execute(request, browser_factory=self.fail)
+        self.proofs.chmod(0o700)
+        self.original_totp.symlink_to(self.root / 'absent')
+        with self.assertRaises(RuntimeError): identity.execute(request, browser_factory=self.fail)
 
     def test_required_forms_use_visible_manual_key_and_spend_each_action_only_once(self):
         passwd, totp = 'kc-passwd-update-form', 'kc-totp-settings-form'
