@@ -3,7 +3,7 @@
 // intercepted, exchanged or injected. Only a MAS account cookie may leave a context.
 const {firstUse,action}=require('./guest_mas_enrollment.cjs');
 const {upstreamState,observeReturn,denialPage,accountRecord}=require('./guest_mas_account.cjs');
-const {parsed,one,nativeSubmit,need}=require('./guest_multi_origin.cjs');
+const {one,nativeSubmit,need}=require('./guest_multi_origin.cjs');
 const MAS='https://matrix-auth.p0.home.arpa', AUTH='https://auth.p0.home.arpa', CHAT='https://chat.p0.home.arpa', MATRIX='https://matrix.p0.home.arpa';
 const REALM='/realms/p0v3', callback='/upstream/callback/01HFVBY12TMNTYTBV8W921M5FA', CLIENT='01J00000000000000000000001';
 const roles=['member-a','member-b','nonmember'];
@@ -45,7 +45,9 @@ function hops(role,first,g){return (u,verb,type,main,body)=>{
     return p.startsWith('/account/') || p.startsWith('/assets/') || p.startsWith('/.well-known/') ||
       (first || role==='nonmember') && (p==='/login'||p.startsWith('/upstream/')||p.startsWith('/oauth2/')||p.startsWith('/consent/'));
   }
-  if(!first || role==='nonmember' || verb!=='GET')return false;
+  if(!first || role==='nonmember')return false;
+  if(verb==='OPTIONS')return !doc && u.origin===MATRIX && p.startsWith('/_matrix/client/');
+  if(verb!=='GET')return false;
   if(u.origin===MATRIX)return !doc && (p.startsWith('/.well-known/matrix/') || p.startsWith('/_matrix/client/'));
   if(u.origin!==CHAT)return false;
   if(!doc)return true;
@@ -67,11 +69,11 @@ async function existingDenied(p,actor,custody,g){
   await observeReturn(p,state,async()=>nativeSubmit(p,'#kc-otp-login-form',p.url(),u=>action(u,'authenticate'),{otp:await custody.originalOtp()},u=>{need(!g.form);g.form=u;}));
   await denialPage(p);
 }
-async function finishGrant(p,g){
+async function finishGrant(p,g,actor){
   // No blanket Continue/terms click. The selected application alone owns its
   // PKCE verifier. Consent, if presented, must target this exact MAS document.
   await p.waitForURL(u=>u.origin===CHAT || u.origin===MAS && u.pathname.startsWith('/consent/'));
-  if(parsed(p.url()).origin===MAS){
+  if(new URL(p.url()).origin===MAS){
     need(g.grant && !g.consent && !/terms of (use|service)|legal agreement/i.test(await p.locator('body').innerText()));
     const button=p.getByRole('button',{name:/^(Authorize|Authorise|Allow)$/});
     const target=await button.evaluate(b=>b.form && b.form.method==='post' && !b.hasAttribute('formaction') && b.form.action);
@@ -79,7 +81,7 @@ async function finishGrant(p,g){
   }
   await p.waitForURL(u=>u.origin===CHAT && u.pathname==='/');need(g.clientReturn && g.grant && !g.consent);
   // Wait for the real registered client to finish its one exchange. No body or bearer is read.
-  await p.waitForFunction(()=>typeof window.mxMatrixClientPeg?.get()?.getUserId()==='string');
+  await p.waitForFunction(mxid=>window.mxMatrixClientPeg?.get()?.getUserId()===mxid,'@'+actor.login+':matrix.p0.home.arpa');
   need(g.exchanged);
 }
 async function projectPhase(input,withPage,io){
@@ -91,9 +93,9 @@ async function projectPhase(input,withPage,io){
     observations[role]=await withPage(role,hops(role,first,g),async(p,ctx)=>{
       if(first){
         await firstUse(p,phase,role,roster,custody,root,policyPin,async()=>{
-          await p.goto(CHAT+'/#/login');if(new URL(p.url()).origin===CHAT)await p.getByText(/^Continue/).first().click();
+          await p.goto(CHAT+'/#/login');if(new URL(p.url()).origin===CHAT)await p.getByRole('button',{name:/^Continue with (OIDC|single sign-on)$/i}).click();
         });
-        if(role!=='nonmember')await finishGrant(p,g);
+        if(role!=='nonmember')await finishGrant(p,g,actor);
       }else if(role==='nonmember')await existingDenied(p,actor,custody,g);
       else await ctx.addCookies(cookies(await custody.cookies()));
       if(role==='nonmember'){need(g.returned && !g.form && !g.link);return {status:'signed-in-MAS-refusal'};}

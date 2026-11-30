@@ -9,7 +9,6 @@ import secrets
 import stat
 import sys
 import tempfile
-import time
 from contextlib import ExitStack
 from types import SimpleNamespace
 
@@ -157,10 +156,12 @@ def settle(root,phase,snapshot):
     issuer={x[1]:x[1:] for x in lines if len(x)==9 and x[0]=='I'}
     native={x[1]:x[1:] for x in lines if len(x)==6 and x[0]=='M'}
     need(len(issuer)==3 and len(native)==2);fixture=module('guest_mas_fixture.py');records={}
+    need(all(len({private(root/(r+'.'+name)) for r in ROLES})==3 for name in ('replacement','totp')))
+    need(private(root/'member-a.cookies')!=private(root/'member-b.cookies'))
     for r,a in roster.items():
         row=issuer[a['sub']];need(row[3:]==['t','t','0','1','1']);password=private(root/(r+'.replacement'));seed=private(root/(r+'.totp'))
         need(re.fullmatch(rb'[a-f0-9]{64}',password) and re.fullmatch(rb'[A-Z2-7]{16,128}',seed))
-        enrollment=fixture.first_use_pin(lambda name:private(root/name),b['policySha256'],r,a,[*row[:3],True,True,0,1,1],sha(raw([sha(password),sha(seed)])))
+        enrollment=fixture.first_use_pin(lambda name:private(root/name),b['policySha256'],r,a,[*row[:3],row[3]=='t',row[4]=='t',*map(int,row[5:])],sha(raw([sha(password),sha(seed)])))
         rec=records[r]=dict(subject=a['sub'],firstUseSha256=enrollment)
         if r=='nonmember':need(a['login'] not in native);continue
         login,sub,provider,mas,admin=native[a['login']];need(sub==a['sub'] and provider==PROVIDER and admin=='f' and re.fullmatch(UUID,mas))

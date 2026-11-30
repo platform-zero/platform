@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+from mas_selected_kotlin import prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 PROPOSALS = ROOT / 'qualification/coordination/browser-audit/proposals'
@@ -45,9 +46,8 @@ def control(d):
     next_row, = (r for r in proposed['cases'] if r['adapter']==row['adapter'])
     assert set(row['runnerFiles']) < set(next_row['runnerFiles']);row['runnerFiles']=next_row['runnerFiles']
     assert old == proposed  # no second row or other product changes
-    print(run('python3','-B',ROOT/'qualification/tests/mas_v2_boundary.py',d,ROOT,cwd=d).strip())
     # Validate the public fresh record without invoking root commissioning or touching any site.
-    for f in ('guest/owner-access.sh','guest/site-render.sh','guest/site-commission.sh','guest/prepare-site.sh','build-debian13.sh'):
+    for f in ('guest/owner-access.sh','guest/site-render.sh','guest/site-commission.sh','guest/prepare-site.sh','build-debian13.sh','tests/private-browser-transport.sh'):
         run('bash','-n',d/'image'/f,cwd=d)
     notice = d/'notice.txt'; notice.write_text('Synthetic notice only.\n')
     cmd = ['python3','-B',d/'image/commission-policy.py','--owner-login','exampleowner','--owner-email','exampleowner@p0.invalid','--planka-notice',notice]
@@ -94,9 +94,11 @@ def control(d):
     closure='internal fun validateClosure('+src.split('internal fun validateClosure(',1)[1].split('    private fun acquired(',1)[0]
     (d/'Closure.kt').write_text('package net.datamancy.platform\n'+closure)
     run('java','-Xmx384m','-cp',cp(compiler),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect',
-        '-classpath',cp(lib),d/KT/'GuestMasRoster.kt',d/KT/'GuestMasPeer.kt',ROOT/KT/'GuestWikiMembers.kt',
+        '-Xplugin='+str(jar('org.jetbrains.kotlin','kotlin-serialization-compiler-plugin-embeddable','2.2.20')),
+        '-classpath',cp(lib),*prepare(d,ROOT),d/KT/'GuestMasRoster.kt',d/KT/'GuestMasPeer.kt',ROOT/KT/'GuestWikiMembers.kt',
         ROOT/'qualification/tests/mas-roster-offline.kt',d/'Closure.kt',
         ROOT/'graph/planning/kotlin/net/datamancy/platform/DependencyOrder.kt','-d',d/'classes',cwd=d)
+    print(run('python3','-B',ROOT/'qualification/tests/mas_v2_boundary.py',d,ROOT,cp([*lib,d/'classes']),cwd=d).strip())
     # Use the selected renderer's literal block, not a hand-indented policy lookalike.
     renderer=ROOT/'src/main/kotlin/net/datamancy/platform/MatrixIdentityRuntime.kt'
     tmpl=renderer.read_text().split('internal fun serverInputs(',1)[1].split('"mas.yaml" to """',1)[1].split('""".trimIndent()',1)[0]

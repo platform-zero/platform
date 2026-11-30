@@ -37,6 +37,13 @@ fun main(args: Array<String>) {
         return graph.flatMap { it.processes }.filter { net in it.networks + attach[it.id].orEmpty() }.map { it.id }.toSet()
     }
     check(endpoints(fs).isEmpty() && endpoints(wired) == setOf("mas","synapse"))
+    val attachments = validateClosure(wired)
+    val rendered = wired.flatMap { it.processes }.associate { e ->
+        e.id to RenderPeer.text(RuntimeProcess(e.id,"synthetic","synthetic",1000,networks=(e.networks + attachments[e.id].orEmpty()).distinct()))
+    }
+    val peer = "Network=p0v3-vm-net-$net.network"
+    check(rendered.filterValues { peer in it.lines() }.keys == setOf("mas", "synapse"))
+    check(rendered.all { (id,txt) -> "NetworkAlias=$id" in txt.lines() && "PublishPort=" !in txt })
     check(GuestMasRoster.capable(wired) && !GuestMasRoster.capable(wired.filterNot { it.product == "mailserver" }))
     check(runCatching { GuestMasPeer.wire(wired) }.isFailure)
     check(runCatching { GuestMasPeer.wire(fs.drop(1)+mas.copy(revision=2)) }.isFailure)

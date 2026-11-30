@@ -33,7 +33,7 @@ class Page {
     else if(v==='otp'){ok(/^\d{6}$/.test(f.otp.value));await this.returned(r);}else throw Error('foreign submit');}
   async returned(prev){const target=cb+'?code=synthetic&state=issuerstate';prev.response=async()=>({status:()=>302,headerValue:()=>target});await this.request(target,'GET',prev);
     if(this.i===2){this.view='refused';return;}this.c.jar=[{name:'test',value:'synthetic-'+this.i,domain:'matrix-auth.p0.home.arpa',path:'/',secure:true,httpOnly:true}];this.view='chat';await this.request(CHAT+'/?code=synthetic&state=clientstate');await this.c.net(MAS+'/oauth2/token','POST','Fetch','grant_type=authorization_code&client_id=01J00000000000000000000001');}
-  waitForURL(fn){ok(fn(new URL(this.loc)));}waitForFunction(){ok(this.view==='chat');}
+  waitForURL(fn){ok(fn(new URL(this.loc)));}waitForFunction(fn,who){ok(this.view==='chat' && who==='@'+this.login+':matrix.p0.home.arpa');}
   locator(s){return new Loc(this,s);}getByRole(r,o={}){return new Loc(this,r,o.name);}getByText(t){return new Loc(this,'text',t);}
 }
 class Loc {
@@ -42,10 +42,10 @@ class Loc {
     if(t instanceof RegExp)ok(p.view==='refused' && t.test('Registration is disabled'));else ok((p.view==='account' && t==='@'+p.login+':matrix.p0.home.arpa')||(p.view==='detail' && t===p.dev));
   }else if(s==='heading')ok(p.view==='verify'&&t==='Email verification');else if(s==='p.instruction')ok(p.view==='verify' && this.child.hasText.includes(p.login+'@p0.home.arpa'));
     else if(s==='link')ok(p.view==='sessions' && this.child?.has.t===p.dev);else if(s.includes('totp-settings-form:visible'))ok(['password','enroll'].includes(p.view));else if(s.includes('otp-login-form'))ok(p.view==='otp');}
-  innerText(){ok(this.s==='#kc-totp-secret-key' && this.p.view==='enroll');return 'ABCDEFGHIJKLMNOP';}
+  innerText(){ok(this.s==='#kc-totp-secret-key' && this.p.view==='enroll');return ['ABCDEFGHIJKLMNOP','BCDEFGHIJKLMNOPQ','CDEFGHIJKLMNOPQR'][this.p.i];}
   getAttribute(n){const p=this.p;if(n==='id')return p.view==='password'?'kc-passwd-update-form':'kc-totp-settings-form';if(this.s==='a#mode-manual')return p.formURL()+'&mode=manual';return this.child?'/account/#/sessions/'+p.sid:'/account/#/sessions';}
   count(){return 1;}evaluate(fn,arg){const p=this.p;const form={ownerDocument:{URL:p.loc},action:p.formURL(),method:'post',target:'',hasAttribute:()=>false,
     querySelectorAll:k=>{const name=k.match(/name="([^"]+)"/)[1];return [p.fields[name]={form,name,disabled:false,readOnly:false,getClientRects:()=>[1]}];}};return fn(form,arg);}
-  async click(){const p=this.p;if(this.s==='text' && p.view==='chat')return p.authorise();if(this.t==='Private Keycloak')return p.upstream();if(this.s.includes('button[type=submit]'))return p.submit();if(this.s==='a#mode-manual')return p.request(this.getAttribute('href'));if(this.s==='link'){p.loc=new URL(this.getAttribute('href'),MAS).href;p.view=this.child?'detail':'sessions';return;}throw Error('unexpected click');}
+  async click(){const p=this.p;if(this.s==='button' && this.t.test('Continue with OIDC') && p.view==='chat')return p.authorise();if(this.t==='Private Keycloak')return p.upstream();if(this.s.includes('button[type=submit]'))return p.submit();if(this.s==='a#mode-manual')return p.request(this.getAttribute('href'));if(this.s==='link'){p.loc=new URL(this.getAttribute('href'),MAS).href;p.view=this.child?'detail':'sessions';return;}throw Error('unexpected click');}
 }
 exports.chromium={launch:async()=>{let i=0;return {newPage:async()=>({goto:async()=>{throw Error('net::ERR_CERT_AUTHORITY_INVALID');},close(){}}),newContext:async()=>new Context(i++),close(){}};}};
