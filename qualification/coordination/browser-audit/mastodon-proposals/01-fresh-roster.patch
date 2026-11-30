@@ -1,0 +1,165 @@
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestSocialSiteInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestSocialSiteInputs.kt
+@@ -40,4 +40,24 @@
+     }
+
++    /** Alternate for the one fresh, explicitly opted-in disposable site only. Keep the
++     * default owner template byte-exact. Reuse its native validations and readback
++     * for each person, under one outer all-or-nothing transaction. Fail on drift. */
++    fun disposableRoster(owner: String): String {
++        val start = "\nbegin\n"
++        val guard = "Account.find_local(username) || User.exists?"
++        require(owner.split(start).size == 2 && owner.split(guard).size == 2 && owner.endsWith("end\n"))
++        val actors = """
++            User.transaction do
++              raise 'Expected fresh disposable store' if User.exists?
++              people = [[login, email, password],
++                ['socialrecipient', 'socialrecipient@localhost.invalid', '{{p0:hex:mastodon-recipient-password}}'],
++                ['socialoutsider', 'socialoutsider@localhost.invalid', '{{p0:hex:mastodon-outsider-password}}']]
++              raise 'Duplicate local people or slots' unless people.transpose.all? { |column| column.uniq.size == 3 }
++              people.each do |login, email, password|
++            begin
++        """.trimIndent()
++        return owner.replace(start, "\n$actors\n").replace(guard, "Account.find_local(username)") + "  end\nend\n"
++    }
++
+     private fun hex(slot: String) = "{{p0:hex:$slot}}"
+ }
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -144,4 +144,10 @@
+                 }
+             }
++            if (boot.any { it.id == "private-mastodon-shared-redis-bridge" && it.revision == 5 }) {
++                val owner = siteRendered.single { it.name == "mastodon-fresh-users.rb" }
++                require(owner.purpose == FragmentInputPurpose.BOOTSTRAP && owner.owner == "991:991" && owner.mode == "0400")
++                val alt = Files.createDirectory(stage.resolve("site-mastodon-templates"))
++                Files.writeString(alt.resolve(owner.name), GuestSocialSiteInputs.disposableRoster(owner.text))
++            }
+             if (GuestOwnerMail.available(boot)) {
+                 val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))
+--- a/image/build-debian13.sh
++++ b/image/build-debian13.sh
+@@ -61,9 +61,10 @@
+     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+ done < "$bundle/inputs.tsv"
+-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
++for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-mastodon-templates; do
+     [[ -d $bundle/$alternate ]] || continue
+     [[ ! -L $bundle/$alternate ]]
+     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
++    if [[ $alternate == site-mastodon-templates ]]; then names=(mastodon-fresh-users.rb); fi
+     for name in "${names[@]}"; do
+         [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
+--- a/image/commission-policy.py
++++ b/image/commission-policy.py
+@@ -9,4 +9,18 @@
+
+
++def mastodon_record(login, email, terms, private_mail, accepted):
++    """One service-specific fresh-site encoding for the operator and the v2 case."""
++    if (login,email) != ('labowner','labowner@p0.invalid') or private_mail or type(accepted) is not bool:
++        raise ValueError('disposable Mastodon roster requires the scoped owner and no mailbox')
++    if not terms.strip() or re.search(rb'[\x00-\x09\x0b-\x1f\x7f<>]|^(P0-COMMISSION-|[a-z][a-z0-9-]*=)',terms,re.M):
++        raise ValueError('invalid social notice or mixed policy directive')
++    terms.decode('utf-8',errors='strict')
++    choice = b'accept-notice' if accepted else b'not-accepted'
++    record = (b'P0-COMMISSION-MASTODON-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
++              b'qbittorrent='+choice+b'\nmastodon=disposable-people\n'+terms)
++    if len(record)>49152: raise ValueError('record too large')
++    return record
++
++
+ def main():
+     p = argparse.ArgumentParser(description=__doc__)
+@@ -17,4 +31,5 @@
+     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
+     rosters = p.add_mutually_exclusive_group()
++    rosters.add_argument('--mastodon-roster', action='store_true', help='fresh disposable labowner site: provision two ordinary native Mastodon people; no mail or group grants')
+     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
+     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+@@ -47,4 +62,7 @@
+         mail += ''.join(f'{kind}-{role}={user}\n' for role,user in zip(roles, people))
+     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
++    if a.mastodon_roster:
++        try: record = mastodon_record(a.owner_login,a.owner_email,terms,a.private_owner_mail,a.accept_qbittorrent_notice)
++        except ValueError as error: p.error(str(error))
+     if len(record) > 49152:
+         p.error('record too large')
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -25,5 +25,5 @@
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-MASTODON-V1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+@@ -34,5 +34,10 @@
+     # An opt-in is a versioned field, never inferred from an address or notice text.
+     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
+-    if [[ $line1 != P0-COMMISSION-V1 ]]; then
++    mastodon_roster=off
++    if [[ $line1 == P0-COMMISSION-MASTODON-V1 ]]; then
++        [[ $login == labowner && $email == labowner@p0.invalid && $(awk 'NR==5 {print;exit}' "$1") == mastodon=disposable-people ]] || fail 'invalid disposable Mastodon roster'
++        if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed disposable roster or policy directive'; fi
++        mastodon_roster=enrolled; terms_start=6
++    elif [[ $line1 != P0-COMMISSION-V1 ]]; then
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+@@ -83,4 +88,8 @@
+     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
++    if [[ $mastodon_roster == enrolled ]]; then
++        templates=$(dirname -- "$requirements")/site-mastodon-templates
++        [[ -d $templates && ! -L $templates && -f $templates/mastodon-fresh-users.rb && ! -L $templates/mastodon-fresh-users.rb ]] || fail 'missing disposable Mastodon template'
++    fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
+     if [[ $seafile_roster == enrolled ]]; then
+@@ -104,4 +113,5 @@
+         case $3 in
+             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
++            mastodon-roster) printf %s "$mastodon_roster";;
+             wiki-roster) printf %s "$wiki_roster";;
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
+--- a/image/guest/site-render.sh
++++ b/image/guest/site-render.sh
+@@ -91,4 +91,9 @@
+ for name in "${names[@]}"; do source_dir[$name]=$templates; done
+ if present "$site/commission.policy"; then
++    if [[ $("$policy_helper" value "$site" mastodon-roster) == enrolled ]]; then
++        name=mastodon-fresh-users.rb
++        [[ ${purposes[$name]-} == BOOTSTRAP && ${readers[$name]-} == mastodon-fresh-users && -d $bundle/site-mastodon-templates && ! -L $bundle/site-mastodon-templates ]] || die 'foreign social roster selection'
++        source_dir[$name]=$bundle/site-mastodon-templates
++    fi
+     mail=$("$policy_helper" value "$site" owner-mail)
+     if [[ $mail == private-delivery ]]; then
+@@ -121,4 +126,8 @@
+             token=${BASH_REMATCH[0]} format=${BASH_REMATCH[1]} slot=${BASH_REMATCH[2]}
+             if [[ $phase == render ]]; then printf '%s' "$literal"; fi
++            case $slot in
++                mastodon-recipient-password|mastodon-outsider-password)
++                    [[ $format == hex && $name == mastodon-fresh-users.rb && ${source_dir[$name]} == "$bundle/site-mastodon-templates" ]] || die 'foreign Mastodon roster slot';;
++            esac
+             if [[ $format == policy ]]; then
+                 case $slot in
+--- a/image/guest/owner-access.sh
++++ b/image/guest/owner-access.sh
+@@ -22,4 +22,7 @@
+     erpnext) slot=erp-owner-password; field=owner-email;;
+     seafile) slot=seafile-owner-password; field=owner-email;;
++    mastodon-recipient-password|mastodon-outsider-password)
++          [[ $(/usr/libexec/p0/site-commission value "$site" mastodon-roster) == enrolled ]] || fail 'no disposable social roster'
++          slot=$1; field=owner-login;;
+     mastodon) slot=mastodon-owner-password; field=owner-email;;
+     qbittorrent) slot=qbt-native; field=owner-login;;
+@@ -27,4 +30,8 @@
+ esac
+ login=$(/usr/libexec/p0/site-commission value "$site" "$field")
++case $1 in
++    mastodon-recipient-password) login=socialrecipient@localhost.invalid;;
++    mastodon-outsider-password) login=socialoutsider@localhost.invalid;;
++esac
+ # The local SMTP envelope alias retains the original commissioned email address.
+ # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.

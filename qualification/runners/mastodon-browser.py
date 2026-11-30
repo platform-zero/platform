@@ -40,7 +40,8 @@ def predecessor(context, invocation, oracle):
         native['surface'] == 'HEADLESS' and native['variant'] == 'NATIVE' and
         native['phase'] == 'INSTALL' and native['generationId'] == invocation['binding']['generationId'] and
         native['artifacts']['oracle.json'] == context['sourceNativeOracleSha256'] and
-        native['assertions'] and all(value is True for value in native['assertions'].values()),
+        native['journey'] == 'workflow' and set(native['assertions']) == feature.NATIVE and
+        all(value is True for value in native['assertions'].values()),
         'Original native journey not acknowledged')
 
 
@@ -79,20 +80,43 @@ def login(browser, role, password, root, phase):
 
 
 def read_status(page, oracle, owner):
+    social.need(all(re.fullmatch(r'[0-9]+', oracle[k]) for k in ('ownerId', 'readerId', 'statusId')) and
+                oracle['ownerId'] != oracle['readerId'], 'Original distinct social actors/status required')
     target = 'https://' + HOST + '/@owner/' + oracle['statusId']
-    page.goto(target, wait_until='domcontentloaded', timeout=30000)
-    body = page.locator('body').inner_text(timeout=15000)
+    # A SPA may return a 200 shell. In that case a generic on-screen error
+    # isn't enough: observe the stock client's own read of this status, not an
+    # adapter-issued API probe. Only retain status codes, never session headers.
+    status_codes = set()
+    if not owner:
+        endpoint = 'https://' + HOST + '/api/v1/statuses/' + oracle['statusId']
+        def watch(response):
+            if response.url == endpoint and response.request.method == 'GET':
+                status_codes.add(response.status)
+        page.on('response', watch)
+    response = page.goto(target, wait_until='domcontentloaded', timeout=30000)
+    social.need(response and response.url == target and page.url == target and
+                response.status in ((200,) if owner else (200, 403, 404)),
+                'Original status navigation failed or redirected')
+    # A profile link anywhere in the UI is not a session identity. Read only the
+    # current account ID from the stock web client's bootstrap, never its token.
+    viewer = page.locator('script#initial-state').evaluate(
+        'el => JSON.parse(el.textContent).meta.me', timeout=15000)
+    social.need(viewer == oracle['ownerId' if owner else 'readerId'],
+                'Status view did not belong to the original signed-in account')
     if owner:
-        social.need(oracle['statusText'] in body, 'Original owner private status absent from UI')
-        social.need(urlsplit(page.url).path == '/@owner/' + oracle['statusId'],
-            'Original signed-in UI navigated away from native status ID')
-        media = 'https://' + HOST + oracle['mediaPath']
-        social.need(page.locator('img[src*="' + oracle['mediaPath'] + '"]').count() > 0,
-            'Original signed-in UI did not show native uploaded media')
-        uri = urlsplit(media)
-        social.need(uri.scheme == 'https' and uri.hostname == HOST and uri.port is None and
-            uri.path == oracle['mediaPath'] and not uri.query and not uri.fragment,
-            'Original browser media escaped selected ingress')
+        status = page.locator('.detailed-status')
+        status.locator('.status__content').get_by_text(oracle['statusText'], exact=True).wait_for(
+            state='visible', timeout=15000)
+        path = oracle['mediaPath']
+        social.need(re.fullmatch(r'/system/[A-Za-z0-9_./-]+', path) and '..' not in path.split('/'),
+                    'Original browser media escaped selected ingress')
+        media = 'https://' + HOST + path
+        # The visible image may be a thumbnail; the gallery link identifies its original.
+        picture = status.locator(f'a:is([href="{path}"],[href="{media}"]) img, '
+                                 f'img:is([src="{path}"],[src="{media}"])').first
+        picture.wait_for(state='visible', timeout=15000)
+        social.need(picture.evaluate('async img => { await img.decode(); return img.naturalWidth > 0; }'),
+                    'Original media not rendered in status')
         actual = page.evaluate('''async u => {
           const r=await fetch(u,{credentials:'same-origin'});
           if(!r.ok)throw Error('Original media refused');
@@ -101,9 +125,17 @@ def read_status(page, oracle, owner):
         }''', media)
         social.need(actual == oracle['mediaSha256'], 'Original uploaded media bytes changed')
     else:
-        social.need(oracle['statusText'] not in body and
-                    re.search('Not found|Unavailable|Private|Cannot view|Forbidden', body, re.I),
-                    'Other signed-in Mastodon principal was not explicitly denied in UI')
+        denial = page.get_by_text(re.compile(
+            r"^(?:Not found|Forbidden|This (?:post|status) (?:is unavailable|does not exist)|"
+            r"The page you are looking for isn't here)[.!]?$", re.I))
+        denial.wait_for(state='visible', timeout=15000)
+        page.remove_listener('response', watch)
+        social.need((response.status != 200 or status_codes) and status_codes <= {403, 404},
+                    'No matching refusal of original status')
+        social.need(oracle['statusText'] not in page.locator('body').inner_text() and
+                    not page.locator('.detailed-status').count(),
+                    'Denied account still sees status content')
+    social.need(page.url == target, 'Status UI navigated away from original permalink')
     return page.screenshot(full_page=False)
 
 
