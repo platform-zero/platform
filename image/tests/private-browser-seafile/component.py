@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IB
 """Fresh native component only. Default operation is read-only admission; no resume mode."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -10,11 +11,12 @@ import time
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE)) # only committed lane-local siblings under -IB
-from admission import REPO, BUNDLE, ELF, RUNNERS, GIB, Refusal, admit, digest, git, need, public_tree, sha
+from admission import REPO, BUNDLE, ELF, RUNNERS, GIB, Refusal, admit, digest, git, need, public_tree, sha, source_closure
 from engine import Engine, SITE, TOOLS, run
 from network import listeners
+from operator_policy import LOGINS, install_input, receipt, slot_custody
 from state import born, keycloak_witness, original, pki, prepare, tree
-from stopped_tree import FORMAT, verify_copy, verify_unchanged
+from stopped_tree import FORMAT, policy_seals, verify_copy, verify_unchanged
 
 STEP='arguments'
 
@@ -62,36 +64,47 @@ def checked_browser(first,w):
     return w
 
 
-def browser(engine,phase,p,creds,native,roots,pins,*,original_issuer):
+def browser_custody(work):
+    # These two host directories never come from the copied site. Commit to ALL
+    # original role records, actions and the file oracle after the worker exits.
+    return sha((tree(work/'sf-records')+tree(work/'sf-files')).encode('ascii'))
+
+
+def browser(engine,phase,p,creds,native,roots,pins,*,original_issuer,work,custody_pin,approved):
     # Gate the only handoff, not merely its current caller. No relay/pipe,
     # credentials or repair on a refused preflight in either recovery phase.
-    if phase=='install':need(original_issuer is None and creds is not None,'install-handoff')
+    roles=('owner','reader','outsider')
+    need(p['policySha256']==approved and tuple(p['actors'][r]['login'] for r in roles)==LOGINS and
+         set(native)==set(roles) and {r:sha(v.encode('ascii')) for r,v in native.items()}==p['nativeCredentialSha256'],'original-handoff')
+    if phase=='install':need(original_issuer is None and custody_pin is None and creds is not None,'install-handoff')
     else:
         need(phase in ('reboot','restore') and creds is None and isinstance(original_issuer,str) and
              re.fullmatch('[a-f0-9]{64}',original_issuer),'recovery-handoff')
+        need(browser_custody(work)==custody_pin,'original-browser-custody')
         engine.no_mail()
         need(keycloak_witness(engine,p)==original_issuer,'issuer-state-changed')
     packet={'phase':phase,'p':p,'native':native,'roots':{k:v for k,v in roots.items() if k!='mail' or phase=='install'},
             'pins':pins,'browserPin':ELF}
     if phase=='install':packet['credentials']=creds
+    encoded=json.dumps(packet).encode();need(len(encoded)<=16384,'worker-input-size')
     with listeners(engine,phase=='install'):
         reply=run('ip','netns','exec','sf-browser','unshare','-m','--propagation','private','/bin/sh','-ec',
             'mount --bind /tmp/sf-hosts /etc/hosts; cd /tmp; exec setpriv --reuid=13000 --regid=13000 --clear-groups --bounding-set=-all --no-new-privs env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -IB /tmp/sf-code/worker.py',
-            input=json.dumps(packet).encode(),out=True,seconds=1600)
+            input=encoded,out=True,seconds=1600)
     need(len(reply)<400,'worker-reply');return checked_browser(phase=='install',json.loads(reply))
 
 
 def component_header(label):
     need(label in ('install','restart','stopped-copy'),'component-stage')
-    return {'schema':'seafile-component-only-v2','componentOnly':True,'treeFormat':FORMAT,'stage':label}
+    return {'schema':'seafile-component-only-v3','componentOnly':True,'treeFormat':FORMAT,'stage':label}
 
 
-def publish_component(work,label,prior,rev,p,store,mail_tree,issuer,frozen,w):
+def publish_component(work,label,prior,rev,p,store,mail_tree,issuer,frozen,w,custody_pin):
     # Fixed component namespace and fields; no case/invocation ID, appliance
     # assertions, phase-result filenames or caller-supplied output type.
     record=json.dumps({**component_header(label),'prior':prior,'revision':rev,'bundle':BUNDLE,
         'projection':sha(json.dumps(p,sort_keys=True).encode()),'stoppedInstall':store,'mailStore':mail_tree,
-        'nativeCredentialState':issuer,'frozenRestartSource':frozen,'browser':checked_browser(label=='install',w)},sort_keys=True).encode()
+        'nativeCredentialState':issuer,'frozenRestartSource':frozen,'browserCustody':custody_pin,'browser':checked_browser(label=='install',w)},sort_keys=True).encode()
     born(work/(label+'.component-witness'),record);return sha(record)
 
 
@@ -100,24 +113,44 @@ def inside(b,pw,work,rev,outer):
          all(a!=b for a,b in zip(namespaces().split(','),outer.split(','))) and
          all(int(row.split()[1])!=0 for row in Path('/proc/self/uid_map').read_text().splitlines()) and
          git('rev-parse','HEAD')==rev and not os.path.lexists(work),'mapped-isolation');scope()
-    os.umask(0o077);os.sched_setaffinity(0,sorted(os.sched_getaffinity(0))[:4]);stage('private-namespaces');isolate(pw)
-    stage('public-closure');public_tree(b);ids=dict(l.split('\t') for l in (b/'images.tsv').read_text().splitlines())
-    work.mkdir(mode=0o700);intent=work/'component-only.intent';born(intent,('seafile-v4-native-component-only\n'+rev+'\n'+BUNDLE+'\n').encode())
+    os.umask(0o077);os.sched_setaffinity(0,sorted(os.sched_getaffinity(0))[:4])
+    with slot_custody(work) as custody, ExitStack() as lifetime:
+        component_lifecycle(b,pw,work,rev,custody,lifetime)
+
+
+def component_lifecycle(b,pw,work,rev,custody,lifetime):
+    stage('public-closure');source_closure();public_tree(b);ids=dict(l.split('\t') for l in (b/'images.tsv').read_text().splitlines())
+    stage('install-policy-admission')
+    approved,policy=install_input(custody,work,rev,qbt_required='qbt-legal' in (b/'site-policy.list').read_text().splitlines())
+    stage('private-namespaces');isolate(pw)
+    intent=work/'component-only.intent';born(intent,('seafile-v4-native-component-only\n'+rev+'\n'+BUNDLE+'\n'+approved+'\n').encode())
     engine=Engine(b,work);stage('local-images-and-networks');engine.load(ids)
     # Even preflight/tool failure is terminal for this new work name. Do not remove an intent.
-    stage('commission-v4');prepare(b,work);p,creds,native=original()
+    stage('commission-v4');prepare(b,work,policy,approved);del policy
     for name in ('sf-records','sf-files'):
         d=work/name;d.mkdir();os.chown(d,13000,13000);t=Path('/tmp')/name;t.mkdir();run('mount','--bind',d,t)
-    pins={};prior=None;source_pin=None;mail_tree=store=issuer=frozen=None
+    run_phases(work,rev,lifetime,engine,approved,*original(approved))
+
+
+def mount_copy(work):
+    src=work/'original';need(SITE.samefile(src),'restart-source-mount')
+    run('umount',SITE);run('mount','--bind',src,src);run('mount','-o','remount,bind,ro,nodev,nosuid',src)
+    run('mount','--bind',work/'copy',SITE)
+    need(SITE.samefile(work/'copy') and os.statvfs(src).f_flag & os.ST_RDONLY,'stopped-mount-fence')
+    return SITE
+
+
+def run_phases(work,rev,lifetime,engine,approved,p,creds,native):
+    active=SITE;src=work/'original'
+    pins={};prior=None;source_pin=None;mail_tree=store=issuer=frozen=custody_pin=None
     for phase,label in [('install','install'),('reboot','restart'),('restore','stopped-copy')]:
         first=phase=='install'; stage(label+'-admission')
         born(work/(label+'.component-intent'),json.dumps({'componentOnly':True,'stage':label,'prior':prior}).encode())
         if phase=='restore':
             # No processes remain on source; mount a DIFFERENT directory, copied
             # while INSTALL was stopped. Never copy newer restart effects onto it.
-            frozen=tree(SITE);run('umount',SITE)
-            src=work/'original';run('mount','--bind',src,src);run('mount','-o','remount,bind,ro,nodev,nosuid',src)
-            run('mount','--bind',work/'copy',SITE)
+            need(active.samefile(src),'restart-source-mount');verify_unchanged(active,frozen,src_seals)
+            active=mount_copy(work)
         if not first:
             source=(work/'install.component-witness').read_bytes();src_record=json.loads(source)
             need(sha(source)==source_pin and component_header('install').items()<=src_record.items() and
@@ -127,11 +160,12 @@ def inside(b,pw,work,rev,outer):
             if phase=='restore':
                 prev=(work/'restart.component-witness').read_bytes();record=json.loads(prev)
                 need(sha(prev)==prior and component_header('restart').items()<=record.items() and record['prior']==source_pin and
-                     record['browser']=={'identity':pins['reboot'],'file':pins['file']},'restart-witness')
-                verify_copy(src,SITE,frozen,store)  # mounted target vs actual read-only restart source
-            else:need(tree(SITE)==store,'original-stopped-store')
-            need(tree(SITE/'volumes/mail-store')==mail_tree,'original-mail-store')
-            run(TOOLS/'site-commission','verify',SITE);need((SITE/'site-id').read_text().strip()==p['site'] and digest(SITE/'commission.policy')==p['policySha256'],'original-policy')
+                     record['frozenRestartSource']==frozen and record['browserCustody']==custody_pin and record['browser']=={'identity':pins['reboot'],'file':pins['file']},'restart-witness')
+                verify_copy(src,active,frozen,store,src_seals,copy_seals)
+            else:
+                need(src_record['browserCustody']==custody_pin and active.samefile(src),'restart-source-mount');verify_unchanged(active,store,src_seals)
+            need(tree(active/'volumes/mail-store')==mail_tree,'original-mail-store')
+            need((active/'site-id').read_text().strip()==p['site'] and p['policySha256']==approved,'original-site')
         engine.start(first,lambda n:stage(label+'-'+n))
         stage(label+'-original-tls');end=time.monotonic()+45
         while True:
@@ -143,7 +177,8 @@ def inside(b,pw,work,rev,outer):
             p.update(endpoints=eps,mail=mail);born(work/'original-projection.json',json.dumps(p,sort_keys=True).encode())
         else:
             need(eps==p['endpoints'] and mail==p['mail'],'original-issuance')
-        stage(label+'-browser');w=browser(engine,phase,p,creds,native,roots,pins,original_issuer=issuer)
+        stage(label+'-browser');w=browser(engine,phase,p,creds,native,roots,pins,original_issuer=issuer,
+            work=work,custody_pin=custody_pin,approved=approved)
         if first:creds=None; pins={'file':w['file'],'install':w['identity']}
         else:
             need(w['file']==pins['file'],'file-changed');engine.no_mail()
@@ -151,13 +186,19 @@ def inside(b,pw,work,rev,outer):
         stage(label+'-issuer-readback');observed=keycloak_witness(engine,p)
         if first:issuer=observed
         else:need(observed==issuer,'credential-change')
-        stage(label+'-stop');engine.stop();run('sync','-f',SITE)
+        stage(label+'-stop');engine.stop(recovery=not first);run('sync','-f',active)
         if first:
-            store=tree(SITE);mail_tree=tree(SITE/'volumes/mail-store');stage('independent-copy')
-            cp=work/'copy';cp.mkdir();run('rsync','-aHAX','--numeric-ids',str(SITE)+'/',str(cp)+'/',seconds=900);run('sync','-f',cp)
-            verify_copy(SITE,cp,store,store)  # re-read source after rsync as well as the new copy
-        if phase=='restore':verify_unchanged(work/'original',frozen)
-        prior=publish_component(work,label,prior,rev,p,store,mail_tree,issuer,frozen,w)
+            store=tree(active);mail_tree=tree(active/'volumes/mail-store');stage('independent-copy')
+            cp=work/'copy';cp.mkdir();run('rsync','-aHAX','--numeric-ids',str(active)+'/',str(cp)+'/',seconds=900);run('sync','-f',cp)
+            # Hold leases through the underlying directory, NOT through the
+            # SITE bind mount that must be unmounted before stopped-copy.
+            src_seals=lifetime.enter_context(policy_seals(work/'original',approved))
+            copy_seals=lifetime.enter_context(policy_seals(cp,approved))
+            verify_copy(active,cp,store,store,src_seals,copy_seals)
+        if phase=='reboot':frozen=tree(active,src_seals)  # seal BEFORE publishing restart, not at copy admission
+        if phase=='restore':verify_unchanged(work/'original',frozen,src_seals)
+        custody_pin=browser_custody(work)
+        prior=publish_component(work,label,prior,rev,p,store,mail_tree,issuer,frozen,w,custody_pin)
         if first:source_pin=prior
         print('seafile-component-only-'+label+'-ok',flush=True)
 
@@ -166,10 +207,12 @@ def main():
     import resource
     resource.setrlimit(resource.RLIMIT_CORE,(0,0));need(__debug__ and len(sys.argv)>=6,'usage');op,rev,*args=sys.argv[1:];b,pw,work=map(Path,args[:3]);tail=args[3:]
     if op=='_component':
-        need(len(tail)==2 and tail[0]=='--slot-and-notice-approved','inside-arguments');inside(b,pw,work,rev,tail[1]);return
-    need((op=='admit' and not tail) or (op=='fresh' and tail==['--slot-and-notice-approved']),'operation')
+        need(len(tail)==2 and tail[0]=='--fresh-slot-approved','inside-arguments');inside(b,pw,work,rev,tail[1]);return
+    need((op=='admit' and len(tail)==2 and tail[0]=='--approved-policy-sha256') or
+         (op=='fresh' and tail==['--fresh-slot-approved']),'operation')
+    binding=receipt(work,rev,tail[1]) if op=='admit' else None
     stage('read-only-admission');admit(b,pw,work,rev)
-    if op=='admit':print('seafile-v4-component-preflight-ok (no effects)');return
+    if op=='admit':sys.stdout.buffer.write(binding);return
     stage('component-scope');scope();out=namespaces();env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C.UTF-8','LC_ALL':'C'}
     # Private PID 1 stops all descendants on error/timeout, including local conmon.
     os.execve('/usr/bin/timeout',['timeout','-k','15','7200','/usr/bin/unshare','-r','--map-auto','-nmpif','--mount-proc','--kill-child',

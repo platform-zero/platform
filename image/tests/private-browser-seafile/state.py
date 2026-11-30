@@ -8,10 +8,10 @@ import shutil
 import ssl
 from admission import BUNDLE, REPO, need, digest, sha
 from engine import run, SITE, TOOLS, PREFIX
+from operator_policy import LOGINS
 from stopped_tree import tree  # component's stopped-state commitment
 
 ROLES=('owner','reader','outsider')
-LOGINS=('labowner','filesreader','filesoutsider')
 GROUPS={'owner':['operators','users'],'reader':['files-web'],'outsider':['files-web']}
 
 
@@ -20,7 +20,17 @@ def born(path,data):
     fd=os.open(path.parent,os.O_DIRECTORY);os.fsync(fd);os.close(fd)
 
 
-def prepare(b,work):
+def enroll_install(b,policy,approved_pin):
+    # Single call on a new site only. An existing or half-claimed file must not
+    # enter site-commission's idempotent adoption path, even with matching bytes.
+    need(not any(os.path.lexists(SITE/name) for name in ('commission.policy','inputs/.commission.sha256','site-id')),
+         'existing-commission')
+    need(sha(policy)==approved_pin,'changed-install-policy')
+    run(TOOLS/'site-commission','enroll',SITE,b/'site-policy.list',input=policy)
+    need(digest(SITE/'commission.policy')==approved_pin,'commissioned-policy')
+
+
+def prepare(b,work,policy,approved_pin):
     # /var/lib and /usr/libexec are PRIVATE tmpfs overlays made by the launcher.
     TOOLS.mkdir(); release=Path('/run/sf-release');release.mkdir(mode=0o755);release.chmod(0o755)
     for name in ('site-commission','site-render','site-vapid','site-pki','owner-access','initializer'):
@@ -30,10 +40,7 @@ def prepare(b,work):
     for p in (b/'release-inputs').iterdir():
         f=release/p.name;shutil.copyfile(p,f);f.chmod(0o444)
     source=work/'original';source.mkdir();SITE.mkdir();run('mount','--bind',source,SITE);(SITE/'inputs').mkdir()
-    notice=Path('/run/sf-notice');born(notice,b'Disposable local Seafile component only.\n');policy=Path('/run/sf-policy')
-    run('/usr/bin/python3','-IB',REPO/'image/commission-policy.py','--owner-login',LOGINS[0],'--owner-email',LOGINS[0]+'@p0.invalid',
-        '--accept-qbittorrent-notice','--private-owner-mail','--seafile-roster',*LOGINS[1:],'--planka-notice',notice,policy)
-    run(TOOLS/'site-commission','enroll',SITE,b/'site-policy.list',input=policy.read_bytes());policy.unlink()
+    enroll_install(b,policy,approved_pin)
     run('bash','-ec','die(){ exit 1; }; source "$1"; test "$(site_identity_status "$2")" = no; site_identity_commit "$2" no',
         'site',REPO/'image/guest/site-identity.sh',SITE)
     for name in ('site-pki','site-render'):run(TOOLS/name,SITE,b,'no',seconds=900)
@@ -43,7 +50,7 @@ def prepare(b,work):
         n,u,g=l.split('\t');d=SITE/'volumes'/n;d.mkdir();os.chown(d,int(u),int(g))
 
 
-def original():
+def original(approved_pin):
     inputs=SITE/'inputs';realm=json.loads((inputs/'identity-realm.json').read_bytes());users=realm['users'];native_doc=json.loads((inputs/'seafile-users.json').read_bytes())
     need(len(users)==3 and native_doc['schema']=='p0-seafile-roster-v1' and realm['verifyEmail'] is True,'v4-realm')
     c,native,actors={}, {}, {}; scratch=Path('/run/sf-handoffs');scratch.mkdir()
@@ -52,8 +59,9 @@ def original():
         need(m,'original-handoff');return m[1]
     for role,login in zip(ROLES,LOGINS):
         email=login+('@p0.invalid' if role=='owner' else '@p0.home.arpa');u,=[r for r in users if r['username']==login];o=role=='owner'
-        need(u['email']==email and u['enabled'] and not u['emailVerified'] and set(u['requiredActions'])=={'UPDATE_PASSWORD','CONFIGURE_TOTP'} and
-             sorted(u['groups'])==['/'+g for g in GROUPS[role]] and (o or not u.get('clientRoles')),'v4-imported-actor')
+        need(u['email']==email and u['enabled'] is True and u['emailVerified'] is False and set(u['requiredActions'])=={'UPDATE_PASSWORD','CONFIGURE_TOTP'} and
+             sorted(u['groups'])==['/'+g for g in GROUPS[role]] and
+             u.get('clientRoles',{})==({'account':['view-profile']} if o else {}),'v4-imported-actor')
         temp=handoff('keycloak' if o else 'seafile-'+role+'-issuer',login)
         password=handoff('seafile' if o else 'seafile-'+role+'-native',email)
         box=handoff('mail' if o else 'seafile-'+role+'-mailbox',login+'@p0.home.arpa')
@@ -62,7 +70,7 @@ def original():
         c[role]={'temporary':temp,'replacement':secrets.token_hex(32),'mailPassword':box}
     mailbox=json.loads((inputs/'mail-users.json').read_bytes());need(all(c[r]['mailPassword']==mailbox[k] for r,k in zip(ROLES,('mailbox','filereader','fileoutsider'))) and
         len(set(native.values())|{v for cred in c.values() for v in cred.values()}|{mailbox['sender']})==13,'custody-separation')
-    p={'site':(SITE/'site-id').read_text().strip(),'actors':actors,'groups':GROUPS,'policySha256':digest(SITE/'commission.policy'),'bundleSha256':BUNDLE,
+    p={'site':(SITE/'site-id').read_text().strip(),'actors':actors,'groups':GROUPS,'policySha256':approved_pin,'bundleSha256':BUNDLE,
        'nativeCredentialSha256':{r:sha(v.encode()) for r,v in native.items()}}
     return p,c,native
 

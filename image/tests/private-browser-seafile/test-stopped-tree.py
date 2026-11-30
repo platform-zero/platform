@@ -104,6 +104,11 @@ class Boundaries(unittest.TestCase):
         rows=[[str(i),'login'+str(i),'fixture'+str(i),True,True,0,[['otp','1'*64],['password','2'*64]]] for i in range(3)]
         p={'actors':{r:{'subject':s,'login':u,'email':e} for r,(s,u,e,*_) in zip(('owner','reader','outsider'),rows)}}
         def raw(): return '\n'.join(json.dumps(r) for r in rows).encode()
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);work=Path(tmp.name)
+        for name in ('sf-records','sf-files'):(work/name).mkdir()
+        custody=component.browser_custody(work);native={r:str(i)*64 for i,r in enumerate(p['actors'])}
+        p.update(nativeCredentialSha256={r:component.sha(v.encode()) for r,v in native.items()},policySha256='a'*64)
+        for r,l,row in zip(p['actors'],component.LOGINS,rows):row[1]=p['actors'][r]['login']=l
         pin=verified_credentials(raw(),p)
         class AtHandoff(Exception): pass
         for phase in ('reboot','restore'):
@@ -123,7 +128,7 @@ class Boundaries(unittest.TestCase):
                 rows[1][-1][0][1]=('3' if stop=='credential' else '1')*64
                 with patch.object(component,'listeners',boundary), patch.object(component,'run',side_effect=AssertionError('unexpected-process')):
                     with self.assertRaises(AtHandoff if stop=='none' else Refusal):
-                        component.browser(ReadOnly(),phase,p,None,{}, {}, {},original_issuer=pin)
+                        component.browser(ReadOnly(),phase,p,None,native, {}, {},original_issuer=pin,work=work,custody_pin=custody,approved='a'*64)
                 expected=['mail'] if stop=='mail' else ['mail','issuer']
                 self.assertEqual(events,expected+(['handoff'] if stop=='none' else []))
 
@@ -132,11 +137,11 @@ class Boundaries(unittest.TestCase):
             root=Path(tmp); pin='0'*64
             def publish(label):
                 fields={'file':pin,'identity':pin,**({'settledMail':pin} if label=='install' else {})}
-                component.publish_component(root,label,None,'1'*40,{},pin,pin,pin,None,fields)
+                component.publish_component(root,label,None,'1'*40,{},pin,pin,pin,None,fields,pin)
             for label in ('install','restart','stopped-copy'):
                 publish(label); data=json.loads((root/(label+'.component-witness')).read_bytes())
                 self.assertTrue(component.component_header(label).items() <= data.items())
-                self.assertIs(data['componentOnly'],True);self.assertEqual(data['schema'],'seafile-component-only-v2')
+                self.assertIs(data['componentOnly'],True);self.assertEqual(data['schema'],'seafile-component-only-v3')
                 self.assertEqual(data['treeFormat'],st.FORMAT)
                 self.assertTrue({'case','phase','invocationId','phaseIntentSha256','assertions'}.isdisjoint(data))
             for invalid in ('reboot','restore','install-result.json','restore-result.json'):

@@ -4,7 +4,9 @@ No archive extraction or manifest export. Compare logical metadata/bytes across
 copies; use physical inode IDs only in memory to enforce independence. atime,
 mtime and ctime are not copy oracles (ctime/mtime are local mutation guards).
 """
+from contextlib import contextmanager
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -67,7 +69,41 @@ def _attrs(path, mode, charge):
         raise Refusal('tree-attrs-unverifiable') from None
 
 
-def _scan(root):
+@contextmanager
+def policy_seals(root, approved_pin):
+    """INSTALL-only. Verify bytes on each independent inode under its own read
+    lease. Recovery uses the held leases + inode stamps, never reads terms or
+    commissioning policy. Any lease break is terminal (never reacquire).
+    """
+    seals = {}; policy = 'commission.policy'; terms = 'inputs/fixture-terms.md'
+    try:
+        for rel in (policy, terms):
+            p = root/rel
+            need(p.resolve(strict=True)==p, 'policy-seal-path')
+            fd = os.open(p, os.O_NOFOLLOW|os.O_RDONLY|os.O_NONBLOCK)
+            try:
+                s=os.fstat(fd)
+                need(stat.S_ISREG(s.st_mode) and s.st_nlink==1 and 0<s.st_size<=49152 and not s.st_mode & 0o222,'policy-seal-file')
+                fcntl.fcntl(fd,fcntl.F_SETLEASE,fcntl.F_RDLCK)
+                data=os.pread(fd,49153,0); pin=hashlib.sha256(data).hexdigest()
+                need(len(data)==s.st_size and _stamp(s)==_stamp(os.fstat(fd)) and
+                     (rel!=policy or pin==approved_pin),'policy-seal-content')
+                seals[rel]=(fd,_stamp(s),pin)
+            except BaseException:
+                os.close(fd);raise
+        del data
+    except OSError:
+        for fd,_,_ in seals.values():os.close(fd)
+        raise Refusal('policy-lease-unavailable') from None
+    except BaseException:
+        for fd,_,_ in seals.values():os.close(fd)
+        raise
+    try:yield seals
+    finally:
+        for fd,_,_ in seals.values():os.close(fd)
+
+
+def _scan(root, seals=None):
     """Sorted fd-anchored walk, including the root. Fail on unreadable names,
     unsupported metadata, nested mounts (even bind mounts), out-of-tree links
     or exceeded budgets. The file/metadata budgets are per complete scan.
@@ -114,7 +150,12 @@ def _scan(root):
                 need(not repeated, 'tree-inode-alias')
 
             attrs = _attrs(path, mode, charge)
-            if stat.S_ISREG(mode):
+            if seals and rel in seals:
+                lease, stamp, pin = seals[rel]
+                need(_stamp(before)==stamp==_stamp(os.fstat(lease)) and
+                     fcntl.fcntl(lease,fcntl.F_GETLEASE)==fcntl.F_RDLCK,'original-policy-lease')
+                value = [before.st_size,pin]
+            elif stat.S_ISREG(mode):
                 logical += before.st_size
                 need(before.st_size <= MAX_FILE and logical <= MAX_BYTES, 'tree-byte-budget')
                 content = hashlib.sha256(); left = before.st_size
@@ -155,6 +196,11 @@ def _scan(root):
 
     try:
         need(root.is_absolute() and root.resolve(strict=True) == root, 'tree-root')
+        # Verify names before opening other content (including a possibly
+        # renamed policy inode). No restore-side derivation of a policy digest.
+        for rel, (lease, stamp, _) in (seals or {}).items():
+            need(_stamp((root/rel).lstat())==stamp==_stamp(os.fstat(lease)) and
+                 fcntl.fcntl(lease,fcntl.F_GETLEASE)==fcntl.F_RDLCK,'original-policy-lease')
         visit(root, '.', 0)
         need(all(expected == seen for _, expected, seen in links.values()), 'tree-external-hardlink')
         within_time()
@@ -163,21 +209,21 @@ def _scan(root):
         raise Refusal('tree-unverifiable') from None
 
 
-def tree(path):
-    return _scan(path)[0]
+def tree(path, seals=None):
+    return _scan(path,seals)[0]
 
 
-def verify_unchanged(source, pin):
-    need(tree(source) == pin, 'stopped-source-changed')
+def verify_unchanged(source, pin, seals=None):
+    need(tree(source,seals) == pin, 'stopped-source-changed')
 
 
-def verify_copy(source, target, source_pin, target_pin):
+def verify_copy(source, target, source_pin, target_pin, source_seals=None, target_seals=None):
     """Check BOTH stopped trees against previously sealed digests. Source may
     be the stopped post-restart generation; target is always the INSTALL copy.
     Reject shared physical inodes at *any* path, not just corresponding files.
     """
-    src, src_nodes = _scan(source)
+    src, src_nodes = _scan(source,source_seals)
     need(src == source_pin, 'stopped-source-changed')
-    dst, dst_nodes = _scan(target)
+    dst, dst_nodes = _scan(target,target_seals)
     need(src_nodes.isdisjoint(dst_nodes), 'copy-inode-alias')
     need(dst == target_pin, 'copy-integrity')

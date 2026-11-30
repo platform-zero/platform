@@ -47,6 +47,22 @@ def digest(path):
         return hashlib.file_digest(f,'sha256').hexdigest()
 
 
+def source_closure():
+    # Shared helper pins are for coordinator main 9933c23; service driver pins
+    # are for the composed revision. Never load a predecessor on pin failure.
+    here=Path(__file__).resolve().parent
+    paths={'qualification/runners/'+n for n in (*RUNNERS,'appliance_keycloak_case.py')}
+    paths|={'image/guest/'+n for n in ('site-commission.sh','site-identity.sh','owner-access.sh','site-vapid.sh',
+        'site-render.sh','site-pki.sh','initializer.sh','retired-bootstrap','site-password.c')}
+    paths.add('image/tests/private-browser-seafile/worker.py')
+    lines=(here/'source-pins.tsv').read_text('ascii').splitlines()
+    need(len(lines)==len(paths),'component-code-closure')
+    for line in lines:
+        path,pin=line.split('\t');need(path in paths and re.fullmatch('[0-9a-f]{64}',pin),'component-code-closure')
+        f=REPO/path;need(f.resolve(strict=True)==f and f.stat().st_size<=256*1024 and digest(f)==pin,'component-code-pin')
+        paths.remove(path)
+
+
 def public_tree(bundle):
     rows = []
     for p in bundle.rglob('*'):
@@ -140,7 +156,7 @@ def admit(b,pw,new,revision):
          re.fullmatch(r'seafile-component-[a-z0-9-]{1,36}',new.name) and not os.path.lexists(new) and
          new.parent.stat().st_uid==os.getuid() and stat.S_IMODE(new.parent.stat().st_mode)==0o700 and
          not new.is_relative_to(b) and not new.is_relative_to(REPO) and not str(new).startswith(('/tmp/','/run/')),'fresh-work')
-    public_tree(b); units=[unit(b,n) for n in ORDER]; rows=dict(x.split('\t') for x in (b/'images.tsv').read_text().splitlines())
+    source_closure();public_tree(b); units=[unit(b,n) for n in ORDER]; rows=dict(x.split('\t') for x in (b/'images.tsv').read_text().splitlines())
     need({u['Image'][0] for u in units}=={rows[n+'.oci'] for n in IM},'image-closure')
     # Bounded while another component owns the disk: seek over layer data.
     # Fresh checks each payload AND diff_id before creating original site state.

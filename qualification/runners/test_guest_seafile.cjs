@@ -77,6 +77,15 @@ test('only three ordered, single-use original owner UI writes are admitted',()=>
   a.equal(write(C.grant(repo),'PUT',multipart(fields)),false);a.throws(()=>g.done());
 });
 
+test('edge OTP cannot spend the second grant on another native tab',()=>{
+  for(const phase of ['install','reboot','restore']) {
+    const g=C.actorGate('reader',phase,C.LOGIN,reader), hop=(url,m)=>g.policy(new URL(url),m,'Document',true);
+    a.ok(hop(C.LOGIN,'GET'));a.ok(hop(authorize('state'),'GET'));g.edgeForm(form);a.ok(hop(form,'POST'));
+    const other=form.replace('tab_id=y','tab_id=z');a.equal(hop(other,'GET'),false);a.throws(()=>g.edgeForm(other));
+    g.edgeForm(form);a.ok(hop(form,'POST'));
+  }
+});
+
 test('readonly phases and other roles cannot arm a share or POST an upload',()=>{
   for(const role of C.roles) for(const phase of ['install','reboot','restore']) {
     if(role==='owner' && phase==='install') continue;

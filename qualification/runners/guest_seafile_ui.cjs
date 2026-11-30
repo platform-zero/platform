@@ -25,8 +25,10 @@ async function loginScreen(page, entry) {
     await redirect.headerValue('location') === r.url());
   const form = page.locator('#kc-form-login');
   await form.waitFor({state:'visible'});
-  need(authn(await form.evaluate(f => f.action)) && await form.locator('[name=username]').inputValue() === '' &&
-    await form.locator('[name=password]').inputValue() === '');
+  const [doc,action,method,target]=await form.evaluate(f=>[f.ownerDocument.URL,f.action,f.method,f.target]);
+  need(doc===page.url() && method==='post' && ['', '_self'].includes(target) && authn(action) &&
+    await form.locator('[name=username]').inputValue() === '' && await form.locator('[name=password]').inputValue() === '');
+  return {doc,action};
 }
 // Top-level GET in the *very same browser context*, never a copied session
 // cookie, host HTTP request, upstream identity header or external token. Inspect
@@ -41,14 +43,15 @@ async function gateway(page,gate,actor) {
   gate.checked(actor,r.status(),headers);
 }
 async function edgeLogin(page, gate, role, actor, custody) {
-  await loginScreen(page, LOGIN);
+  const initial=await loginScreen(page, LOGIN);
   const password = await custody(role,'enrolled-password'); need(C.hex(password));
-  await nativeSubmit(page,'#kc-form-login',page.url(),authn,{username:actor.login,password},gate.edgeForm);
+  await nativeSubmit(page,'#kc-form-login',initial.doc,u=>u===initial.action && authn(u),{username:actor.login,password},gate.edgeForm);
   const form = page.locator('#kc-otp-login-form');
   await form.locator('input[name=otp]').waitFor({state:'visible'});
   const [doc,action] = await form.evaluate(f=>[f.ownerDocument.URL,f.action]);
   // Freeze the actual visible OTP form before custody spends the next time step.
-  need(doc === page.url() && new URL(doc).origin === C.AUTH && authn(action));
+  need(doc === page.url() && new URL(doc).origin === C.AUTH && authn(action) &&
+    new URL(action).searchParams.get('tab_id')===new URL(initial.action).searchParams.get('tab_id'));
   const otp = await custody(role,'original-otp'); need(typeof otp === 'string' && /^[0-9]{6}$/.test(otp));
   await edgeReturn(page,gate,()=>nativeSubmit(page,'#kc-otp-login-form',doc,u=>u===action && authn(u),{otp},gate.edgeForm));
   return password;

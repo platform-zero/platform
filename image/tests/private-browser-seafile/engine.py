@@ -105,8 +105,9 @@ class Engine:
         data=json.loads(self.net('mail','/usr/sbin/nft','-j','list','counter','inet','sf','denied',out=True))
         row,=[x['counter'] for x in data['nftables'] if 'counter' in x];need(row['packets']==row['bytes']==0,'new-mail-attempt')
 
-    def stop(self):
+    def stop(self,*,recovery):
         for n in reversed(self.live):
+            if recovery and n=='mail':self.no_mail()  # issuer already stopped; include delayed attempts
             self.pod('stop','-t','60',PREFIX+n,seconds=90)
             # Refuse a forced SIGKILL, OOM, or still-running source.
             s=json.loads(self.pod('inspect','--format','{{json .State}}',PREFIX+n,out=True))
