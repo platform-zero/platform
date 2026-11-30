@@ -1,0 +1,21 @@
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -2466,7 +2466,17 @@
+       "adapter": "runners/onlyoffice-browser.py",
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
+         "runners/a08_collaboration.py",
+         "runners/seafile-native.py",
++        "runners/guest_multi_origin.cjs",
++        "runners/guest_searxng.cjs",
++        "runners/guest_seafile_contract.cjs",
++        "runners/guest_seafile_ui.cjs",
++        "runners/guest_onlyoffice_contract.cjs",
++        "runners/guest_onlyoffice_docx.py",
++        "runners/guest_onlyoffice_phase.cjs",
++        "runners/guest_onlyoffice_read.cjs",
++        "runners/guest_onlyoffice_session.cjs",
++        "runners/guest_onlyoffice_ui.cjs",
+         "cases/official-clients.json"
+       ],

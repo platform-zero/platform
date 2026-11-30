@@ -1,0 +1,63 @@
+diff --git a/qualification/runners/guest_multi_origin.cjs b/qualification/runners/guest_multi_origin.cjs
+--- a/qualification/runners/guest_multi_origin.cjs
++++ b/qualification/runners/guest_multi_origin.cjs
+@@ -25,12 +25,28 @@
+-async function fresh(browser, origins, issuerOrigin, policy, action) {
++async function fresh(browser, origins, issuerOrigin, policy, action, office = null) {
++    // Pinned host code only, never a packet option/callback or a general iframe flag.
++    const officeOrigin = 'https://office.p0.home.arpa';
++    if (office) need(issuerOrigin === 'https://auth.p0.home.arpa' && origins.length === 4 &&
++        [issuerOrigin,'https://keycloak-auth.p0.home.arpa','https://files.p0.home.arpa',officeOrigin].every(o=>origins.includes(o)) &&
++        typeof office.attachPausedTargets === 'function');
+     const ctx = await browser.newContext({ ignoreHTTPSErrors: false, acceptDownloads: false,
+         serviceWorkers: 'block' });
+     const allowed = new Set(origins);
+     try {
+         ctx.setDefaultTimeout(15000);
+         ctx.setDefaultNavigationTimeout(25000);
+         need((await ctx.cookies()).length === 0);
+-        await ctx.routeWebSocket('**/*', ws => ws.close());
++        let attestor = null, unexpected = false;
++        await ctx.routeWebSocket('**/*', async ws => {
++            if (!attestor) return ws.close();
++            try {
++                // Must identify THIS paused pre-connect route, not a URL match to
++                // a prior Network event. Without that primitive do not connect.
++                const x = await attestor.preconnect(ws);
++                need(x && x.route === ws && x.frame.page() === page && x.frame.parentFrame() === page.mainFrame() &&
++                    office.boundary.socket({frame:x.frame, parentURL:page.url(), frameURL:x.frame.url(),
++                        url:ws.url(), origin:x.handshakeOrigin}));
++                ws.connectToServer();
++            } catch (_) {unexpected = true; await ws.close();}
++        });
+         const page = await ctx.newPage();
+-        let unexpected = false;
+         ctx.on('page', popup => {
+@@ -49,3 +65,10 @@
+-                    (f === page.mainFrame() || u.origin === issuerOrigin);
++                    ((f === page.mainFrame() && (!office || u.origin !== officeOrigin ||
++                      office.boundary.bootstrap({main:true,frameURL:page.url(),url:u.href,method:req.method(),
++                          type:req.resourceType()==='script'?'Script':'other'}))) ||
++                     u.origin === issuerOrigin ||
++                     (attestor && f.parentFrame() === page.mainFrame() && u.origin === officeOrigin &&
++                      attestor.interceptsEveryHop(f) === true && office.boundary.request({frame:f, parentURL:page.url(),
++                          frameURL:f.url(), url:u.href, method:req.method(),
++                          type:req.isNavigationRequest()?'Document':req.resourceType()})));
+             } catch (_) { /* closed by default */ }
+             if (!(ok ? await route.continue().then(() => true, () => false) :
+@@ -79,3 +102,11 @@
+         await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
++        if (office) {
++            // Install before leaving the empty page. This trusted transport owns
++            // paused child-target attachment, per-hop policy/credential stripping,
++            // native Files document-key binding and pre-forward socket attribution.
++            // Abort the case if unsupported; an after-the-fact trace isn't a guard.
++            attestor = await office.attachPausedTargets(ctx,page,office.boundary);
++            need(attestor && typeof attestor.interceptsEveryHop === 'function' && typeof attestor.preconnect === 'function');
++        }
+         const result = await action(page, ctx);
+         need(!unexpected && ctx.pages().length === 1);
+@@ -108,2 +139,2 @@
+ }
+-module.exports = { need, parsed, one, cleanURL, launch, fresh, nativeSubmit };
++module.exports = { need, parsed, one, cleanURL, launch, fresh, nativeSubmit, officeGuardVersion:1 };
