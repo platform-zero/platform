@@ -15,35 +15,81 @@ from a09_business import assert_case, browser_args, decode, private, require, sa
 
 ORIGIN = 'https://forgejo.datamancy.net/'
 BROWSER = {'browser-workflow', 'browser-authorization-denial'}
-RESTORE = {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}
 
 
 def oracle_check(value, owner):
     require(isinstance(value, dict) and set(value) == {'owner', 'repository', 'issue', 'title', 'body'} and
-            value['owner'] == owner and re.fullmatch(r'p0v3-[a-f0-9]{24}', value['repository']) and
-            isinstance(value['issue'], int) and value['issue'] > 0 and
-            re.fullmatch(r'Original browser issue [a-f0-9]{24}', value['title']) and
-            re.fullmatch(r'Original browser note [a-f0-9]{24}', value['body']),
+            value['owner'] == owner and isinstance(value['repository'], str) and
+            re.fullmatch(r'p0v3-[a-f0-9]{24}', value['repository']) and
+            type(value['issue']) is int and value['issue'] > 0 and
+            value['title'] == 'Original browser issue ' + value['repository'][5:] and
+            value['body'] == 'Original browser note ' + value['repository'][5:],
             'foreign original Forgejo browser oracle')
 
 
+def document(page, url, statuses):
+    response = page.goto(url, wait_until='domcontentloaded', timeout=30000)
+    require(response is not None and response.url == page.url == url and
+            response.request.redirected_from is None and response.status in statuses,
+            'missing direct original Forgejo document')
+
+
+def signed_in(page, identity):
+    # A public profile link (or merely leaving /user/login) does not identify the session.
+    # enrollFreshActors gives each native actor this distinct local address.
+    document(page, ORIGIN + 'user/settings/account', {200})
+    page.get_by_text(identity['username'] + '@localhost.invalid', exact=True).first.wait_for(state='visible')
+
+
 def login(page, identity):
-    page.goto(ORIGIN + 'user/login', wait_until='domcontentloaded', timeout=30000)
+    document(page, ORIGIN + 'user/login', {200})
     page.locator('input[name=user_name]').fill(identity['username'], timeout=15000)
     page.locator('input[name=password]').fill(identity['password'], timeout=15000)
     page.get_by_role('button', name=re.compile(r'^sign in$', re.I)).click(timeout=15000)
-    page.get_by_role('link', name=identity['username'], exact=True).first.wait_for(timeout=30000)
+    page.wait_for_url(lambda url: url.startswith(ORIGIN) and urlsplit(url).path != '/user/login', timeout=30000)
+    signed_in(page, identity)
+
+
+def read_original(page, base, issue_url, oracle):
+    document(page, base, {200})
+    document(page, base + '/settings', {200})
+    require(page.locator('input[name=private]').is_checked(), 'original repository is not private')
+    document(page, issue_url, {200})
+    for key in ('title', 'body'):
+        page.get_by_text(oracle[key], exact=True).first.wait_for(state='visible')
+
+
+def check_denial(page, base, issue_url, oracle, outsider):
+    for url in (base, issue_url):
+        document(page, url, {403, 404})
+        body = page.locator('body').inner_text()
+        require(all(oracle[key] not in body for key in ('title', 'body')),
+                'outsider learned original private Git issue content')
+    signed_in(page, outsider)
+
+
+def allowed_request(method, url, create, base):
+    parsed = urlsplit(url)
+    if parsed.scheme != 'https' or parsed.netloc != urlsplit(ORIGIN).netloc:
+        return False
+    if method in {'GET', 'HEAD'}:
+        return True
+    # Site background requests are not authority for additional mutations.
+    forms = {ORIGIN + 'user/login'}
+    if create:
+        forms.update({ORIGIN + 'repo/create', base + '/issues/new'})
+    return method == 'POST' and url in forms
 
 
 def execute(request, browser_factory=None):
-    invocation = request['invocation']; phase = invocation['binding']['phase']
+    invocation = request['invocation']
     phase, expected = assert_case(request, 'forgejo', 'WEB', {'BROWSER'}, BROWSER)
     require(request['url'] == ORIGIN and request['context']['origin'] == ORIGIN,
             'foreign Git browser hostname')
     ctx = request['context']
-    owner = sealed_account(ctx, 'ownerCredentialFile', user_pattern=r'[a-z][a-z0-9-]{2,40}')
-    outsider = sealed_account(ctx, 'outsiderCredentialFile', user_pattern=r'[a-z][a-z0-9-]{2,40}')
-    require(owner['username'] != outsider['username'], 'Git denial identity equals owner')
+    owner = sealed_account(ctx, 'ownerCredentialFile', user_pattern='owner')
+    outsider = sealed_account(ctx, 'outsiderCredentialFile', user_pattern='outsider')
+    require(owner['password'] != outsider['password'], 'Git denial credential equals owner credential')
     executable, args = browser_args(ctx, 'forgejo.datamancy.net', phase)
     if phase == 'RESTORE':
         oracle = request['sourceOracle']; oracle_check(oracle, owner['username'])
@@ -61,49 +107,46 @@ def execute(request, browser_factory=None):
     artifact_dir = Path(request['artifactDirectory'])
     try:
         browser = browser_factory()
-        auth = browser.new_context(ignore_https_errors=False, service_workers='block')
-        page = auth.new_page()
-        def restrict(route):
-            url = urlsplit(route.request.url)
-            permitted = url.scheme == 'https' and url.hostname == 'forgejo.datamancy.net' and url.port is None
-            if phase == 'RESTORE' and route.request.method not in {'GET', 'HEAD'}:
-                permitted = permitted and url.path == '/user/login' and route.request.method == 'POST'
-            if permitted:
-                route.continue_()
-            else:
-                route.abort()
-        page.route('**/*', restrict)
-        login(page, owner)
         base = ORIGIN + quote(owner['username']) + '/' + oracle['repository']
+
+        def actor_page(*, create=False):
+            def restrict(route):
+                if allowed_request(route.request.method, route.request.url, create, base):
+                    route.continue_()
+                else:
+                    route.abort()
+            context = browser.new_context(ignore_https_errors=False, service_workers='block')
+            context.route('**/*', restrict)
+            return context.new_page()
+
+        page = actor_page(create=phase == 'INSTALL')
+        login(page, owner)
         if phase == 'INSTALL':
-            page.goto(ORIGIN + 'repo/create', wait_until='domcontentloaded', timeout=30000)
+            document(page, ORIGIN + 'repo/create', {200})
             page.locator('input[name=repo_name]').fill(oracle['repository'])
             page.locator('input[name=private]').check()
             save(artifact_dir / 'forgejo-web-repo-intent.json',
                  {'owner': oracle['owner'], 'repo': oracle['repository']})
             page.get_by_role('button', name=re.compile(r'^create repository$', re.I)).click(timeout=20000)
             page.wait_for_url(re.compile('^' + re.escape(base) + '/?$'), timeout=30000)
-            page.goto(base + '/issues/new', wait_until='domcontentloaded', timeout=30000)
+            document(page, base + '/issues/new', {200})
             page.locator('input[name=title]').fill(oracle['title'])
             page.locator('textarea[name=content]').fill(oracle['body'])
             save(artifact_dir / 'forgejo-web-issue-intent.json', {'repo': oracle['repository'], 'title': oracle['title']})
             page.get_by_role('button', name=re.compile(r'^(create issue|submit new issue)$', re.I)).click(timeout=20000)
-            match = re.fullmatch(re.escape(base) + r'/issues/(\d+)', page.url)
+            issue_path = re.compile(re.escape(base) + r'/issues/([1-9][0-9]*)\Z')
+            page.wait_for_url(issue_path, timeout=30000)
+            match = issue_path.fullmatch(page.url)
             require(match is not None, 'original browser issue create acknowledgement uncertain')
             oracle['issue'] = int(match.group(1))
         oracle_check(oracle, owner['username'])
-        page.goto(base + '/issues/' + str(oracle['issue']), wait_until='domcontentloaded', timeout=30000)
-        require(page.get_by_text(oracle['title'], exact=True).count() >= 1 and
-                page.get_by_text(oracle['body'], exact=True).count() >= 1,
-                'original browser issue/content missing')
+        issue_url = base + '/issues/' + str(oracle['issue'])
+        read_original(page, base, issue_url, oracle)
+        denied = actor_page()
+        login(denied, outsider)
+        check_denial(denied, base, issue_url, oracle, outsider)
         proof = save(artifact_dir / 'forgejo-browser-proof.json',
                      {'repository': oracle['repository'], 'issue': oracle['issue'], 'phase': phase})
-        denied = browser.new_context(ignore_https_errors=False, service_workers='block').new_page()
-        denied.route('**/*', restrict)
-        login(denied, outsider)
-        response = denied.goto(base + '/issues/' + str(oracle['issue']), wait_until='domcontentloaded', timeout=30000)
-        require(response.status in (403, 404) and oracle['title'] not in denied.locator('body').inner_text(),
-                'outsider accessed original private Git issue')
     finally:
         if browser is not None:
             browser.close()
