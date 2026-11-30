@@ -62,4 +62,4 @@ async function read(page,name,expected) {
   const src=c.locator('.cm-content'), prompt=c.locator('.jp-InputArea-prompt');
   need(await src.isVisible() && await src.innerText()===code && await prompt.isVisible() && (await prompt.innerText()).trim()===`[${expected.count}]:`);
 }
-module.exports={origin,code,paths,digest,native,create,read};
+module.exports={origin,code,paths,digest,cell,native,create,read};

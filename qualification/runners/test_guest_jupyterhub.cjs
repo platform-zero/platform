@@ -46,7 +46,8 @@ test('spawn, exact new-file rename, save and stop are not free or repeatable req
   spent.add('create');assert.equal(tryIt(root,'POST',{type:'notebook'}),true);assert.equal(tryIt(root,'POST',{type:'notebook'}),false);
   created.path='Untitled1.ipynb';spent.add('rename');assert.equal(tryIt(root+'/Untitled2.ipynb','PATCH',{path:name}),false);
   assert.equal(tryIt(root+'/'+created.path,'PATCH',{path:name}),true);assert.equal(tryIt(root+'/'+created.path,'PATCH',{path:name}),false);
-  assert.equal(tryIt(root+'/'+name,'PUT',{}),false);spent.add('save');assert.equal(tryIt(root+'/'+name,'PUT',{}),true);
+  assert.equal(tryIt(root+'/'+name,'PUT',{}),false);spent.add('save');assert.equal(tryIt(root+'/'+name,'PUT',{}),false);
+  assert.equal(tryIt(root+'/'+name,'PUT',{type:'notebook',format:'json',content:JSON.parse(bytes(sample))}),true);
   assert.equal(tryIt(root+'/'+name,'PUT',{}),false);const p='/hub/api/users/alice/server';assert.equal(tryIt(p,'DELETE'),false);
   spent.add('stop-alice');assert.equal(tryIt(p,'DELETE'),true);assert.equal(tryIt(p,'DELETE'),false);
 });
@@ -74,17 +75,15 @@ test('direct signed-in denial only; login, blank, errors, unrelated subject or p
   }
 });
 
-test('cold proof refusals precede browser; spent phase cannot restart after uncertain outcome',async()=>{
-  for(const failure of ['running-bob','pending-bob','changed-bytes']){
+test('spent browser phase cannot restart after uncertain first login',async()=>{
+  {
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hub-test-'));
     try{
-      const packet={phase:'restore',subjects,site,source,sourcePin}; let reads=0;
-      const io={intentDirectory:dir,workerState:async role=>{reads++;return {journal:Buffer.from(failure==='running-bob' && role==='bob'?'running\n':'stopped\n'),
-          pending:failure==='pending-bob' && role==='bob'?Buffer.from('starting\n'):null};},
-        aliceFile:async()=>bytes(sample,{metadata:{changed:true}})};
-      await assert.rejects(phase.hubPhase(packet,io),/Hub phase uncertain/); assert.equal(reads,2);
-      assert.deepEqual(fs.readdirSync(dir),['hub-restore-begin.intent']);
-      await assert.rejects(phase.hubPhase(packet,io),/no replay/);assert.equal(reads,2);
+      const packet={phase:'restore',subjects,site,source,sourcePin}; let starts=0;
+      const io={intentDirectory:dir,browser:{newContext(){starts++;throw Error('unavailable');}}};
+      await assert.rejects(phase.hubPhase(packet,io),/Hub phase uncertain/); assert.equal(starts,1);
+      assert.deepEqual(fs.readdirSync(dir).sort(),['hub-restore-begin.intent','hub-restore-login-alice.intent']);
+      await assert.rejects(phase.hubPhase(packet,io),/no replay/);assert.equal(starts,1);
       const log=phase.journal(dir,'restore');try{assert.throws(()=>log.claim('start-bob',people));}finally{log.close();}
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
   }

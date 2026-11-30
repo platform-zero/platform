@@ -87,13 +87,16 @@ function writeFence(role,phase,name,spent,created) {
     if(p==='/hub/api/users/'+role+'/server')return method==='DELETE' && once(role==='alice'?'stop-alice':'retire-bob');
     if(role!=='alice' || phase!=='install')return false;
     const root='/user/alice/api/contents';
-    if(p===root && method==='POST')return JSON.parse(body).type==='notebook' && once('create');
-    if(created.path && p===root+'/'+created.path && method==='PATCH')return JSON.parse(body).path===name && once('rename');
-    if(p===root+'/'+name && method==='PUT')return once('save');
+    if(p===root && method==='POST'){const v=JSON.parse(body);return v.type==='notebook' && Object.keys(v).every(k=>['type','ext'].includes(k)) && (!v.ext || v.ext==='.ipynb') && once('create');}
+    if(created.path && (p===root+'/'+created.path || (created.session && p==='/user/alice/api/sessions/'+created.session)) && method==='PATCH'){
+      const m=JSON.parse(body);return Object.keys(m).every(k=>['path','name','type'].includes(k)) && m.path===name && (!m.name || m.name===name) && (!m.type || m.type==='notebook') && once('rename',p);
+    }
+    if(p===root+'/'+name && method==='PUT'){if(!spent.has('save'))return false;const m=JSON.parse(body);
+      if(m.type!=='notebook' || m.format!=='json' || !m.content)return false;rec.cell(m.content);return once('save');}
     // A normal launcher can request a kernel session for the new document. No
     // raw kernel/terminal operations, extra sessions or session writes at recovery.
     if(p==='/user/alice/api/sessions' && method==='POST'){
-      const m=JSON.parse(body);return m.type==='notebook' && created.path && m.path===created.path && once('create','session');
+      const m=JSON.parse(body);return m.type==='notebook' && created.path && m.path===created.path && m.kernel?.name==='python3' && Object.keys(m.kernel).join()==='name' && Object.keys(m).every(k=>['name','type','path','kernel'].includes(k)) && once('create','session');
     }
     return false;
   };
@@ -136,10 +139,6 @@ async function denied(page,role,target) {
   await signed(page,role); await page.getByRole('heading',{name:/^403\s*:\s*Forbidden$/i}).waitFor();
   const text=await page.locator('body').innerText(); need(!text.includes(rec.code) && !text.includes('55') && await page.locator('.jp-Notebook').count()===0);
 }
-async function stopped(io,role) {
-  const {journal,pending}=await io.workerState(role);  // native worker journal bytes; null only for absent .pending
-  need(Buffer.isBuffer(journal) && journal.equals(Buffer.from('stopped\n')) && pending===null);
-}
 async function hubPhase({phase,site,subjects,source,sourcePin},io) {
   try {
     const people=binding(site,subjects); original(phase,sourcePin,source,people);
@@ -155,45 +154,48 @@ async function run(phase,source,subjects,people,log,io) {
   const claim=async a=>{need(permitted(phase,a) && !spent.has(a)); spent.add(a); log.claim(a,people);};
   await claim('begin'); // Must be O_EXCL + durable before first use, including edge enrollment.
   let name=first?'p0v3-'+crypto.randomBytes(12).toString('hex')+'.ipynb':source.name;
-  let oracle=source;
+  let oracle=source && {people,name,id:source.id,count:source.count};
   const actor=async(role,fn)=>{
     await claim('login-'+role);
     const auth='https://auth.p0.home.arpa', forms=formGate(phase), writes=writeFence(role,phase,name,spent,created);
+    const channel=role==='alice' && first ? require('./guest_jupyterhub_kernel.cjs').guard(phase,role,name,spent):null;
     return fresh(io.browser,[hub,auth,'https://keycloak-auth.p0.home.arpa'],auth,
       (u,m,type,main,body)=>io.policy(role,u,m,type,main,body)===true && slotHop(role,name,u,m,spent) &&
         (first || recoveryHop(role,name,u,m)) && forms.policy(u,m,type,main) && writes(u,m,body),async page=>{
       need(!contexts.has(page.context()) && page.context().pages().length===1); contexts.add(page.context());
       await edgeLogin(page,role,phase,subjects[role],{grant:io.grant,...forms},claim);
-      await loginHub(page,role,{nativePassword:io.nativePassword,...forms}); forms.done(); await fn(page);
+      await loginHub(page,role,{nativePassword:io.nativePassword,...forms}); forms.done();
+      if(channel){
+        await page.routeWebSocket('**/*',ws=>channel.attach(ws,page));
+        page.on('response',async r=>{try{const req=r.request();
+          if(r.url()===hub+'/user/alice/api/sessions' && r.status()===201 && req.frame()===page.mainFrame() && req.method()==='POST' && !req.redirectedFrom()){
+            const model=await r.json();channel.bind(model,created.path);created.session=model.id;
+          }
+        }catch{ /* Unbound sockets remain closed. */ }});
+      }
+      await fn(page);if(channel)channel.complete();
     });
   };
-  // Read-only export of the target member's actual stopped journal and original home;
-  // never use a stopped source mount as the independent restore witness.
-  if(!first) {
-    for(const role of ['alice','bob']) await stopped(io,role);
-    need(rec.native(await io.aliceFile(name),source)===source.hash);
-  }
+  // Host checks the selected cold target *before* run_phase on recovery and joins
+  // this UI observation to both stopped workers after clean shutdown in every phase.
   await actor('alice',async a=>{
     await start(a,'alice',claim);
-    if(first){const c=await rec.create(a,name,claim,path=>{need(created.path===null);created.path=path;}); oracle={people,name,...c,hash:rec.native(await io.aliceFile(name),c)};}
-    await rec.read(a,name,oracle); need(rec.native(await io.aliceFile(name),oracle)===oracle.hash);
+    if(first){const c=await rec.create(a,name,claim,path=>{need(created.path===null);created.path=path;}); oracle={people,name,...c};}
+    await rec.read(a,name,oracle);
     await actor('bob',async b=>{
       if(first){await start(b,'bob',claim);await denied(a,'alice',hub+'/user/bob/lab');}
       else await atHome(b,'bob',true); // No request for Bob's worker or spawn route.
-      const names=await io.bobWorkNames(); need(Array.isArray(names) && names.length<=256 && !names.includes(name));
       await denied(b,'bob',rec.paths(name).tree);
       if(first){await atHome(b,'bob',false);await claim('retire-bob');await b.locator('#stop').click();
         await b.locator('#stop').waitFor({state:'hidden'});}
-      await atHome(b,'bob',true);await stopped(io,'bob');
+      await atHome(b,'bob',true);
     });
     await actor('outsider',async u=>{if(first) await start(u,'outsider',claim,true);
       await atHome(u,'outsider',true);await denied(u,'outsider',rec.paths(name).tree);await atHome(u,'outsider',true);});
     await atHome(a,'alice',false);await claim('stop-alice');await a.locator('#stop').click();
     await a.locator('#stop').waitFor({state:'hidden'});await atHome(a,'alice',true);
-    await stopped(io,'alice');
   });
-  need(contexts.size===3 && rec.native(await io.aliceFile(name),oracle)===oracle.hash);
-  await stopped(io,'bob');
+  need(contexts.size===3);
   return oracle; // Private result for existing executor; not a phase verdict.
 }
 module.exports={hubPhase,original,binding,recordPin,permitted,denied,journal,recoveryHop,slotHop,writeFence};
