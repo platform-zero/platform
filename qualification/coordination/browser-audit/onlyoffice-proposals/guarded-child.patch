@@ -1,0 +1,32 @@
+diff --git a/qualification/runners/guest_multi_origin.cjs b/qualification/runners/guest_multi_origin.cjs
+--- a/qualification/runners/guest_multi_origin.cjs
++++ b/qualification/runners/guest_multi_origin.cjs
+@@ -25,2 +25,6 @@
+-async function fresh(browser, origins, issuerOrigin, policy, action) {
++const allowedChildOrigin = (issuerOrigin, origin) => origin === issuerOrigin;
++async function fresh(browser, origins, issuerOrigin, policy, action, officeBody = false) {
++    if (officeBody) need(officeBody === true && issuerOrigin === 'https://auth.p0.home.arpa' && origins.length === 3 &&
++        ['https://auth.p0.home.arpa','https://keycloak-auth.p0.home.arpa','https://files.p0.home.arpa'].every(o=>origins.includes(o)));
++    // Never relax frame or WebSocket admission. Office upload needs complete binary entries, not postData text.
+     const ctx = await browser.newContext({ ignoreHTTPSErrors: false, acceptDownloads: false,
+@@ -48,3 +52,3 @@
+                 ok = allowed.has(u.origin) && f.page() === page &&
+-                    (f === page.mainFrame() || u.origin === issuerOrigin);
++                    (f === page.mainFrame() || allowedChildOrigin(issuerOrigin,u.origin));
+             } catch (_) { /* closed by default */ }
+@@ -65,3 +69,10 @@
+                 ok = allowed.has(u.origin) && (!auth || u.origin === issuerOrigin) &&
+-                    policy(u, request.method, resourceType, frameId === root, request.postData);
++                    policy(u, request.method, resourceType, frameId === root, request.postData,
++                        officeBody && frameId === root && ['Fetch','XHR'].includes(resourceType) &&
++                        request.method === 'POST' && u.origin === 'https://files.p0.home.arpa' &&
++                        u.pathname.startsWith('/seafhttp/upload-aj/') ? {
++                            type:entries.filter(([k])=>k.toLowerCase()==='content-type').length===1 ?
++                                entries.find(([k])=>k.toLowerCase()==='content-type')[1] : undefined,
++                            entries:request.postDataEntries
++                        } : undefined);
+                 // Never propagate a callback URL or session parameters as Referer.
+@@ -108,2 +118,2 @@
+ }
+-module.exports = { need, parsed, one, cleanURL, launch, fresh, nativeSubmit };
++module.exports = { need, parsed, one, cleanURL, launch, fresh, nativeSubmit, allowedChildOrigin };

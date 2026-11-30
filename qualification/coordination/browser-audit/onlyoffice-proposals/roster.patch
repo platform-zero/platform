@@ -1,0 +1,54 @@
+diff --git a/compiler/compat/kotlin/net/datamancy/platform/GuestOfficeRoster.kt b/compiler/compat/kotlin/net/datamancy/platform/GuestOfficeRoster.kt
+new file mode 100644
+--- /dev/null
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestOfficeRoster.kt
+@@ -0,0 +1,28 @@
++package net.datamancy.platform
++
++import kotlinx.serialization.json.*
++
++/** Separate fresh-site alternate, not an amendment to a commissioned Files roster. */
++internal object GuestOfficeRoster {
++    fun available(fs: List<GraphFragment>) = GuestSeafileRoster.available(fs) &&
++        fs.any { it.id == "private-onlyoffice" && it.revision == 1 }
++
++    fun templates(delivery: Map<String,String>, base: Map<String,String>): Map<String,String> {
++        val roles = listOf("editor", "outsider")
++        val people = roles.map { role -> val field = "office-$role"
++            GuestRosterPrincipal(field, "office$role", "$field-issuer", "$field-mailbox", "/files-web") }
++        val owner = Json.parseToJsonElement(base.getValue("seafile-users.json")).jsonObject
++        require(owner == buildJsonObject {
++            put("email", "{{p0:policy:owner-email}}"); put("password", "{{p0:hex:seafile-owner-password}}")
++        })
++        val accounts = buildJsonObject {
++            put("schema", "p0-office-roster-v1"); put("owner", owner)
++            for (r in roles) putJsonObject(r) {
++                put("email", "{{p0:policy:office-$r}}@p0.home.arpa"); put("password", "{{p0:hex:office-$r-native}}")
++            }
++        }
++        return guestRosterTemplates(delivery, "p0v3-edge", people, "files-web") + mapOf(
++            "seafile-users.json" to "$accounts\n",
++            "caddy.json" to GuestIngressInputs.filesRoster(base.getValue("caddy.json")))
++    }
++}
+diff --git a/runtime/compat/resources/seafile-commission-owner.py b/runtime/compat/resources/seafile-commission-owner.py
+--- a/runtime/compat/resources/seafile-commission-owner.py
++++ b/runtime/compat/resources/seafile-commission-owner.py
+@@ -31,10 +31,14 @@ def accounts(config):
+     if type(config) is dict and config.keys() == {'email', 'password'}:
+         return [_fields(config)]
+-    if type(config) is not dict or config.keys() != {'schema', *ROLES} or config['schema'] != SCHEMA:
++    office = type(config) is dict and config.get('schema') == 'p0-office-roster-v1'
++    roles = ('owner', 'editor', 'outsider') if office else ROLES
++    if type(config) is not dict or config.keys() != {'schema', *roles} or not (office or config['schema'] == SCHEMA):
+         raise SystemExit('Invalid Seafile roster')
+-    people = [_fields(config[r]) for r in ROLES]
++    people = [_fields(config[r]) for r in roles]
+     logins = set()
+-    for role, (email, _) in zip(ROLES, people):
++    for role, (email, _) in zip(roles, people):
+         login, domain = email.split('@')
++        if office and role != 'owner' and login != 'office' + role:
++            raise SystemExit('Invalid dedicated Office principal')
+         if (not re.fullmatch(r'[a-z][a-z0-9]{2,23}', login) or login in RESERVED or login in logins
+                 or domain != ('p0.invalid' if role == 'owner' else 'p0.home.arpa')):
