@@ -1,0 +1,309 @@
+--- /dev/null
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestHomeChecklist.kt
+@@ -0,0 +1,39 @@
++package net.datamancy.platform
++
++/** Fresh, explicit home-checklist roster only. No devices, location, owner or native credentials are seeded. */
++internal object GuestHomeChecklist {
++    fun available(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
++        fs.any { it.id == "private-homeassistant" && it.revision == 1 } &&
++        fs.any { it.id == "private-caddy" && it.revision == 3 } &&
++        fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
++
++    fun templates(delivery: Map<String,String>, base: Map<String,String>): Map<String,String> {
++        val name = "homeassistant-configuration.yaml"
++        val home = HomeAssistantRuntime.guestSiteInputs().getValue(name)
++        require(base.getValue(name) == home && home.endsWith("\n") && "lovelace:" !in home && "input_boolean:" !in home && "automation:" !in home)
++        val person = GuestRosterPrincipal("home-regular", "homeregular", "home-regular-issuer", "home-regular-mailbox", "/home-web")
++        // No initial: setting: clean shutdown restores the two helper states. Do not fire on startup/unavailable -> on.
++        val checklist = """
++            lovelace:
++            input_boolean:
++              reading_check:
++                name: Reading checklist
++              reading_complete:
++                name: Reading checklist complete
++            automation:
++              - id: p0_reading_check_v1
++                alias: Complete reading check
++                triggers:
++                  - trigger: state
++                    entity_id: input_boolean.reading_check
++                    from: "off"
++                    to: "on"
++                actions:
++                  - action: input_boolean.turn_on
++                    target:
++                      entity_id: input_boolean.reading_complete
++        """.trimIndent() + "\n"
++        return guestRosterTemplates(delivery, "p0v3-edge", listOf(person), "home-web") + mapOf(
++            name to home + checklist, "caddy.json" to GuestIngressInputs.homeChecklistGroup(base.getValue("caddy.json")))
++    }
++}
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestIngressInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestIngressInputs.kt
+@@ -169,23 +169,57 @@
+     }
+
+     /** V4-only alternative: keep every TLS/proxy/subject guard and every other host intact. */
+-    fun filesRoster(base: String): String {
++    fun filesRoster(base: String): String = rosterGroup(base, "files.p0.home.arpa", "files-web")
++    fun homeChecklistGroup(base: String): String = rosterGroup(base, "home.p0.home.arpa", "home-web")
++
++    private fun rosterGroup(base: String, host: String, group: String): String {
+         val original = Json.parseToJsonElement(base).jsonObject
+-        require(descendants(original).none { it["header_regexp"]?.jsonObject?.get(groups)?.toString()?.contains("files-web") == true })
++        require(descendants(original).none { it["header_regexp"]?.jsonObject?.get(groups)?.toString()?.contains(group) == true })
+         val apps = original.obj("apps"); val http = apps.obj("http"); val servers = http.obj("servers")
+         val server = servers.obj("srv0"); val routes = server.getValue("routes").jsonArray
+-        val files = routes.single { it.jsonObject["match"] == JsonArray(listOf(obj("host" to strings("files.p0.home.arpa")))) }
++        val files = routes.single { it.jsonObject["match"] == JsonArray(listOf(obj("host" to strings(host)))) }
+         val ordinary = "admins|operators|users"; val pattern = CanonicalGraphCaddyfile.groupPattern(ordinary)
+         val old = obj(groups to regexp("permitted", pattern), subject to regexp("permitted", CanonicalGraphCaddyfile.subjectPattern))
+         require(descendants(files).count { it["header_regexp"] == old } == 1)
+-        val alternative = old.with(groups, regexp("permitted", pattern.replace("($ordinary)", "($ordinary|files-web)")))
++        val alternative = old.with(groups, regexp("permitted", pattern.replace("($ordinary)", "($ordinary|$group)")))
+         fun change(v: JsonElement): JsonElement = when (v) {
+             is JsonObject -> JsonObject(v.mapValues { (k, x) -> if (k == "header_regexp" && x == old) alternative else change(x) })
+             is JsonArray -> JsonArray(v.map(::change))
+             else -> v
+         }
+-        val next = server.with("routes", JsonArray(routes.map { if (it === files) change(it) else it }))
++        val changed = change(files)
++        val serving = if (group == "home-web") homeWizard(changed, alternative) else changed
++        val next = server.with("routes", JsonArray(routes.map { if (it === files) serving else it }))
+         return original.with("apps", apps.with("http", http.with("servers", servers.with("srv0", next)))).toString() + "\n"
++    }
++
++    /** Three authenticated wizard POSTs originate in the stock frontend. Preserve its
++     * own token ONLY there. The gate itself (including /oauth2/start) must never
++     * see this token; it still verifies the session, original groups and subject. */
++    private fun homeWizard(home: JsonElement, matcher: JsonObject): JsonElement {
++        val drop = requestHeaders(obj("delete" to strings("Authorization")))
++        val wizard = obj("method" to strings("POST"), "path" to strings("/api/onboarding/core_config", "/api/onboarding/analytics", "/api/onboarding/integration"))
++        val gated = JsonArray(listOf(obj("header_regexp" to matcher)))
++        var stripCount = 0; var gates = 0; var app = 0
++        fun rewrite(v: JsonElement, authorized: Boolean): JsonElement = when {
++            v == drop -> { stripCount++; subroute(listOf(rule(obj("not" to JsonArray(listOf(wizard))), drop))) }
++            v is JsonArray -> JsonArray(v.map { rewrite(it, authorized) })
++            v is JsonObject -> {
++                val nested = JsonObject(v.mapValues { rewrite(it.value, authorized || v["match"] == gated) })
++                when {
++                    v["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive(authDial)))) -> {
++                        gates++; val h = nested.obj("headers"); val r = h.obj("request"); require("delete" !in r)
++                        nested.with("headers", h.with("request", r.with("delete", strings("Authorization"))))
++                    }
++                    authorized && v == proxy("homeassistant:8123") -> {
++                        app++; proxy("homeassistant:8123", request = obj("delete" to strings("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host")))
++                    }
++                    else -> nested
++                }
++            }
++            else -> v
++        }
++        return rewrite(home, false).also { require(stripCount == 1 && gates == 2 && app == 1) }
+     }
+
+     private fun searchServingRoute(base: JsonObject, source: CanonicalIngressRoute, route: CanonicalIngressRoute): JsonObject {
+--- a/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt
+@@ -154,6 +154,13 @@
+                         Files.writeString(team.resolve(name), text)
+                     }
+                 }
++                if (GuestHomeChecklist.available(boot)) {
++                    val dir = Files.createDirectory(stage.resolve("site-home-templates"))
++                    for ((name, text) in GuestHomeChecklist.templates(delivery, contents)) {
++                        require(name in contents)
++                        Files.writeString(dir.resolve(name), text)
++                    }
++                }
+                 if (GuestSeafileRoster.available(boot)) {
+                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
+                     for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {
+--- a/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
++++ b/compiler/compat/kotlin/net/datamancy/platform/GuestFederationSiteInputs.kt
+@@ -44,7 +44,8 @@
+                 "mailserver" -> mapOf(
+                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
+                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
+-                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments)),
++                        GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments),
++                        GuestHomeChecklist.available(fragments)),
+                     "mail-generation" to hex("mail-generation") + "\n",
+                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
+                     // Stalwart can serve its native listeners with no accounts.
+--- a/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
++++ b/src/main/kotlin/net/datamancy/platform/MailRuntime.kt
+@@ -37,8 +37,8 @@
+         .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
+
+     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
+-        seafileRosterCapable: Boolean = false): String {
+-        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable))
++        seafileRosterCapable: Boolean = false, homeChecklistCapable: Boolean = false): String {
++        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || homeChecklistCapable))
+         // Keep native provisioning, response checks and durable fences verbatim.
+         // Narrow the compatibility script's fixture import to the empty directory.
+         val script = bootstrapScript()
+@@ -51,7 +51,8 @@
+             require(historical in hashing)
+             val allowed = listOfNotNull("{'mailbox', 'sender'}",
+                 "{'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}".takeIf { wikiRosterCapable },
+-                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable })
++                "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable },
++                "{'mailbox', 'sender', 'homeregular'}".takeIf { homeChecklistCapable })
+             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
+                 else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
+             return before + start + "    if users != {} and ($refused):\n" +
+--- a/image/commission-policy.py
++++ b/image/commission-policy.py
+@@ -17,6 +17,7 @@
+     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
+     rosters = p.add_mutually_exclusive_group()
+     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
++    rosters.add_argument('--home-checklist', nargs=1, metavar='REGULAR', help='fresh disposable home checklist and one home-only edge user; native setup is manual')
+     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
+     p.add_argument('output', type=Path, help='new file in a trusted local directory')
+@@ -38,12 +39,15 @@
+         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
+     version = 'V2' if a.private_owner_mail else 'V1'
+     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
+-    if a.wiki_roster or a.seafile_roster:
++    if a.wiki_roster or a.seafile_roster or a.home_checklist:
+         kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
+-            'seafile','V4',('reader','outsider'),a.seafile_roster)
++            'seafile','V4',('reader','outsider'),a.seafile_roster) if a.seafile_roster else (
++            'home','HOMEASSISTANT1',('regular',),a.home_checklist)
+         if not a.private_owner_mail or len(set(people + [a.owner_login])) != len(roles) + 1 or any(
+                 not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
+             p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
++        if kind=='home' and re.search(rb'^(?:P0-COMMISSION-|[a-z][a-z0-9-]*=)',terms,re.M):
++            p.error('mixed home roster fields')
+         mail += ''.join(f'{kind}-{role}={user}\n' for role,user in zip(roles, people))
+     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
+     if len(record) > 49152:
+--- a/image/guest/site-commission.sh
++++ b/image/guest/site-commission.sh
+@@ -24,7 +24,7 @@
+     {
+         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
+     } < "$1" || fail 'truncated policy'
+-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
++    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-HOMEASSISTANT1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+     login=${line2#owner-login=}; email=${line3#owner-email=}
+     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
+     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
+@@ -32,14 +32,15 @@
+     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
+     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
+     # An opt-in is a versioned field, never inferred from an address or notice text.
+-    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
++    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; home_checklist=off
+     if [[ $line1 != P0-COMMISSION-V1 ]]; then
+         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
+         terms_start=6; owner_mail=private-delivery
+     fi
+-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
++    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-HOMEASSISTANT1 ]]; then
+         local field value line kind; local -A seen=(["$login"]=1); local -a roles
+         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
++        elif [[ $line1 == P0-COMMISSION-HOMEASSISTANT1 ]]; then kind=home; roles=(regular); home_checklist=enrolled
+         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
+         for field in "${roles[@]}"; do
+             line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
+@@ -47,6 +48,9 @@
+             case $value in admin|administrator|root|guest|system|default|support|rssobserver|true|false|null|yes|off|p0verify) fail "reserved $kind principal";; esac
+             seen[$value]=1; people[$kind-$field]=$value; ((++terms_start))
+         done
++    fi
++    if [[ $home_checklist == enrolled ]]; then
++        if tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed or repeated home policy fields'; fi
+     fi
+     tail -n +"$terms_start" -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
+     if tail -n +"$terms_start" -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
+@@ -83,6 +87,13 @@
+     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
+     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
++    if [[ $home_checklist == enrolled ]]; then
++        templates=$(dirname -- "$requirements")/site-home-templates
++        [[ -d $templates && ! -L $templates ]] || fail 'release lacks disposable home templates'
++        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json homeassistant-configuration.yaml caddy.json; do
++            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete home templates'
++        done
++    fi
+     if [[ $seafile_roster == enrolled ]]; then
+         templates=$(dirname -- "$requirements")/site-seafile-templates
+         [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
+@@ -105,6 +116,8 @@
+             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+             wiki-roster) printf %s "$wiki_roster";;
+             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
++            home-checklist) printf %s "$home_checklist";;
++            home-regular) [[ $home_checklist == enrolled ]] || fail 'no home roster'; printf %s "${people[$3]}";;
+             seafile-roster) printf %s "$seafile_roster";;
+             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
+             owner-mail) printf %s "$owner_mail";;
+--- a/image/guest/site-render.sh
++++ b/image/guest/site-render.sh
+@@ -94,10 +94,12 @@
+     if [[ $mail == private-delivery ]]; then
+         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
+         alternate_names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+-        case $wiki_choice:$files_choice in
+-            off:off) alternate=$bundle/site-mail-templates;;
+-            enrolled:off) alternate=$bundle/site-wiki-templates;;
+-            off:enrolled) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
++        home_choice=$("$policy_helper" value "$site" home-checklist)
++        case $wiki_choice:$files_choice:$home_choice in
++            off:off:enrolled) alternate=$bundle/site-home-templates; alternate_names+=(caddy.json homeassistant-configuration.yaml);;
++            off:off:off) alternate=$bundle/site-mail-templates;;
++            enrolled:off:off) alternate=$bundle/site-wiki-templates;;
++            off:enrolled:off) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
+             *) die 'invalid roster selection';;
+         esac
+         [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
+@@ -124,6 +126,7 @@
+                 case $slot in
+                     owner-login|owner-email) ;;
+                     wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
++                    home-regular) [[ ${source_dir[$name]} == "$bundle/site-home-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign home roster binding';;
+                     seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) ]] || die 'foreign Seafile roster binding';;
+                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
+                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
+--- a/image/guest/owner-access.sh
++++ b/image/guest/owner-access.sh
+@@ -14,6 +14,7 @@
+           slot=$1; field=${slot%-*};;
+     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
+           slot=$1; field=${slot%-*};;
++    home-regular-issuer|home-regular-mailbox) slot=$1; field=home-regular;;
+     keycloak) slot=keycloak-owner-password; field=owner-login;;
+     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
+           slot=owner-mail-reader; field=owner-login;;
+@@ -28,7 +29,7 @@
+ login=$(/usr/libexec/p0/site-commission value "$site" "$field")
+ # The local SMTP envelope alias retains the original commissioned email address.
+ # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
+-if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
++if [[ $1 == mail || $1 == home-regular-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
+ for dir in "$site/site-render" "$site/site-render/slots"; do
+     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
+ done
+--- a/image/build-debian13.sh
++++ b/image/build-debian13.sh
+@@ -60,10 +60,11 @@
+     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
+     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
+ done < "$bundle/inputs.tsv"
+-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
++for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-home-templates; do
+     [[ -d $bundle/$alternate ]] || continue
+     [[ ! -L $bundle/$alternate ]]
+     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
++    if [[ $alternate == site-home-templates ]]; then names+=(caddy.json homeassistant-configuration.yaml); fi
+     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
+     for name in "${names[@]}"; do
+         [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
