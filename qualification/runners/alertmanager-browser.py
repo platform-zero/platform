@@ -118,6 +118,15 @@ def execute(request, browser_factory=None):
         if playwright is not None: playwright.stop()
 
 
+def execute_appliance_browser(binding, row, paths, verify, save, check_only):
+    # The coordinator-reviewed v2 gate (not a canonical QClient or a second controller).
+    import runpy
+    if binding['case'] != 'alertmanager--workflow--web--browser' or row['serviceId'] != 'alertmanager':
+        raise ValueError('foreign appliance case')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](
+        binding, row, paths, verify, save, check_only)
+
+
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--request', required=True)
     parser.add_argument('--result', required=True); args = parser.parse_args()
