@@ -11,10 +11,27 @@ from pathlib import Path
 import re
 import secrets
 from urllib.parse import quote, urlsplit
-from a09_business import assert_case, browser_args, decode, private, require, save, sealed_account
 
 ORIGIN = 'https://forgejo.datamancy.net/'
 BROWSER = {'browser-workflow', 'browser-authorization-denial'}
+
+
+def require(value, message):
+    # Legacy helpers live on the legacy script path, not the isolated v2 import path.
+    from a09_business import require as check
+    check(value, message)
+
+
+def execute_appliance_browser(binding, row, paths, verify, save, check_only):
+    """v2 hook only; never redirect the legacy runner or synthesize guest results."""
+    import runpy
+    if binding['case'] != 'forgejo--workflow--web--browser' or row['adapter'] != 'runners/forgejo-browser.py':
+        raise ValueError('foreign Forgejo guest case')
+    verify()
+    gate = runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))
+    if gate['ORIGINS'].get(binding['case']) != 'https://forgejo.p0.home.arpa/':
+        raise ValueError('Forgejo guest binding is not integrated')
+    return gate['execute'](binding, row, paths, verify, save, check_only)
 
 
 def oracle_check(value, owner):
@@ -82,6 +99,7 @@ def allowed_request(method, url, create, base):
 
 
 def execute(request, browser_factory=None):
+    from a09_business import assert_case, browser_args, save, sealed_account
     invocation = request['invocation']
     phase, expected = assert_case(request, 'forgejo', 'WEB', {'BROWSER'}, BROWSER)
     require(request['url'] == ORIGIN and request['context']['origin'] == ORIGIN,
@@ -158,6 +176,7 @@ def execute(request, browser_factory=None):
 
 
 def main():
+    from a09_business import decode, private, save
     parser = argparse.ArgumentParser()
     parser.add_argument('--request', required=True); parser.add_argument('--result', required=True)
     args = parser.parse_args()

@@ -111,8 +111,8 @@ class ForgejoBrowserTest(unittest.TestCase):
         pages = [owner_page(), outsider_page()]
         browser.new_context.side_effect = [Mock(new_page=Mock(return_value=p)) for p in pages]
         actors = [dict(username=name, password=name) for name in ('owner', 'outsider')]
-        with patch.object(ui, 'sealed_account', side_effect=actors), patch.object(ui, 'browser_args', return_value=('', [])), \
-             patch.object(ui, 'login') as login, patch.object(ui, 'save', return_value='mock') as save:
+        with patch('a09_business.sealed_account', side_effect=actors), patch('a09_business.browser_args', return_value=('', [])), \
+             patch.object(ui, 'login') as login, patch('a09_business.save', return_value='mock') as save:
             result = ui.execute(request, lambda: browser)
         self.assertEqual(result['oracle'], ORIGINAL)
         self.assertEqual(original, ORIGINAL)
@@ -138,9 +138,9 @@ def check_guest_route():
     manifest = json.loads((HERE.parent / 'cases/manifest.json').read_text())
     row, = [r for r in manifest['cases'] + manifest['applianceCases'] if
             (r['serviceId'], r['surface'], r['variant']) == ('forgejo', 'WEB', 'BROWSER')]
-    launcher = runpy.run_path(str(HERE.parent / 'scripts/qualified-runner.py'))
+    gate = runpy.run_path(str(HERE / 'appliance_keycloak_case.py'))
     key = 'forgejo--workflow--web--browser'
-    projected = launcher.get('APPLIANCE_BROWSER_ORIGINS', {}).get(key, row['url'])
+    projected = gate['ORIGINS'].get(key, row['url'])
     if projected != origin:
         raise SystemExit(f'Forgejo URL mismatch: suite {projected} != guest {origin}')
 

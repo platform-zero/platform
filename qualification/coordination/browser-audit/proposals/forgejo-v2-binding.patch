@@ -1,0 +1,74 @@
+--- a/qualification/runners/guest_https_relay.py
++++ b/qualification/runners/guest_https_relay.py
+@@ -64,5 +64,8 @@
+-def relay_trust(identity, root, endpoints, authorities):
++def relay_trust(identity, root, endpoints, authorities, *, forgejo_only=False):
+     """The controller supplies independent pins, not TOFU from this listener."""
++    if forgejo_only:
++        need(set(endpoints) == {'forgejo.p0.home.arpa'} and set(authorities) == {'caddy'} and
++             endpoints['forgejo.p0.home.arpa']['authority'] == 'caddy')
+     trusts = {}
+     for index, (name, ca) in enumerate(authorities.items()):
+         need(PUBLIC_CA.fullmatch(ca))
+@@ -78,6 +81,8 @@
+                 # Require the selected name as SAN (no common-name fallback).
+                 need(('DNS', host) in tls.getpeercert().get('subjectAltName', ()) and
+                      identity.sha(tls.getpeercert(binary_form=True)) == p['leafDerSha256'])
++    if forgejo_only:
++        return trusts  # native APP login only; no fake issuer and no new permitted egress
+     path, context = trusts['identity']
+     trusts['identity'] = path, PinnedIssuer(context, identity.HOST, endpoints[identity.HOST]['leafDerSha256'])
+     return trusts
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -27,5 +27,6 @@
+ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++FORGEJO = 'forgejo--workflow--web--browser'
++ORIGINS = {FORGEJO: 'https://forgejo.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+@@ -128,4 +129,4 @@
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, forgejo=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+              and witness not in self.witnesses)
+@@ -137,6 +138,12 @@
+             extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
+         else:
+             need(search is None)
++        if self.binding['case'] == FORGEJO:
++            need(hexpin(forgejo) and (not self.index or self.forgejo_oracle == forgejo))
++            self.forgejo_oracle = forgejo
++            extra['originalPrivateIssueSha256'] = forgejo
++        else:
++            need(forgejo is None)
+         if self.binding['case']==WIKI:
+             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
+             extra['originalHandbookOracleSha256']=wiki
+@@ -202,6 +209,8 @@
+ def execute(binding, row, paths, verify_case, save, check_only):
+     image, root, browser, module, notice = paths
+     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
++    # Do not fall through to the Keycloak transport or issue an admission.
++    admission(binding['case'] != FORGEJO, 'Forgejo roster image and exact guest handoff not pinned')
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
+     if wiki:
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -1010,7 +1010,11 @@
+       "adapter": "runners/forgejo-browser.py",
+       "implementedPhases": ["INSTALL", "RESTORE"],
+       "runnerFiles": [
+-        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
++        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py",
++        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
++        "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_forgejo_driver.cjs",
++        "runners/guest_forgejo_worker.py", "runners/guest_forgejo_phase.cjs", "runners/guest_forgejo_ui.cjs",
++        "runners/guest_forgejo_contract.cjs"
+       ],
+       "journey": "workflow",
+       "variant": "BROWSER",
