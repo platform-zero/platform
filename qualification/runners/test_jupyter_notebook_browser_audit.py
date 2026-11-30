@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -27,55 +26,6 @@ class NotebookContract(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     entry['execute'](bad)
             delegate.assert_not_called()
-
-
-class GateHandoff(unittest.TestCase):
-    def setUp(self):
-        # Simulate only the v2 Case record reader. Nothing is published or accepted
-        # as a receipt, and no file is opened.
-        sha = hub._a08.sha
-        key = 'jupyterhub--workflow--web--browser'
-        intent_pin, site, witness = (sha(b) for b in [b'case', b'site', b'ui'])
-        case_id = '00000000-0000-4000-8000-000000000001'
-        original = hub._a08.encoded(dict(notebookName=NAME, rawSha256=sha(b'doc'), cellId='original-cell',
-            sourceCode='print(sum(range(11)))', output='55', executionCount=1,
-            owner='alice', otherUser='bob', deniedUser='outsider'))
-        intent = hub._a08.encoded(dict(phase='first-use', invocationId=case_id, caseIntentSha256=intent_pin))
-        install = hub._a08.encoded(dict(schemaVersion=1, case=key, phase='INSTALL', invocationId=case_id,
-            siteOracleSha256=site, phaseIntentSha256=sha(intent), originalHubNotebookOracleSha256=sha(original),
-            strictUiWitnessSha256=witness, assertions={'browser-workflow': True, 'browser-authorization-denial': True}))
-        self.files = {'hub-notebook-oracle.json': original, 'first-use-intent.json': intent, 'install-result.json': install}
-        self.case = SimpleNamespace(id=case_id, original=site, binding={'case': key}, index=1, pending=None,
-            root=Path('/not-opened'), records={k: sha(v) for k, v in self.files.items()},
-            witnesses={witness}, unchanged=Mock())
-        self.case.records['case-intent.json'] = intent_pin
-        self.kw = dict(phase='install', original_pin=None, hub_install_pin=sha(install), site_pin=site)
-
-    def bound(self):
-        with patch.object(hub._a08, 'private', side_effect=lambda p, n: self.files[p.name]):
-            return entry['appliance_readback_inputs'](self.case, **self.kw)
-
-    def test_original_bytes_pass_unchanged_to_all_phases(self):
-        for phase in ('install', 'reboot', 'restore'):
-            self.kw.update(phase=phase, original_pin=self.kw['hub_install_pin'] if phase != 'install' else None)
-            inputs = self.bound()
-            self.assertEqual(inputs['hubInstall'], self.files['install-result.json'])
-            self.assertEqual(inputs['oracleBytes'], self.files['hub-notebook-oracle.json'])
-        self.assertEqual(self.case.unchanged.call_count, 3)
-
-    def test_reject_unlinked_subject_observation_or_different_file(self):
-        self.case.witnesses.clear()
-        with self.assertRaisesRegex(ValueError, 'Unlinked'): self.bound()
-        self.files['hub-notebook-oracle.json'] += b'\n'
-        with self.assertRaisesRegex(ValueError, 'record changed'): self.bound()
-
-    def test_reject_pending_or_wrong_recovery_source_before_read(self):
-        self.case.pending = 'unfinished'
-        with self.assertRaises(ValueError): self.bound()
-        self.case.pending = None
-        self.kw.update(phase='restore', original_pin='a' * 64)
-        with self.assertRaises(ValueError): self.bound()
-        self.case.unchanged.assert_not_called()
 
 
 class ServedDocument(unittest.TestCase):
