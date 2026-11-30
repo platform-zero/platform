@@ -1,0 +1,405 @@
+diff --git a/image/test-private-browser-transport.py b/image/test-private-browser-transport.py
+index d0bdce7..b1d0948 100644
+--- a/image/test-private-browser-transport.py
++++ b/image/test-private-browser-transport.py
+@@ -232,6 +232,9 @@ def runner_command(args, browser, phase):
+             'expected a canonical local Playwright directory')
+     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
+             'expected the pinned guest Keycloak browser runner')
++    if getattr(args,'hub',False):
++        require(phase in PHASES and not (args.wikijs or args.account_ui_readback or args.searxng or args.private_owner_mail),'mixed Hub case authorities')
++        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_jupyterhub_worker.py')),SEARCH_PHASE[phase],str(args.run/'jupyterhub'),sha(policy(args.planka_notice,hub=True)),str(module),str(browser),args.chromium_sha256,args.hub_previous]
+     if getattr(args, 'wikijs', False):
+         require(phase in PHASES and not args.account_ui_readback and not args.searxng, 'mixed wiki case authorities')
+         return ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],
+@@ -492,7 +495,9 @@ async def connect(path, seconds):
+ 
+ 
+ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
+-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False):
++                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, hub=False):
++    if hub:
++        require(phase in PHASES and custody_root is not None and not (wikijs or searxng or owner_delivery) and len(command)==10 and command[:6]==['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_jupyterhub_worker.py')),SEARCH_PHASE[phase],str(custody_root/'jupyterhub'),policy_sha] and (command[-1]=='-' if phase=='first-use' else re.fullmatch(HEX,command[-1].encode())), 'foreign Hub runner')
+     if wikijs:
+         require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
+                 command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
+@@ -502,7 +507,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+         search_command(custody_root, phase, command, 'run')  # before accepting credentials
+     require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+             'owner delivery requires strict first use on the private search route')
+-    namespace_setup(work, outer_net, owner_delivery or (wikijs and phase=='first-use'))
++    namespace_setup(work, outer_net, owner_delivery or ((wikijs or hub) and phase=='first-use'))
+     rx, tx = await connect(work / 'browser.sock', boot_budget)
+     bridge = Bridge(rx, tx)
+     receiver = runner_wait = None
+@@ -512,8 +517,8 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
+             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
+         except (TimeoutError, asyncio.IncompleteReadError):
+             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
+-        if wikijs:
+-            require((op,sid)==((b'W' if phase=='first-use' else b'X'),0), 'foreign wiki handoff')
++        if wikijs or hub:
++            kinds=(b'J',b'K') if hub else (b'W',b'X');require((op,sid)==(kinds[phase!='first-use'],0),'foreign roster handoff')
+             async with AsyncExitStack() as servers:
+                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
+                 if phase=='first-use':
+@@ -624,7 +629,15 @@ def checked_delivery(fixture, pins=None):
+     return sha(result)
+ 
+ 
+-def policy(notice, owner_mail=False, wiki=False):
++def policy(notice, owner_mail=False, wiki=False, hub=False):
++    if hub:
++        # For Hub the existing file argument is the operator's COMPLETE encoded
++        # fresh-site policy. Never turn selection of the browser case into consent.
++        require(not (owner_mail or wiki) and notice.resolve(strict=True)==notice and notice.is_file(),'mixed Hub authority')
++        with notice.open('rb') as f: raw=f.read(49153)
++        fields=raw.split(b'\n',6)
++        require(len(raw)<=49152 and len(fields)==7 and fields[:3]==[b'P0-COMMISSION-HUB1',b'owner-login=labowner',b'owner-email=labowner@p0.invalid'] and fields[3] in (b'qbittorrent=accept-notice',b'qbittorrent=not-accepted') and fields[4:6]==[b'owner-mail=private-delivery',b'hub-roster=disposable-fixed-two-plus-unallocated'],'invalid Hub profile')
++        text=fields[-1].decode('utf-8');require(text.strip() and all(c=='\n' or (c.isprintable() and c not in '<>') for c in text) and not re.search(r'^(?:P0-COMMISSION-|[a-z][a-z0-9-]*=)',text,re.M),'ambiguous Hub profile');return raw
+     with notice.open('rb') as source:
+         content = source.read(2049).decode('utf-8')
+     require(len(content.encode()) <= 2048 and content.strip() and
+@@ -843,7 +856,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+     searxng = getattr(args, 'searxng', False)
+     account_ui = getattr(args, 'account_ui_readback', False)
+     wiki = getattr(args, 'wikijs', False)
+-    if wiki:
++    hub=getattr(args,'hub',False)
++    if hub:
++        require(case is not None and not (wiki or owner_mail or searxng or account_ui) and case.binding['case']=='jupyterhub--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'] and commission.startswith(b'P0-COMMISSION-HUB1\n'),'wrong Hub authority')
++        hp=runpy.run_path(str(RUNNER.with_name('guest_jupyterhub_projection.py')));hr=work/'jupyterhub';previous=sitepin=None;retained={}
++    elif wiki:
+         require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
+         wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
+     elif case is not None:
+@@ -861,6 +878,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+                     recovery.mkdir(mode=0o700, exist_ok=False)
+                     recovery.chmod(0o700)
+                 disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
++            if hub:
++                args.hub_previous=previous or '-'
++                if index:
++                    require(all(sha(private_read(hr/k))==v for k,v in retained.items()),'Hub source custody changed')
++                    hp['recovery'](hr,SEARCH_PHASE[phase],sitepin,disk,uuid,previous,case.cold['check_site'])
+             command = runner_command(args, browser, phase)
+             phase_dir = work / phase
+             phase_dir.mkdir(mode=0o700)
+@@ -873,6 +895,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
+                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
++            if hub:
++                require(all(sha(private_read(hr/k))==v for k,v in retained.items()) and file_identity(image)==root_id,'Hub custody changed during browser')
++                freshpin=sha(private_read(work/'site-custody.json'));require(sitepin in (None,freshpin),'different Hub site');sitepin=freshpin
++                previous=hp['seal'](hr,SEARCH_PHASE[phase],sitepin,disk,uuid,case.pending,previous,case.cold['check_site'])
++                retained={f.name:sha(private_read(f)) for f in hr.iterdir()}
++                if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'cold source changed')
++                case.completed(phase,sitepin,previous,source_hash if phase=='restore' else None);continue
+             if wiki:
+                 current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
+                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
+@@ -919,6 +948,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+             raise TransportError(f'{phase}: {exc}') from None
+         except Exception:
+             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
++    if hub:
++        print('Verified disposable Hub browser lifecycle.');return
+     if wiki:
+         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
+     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
+@@ -963,7 +994,7 @@ def launch(args, command, *, case=None):
+             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
+             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
+     standalone_image(image)
+-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False))
++    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False),getattr(args,'hub',False))
+     before = file_identity(image)
+     work.mkdir(mode=0o700)
+     work.chmod(0o700)  # clear inherited setgid
+@@ -1003,6 +1034,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+         if searxng:
+             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
+         observer_args += (phase, policy_sha, observer_seconds)
++        if getattr(args,'hub',False): observer_args += ('jupyterhub',)
+         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
+         if searxng:
+             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
+@@ -1018,6 +1050,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
+           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
+     if phase != 'legacy':
+         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
++        if getattr(args,'hub',False): ns += ['--hub']
+         if getattr(args,'wikijs',False): ns += ['--wikijs']
+         if searxng:
+             ns += ['--searxng']
+@@ -1091,6 +1124,8 @@ def main():
+             if command[:1] == ['--cycle-phase']:
+                 root, phase, policy_sha, *command = command[1:]
+                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
++                if command[:1] == ['--hub']:
++                    options['hub']=True; command=command[1:]
+                 if command[:1] == ['--wikijs']:
+                     options['wikijs']=True; command=command[1:]
+                 if command[:1] == ['--searxng']:
+diff --git a/image/tests/private-browser-transport.sh b/image/tests/private-browser-transport.sh
+index d4c8c53..b7acce4 100644
+--- a/image/tests/private-browser-transport.sh
++++ b/image/tests/private-browser-transport.sh
+@@ -12,7 +12,7 @@ if [[ ${!#} == issuer-trace ]]; then
+     trace=yes
+     set -- "${@:1:$#-1}"
+ fi
+-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
++[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == jupyterhub || $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+ phase=${3:-legacy}
+ op=H
+ if (( $# >= 5 )); then
+@@ -283,7 +283,40 @@ if [[ $phase != legacy ]]; then
+ fi
+ mark handoff
+ public_pins=()
+-if [[ ${6:-} == wikijs ]]; then
++if [[ ${6:-} == jupyterhub ]]; then
++    [[ $(/usr/libexec/p0/site-commission value "$site" hub-roster) == enrolled ]]
++    root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
++    [[ -f $root && ! -L $root && $(stat -c %s "$root") -le 8192 ]]
++    op=K; [[ $phase != first-use ]] || op=J
++    {
++        printf '%s\n' "$site_id" "$policy_hash" "$leaf"
++        for name in keycloak-auth.p0.home.arpa notebooks.p0.home.arpa; do
++            chain=$(timeout 10 openssl s_client -connect "$ip:443" -servername "$name" -verify_hostname "$name" -verify_return_error -CAfile "$root" -no-CApath -no-CAstore </dev/null)
++            printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum | cut -c1-64
++        done
++        for role in alice bob outsider; do
++            seed=$site/site-render/slots/hub-$role-sub
++            [[ -f $seed && ! -L $seed && $(stat -c '%u:%g:%a:%h:%s' "$seed") == 0:0:400:1:32 ]]
++            hex=$(od -An -tx1 -v -N16 "$seed" | tr -d '[:space:]'); variant=$(( (16#${hex:16:1} & 3) | 8 ))
++            printf '%s-%s-4%s-%x%s-%s\n' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
++        done
++        cat "$ca" "$root"
++        if [[ $op == J ]]; then
++            for role in alice bob outsider; do for kind in issuer mailbox native; do
++                /usr/libexec/p0/owner-access "hub-$role-$kind" "$private/actor"
++                expected=$role; [[ $kind != mailbox ]] || expected+=@p0.home.arpa
++                { IFS= read -r login && IFS= read -r pass && ! IFS= read -r extra && [[ -z $extra && $login == "login=$expected" && $pass =~ ^initial-password=[0-9a-f]{64}$ ]]; } < "$private/actor" || exit 1
++                printf '%s\n' "${pass#initial-password=}"; unset pass; rm "$private/actor"
++            done; done
++            openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum | cut -c1-64
++            cat "$site/inputs/mail-ca.pem"
++        fi
++    } > "$private/handoff"
++    if [[ $op == J ]]; then
++        mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
++        private_ipv4 "$mail_ip"; public_pins=("$mail_ip")
++    fi
++elif [[ ${6:-} == wikijs ]]; then
+     [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
+     for service in wikijs mail; do
+         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+@@ -437,8 +470,9 @@ my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[
+               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
+ my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
+ my $wiki = $kind eq 'W' || $kind eq 'X';
+-if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
+-my $expected_prefix = $wiki ? qr/(?!)/ : ($prefix{$kind} or die);
++my $hub = $kind eq 'J' || $kind eq 'K';
++if ($kind eq 'W' || $kind eq 'J') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
++my $expected_prefix = ($wiki || $hub) ? qr/(?!)/ : ($prefix{$kind} or die);
+ open my $wire, '+<:raw', $port or die;
+ my $chunk = 16384;
+ sub emit {
+@@ -468,7 +502,8 @@ sub take {
+     my $data = do {local $/; <$in>};
+     die unless defined($data) && length($data) <= $chunk;
+     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
+-    if ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
++    if ($hub) { my $h = $kind eq 'J' ? qr/(?:[a-f0-9]{64}\n){10}$cert/ : qr//; die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){4}(?:[a-f0-9-]{36}\n){3}$cert$cert$h\z/; }
++    elsif ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
+     else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
+     emit($kind, 0, $data);
+ }
+@@ -548,7 +583,7 @@ while (1) {
+     my $bytes = take($len);
+     if ($op eq 'O' || $op eq 'M') {
+         die unless $id > $last;
+-        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W') || ++$mail_opened > ($kind eq 'W' ? 3 : 1));
++        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W' && $kind ne 'J') || ++$mail_opened > (($kind eq 'W' || $kind eq 'J') ? 3 : 1));
+         $last = $id;
+         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
+             PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+index d764d65..2a91d57 100644
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -1,6 +1,14 @@
+ {
+   "schemaVersion": 2,
+   "applianceCases": [
++    {
++      "serviceId": "jupyterhub", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
++      "action": "Two assigned ordinary Hub principals, exact saved notebook and unallocated principal refusal",
++      "url": "https://notebooks.p0.home.arpa/", "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_jupyterhub_worker.py",
++      "implementedPhases": ["INSTALL", "RESTORE"], "assertions": ["browser-workflow", "browser-authorization-denial"],
++      "restoreAssertions": ["browser-workflow", "browser-authorization-denial", "source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"],
++      "runnerFiles": ["runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py", "runners/guest_https_relay.py", "runners/guest_owner_mail.py", "runners/guest_multi_origin.cjs", "runners/guest_searxng.cjs", "runners/guest_jupyterhub_phase.cjs", "runners/guest_jupyterhub_record.cjs", "runners/guest_jupyterhub_kernel.cjs", "runners/guest_jupyterhub_driver.cjs", "runners/guest_jupyterhub_login.cjs", "runners/guest_jupyterhub_mail.py", "runners/guest_jupyterhub_projection.py", "runners/guest_jupyterhub_cold.py"]
++    },
+     {
+       "serviceId": "wikijs",
+       "surface": "WEB",
+diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/runners/appliance_keycloak_case.py
+index 2583cc9..9d82040 100644
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -18,8 +18,8 @@ from types import SimpleNamespace
+ from uuid import uuid4
+ 
+ HOST_CODE = {
+-    'test-private-browser-transport.py': 'ddb568b9e5dc42802a1744b041ecba85351fdd85a0990ca88bbd65e944080c59',
+-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
++    'test-private-browser-transport.py': 'c393216f3f1f8bf4e1325cdaa0367e243aeafaf70ac1f6b0a974c4559ece9742',
++    'tests/private-browser-transport.sh': '096e5ad5ae2b75ba1908ec77c517c6d6c62e6884f71fe1ea24368f00138cb8b8',
+     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
+ }
+@@ -27,7 +27,8 @@ PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  #
+ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++HUB = 'jupyterhub--workflow--web--browser'
++ORIGINS = {HUB:'https://notebooks.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+ 
+ 
+@@ -204,6 +205,8 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
++    hub = binding['case'] == HUB
++    if hub: admission(image.stat().st_mode & 0o222 == 0,'read-only Hub image')
+     if wiki:
+         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
+@@ -236,15 +239,15 @@ def execute(binding, row, paths, verify_case, save, check_only):
+         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
+     finally:
+         sys.path.pop(0)
+-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
++    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (hub or wiki), wikijs=wiki,hub=hub,hub_previous='-',
+                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
+                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
+                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
+-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
++                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki or hub else 300, cold_seconds=7200,
+                            shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
+-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
++    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki,hub)).hexdigest()
+     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
+-         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
++         (hub or wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+     if search:
+         tr['admit_search_code']()
+         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
+@@ -253,7 +256,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     if check_only:
+         tr['standalone_image'](image)
+         verify()  # Admission must still describe the exact installed bytes after reading the image.
+-        label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++        label = 'JupyterHub' if hub else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
+         return
+     case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
+diff --git a/qualification/scripts/qualified-runner.py b/qualification/scripts/qualified-runner.py
+index 9118809..792fc7f 100755
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -361,15 +361,14 @@ def run(env):
+     save(root / "native-result.json", observation)
+ 
+ 
+-def appliance_browser(args):
+-    """Scoped guest execution, not a legacy C1 invocation or a whole-phase acceptance result."""
+-    import runpy
+-    import resource
++def appliance_browser_definition(args):
++    """Pure selector and verified source closure; does not create an appliance or grant execution."""
+     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
+     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+     selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
+-                'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
++                'wikijs--workflow--web--browser': ('wikijs', 'wiki'),
++                'jupyterhub--workflow--web--browser': ('jupyterhub','notebooks')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+             consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
+             key in selected, 'Unsupported case or missing disposable policy choice')
+@@ -381,17 +380,22 @@ def appliance_browser(args):
+     raw = manifest.read_bytes()
+     require(digest(raw) == manifest_pin, 'Manifest changed')
+     doc = json.loads(raw)
+-    rows = [r for r in doc['cases'] + doc.get('applianceCases', []) if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
++    pool = doc.get('applianceCases',[]) if service=='jupyterhub' else doc['cases'] + doc.get('applianceCases', [])
++    rows = [r for r in pool if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
+             (service, 'workflow', 'WEB', 'BROWSER')]
+     require(doc['schemaVersion'] == 2 and len(rows) == 1, 'Missing or ambiguous browser case')
+     row = rows[0]
+     base = {'browser-workflow', 'browser-authorization-denial'}
+-    require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'].split('/') == ['runners', service + '-browser.py'] and
+-            row['url'] == ('https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/') and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
++    require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'].split('/') == ['runners', 'guest_jupyterhub_worker.py' if service=='jupyterhub' else service + '-browser.py'] and
++            row['url'] == ('https://notebooks.p0.home.arpa/' if service=='jupyterhub' else 'https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/') and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
+             set(row['assertions']) == base and set(row['restoreAssertions']) == base |
+             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
+     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
+     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
++    if service=='jupyterhub':
++        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
++                    *['guest_jupyterhub_'+k+'.cjs' for k in ('driver','phase','login','record','kernel')],
++                    *['guest_jupyterhub_'+k+'.py' for k in ('projection','cold','mail')]]
+     if service == 'wikijs':
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
+@@ -407,13 +411,17 @@ def appliance_browser(args):
+         pins = ''.join(f'{name}\t{file_digest(suite / name)}\n' for name in files)
+         require(file_digest(manifest) == manifest_pin and digest(pins.encode()) == closure_pin, 'Case closure changed')
+ 
+-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+     verify()
+     binding = {'case': key, 'manifestSha256': manifest_pin, 'sourceClosureSha256': closure_pin,
+                'imageSha256': image_pin, 'chromiumSha256': chromium_pin}
+-    runpy.run_path(str(suite / row['adapter']))['execute_appliance_browser'](
+-        binding, row, tuple(map(Path, (image, new_dir, chromium, pw, notice))), verify, save,
+-        mode == '--check-appliance-browser')
++    return suite / row['adapter'], binding, row, tuple(map(Path,(image,new_dir,chromium,pw,notice))), verify, mode=='--check-appliance-browser'
++
++
++def appliance_browser(args):
++    import resource, runpy
++    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
++    adapter,binding,row,paths,verify,check=appliance_browser_definition(args)
++    runpy.run_path(str(adapter))['execute_appliance_browser'](binding,row,paths,verify,save,check)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+index 76e8926..7a22707 100644
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+@@ -95,6 +95,16 @@ object Coverage {
+     /** Explicit appliance adapters; a historical manifest URL is a selector, never the destination. */
+     internal fun applianceBrowser(manifest: CoverageManifest, key: String): FunctionalCase {
+         require(manifest.schemaVersion == 2)
++        if (key == "jupyterhub--workflow--web--browser") {
++            // Deliberate v2-only sibling; never replace the legacy Hub WEB or standalone definition.
++            require(manifest.cases.single { it.evidenceKey() == key }.url == "https://notebooks.datamancy.net/")
++            val base = setOf("browser-workflow", "browser-authorization-denial")
++            return manifest.applianceCases.single { it.evidenceKey() == key }.also {
++                require(it.adapter == "runners/guest_jupyterhub_worker.py" && it.runner == "scripts/qualified-runner.py" &&
++                    it.url == "https://notebooks.p0.home.arpa/" && it.implementedPhases == ExecutionPhase.entries.toSet() &&
++                    it.assertions == base && it.restoreAssertions == base + setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"))
++            }
++        }
+         if (key == "wikijs--workflow--web--browser") {
+             require(manifest.cases.none { it.evidenceKey() == key })
+             return manifest.applianceCases.single { it.evidenceKey() == key }.also {
