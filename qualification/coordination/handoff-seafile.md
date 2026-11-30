@@ -63,6 +63,8 @@ Controls cover wrong tab/client/state, duplicate or recovered required action, p
 
 `image/tests/private-browser-seafile/component.py` has two public operations. `admit` requires a clean pinned checkout, the 399-file metadata and `images.tsv` pins above, all 18 required units (8 one-shots), nine archive manifest/config digest chains matching the compiled IDs, presence and sizes of each referenced layer, pinned Playwright/core and Chromium, mapped UID/GID ranges, tools and headroom. It seeks over layer payloads: it does not create the proposed work directory, unpack images, open a listener or run Podman. The initial idle-I/O full scan timed out without allocating state; do not repeat bulk reads while Wiki owns the slot. Fresh verifies **every compressed layer digest and decompressed diff ID** before loading into a new disk VFS store and checking the loaded ID/RootFS. No site/actor allocation before image/network admission. Use a never-existing work name; no resume, cleanup or diagnosis by replay.
 
+**Checked locally:** final read-only admission returned `seafile-v4-component-preflight-ok (no effects)`; the proposed work path remained absent. Five new lightweight controls, the compiled 254 input bindings, 9 identity, 13 Node, 4 mail and 9 roster controls passed. No namespace, service, database, Chromium session or VM was started for this delivery.
+
 ```sh
 # In the independently reviewed, clean candidate checkout. Record/verify REV before scheduling.
 REV=$(git rev-parse HEAD)
