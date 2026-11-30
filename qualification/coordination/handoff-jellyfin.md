@@ -1,0 +1,17 @@
+# Jellyfin decision: blocked; no dispatch
+
+**Missing input: a source-to-artifact record for a native authorization fix.** In this checkout `release/application-candidates.json` names v12.4; `release/downloaded-candidate-inventory.json` binds the selected linux/amd64 manifest `7da5184c…` to config `995797bf…`. The other repo digest in that same row is not a separately reviewed fixed release. `release/full-source-local-builds.json` has no adapted Jellyfin entry. The [recorded native review](../../docs/history/retired-vm-slice/appliance-expansion-queue.md#native-authorization-source-review) is contrary evidence on the selected artifact. There is no supportable replacement in this metadata; this is not a claim about all upstream releases. Keep the live allowlist empty. Do not re-test this pin.
+
+**What would change the decision:** supply an offline maintainer-fixed release with an authenticated fix/source revision and build attestation linking that revision to a different immutable server OCI, or an independently reviewed defensive patch against pinned source with locked toolchain/dependencies and reproducible OCI build provenance. For desk review, check release/signature and builder identity against independent trust material; match source and patch digests, manifest/platform, config and layers to the attestation or rebuild record. A tag, version string, UI change, digest alone or gateway-only admission is insufficient.
+
+Review the change **without running it**: authorization must use the authenticated native subject, enabled playback and the specific item's library permissions before media delivery; no anonymous, fallback/shared principal or admin exception for the test. Compare config and proposed selection to `graph/resources/fragments/v3/jellyfin/r1/fragment.yaml`: retain UID 1000, isolated graph volumes, APP ingress through Caddy, no public route, new capabilities, host mounts or credentials. Static review could make a candidate eligible for separate commissioning; it is not native readback or a browser pass.
+
+**Evidence contract for a future remediated selection** (`qualification/runners/guest_jellyfin_{phase,ui}.cjs`):
+
+| Field | Required observation |
+|---|---|
+| `stockWeb` | Allowed: stock Play on the original title returns the exact WAV and the player advances. Restricted: after its own stock login, the known item link shows a **visible refusal** on that detail view, not sign-in. Anonymous: the same link as first destination shows an empty stock sign-in form. Missing content alone never suffices. |
+| `adapterPlaybackDecision` | Supplementary adapter-issued decision for the same item in each context (allowed 200, authenticated restricted 403/404, anonymous 401/403/404). **Not** a stock user action or proof that media bytes are protected. |
+| `nativeReadbackSha256` | Independent current-boot native receipt: original allowed user received exact bytes; original restricted user and anonymous separately denied, no media bytes. Never infer this from either browser field. |
+
+No shared integration now. Preserve real INSTALL-only journaled commissioning and favorite, original identities/media across no-policy reboot and independent restore, private custody, TLS and receipt linkage. Stock selectors and responses require confirmation on a reviewed remediated component. `node --test qualification/runners/test_guest_jellyfin.cjs`: **8 synthetic controls**, including refusal of blank/stale/wrong views despite valid native evidence. No product or browser launched.
