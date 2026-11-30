@@ -104,7 +104,9 @@ async function signIn(page,p,g,grant) {
     const first=p.phase==='install';
     const r=await page.goto(START,{waitUntil:'domcontentloaded'}), initial=r?.request().redirectedFrom();
     need(r?.status()===200 && authorization(parsed(page.url()),'p0v3-edge',CALLBACK,SESSION) && initial?.url()===START &&
-        !initial.redirectedFrom() && [302,303,307].includes((await initial.response())?.status()));
+        r.frame()===page.mainFrame() && !r.fromServiceWorker() && initial.method()==='GET' && !initial.redirectedFrom());
+    const redirect=await initial.response();
+    need([302,303,307].includes(redirect?.status()) && await redirect.headerValue('location')===page.url());
     const form=page.locator('#kc-form-login'); await form.waitFor({state:'visible'});
     need(await form.locator('[name=username]').inputValue()==='' && await form.locator('[name=password]').inputValue()==='');
     const pass=await grant(first?'temporary-password':'enrolled-password'); need(hex(pass));
@@ -122,7 +124,8 @@ async function signIn(page,p,g,grant) {
                 fields={'password-new':replacement,'password-confirm':replacement};
             } else {
                 const manual=page.locator('a#mode-manual'), url=new URL(await manual.getAttribute('href'),page.url()).href;
-                g.manual(url); await manual.click(); need(page.url()===url);
+                g.manual(url); await manual.click(); need(page.url()===url &&
+                    g.action(await page.locator('#kc-totp-settings-form:visible').evaluate(f=>f.action),step));
                 const seed=(await page.locator('#kc-totp-secret-key:visible').innerText()).replace(/\s+/g,'').toUpperCase();
                 need(/^[A-Z2-7]{16,128}$/.test(seed)); const otp=await grant('enroll-totp',{seed}); need(/^\d{6}$/.test(otp)); fields={totp:otp};
             }

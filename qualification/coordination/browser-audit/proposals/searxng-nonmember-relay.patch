@@ -7,12 +7,12 @@ diff --git a/image/test-private-browser-transport.py b/image/test-private-browse
 -    'guest_searxng.py': '1acaed12ea78255edf5791c51d49ee1248541133c72c42ecce421f7eb251b014',
 +    'guest_searxng.py': 'c93cf9954d196f657b561b32091cd1d113ac2afc46341d537153a3989fb2e16c',
 +    'guest_searxng_nonmember.py': 'dfd223fa71a922d328483b0abc1f6d501d6c82748a8410839f7507c15b713a86',
-+    'guest_searxng_nonmember.cjs': 'bcd178e4a0fa14330b9dd445490a2bb91fd064c74ed39cd29c404226877ec8bc',
++    'guest_searxng_nonmember.cjs': 'c173c1aa449208372848e2d0656f9d99a744e9701c0fe639cfb492054c304600',
      # Early admission uses the same transitive pin that Keycloak checks at runtime.
      'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
      'guest_https_relay.py': '22e2e1e978d05f74fa8cc34b29c327aba613e13fc3348161648bdaef8ebca6e6',
 -    'guest_searxng.cjs': '6b63730479f91bce6252105c2c036a2b911adebdff7cce21d7557f39ff9cd1ad',
-+    'guest_searxng.cjs': 'a25f2d0e55913e9e5076e326b068af2bdae5fbb584ff77899e7edf944dcad73f',
++    'guest_searxng.cjs': '8abb0f0b637917560be5d6d2dff19c5b5085ff3514512f1f1668a9eb78f42132',
      'guest_multi_origin.cjs': 'db25dc8e6a951d097e301b7d3d6619ddc0169c4eb24a1e7a216e6bae70e51215',
  }
 @@ -340,4 +342,10 @@
