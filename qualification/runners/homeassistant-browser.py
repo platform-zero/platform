@@ -151,4 +151,9 @@ def execute(request):
         'originalNotificationVisible':True, 'historicalViewVisible':True,'originalRecorderEvent':native['originalRecorderEvent'],
         'regularUserResultVisible':True, 'otherAccountDenied':True}, 'homeassistant-browser')
 
+def execute_appliance_browser(*args):
+    import runpy
+    a.require(args[0]['case']=='homeassistant--workflow--web--browser','Foreign appliance case')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
+
 if __name__ == '__main__': a.cli(execute)

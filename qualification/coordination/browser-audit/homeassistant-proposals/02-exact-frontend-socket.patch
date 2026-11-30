@@ -1,15 +1,32 @@
 --- a/qualification/runners/guest_multi_origin.cjs
 +++ b/qualification/runners/guest_multi_origin.cjs
-@@ -22,7 +22,7 @@
+@@ -9,7 +9,8 @@
+ const one = (q, key, value) => q.getAll(key).length === 1 && q.get(key) === value;
+ const cleanURL = url => url.split('#', 1)[0];
+
+-async function launch(modulePath, binary, origins) {
++async function launch(modulePath, binary, origins, attendedHome = false) {
++    if (attendedHome) need(origins.join(',')==='https://auth.p0.home.arpa,https://keycloak-auth.p0.home.arpa,https://home.p0.home.arpa' && process.env.WAYLAND_DISPLAY?.endsWith('/homeassistant/display/wayland-0'));
+     const { chromium } = require(modulePath);
+     const hosts = origins.map(origin => {
+         const u = parsed(origin);
+@@ -17,12 +18,12 @@
+         return u.hostname;
+     });
+     need(new Set(hosts).size === hosts.length && hosts.length > 0);
+-    return chromium.launch({ executablePath: binary, headless: true, chromiumSandbox: true,
+-        args: ['--no-proxy-server', '--disable-quic', '--no-referrers',
++    return chromium.launch({ executablePath: binary, headless: !attendedHome, chromiumSandbox: true,
++        args: [...(attendedHome ? ['--ozone-platform=wayland'] : []),'--no-proxy-server', '--disable-quic', '--no-referrers',
              '--host-resolver-rules=' + hosts.map(h => 'MAP ' + h + ' 127.0.0.1').concat('MAP * ~NOTFOUND').join(', ')] });
  }
 
 -async function fresh(browser, origins, issuerOrigin, policy, action) {
-+async function fresh(browser, origins, issuerOrigin, policy, action, homeSocket = null) {
++async function fresh(browser, origins, issuerOrigin, policy, action, homeSocket = null, attendedHome = false) {
      const ctx = await browser.newContext({ ignoreHTTPSErrors: false, acceptDownloads: false,
          serviceWorkers: 'block' });
      const allowed = new Set(origins);
-@@ -32,6 +32,16 @@
+@@ -32,6 +33,16 @@
          need((await ctx.cookies()).length === 0);
          await ctx.routeWebSocket('**/*', ws => ws.close());
          const page = await ctx.newPage();
@@ -26,10 +43,23 @@
          let unexpected = false;
          ctx.on('page', popup => {
              if (popup !== page) { unexpected = true; void popup.close().catch(() => {}); }
-@@ -110,3 +120,5 @@
+@@ -64,7 +75,10 @@
+                 const u = parsed(request.url);
+                 const entries = Object.entries(request.headers);
+                 const auth = entries.some(([k]) => /^(authorization|proxy-authorization)$/i.test(k));
+-                ok = allowed.has(u.origin) && (!auth || u.origin === issuerOrigin) &&
++                const wizardPost = attendedHome && !!homeSocket && u.origin==='https://home.p0.home.arpa' && frameId===root && request.method==='POST' && !u.search &&
++                    ['/api/onboarding/core_config','/api/onboarding/integration','/api/onboarding/analytics'].includes(u.pathname) &&
++                    entries.filter(([k])=>/^(proxy-)?authorization$/i.test(k)).length===1 && entries.some(([k,v])=>/^authorization$/i.test(k) && /^Bearer [A-Za-z0-9._~-]{16,4096}$/.test(v));
++                ok = allowed.has(u.origin) && (!auth || u.origin === issuerOrigin || wizardPost) &&
+                     policy(u, request.method, resourceType, frameId === root, request.postData);
+                 // Never propagate a callback URL or session parameters as Referer.
+                 headers = entries.filter(([name]) => !/^referer$/i.test(name))
+@@ -109,4 +123,6 @@
+     arm(before.url);
      await submit.click();
  }
 -module.exports = { need, parsed, one, cleanURL, launch, fresh, nativeSubmit };
-+const freshHome = (browser, policy, action, socket) => fresh(browser,
-+    ['https://auth.p0.home.arpa','https://keycloak-auth.p0.home.arpa','https://home.p0.home.arpa'], 'https://auth.p0.home.arpa', policy, action, socket);
++const freshHome = (browser, policy, action, socket, attended=false) => fresh(browser,
++    ['https://auth.p0.home.arpa','https://keycloak-auth.p0.home.arpa','https://home.p0.home.arpa'], 'https://auth.p0.home.arpa', policy, action, socket, attended);
 +module.exports = { need, parsed, one, cleanURL, launch, fresh, freshHome, nativeSubmit };

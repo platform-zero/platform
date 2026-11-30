@@ -10,13 +10,20 @@ const authorize=u=>u.origin===HOME && u.pathname==='/auth/authorize' &&
 // HA portion of the trusted v2 per-hop policy. All other hosts/issuer hops
 // remain subject to the separate existing S256 + bound callback/session policy.
 function appGate(phase,role,a) {
-  const ws=socketGate(phase,role); let state='edge',flow;
+  const ws=socketGate(phase,role); let state='edge',flow,nativeState,callbackBase,code;
   const policy=(u,method,type,main,body)=>{
     if (!main || u.origin!==HOME || u.username || u.password || u.hash) return false;
     if (state==='edge') return u.href===base && method==='GET' && type==='Document';
     const p=u.pathname;
     if (method==='GET') {
-      if (type==='Document') return authorize(u) || localReturn(u.href) || (!u.search && ['/lovelace','/lovelace/0','/config/users'].includes(p));
+      if (type==='Document') {
+        if(authorize(u) && state==='ready') {nativeState=u.searchParams.get('state');callbackBase=u.searchParams.get('redirect_uri');return true;}
+        if(state==='exchange' && u.searchParams.has('code')){
+          const q=new URL(u);code=q.searchParams.get('code');if(q.searchParams.getAll('code').length!==1 || !/^[a-zA-Z0-9._~-]{1,1024}$/.test(code) || q.searchParams.get('state')!==nativeState || q.searchParams.getAll('state').length>1)return false;
+          q.searchParams.delete('code');q.searchParams.delete('state');return q.href===callbackBase;
+        }
+        return localReturn(u.href) || (!u.search && ['/lovelace','/lovelace/0','/config/users'].includes(p));
+      }
       return /^\/(?:frontend_latest|frontend_es5|static|locales|auth\/translations|translations)\//.test(p) ||
         ['/manifest.json','/auth/providers','/service_worker.js','/auth/authorize','/favicon.ico'].includes(p);
     }
@@ -35,7 +42,7 @@ function appGate(phase,role,a) {
     if(p==='/auth/token' && state==='exchange') {
       const q=new URLSearchParams(body);
       if(q.getAll('client_id').length!==1 || q.get('client_id')!==base || q.getAll('grant_type').length!==1 ||
-        q.get('grant_type')!=='authorization_code' || q.getAll('code').length!==1 || !q.get('code') ||
+        q.get('grant_type')!=='authorization_code' || q.getAll('code').length!==1 || !code || q.get('code')!==code ||
         [...q.keys()].some(k=>!['client_id','grant_type','code'].includes(k))) return false;
       state='app';return true;
     }

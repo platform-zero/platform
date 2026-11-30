@@ -78,4 +78,4 @@ function socketGate(phase,role) {
     },
     done(){need(edge && accepted && !bad && !historical && !armed && confirmed===spent && spent===(phase==='install' && role==='regular'));}};
 }
-module.exports={socketURL,socketGate,triggerFrame};
+module.exports={socketURL,socketGate,triggerFrame,readType:t=>reads.has(t)};

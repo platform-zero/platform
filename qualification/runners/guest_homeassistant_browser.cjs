@@ -7,10 +7,10 @@ const {homePhase}=require('./guest_homeassistant_phase.cjs');
 const {HOME,SESSION}=require('./guest_homeassistant_contract.cjs');
 const {spend}=require('./guest_homeassistant_intent.cjs');
 const AUTH='https://auth.p0.home.arpa',CALLBACK='https://keycloak-auth.p0.home.arpa/oauth2/callback',entry=HOME+'/';
-function edgeGate(app) {
+function edgeGate(app,enroll=null) {
   let hop='entry',state,form,posts=0;
   const callback=u=>validCallback(u,state);
-  return {callback,arm(url){need(hop==='issuer' && !form && posts<2 && authn(url));form=url;},
+  return {callback,arm(url){need(hop==='issuer' && !form && posts<(enroll?1:2) && authn(url));form=url;if(enroll)enroll.bind(new URL(url).searchParams.get('tab_id')); },
     policy(u,method,type,main,body){
       const doc=type==='Document' && main;
       if(hop==='entry' && doc && method==='GET' && u.href===entry){hop='start';return true;}
@@ -20,6 +20,7 @@ function edgeGate(app) {
           state=u.searchParams.get('state');hop='issuer';return true;
         }
         if(hop!=='issuer' || !doc)return false;
+        if(enroll && posts===1)return enroll.hop(u,method);
         if(method==='GET' && posts===1 && u.pathname==='/realms/p0v3/login-actions/authenticate' &&
           u.searchParams.getAll('client_id').length===1 && u.searchParams.get('client_id')==='p0v3-edge' &&
           ['execution','tab_id'].every(k=>u.searchParams.getAll(k).length===1 && /^[A-Za-z0-9._~-]{1,4096}$/.test(u.searchParams.get(k))) &&
@@ -27,7 +28,7 @@ function edgeGate(app) {
         if(method==='POST' && u.href===form && authn(u.href)){form=null;posts++;return true;}
         return false;
       }
-      if(hop==='issuer' && posts===2 && doc && method==='GET' && callback(u)){hop='callback';return true;}
+      if(hop==='issuer' && (enroll?posts===1 && enroll.redeemed():posts===2) && doc && method==='GET' && callback(u)){hop='callback';return true;}
       if(hop==='callback' && doc && method==='GET' && u.href===entry){hop='returned';return true;}
       if(hop==='returned' && doc && method==='GET' && u.href===SESSION){hop='session';return true;}
       return hop==='session' && app.policy(u,method,type,main,body);
