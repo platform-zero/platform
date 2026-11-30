@@ -1,0 +1,36 @@
+# SearXNG — source-only browser audit (`f1deca3` baseline)
+
+**Verdict:** historical three-phase appliance pass; current release unverified. The appliance runner already exercises the stock search UI. Its CSV check can, however, mistake result bytes in an error response for a refusal. This is a harness finding, not an observed product disclosure.
+
+**Selection and delta.** `release/p0-canonical-full.json` selects `v3/searxng/r1`; `release/downloaded-candidate-inventory.json` pins `2026.10.30-ffa88e3ba`, linux/amd64 manifest `sha256:e2ee9d55b73ce5b531b3d7b9aca3578c7517b3762a2a6153bee28b2645dda51e`. [Historical pass](../../docs/appliance-searxng.md): executor `61cdfec`, image `1087e05` (`31e682f52cace80d50769a67d609882d6509b7c68ec372e01efe5a187fd8ad55`), both CSV methods returned 403 on every boot. The search fragment, runtime and image pin are unchanged, not the release: 42 → 40 entries, BookStack/Huly/Portal removed, Wiki.js added, MariaDB r2 → r3; 52 initializers now rather than 56 (`image/README.md`). Only the committed report was inspected, not its site.
+
+**Entrypoint.** `qualification/cases/manifest.json` (`cases` + `applianceCases`) has one `searxng--workflow--web--browser` match. `search.datamancy.net` is its historical selector. Appliance path: `qualified-runner.py:appliance_browser` → `searxng-browser.py:execute_appliance_browser` → `appliance_keycloak_case.py` → pinned transport and `guest_searxng.{py,cjs}`, **not** Python's single-origin `execute`. `GuestCoreSiteInputs` / `SearxngRuntime.guestConfigurationInputs` select a POST form, HTML/JSON only, no public engines, SQLite FTS5 on `/corpus/documents.db`. `GuestIngressWiring` / `GuestIngressInputs.searchServingRoute` retain r10 GROUP `admins|operators|agents` at `https://websearch.p0.home.arpa/`, verified upstream TLS `searxng-web:8443`, SNI `search`. Wrapper port 8080 is readiness only; the appliance `search` host is OpenSearch.
+
+**Lifecycle witness — retain, don't duplicate:**
+
+- **INSTALL:** V2 private owner delivery, original `labowner` (`operators,users`, `IdentityRuntime.guestInputs`), password change, TOTP enrollment, genuine mailbox verification, strict Keycloak UI. Separate Chromium context, pinned app/edge/issuer, owner signs in through GROUP and submits `otter`. Exactly `Otter astronomy` → `https://example.invalid/fixture/stars` and `Otter habitat` → `https://example.invalid/fixture/otter`; neither link followed. Signed-in CSV GET navigation and POST fetch (not a second UI gesture) denied. Independent account-console S256 exchange / original-subject UserInfo; untouched anonymous search redirects to empty issuer login, no results.
+- **No-policy reboot:** new context, original subject, saved password/TOTP, same TLS pins, UI/denials and INSTALL pair digest. No new mail redemption or enrollment. `private-browser-transport.sh` already checks gateway/search/wrapper readiness every phase and initializer stamps/skip states against the release plan.
+- **Independent RESTORE:** authenticated age recovery to a separate byte-exact site, stopped original exclusively leased. No policy or corpus reseed. Re-read the original owner and search oracle, repeat UI/denials, require settlement, clean shutdown/fsck and unchanged source/release. The deterministic result pair alone cannot distinguish recovery from reseeding.
+
+**Fixed — `suite defect` (single-origin adapter only).** `searxng-browser.py:execute` filtered titles and searched arbitrary markup for URL substrings; swapped links or extra results could pass. Require the real main-frame POST/200 and exactly two visible linked titles with their observed destinations. Compare paired oracle on RESTORE; do not migrate unpaired evidence. CSV GET now requires direct 403 without download headers or original result markers.
+
+**Outstanding:**
+
+- `shared harness` — `guest_searxng.cjs:run` checks GET status/headers/no `article h3`; POST only status/headers. Both accept plain-text result bytes and `DENIED` includes 404. Coordinator: require direct 403 at each exact URL, non-download text representation and a bounded body check for the two observed titles/fixture URLs before discarding it. Keep POST `redirect:'error'`; emit only checked statuses. Match `guest_searxng.py:STATUSES` in structured readback. Extract these predicates for direct testing. Preserve JS helper exports used by the Seafile runners; review/update `image/test-private-browser-transport.py:SEARCH_CODE`, its `appliance_keycloak_case.py:HOST_CODE` pin (Keycloak/search/Wiki executor) and affected case closures together. No shared file/pin edited.
+- `missing fixture/identity` — no original signed-in non-group actor in the owner-mail policy. Anonymous redirect and owner format denial do not prove a nonmember gets Caddy's 403. For that broader claim the identity/fixture owner would need a separately verified unentitled subject with recovery custody; no borrowing another roster or widening permissions.
+- `needs live evidence` — only an independently authorized fresh lifecycle on the exact current image and reviewed closure could qualify it. Native/API and historical QClient remain separate claims.
+
+**Offline controls** (checkout root; no browser launch, product access or phase artifacts):
+
+```
+python3 -B qualification/runners/test_searxng_browser_oracle.py -v
+# 4 passed: exact pairs; swapped/extra/hidden rows; unpaired RESTORE rejected; clean refusal vs data/status/header/redirect faults.
+node image/tests/private-browser-searxng/test-account-sso.cjs
+# exit 0, existing synthetic state/PKCE controls.
+python3 -B image/tests/private-browser-searxng/test-integration.py Integration.test_every_first_party_executable_is_pinned Integration.test_search_wait_observes_serving_jobs_on_every_handoff_mail_only_on_first_use Integration.test_actual_compiler_adapter_authorities_and_group -v
+# 3 passed: closure, handoff readiness, r10 route contract.
+node --test image/tests/private-browser-searxng/audit-csv-refusal.cjs
+# exit 1 (intentional reproducer): clean 403 passed; GET/POST 403 with result bytes and POST 404 each failed with “Missing expected rejection”.
+```
+
+**Grade:** historical appliance evidence on the older image; source trace and isolated predicate controls on this branch. No current-release HTTP behavior, actor or disk recovery observed.

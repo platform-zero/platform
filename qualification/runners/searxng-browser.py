@@ -5,13 +5,48 @@ from pathlib import Path
 spec = importlib.util.spec_from_file_location('a12_private', Path(__file__).with_name('a12_private.py'))
 a = importlib.util.module_from_spec(spec); spec.loader.exec_module(a)
 
+# Historical single-origin QClient adapter. The appliance dispatch below has
+# a separate owner/SSO flow; this path must not stand in for that witness.
+EXPECTED_ROWS = [['Otter astronomy', 'https://example.invalid/fixture/stars'],
+                 ['Otter habitat', 'https://example.invalid/fixture/otter']]
+
+
+def visible_rows(page):
+    articles = page.locator('article')
+    articles.first.locator('h3 a[href]').wait_for(state='visible', timeout=25000)
+    a.require(articles.count() == len(EXPECTED_ROWS), 'Unexpected private result count')
+    rows = []
+    for article in articles.all():
+        title = article.locator('h3')
+        link = title.locator('a[href]')
+        a.require(title.count() == 1 and link.count() == 1 and link.is_visible(), 'Ambiguous result link')
+        rows.append([link.inner_text().strip(), link.evaluate('a => a.href')])
+    rows.sort()
+    a.require(rows == EXPECTED_ROWS, 'Original visible title/link pairs changed')
+    return rows
+
+
+def csv_refusal(response, url):
+    a.require(response is not None and response.url == url and response.request.redirected_from is None and
+              response.status == 403, 'Expected direct format refusal')
+    mime = response.headers.get('content-type', '').split(';', 1)[0].strip().lower()
+    a.require(mime in ('text/html', 'text/plain') and 'content-disposition' not in response.headers,
+              'Unexpected format refusal representation')
+    body = response.body().lower()
+    a.require(len(body) <= 65536 and not any(value.lower().encode() in body for row in EXPECTED_ROWS for value in row),
+              'Format refusal returned original results or unrecognized content')
+    return response.status
+
+
 def execute(request):
     host = a.case_host(request)
     invocation = request['invocation']; context = request['context']; phase = invocation['binding']['phase']
     a.require(invocation['serviceId'] == 'searxng' and invocation['variant'] == 'BROWSER' and
         invocation['surface'] == 'WEB' and request['url'] == 'https://' + host + '/',
         'Foreign browser site')
-    if phase == 'RESTORE': a.startup(request, ['searxng-corpus-init'])
+    if phase == 'RESTORE':
+        a.require(request['sourceOracle'] == {'originalRows': EXPECTED_ROWS}, 'Missing paired INSTALL oracle')
+        a.startup(request, ['searxng-corpus-init'])
     else: a.require(phase == 'INSTALL' and request['sourceOracle'] is None, 'Foreign original browser oracle')
     a.qclient_gate(request, host)
     from playwright.sync_api import sync_playwright
@@ -19,27 +54,28 @@ def execute(request):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=binary, args=args)
         try:
-            page = browser.new_page(ignore_https_errors=False)
+            page = browser.new_page(ignore_https_errors=False, accept_downloads=False, service_workers='block')
             a.limit_browser(page, host, request=request)
-            page.goto(request['url'], wait_until='domcontentloaded', timeout=25000)
-            page.locator('input[name="q"]').fill('otter')
-            page.locator('input[name="q"]').press('Enter')
-            page.locator('article h3').first.wait_for(timeout=25000)
-            titles = page.locator('article h3').all_inner_texts()
-            matches = sorted(title.strip() for title in titles if 'Otter' in title)
-            a.require(matches == ['Otter astronomy','Otter habitat'], 'Original browser FTS results not genuine')
-            body = page.content()
-            a.require('example.invalid/fixture/otter' in body and 'example.invalid/fixture/stars' in body,
-                'Browser original search did not expose real private results')
-            # Browser public-search input is allowed; CSV/private admin formats are not.
-            denied = page.goto('https://' + host + '/search?q=otter&format=csv', timeout=25000)
-            a.require(denied is not None and denied.status in (400,403,404),
-                'Browser unauthorized export format was not denied')
+            home = page.goto(request['url'], wait_until='domcontentloaded', timeout=25000)
+            a.require(home is not None and home.status == 200 and page.url == request['url'], 'Wrong search landing page')
+            url = request['url'] + 'search'
+            search = page.locator('input[name="q"]:visible')
+            a.require(search.evaluate('(q, url) => q.form?.action === url && q.form.method === "post"', url),
+                      'Expected native search form')
+            search.fill('otter')
+            with page.expect_response(lambda r: r.url == url and r.frame == page.main_frame and
+                                      r.request.is_navigation_request() and r.request.method == 'POST') as reply:
+                search.press('Enter')
+            a.require(reply.value.status == 200 and reply.value.request.redirected_from is None, 'Private search failed')
+            page.wait_for_url(url, wait_until='domcontentloaded')
+            rows = visible_rows(page)
+            # A format restriction, not evidence about a second human's permissions.
+            csv = url + '?q=otter&format=csv'
+            status = csv_refusal(page.goto(csv, timeout=25000), csv)
         finally: browser.close()
-    oracle = {'originalResults':matches, 'originalHosts':['example.invalid/fixture/otter',
-        'example.invalid/fixture/stars']}
-    if phase == 'RESTORE': a.require(oracle == request['sourceOracle'], 'Browser original search oracle recreated')
-    return a.complete(request, oracle, {'searchResults': matches, 'unauthorizedFormatStatus': denied.status},
+    oracle = {'originalRows': rows}
+    if phase == 'RESTORE': a.require(oracle == request['sourceOracle'], 'Browser original search oracle changed')
+    return a.complete(request, oracle, {'searchResults': rows, 'unauthorizedFormatStatus': status},
         'searxng-browser')
 
 def execute_appliance_browser(*args):
