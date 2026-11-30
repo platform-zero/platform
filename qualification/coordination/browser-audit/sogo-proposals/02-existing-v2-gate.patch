@@ -1,0 +1,194 @@
+diff --git a/qualification/cases/manifest.json b/qualification/cases/manifest.json
+index d764d65..c15cf3b 100644
+--- a/qualification/cases/manifest.json
++++ b/qualification/cases/manifest.json
+@@ -3411,6 +3411,15 @@
+       "runnerFiles": [
+         "runners/mail_social_qualified.py",
+         "runners/sogo-native.py",
++        "runners/appliance_keycloak_case.py",
++        "runners/guest_keycloak_browser.py",
++        "runners/keykeeper-browser.py",
++        "runners/guest_https_relay.py",
++        "runners/guest_multi_origin.cjs",
++        "runners/guest_sogo.py",
++        "runners/guest_sogo_driver.cjs",
++        "runners/guest_sogo_phase.cjs",
++        "runners/guest_sogo_contract.cjs",
+         "runners/sogo_qualified.py",
+         "scripts/SogoBrowserProbe.java",
+         "cases/official-clients.json"
+diff --git a/qualification/runners/appliance_keycloak_case.py b/qualification/runners/appliance_keycloak_case.py
+index 2583cc9..f0db7dc 100644
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -27,7 +27,9 @@ PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  #
+ KEYCLOAK = 'keycloak--workflow--web--browser'
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++SOGO = 'sogo--workflow--web--browser'
++SOGO_REVIEWED_IMAGE = None  # coordinator review and read-only release pin required; admission stays closed
++ORIGINS = {SOGO: 'https://groupware.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ PHASES = ('first-use', 'reboot', 'restore')
+ 
+ 
+@@ -125,7 +127,7 @@ class Case:
+                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
+         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
+ 
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, sogo=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+              and witness not in self.witnesses)
+@@ -137,6 +139,11 @@ class Case:
+             extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
+         else:
+             need(search is None)
++        if self.binding['case'] == SOGO:
++            need(hexpin(sogo) and (not self.index or self.sogo_original == sogo))
++            self.sogo_original = sogo
++            extra['originalGroupwareSha256'] = sogo
++        else: need(sogo is None)
+         if self.binding['case']==WIKI:
+             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
+             extra['originalHandbookOracleSha256']=wiki
+@@ -204,6 +211,9 @@ def execute(binding, row, paths, verify_case, save, check_only):
+     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
+     search = binding['case'] == SEARXNG
+     wiki = binding['case'] == WIKI
++    sogo = binding['case'] == SOGO
++    if sogo:
++        admission(hexpin(SOGO_REVIEWED_IMAGE) and binding['imageSha256'] == SOGO_REVIEWED_IMAGE and not image.stat().st_mode & 0o222, 'reviewed fresh groupware release')
+     if wiki:
+         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
+@@ -236,24 +246,26 @@ def execute(binding, row, paths, verify_case, save, check_only):
+         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
+     finally:
+         sys.path.pop(0)
+-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
++    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or sogo), wikijs=wiki, sogo=sogo,
+                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
+                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
+                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
+-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
+-                           shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
+-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
++                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki or sogo else 300, cold_seconds=7200,
++                           shutdown_seconds=900, no_issuer_trace=sogo, settle_within_boot=True)
++    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, sogo)).hexdigest()
+     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
+-         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
++         (wiki or sogo or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+     if search:
+         tr['admit_search_code']()
+         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
++    if sogo:
++        cmd=tr['runner_command'](args,browser,'first-use');need(cmd[3]=='install' and cmd[5]==policy_pin)
+     if wiki:
+         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
+     if check_only:
+         tr['standalone_image'](image)
+         verify()  # Admission must still describe the exact installed bytes after reading the image.
+-        label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++        label = 'SOGo' if sogo else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
+         return
+     case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
+@@ -274,5 +286,5 @@ def execute(binding, row, paths, verify_case, save, check_only):
+         raise
+     need(case.index == 3 and case.pending is None)
+     case.unchanged()
+-    label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
++    label = 'SOGo' if sogo else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+     print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+diff --git a/qualification/runners/guest_https_relay.py b/qualification/runners/guest_https_relay.py
+index 829686c..626dd94 100644
+--- a/qualification/runners/guest_https_relay.py
++++ b/qualification/runners/guest_https_relay.py
+@@ -78,6 +78,8 @@ def relay_trust(identity, root, endpoints, authorities):
+                 # Require the selected name as SAN (no common-name fallback).
+                 need(('DNS', host) in tls.getpeercert().get('subjectAltName', ()) and
+                      identity.sha(tls.getpeercert(binary_form=True)) == p['leafDerSha256'])
++    if set(endpoints) == {'groupware.p0.home.arpa'} and set(trusts) == {'groupware'}:
++        return trusts  # native SOGo login only; no issuer endpoint or token
+     path, context = trusts['identity']
+     trusts['identity'] = path, PinnedIssuer(context, identity.HOST, endpoints[identity.HOST]['leafDerSha256'])
+     return trusts
+diff --git a/qualification/runners/guest_multi_origin.cjs b/qualification/runners/guest_multi_origin.cjs
+index 30f6150..726258c 100644
+--- a/qualification/runners/guest_multi_origin.cjs
++++ b/qualification/runners/guest_multi_origin.cjs
+@@ -22,7 +22,7 @@ async function launch(modulePath, binary, origins) {
+             '--host-resolver-rules=' + hosts.map(h => 'MAP ' + h + ' 127.0.0.1').concat('MAP * ~NOTFOUND').join(', ')] });
+ }
+ 
+-async function fresh(browser, origins, issuerOrigin, policy, action) {
++async function fresh(browser, origins, issuerOrigin, policy, action, davAuthorization = null) {
+     const ctx = await browser.newContext({ ignoreHTTPSErrors: false, acceptDownloads: false,
+         serviceWorkers: 'block' });
+     const allowed = new Set(origins);
+@@ -65,11 +65,20 @@ async function fresh(browser, origins, issuerOrigin, policy, action) {
+                 const entries = Object.entries(request.headers);
+                 const auth = entries.some(([k]) => /^(authorization|proxy-authorization)$/i.test(k));
+                 ok = allowed.has(u.origin) && (!auth || u.origin === issuerOrigin) &&
+-                    policy(u, request.method, resourceType, frameId === root, request.postData);
++                    await policy(u, request.method, resourceType, frameId === root, request.postData,
++                        entries.find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '');
+                 // Never propagate a callback URL or session parameters as Referer.
+                 headers = entries.filter(([name]) => !/^referer$/i.test(name))
+                     .map(([name, value]) => ({ name, value }));
+                 headers.push({name: 'Referer', value: ''});
++                // Optional Basic for already-authorized, main-frame, read-only native DAV hops.
++                // Chromium Fetch overrides apply to this hop only. Never forward browser Authorization.
++                if (ok && !auth && davAuthorization && frameId === root && issuerOrigin === null &&
++                    origins.length === 1 && u.origin === 'https://groupware.p0.home.arpa' &&
++                    u.pathname.startsWith('/SOGo/dav/') && ['GET','PROPFIND'].includes(request.method)) {
++                    const value = davAuthorization(u, request.method);
++                    if (value) headers.push({name: 'Authorization', value});
++                }
+             } catch (_) { /* closed by default */ }
+             try {
+                 if (ok) await cdp.send('Fetch.continueRequest', { requestId, headers });
+diff --git a/qualification/scripts/qualified-runner.py b/qualification/scripts/qualified-runner.py
+index 9118809..1853dbe 100755
+--- a/qualification/scripts/qualified-runner.py
++++ b/qualification/scripts/qualified-runner.py
+@@ -369,6 +369,7 @@ def appliance_browser(args):
+     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
+     selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+                 'searxng--workflow--web--browser': ('searxng', 'search'),
++                'sogo--workflow--web--browser': ('sogo', 'groupware'),
+                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
+     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+             consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
+@@ -392,6 +393,8 @@ def appliance_browser(args):
+             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
+     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
+     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
++    if service == 'sogo':
++        helpers += ['guest_https_relay.py','guest_multi_origin.cjs','guest_sogo.py','guest_sogo_driver.cjs','guest_sogo_phase.cjs','guest_sogo_contract.cjs']
+     if service == 'wikijs':
+         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
+                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
+diff --git a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+index 76e8926..b0a5af5 100644
+--- a/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
++++ b/qualification/src/main/kotlin/net/datamancy/acceptance/Coverage.kt
+@@ -106,11 +106,13 @@ object Coverage {
+         }
+         val (adapter, selector) = when (key) {
+             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
++            "sogo--workflow--web--browser" -> "sogo-browser" to "groupware"
+             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
+             else -> error("Unsupported appliance browser definition")
+         }
+         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
+-            if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
++            if (adapter == "sogo-browser") setOf("guest_https_relay.py","guest_multi_origin.cjs","guest_sogo.py","guest_sogo_driver.cjs","guest_sogo_phase.cjs","guest_sogo_contract.cjs")
++            else if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+             else emptySet()
+         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+         return manifest.cases.single { it.evidenceKey() == key }.also {

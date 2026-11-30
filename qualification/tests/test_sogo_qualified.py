@@ -1,7 +1,8 @@
-"""SOGo protected original DAV/draft/attachment regressions, NOT executed here."""
+"""Offline SOGo adapter controls. No product, credential, network or browser access."""
 import json
 import os
 from pathlib import Path
+import runpy
 import tempfile
 from types import SimpleNamespace
 from unittest import TestCase
@@ -20,7 +21,10 @@ class SogoOriginalUiSourceTest(TestCase):
         source = (Path(__file__).resolve().parents[1] / 'scripts/SogoBrowserProbe.java').read_text()
         self.assertIn('"intentSha256"', source)
         self.assertEqual(source.count('mailbox.newMessage($event)'), 1)
-        self.assertNotIn('button[aria-label=\'Write a new message\']:not([ng-click])', source)
+        toggle = source.index("button[aria-label='Write a new message']:not([ng-click])")
+        self.assertLess(toggle, source.index('newMessage::click'))
+        self.assertEqual(source.count('newMessage::click'), 1)
+        self.assertNotIn('newMessage.click()', source)
 
     def test_original_draft_before_effect_intent_refuses_uncertain_replay(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -61,8 +65,9 @@ class SogoOriginalUiSourceTest(TestCase):
                         sourceRecipeSha256=manifest['sha256'], originalServedLeafReceiptSha256='e' * 64,
                         originalLeafSha256='d' * 64, clientPid=os.getpid(), caddyIp='10.1.0.2')
         proof = dict(nonce='a' * 12, phase='RESTORE', calendarVisible=True, contactVisible=True,
-                     keyboardCompose=True, draftReadback=True, foreignDavDenied=True, draftId='original',
-                     draftIdSha256=common.digest(b'original'), originalAttachmentSha256=attachment['sha256'])
+                     keyboardCompose=False, draftReadback=True, foreignDavDenied=True, foreignMailboxDenied=True,
+                     draftId='12', draftReadbackUrl='https://groupware.datamancy.net/SOGo/so/alice/Mail/view#!/Mail/0/Drafts/12',
+                     draftIdSha256=common.digest(b'12'), originalAttachmentSha256=attachment['sha256'])
         # These bytes test the wrapper's magic/digest checks, not image decoding or Java behavior.
         files = {'sogo-original-' + name + '.png': b'\x89PNG\r\n\x1a\nsynthetic-' + name.encode()
                  for name in ('calendar', 'contact', 'draft', 'outsider-denial')}
@@ -73,14 +78,14 @@ class SogoOriginalUiSourceTest(TestCase):
                 self.assertEqual(command, [tools['java']['path'], '-Djava.io.tmpdir=' + str(root),
                                           '--class-path', ':'.join(j['path'] for j in tools['jars']), str(probe)])
                 values = json.loads(input)
-                self.assertEqual(values['originalDraftId'], 'original')
+                self.assertEqual(values['originalDraftId'], '12')
                 self.assertEqual(values['phase'], 'RESTORE')
                 self.assertNotIn('intentSha256', values)
                 return SimpleNamespace(returncode=0, stdout=json.dumps(report).encode())
             with patch.object(sogo.subprocess, 'run', side_effect=child) as run:
                 try:
                     return sogo.observe(context, identity, 'RESTORE', root, 'a' * 12, '20261109',
-                                        original_draft='original')
+                                        original_draft='12')
                 finally:
                     run.assert_called_once()
         return root, proof, files, observe
@@ -106,8 +111,40 @@ class SogoOriginalUiSourceTest(TestCase):
         root, proof, files, observe = self.restore_fixture()
         for name, data in files.items():
             common.save(root / name, data)
-        self.assertEqual(observe(proof)[0]['draftId'], 'original')
-        with self.assertRaises(ValueError):
-            observe(dict(proof, draftId='replacement', draftIdSha256=common.digest(b'replacement')))
-        with self.assertRaises(ValueError):
-            observe(dict(proof, draftIdSha256=common.digest(b'replacement')))
+        self.assertEqual(observe(proof)[0]['draftId'], '12')
+        url = proof['draftReadbackUrl']
+        for change in (dict(draftReadbackUrl=url + '3'), dict(draftReadbackUrl=url.replace('/alice/', '/outsider/')),
+                       dict(draftReadbackUrl=url[:-2] + '123', draftId='123', draftIdSha256=common.digest(b'123')),
+                       dict(draftIdSha256=common.digest(b'123')), dict(keyboardCompose=True), dict(foreignMailboxDenied=False)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                observe(dict(proof, **change))
+
+    def test_web_restore_rejects_another_target_before_client_or_browser(self):
+        # Import also exercises the actual WEB -> native/helper source pins.
+        web = runpy.run_path(str(HERE / 'sogo-browser.py'))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = dict(sourceGenerationId='q-'+'1'*12, sourceDeployment='original', sourceRecipeSha256='a'*64,
+                            groupwareContainerId='b'*64, nonce='c'*12, browserDraftIdSha256=common.digest(b'12'),
+                            originalAttachmentSha256='d'*64)
+            context = {}
+            for key, doc in {
+                'originalSogoOracleFile': original,
+                'originalSogoBrowserProofFile': dict(phase='INSTALL', keyboardCompose=True, nonce=original['nonce'],
+                    draftId='12', draftReadbackUrl='https://groupware.datamancy.net/SOGo/so/alice/Mail/view#!/Mail/0/Drafts/12',
+                    draftIdSha256=original['browserDraftIdSha256'], originalAttachmentSha256='d'*64),
+                'sourceIsolationReceiptFile': dict(original, targetGenerationId='q-'+'3'*12, sourceStoppedProofSha256='e'*64),
+            }.items():
+                context[key] = str(root / key); common.save(context[key], doc)
+            context['sourceStoppedProofSha256'] = 'e'*64
+            invocation = dict(serviceId='sogo', surface='WEB', variant='BROWSER', journey='workflow',
+                invocationId='case-'+'1'*36, binding=dict(phase='RESTORE', generationId='q-'+'2'*12),
+                requiredAssertions=sorted(web['ASSERTIONS'] | web['RESTORE']))
+            request = dict(schemaVersion=1, invocation=invocation, context=context, sourceOracle=original,
+                           artifactDirectory=directory, url='https://groupware.datamancy.net/')
+            feature = web['legacy_modules']()[-1]
+            with patch.object(feature, 'stopped_source') as stopped, patch.object(feature, 'observed_client') as client:
+                with self.assertRaises(ValueError):
+                    web['execute'](request)
+                stopped.assert_called_once_with(context, original)
+                client.assert_not_called()

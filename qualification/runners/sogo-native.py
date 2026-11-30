@@ -22,7 +22,7 @@ import sys
 import time
 from urllib.parse import quote
 
-SOGO_BROWSER_HELPER_SHA256 = 'fe6fe301e0d129485077d4dd42d0c51fb3d19851963be22cfcae8ff0a23f055e'
+SOGO_BROWSER_HELPER_SHA256 = 'be53be8bcc634f3b79b5df4c9e837598167c93a0a363e4460c69e707f08ff9f0'
 SOGO_BROWSER_HELPER = Path(__file__).with_name('sogo_qualified.py')
 if SOGO_BROWSER_HELPER.is_symlink() or hashlib.sha256(SOGO_BROWSER_HELPER.read_bytes()).hexdigest() != SOGO_BROWSER_HELPER_SHA256:
     raise SystemExit('Original SOGo browser probe source changed')
@@ -267,7 +267,8 @@ def execute(invocation):
         need(original == json.loads(source(context['originalSogoOracleFile'])) and
              original['sourceGenerationId'] != case['binding']['generationId'])
     creds = json.loads(source(context['sogoUsersFile']))
-    need(set(creds) == {'alice', 'bob', 'outsider'} and all(re.fullmatch(r'[0-9a-f]{64}', v) for v in creds.values()))
+    need(set(creds) == {'alice', 'bob', 'outsider'} and all(re.fullmatch(r'[0-9a-f]{64}', v) for v in creds.values()) and
+         len(set(creds.values())) == 3)
     identity = observed_client(dict(context, phase=phase), case['binding']['generationId'])
     # observed_client verifies the owner-held post-start QClient gate/actor/netns.
     if phase == 'RESTORE':
@@ -342,7 +343,8 @@ def execute(invocation):
     need(proof_path.is_absolute() and proof_path.resolve() == proof_path and proof_path.parent != out)
     prior = json.loads(source(proof_path)) if phase == 'RESTORE' else None
     if prior is not None:
-        need(prior['phase'] == 'INSTALL' and prior['nonce'] == nonce and
+        sogo_qualified.check_saved_draft(prior)
+        need(prior['phase'] == 'INSTALL' and prior['keyboardCompose'] is True and prior['nonce'] == nonce and
              prior['draftIdSha256'] == original['browserDraftIdSha256'] and
              prior['originalAttachmentSha256'] == original['originalAttachmentSha256'])
     browser, browser_artifacts = sogo_qualified.observe(context, identity, phase, out, nonce, day,

@@ -9,11 +9,18 @@ import stat
 import subprocess
 
 HELPER_SHA256 = '1cd9ab4c56c178dbed68f7d50540f860e774c59651f28cc1e376d414f0354561'
-PROBE_SHA256 = '88bd07b21ef77ee94ac8247efa3b739dd5513fa0b3aebd2ae584f5f71b224cee'
+PROBE_SHA256 = 'df93dcd79c229087304f0ea18f92d1371222c3e2ecd051b4c2175c5480270d77'
 helper = Path(__file__).with_name('mail_social_qualified.py')
 if helper.is_symlink() or hashlib.sha256(helper.read_bytes()).hexdigest() != HELPER_SHA256:
     raise SystemExit('SOGo original browser dependency changed')
 import mail_social_qualified as common
+
+
+def check_saved_draft(proof):
+    uid = proof['draftId']
+    common.need(re.fullmatch(r'[1-9][0-9]{0,9}', uid) and int(uid) < 2**32 and
+                proof['draftReadbackUrl'] == 'https://groupware.datamancy.net/SOGo/so/alice/Mail/view#!/Mail/0/Drafts/' + uid and
+                proof['draftIdSha256'] == common.digest(uid.encode()), 'Original mailbox draft identity changed')
 
 
 def observe(context, identity, phase, root, nonce, day, original_draft=None):
@@ -21,7 +28,8 @@ def observe(context, identity, phase, root, nonce, day, original_draft=None):
                 re.fullmatch(r'[0-9]{8}', day))
     credential = json.loads(common.private(context['sogoUsersFile']))
     common.need(set(credential) == {'alice', 'bob', 'outsider'} and
-                re.fullmatch(r'[a-f0-9]{64}', credential['alice']))
+                all(re.fullmatch(r'[a-f0-9]{64}', value) for value in credential.values()) and
+                len(set(credential.values())) == 3)
     attachment = Path(context['originalMailAttachmentFile'])
     original_bytes = common.private(attachment)
     media_sha = common.digest(original_bytes)
@@ -43,7 +51,7 @@ def observe(context, identity, phase, root, nonce, day, original_draft=None):
             'originalAttachmentSha256': media_sha})
     else:
         common.need(original_draft is not None and
-                    re.fullmatch(r'[A-Za-z0-9_-]{1,128}', original_draft))
+                    re.fullmatch(r'[1-9][0-9]{0,9}', original_draft) and int(original_draft) < 2**32)
     q = {'mode': 'canonical', 'phase': phase, 'directory': str(root),
          'browser': context['tools']['chromium']['path'],
          'address': identity['caddyIp'], 'caPem': common.private(tls['caFile']).decode(),
@@ -64,18 +72,18 @@ def observe(context, identity, phase, root, nonce, day, original_draft=None):
                 len(set(jars)) == 4 and chromium == q['browser'] and
                 identity['clientPid'] == __import__('os').getpid())
     result = subprocess.run([java, '-Djava.io.tmpdir=' + str(root), '--class-path', ':'.join(jars), probe],
-                            input=json.dumps(q, separators=(',', ':')).encode(), capture_output=True, timeout=360,
+                            input=json.dumps(q, separators=(',', ':')).encode(), capture_output=True, timeout=360, umask=0o077,
                             env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C',
                                  'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD': '1'})
     common.need(result.returncode == 0 and 0 < len(result.stdout) <= 8192,
                 'Original pinned QClient browser uncertain; never replay draft write')
     proof = json.loads(result.stdout)
+    check_saved_draft(proof)
     common.need(proof['nonce'] == nonce and proof['phase'] == phase and
                 proof['calendarVisible'] is True and proof['contactVisible'] is True and
-                proof['keyboardCompose'] is True and proof['draftReadback'] is True and
-                proof['foreignDavDenied'] is True and
+                proof['keyboardCompose'] is (phase == 'INSTALL') and proof['draftReadback'] is True and
+                proof['foreignDavDenied'] is True and proof['foreignMailboxDenied'] is True and
                 proof['originalAttachmentSha256'] == media_sha and
-                proof['draftIdSha256'] == common.digest(proof['draftId'].encode()) and
                 (phase != 'RESTORE' or proof['draftId'] == original_draft))
     artifacts = {}
     for name in ('sogo-original-calendar.png', 'sogo-original-contact.png',
