@@ -16,7 +16,8 @@ for (const role of C.roles) {
 function rnd(){return randomBytes(32).toString('hex');}
 const repo = randomUUID(), fileUuid = randomUUID(), site = randomUUID(), upload = '/seafhttp/upload-aj/'+randomUUID();
 let created = false, bytes = null, granted = false, writes = 0, requests = 0, refusalReads = 0, anonReads = 0;
-const jobs = new Map(), sessions = new Map(); let reached='entry', leak=false, changed=false;
+const jobs = new Map(), sessions = new Map(); let reached='entry', leak=false, changed=false, edgeFault='';
+const gatewayReads={owner:0,reader:0,outsider:0,anonymous:0};
 const issuer = '/realms/p0v3/protocol/openid-connect/auth';
 const act = '/realms/p0v3/login-actions/authenticate?client_id=p0v3-edge&execution=x&tab_id=y&session_code=';
 const acl = [{share_type:'user',permission:'r',is_admin:false,user_info:{name:actors.reader.email,nickname:'Reader'}}];
@@ -41,17 +42,26 @@ async function handle(req,res) {
       return html(`<form id="kc-otp-login-form" action="${act}second" method=post><input name=otp><button type=submit>Sign In</button></form>`);
     }
     reached='issuer-otp'; need(u.href.endsWith('=second') && arg.get('otp') === vault[job.role]['original-otp']);
-    return redirect(C.CALLBACK+'?code=z&state='+cookies.flow);
+    return redirect(C.CALLBACK+'?'+new URLSearchParams({code:'z',state:cookies.flow}));
   }
   if (u.origin === C.EDGE && p === '/oauth2/callback') {
     reached='edge-callback'; const job = jobs.get(u.searchParams.get('state')); need(job?.role && !job.used); job.used = true;
     cookie('edge',job.role,'; Domain=p0.home.arpa'); return redirect(job.entry);
   }
+  if (u.href===C.SESSION) {
+    need(method==='GET' && !req.headers.authorization); const role=cookies.edge || 'anonymous';gatewayReads[role]++;
+    if (role==='anonymous' && edgeFault!=='anonymous-session') return send(401,'text/plain','Unauthorized');
+    const who=role==='anonymous'?'reader':role;need(C.roles.includes(who));
+    res.setHeader('X-Auth-Request-User',actors[edgeFault==='wrong-subject' && who==='outsider'?'reader':who].subject);
+    res.setHeader('X-Auth-Request-Preferred-Username',actors[who].login);res.setHeader('X-Auth-Request-Email',actors[who].email);
+    res.setHeader('X-Auth-Request-Groups',who==='owner'?'users,operators':edgeFault==='overbroad' && who==='reader'?'files-web,users':'files-web');
+    res.writeHead(202,{'Content-Length':'0','Cache-Control':'no-store'});return res.end();
+  }
   need(u.origin===C.FILES);
   if (!cookies.edge) {
     need(method==='GET' && [C.item(repo),C.LOGIN].includes(u.href));
     if (u.href===C.item(repo)) {need(!req.headers.cookie); anonReads++;}
-    const state = rnd(); jobs.set(state,{entry:u.href});
+    const state = rnd()+':'+u.href; jobs.set(state,{entry:u.href});
     return redirect(C.AUTH+issuer+'?'+new URLSearchParams({client_id:'p0v3-edge',redirect_uri:C.CALLBACK,response_type:'code',state,
       scope:'openid email groups profile',code_challenge_method:'S256',code_challenge:'a'.repeat(43)}));
   }
@@ -129,8 +139,8 @@ async function child(mode, input) {
       else {result=p;proc.stdin.end();}
     }
     const code=await ended;need(result && code===(result.failureStage?1:0));
-    if (!result.failureStage && mode==='journey') need(asks.length===9 && C.keys(result,['fileOracleSha256','reader','outsider','anonymous']) &&
-      result.reader==='original-file-read-only' && result.outsider==='signed-in-seahub-refusal' && result.anonymous==='untouched-gateway-login');
+    if (!result.failureStage && mode==='journey') need(asks.length===9 && C.keys(result,['fileOracleSha256','gateway','reader','outsider','anonymous']) &&
+      result.gateway==='original-subject-login-email-groups' && result.reader==='original-file-read-only' && result.outsider==='signed-in-seahub-refusal' && result.anonymous==='untouched-gateway-login');
     return result;
   } finally {clearTimeout(timer);proc.kill();}
 }
@@ -148,11 +158,16 @@ async function child(mode, input) {
       need(writes===3 && o.repo===repo && o.fileUuid===fileUuid && o.sha256===C.digest(bytes) && C.digest(raw)===r.fileOracleSha256);
       if (!sourcePin) sourcePin=r.fileOracleSha256; else need(sourcePin===r.fileOracleSha256);
     }
-    need(anonReads===3 && refusalReads===3);
+    need(anonReads===3 && refusalReads===3 && Object.values(gatewayReads).every(n=>n===3));
     for (const negative of ['changed-content','false-denial']) {
       leak=negative==='false-denial';changed=!leak;const r=await run('restore');
       need(r.failureStage===(leak?'seafile-outsider-denial':'seafile-owner-read') && writes===3 && anonReads===3);
     }
+    leak=changed=false;
+    for (const [fault,label,count] of [['wrong-subject','outsider',3],['overbroad','reader',3],['anonymous-session','anonymous',4]]) {
+      edgeFault=fault; const r=await run('restore');
+      need(r.failureStage==='seafile-'+label+'-gateway' && writes===3 && anonReads===count);
+    }
     console.log('seafile-offline-browser-control-ok');
   } finally {server.closeAllConnections();server.close();}
-})().catch(e=>{console.error(reached); console.error(/^seafile-(?:admission|(?:owner|reader|anonymous|outsider)-(?:session|profile|profile-close|profile-render|profile-reply|profile-body|profile-binding)|create|upload|sharing|owner-read|reader-read|outsider-denial)$/.test(e?.message)?e.message:'seafile-offline-control-refused');process.exit(1);});
+})().catch(e=>{console.error(reached); console.error(/^seafile-(?:admission|(?:owner|reader|anonymous|outsider)-(?:session|gateway|profile|profile-close|profile-render|profile-reply|profile-body|profile-binding)|create|upload|sharing|owner-read|reader-read|outsider-denial)$/.test(e?.message)?e.message:'seafile-offline-control-refused');process.exit(1);});

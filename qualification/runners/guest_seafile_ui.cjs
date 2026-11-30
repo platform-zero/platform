@@ -17,13 +17,28 @@ async function okDocument(page, url) {
 async function loginScreen(page, entry) {
   const r = await page.goto(entry, {waitUntil:'domcontentloaded'});
   need(r?.status() === 200 && authorization(new URL(page.url()), 'p0v3-edge', C.CALLBACK, entry));
-  let first = r.request();
-  for (let n=0; first.redirectedFrom(); n++) { need(n < 2); first = first.redirectedFrom(); }
-  need(first.method() === 'GET' && first.url() === entry && [302,303,307].includes((await first.response())?.status()));
+  // Canonical files uses server-side /oauth2/start. A script navigation or
+  // a public /oauth2/start?rd=... interstitial is not this selected route.
+  const first = r.request().redirectedFrom(), redirect = await first?.response();
+  need(first && first.isNavigationRequest() && first.frame() === page.mainFrame() && !first.redirectedFrom() &&
+    first.method() === 'GET' && first.url() === entry && [302,303,307].includes(redirect?.status()) &&
+    await redirect.headerValue('location') === r.url());
   const form = page.locator('#kc-form-login');
   await form.waitFor({state:'visible'});
   need(authn(await form.evaluate(f => f.action)) && await form.locator('[name=username]').inputValue() === '' &&
     await form.locator('[name=password]').inputValue() === '');
+}
+// Top-level GET in the *very same browser context*, never a copied session
+// cookie, host HTTP request, upstream identity header or external token. Inspect
+// only the fixed X-Auth-Request fields; no cookie/header dump or response body.
+async function gateway(page,gate,actor) {
+  gate.checkGateway();
+  const r = await page.goto(C.SESSION,{waitUntil:'commit'});
+  need(r && req(r,page,C.SESSION,'GET') && r.request().isNavigationRequest() && !r.fromServiceWorker() &&
+    !await r.headerValue('location'));
+  const headers = {};
+  for (const k of ['user','preferred-username','email','groups']) headers[k] = await r.headerValues('x-auth-request-'+k);
+  gate.checked(actor,r.status(),headers);
 }
 async function login(page, gate, role, actor, custody, at) {
   // A prior, phase-linked issuer witness must have settled required actions,
@@ -36,7 +51,10 @@ async function login(page, gate, role, actor, custody, at) {
   const [entry] = await Promise.all([page.waitForResponse(r => r.url() === LOGIN && r.request().isNavigationRequest() &&
     r.frame() === page.mainFrame() && r.request().redirectedFrom() && gate.callback(new URL(r.request().redirectedFrom().url()))),
     nativeSubmit(page,'#kc-otp-login-form',page.url(),authn,{otp},gate.edgeForm)]);
-  need(entry.status() === 200 && page.url() === LOGIN);
+  const cb = entry.request().redirectedFrom(), response = await cb.response();
+  need(entry.status() === 200 && page.url() === LOGIN && cb.method() === 'GET' && cb.frame() === page.mainFrame() &&
+    [302,303,307].includes(response?.status()) && await response.headerValue('location') === LOGIN);
+  at('gateway'); await gateway(page,gate,actor); await okDocument(page,LOGIN);
   const nativePass = await custody(role,'seafile-password'); need(C.hex(nativePass) && nativePass !== password);
   const form = page.locator('#login-form');
   await form.waitFor(); need(await form.locator('input[name=next]').inputValue() === '/');
@@ -170,4 +188,4 @@ async function outsider(page, repo, text, actor) {
   // A lost session must not masquerade as a product-level exclusion.
   await account(page,actor);
 }
-module.exports = {loginScreen,login,account,create,upload,sharing,readFile,outsider,acl};
+module.exports = {loginScreen,gateway,login,account,create,upload,sharing,readFile,outsider,acl};

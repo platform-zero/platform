@@ -14,18 +14,43 @@ const authorize=(state,challenge='S256') => C.AUTH+'/realms/p0v3/protocol/openid
   code_challenge_method:challenge,code_challenge:'S'.repeat(43)});
 const form=C.AUTH+'/realms/p0v3/login-actions/authenticate?client_id=p0v3-edge&session_code=one&execution=x&tab_id=y';
 const callback=C.CALLBACK+'?state=state&code=ok';
-function bound(role='owner',phase='install') {
+const claims=r=>({user:[actors[r].subject], 'preferred-username':[actors[r].login], email:[actors[r].email],
+  groups:[r==='owner'?'users,operators':'files-web']});
+const absent={'preferred-username':[],user:[],email:[],groups:[]};
+function returned(role='owner',phase='install') {
   const g=C.actorGate(role,phase,C.LOGIN,reader);
   const p=(u,m='GET',type='Document',body)=>g.policy(new URL(u),m,type,true,body);
-  a.ok(p(C.LOGIN)); a.ok(p(authorize('state')));
+  a.ok(p(C.LOGIN)); a.equal(p(C.EDGE+'/oauth2/start?rd='+encodeURIComponent(C.LOGIN)),false); a.ok(p(authorize('state')));
   for(let i=0;i<2;i++){g.edgeForm(form);a.ok(p(form,'POST'));}
   a.equal(p(C.CALLBACK+'?state=other&code=ok'),false); a.ok(p(callback)); a.ok(p(C.LOGIN));
-  g.nativeForm(C.LOGIN); a.ok(p(C.LOGIN,'POST'));
   return {g,p,write:(u,m,b)=>p(u,m,'XHR',b)};
+}
+function bound(role='owner',phase='install') {
+  const result=returned(role,phase), {g,p}=result;
+  a.throws(()=>g.nativeForm(C.LOGIN));a.equal(p(C.SESSION),false);g.checkGateway();a.ok(p(C.SESSION));
+  g.checked(actors[role],202,claims(role));a.equal(p(C.SESSION),false);a.ok(p(C.LOGIN));
+  g.nativeForm(C.LOGIN);a.ok(p(C.LOGIN,'POST'));return result;
 }
 const boundary='----SyntheticBoundary';
 const multipart=(pairs)=>pairs.map(([k,v])=>boundary+'\r\nContent-Disposition: form-data; name="'+k+'"\r\n\r\n'+v+'\r\n').join('')+boundary+'--\r\n';
 const fields=[['share_type','user'],['permission','r'],['username',reader]];
+
+test('selected r10 files route starts OAuth inside Caddy, not at a browser-visible edge start URL',()=>{
+  const cfg=require('../../graph/resources/fragments/v3/canonical/r10/generated-caddy.json');
+  const routes=cfg.apps.http.servers.srv0.routes;
+  const route=host=>routes.filter(r=>r.match?.some(m=>m.host?.includes(host)));
+  function handlers(value,handler) {
+    if (!value || typeof value!=='object') return [];
+    return [...(value.handler===handler?[value]:[]),...Object.values(value).flatMap(v=>handlers(v,handler))];
+  }
+  const auth=handlers(route('files.datamancy.net'),'reverse_proxy').filter(p=>p.rewrite?.uri==='/oauth2/auth');
+  a.equal(auth.length,1);a.equal(auth[0].rewrite.method,'GET');
+  const rejected=auth[0].handle_response.filter(resp=>String(resp.match.status_code)==='401,403');a.equal(rejected.length,1);
+  const pair=rejected[0].routes.flatMap(r=>r.handle);a.deepEqual(pair.map(h=>h.handler),['rewrite','reverse_proxy']);
+  a.equal(pair[0].uri,'/oauth2/start');a.equal(pair[1].upstreams[0].dial,'auth-gateway:4180');
+  a.deepEqual(pair[1].headers.request.set['X-Auth-Request-Redirect'],['{http.request.scheme}://{http.request.host}{http.request.orig_uri}']);
+  a.deepEqual(handlers(route('keycloak-auth.datamancy.net'),'reverse_proxy').map(p=>p.upstreams[0].dial),['auth-gateway:4180']);
+});
 
 test('original phase, site and distinct native/issuer identities are mandatory',()=>{
   const check=(p,o,j,x=actors,s=site)=>C.input({phase:p,actors:x,site:s,original:o,journal:j});
@@ -68,9 +93,31 @@ test('clean anonymous entry and S256, not a minted session or edge denial substi
   const entry=C.item(repo),g=C.actorGate('anonymous','restore',entry,reader);
   const p=(u,m='GET')=>g.policy(new URL(u),m,'Document',true);
   a.equal(p(C.LOGIN),false);a.ok(p(entry));a.equal(p(authorize('state','plain')),false);
-  a.ok(p(authorize('state','S256')));a.equal(p(callback),false);a.throws(()=>g.edgeForm(form));g.done();
+  a.ok(p(authorize('state','S256')));a.equal(p(callback),false);a.throws(()=>g.edgeForm(form));a.throws(()=>g.done());
+  g.checkGateway();a.ok(p(C.SESSION));g.checked(null,401,absent);g.done();
   a.equal(p(form,'POST'),false);a.throws(()=>g.done());
   const wrong=C.actorGate('outsider','restore',C.LOGIN,reader);a.throws(()=>wrong.done());
+});
+
+test('signed-in gateway must attest exact original actor and exact group set before native login',()=>{
+  const good=claims('reader');
+  for (const [status, h] of [[401,absent],[200,good],[202,claims('outsider')],[202,{...good,user:[actors.owner.subject]}],
+    [202,{...good,'preferred-username':[actors.outsider.login]}],[202,{...good,email:[actors.owner.email]}],
+    [202,{...good,user:[actors.reader.subject,actors.reader.subject]}],...['users','operators','files-web,users','files-web,files-web',
+      '/files-web','files-web,','files-web-other'].map(groups=>[202,{...good,groups:[groups]}])]) {
+    const {g,p}=returned('reader','restore');g.checkGateway();
+    a.equal(p(C.SESSION+'?x=1'),false);a.equal(p(C.SESSION,'GET','XHR'),false);a.ok(p(C.SESSION));
+    a.throws(()=>g.checked(actors.reader,status,h));a.throws(()=>g.nativeForm(C.LOGIN));a.throws(()=>g.done());
+  }
+});
+
+test('anonymous cannot substitute 202, a redirect, or a 401 leaking any identity field',()=>{
+  for (const [status,h] of [[202,claims('reader')],[302,absent],[401,{...absent,'preferred-username':['reader']}],
+    [401,{...absent,user:[actors.outsider.subject]}]]) {
+    const g=C.actorGate('anonymous','install',C.item(repo),reader),p=u=>g.policy(new URL(u),'GET','Document',true);
+    a.ok(p(C.item(repo)));a.ok(p(authorize('new-state')));g.checkGateway();a.ok(p(C.SESSION));
+    a.throws(()=>g.checked(null,status,h));a.throws(()=>g.done());
+  }
 });
 
 test('never accept a broad grant or another recipient',()=>{

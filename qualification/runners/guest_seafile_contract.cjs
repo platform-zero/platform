@@ -5,9 +5,11 @@ const {need, one} = require('./guest_multi_origin.cjs');
 const {authorization, authn, validCallback} = require('./guest_searxng.cjs');
 const FILES = 'https://files.p0.home.arpa', AUTH = 'https://auth.p0.home.arpa';
 const EDGE = 'https://keycloak-auth.p0.home.arpa', CALLBACK = EDGE + '/oauth2/callback';
+const SESSION = EDGE + '/oauth2/auth';
 const LOGIN = FILES + '/accounts/login/', MINE = FILES + '/my-libs/', SHARED = FILES + '/shared-libs/';
 const LIB = 'Shift handoff', FILE = 'shift-note.txt';
 const roles = ['owner', 'reader', 'outsider'];
+const groupsFor = role => role === 'owner' ? ['operators','users'] : ['files-web'];
 const uuid = s => typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}(?:-[a-f0-9]{4}){2}-[a-f0-9]{12}$/.test(s);
 const hex = s => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 const digest = s => createHash('sha256').update(s).digest('hex');
@@ -21,11 +23,12 @@ function actorPin(site, actors) {
   need(uuid(site) && keys(actors, roles));
   for (const r of roles) {
     const a = actors[r];
-    need(keys(a,['login','email','subject']) && typeof a.login === 'string' && /^[a-z][a-z0-9-]{0,30}$/.test(a.login) &&
+    need(keys(a,['login','email','subject']) && typeof a.login === 'string' && /^[a-z][a-z0-9]{2,23}$/.test(a.login) &&
       a.email === a.login + (r === 'owner' ? '@p0.invalid' : '@p0.home.arpa') && uuid(a.subject));
   }
   for (const k of ['login','email','subject']) need(new Set(roles.map(r => actors[r][k])).size === 3);
-  return digest(JSON.stringify([site, ...roles.map(r => [r, actors[r].login, actors[r].email, actors[r].subject])]));
+  return digest(JSON.stringify(['p0-seafile-roster-v1', site,
+    ...roles.map(r => [r, actors[r].login, actors[r].email, actors[r].subject, groupsFor(r)])]));
 }
 function input({phase, actors, site, original, journal}) {
   const binding = actorPin(site, actors);
@@ -46,6 +49,24 @@ function readerForm(body, email) {
   return body === expected || body === expected + '\r\n';
 }
 
+// OAuth2 Proxy's stock auth-only session read, not user-supplied upstream
+// headers. The group mapper in IdentityRuntime uses full.path=false. The
+// commissioned owner keeps operators+users; V4 adds *only* files-web to the
+// two new identities. Treat duplicate headers/claims and extra groups as failure.
+function verifyGateway(role, actor, status, h) {
+  const names = ['user','preferred-username','email','groups'];
+  need(keys(h,names) && names.every(k=>Array.isArray(h[k])));
+  if (role === 'anonymous') {
+    need(actor == null && status === 401 && names.every(k=>h[k].length === 0)); return;
+  }
+  need(roles.includes(role) && status === 202 && names.every(k=>h[k].length === 1 &&
+    typeof h[k][0] === 'string' && h[k][0].length <= 128));
+  need(h.user[0] === actor.subject && h['preferred-username'][0] === actor.login && h.email[0] === actor.email);
+  const groups = h.groups[0].split(',').map(g=>g.trim()).sort();
+  const expected = groupsFor(role);
+  need(groups.length === expected.length && groups.every((g,i)=>g === expected[i]));
+}
+
 // Used by guest_multi_origin.fresh's CDP per-hop guard. The trusted outer
 // transport still admits TLS, original first-use receipts and private custody.
 function actorGate(role, phase, entry, reader) {
@@ -58,7 +79,9 @@ function actorGate(role, phase, entry, reader) {
     const doc = main && type === 'Document', xhr = main && ['XHR','Fetch'].includes(type);
     if (u.origin === FILES && method === 'GET' && doc && u.href === entry && hop === 'entry') { hop = 'start'; return true; }
     if (u.origin === EDGE && doc && method === 'GET') {
-      if (hop === 'start' && u.pathname === '/oauth2/start' && [...u.searchParams.keys()].length === 1 && one(u.searchParams,'rd',entry)) return true;
+      // The files GROUP route rewrites /oauth2/start *inside Caddy* on an
+      // unauthenticated forward_auth; not the browser-visible ntfy entry rule.
+      if (hop === 'check-gateway' && u.href === SESSION) { hop = 'gateway-requested'; return true; }
       if (role !== 'anonymous' && hop === 'idp' && posts === 2 && validCallback(u,state)) { hop = 'callback'; return true; }
       return false;
     }
@@ -77,7 +100,11 @@ function actorGate(role, phase, entry, reader) {
       return false;
     }
     if (role === 'anonymous' || u.origin !== FILES) return false;
-    if (doc && method === 'GET' && hop === 'callback' && u.href === LOGIN) { hop = 'app'; return true; }
+    if (doc && method === 'GET' && u.href === LOGIN) {
+      if (hop === 'callback') { hop = 'returned'; return true; }
+      if (hop === 'gateway-bound') { hop = 'app'; return true; }
+    }
+    if (hop === 'returned' && !doc && method === 'GET' && main && u.pathname.startsWith('/media/')) return true;
     if (hop !== 'app' || !main) return false;
     const p = u.pathname;
     if (method === 'GET') {
@@ -113,6 +140,14 @@ function actorGate(role, phase, entry, reader) {
     },
     edgeForm(url) { need(!form && role !== 'anonymous' && hop === 'idp' && posts < 2 && authn(url)); form = url; },
     callback(u) { return validCallback(u,state); },
+    checkGateway() {
+      need(role === 'anonymous' ? hop === 'idp' && posts === 0 : hop === 'returned' && posts === 2);
+      hop = 'check-gateway';
+    },
+    checked(actor,status,h) {
+      need(hop === 'gateway-requested'); hop = 'unconfirmed'; verifyGateway(role,actor,status,h);
+      hop = role === 'anonymous' ? 'anonymous-checked' : 'gateway-bound';
+    },
     nativeForm(url) { need(url === LOGIN && hop === 'app' && !native && !loginSpent); native = true; },
     bind(id) { need(uuid(id) && (!repo || repo === id)); repo = id; },
     arm(action) { need(phase === 'install' && role === 'owner' && hop === 'app' && loginSpent && !pending &&
@@ -123,9 +158,9 @@ function actorGate(role, phase, entry, reader) {
       const token = url.slice(prefix.length); need(uuid(token) || /^(?:[a-f0-9]{32}|[a-f0-9]{40})$/.test(token));
       upload = url+'?ret-json=1'; return upload;
     },
-    done() { need(!refused && !pending && !native && !form && (role === 'anonymous' ? hop === 'idp' && posts === 0 :
+    done() { need(!refused && !pending && !native && !form && (role === 'anonymous' ? hop === 'anonymous-checked' && posts === 0 :
       hop === 'app' && posts === 2 && loginSpent && spent.size === (role === 'owner' && phase === 'install' ? 3 : 0))); },
   };
 }
-module.exports = {FILES, AUTH, EDGE, CALLBACK, LOGIN, MINE, SHARED, LIB, FILE, roles, uuid, hex, digest,
+module.exports = {FILES, AUTH, EDGE, CALLBACK, SESSION, LOGIN, MINE, SHARED, LIB, FILE, roles, uuid, hex, digest,
   keys, library, item, grant, uploadLink, actorPin, input, readerForm, actorGate};
