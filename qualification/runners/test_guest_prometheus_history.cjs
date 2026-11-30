@@ -75,3 +75,21 @@ test('matching UI and API with same values but different raw scrapes is not reco
     await assert.rejects(recoveredWindow(page({expectedEnd: end + 1}), {...held, end: end + 1}), /differs from INSTALL/);
     await assert.rejects(recoveredWindow(page(), null), /Missing held INSTALL/);
 });
+
+test('phase resource uses the guest response Date only once, not the reboot/restore clock', async () => {
+    const {readResource}=require('./guest_prometheus_phase.cjs');
+    function resource(first, opts={}) {
+        const p=page(opts), frame={}; p.mainFrame=()=>frame;
+        p.goto=async url=>({url:()=>url, status:()=>200, fromServiceWorker:()=>false,
+            request:()=>({method:()=>'GET',isNavigationRequest:()=>true,frame:()=>frame,redirectedFrom:()=>null}),
+            headerValue:k=>{assert.ok(first);assert.equal(k,'date');return new Date(end*1000).toUTCString();}});
+        return p;
+    }
+    const gate={history:t=>assert.equal(t,end)};
+    const window=await readResource(resource(true),gate,'operator',true,null);
+    assert.deepEqual(window.samples,points);assert.equal(window.series,selector);
+    for (const phase of ['reboot','restore']) {
+        assert.deepEqual(await readResource(resource(false),gate,'operator',false,{window}),window,phase);
+        await assert.rejects(readResource(resource(false,{values:points.map(([t,v])=>[t+1,v])}),gate,'operator',false,{window}));
+    }
+});

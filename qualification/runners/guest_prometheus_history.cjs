@@ -48,7 +48,9 @@ function compareTable(end, matrix, cells) {
         return `${value} @${ts}`;
     });
     need(pairs === expected.join(' '), 'Visible historical samples differ from query response');
-    return createHash('sha256').update(JSON.stringify([ORIGIN, query, values])).digest('hex');
+    // Private INSTALL oracle, not printable evidence. Keep raw scrape times, not evaluation steps.
+    return {end, series: SERIES, samples: values,
+        sha256: createHash('sha256').update(JSON.stringify([ORIGIN, query, values])).digest('hex')};
 }
 
 async function readTable(page, end) {
@@ -73,10 +75,12 @@ async function readTable(page, end) {
 }
 
 async function originalWindow(page, guestEnd) {
-    return {end: guestEnd, sha256: await readTable(page, guestEnd)};
+    return readTable(page, guestEnd);
 }
 async function recoveredWindow(page, held) {
     need(held && /^[a-f0-9]{64}$/.test(held.sha256), 'Missing held INSTALL window');
-    need(await readTable(page, held.end) === held.sha256, 'Recovered window differs from INSTALL');
+    const read = await readTable(page, held.end);
+    need(held.series === SERIES && read.sha256 === held.sha256 &&
+        JSON.stringify(read.samples) === JSON.stringify(held.samples), 'Recovered window differs from INSTALL');
 }
-module.exports = {originalWindow, recoveredWindow};
+module.exports = {originalWindow, recoveredWindow, expression, ORIGIN, SERIES};

@@ -1,0 +1,54 @@
+--- a/qualification/runners/appliance_keycloak_case.py
++++ b/qualification/runners/appliance_keycloak_case.py
+@@ -28,6 +28,8 @@
+ SEARXNG = 'searxng--workflow--web--browser'
+ WIKI = 'wikijs--workflow--web--browser'
+ ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
++# Receipt contract only. Do not admit this case through the generic Keycloak execute() path.
++PROMETHEUS = 'prometheus--workflow--web--browser'
+ PHASES = ('first-use', 'reboot', 'restore')
+
+
+@@ -80,7 +82,7 @@
+         self.required = (row['assertions'], row['restoreAssertions'])
+         self.index, self.pending, self.original, self.fenced = 0, None, None, False
+         self.records, self.witnesses = {}, set()
+-        need(binding['case'] in ORIGINS)
++        need(binding['case'] in ORIGINS or (binding['case'] == PROMETHEUS and binding.get('privateOwnerDelivery') is True))
+         self.search_oracle = self.delivery = None
+         self.id = str(uuid4())
+
+@@ -101,7 +103,7 @@
+         self.root.chmod(0o700)
+         sync_parent(self.root.parent)
+         self.publish('case-intent.json', {'schemaVersion': 1, 'invocationId': self.id, **self.binding,
+-                                          'origin': ORIGINS[self.binding['case']], 'mode': 'scoped-appliance-browser'})
++                                          'origin': ('https://prometheus.p0.home.arpa/' if self.binding['case'] == PROMETHEUS else ORIGINS[self.binding['case']]), 'mode': 'scoped-appliance-browser'})
+
+     def begin(self, phase):
+         self.unchanged()
+@@ -125,7 +127,7 @@
+                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
+         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
+
+-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
++    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, prometheus=None):
+         self.unchanged()
+         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
+              and witness not in self.witnesses)
+@@ -141,8 +143,14 @@
+             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
+             extra['originalHandbookOracleSha256']=wiki
+         else: need(wiki is None)
++        if self.binding['case'] == PROMETHEUS:
++            need(hexpin(prometheus) and self.records.get('prometheus-original-window.json') == prometheus and
++                 self.records.get('prometheus-'+phase+'.intent.json') and
++                 self.records.get('prometheus-'+phase+'.checked.json') == witness)
++            extra['originalPrometheusWindowSha256'] = prometheus
++        else: need(prometheus is None)
+         if self.binding.get('privateOwnerDelivery'):
+-            need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
++            need(self.binding['case'] in (SEARXNG, PROMETHEUS) and hexpin(delivery) and (not self.index or self.delivery == delivery))
+             self.delivery = delivery
+             extra['originalPrivateDeliverySha256'] = delivery
+         else:
