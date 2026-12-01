@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import guest_erpnext_worker as w
 import guest_keycloak_browser as identity
 
@@ -115,6 +115,38 @@ class Worker(unittest.TestCase):
             subprocess.run(args+[out],check=True);self.assertTrue(out.read_bytes().startswith(b'P0-COMMISSION-V2\n'));self.assertNotIn(b'erp-restricted=',out.read_bytes());out.unlink()
             self.assertNotEqual(0,subprocess.run(args+['--erp-roster','labowner',out],stderr=subprocess.DEVNULL).returncode);self.assertFalse(out.exists())
             subprocess.run(args+['--erp-roster','restricted',out],check=True);self.assertEqual(out.read_bytes(),policy)
+
+    def test_setup_commitment_is_independent_of_guest_candidates(self):
+        host=runpy.run_path(str(ROOT/'qualification/runners/guest_erpnext_host.py'))
+        p,policy=fixture(); bind=w.check_policy(policy,p)
+        start=w.raw({'binding':bind,'defaults':w.DEFAULTS,'setupActorSha256':'b'*64})
+        company={'binding':bind,'sourceIntent':w.digest(start),'companyCreated':'2026-01-01 01:02:03'}
+        receipt=w.raw(company)
+        with tempfile.TemporaryDirectory() as d:
+            case=Path(d); vm=case/'vm'; vm.mkdir(mode=0o700)
+            intent=w.raw({'case':'erpnext--workflow--web--browser','mode':'scoped-appliance-browser',
+                          'imageSha256':p['imageSha256'],'policySha256':p['policySha256']})
+            def protected(path,value):
+                path.write_bytes(value);path.chmod(0o600)
+            protected(case/'case-intent.json',intent);protected(vm/'erp-policy',policy)
+            checker=host['check_setup_custody']; consume=host['consume']
+            with patch.dict(consume.__globals__,packet=lambda *_:(p,identity.read_json(start),company,{}, {}, None, None)), \
+                    patch.object(host['identity'],'bind_namespace',side_effect=AssertionError('worker must not start')):
+                with self.assertRaises(FileNotFoundError):
+                    consume('install',vm/'erpnext',p['policySha256'],p['imageSha256'],'-',None,None,None,b'test')
+                self.assertFalse((vm/'erpnext').exists())
+                self.assertFalse((vm/'erp-native.json').exists())
+            pins=w.raw({'caseIntentSha256':w.digest(intent),'binding':bind,'setupIntentSha256':w.digest(start),
+                        'companyReceiptSha256':w.digest(receipt)})
+            protected(case/'erp-setup-custody.json',pins)
+            self.assertEqual(checker(case,p,policy,start,receipt),w.digest(pins))
+            with self.assertRaises(ValueError):
+                checker(case,p,policy,start,w.raw(dict(company,companyCreated='2026-01-01 01:02:04')))
+            second=w.raw(dict(identity.read_json(start),setupActorSha256='c'*64))
+            with self.assertRaises(ValueError):
+                checker(case,p,policy,second,w.raw(dict(company,sourceIntent=w.digest(second))))
+            protected(case/'case-intent.json',w.raw(dict(identity.read_json(intent),invocationId='different')))
+            with self.assertRaises(ValueError):checker(case,p,policy,start,receipt)
 
     def test_current_shared_selector_cannot_run_identity_only_as_erp(self):
         module=runpy.run_path(str(ROOT/'qualification/runners/appliance_keycloak_case.py'))
