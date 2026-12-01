@@ -9,9 +9,8 @@ src=$work/src;mkdir "$src"
 rev=$(git -C "$lane" rev-parse --verify 'HEAD^{commit}')
 git -C "$lane" archive "$rev" | tar -x -C "$src"
 proposal=$src/qualification/proposals/ntfy
-apply() { patch --directory="$src" --batch --forward --fuzz=0 -s -p1 < "$proposal/$1"; }
-apply guest.diff; apply host.diff
-cp "$proposal/"{ntfy_original.py,ntfy_observe.py,native-contract.json} "$src/image/guest/"
+# Production code comes directly from the one committed tree above; only test
+# fixtures may be copied alongside it. Never apply a proposal over the code under test.
 cp "$proposal/"{test_original.py,test_custody.py,stage_model.py} "$src/image/guest/"; cp "$proposal/"{control_driver.cjs,test_host.py,test_v2.py,model_db.py} "$src/qualification/runners/"
 cd "$src"
 python3 -IB - <<'PY'

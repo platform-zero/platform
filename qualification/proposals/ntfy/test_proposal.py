@@ -38,7 +38,8 @@ def preview(name, base):
 class Proposals(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.files = preview('guest.diff', GUEST)
+        repo = HERE.parents[2]
+        cls.files = {name: (repo / name).read_bytes() for name in ('image/commission-policy.py', 'image/guest/site-commission.sh', 'image/guest/owner-access.sh', 'image/guest/prepare-site.sh', 'image/guest/site-render.sh', 'compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt')}
 
     def test_only_scoped_sources(self):
         for path, data in self.files.items():

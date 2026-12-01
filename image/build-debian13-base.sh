@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Produce the Debian base tar used by the image assembler.
 set -euo pipefail
+extra=
+if [[ $# == 4 && $4 == --ntfy-capable ]]; then extra=,python3; set -- "$1" "$2" "$3"; fi
 [[ $# == 3 ]] || { echo 'usage: build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR' >&2; exit 2; }
 export LC_ALL=C TZ=UTC
 umask 022
@@ -11,7 +13,7 @@ trap 'rm -rf -- "$work"' EXIT
 root=$work/root
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
     --aptopt='APT::Install-Recommends "false"' \
-    --include=systemd-sysv,dbus,openssl,util-linux,linux-image-amd64,live-boot,live-boot-initramfs-tools,initramfs-tools,isolinux,syslinux-common,podman,crun,netavark,aardvark-dns,nftables \
+    --include=systemd-sysv,dbus,openssl,util-linux,linux-image-amd64,live-boot,live-boot-initramfs-tools,initramfs-tools,isolinux,syslinux-common,podman,crun,netavark,aardvark-dns,nftables$extra \
     trixie "$root" \
     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/$1/ trixie main" \
     "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/$2/ trixie-security main"

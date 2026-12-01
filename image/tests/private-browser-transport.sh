@@ -12,7 +12,7 @@ if [[ ${!#} == issuer-trace ]]; then
     trace=yes
     set -- "${@:1:$#-1}"
 fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == ntfy || $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
@@ -283,7 +283,14 @@ if [[ $phase != legacy ]]; then
 fi
 mark handoff
 public_pins=()
-if [[ ${6:-} == wikijs ]]; then
+if [[ ${6:-} == ntfy ]]; then
+    op=R; [[ $phase != first-use ]] || op=N
+    /usr/libexec/p0/ntfy-observe "$phase" "$private"
+    if [[ $op == N ]]; then
+        mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+        private_ipv4 "$mail_ip"; public_pins=("$mail_ip")
+    fi
+elif [[ ${6:-} == wikijs ]]; then
     [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
     for service in wikijs mail; do
         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
@@ -437,8 +444,9 @@ my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[
               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
 my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
 my $wiki = $kind eq 'W' || $kind eq 'X';
-if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
-my $expected_prefix = $wiki ? qr/(?!)/ : ($prefix{$kind} or die);
+my $ntfy = $kind eq 'N' || $kind eq 'R';
+if ($kind eq 'W' || $kind eq 'N') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
+my $expected_prefix = ($wiki || $ntfy) ? qr/(?!)/ : ($prefix{$kind} or die);
 open my $wire, '+<:raw', $port or die;
 my $chunk = 16384;
 sub emit {
@@ -468,7 +476,8 @@ sub take {
     my $data = do {local $/; <$in>};
     die unless defined($data) && length($data) <= $chunk;
     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
-    if ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
+    if ($ntfy) { die unless length($data) > 0; } # host authenticates and bounds decompressed NTFY1 packet
+    elsif ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
     else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
     emit($kind, 0, $data);
 }
@@ -548,7 +557,7 @@ while (1) {
     my $bytes = take($len);
     if ($op eq 'O' || $op eq 'M') {
         die unless $id > $last;
-        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W') || ++$mail_opened > ($kind eq 'W' ? 3 : 1));
+        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W' && $kind ne 'N') || ++$mail_opened > ($kind eq 'W' ? 3 : $kind eq 'N' ? 2 : 1));
         $last = $id;
         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
             PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);

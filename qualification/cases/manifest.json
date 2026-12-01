@@ -2338,11 +2338,13 @@
     {
       "serviceId": "ntfy",
       "surface": "WEB",
-      "action": "After completed original Keycloak owner first use, log in through selected OIDC issuer and GROUP gateway in this same confined browser case; bind actual issuer, authenticated GROUP response and secure HttpOnly session before original ntfy UI readback. RESTORE establishes a distinct target GROUP session from protected original owner custody and reads held original event without republishing it",
+      "action": "Historical QClient retains its original contract. Scoped appliance mode: two separate NTFY1 first uses, original one-topic publisher, shipped manual reader and signed-in native refusal, anonymous edge refusal, reboot and independent restore without grant repair or republish.",
       "runner": "scripts/qualified-runner.py",
       "adapter": "runners/ntfy-browser.py",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/guest_keycloak_browser.py", "runners/appliance_keycloak_case.py", "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_searxng.cjs",
+        "runners/guest_ntfy_host.py", "runners/guest_ntfy_context.cjs", "runners/guest_ntfy_driver.cjs", "runners/guest_ntfy_edge.cjs", "runners/guest_ntfy_identity.cjs", "runners/guest_ntfy_oracle.cjs", "runners/guest_ntfy_phase.cjs", "runners/guest_ntfy_publish.cjs", "runners/guest_ntfy_records.cjs", "runners/guest_ntfy_routes.cjs",
         "runners/ntfy-native.py",
         "runners/keykeeper-browser.py",
         "runners/d05_identity_common.py",

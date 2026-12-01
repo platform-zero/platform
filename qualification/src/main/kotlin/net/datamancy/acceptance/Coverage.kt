@@ -105,12 +105,15 @@ object Coverage {
             }
         }
         val (adapter, selector) = when (key) {
+            "ntfy--workflow--web--browser" -> "ntfy-browser" to "ntfy"
             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
             else -> error("Unsupported appliance browser definition")
         }
         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
             if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+            else if (adapter == "ntfy-browser") setOf("guest_ntfy_host.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_owner_mail.py", "guest_searxng.cjs") +
+                listOf("context", "driver", "edge", "identity", "oracle", "phase", "publish", "records", "routes").map { "guest_ntfy_$it.cjs" }
             else emptySet()
         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
         return manifest.cases.single { it.evidenceKey() == key }.also {

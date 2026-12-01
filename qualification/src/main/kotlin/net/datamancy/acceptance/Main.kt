@@ -32,7 +32,7 @@ fun main(args: Array<String>) {
 internal fun runApplianceBrowserGate(checkOnly: Boolean, args: List<String>, error: (String) -> Unit): Int {
     if (args.size != 10) {
         error("Expected: MANIFEST CASE IMAGE IMAGE_SHA NEW_CASE_DIR CHROMIUM CHROMIUM_SHA PLAYWRIGHT NOTICE " +
-            if (checkOnly) "--no-effects" else "--accept-disposable-qbt-notice")
+            if (checkOnly) "--no-effects" else "<case-specific policy flag; ntfy requires the complete original NTFY1 record>")
         return 2
     }
     return try {

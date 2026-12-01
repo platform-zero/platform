@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -32,14 +32,15 @@ validate() {
     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
-    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off
+    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off
     if [[ $line1 != P0-COMMISSION-V1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
     fi
-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 ]]; then
+    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 ]]; then
         local field value line kind; local -A seen=(["$login"]=1); local -a roles
         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-NTFY1 ]]; then kind=ntfy; roles=(subscriber visitor); ntfy_roster=enrolled
         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
         for field in "${roles[@]}"; do
             line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
@@ -83,6 +84,13 @@ if [[ $1 == enroll ]]; then
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
+    if [[ $ntfy_roster == enrolled ]]; then
+        templates=$(dirname -- "$requirements")/site-ntfy-templates
+        [[ -d $templates && ! -L $templates && -x /usr/libexec/p0/ntfy-original ]] || fail 'release lacks complete ntfy original-state support'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json ntfy-config.yml caddy.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete ntfy roster templates'
+        done
+    fi
     if [[ $seafile_roster == enrolled ]]; then
         templates=$(dirname -- "$requirements")/site-seafile-templates
         [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
@@ -105,6 +113,8 @@ else
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
             wiki-roster) printf %s "$wiki_roster";;
             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
+            ntfy-roster) printf %s "$ntfy_roster";;
+            ntfy-subscriber|ntfy-visitor) [[ $ntfy_roster == enrolled ]] || fail 'no ntfy roster'; printf %s "${people[$3]}";;
             seafile-roster) printf %s "$seafile_roster";;
             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
             owner-mail) printf %s "$owner_mail";;

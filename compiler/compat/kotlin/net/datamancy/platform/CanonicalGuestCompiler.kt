@@ -154,6 +154,18 @@ internal object CanonicalGuestCompiler {
                         Files.writeString(team.resolve(name), text)
                     }
                 }
+                if (boot.any { it.id == "shared-ntfy" && it.revision == 3 } &&
+                    boot.any { it.id == "private-caddy" && it.revision == 3 } &&
+                    boot.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }) {
+                    val team = Files.createDirectory(stage.resolve("site-ntfy-templates"))
+                    val people = listOf("subscriber", "visitor").map { role -> val field = "ntfy-$role"
+                        GuestRosterPrincipal(field, "notify$role", "$field-issuer", "$field-mailbox", "/ntfyweb") }
+                    val config = CanonicalFreshNtfySource.guestInputs("p0.home.arpa").getValue("ntfy-config.yml")
+                    require(contents["ntfy-config.yml"] == config)
+                    val alternate = guestRosterTemplates(delivery, "p0v3-edge", people, "ntfyweb") + mapOf(
+                        "ntfy-config.yml" to config + "cache-duration: 168h\n", "caddy.json" to GuestIngressInputs.ntfyRoster(contents.getValue("caddy.json")))
+                    for ((name, text) in alternate) { require(name in contents); Files.writeString(team.resolve(name), text) }
+                }
                 if (GuestSeafileRoster.available(boot)) {
                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
                     for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {

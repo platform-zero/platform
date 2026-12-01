@@ -24,6 +24,13 @@ GATEWAY = 'keycloak-auth.datamancy.net'
 COOKIE = '_p0v3_edge'
 
 
+def execute_appliance_browser(*args):
+    import runpy
+    if args[0]['case'] != 'ntfy--workflow--web--browser':
+        raise ValueError('Foreign ntfy appliance case')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
+
+
 def save(path, content):
     data = content if isinstance(content, bytes) else json.dumps(content, sort_keys=True,
                                                                   separators=(',', ':')).encode()

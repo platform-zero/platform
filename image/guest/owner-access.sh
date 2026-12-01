@@ -14,6 +14,8 @@ case $1 in
           slot=$1; field=${slot%-*};;
     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
           slot=$1; field=${slot%-*};;
+    ntfy-subscriber-issuer|ntfy-visitor-issuer|ntfy-subscriber-mailbox|ntfy-visitor-mailbox|ntfy-subscriber-token|ntfy-visitor-token)
+          slot=$1; field=${slot%-*};;
     keycloak) slot=keycloak-owner-password; field=owner-login;;
     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
           slot=owner-mail-reader; field=owner-login;;
@@ -28,11 +30,16 @@ esac
 login=$(/usr/libexec/p0/site-commission value "$site" "$field")
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
-if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native ]]; then login+=@p0.home.arpa; fi
+if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox ]]; then login+=@p0.home.arpa; fi
 for dir in "$site/site-render" "$site/site-render/slots"; do
     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
 done
 key=$site/site-render/slots/$slot
+if [[ $1 == ntfy-*-token ]]; then
+    # Verify original per-person custody, not a regenerated token from a render slot.
+    /usr/libexec/p0/ntfy-original verify-person "$site" "$field" || fail 'no original ntfy handoff'
+    key=$site/ntfy-original/$slot
+fi
 [[ -f $key && ! -L $key && $(stat -c '%u:%g:%a:%h:%s' "$key") == 0:0:400:1:32 &&
    -f $site/site-render/complete && ! -L $site/site-render/complete ]] || fail 'no original credential for this selection'
 # Do not publish to a recorder, tty, stdout, symlink or shared directory. Never overwrite.
@@ -40,5 +47,9 @@ path=$2; [[ $path == /* && $path != */ && ${path##*/} != .* && $path != *$'\n'* 
 dir=$(dirname -- "$path")
 [[ $(realpath -es -- "$dir") == "$(realpath -e -- "$dir")" && $(stat -c '%u:%g:%a' -- "$dir") == 0:0:700 ]] || fail 'output parent must be a private root-owned directory'
 tmp=$(mktemp -- "$dir/.p0-owner.XXXXXXXX"); trap 'rm -f -- "$tmp"' EXIT
-{ printf 'login=%s\ninitial-password=' "$login"; od -An -v -tx1 -- "$key" | tr -d '[:space:]'; printf '\n'; } > "$tmp"
+if [[ $1 == ntfy-*-token ]]; then
+    { printf 'issuer-login=%s\nnative-login=%s\npersonal-token=' "$login" "$field"; head -c 32 -- "$key"; printf '\n'; } > "$tmp"
+else
+    { printf 'login=%s\ninitial-password=' "$login"; od -An -v -tx1 -- "$key" | tr -d '[:space:]'; printf '\n'; } > "$tmp"
+fi
 chmod 0400 "$tmp"; sync -f "$tmp"; ln -T -- "$tmp" "$path" || fail 'refusing to replace an output file'; rm -- "$tmp"; sync -f "$dir"

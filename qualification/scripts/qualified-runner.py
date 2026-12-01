@@ -367,11 +367,11 @@ def appliance_browser(args):
     import resource
     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
-    selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+    selected = {'ntfy--workflow--web--browser': ('ntfy','ntfy'), 'keycloak--workflow--web--browser': ('keycloak', 'auth'),
                 'searxng--workflow--web--browser': ('searxng', 'search'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
-            consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
+            consent == ('--no-effects' if mode.startswith('--check') else '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else '--accept-disposable-qbt-notice') and
             key in selected, 'Unsupported case or missing disposable policy choice')
     service, selector = selected[key]
     require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
@@ -392,6 +392,8 @@ def appliance_browser(args):
             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
+    if service=='ntfy':
+        helpers+=['guest_ntfy_'+s+'.cjs' for s in ('context','driver','edge','identity','oracle','phase','publish','records','routes')]+['guest_ntfy_host.py','guest_https_relay.py','guest_multi_origin.cjs','guest_owner_mail.py','guest_searxng.cjs']
     if service == 'wikijs':
         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
@@ -411,7 +413,15 @@ def appliance_browser(args):
     verify()
     binding = {'case': key, 'manifestSha256': manifest_pin, 'sourceClosureSha256': closure_pin,
                'imageSha256': image_pin, 'chromiumSha256': chromium_pin}
-    runpy.run_path(str(suite / row['adapter']))['execute_appliance_browser'](
+    # ntfy's historical adapter also imports its pinned sibling helpers. Isolated
+    # Python does not put the manifest-selected adapter's directory on sys.path.
+    if service == 'ntfy':
+        sys.path.insert(0, str((suite / row['adapter']).parent))
+    try:
+        entry = runpy.run_path(str(suite / row['adapter']))['execute_appliance_browser']
+    finally:
+        if service == 'ntfy': sys.path.pop(0)
+    entry(
         binding, row, tuple(map(Path, (image, new_dir, chromium, pw, notice))), verify, save,
         mode == '--check-appliance-browser')
 

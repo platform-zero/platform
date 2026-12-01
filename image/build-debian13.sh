@@ -60,10 +60,11 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
 done < "$bundle/inputs.tsv"
-for alternate in site-mail-templates site-wiki-templates site-seafile-templates; do
+for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-ntfy-templates; do
     [[ -d $bundle/$alternate ]] || continue
     [[ ! -L $bundle/$alternate ]]
     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
+    if [[ $alternate == site-ntfy-templates ]]; then names+=(caddy.json ntfy-config.yml); fi
     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
     for name in "${names[@]}"; do
         [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
@@ -80,6 +81,15 @@ install -D -m 0755 "$here/guest/retired-bootstrap" "$root/usr/libexec/p0/retired
 for helper in prepare-site fresh-env site-identity site-commission owner-access site-pki site-render site-vapid initializer guest-ready rss-token-handoff; do
     install -D -m 0755 "$here/guest/$helper.sh" "$root/usr/libexec/p0/$helper"
 done
+# Only a capable base has the Python stdlib SQLite binding. Other releases
+# still build and refuse NTFY1 at commissioning, not during a later boot.
+if [[ -d $bundle/site-ntfy-templates && -x $root/usr/bin/python3 ]] && compgen -G "$root/usr/lib/python3.*/lib-dynload/_sqlite3*.so" >/dev/null; then
+    install -D -m0755 "$here/guest/ntfy_original.py" "$root/usr/libexec/p0/ntfy-original"
+    install -D -m0444 "$here/guest/native-contract.json" "$root/usr/libexec/p0/ntfy-contract.json"
+    install -D -m0755 "$here/guest/ntfy_observe.py" "$root/usr/libexec/p0/ntfy-observe"
+    mkdir -p "$root/etc/systemd/system/p0v3-vm-ntfy.service.d"
+    printf '[Service]\nExecStartPre=/usr/libexec/p0/ntfy-original prestart /var/lib/p0\n' > "$root/etc/systemd/system/p0v3-vm-ntfy.service.d/20-ntfy-original.conf"
+fi
 if [[ -e $bundle/tasks ]]; then
     install -D -m 0644 "$bundle/tasks/kopia.json" "$root/usr/share/p0/tasks/kopia.json"
     install -D -m 0755 "$bundle/tasks/kopia-task" "$root/usr/libexec/p0/kopia-task"

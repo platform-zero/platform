@@ -168,17 +168,21 @@ internal object GuestIngressInputs {
         return mapOf(config to text)
     }
 
-    /** V4-only alternative: keep every TLS/proxy/subject guard and every other host intact. */
-    fun filesRoster(base: String): String {
+    /** Explicit roster alternatives: keep every TLS/proxy/subject guard and every other host intact. */
+    fun ntfyRoster(base: String): String = scopedRoster(base, "ntfy.p0.home.arpa", "admins|operators", "ntfy_permitted", "ntfyweb")
+
+    fun filesRoster(base: String): String = scopedRoster(base, "files.p0.home.arpa", "admins|operators|users", "permitted", "files-web")
+
+    private fun scopedRoster(base: String, host: String, ordinary: String, matcher: String, group: String): String {
         val original = Json.parseToJsonElement(base).jsonObject
-        require(descendants(original).none { it["header_regexp"]?.jsonObject?.get(groups)?.toString()?.contains("files-web") == true })
+        require(descendants(original).none { it["header_regexp"]?.jsonObject?.get(groups)?.toString()?.contains(group) == true })
         val apps = original.obj("apps"); val http = apps.obj("http"); val servers = http.obj("servers")
         val server = servers.obj("srv0"); val routes = server.getValue("routes").jsonArray
-        val files = routes.single { it.jsonObject["match"] == JsonArray(listOf(obj("host" to strings("files.p0.home.arpa")))) }
-        val ordinary = "admins|operators|users"; val pattern = CanonicalGraphCaddyfile.groupPattern(ordinary)
-        val old = obj(groups to regexp("permitted", pattern), subject to regexp("permitted", CanonicalGraphCaddyfile.subjectPattern))
+        val files = routes.single { it.jsonObject["match"] == JsonArray(listOf(obj("host" to strings(host)))) }
+        val pattern = CanonicalGraphCaddyfile.groupPattern(ordinary)
+        val old = obj(groups to regexp(matcher, pattern), subject to regexp(matcher, CanonicalGraphCaddyfile.subjectPattern))
         require(descendants(files).count { it["header_regexp"] == old } == 1)
-        val alternative = old.with(groups, regexp("permitted", pattern.replace("($ordinary)", "($ordinary|files-web)")))
+        val alternative = old.with(groups, regexp(matcher, pattern.replace("($ordinary)", "($ordinary|$group)")))
         fun change(v: JsonElement): JsonElement = when (v) {
             is JsonObject -> JsonObject(v.mapValues { (k, x) -> if (k == "header_regexp" && x == old) alternative else change(x) })
             is JsonArray -> JsonArray(v.map(::change))

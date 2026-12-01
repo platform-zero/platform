@@ -32,6 +32,20 @@ class ApplianceBrowserTest {
             assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(bad)), search) }
     }
 
+    @Test fun `ntfy selects shipped reader and accepts only the original policy authority`() {
+        val full = Coverage.manifest(manifest)
+        val id = "ntfy--workflow--web--browser"
+        val row = Coverage.applianceBrowser(full, id)
+        assertEquals("runners/ntfy-browser.py", row.adapter)
+        assertTrue(Coverage.helperGaps(row, manifest.parent.parent).isEmpty())
+        assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(row.copy(runnerFiles = row.runnerFiles - "runners/guest_ntfy_identity.cjs"))), id) }
+        val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/policy")
+        val cmd = QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--use-original-ntfy1-policy")
+        assertEquals(listOf("--execute-appliance-browser", id), cmd.subList(3, 5))
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, key, false, args + "--use-original-ntfy1-policy") }
+    }
+
     @Test fun `dry admission dispatches the shared runner with manifest and source pins, not a runner command`() {
         val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/notice", "--no-effects")
         val cmd = QualifiedCaseExecutor.applianceBrowserCommand(manifest, key, true, args)

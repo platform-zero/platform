@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': '5c798fe7d27a52417f4ec3dd545a64757e53a75a726f434fab91c0c005c9c7a0',
-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
+    'test-private-browser-transport.py': '84cee3c9b44e68a82d4ced17320ca18d1c8771baaa8a9bb812fbc3c41c7c1da2',
+    'tests/private-browser-transport.sh': 'dfe1c92d740c1ea403870cceaa5dea6e04c8b1d2a683eddb4e8ff7ceac127fa9',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -27,7 +27,10 @@ PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  # 
 KEYCLOAK = 'keycloak--workflow--web--browser'
 SEARXNG = 'searxng--workflow--web--browser'
 WIKI = 'wikijs--workflow--web--browser'
-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+NTFY = 'ntfy--workflow--web--browser'
+# No admitted image/compiled route pair. No environment or command line override.
+NTFY_REVIEWED_ROUTES = {}
+ORIGINS = {NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -125,7 +128,7 @@ class Case:
                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
+    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, ntfy=None):
         self.unchanged()
         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
              and witness not in self.witnesses)
@@ -137,6 +140,9 @@ class Case:
             extra = {'searchUiWitnessSha256': ui, 'originalSearchOracleSha256': oracle}
         else:
             need(search is None)
+        if self.binding['case']==NTFY:
+            need(hexpin(ntfy) and (not self.index or self.ntfy_oracle==ntfy));self.ntfy_oracle=ntfy;extra['originalNtfyOracleSha256']=ntfy
+        else:need(ntfy is None)
         if self.binding['case']==WIKI:
             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
             extra['originalHandbookOracleSha256']=wiki
@@ -204,6 +210,11 @@ def execute(binding, row, paths, verify_case, save, check_only):
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
     search = binding['case'] == SEARXNG
     wiki = binding['case'] == WIKI
+    ntfy=binding['case']==NTFY
+    route_pin=None
+    if ntfy:
+        route_pin = NTFY_REVIEWED_ROUTES.get(binding['imageSha256'])
+        admission(hexpin(route_pin) and image.stat().st_mode & 0o222 == 0, 'independent NTFY1 image and route admission required')
     if wiki:
         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
@@ -236,15 +247,16 @@ def execute(binding, row, paths, verify_case, save, check_only):
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
+    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or ntfy), wikijs=wiki, ntfy=ntfy, route_pin=route_pin,
                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
-                           accept_disposable_qbt_notice=not check_only, playwright_module=module,
+                           accept_disposable_qbt_notice=not (ntfy or check_only), playwright_module=module,
                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
+                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki or ntfy else 300, cold_seconds=7200,
                            shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
+    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, ntfy)).hexdigest()
+    if ntfy: args.ntfy_policy_sha256 = policy_pin
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
-         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+         (ntfy or wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
     if search:
         tr['admit_search_code']()
         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
@@ -253,7 +265,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
     if check_only:
         tr['standalone_image'](image)
         verify()  # Admission must still describe the exact installed bytes after reading the image.
-        label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+        label = 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return
     case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
@@ -274,5 +286,5 @@ def execute(binding, row, paths, verify_case, save, check_only):
         raise
     need(case.index == 3 and case.pending is None)
     case.unchanged()
-    label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+    label = 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
     print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')

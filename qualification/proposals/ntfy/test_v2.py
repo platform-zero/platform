@@ -41,13 +41,13 @@ class V2(unittest.TestCase):
             self.assertFalse(root.exists());calls=[];ext=ExternalModel()
             def load(path,*a,**kw):
                 module=real(path,*a,**kw);name=Path(path).name
-                if name=='guest_ntfy_host.py':module['REVIEWED']={imagepin:route} # external independent inventory only in THIS source-copy process
-                if name=='appliance_keycloak_case.py':module['execute'].__globals__['PW_TREE']=ap['playwright_tree'](pw)
+                if name=='appliance_keycloak_case.py':
+                    module['execute'].__globals__.update(NTFY_REVIEWED_ROUTES={imagepin:route}, PW_TREE=ap['playwright_tree'](pw)) # control-only inventory
                 if name=='cold-site.py':module['check_site']=lambda fd:self.assertEqual(os.pread(fd,16,0),b'synthetic volume') # not a real ext4 envelope
                 if name=='test-private-browser-transport.py':
                     glob=module['cycle'].__globals__
                     def boot(args,image,browser,phase_dir,disk,uuid,commission,command,*,phase,custody_root,policy_sha):
-                        self.assertEqual(commission,notice.read_bytes() if phase=='first-use' else None)
+                        self.assertEqual(commission,(d/'held-original').read_bytes() if phase=='first-use' else None)
                         self.assertEqual(disk.name,'restored.raw' if phase=='restore' else 'site.raw');self.assertEqual(command[:3],['/usr/bin/python3','-IB',str(HERE/'guest_ntfy_host.py')]);self.assertEqual(command[5:7],[policy_sha,route]);self.assertEqual(command[9:],[str(pw),str(browser),brpin]);calls.append(phase)
                         p=packet(command[3],Path(command[4]));self.assertEqual(p['policy'],policy_sha)
                         wire=SimpleNamespace(buffer=io.BytesIO(zlib.compress(h.raw(p))))
@@ -58,14 +58,17 @@ class V2(unittest.TestCase):
                     def start(args,cmd,*,case):
                         # Replace QEMU allocator/launcher, not pre/postflight cycle, fence, Case or service worker.
                         work=args.run;work.mkdir();disk=work/'site.raw';disk.write_bytes(b'synthetic volume')
-                        module['cycle'](args,image,browser,work,disk,SID,module['policy'](notice,ntfy=True),case=case)
+                        original=module['policy'](notice,ntfy=True)
+                        # No phase handoff, including recovery, can re-open the external policy file.
+                        notice.rename(d/'held-original')
+                        module['cycle'](args,image,browser,work,disk,SID,original,case=case)
                     module['launch']=start
                 return module
             with patch.object(runpy,'run_path',load),patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=1<<40)),contextlib.redirect_stdout(io.StringIO()):
                 entry(['--execute-appliance-browser',*args,'--use-original-ntfy1-policy'])
             self.assertEqual(calls,['first-use','reboot','restore']);i=json.loads(h.read(root/'install-result.json'));r=json.loads(h.read(root/'restore-result.json'))
             self.assertEqual(i['originalNtfyOracleSha256'],r['originalNtfyOracleSha256']);self.assertEqual(r['sourceInstallSha256'],h.sha(h.read(root/'install-result.json')))
-            self.assertEqual(notice.read_bytes().splitlines()[3],b'qbittorrent=not-accepted')
+            self.assertEqual((d/'held-original').read_bytes().splitlines()[3],b'qbittorrent=not-accepted')
 
 
 if __name__=='__main__':unittest.main()

@@ -180,6 +180,15 @@ if [[ -s $bundle/initializers.tsv ]]; then
 fi
 # Commit inputs before durably pinning the original UUID. Refuse a partial publication on reboot.
 if [[ $initialized == no ]]; then sync -f "$inputs"; fi
+ntfy_roster=off
+if [[ -e $site/commission.policy ]]; then ntfy_roster=$(/usr/libexec/p0/site-commission value "$site" ntfy-roster); fi
+if [[ $ntfy_roster:$initialized == enrolled:no ]]; then
+    mkdir -m0700 -- "$site/ntfy-original"
+    sha256sum < "$site/commission.policy" | cut -c1-64 | tr -d '\n' > "$site/ntfy-original/authorized"
+    chmod 0400 "$site/ntfy-original/authorized"; sync -f "$site"
+    mkdir -m0700 -- /run/p0-ntfy-install
+    install -m0400 -- "$site/ntfy-original/authorized" /run/p0-ntfy-install/fresh
+fi
 site_identity_commit "$site" "$initialized"
 sync -f "$site"
 
@@ -193,3 +202,12 @@ while IFS=$'\t' read -r archive image; do
         podman image exists "$image" || die "expected config is not present for $archive"
     fi
 done < "$bundle/images.tsv"
+
+# The pre-commit lifecycle is authoritative. A partial INSTALL now has a
+# site-id and cannot re-enter the constructor. Never call it from RESTORE.
+case $ntfy_roster:$initialized in
+    off:*) [[ ! -e $site/ntfy-original && ! -L $site/ntfy-original ]] || die 'foreign ntfy fixture';;
+    enrolled:no) /usr/libexec/p0/ntfy-original install "$site" "$bundle";;
+    enrolled:yes) /usr/libexec/p0/ntfy-original verify "$site" "$bundle";;
+    *) die 'invalid ntfy lifecycle';;
+esac

@@ -20,7 +20,7 @@ HERE=Path(__file__).resolve().parent; PHASES=('install','reboot','restore'); ROL
 HOSTS=tuple(n+'.p0.home.arpa' for n in ('auth','keycloak-auth','ntfy','ntfy-native')); CERT=r'-----BEGIN CERTIFICATE-----\n(?:[\w+/=]+\n)+-----END CERTIFICATE-----\n?'
 UUID=r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}'
 # Coordinator-owned independent image/compiled route-pair admission. No CLI or environment override.
-REVIEWED={}
+# Release admission belongs to the outer appliance case, never the worker.
 sha=lambda b:sha256(b).hexdigest()
 raw=lambda d:json.dumps(d,sort_keys=True,separators=(',',':')).encode('ascii')
 pin=lambda s:isinstance(s,str) and re.fullmatch('[a-f0-9]{64}',s)
