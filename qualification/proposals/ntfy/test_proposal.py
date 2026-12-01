@@ -39,7 +39,7 @@ class Proposals(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         repo = HERE.parents[2]
-        cls.files = {name: (repo / name).read_bytes() for name in ('image/commission-policy.py', 'image/guest/site-commission.sh', 'image/guest/owner-access.sh', 'image/guest/prepare-site.sh', 'image/guest/site-render.sh', 'compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt')}
+        cls.files = {name: (repo / name).read_bytes() for name in ('image/commission-policy.py', 'image/guest/site-commission.sh', 'image/guest/owner-access.sh', 'image/guest/prepare-site.sh', 'image/guest/site-render.sh', 'compiler/compat/kotlin/net/datamancy/platform/GuestNtfyRoster.kt')}
 
     def test_only_scoped_sources(self):
         for path, data in self.files.items():
@@ -86,7 +86,7 @@ class Proposals(unittest.TestCase):
         self.assertTrue(n.config_pin(config, base)); self.assertIn(b'auth-default-access: deny-all\n', base)
         for bad in (base, config.replace(b'168h', b'12h'), config+b'auth-tokens: []\n'):
             with self.assertRaises(n.Refused): n.config_pin(bad, base)
-        self.assertIn(b'config + "cache-duration: 168h\\n"', next(v for k,v in self.files.items() if k.endswith('CanonicalGuestCompiler.kt')))
+        self.assertIn(b'config + "cache-duration: 168h\\n"', next(v for k,v in self.files.items() if k.endswith('GuestNtfyRoster.kt')))
 
 
 class Native(unittest.TestCase):

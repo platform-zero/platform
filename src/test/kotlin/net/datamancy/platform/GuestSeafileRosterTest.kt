@@ -10,6 +10,23 @@ class GuestSeafileRosterTest {
         .jsonObject.getValue("fragments").jsonArray.map { ref ->
             requireNotNull(javaClass.getResourceAsStream("/fragments/${ref.jsonPrimitive.content}/fragment.yaml")).use { GraphFragment.lint(it.readAllBytes()) }
         }
+    @Test fun `NTFY1 rendering and the native mail initializer agree without extending the Files roster`() {
+        val fs = full()
+        assertTrue(GuestNtfyRoster.available(fs))
+        for (product in listOf("keycloak", "mailserver", "ntfy", "caddy", "keycloak-auth-gateway"))
+            assertFalse(GuestNtfyRoster.available(fs.filterNot { it.product == product }))
+        val files = GuestSiteRender.plan(fs).associate { it.name to it.text }
+        val out = GuestNtfyRoster.templates(GuestOwnerMail.templates(files), files)
+        val names = setOf("mailbox", "sender", "notifysubscriber", "notifyvisitor")
+        assertEquals(names, Json.parseToJsonElement(out.getValue("mail-users.json")).jsonObject.keys)
+        val allowed = names.joinToString(", ", "{", "}") { "'$it'" }
+        assertContains(files.getValue("mail-bootstrap.py"), allowed)
+        assertFalse(allowed in MailRuntime.siteBootstrapScript(true, true, true))
+        assertEquals(files.getValue("caddy.json"), out.getValue("caddy.json").replace("(admins|operators|ntfyweb)", "(admins|operators)"))
+        assertNotEquals(files.getValue("caddy.json"), out.getValue("caddy.json"))
+        assertEquals(files.getValue("ntfy-config.yml") + "cache-duration: 168h\n", out.getValue("ntfy-config.yml"))
+    }
+
     @Test fun `V4 adds two least privilege original people and changes only the files host matcher`() {
         val fs = full(); assertTrue(GuestSeafileRoster.available(fs))
         for (product in listOf("keycloak", "mailserver", "seafile", "caddy", "keycloak-auth-gateway"))

@@ -3,7 +3,7 @@
 set -euo pipefail
 extra=
 if [[ $# == 4 && $4 == --ntfy-capable ]]; then extra=,python3; set -- "$1" "$2" "$3"; fi
-[[ $# == 3 ]] || { echo 'usage: build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR' >&2; exit 2; }
+[[ $# == 3 ]] || { echo 'usage: build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT OUTPUT_TAR [--ntfy-capable]' >&2; exit 2; }
 export LC_ALL=C TZ=UTC
 umask 022
 # Debian may mount /tmp as a small tmpfs; initramfs generation needs disk-backed scratch.
