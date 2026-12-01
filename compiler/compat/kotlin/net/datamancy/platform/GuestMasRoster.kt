@@ -10,9 +10,10 @@ internal object GuestMasRoster {
         fs.any { it.id == "private-element" && it.revision == 2 } &&
         fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
 
-    fun templates(delivery: Map<String,String>, baseMas: String): Map<String,String> {
+    fun templates(delivery: Map<String,String>, baseMas: String, elementChat: Boolean = false): Map<String,String> {
         val roles = listOf("member-a", "member-b", "nonmember")
-        val principals = roles.map { role -> val key = "mas-$role"
+        val name = if (elementChat) "element" else "mas"
+        val principals = roles.map { role -> val key = "$name-$role"
             GuestRosterPrincipal(key, key.replace("-", ""), "$key-issuer", "$key-mailbox", null) }
         val alternate = guestRosterTemplates(delivery, "matrix-mas", principals)
         val realm = Json.parseToJsonElement(alternate.getValue("identity-realm.json")).jsonObject
@@ -26,13 +27,15 @@ internal object GuestMasRoster {
         // Do not synthesize MAS rows. First real upstream login links the original issuer sub.
         val empty = "registration:\n      allowed_usernames:\n        literals: []"
         require(baseMas.split(empty).size == 2)
-        val names = roles.take(2).joinToString(", ") { "'{{p0:policy:mas-$it}}'" }
+        // Element's nonmember is denied by the room, not by registration.
+        val allowed = if (elementChat) roles else roles.take(2)
+        val names = allowed.joinToString(", ") { "'{{p0:policy:$name-$it}}'" }
         val prefer = "template: '{{ user.preferred_username }}'"
         require(baseMas.split(prefer).size == 2 && "on_conflict: fail" in baseMas)
         // The validated upstream provider fixes the issuer. A different sub with a
         // recycled username/email must not obtain either allowed Matrix localpart.
-        val bySub = roles.take(2).joinToString("") {
-            "\"{{p0:policy:mas-$it}}\" if user.sub == \"{{p0:uuid:mas-$it-sub}}\" else "
+        val bySub = allowed.joinToString("") {
+            "\"{{p0:policy:$name-$it}}\" if user.sub == \"{{p0:uuid:$name-$it-sub}}\" else "
         }
         val linked = "template: '{{ $bySub\"mas_not_enrolled\" }}'"
         return alternate + mapOf("identity-realm.json" to JsonObject(realm + ("clients" to

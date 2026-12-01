@@ -59,7 +59,8 @@ internal object MailRuntime {
                 "{'mailbox', 'sender', 'notifysubscriber', 'notifyvisitor'}".takeIf { ntfyRosterCapable },
                 "{'groupwriter', 'groupvisitor'}".takeIf { sogoRosterCapable },
                 "{'mailbox', 'sender', 'metricsvisitor'}".takeIf { prometheusRosterCapable },
-                "{'mailbox', 'sender', 'masmembera', 'masmemberb', 'masnonmember'}".takeIf { masRosterCapable })
+                "{'mailbox', 'sender', 'masmembera', 'masmemberb', 'masnonmember'}".takeIf { masRosterCapable },
+                "{'mailbox', 'sender', 'elementmembera', 'elementmemberb', 'elementnonmember'}".takeIf { masRosterCapable })
             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
                 else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
             return before + start + "    if users != {} and ($refused):\n" +

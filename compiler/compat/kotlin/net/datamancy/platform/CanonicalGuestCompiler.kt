@@ -14,7 +14,8 @@ import kotlinx.serialization.json.jsonPrimitive
 internal object CanonicalGuestCompiler {
     @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
         val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
-        val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false)
+        val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false,
+        val disposableElementChat: Boolean = false)
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
@@ -44,7 +45,9 @@ internal object CanonicalGuestCompiler {
         val fragments = source.filter { it.taskBytes == null }.map {
             GuestPortalWiring.project(GuestFireflyImporterWiring.project(GuestErpWiring.project(it.fragment)))
         }
-        val peers = if (selected.disposableMasChat) GuestMasPeer.wire(fragments) else fragments
+        require(!(selected.disposableMasChat && selected.disposableElementChat)) { "Select exactly one disposable Matrix roster" }
+        val chatProfile = selected.disposableMasChat || selected.disposableElementChat
+        val peers = if (chatProfile) GuestMasPeer.wire(fragments) else fragments
         val wired = GuestIngressWiring.project(GuestOwnerMail.wire(peers)).associateBy { it.product }
         val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
         val definitions = loaded.map { it.fragment }
@@ -173,7 +176,7 @@ internal object CanonicalGuestCompiler {
                 require("P0_FORGEJO_ROSTER" !in env)
                 Files.writeString(dir.resolve("forgejo-migration.env"), env.trimEnd('\n') + "\nP0_FORGEJO_ROSTER=fresh-disposable-v1\n")
             }
-            require(!selected.disposableMasChat || GuestMasRoster.capable(boot)) { "Disposable MAS chat requires the canonical Element, issuer and private mail closure" }
+            require(!chatProfile || GuestMasRoster.capable(boot)) { "Disposable Matrix chat requires the canonical Element, issuer and private mail closure" }
             if (GuestOwnerMail.available(boot)) {
                 val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))
                 val contents = siteRendered.associate { it.name to it.text }
@@ -206,9 +209,10 @@ internal object CanonicalGuestCompiler {
                         Files.writeString(alternate.resolve(name), text)
                     }
                 }
-                if (selected.disposableMasChat) {
-                    val dir = Files.createDirectory(stage.resolve("site-mas-templates"))
-                    for ((name, text) in GuestMasRoster.templates(delivery, contents.getValue("mas.yaml"))) {
+                if (chatProfile) {
+                    val dir = Files.createDirectory(stage.resolve(if (selected.disposableElementChat) "site-element-templates" else "site-mas-templates"))
+                    for ((name, text) in GuestMasRoster.templates(delivery, contents.getValue("mas.yaml"),
+                        elementChat = selected.disposableElementChat)) {
                         require(name in contents)
                         Files.writeString(dir.resolve(name), text)
                     }
@@ -250,7 +254,7 @@ internal object CanonicalGuestCompiler {
             lines("site-pki.tsv", pki.rows())
             lines("site-render.tsv", siteRendered.map { it.row() })
             lines("site-policy.list", GuestSiteRender.policyFields(siteRendered) +
-                listOfNotNull("mas-roster".takeIf { selected.disposableMasChat }))
+                listOfNotNull("mas-roster".takeIf { selected.disposableMasChat }, "element-roster".takeIf { selected.disposableElementChat }))
             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
                 "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; in siteNames -> "site-render"; else -> "site" }}"

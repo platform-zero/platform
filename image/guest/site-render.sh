@@ -111,14 +111,16 @@ if present "$site/commission.policy"; then
         alerts_choice=$("$policy_helper" value "$site" alertmanager-roster)
         metrics_choice=$("$policy_helper" value "$site" prometheus-roster)
         chat_choice=$("$policy_helper" value "$site" mas-roster)
-        case $wiki_choice:$files_choice:$ntfy_choice:$alerts_choice:$metrics_choice:$chat_choice in
-            off:off:enrolled:off:off:off) alternate=$bundle/site-ntfy-templates; alternate_names+=(caddy.json ntfy-config.yml);;
-            off:off:off:off:off:off) alternate=$bundle/site-mail-templates;;
-            enrolled:off:off:off:off:off) alternate=$bundle/site-wiki-templates;;
-            off:enrolled:off:off:off:off) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
-            off:off:off:enrolled:off:off) alternate=$bundle/site-alertmanager-templates;;
-            off:off:off:off:enrolled:off) alternate=$bundle/site-prometheus-templates;;
-            off:off:off:off:off:enrolled) alternate=$bundle/site-mas-templates; alternate_names+=(mas.yaml);;
+        element_choice=$("$policy_helper" value "$site" element-roster)
+        case $wiki_choice:$files_choice:$ntfy_choice:$alerts_choice:$metrics_choice:$chat_choice:$element_choice in
+            off:off:enrolled:off:off:off:off) alternate=$bundle/site-ntfy-templates; alternate_names+=(caddy.json ntfy-config.yml);;
+            off:off:off:off:off:off:off) alternate=$bundle/site-mail-templates;;
+            enrolled:off:off:off:off:off:off) alternate=$bundle/site-wiki-templates;;
+            off:enrolled:off:off:off:off:off) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
+            off:off:off:enrolled:off:off:off) alternate=$bundle/site-alertmanager-templates;;
+            off:off:off:off:enrolled:off:off) alternate=$bundle/site-prometheus-templates;;
+            off:off:off:off:off:enrolled:off) alternate=$bundle/site-mas-templates; alternate_names+=(mas.yaml);;
+            off:off:off:off:off:off:enrolled) alternate=$bundle/site-element-templates; alternate_names+=(mas.yaml);;
             *) die 'invalid roster selection';;
         esac
         [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
@@ -149,6 +151,8 @@ walk_template() {
                     seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) ]] || die 'foreign Seafile roster binding';;
                     mas-member-a|mas-member-b|mas-nonmember)
                         [[ ${source_dir[$name]} == "$bundle/site-mas-templates" && ( $name == identity-realm.json || $name == mail-seed.json || ( $name == mas.yaml && $slot != mas-nonmember ) ) ]] || die 'foreign MAS roster binding';;
+                    element-member-a|element-member-b|element-nonmember)
+                        [[ ${source_dir[$name]} == "$bundle/site-element-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == mas.yaml ) ]] || die 'foreign Element roster binding';;
                     prometheus-excluded) [[ ${source_dir[$name]} == "$bundle/site-prometheus-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign Prometheus roster binding';;
                     alertmanager-excluded) [[ ${source_dir[$name]} == "$bundle/site-alertmanager-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign alertmanager roster binding';;
                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;

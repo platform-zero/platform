@@ -142,9 +142,11 @@ if [[ -s $bundle/site-policy.list ]]; then
         /usr/libexec/p0/site-commission enroll "$site" "$bundle/site-policy.list" < "$provided"
     fi
     /usr/libexec/p0/site-commission verify "$site"
-    if grep -Fxq mas-roster "$bundle/site-policy.list"; then
-        [[ $(/usr/libexec/p0/site-commission value "$site" mas-roster) == enrolled ]] || die 'chat image requires its original MAS enrollment'
-    fi
+    for profile in mas-roster element-roster; do
+        if grep -Fxq "$profile" "$bundle/site-policy.list"; then
+            [[ $(/usr/libexec/p0/site-commission value "$site" "$profile") == enrolled ]] || die 'chat image requires its original enrollment'
+        fi
+    done
 fi
 # Issue fresh identities (or verify their original custody and outputs) before checking readiness.
 /usr/libexec/p0/site-pki "$site" "$bundle" "$initialized"

@@ -229,4 +229,19 @@ commission < "$w/mas-policy"
 [[ $(grep -Ec '^matrix(alice|bob) [a-f0-9-]{36}$' "$site/inputs/mas.yaml") == 2 ]]
 ! grep -q matrixvisitor "$site/inputs/mas.yaml"
 cp -a "$site" "$w/mas-restored"; "$lib/site-render" "$w/mas-restored" "$b" yes; diff -qr "$site" "$w/mas-restored"
+element=(--private-owner-mail --element-roster elementalice elementbob elementvisitor)
+python3 "$here/../commission-policy.py" "${forge_args[@]}" "${element[@]}" "$w/element-policy"
+if python3 "$here/../commission-policy.py" "${forge_args[@]}" "${element[@]}" --mas-roster matrixalice matrixbob matrixvisitor "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
+refuse 'disposable chat image requires fresh MAS enrollment' commission < "$w/element-policy"
+site=$w/element; mkdir -p "$site/inputs"
+printf '%s\n' owner-email owner-login element-roster > "$b/site-policy.list"
+refuse 'release does not declare the disposable chat peer' commission < "$w/mas-policy"
+refuse 'disposable Element image requires fresh Element enrollment' commission < "$w/metrics-owner-only"
+refuse 'release has no disposable Element roster' commission < "$w/element-policy"
+cp -a "$alt" "$b/site-element-templates"
+printf '%s\n' '{{p0:policy:element-member-a}}' '{{p0:policy:element-member-b}}' '{{p0:policy:element-nonmember}}' > "$b/site-element-templates/mas.yaml"
+commission < "$w/element-policy"
+[[ $("$lib/site-commission" value "$site" element-nonmember) == elementvisitor && $("$lib/site-commission" value "$site" mas-roster) == off ]]
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+[[ $(<"$site/inputs/mas.yaml") == $'elementalice\nelementbob\nelementvisitor' ]]
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

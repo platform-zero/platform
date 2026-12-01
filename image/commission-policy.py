@@ -16,6 +16,7 @@ def main():
     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     rosters = p.add_mutually_exclusive_group()
+    rosters.add_argument('--element-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh Element chat: three Matrix accounts; the third must not be admitted to the room')
     rosters.add_argument('--mas-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh chat site: two MAS members and one upstream-only identity; private verification delivery required')
     rosters.add_argument('--prometheus-roster', action='store_true', help='fresh private verification mail for the original owner and one ungrouped metrics visitor')
     rosters.add_argument('--sogo-private-drafts', action='store_true', help='fresh site: two ordinary SOGo users with separate private draft mailboxes, no send grant')
@@ -44,17 +45,18 @@ def main():
         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
     version = 'V2' if a.private_owner_mail else 'V1'
     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
-    if a.wiki_roster or a.seafile_roster or a.ntfy_roster or a.mas_roster or a.alertmanager_excluded is not None:
+    if a.wiki_roster or a.seafile_roster or a.ntfy_roster or a.mas_roster or a.element_roster or a.alertmanager_excluded is not None:
         if a.alertmanager_excluded is not None:
             kind, version, roles, people = 'alertmanager', 'ALERTMANAGER1', ('excluded',), [a.alertmanager_excluded]
             if re.search(rb'^(?:P0-COMMISSION-|[a-z]+-(?:roster|member-a|member-b|nonmember|reader|outsider|excluded)=)',terms,re.M):
                 p.error('mixed profile in notice')
         elif a.ntfy_roster:
             kind, version, roles, people = 'ntfy','NTFY1',('subscriber','visitor'),a.ntfy_roster
-        elif a.mas_roster:
-            kind, version, roles, people = 'mas','MAS1',('member-a','member-b','nonmember'),a.mas_roster
+        elif a.mas_roster or a.element_roster:
+            kind, version = ('mas','MAS1') if a.mas_roster else ('element','ELEMENT1')
+            roles, people = ('member-a','member-b','nonmember'), a.mas_roster or a.element_roster
             if re.search(rb'(?m)^(?:P0-COMMISSION-|[a-z][a-z0-9-]*=)', terms):
-                p.error('mixed MAS policy fields')
+                p.error('mixed Matrix policy fields')
         elif a.wiki_roster:
             kind, version, roles, people = 'wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster
         else:
