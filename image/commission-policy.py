@@ -16,6 +16,7 @@ def main():
     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     rosters = p.add_mutually_exclusive_group()
+    rosters.add_argument('--grafana-roster', nargs=2, metavar=('MAINTAINER','VIEWER'), help='fresh Grafana roster with private verification mail')
     rosters.add_argument('--hub-roster', action='store_true', help='fresh disposable Hub: private mail, two fixed slots and one unallocated person')
     rosters.add_argument('--element-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh Element chat: three Matrix accounts; the third must not be admitted to the room')
     rosters.add_argument('--mas-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh chat site: two MAS members and one upstream-only identity; private verification delivery required')
@@ -46,8 +47,12 @@ def main():
         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
     version = 'V2' if a.private_owner_mail else 'V1'
     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
-    if a.wiki_roster or a.seafile_roster or a.ntfy_roster or a.mas_roster or a.element_roster or a.alertmanager_excluded is not None:
-        if a.alertmanager_excluded is not None:
+    if a.wiki_roster or a.seafile_roster or a.ntfy_roster or a.mas_roster or a.element_roster or a.grafana_roster or a.alertmanager_excluded is not None:
+        if a.grafana_roster:
+            kind, version, roles, people = 'grafana', 'GRAFANA1', ('maintainer','viewer'), a.grafana_roster
+            if re.search(rb'(?m)^(?:P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)', terms):
+                p.error('mixed Grafana policy fields')
+        elif a.alertmanager_excluded is not None:
             kind, version, roles, people = 'alertmanager', 'ALERTMANAGER1', ('excluded',), [a.alertmanager_excluded]
             if re.search(rb'^(?:P0-COMMISSION-|[a-z]+-(?:roster|member-a|member-b|nonmember|reader|outsider|excluded)=)',terms,re.M):
                 p.error('mixed profile in notice')

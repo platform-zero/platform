@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-GRAFANA1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -33,7 +33,7 @@ validate() {
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off
-    forgejo_roster=off; sogo_roster=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off
+    forgejo_roster=off; sogo_roster=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off; grafana_roster=off
     if [[ $line1 == P0-COMMISSION-SOGO1 ]]; then
         [[ $(awk 'NR==5{print;exit}' "$1") == sogo=private-drafts && $login != groupwriter && $login != groupvisitor &&
             $email != groupwriter@p0.home.arpa && $email != groupvisitor@p0.home.arpa ]] || fail 'invalid SOGo disposable people choice'
@@ -59,13 +59,14 @@ validate() {
         if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed Prometheus commissioning fields'; fi
         prometheus_roster=enrolled
     fi
-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 ]]; then
+    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-GRAFANA1 ]]; then
         local field value line kind; local -A seen=(["$login"]=1); local -a roles
         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-NTFY1 ]]; then kind=ntfy; roles=(subscriber visitor); ntfy_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-ALERTMANAGER1 ]]; then kind=alertmanager; roles=(excluded); alertmanager_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-MAS1 ]]; then kind=mas; roles=(member-a member-b nonmember); mas_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-ELEMENT1 ]]; then kind=element; roles=(member-a member-b nonmember); element_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-GRAFANA1 ]]; then kind=grafana; roles=(maintainer viewer); grafana_roster=enrolled
         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
         for field in "${roles[@]}"; do
             line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
@@ -75,6 +76,7 @@ validate() {
         done
     fi
     if [[ $mas_roster == enrolled || $element_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed Matrix policy fields'; fi
+    if [[ $grafana_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)' >/dev/null; then fail 'mixed Grafana policy fields'; fi
     if [[ $alertmanager_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z]+-(roster|member-a|member-b|nonmember|reader|outsider|excluded)=)' >/dev/null; then fail 'mixed roster fields'; fi
     tail -n +"$terms_start" -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
     if tail -n +"$terms_start" -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
@@ -129,6 +131,13 @@ if [[ $1 == enroll ]]; then
         [[ -d $templates && ! -L $templates ]] || fail 'release has no disposable Element roster'
         for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json mas.yaml; do
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Element roster templates'
+        done
+    fi
+    if [[ $grafana_roster == enrolled ]]; then
+        templates=$(dirname -- "$requirements")/site-grafana-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'release lacks Grafana roster support'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Grafana roster templates'
         done
     fi
     if [[ $hub_roster == enrolled ]]; then
@@ -198,6 +207,8 @@ else
             mas-member-a|mas-member-b|mas-nonmember) [[ $mas_roster == enrolled ]] || fail 'no MAS roster'; printf %s "${people[$3]}";;
             element-roster) printf %s "$element_roster";;
             element-member-a|element-member-b|element-nonmember) [[ $element_roster == enrolled ]] || fail 'no Element roster'; printf %s "${people[$3]}";;
+            grafana-roster) printf %s "$grafana_roster";;
+            grafana-maintainer|grafana-viewer) [[ $grafana_roster == enrolled ]] || fail 'no Grafana roster'; printf %s "${people[$3]}";;
             hub-roster) printf %s "$hub_roster";;
             hub-alice|hub-bob|hub-outsider) [[ $hub_roster == enrolled ]] || fail 'no Hub roster'; printf %s "${3#hub-}";;
             prometheus-roster) printf %s "$prometheus_roster";;

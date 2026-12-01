@@ -15,7 +15,7 @@ internal object CanonicalGuestCompiler {
     @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
         val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
         val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false,
-        val disposableElementChat: Boolean = false)
+        val disposableElementChat: Boolean = false, val disposableGrafanaRoster: Boolean = false)
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
@@ -52,6 +52,9 @@ internal object CanonicalGuestCompiler {
         val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
         val definitions = loaded.map { it.fragment }
         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
+        require(!selected.disposableGrafanaRoster || (!chatProfile && GuestGrafanaRoster.available(boot))) {
+            "Disposable Grafana roster requires its canonical private mail, issuer, ingress and metrics closure without a mandatory chat roster"
+        }
         val attachments = validateClosure(boot)
         val missing = definitions.flatMap { it.artifacts }.distinct().sorted().filterNot {
             Files.isRegularFile(ociDir.resolve("$it.oci"), NOFOLLOW_LINKS)
@@ -160,7 +163,7 @@ internal object CanonicalGuestCompiler {
                 require(releaseInputs.add(name) && name !in freshEnvs) { "Duplicate artifact-derived release input: $name" }
                 Files.writeString(assets.resolve(name), text)
             }
-            val rendered = GuestSiteRender.plan(boot)
+            val rendered = GuestSiteRender.plan(boot, grafanaRoster = selected.disposableGrafanaRoster)
             val siteRendered = mutableListOf<GuestSiteRender.File>()
             for (file in rendered) {
                 require(file.name !in releaseInputs && file.name !in freshEnvs) { "Conflicting payload sources for ${file.name}" }
@@ -222,6 +225,13 @@ internal object CanonicalGuestCompiler {
                     for ((name, text) in GuestSogoRoster.templates(contents)) {
                         require(name in contents)
                         Files.writeString(roster.resolve(name), text)
+                    }
+                }
+                if (selected.disposableGrafanaRoster) {
+                    val dir = Files.createDirectory(stage.resolve("site-grafana-templates"))
+                    for ((name, text) in GuestGrafanaRoster.templates(boot, delivery, contents)) {
+                        require(name in contents)
+                        Files.writeString(dir.resolve(name), text)
                     }
                 }
                 if (GuestHubRoster.available(boot)) {

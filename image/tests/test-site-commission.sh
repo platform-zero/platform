@@ -268,4 +268,27 @@ refuse 'refusing a different' commission < "$w/metrics-owner-only"
 [[ $(grep -Ec '^(alice|bob|outsider) [a-f0-9-]{36}$' "$site/inputs/identity-realm.json") == 3 ]]
 [[ $(<"$site/inputs/caddy.json") == "$(head -n 1 "$site/inputs/jupyterhub-hub-settings.json")" ]]
 cp -a "$site" "$w/hub-restored"; "$lib/site-render" "$w/hub-restored" "$b" yes; diff -qr "$site" "$w/hub-restored"
+# Separate Grafana profile never selects the default, metrics visitor or other mail rosters.
+site=$w/grafana; b=$w/grafana-bundle; mkdir -p "$site/inputs" "$b/site-templates" "$b/site-mail-templates"
+printf '%s\n' owner-email owner-login > "$b/site-policy.list"
+grafana=(--private-owner-mail --grafana-roster grafanaeditor grafanaviewer)
+python3 "$here/../commission-policy.py" "${forge_args[@]}" "${grafana[@]}" "$w/grafana-policy"
+refuse 'release lacks Grafana roster support' commission < "$w/grafana-policy"
+alt=$b/site-grafana-templates; mkdir "$alt"
+refuse 'incomplete Grafana roster templates' commission < "$w/grafana-policy"
+if python3 "$here/../commission-policy.py" "${forge_args[@]}" "${grafana[@]}" --prometheus-roster "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
+if python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail --grafana-roster grafanaeditor grafanaeditor "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
+for file in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json; do
+    printf '%s\t0:0\t0400\tRUNTIME\n' "$file" >> "$b/site-render.tsv"
+    printf '%s\tgrafana\tRUNTIME\tgrafana\tsite-render\n' "$file" >> "$b/inputs.tsv"
+    printf 'default\n' > "$b/site-templates/$file"
+    printf 'alternate\n' > "$alt/$file"
+done
+printf '%s\n' '{{p0:policy:grafana-maintainer}} {{p0:uuid:grafana-maintainer-sub}}' '{{p0:policy:grafana-viewer}} {{p0:uuid:grafana-viewer-sub}}' > "$alt/identity-realm.json"
+commission < "$w/grafana-policy"
+[[ $("$lib/site-commission" value "$site" grafana-roster) == enrolled && $("$lib/site-commission" value "$site" prometheus-roster) == off ]]
+refuse 'refusing a different' commission < "$w/metrics-owner-only"
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+[[ $(grep -Ec '^grafana(editor|viewer) [a-f0-9-]{36}$' "$site/inputs/identity-realm.json") == 2 ]]
+cp -a "$site" "$w/grafana-restored"; "$lib/site-render" "$w/grafana-restored" "$b" yes; diff -qr "$site" "$w/grafana-restored"
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

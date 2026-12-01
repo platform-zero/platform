@@ -60,7 +60,7 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
 done < "$bundle/inputs.tsv"
-for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-ntfy-templates site-alertmanager-templates site-forgejo-templates site-sogo-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates; do
+for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-ntfy-templates site-alertmanager-templates site-forgejo-templates site-sogo-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates; do
     [[ -d $bundle/$alternate ]] || continue
     [[ ! -L $bundle/$alternate ]]
     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
@@ -68,6 +68,13 @@ for alternate in site-mail-templates site-wiki-templates site-seafile-templates 
     if [[ $alternate == site-sogo-templates ]]; then names=(mail-seed.json mail-users.json sogo-setup.sql sogo.conf); fi
     if [[ $alternate == site-ntfy-templates ]]; then names+=(caddy.json ntfy-config.yml); fi
     if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
+    if [[ $alternate == site-grafana-templates ]]; then
+        names+=(caddy.json)
+        CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/grafana-people" "$here/guest/grafana-people.go"
+        install -D -m 0755 "$work/grafana-people" "$root/usr/libexec/p0/grafana-people"
+        install -D -m 0444 "$here/guest/grafana-handoff.sh" "$root/usr/libexec/p0/grafana-handoff"
+        install -D -m 0444 "$here/tests/qualify-observability.sh" "$root/usr/libexec/p0/grafana-history-source"
+    fi
     if [[ $alternate == site-hub-templates ]]; then names+=(caddy.json jupyterhub-hub-settings.json); fi
     if [[ $alternate == site-mas-templates || $alternate == site-element-templates ]]; then names+=(mas.yaml); fi
     for name in "${names[@]}"; do

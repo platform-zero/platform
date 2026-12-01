@@ -173,6 +173,8 @@ internal object GuestIngressInputs {
     /** Explicit roster alternatives: keep every TLS/proxy/subject guard and every other host intact. */
     fun ntfyRoster(base: String): String = scopedRoster(base, "ntfy.p0.home.arpa", "admins|operators", "ntfy_permitted", "ntfyweb")
 
+    fun grafanaRoster(base: String): String = scopedRoster(base, "grafana.p0.home.arpa", "admins|operators", "permitted", "grafana-web")
+
     fun filesRoster(base: String): String = scopedRoster(base, "files.p0.home.arpa", "admins|operators|users", "permitted", "files-web")
 
     internal const val hubProof = "{{p0:hex:hub-roster-edge-proof}}"
