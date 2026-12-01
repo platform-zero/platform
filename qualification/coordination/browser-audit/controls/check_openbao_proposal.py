@@ -1,4 +1,4 @@
-"""Check the OpenBao WEB proposal on temporary copies of public source only."""
+"""Check the integrated OpenBao WEB adapter on temporary copies of public source only."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,7 +7,6 @@ import tempfile
 
 CONTROLS = Path(__file__).resolve().parent
 RUNNERS = CONTROLS.parents[2] / 'runners'
-PATCH = CONTROLS.parent / 'proposals/openbao.patch'
 
 
 def main():
@@ -18,8 +17,6 @@ def main():
         for name in ('keykeeper_bao.py', 'test_keykeeper_bao.py', 'portable_site.py', 'd05_identity_common.py'):
             shutil.copyfile(RUNNERS / name, runners / name)
         shutil.copyfile(CONTROLS / 'openbao_ui.py', runners / 'openbao_ui.py')
-        for flags in (['--check'], []):
-            subprocess.run(['git', 'apply', *flags, str(PATCH)], cwd=root, check=True)
         # Isolated interpreter: use only the copied reader and synthetic fixtures.
         subprocess.run([sys.executable, '-IB', '-c',
                         "import sys, unittest; sys.path.insert(0, '.'); unittest.main(module=None)",
