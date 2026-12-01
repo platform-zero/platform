@@ -1,4 +1,4 @@
-"""Only run in the disposable patched source copy. No VM, network, real identity or receipts."""
+"""Run on committed source in the isolated source check. No VM, network or real identity."""
 import base64
 from contextlib import contextmanager, redirect_stdout
 import io
@@ -38,8 +38,6 @@ class Box:
         msg=b'From: p0verify@p0.home.arpa\nTo: '+a['email'].encode()+b'\nContent-Type: text/plain\n\nhttps://auth.p0.home.arpa/realms/p0v3/login-actions/action-token?key=dummy.'+claim+b'.dummy\n'
         return ('OK',[b'1 (RFC822.SIZE %d)'%len(msg)]) if args[1]=='(RFC822.SIZE)' else ('OK',[(b'1',msg)])
 
-@unittest.skipUnless('alerts' in transport.policy.__kwdefaults__ if transport.policy.__kwdefaults__ else False,
-                     'run check_alertmanager_source.sh in a disposable patched source copy')
 class Host(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup); self.tmp=Path(self.tmp.name)

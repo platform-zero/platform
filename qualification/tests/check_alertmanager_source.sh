@@ -1,6 +1,6 @@
 #!/bin/bash
-# Reconstruct the proposed integration without touching this worktree or invoking
-# a live dispatcher. Tests consume only throwaway synthetic source/IO.
+# Review the committed integration without invoking a live dispatcher.
+# Tests use a disposable source copy and synthetic external I/O.
 set -euo pipefail
 repo=$(git rev-parse --show-toplevel); cd "$repo"
 scratch=$(mktemp -d); trap 'rm -rf -- "$scratch"' EXIT
