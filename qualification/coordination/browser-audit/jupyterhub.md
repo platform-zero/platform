@@ -8,6 +8,14 @@ The default settings still select the closed human authenticator. Only a new, ex
 
 No boot, verified mail, original login, active-worker denial, Lab save, recovery or qualification receipt. Do not enable v2 until the stock active-worker and Lab request sequence are established and the exact image is independently reviewed. The historical proposals below describe earlier revisions, not commands to apply to the current tree.
 
+### Pinned Lab 4.6.4 request review — no live admission
+
+Read the installed Lab bundle from the selected worker OCI, verifying the manifest, config, compressed layers and uncompressed diff IDs. `opt/conda/share/jupyter/lab/static/jlab_core.2320aca330a6fa6c.js` SHA-256 `aa8f2027833a206238d836f2de23968eca97721cb338a9c8a6cd46cf87c31ba5`. This was source readback only; no server, held QCOW2, site or browser was opened.
+
+- Rename sends one contents PATCH with `{path}`. Lab's document context then updates the existing session with separate `{id,path}` and `{id,name}` PATCHes as needed; the session ID is in both the URL and body. The old fence required a path and did not allow `id`. The revised fence admits at most one of each stock update, only for the original session and journaled new name, after the contents request. It still rejects other sessions, kernel/type changes, combined updates, retries, and all recovery writes. Eight Node controls passed; no live save is claimed.
+- Lab can start a kernel when opening a normal editable notebook. The installed file browser has **Open With → Notebook (no kernel)**, whose preferences disable start and reuse. This is a stock candidate for reopening, not proof of recovery: the document context still checks checkpoints, and creates one if the document is writable and none exists. A save also creates a checkpoint. The current proposal does not admit those checkpoint requests. Before v2, either prove a stock read-only reopen, or scope any required INSTALL checkpoint writes to the original document with their own journal and prove that the original checkpoint remains present on reboot/restore. Recovery must not create, write, or start a session. Verify actual browser ordering and selectors before relying on them.
+- A valid Hub session does not imply a target-worker cookie. Stock worker OAuth can intervene before scope refusal; the old direct-403-plus-Hub-widget requirement remains unverified. Require the same signed subject, exact active worker/document, and a native authorization refusal; neither an intermediate login redirect nor a generic error counts. No denial rule was relaxed.
+
 ### Earlier scoped artifact review — no appliance admission
 
 The earlier nine-fragment baseline compiled with 20 services and eight initializers. It had private mail but no HUB1 renderer. No image or site was started for that review.

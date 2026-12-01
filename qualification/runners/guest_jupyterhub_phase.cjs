@@ -90,8 +90,18 @@ function writeFence(role,phase,name,spent,created) {
     if(role!=='alice' || phase!=='install')return false;
     const root='/user/alice/api/contents';
     if(p===root && method==='POST'){const v=JSON.parse(body);return v.type==='notebook' && Object.keys(v).every(k=>['type','ext'].includes(k)) && (!v.ext || v.ext==='.ipynb') && once('create');}
-    if(created.path && (p===root+'/'+created.path || (created.session && p==='/user/alice/api/sessions/'+created.session)) && method==='PATCH'){
-      const m=JSON.parse(body);return Object.keys(m).every(k=>['path','name','type'].includes(k)) && m.path===name && (!m.name || m.name===name) && (!m.type || m.type==='notebook') && once('rename',p);
+    if(created.path && method==='PATCH' && p===root+'/'+created.path){
+      const m=JSON.parse(body);return Object.keys(m).length===1 && m.path===name && once('rename',p);
+    }
+    if(created.path && created.session && method==='PATCH' && p==='/user/alice/api/sessions/'+created.session){
+      // Lab 4.6.4 issues separate setPath and setName updates, each carrying
+      // the session ID in its request body as well as the URL. Neither grants
+      // authority to change kernel/type or target another session.
+      const m=JSON.parse(body), fields=Object.keys(m);
+      if(!sent.has(root+'/'+created.path) || fields.length!==2 || m.id!==created.session)return false;
+      if(m.path===name)return once('rename',p+':path');
+      if(m.name===name)return once('rename',p+':name');
+      return false;
     }
     if(p===root+'/'+name && method==='PUT'){if(!spent.has('save'))return false;const m=JSON.parse(body);
       if(m.type!=='notebook' || m.format!=='json' || !m.content)return false;rec.cell(m.content);return once('save');}

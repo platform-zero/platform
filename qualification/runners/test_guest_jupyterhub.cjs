@@ -52,6 +52,27 @@ test('spawn, exact new-file rename, save and stop are not free or repeatable req
   spent.add('stop-alice');assert.equal(tryIt(p,'DELETE'),true);assert.equal(tryIt(p,'DELETE'),false);
 });
 
+test('Lab 4.6.4 rename has one contents PATCH and distinct original session path/name PATCHes',()=>{
+  const filename='Untitled.ipynb', id='00000000-0000-4000-8000-000000000001';
+  const content='/user/alice/api/contents/'+filename, session='/user/alice/api/sessions/';
+  const created={path:filename,session:id}, spent=new Set(['rename']);
+  for(const order of [['path','name'],['name','path']]){
+    const writes=phase.writeFence('alice','install',name,spent,created);
+    const send=(p,data)=>writes(new URL(rec.origin+p),'PATCH',JSON.stringify(data));
+    assert.equal(send(session+id,{id,path:name}),false);
+    assert.equal(send(content,{path:name,type:'notebook'}),false);
+    assert.equal(send(content,{path:name}),true);
+    for(const data of [{path:name},{id:'wrong',path:name},{id,name,path:name},{id,type:'notebook'},{id,kernel:{name:'python3'}},{id,name:'foreign.ipynb'}])
+      assert.equal(send(session+id,data),false);
+    assert.equal(send(session+id+'2',{id,path:name}),false);
+    for(const field of order){
+      const data={id,[field]:name};assert.equal(send(session+id,data),true);assert.equal(send(session+id,data),false);
+    }
+  }
+  const recovery=phase.writeFence('alice','restore',name,spent,created);
+  for(const p of [content,session+id])assert.equal(recovery(new URL(rec.origin+p),'PATCH',JSON.stringify({id,path:name})),false);
+});
+
 test('armed native form permits its sole main-document submit; recovery cannot enroll or redeem',()=>{
   const g=formGate('restore'), u=new URL(entry);
   assert.equal(g.policy(u,'POST','Document',true),false);g.armLogin('bob',entry);
