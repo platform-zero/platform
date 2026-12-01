@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -40,6 +41,35 @@ class Review(unittest.TestCase):
             b'forgejo-roster=owner-collaborator-nonmember',
             b'owner-mail=private-delivery\ngrafana-maintainer=grafanaeditor\ngrafana-viewer=grafanareader'))
 
+    def test_qbittorrent_review_requires_explicit_nonacceptance(self):
+        self.review('qbittorrent', 'qBittorrent', POLICY.replace(b'FORGEJO1', b'QBITTORRENT1').replace(
+            b'forgejo-roster=owner-collaborator-nonmember',
+            b'owner-mail=private-delivery\nqbt-fixture=temporary-private-original-v1'))
+
+    def test_qbittorrent_immutable_media_checks_policy_and_config_id(self):
+        image_dir = Q.parent/'image'
+        with patch.object(sys, 'path', [str(image_dir), *sys.path]):
+            tr = runpy.run_path(str(image_dir/'test-private-browser-transport.py'))
+        media = tr['qbittorrent_review_site_policy']
+        env = media.__globals__
+        expected = b'owner-email\nowner-login\nqbt-legal\nqbt-private-peer\n'
+        oci = b'qbittorrent.oci\td4f0b8622da58717c2baa61cc05e3d597b72032121a2cba9af29f0e334461346\n'
+        table = json.dumps({'partitiontable': {'label':'gpt','sectorsize':512,'partitions':[
+            {'start':2048,'type':'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'}]}}).encode()
+        with tempfile.TemporaryDirectory(dir='/var/tmp') as tmp:
+            base=Path(tmp); image=base/'immutable'; image.write_bytes(b'model'); image.chmod(0o400)
+            for fields, pin, valid in ((expected,oci,True), (expected.replace(b'qbt-private-peer\n',b''),oci,False),
+                                       (expected,oci+oci,False), (expected,oci.replace(b'd4f0',b'0000'),False)):
+                def local(args, *_, **kw):
+                    if args[0]=='/usr/sbin/sfdisk':return table
+                    if args[0]=='unsquashfs':return fields if args[-1].endswith('site-policy.list') else pin
+                    self.assertIn(args[0],('qemu-img','mcopy'))
+                with patch.dict(env,standalone_image=lambda _: {'virtual-size':1},quiet=local):
+                    if valid:self.assertEqual(media(image,base),sha(expected))
+                    else:
+                        with self.assertRaises(tr['TransportError']):media(image,base)
+                self.assertEqual(list(base.iterdir()),[image])
+
     def review(self, service, label, original):
         with tempfile.TemporaryDirectory(dir='/var/tmp') as tmp:
             top = Path(tmp); root = top/'new'; image = top/'image'; browser = top/'browser'; policy = top/'policy'
@@ -55,10 +85,10 @@ class Review(unittest.TestCase):
                 row, = (r for r in doc['applianceCases'] if r['adapter'] == 'runners/guest_prometheus_case.py')
                 legacy, = (r for r in doc['cases'] if r['adapter'] == 'runners/prometheus-browser.py')
                 self.assertEqual(legacy['url'], 'https://metrics.datamancy.net/')
-            elif service == 'grafana':
-                row, = (r for r in doc['applianceCases'] if r['serviceId'] == 'grafana')
-                legacy, = (r for r in doc['cases'] if r['adapter'] == 'runners/grafana-browser.py')
-                self.assertEqual(legacy['url'], 'https://grafana.datamancy.net/')
+            elif service in ('grafana','qbittorrent'):
+                row, = (r for r in doc['applianceCases'] if r['serviceId'] == service)
+                legacy, = (r for r in doc['cases'] if r['adapter'] == f'runners/{service}-browser.py')
+                self.assertEqual(legacy['url'], 'https://torrents.datamancy.net/' if service=='qbittorrent' else 'https://grafana.datamancy.net/')
             else:
                 row, = (r for r in doc['cases'] if r['adapter'] == f'runners/{service}-browser.py')
             files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
@@ -83,7 +113,11 @@ class Review(unittest.TestCase):
                     def no_launch(*a, **kw):
                         calls.append('launch')
                         raise AssertionError('no launch in review')
-                    doc.update(owner_only_site_policy=readback, launch=no_launch)
+                    def qbt_readback(medium, scratch):
+                        self.assertEqual(service, 'qbittorrent')
+                        readback(medium, scratch)
+                    doc.update(owner_only_site_policy=readback if service!='qbittorrent' else no_launch,
+                               qbittorrent_review_site_policy=qbt_readback, launch=no_launch)
                 return doc
 
             with patch.object(runpy, 'run_path', source), patch.object(shutil, 'disk_usage', return_value=SimpleNamespace(free=1<<40)):
@@ -108,6 +142,9 @@ class Review(unittest.TestCase):
                 with self.assertRaises(ValueError): entry(['--check-appliance-browser', *bad_pin, '--no-effects'])
                 bad_policies = [original.replace(b'not-accepted', b'accept-notice'), original+b'owner-mail=private-delivery\n',
                                 b'P0-COMMISSION-V1\n'+original.split(b'\n',1)[1]]
+                if service == 'qbittorrent':
+                    bad_policies += [original.replace(b'qbt-fixture=temporary-private-original-v1\n', b''),
+                                     original.replace(b'temporary-private-original-v1', b'unknown')]
                 if service == 'grafana':
                     bad_policies += [original.replace(b'grafanareader', bad) for bad in (b'grafanaeditor', b'labowner', b'admin', b'')]
                 for changed in bad_policies:

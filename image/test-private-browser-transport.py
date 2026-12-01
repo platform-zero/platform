@@ -1268,10 +1268,20 @@ def standalone_image(image):
 
 
 def owner_only_site_policy(image, scratch, *, seafile=False):
+    """Read the owner-only policy from canonical live media."""
+    return _image_site_policy(image, scratch, seafile=seafile)
+
+
+def qbittorrent_review_site_policy(image, scratch):
+    """Offline profile readback is not approval or legal consent."""
+    return _image_site_policy(image, scratch, qbt_review=True)
+
+
+def _image_site_policy(image, scratch, *, seafile=False, qbt_review=False):
     """Read selected policy from canonical live media, without booting or mounting it."""
     info = standalone_image(image)
     require(image.stat().st_mode & 0o222 == 0 and 0 < info['virtual-size'] <= (8 if seafile else 5) * 1024**3,
-            'owner-only policy requires a read-only small canonical image')
+            'site policy requires a read-only small canonical image')
     before = file_identity(image)
     with tempfile.TemporaryDirectory(dir=scratch, prefix='.site-policy-') as temp:
         raw, squash = (Path(temp) / name for name in ('image.raw', 'root.squashfs'))
@@ -1282,7 +1292,7 @@ def owner_only_site_policy(image, scratch, *, seafile=False):
         parts = table['partitions']
         require(table['label'] == 'gpt' and table['sectorsize'] == 512 and len(parts) in (1, 2) and
                 parts[0]['start'] == 2048 and parts[0]['type'] == 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B',
-                'owner-only policy requires canonical GPT live media')
+                'site policy requires canonical GPT live media')
         if len(parts) == 1:
             quiet(['mcopy', '-i', f'{raw}@@1048576', '::/live/filesystem.squashfs', squash],
                   'cannot read canonical FAT live root', timeout=120)
@@ -1305,7 +1315,16 @@ def owner_only_site_policy(image, scratch, *, seafile=False):
                     'unexpected image V4 template')
         data = quiet(['unsquashfs', '-cat', squash, 'usr/share/p0/site-policy.list'],
                      'cannot read image-bound site policy', capture=True)
-        require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
+        if qbt_review:
+            require(data == b'owner-email\nowner-login\nqbt-legal\nqbt-private-peer\n',
+                    'missing scoped qBittorrent peer and legal policy')
+            inventory = quiet(['unsquashfs','-cat',squash,'usr/share/p0/images.tsv'],
+                              'cannot read image-bound qBittorrent pin', capture=True)
+            rows = [line for line in inventory.splitlines() if line.startswith(b'qbittorrent.oci\t')]
+            require(rows == [b'qbittorrent.oci\td4f0b8622da58717c2baa61cc05e3d597b72032121a2cba9af29f0e334461346'],
+                    'unexpected qBittorrent OCI config ID')
+        else:
+            require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
     require(file_identity(image) == before, 'release image changed during site policy readback')
     return sha(data)
 
@@ -1323,8 +1342,8 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
-    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus','grafana')) and
-            (case is None or case.binding['case']!='grafana--workflow--web--browser'), 'Scoped browser live admission held')
+    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus','grafana','qbittorrent')) and
+            (case is None or case.binding['case'] not in ('grafana--workflow--web--browser','qbittorrent--workflow--web--browser')), 'Scoped browser live admission held')
     image = args.image.resolve(strict=True)
     work = args.run.parent.resolve(strict=True) / args.run.name
     browser = args.browser.resolve(strict=True)

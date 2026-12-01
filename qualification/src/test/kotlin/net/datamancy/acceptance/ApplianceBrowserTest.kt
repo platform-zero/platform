@@ -84,6 +84,22 @@ class ApplianceBrowserTest {
         assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
     }
 
+    @Test fun `qBittorrent review pins only the appliance row and never launches`() {
+        val id = "qbittorrent--workflow--web--browser"
+        val full = Coverage.manifest(manifest)
+        val row = Coverage.applianceBrowser(full, id)
+        assertEquals("runners/guest_qbittorrent_case.py", row.adapter)
+        assertEquals("https://qbittorrent.p0.home.arpa/", row.url)
+        assertEquals("https://torrents.datamancy.net/", full.cases.single { it.evidenceKey() == id }.url)
+        assertTrue(Coverage.helperGaps(row, manifest.parent.parent).isEmpty())
+        assertFails { Coverage.applianceBrowser(full.copy(applianceCases = listOf(row.copy(
+            runnerFiles = row.runnerFiles - "runners/qbittorrent_fixture.py"))), id) }
+        val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/policy")
+        assertEquals(listOf("--check-appliance-browser", id),
+            QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args + "--no-effects").subList(3, 5))
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
+    }
+
     @Test fun `SOGo keeps the original native browser closure check-only`() {
         val id = "sogo--workflow--web--browser"
         val full = Coverage.manifest(manifest)

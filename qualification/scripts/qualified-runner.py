@@ -374,11 +374,14 @@ def appliance_browser(args):
                 'sogo--workflow--web--browser': ('sogo', 'groupware'),
                 'prometheus--workflow--web--browser': ('prometheus', 'prometheus'),
                 'grafana--workflow--web--browser': ('grafana', 'grafana'),
+                'qbittorrent--workflow--web--browser': ('qbittorrent', 'qbittorrent'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
     native_review = key in ('forgejo--workflow--web--browser', 'sogo--workflow--web--browser')
     prometheus = key == 'prometheus--workflow--web--browser'
     grafana = key == 'grafana--workflow--web--browser'
-    require(not (native_review or prometheus or grafana) or mode == '--check-appliance-browser', 'Scoped browser live admission held')
+    qbt = key == 'qbittorrent--workflow--web--browser'
+    dedicated = prometheus or grafana or qbt
+    require(not (native_review or dedicated) or mode == '--check-appliance-browser', 'Scoped browser live admission held')
     owner_only = notice == '-'
     files_v4 = key == 'seafile--workflow--web--browser'
     require(key in selected and (not files_v4 or owner_only) and mode in ('--check-appliance-browser', '--execute-appliance-browser') and
@@ -396,14 +399,15 @@ def appliance_browser(args):
     raw = manifest.read_bytes()
     require(digest(raw) == manifest_pin, 'Manifest changed')
     doc = json.loads(raw)
-    pool = doc.get('applianceCases', []) if prometheus or grafana else doc['cases'] + doc.get('applianceCases', [])
+    pool = doc.get('applianceCases', []) if dedicated else doc['cases'] + doc.get('applianceCases', [])
     rows = [r for r in pool if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
             (service, 'workflow', 'WEB', 'BROWSER')]
     require(doc['schemaVersion'] == 2 and len(rows) == 1, 'Missing or ambiguous browser case')
     row = rows[0]
     base = {'browser-workflow', 'browser-authorization-denial'}
-    adapter = f'guest_{service}_case.py' if prometheus or grafana else service + '-browser.py'
-    origin = {'wikijs': 'https://wiki.p0.home.arpa/', 'prometheus': 'https://prometheus.p0.home.arpa/', 'grafana': 'https://grafana.p0.home.arpa/'}.get(service, f'https://{selector}.datamancy.net/')
+    adapter = f'guest_{service}_case.py' if dedicated else service + '-browser.py'
+    origin = f'https://{service}.p0.home.arpa/' if dedicated else (
+        'https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/')
     require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'] == 'runners/' + adapter and
             row['url'] == origin and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
             set(row['assertions']) == base and set(row['restoreAssertions']) == base |
@@ -431,6 +435,10 @@ def appliance_browser(args):
                     'guest_grafana_supervisor.py','guest_grafana_policy.py','guest_grafana_host.py'] + [
             'guest_seafile_' + n + '.cjs' for n in ('ui','contract','identity','phase')] + [
             'guest_grafana_' + n + '.cjs' for n in ('driver','contract','phase','gate')]
+    if qbt:
+        helpers += ['qbittorrent_host.py','qbittorrent_fixture.py','qbittorrent-native.py','a12_private.py',
+                    'qbittorrent_guest_ui.py','qbittorrent_driver.cjs','guest_qbittorrent.cjs','guest_owner_mail.py',
+                    'guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.py','guest_searxng.cjs']
     if files_v4:
         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
                     'guest_seafile_host.py','guest_seafile_identity.py'] + ['guest_seafile_'+name+'.cjs' for name in

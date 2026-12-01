@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': 'fe2db8a17065fcaf89cbfc31a63e8e14cd574b47b97a5d7388e48e40c3f30ecb',
+    'test-private-browser-transport.py': '2e353f33f1c1cdf0c14c7fab4549461bb84724e3da67376dccd4bc0241b40dd0',
     'tests/private-browser-transport.sh': 'a5f4d04eec2f4e9f4bbcd70d573e4866a37abc97c7af1e098825a08c66af9c90',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
@@ -36,11 +36,13 @@ FORGEJO = 'forgejo--workflow--web--browser'
 SOGO = 'sogo--workflow--web--browser'
 PROMETHEUS = 'prometheus--workflow--web--browser'
 GRAFANA = 'grafana--workflow--web--browser'
+QBT = 'qbittorrent--workflow--web--browser'
+QBT_ACTOR_SHA = '20835271402963e5fc919f06af938f5a817121df4e0a5db6dbe24d3e405cfb6d'
 # Offline review candidate only. This pin confers no live admission.
 GRAFANA_REVIEW_IMAGE = '2e58a313cc8e646dbec85684ab9227e83a4043705f15cc3c071cbc69a80f4ca2'
 # No admitted image/compiled route pair. No environment or command line override.
 NTFY_REVIEWED_ROUTES = {}
-ORIGINS = {GRAFANA: 'https://grafana.p0.home.arpa/', PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ORIGINS = {QBT: 'https://qbittorrent.p0.home.arpa/', GRAFANA: 'https://grafana.p0.home.arpa/', PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -255,6 +257,7 @@ def scoped_review_policy(path, case, grafana_actors=None):
         FORGEJO: ('FORGEJO1', 'forgejo-roster=owner-collaborator-nonmember'),
         SOGO: ('SOGO1', 'sogo=private-drafts'),
         PROMETHEUS: ('PROMETHEUS-V1', 'owner-mail=private-delivery'),
+        QBT: ('QBITTORRENT1', 'owner-mail=private-delivery\nqbt-fixture=temporary-private-original-v1'),
     }
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         st = os.fstat(stream.fileno())
@@ -279,7 +282,7 @@ def scoped_review_policy(path, case, grafana_actors=None):
 def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actors=None):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
-    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana'}.get(binding['case'])
+    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent'}.get(binding['case'])
     if scoped_review:
         admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
     if binding['case'] == GRAFANA:
@@ -314,6 +317,9 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
 
     def verify():
         verify_case()
+        if binding['case'] == QBT:
+            actor = image_dir / 'tests/qbittorrent-actor.py'
+            need(actor.resolve() == actor and file_sha(actor) == QBT_ACTOR_SHA)
         need(all((image_dir / n).resolve() == image_dir / n and file_sha(image_dir / n) == pin
                  for n, pin in HOST_CODE.items()))
         admission(playwright_tree(module) == PW_TREE, 'Playwright distribution')
@@ -335,7 +341,10 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if scoped_review:
         # No worker import, custody, allocation, or phase invocation in this source check.
         policy_pin = scoped_review_policy(notice, binding['case'], grafana_actors)
-        tr['owner_only_site_policy'](image, root.parent)
+        if binding['case'] == QBT:
+            tr['qbittorrent_review_site_policy'](image, root.parent)
+        else:
+            tr['owner_only_site_policy'](image, root.parent)
         verify()
         admission(file_sha(image) == binding['imageSha256'] and scoped_review_policy(notice, binding['case'], grafana_actors) == policy_pin,
                   scoped_review + ' review inputs changed')

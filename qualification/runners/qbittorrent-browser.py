@@ -133,12 +133,7 @@ def execute(request):
     return a.complete(request,oracle, {'originalTorrentName':oracle['originalTorrentName'],
         'unauthenticatedUIDenied':True,'completedProgressVisible':True},'qbittorrent-browser')
 
-def execute_appliance_browser(binding,row,paths,verify,save,check_only):
-    import runpy
-    a.require(binding['case']=='qbittorrent--workflow--web--browser' and
-              row['url']=='https://torrents.datamancy.net/', 'Unexpected historical case selector')
-    verify()
-    runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](
-        binding,row,paths,verify,save,check_only)
+def execute_appliance_browser(*args):
+    raise ValueError('Legacy qBittorrent adapter cannot select an appliance run')
 
 if __name__ == '__main__': a.cli(execute)
