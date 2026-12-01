@@ -5,7 +5,7 @@ import json
 import tarfile
 import unittest
 
-from check_donetick_oci import compare, CONFIG, MANIFEST
+from check_donetick_oci import compare, inventory_review, CONFIG, MANIFEST
 
 
 def fixture(corrupt=None):
@@ -45,6 +45,19 @@ def fixture(corrupt=None):
 
 
 class Controls(unittest.TestCase):
+    def test_inventory_only_distinguishes_final_base_from_built_output(self):
+        _, _, record = fixture()
+        ref = 'docker.io/donetick/donetick@' + record['selectedManifestDigest']
+        record.update(product='donetick', pinnedImage=ref)
+        recipe = f'FROM build AS build\nFROM {ref}\nCOPY --from=build /donetick /donetick\n'
+        reviewed = inventory_review(record, recipe)
+        self.assertTrue(reviewed['matchesRecipeFinalBase'])
+        self.assertFalse(reviewed['localPatchedOutputEstablished'])
+        self.assertFalse(reviewed['liveAdmission'])
+        for altered in (recipe.replace(ref, 'docker.io/donetick/donetick:latest'), recipe.replace('COPY --from=build', 'RUN')):
+            with self.assertRaises(ValueError): inventory_review(record, altered)
+        with self.assertRaises(ValueError): inventory_review(dict(record,pinnedImage='foreign:latest'), recipe)
+
     def test_metadata_chain_without_layer_reads(self):
         stream, table, record = fixture()
         self.assertEqual(compare(stream, table, record)['manifest'], record['selectedManifestDigest'])

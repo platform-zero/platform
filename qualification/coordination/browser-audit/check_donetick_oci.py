@@ -84,17 +84,36 @@ def compare(stream, table, record):
             'configHasRevisionLabel': 'org.opencontainers.image.revision' in config['config'].get('Labels', {})}
 
 
+def inventory_review(record, recipe):
+    """Review the committed declarations, not the selected OCI bytes or an image."""
+    manifest, config = record['selectedManifestDigest'], record['imageId']
+    require(record['product'] == 'donetick' and (record['os'],record['architecture']) == ('linux','amd64') and
+            re.fullmatch('sha256:' + HEX,manifest) and re.fullmatch(HEX,config), 'foreign DoneTick release record')
+    selected = 'docker.io/donetick/donetick@' + manifest
+    require(record['pinnedImage'] == selected, 'inventory reference disagrees with manifest')
+    stages = re.split(r'^FROM\s+', recipe, flags=re.MULTILINE)
+    require(len(stages)>1 and stages[-1].split()[0] == selected,
+            'selected upstream manifest no longer matches the local recipe final base')
+    require(re.search(r'^COPY --from=build /donetick /donetick$', stages[-1], re.M),
+            'expected a distinct final-stage binary replacement')
+    return {'manifest':manifest,'config':'sha256:'+config,'platform':'linux/amd64',
+            'matchesRecipeFinalBase':True,'localPatchedOutputEstablished':False,'liveAdmission':False}
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('bundle', type=Path, help='canonical absolute public bundle directory')
-    bundle = parser.parse_args().bundle
+    parser.add_argument('bundle', nargs='?', type=Path, help='canonical absolute public bundle directory')
+    parser.add_argument('--inventory-only', action='store_true', help='read only committed inventory and recipe; never open media')
+    args = parser.parse_args()
+    if args.inventory_only == (args.bundle is not None):
+        parser.error('choose exactly one bundle or --inventory-only')
     inventory = json.loads(public_file(INVENTORY, 1 << 20).read_bytes())
     record, = (r for r in inventory['images'] if r['product'] == 'donetick')
-    table = public_file(bundle / 'images.tsv', 65536).read_text(encoding='ascii')
-    with public_file(bundle / 'images/donetick.oci', 128 << 20).open('rb', buffering=0) as stream:
-        result = compare(stream, table, record)
-    # Compare the digest on the final FROM, not a revision string in a build stage.
-    stages = re.findall(r'^FROM (\S+)', public_file(RECIPE, 65536).read_text(), re.MULTILINE)
-    require(stages and stages[-1] == 'docker.io/donetick/donetick@' + result['manifest'],
-            'selected upstream manifest no longer matches the local recipe final base')
-    print(json.dumps({**result, 'matchesRecipeFinalBase': True}, sort_keys=True))
+    review = inventory_review(record, public_file(RECIPE, 65536).read_text())
+    if args.inventory_only:
+        result = {**review,'grade':'inventory declarations only','archiveOpened':False}
+    else:
+        table = public_file(args.bundle / 'images.tsv', 65536).read_text(encoding='ascii')
+        with public_file(args.bundle / 'images/donetick.oci', 128 << 20).open('rb', buffering=0) as stream:
+            result = {**review,**compare(stream, table, record),'archiveOpened':True}
+    print(json.dumps(result, sort_keys=True))
