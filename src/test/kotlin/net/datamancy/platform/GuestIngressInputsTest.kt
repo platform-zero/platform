@@ -96,6 +96,22 @@ class GuestIngressInputsTest {
         assertEquals(8080, frontend.readinessHttpPort); assertEquals("/healthz", frontend.readinessHttpPath)
     }
 
+    @Test fun keycloakSelectionDoesNotNeedTheUnselectedFinancePeer() {
+        val products = setOf("caddy", "keycloak", "postgres", "opensearch", "keycloak-auth-gateway", "valkey")
+        val selection = full().filter { it.product in products }
+        assertEquals(products, selection.map { it.product }.toSet())
+        val guest = Json.parseToJsonElement(GuestIngressInputs.forSelection(GuestIngressWiring.project(selection))
+            .getValue("caddy.json")).jsonObject
+        val routes = guest.obj("apps").obj("http").obj("servers").values.single().jsonObject
+            .getValue("routes").jsonArray
+        val issuer = routes.map { it.jsonObject }.single { route ->
+            route["match"]?.jsonArray?.singleOrNull()?.jsonObject?.get("host") ==
+                JsonArray(listOf(JsonPrimitive("auth.${GuestIdentitySiteInputs.ZONE}")))
+        }
+        assertEquals(setOf("keycloak:8443"), dialed(issuer))
+        assertFalse("firefly" in guest.toString())
+    }
+
     @Test fun keycloakProxyKeepsPublicHttpAuthorityAndPrivateTlsIdentity() {
         val proxy = nodes(site("auth")).single { it["handler"] == JsonPrimitive("reverse_proxy") }
         assertEquals(setOf("keycloak:8443"), dialed(proxy))

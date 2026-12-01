@@ -168,6 +168,28 @@ class Lifecycle(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertNotIn(b'do-not-echo', proc.stdout + proc.stderr)
 
+    def test_owner_only_policy_is_bound_to_the_live_image_and_never_grants_consent(self):
+        image = self.work / 'release.qcow2'
+        image.write_bytes(b'synthetic')
+        image.chmod(0o400)
+        self.assertIn(b'qbittorrent=not-accepted\n', tr.policy(None))
+        self.assertIn(b'owner-mail=private-delivery\n', tr.policy(None, owner_mail=True))
+        with self.assertRaisesRegex(tr.TransportError, 'mixed product notice choices'):
+            tr.policy(None, consent=True)
+        table = {'partitiontable': {'label': 'gpt', 'sectorsize': 512, 'partitions': [
+            {'start': 2048, 'type': 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'}]}}
+        good = b'owner-email\nowner-login\n'
+        with patch.object(tr, 'standalone_image', return_value={'virtual-size': 2 * 1024**3}), \
+                patch.object(tr, 'quiet') as command:
+            for extra in (b'', b'qbt-legal\n', b'planka-terms\n'):
+                command.side_effect = [None, json.dumps(table).encode(), None, good + extra]
+                if extra:
+                    with self.assertRaisesRegex(tr.TransportError, 'does not have owner-only site policy'):
+                        tr.owner_only_site_policy(image, self.work)
+                else:
+                    self.assertEqual(tr.owner_only_site_policy(image, self.work), tr.sha(good))
+                self.assertFalse(list(self.work.glob('.site-policy-*')))
+
     def test_parent_admission_creates_disk_only_for_new_work(self):
         image, browser, notice, run = (self.work / key for key in ('root.qcow2', 'browser', 'notice', 'run'))
         image.write_bytes(b'synthetic')

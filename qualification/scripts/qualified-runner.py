@@ -370,9 +370,12 @@ def appliance_browser(args):
     selected = {'alertmanager--workflow--web--browser': ('alertmanager', 'alerts'), 'ntfy--workflow--web--browser': ('ntfy','ntfy'), 'keycloak--workflow--web--browser': ('keycloak', 'auth'),
                 'searxng--workflow--web--browser': ('searxng', 'search'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
-    require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
-            consent == ('--no-effects' if mode.startswith('--check') else '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else '--accept-disposable-qbt-notice') and
-            key in selected, 'Unsupported case or missing disposable policy choice')
+    owner_only = notice == '-'
+    require(key in selected and mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+            (not owner_only or key in ('keycloak--workflow--web--browser', 'searxng--workflow--web--browser')) and
+            consent == ('--no-effects' if mode.startswith('--check') else '--no-product-notices' if owner_only else
+                        '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else '--accept-disposable-qbt-notice'),
+            'Unsupported case or missing disposable policy choice')
     service, selector = selected[key]
     require(service != 'alertmanager' or mode=='--check-appliance-browser', 'Alertmanager live admission held')
     require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),

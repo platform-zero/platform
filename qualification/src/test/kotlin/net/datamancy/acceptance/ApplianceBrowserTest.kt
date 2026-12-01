@@ -46,6 +46,19 @@ class ApplianceBrowserTest {
         assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, key, false, args + "--use-original-ntfy1-policy") }
     }
 
+    @Test fun `only eligible cases can explicitly decline product notices for a scoped image`() {
+        val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "-")
+        for (id in listOf(key, "searxng--workflow--web--browser")) {
+            assertEquals(args + "--no-product-notices", QualifiedCaseExecutor.applianceBrowserCommand(manifest, id,
+                false, args + "--no-product-notices").drop(7))
+            assertEquals(args + "--no-effects", QualifiedCaseExecutor.applianceBrowserCommand(manifest, id,
+                true, args + "--no-effects").drop(7))
+            assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
+        }
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, "ntfy--workflow--web--browser", false,
+            args + "--use-original-ntfy1-policy") }
+    }
+
     @Test fun `dry admission dispatches the shared runner with manifest and source pins, not a runner command`() {
         val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/notice", "--no-effects")
         val cmd = QualifiedCaseExecutor.applianceBrowserCommand(manifest, key, true, args)

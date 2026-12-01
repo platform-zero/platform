@@ -193,12 +193,16 @@ object QualifiedCaseExecutor {
     /** Select the existing v2 runner/adapter and bind its exact files. This scoped local appliance case
      * neither consumes a historical generation nor writes an activation/whole-phase result. */
     internal fun applianceBrowserCommand(manifestPath: Path, key: String, checkOnly: Boolean, args: List<String>): List<String> {
+        require(args.size == 8)
+        val ownerOnly = args[6] == "-"
+        require(!ownerOnly || key in setOf("keycloak--workflow--web--browser", "searxng--workflow--web--browser"))
         val policyFlag = when {
             checkOnly -> "--no-effects"
+            ownerOnly -> "--no-product-notices"
             key == "ntfy--workflow--web--browser" -> "--use-original-ntfy1-policy"
             else -> "--accept-disposable-qbt-notice"
         }
-        require(args.size == 8 && args.last() == policyFlag)
+        require(args.last() == policyFlag)
         val manifest = manifestPath.toAbsolutePath().normalize()
         val root = manifest.parent.parent
         require(manifest == root.resolve("cases/manifest.json") && manifest.toRealPath() == manifest &&

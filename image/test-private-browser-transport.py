@@ -64,6 +64,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -645,6 +646,13 @@ def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, co
         fields=data.split(b'\n',7)
         require(len(data)<=49152 and len(fields)==8 and fields[:3]==[b'P0-COMMISSION-NTFY1',b'owner-login=labowner',b'owner-email=labowner@p0.invalid'] and fields[3] in (b'qbittorrent=accept-notice',b'qbittorrent=not-accepted') and fields[4:7]==[b'owner-mail=private-delivery',b'ntfy-subscriber=ntfyreader',b'ntfy-visitor=ntfyvisitor'] and fields[7].strip() and all(c=='\n' or c.isprintable() and c not in '<>' for c in fields[7].decode('utf-8')),'original NTFY1 policy required')
         return data
+    if notice is None:
+        require(not (wiki or alerts or consent), 'mixed product notice choices')
+        version, choice = ('V2', 'owner-mail=private-delivery\n') if owner_mail else ('V1', '')
+        # V1/V2 require a nonempty trailing text field. This is a scope statement,
+        # not a Planka notice or the operator's acceptance of any product terms.
+        return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+                'qbittorrent=not-accepted\n' + choice + 'No product notices selected.\n').encode()
     with notice.open('rb') as source:
         content = source.read(2049).decode('utf-8')
     require(len(content.encode()) <= 2048 and content.strip() and
@@ -987,6 +995,32 @@ def standalone_image(image):
                             'cannot inspect release QCOW2', capture=True))
     require('backing-filename' not in info and 'data-file' not in info['format-specific']['data'],
             'expected standalone read-only release QCOW2')
+    return info
+
+
+def owner_only_site_policy(image, scratch):
+    """Read the selected policy from a small canonical FAT/UEFI image, never boot or mount it."""
+    info = standalone_image(image)
+    require(image.stat().st_mode & 0o222 == 0 and 0 < info['virtual-size'] <= 5 * 1024**3,
+            'owner-only policy requires a read-only small canonical image')
+    before = file_identity(image)
+    with tempfile.TemporaryDirectory(dir=scratch, prefix='.site-policy-') as temp:
+        raw, squash = (Path(temp) / name for name in ('image.raw', 'root.squashfs'))
+        quiet(['qemu-img', 'convert', '-m', '1', '-f', 'qcow2', '-O', 'raw', image, raw],
+              'cannot read canonical release media', timeout=120)
+        table = json.loads(quiet(['/usr/sbin/sfdisk', '--json', raw], 'cannot inspect release partition',
+                                 capture=True))['partitiontable']
+        parts = table['partitions']
+        require(table['label'] == 'gpt' and table['sectorsize'] == 512 and len(parts) == 1 and
+                parts[0]['start'] == 2048 and parts[0]['type'] == 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B',
+                'owner-only policy requires canonical FAT live media')
+        quiet(['mcopy', '-i', f'{raw}@@1048576', '::/live/filesystem.squashfs', squash],
+              'cannot read canonical live root', timeout=120)
+        data = quiet(['unsquashfs', '-cat', squash, 'usr/share/p0/site-policy.list'],
+                     'cannot read image-bound site policy', capture=True)
+        require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
+    require(file_identity(image) == before, 'release image changed during site policy readback')
+    return sha(data)
 
 
 def launch(args, command, *, case=None):
@@ -1022,7 +1056,13 @@ def launch(args, command, *, case=None):
         require(case is not None and sha(commission) == case.binding['policySha256'] == args.ntfy_policy_sha256 and
                 not args.accept_disposable_qbt_notice and commission.splitlines()[3] == b'qbittorrent=accept-notice',
                 'original operator policy or selected dependency acceptance missing')
-    else:require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
+    elif args.planka_notice is None:
+        require(case is not None and not args.accept_disposable_qbt_notice and
+                case.binding.get('ownerOnlySitePolicySha256') == sha(b'owner-email\nowner-login\n') and
+                sha(commission) == case.binding['policySha256'] and digest(image) == case.image_sha,
+                'requires image-bound owner-only site policy')
+    else:
+        require(args.accept_disposable_qbt_notice, 'requires explicit acceptance for this disposable site only')
     require(1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 65536 and
             1 <= args.boot_seconds <= 14400 and 1 <= args.runner_seconds <= 14400 and
             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and

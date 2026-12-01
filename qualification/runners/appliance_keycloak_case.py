@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': '4feb7adb3b666190f1b88c77130c2eabec2db6308ce319d623dfb58d71abb5b0',
-    'tests/private-browser-transport.sh': 'ab92fafb5d130e9941b85245a5ac3762ee622a3891adf4620c0bbf63bd716558',
+    'test-private-browser-transport.py': 'd39064df9dc95bc4f00d21cd18606c1ff954ce3b162d077b41669ed24673e9e6',
+    'tests/private-browser-transport.sh': '89a183e311f1ba8e606e6387a46c0647e891ee9d97513ff58b8bda664819a248',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -214,6 +214,10 @@ def execute(binding, row, paths, verify_case, save, check_only):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
     search = binding['case'] == SEARXNG
+    owner_only = notice == Path('-')
+    need(not owner_only or binding['case'] in (KEYCLOAK, SEARXNG))
+    if owner_only:
+        notice, paths = None, paths[:-1]
     wiki = binding['case'] == WIKI
     ntfy=binding['case']==NTFY
     route_pin=None
@@ -254,13 +258,21 @@ def execute(binding, row, paths, verify_case, save, check_only):
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
+    if owner_only:
+        # Bind the absence of product notices to the exact live root, not to a
+        # caller-supplied sidecar or the release selection's name.
+        policy_manifest_pin = tr['owner_only_site_policy'](image, root.parent)
+        admission(file_sha(image) == binding['imageSha256'], 'release image digest after policy readback')
+        binding = dict(binding, ownerOnlySitePolicySha256=policy_manifest_pin)
+    consent = not (ntfy or check_only or owner_only)
     args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or ntfy or alerts), alertmanager=alerts, wikijs=wiki, ntfy=ntfy, route_pin=route_pin,
                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
-                           accept_disposable_qbt_notice=not (ntfy or check_only), playwright_module=module,
+                           accept_disposable_qbt_notice=consent, playwright_module=module,
                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki or ntfy or alerts else 300, cold_seconds=7200,
-                           shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, ntfy, alerts=alerts, consent=not check_only)).hexdigest()
+                           boot_seconds=480 if owner_only else 3000, init_grace_seconds=90 if owner_only else 1200,
+                           runner_seconds=900 if wiki or ntfy or alerts else 300, cold_seconds=1800 if owner_only else 7200,
+                           shutdown_seconds=120 if owner_only else 900, no_issuer_trace=False, settle_within_boot=True)
+    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, ntfy, alerts=alerts, consent=consent)).hexdigest()
     if ntfy: args.ntfy_policy_sha256 = policy_pin
     if alerts: args.alerts_policy_sha256 = policy_pin
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and

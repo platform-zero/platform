@@ -17,10 +17,12 @@ internal object GuestCoreSiteInputs {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Duplicate guest product" }
         val refs = fragments.map { it.id to it.revision }.toSet()
         require(refs.size == fragments.size) { "Duplicate guest fragment reference" }
-        // Bind this ACL only to its four actual consumers, not an old release admission list.
-        val full = ("shared-valkey-acl" to 2) in refs && fragments.filter { "valkey" in it.providers }
-            .map { it.id to it.revision }.toSet() == setOf("private-erpnext" to 1, "private-seafile" to 2,
-                "private-keycloak-auth-gateway" to 1, "private-mastodon-shared-redis-bridge" to 5)
+        val cacheConsumers = fragments.filter { "valkey" in it.providers }.map { it.id to it.revision }.toSet()
+        val reviewed = setOf("private-erpnext" to 1, "private-seafile" to 2,
+            "private-keycloak-auth-gateway" to 1, "private-mastodon-shared-redis-bridge" to 5)
+        if (("shared-valkey-acl" to 2) in refs) {
+            require(reviewed.containsAll(cacheConsumers)) { "Selected Valkey consumer has no reviewed site ACL" }
+        }
         return buildMap {
             for (fragment in fragments.sortedBy { it.product }) {
                 val files = when (Triple(fragment.product, fragment.id, fragment.revision)) {
@@ -33,8 +35,9 @@ internal object GuestCoreSiteInputs {
                     Triple("searxng", "private-searxng", 1) ->
                         SearxngRuntime.guestConfigurationInputs("websearch.$DOMAIN", hex("searxng-secret"))
                     Triple("ntfy", "shared-ntfy", 3) -> CanonicalFreshNtfySource.guestInputs(DOMAIN)
-                    Triple("valkey", "shared-valkey-acl", 2) -> if (full) fullValkeyInputs() else emptyMap()
-                    Triple("mastodon", "private-mastodon-shared-redis-bridge", 5) -> if (full) mapOf(
+                    Triple("valkey", "shared-valkey-acl", 2) -> if (cacheConsumers.isNotEmpty()) valkeyInputs(cacheConsumers) else emptyMap()
+                    Triple("mastodon", "private-mastodon-shared-redis-bridge", 5) -> if (("shared-valkey-acl" to 2) in refs &&
+                        (fragment.id to fragment.revision) in cacheConsumers) mapOf(
                         "mastodon-bridge-frontend.token" to "${hex("valkey-mastodon-front")}\n",
                         "mastodon-bridge-backend.token" to "${hex("valkey-mastodon-back")}\n") else emptyMap()
                     else -> emptyMap()
@@ -50,24 +53,26 @@ internal object GuestCoreSiteInputs {
         }
     }
 
-    private fun fullValkeyInputs(): Map<String, String> {
+    private fun valkeyInputs(consumers: Set<Pair<String, Int>>): Map<String, String> {
         val health = hex("valkey-health")
         val gateway = hex("valkey-gateway")
         // The historical broker renderer validates a concrete hex credential. Render with a
         // non-secret sentinel and replace only its password field in the resulting ACL rule.
         val sentinel = "0".repeat(64)
-        val broker = MastodonRedisBridgeSource.acl(sentinel, MASTODON_GENERATION).let { rule ->
-            val passwordField = ">$sentinel "
-            check(rule.split(passwordField).size == 2)
-            rule.replace(passwordField, ">${hex("valkey-mastodon-back")} ")
-        }
+        val broker = if (("private-mastodon-shared-redis-bridge" to 5) in consumers)
+            MastodonRedisBridgeSource.acl(sentinel, MASTODON_GENERATION).let { rule ->
+                val passwordField = ">$sentinel "
+                check(rule.split(passwordField).size == 2)
+                rule.replace(passwordField, ">${hex("valkey-mastodon-back")} ")
+            } else ""
         return mapOf(
             "valkey.conf" to "bind 0.0.0.0\nprotected-mode yes\nport 6379\ndir /data\nappendonly yes\nappendfsync everysec\naclfile /etc/valkey/users.acl\n",
             "valkey-health.env" to "VALKEY_HEALTH_PASSWORD=$health\n",
             "valkey.acl" to "user default off\nuser health on >$health -@all +ping\n" +
-                CanonicalCachePrincipal("seafile", hex("valkey-seafile")).aclRule() +
-                CanonicalCachePrincipal("erpnext", hex("valkey-erp")).aclRule() +
-                "user auth-gateway on >$gateway ~_p0v3_edge-* -@all +ping +select +get +set +del +exists +eval +evalsha\n" +
+                (if (("private-seafile" to 2) in consumers) CanonicalCachePrincipal("seafile", hex("valkey-seafile")).aclRule() else "") +
+                (if (("private-erpnext" to 1) in consumers) CanonicalCachePrincipal("erpnext", hex("valkey-erp")).aclRule() else "") +
+                (if (("private-keycloak-auth-gateway" to 1) in consumers)
+                    "user auth-gateway on >$gateway ~_p0v3_edge-* -@all +ping +select +get +set +del +exists +eval +evalsha\n" else "") +
                 broker)
     }
 }

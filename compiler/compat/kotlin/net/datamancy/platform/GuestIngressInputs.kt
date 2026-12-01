@@ -64,7 +64,9 @@ internal object GuestIngressInputs {
                 requireNotNull(first.port), first.tlsName != null)
             first
         }
-        requirePeer("firefly-iii", "firefly-native-api", "firefly-web", 8081, false)
+        if (byHost.values.any { it.special == "finance" }) {
+            requirePeer("firefly-iii", "firefly-native-api", "firefly-web", 8081, false)
+        }
 
         val apps = source.obj("apps")
         val http = apps.obj("http")

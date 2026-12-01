@@ -38,12 +38,19 @@ class GuestCoreSiteInputsTest {
         assertTrue(matches.groupBy { it.groupValues[2] }.values.all { slot -> slot.map { it.groupValues[1] }.distinct().size == 1 })
     }
 
-    @Test fun `Valkey templates are full-only and preserve the native consumer scopes`() {
+    @Test fun `Valkey templates preserve the selected native consumer scopes`() {
         assertTrue(GuestCoreSiteInputs.forSelection(selected("pair").values.toList()).isEmpty())
         val full = selected("full").values.toList()
         val inputs = GuestCoreSiteInputs.forSelection(full)
         val partial = GuestCoreSiteInputs.forSelection(full.filterNot { it.product == "seafile" })
-        assertTrue(partial.keys.none { it.startsWith("valkey") })
+        assertEquals(inputs.getValue("valkey.acl").lineSequence().filterNot { it.startsWith("user seafile ") }.joinToString("\n"),
+            partial.getValue("valkey.acl"))
+        val gateway = GuestCoreSiteInputs.forSelection(full.filter { it.product in setOf("valkey", "keycloak-auth-gateway") })
+        val gatewayAcl = gateway.getValue("valkey.acl")
+        assertEquals(listOf("default", "health", "auth-gateway"), gatewayAcl.lineSequence()
+            .filter { it.isNotEmpty() }.map { it.split(' ')[1] }.toList())
+        assertContains(gatewayAcl, ">{{p0:hex:valkey-gateway}} ~_p0v3_edge-*")
+        assertContains(gateway.getValue("auth-gateway.env"), "redis://auth-gateway:{{p0:hex:valkey-gateway}}@valkey:6379/2")
         assertContains(inputs.getValue("valkey.conf"), "aclfile /etc/valkey/users.acl\n")
         val acl = inputs.getValue("valkey.acl")
         assertEquals(listOf("default", "health", "seafile", "erpnext", "auth-gateway", "mastodon-bridge"),

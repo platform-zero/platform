@@ -21,11 +21,25 @@ Paths to artifacts and the new directory must be canonical and absolute. Supply 
 
 ## Execution boundary
 
-For an authorized disposable run only, change `check-appliance-browser-case` to `execute-appliance-browser-case` and `--no-effects` to `--accept-disposable-qbt-notice`. The outer local owner creates and fsyncs an exclusive intent before provisioning the new no-NIC site. There is no argument for an existing site, result, operator credential or issuer. The private `vm/` subdirectory holds the original disposable credentials and disks: **do not archive that directory as public evidence**.
+For an authorized disposable run on a selection requiring product notices, change `check-appliance-browser-case` to `execute-appliance-browser-case` and `--no-effects` to `--accept-disposable-qbt-notice` only when the operator has accepted that notice. For a scoped Keycloak or SearXNG image with no required product notices, use `-` instead of the notice path in both modes and use `--no-product-notices` for execution. This mode reads back `site-policy.list` from the exact read-only canonical FAT/UEFI image before allocating a site (`qemu-img`, `sfdisk`, `mcopy` and `unsquashfs` required); it refuses any policy other than owner login and email. It records explicit nonacceptance, not invented terms. The outer local owner creates and fsyncs an exclusive intent before provisioning the new no-NIC site. There is no argument for an existing site, result, operator credential or issuer. The private `vm/` subdirectory holds the original disposable credentials and disks: **do not archive that directory as public evidence**.
 
 - **INSTALL:** password change and TOTP through the real browser, native S256 exchange, original UserInfo, rendered original profile, anonymous denial. Publish `install-result.json` only after checked UI evidence, initializer settlement, clean power-off and offline filesystem check.
 - **Reboot:** same site and credentials, no policy injection or new enrollment; necessary continuity check, not a third counted phase.
 - **RESTORE:** encrypted cold backup; independent, byte-exact restoration. Hold an exclusive kernel lease on the stopped original for the restored guest's lifetime. Boot only the restored site without policy, require the saved initializer completions to be skipped, and repeat the real owner/denied UI checks. The result binds the original INSTALL result, site identity commitment and cold-source digest. Lost acknowledgements, a changed source, a broken lease or an incomplete UI cannot be resumed or converted to a pass.
+
+## Scoped six-fragment result
+
+**PASS — INSTALL, no-policy reboot, independent encrypted RESTORE.** The canonical `release/p0-qual-keycloak.json` selection shipped Caddy, Keycloak, the auth gateway, PostgreSQL, OpenSearch and Valkey (12 services, six initializers). The read-only QCOW2 SHA-256 was `987daa6b48719b56c13e30df3402e296e4a811eb94cbf8a6234b43aa8e288bba`. This is not a 40-entry image result.
+
+On one fresh site the stock account console required a password change and TOTP enrollment. All phases verified the original signed-in Personal Info and anonymous refusal. The reboot and restored site received no commissioning policy; settlement, clean shutdown and offline filesystem checks passed. A separate read-only review linked all three receipts with the original source, image, runner and owner-only policy. No qBittorrent consent or Planka terms were used.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| INSTALL | `74931a86103e354ddf9e78b97e6aa7d5c78dfc26567db5dcc1c7c3d505bc3740` |
+| No-policy reboot | `e7b92815dd3dc6dfbc891a97fbf0d56ada7d9e455c91659a4954f45d300caac5` |
+| Independent RESTORE | `4f2f0bcde4c6da3dca71be54b45da5679f8197911d03238adba21c285cf3daf8` |
+
+The two earlier attempts were stopped before browser handoff: missing scoped Valkey inputs, then a witness that still demanded an unselected notice. Each fix was tested on a new site; neither stopped site was reopened.
 
 ## Qualified appliance result
 

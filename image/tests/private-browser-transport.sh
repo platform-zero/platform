@@ -266,7 +266,11 @@ if [[ $phase != legacy ]]; then
         [[ ! -e $prepare_credential && ! -L $prepare_credential ]]
     fi
     /usr/libexec/p0/site-commission verify "$site"
-    [[ $(/usr/libexec/p0/site-commission value "$site" qbt-legal) == true ]]
+    requirements=/usr/share/p0/site-policy.list
+    [[ -f $requirements && ! -L $requirements ]]
+    if grep -Fxq qbt-legal "$requirements"; then
+        [[ $(/usr/libexec/p0/site-commission value "$site" qbt-legal) == true ]]
+    fi
     policy_hash=$(sha256sum < "$site/commission.policy"); policy_hash=${policy_hash%% *}
     [[ $policy_hash == "$4" ]]
     # Require the original site identity claim, not merely its ext4 UUID.
