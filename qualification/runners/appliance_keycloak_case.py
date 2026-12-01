@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '2e353f33f1c1cdf0c14c7fab4549461bb84724e3da67376dccd4bc0241b40dd0',
+    'test-private-browser-transport.py': '45803f23077f1a4b0a950ddad932e5bff0d3772af3890e22643eec94d53f28e6',
     'tests/private-browser-transport.sh': 'a5f4d04eec2f4e9f4bbcd70d573e4866a37abc97c7af1e098825a08c66af9c90',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -130,13 +130,26 @@ class Case:
             **({'installResultSha256': self.records['install-result.json']} if self.index else {})})
 
     @contextmanager
-    def source_fence(self, source):
+    def source_fence(self, source, *, expected_cut=None):
         need(self.index == 2 and self.pending and not self.fenced and source == self.root / 'vm/site.raw')
+        need((self.binding['case'] == QBT) == (expected_cut is not None))
+        def fingerprint(st):
+            return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+        def verify_cut(fd):
+            if expected_cut is not None:
+                identity, pin = expected_cut
+                need(fingerprint(os.fstat(fd)) == fingerprint(source.lstat()) == identity and hexpin(pin))
         with self.cold['opened'](source, os.O_RDWR | os.O_NONBLOCK) as fd:
             self.cold['check_file'](fd)
             with self.cold['cold_lease'](fd):
                 self.cold['check_site'](fd)
+                verify_cut(fd)
+                if expected_cut is not None:
+                    with os.fdopen(os.dup(fd), 'rb') as stream:
+                        need(hashlib.file_digest(stream, 'sha256').hexdigest() == expected_cut[1])
+                    verify_cut(fd)
                 yield
+                verify_cut(fd)
                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
@@ -193,8 +206,22 @@ class Case:
             need(hexpin(seafile) and (not self.index or self.seafile_oracle==seafile)); self.seafile_oracle=seafile
             extra['originalSeafileOracleSha256']=seafile
         else: need(seafile is None)
+        if self.binding['case'] == QBT:
+            fence = self.records.get('qbt-fence.json')
+            need(hexpin(fence) and witness == self.records.get(f'vm/{phase}/qbt-ui.json') and
+                 hexpin(self.records.get(f'vm/{phase}/qbt-local-attempt.json')))
+            extra['originalTransferFenceSha256'] = fence
+            if phase != 'first-use':
+                read = self.records.get(f'qbt-{phase}-read.json')
+                cut = self.records.get('qbt-source-cut.json')
+                need(hexpin(read) and hexpin(cut))
+                extra.update(targetReadSha256=read, stoppedSourceCutSha256=cut)
+            if phase == 'restore':
+                snapshot = self.records.get('qbt-snapshot-intent.json')
+                need(hexpin(snapshot))
+                extra['snapshotIntentSha256'] = snapshot
         if self.binding.get('privateOwnerDelivery'):
-            need(self.binding['case'] in (SEARXNG, PROMETHEUS) and hexpin(delivery) and (not self.index or self.delivery == delivery))
+            need(self.binding['case'] in (SEARXNG, PROMETHEUS, QBT) and hexpin(delivery) and (not self.index or self.delivery == delivery))
             self.delivery = delivery
             extra['originalPrivateDeliverySha256'] = delivery
         else:

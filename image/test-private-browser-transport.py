@@ -991,20 +991,27 @@ def cold_command(arguments, error, timeout):
         require(rc == 0, error)
 
 
-def cold_copy(work, source, timeout):
+def cold_copy(work, source, timeout, *, expected_cut=None):
+    source_id = file_identity(source)
+    if expected_cut is not None:
+        expected_id, expected_sha = expected_cut
+        require(expected_id == source_id and re.fullmatch(r'[a-f0-9]{64}', expected_sha), 'stopped source changed before cold copy')
     key, archive, restored = (work / name for name in ('recovery.key', 'site.age', 'restored.raw'))
     require(all(absent(path) for path in (key, archive, restored)), 'cold artifact path already exists')
     # age streams the whole logical disk, including holes; a raw restore allocates it too.
     # Avoid starting a known-impossible recovery. This is an estimate, not a reservation.
-    size = source.stat().st_size
+    size = source_id[2]
     require(shutil.disk_usage(work).free >= 2 * size + max(16 * 1024**2, size // 100),
             'insufficient free space for a full encrypted archive and independent restore')
     quiet(['age-keygen', '-o', key], 'cannot create a disposable recovery identity')
     recipient = quiet(['age-keygen', '-y', key], 'cannot derive the disposable age recipient', capture=True).strip()
     require(re.fullmatch(rb'age1[0-9a-z]{58}', recipient), 'invalid disposable age recipient')
-    source_id = file_identity(source)
-    source_hash = digest(source)
-    cold_command(['backup', source, recipient.decode('ascii'), archive], 'encrypted cold backup failed', timeout)
+    require(file_identity(source) == source_id, 'stopped source changed before encryption')
+    source_hash = digest(source) if expected_cut is None else expected_sha
+    backup = ['backup', source, recipient.decode('ascii'), archive]
+    if expected_cut is not None:
+        backup += ['--expected-source-sha256', expected_sha]
+    cold_command(backup, 'encrypted cold backup failed', timeout)
     cold_command(['restore', archive, key, restored], 'authenticated no-clobber cold restore failed', timeout)
     st = restored.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid() and

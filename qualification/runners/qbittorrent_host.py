@@ -3,6 +3,7 @@ Generate the original at the owner, outside the receiver. Treat every byte on th
 observer port as a candidate observation, never as the expected peer or payload.
 """
 import base64
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -109,13 +110,17 @@ def observe(case,phase,work,seconds):
         with s.makefile('rwb') as stream: consume(case,phase,stream)
 
 
+def source_stat(st):
+    need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600)
+    return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns
+
+
 def source_identity(case,path):
     need(path==case.root/'vm/site.raw' and path.resolve(strict=True)==path)
-    with path.open('rb') as fp:
-        st=os.fstat(fp.fileno()); need(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600)
-        pin=hashlib.file_digest(fp,'sha256').hexdigest(); after=os.fstat(fp.fileno()); actual=path.stat()
-        def identity(s): return [s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns]
-        need(identity(st)==identity(after)==identity(actual)); return dict(identity=identity(st),sha256=pin)
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as fp:
+        before=source_stat(os.fstat(fp.fileno())); pin=hashlib.file_digest(fp,'sha256').hexdigest()
+        need(before==source_stat(os.fstat(fp.fileno()))==source_stat(path.lstat()))
+        return dict(identity=before,sha256=pin)
 
 
 def close_phase(case,phase,source,cold_sha):
@@ -138,11 +143,51 @@ def close_phase(case,phase,source,cold_sha):
     return case.records[result]
 
 
-def capture(case,source,digest):
-    # cold_copy just fingerprinted the disk; cold-site independently rehashes it
-    # under its write lease before age. Do not add another whole-disk scan here.
-    need(source==case.root/'vm/site.raw' and source.resolve(strict=True)==source)
-    cut=f.load(case,f.slot('source-cut')); st=source.stat()
-    need(cut['previousSha256']==case.records[f.slot('reboot-read')] and
-         cut['identity']==[st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns] and digest==cut['sha256'])
-    f.before_snapshot(case,digest)
+def checked_cut(case,source):
+    f.bound(case,'restore')
+    need(not case.fenced and source==case.root/'vm/site.raw' and source.resolve(strict=True)==source)
+    cut=f.load(case,f.slot('source-cut')); fence=f.load(case,f.slot('fence'))
+    reboot=f.load(case,f.slot('reboot-read')); receipt=f.load(case,'reboot-check.json')
+    install=f.load(case,'install-result.json'); install_pin=case.records['install-result.json']
+    need(install['case']==f.KEY and install['phase']=='INSTALL' and install['invocationId']==case.id and
+         install['siteOracleSha256']==case.original and install['phaseIntentSha256']==case.records['first-use-intent.json'] and
+         install['strictUiWitnessSha256']==case.records['vm/first-use/qbt-ui.json'] and
+         install['originalTransferFenceSha256']==case.records[f.slot('fence')] and
+         all(f.load(case,p+'-intent.json')['installResultSha256']==install_pin for p in ('reboot','restore')))
+    attempt=case.records['reboot-intent.json']; intent=case.records['case-intent.json']
+    need(fence['phaseIntentSha256']==case.records['first-use-intent.json'] and
+         fence['previousSha256']==case.records[f.slot('stop-intent')] and
+         all(r['caseIntentSha256']==intent for r in (cut,fence,reboot)) and
+         cut['phaseIntentSha256']==reboot['phaseIntentSha256']==attempt and
+         cut['previousSha256']==case.records[f.slot('reboot-read')] and
+         reboot['previousSha256']==case.records[f.slot('fence')])
+    need(receipt['case']==f.KEY and receipt['phase']=='reboot' and receipt['invocationId']==case.id and
+         receipt['siteOracleSha256']==case.original and receipt['phaseIntentSha256']==attempt and
+         receipt['strictUiWitnessSha256']==case.records['vm/reboot/qbt-ui.json'] and
+         receipt['originalTransferFenceSha256']==case.records[f.slot('fence')] and
+         receipt['targetReadSha256']==case.records[f.slot('reboot-read')] and
+         receipt['stoppedSourceCutSha256']==case.records[f.slot('source-cut')])
+    identity=source_stat(source.lstat()); pin=cut['sha256']
+    need(tuple(cut['identity'])==identity and f.digest(pin))
+    return identity,pin
+
+
+def capture(case,source):
+    cut=checked_cut(case,source)
+    f.before_snapshot(case,cut[1])
+    return cut
+
+
+@contextmanager
+def restore_source(case,source,work,timeout,cold_copy):
+    """Prepare an independent disk and recheck the same cut under the restore lease."""
+    cut=capture(case,source)  # Journal before allocating a key/archive or the copy.
+    disk,identity,pin=cold_copy(work,source,timeout,expected_cut=cut)
+    need((identity,pin)==cut and not disk.samefile(source))
+    with case.source_fence(source,expected_cut=cut):
+        need(checked_cut(case,source)==cut)
+        snapshot=f.load(case,f.slot('snapshot-intent'))
+        need(snapshot['phaseIntentSha256']==case.pending and snapshot['sourceSha256']==pin and
+             snapshot['previousSha256']==case.records[f.slot('reboot-read')])
+        yield disk,identity,pin  # Caller must finish the restored phase before returning.
+        need(checked_cut(case,source)==cut)

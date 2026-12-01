@@ -3,12 +3,15 @@ from copy import deepcopy
 import hashlib
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import appliance_keycloak_case as v2
 import qbittorrent_fixture as f
+import qbittorrent_host as host
 from test_a12_qbittorrent_phase_contract import bencode
 
 save = runpy.run_path(str(Path(__file__).resolve().parents[1]/'scripts/qualified-runner.py'))['save']
@@ -102,6 +105,77 @@ class Fixture(unittest.TestCase):
         with self.assertRaises(ValueError): self.recovery('restore',stopped_source='9'*64,rows=[dict(self.done,added_on=21)])
         self.recovery('restore',stopped_source='9'*64)
         self.assertEqual(f.load(self.c,f.slot('restore-read'))['previousSha256'],pin)
+
+    def prepare_cut(self, *, wrong_pin=False):
+        # Synthetic bytes and observations only. Use the real production receipt
+        # publisher, cold copy and lease, but no site initializer, actor or VM.
+        image = Path(__file__).resolve().parents[2]/'image'
+        with patch.object(sys,'path',[str(image),*sys.path]):
+            tr = runpy.run_path(str(image/'test-private-browser-transport.py'))
+        self.c.cold = runpy.run_path(str(image/'cold-site.py'))
+        source = self.c.root/'vm/site.raw'
+        with source.open('xb') as stream:
+            stream.truncate(8*1024**2)
+        source.chmod(0o600)
+        subprocess.run(['/usr/sbin/mke2fs','-q','-F','-t','ext4','-L','P0SITE',source],check=True)
+        self.enroll(); self.stop(); self.fence()
+        def finish(phase):
+            (self.c.root/'vm'/phase).mkdir(mode=0o700)
+            self.c.publish(f'vm/{phase}/qbt-local-attempt.json',{'model':phase})
+            witness=self.c.publish(f'vm/{phase}/qbt-ui.json',{'model':phase})
+            self.c.completed(phase,self.site_sha,witness,None)
+        finish('first-use'); self.c.begin('reboot'); self.recovery('reboot')
+        cut=host.source_identity(self.c,source)
+        if wrong_pin: cut['sha256']='9'*64
+        f.publish(self.c,'source-cut',f.slot('reboot-read'),**cut)
+        finish('reboot'); self.c.begin('restore')
+        return source,tr
+
+    def test_actual_cold_copy_and_fence_share_the_original_cut(self):
+        source,tr=self.prepare_cut()
+        work=source.parent
+        with host.restore_source(self.c,source,work,20,tr['cold_copy']) as (disk,identity,pin):
+            self.assertFalse(self.c.fenced)
+            self.assertEqual(pin,hashlib.sha256(disk.read_bytes()).hexdigest())
+            self.assertEqual((identity,pin),host.checked_cut(self.c,source))
+            self.assertFalse(disk.samefile(source))
+        self.assertTrue(self.c.fenced)
+        self.assertEqual(f.load(self.c,f.slot('snapshot-intent'))['sourceSha256'],pin)
+        with self.assertRaises(ValueError):
+            host.capture(self.c,source)
+
+    def test_stale_cut_cannot_publish_archive_or_yield_restore(self):
+        source,tr=self.prepare_cut(wrong_pin=True)
+        with self.assertRaisesRegex(tr['TransportError'],'encrypted cold backup failed'):
+            with host.restore_source(self.c,source,source.parent,20,tr['cold_copy']):
+                self.fail('stale cut entered restore fence')
+        self.assertFalse(self.c.fenced)
+        self.assertFalse((source.parent/'site.age').exists())
+        self.assertFalse((source.parent/'restored.raw').exists())
+        with self.assertRaises(FileExistsError): host.capture(self.c,source)
+
+    def test_changed_source_or_reboot_receipt_refused_before_copy(self):
+        source,tr=self.prepare_cut()
+        path=self.c.root/'reboot-check.json'
+        raw=path.read_bytes(); path.write_bytes(b'{}')
+        for expected in ('receipt','source'):
+            with self.subTest(expected=expected),self.assertRaises(ValueError):
+                with host.restore_source(self.c,source,source.parent,20,tr['cold_copy']):
+                    self.fail('changed cut entered restore fence')
+            if expected == 'receipt':
+                path.write_bytes(raw)
+                with source.open('r+b') as stream:stream.write(b'drift')
+        self.assertNotIn(f.slot('snapshot-intent'),self.c.records)
+        self.assertFalse((source.parent/'recovery.key').exists())
+
+    def test_same_bytes_replacement_under_fence_does_not_close_restore(self):
+        source,tr=self.prepare_cut()
+        with self.assertRaises(ValueError):
+            with host.restore_source(self.c,source,source.parent,20,tr['cold_copy']) as (disk,_,_):
+                replacement=source.with_suffix('.replacement')
+                replacement.write_bytes(disk.read_bytes()); replacement.chmod(0o600)
+                replacement.rename(source)
+        self.assertFalse(self.c.fenced)
 
     def test_seal_must_precede_writes_and_have_no_tracker_or_surrogate(self):
         for metadata in (bencode({b'info':{**INFO,b'pieces':b'z'*20}}),bencode({b'info':INFO,b'announce':b'no'})):
