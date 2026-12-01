@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rootless offline tests using real age and ext4. Set TMPDIR to a private disk-backed path."""
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -68,6 +69,23 @@ class ColdSiteTest(unittest.TestCase):
         ciphertext = self.archive.read_bytes()
         self.backup(error="output already exists")
         self.assertEqual(ciphertext, self.archive.read_bytes())
+
+    def test_leased_backup_requires_the_exact_stopped_source_cut(self):
+        original = self.raw.read_bytes()
+        pin = hashlib.sha256(original).hexdigest()
+        def fenced_backup(expected, **kw):
+            return self.call('backup', self.raw, self.recipient, self.archive, '--expected-source-sha256', expected, **kw)
+        with self.raw.open('r+b') as f:
+            f.write(b'changed after cut')  # Same inode/size and still a valid ext4 superblock.
+        before = set(self.root.iterdir())
+        fenced_backup(pin, error='differs from the pinned cut')
+        fenced_backup(pin[:-1], error='invalid stopped-source digest')
+        self.assertEqual(set(self.root.iterdir()), before)
+        changed = self.raw.read_bytes()
+        fenced_backup(hashlib.sha256(changed).hexdigest())
+        self.restore()
+        self.assertEqual(self.target.read_bytes(), changed)
+        self.assertEqual(self.raw.read_bytes(), changed)
 
     def test_wrong_identity_and_late_tamper_publish_nothing(self):
         self.backup()

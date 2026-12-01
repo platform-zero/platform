@@ -5,8 +5,10 @@ import argparse
 import ctypes
 import errno
 import fcntl
+import hashlib
 import os
 from pathlib import Path
+import re
 import signal
 import stat
 import struct
@@ -116,12 +118,20 @@ def new_output(path):
             os.fsync(parent)
 
 
-def backup(source, recipient, output):
+def backup(source, recipient, output, *, expected_source=None):
+    if expected_source is not None:
+        require(re.fullmatch(r'[0-9a-f]{64}', expected_source), 'invalid stopped-source digest')
     with opened(source, os.O_RDWR | os.O_NONBLOCK) as raw:
         check_file(raw)
         with new_output(output) as target:
             with cold_lease(raw):
                 check_site(raw)
+                if expected_source is not None:
+                    # Compare the leased inode, not a path reopened outside the lease.
+                    with os.fdopen(os.dup(raw), 'rb') as stream:
+                        observed = hashlib.file_digest(stream, 'sha256').hexdigest()
+                    require(observed == expected_source, 'stopped source differs from the pinned cut')
+                    os.lseek(raw, 0, os.SEEK_SET)
                 age(["--encrypt", "--recipient", recipient], source=raw, target=target)
                 require(fcntl.fcntl(raw, fcntl.F_GETLEASE) == fcntl.F_WRLCK, "cold lease was broken")
 
@@ -143,6 +153,7 @@ def main():
     encrypt.add_argument("source", type=Path)
     encrypt.add_argument("recipient")
     encrypt.add_argument("output", type=Path)
+    encrypt.add_argument("--expected-source-sha256", help="verify the stopped source cut under the exclusive lease")
     decrypt = modes.add_parser("restore", help="authenticate and publish a new standalone raw P0SITE")
     decrypt.add_argument("archive", type=Path)
     decrypt.add_argument("identity", type=Path)
@@ -151,7 +162,7 @@ def main():
     os.umask(0o077)
     try:
         if args.mode == "backup":
-            backup(args.source, args.recipient, args.output)
+            backup(args.source, args.recipient, args.output, expected_source=args.expected_source_sha256)
         else:
             restore(args.archive, args.identity, args.output)
     except (Refused, OSError) as error:

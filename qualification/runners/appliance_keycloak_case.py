@@ -23,7 +23,7 @@ HOST_CODE = {
     'test-private-browser-transport.py': '2e353f33f1c1cdf0c14c7fab4549461bb84724e3da67376dccd4bc0241b40dd0',
     'tests/private-browser-transport.sh': 'a5f4d04eec2f4e9f4bbcd70d573e4866a37abc97c7af1e098825a08c66af9c90',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
-    'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
+    'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
 }
 PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  # 1.58.2 + matching core
 KEYCLOAK = 'keycloak--workflow--web--browser'

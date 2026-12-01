@@ -32,6 +32,10 @@ The script archives the lane commit, checks and applies the **entire** [shared p
 
 **Result:** 40 Python tests and 4 Node tests passed. The host-entry faults reject foreign started CID, digest-only receiver report, different target bytes, stopped-but-not-absent peer, wrong gateway subject, changed source inside the backup window, and different restore bytes before an application-login intent. Additional fixture controls reject a peer replacement at the original IP, replay and recovered session downloads. The authoring control proves that opting into the fixture does not accept the legal notice.
 
+### Peer stop and backup boundary
+
+The reviewed source requires a stopped original peer (recorded CID, PID zero), absence by both CID and fixed name, target-only data network, no peer unit and no scratch. A stopped-but-present peer cannot satisfy the predicate. The host projection retains the original payload/row and seals the reboot source cut after shutdown. The shared cold tool now accepts an optional expected-source SHA-256, checked on the leased file descriptor before age reads any bytes. A rootless synthetic ext4/age control refused a stale cut without publishing an archive and restored byte-exactly with the correct cut. Seven fixture and four browser-predicate controls passed; none started Podman, a live peer, or a VM. The qBittorrent v2 actor/receipt path still must link the recorded reboot source cut to this backup option and to the restore fence. This review does not prove runtime peer absence.
+
 ### What remains external
 
 - **Shared harness — coordinator review/integration:** rebase the remaining receipt, transport/observer, cold helper and base changes; the fresh profile and check-only selector above supersede those hunks of the old diff. Retain the separate legacy journey and other services' guards. No live selector was added.

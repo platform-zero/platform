@@ -13,7 +13,7 @@ image/cold-site.py backup "$source" "$recipient" "$private/site.age"
 image/cold-site.py restore "$private/site.age" "$key_dir/recovery.key" "$private/restored.raw"
 ```
 
-Backup holds an exclusive cold lease. Restore authenticates decryption into an unnamed inode, checks the ext4 envelope and then publishes a **new** raw file without overwriting an existing one. Wrong keys and tampering do not publish a target. Age alone does not establish archive freshness or who created it.
+Backup holds an exclusive cold lease. When a preceding workflow already pinned the stopped source, pass `--expected-source-sha256 SHA256` to check the leased inode against that digest before encryption. This verifies bytes, not peer absence or the authority of the pin. Restore authenticates decryption into an unnamed inode, checks the ext4 envelope and then publishes a **new** raw file without overwriting an existing one. Wrong keys and tampering do not publish a target. Age alone does not establish archive freshness or who created it.
 
 Boot the restored disk with a compatible read-only root. Do not attach the original site, archive or recovery identity. Keep the original site offline when a restored site with the same identity is running. The standalone tool enforces the filesystem envelope, not application/schema compatibility.
 
