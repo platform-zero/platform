@@ -197,7 +197,7 @@ object QualifiedCaseExecutor {
         val ownerOnly = args[6] == "-"
         val filesV4 = key == "seafile--workflow--web--browser"
         require(key !in setOf("forgejo--workflow--web--browser", "sogo--workflow--web--browser",
-            "prometheus--workflow--web--browser", "grafana--workflow--web--browser", "qbittorrent--workflow--web--browser") || checkOnly) {
+            "prometheus--workflow--web--browser", "grafana--workflow--web--browser", "qbittorrent--workflow--web--browser", "erpnext--workflow--web--browser") || checkOnly) {
             "Scoped browser live admission held"
         }
         require((!filesV4 || ownerOnly) && (!ownerOnly || filesV4 || key in

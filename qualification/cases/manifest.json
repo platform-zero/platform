@@ -2,6 +2,19 @@
   "schemaVersion": 2,
   "applianceCases": [
     {
+      "serviceId": "erpnext", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
+      "action": "Operate stock Desk against the original setup Company, save one Customer and verify native signed-in visitor refusal; recovery reads the same records.",
+      "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_erpnext_case.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": ["runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
+        "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_searxng.cjs",
+        "runners/guest_erpnext_host.py", "runners/guest_erpnext_worker.py", "runners/guest_erpnext_driver.cjs",
+        "runners/guest_erpnext_phase.cjs", "runners/guest_erpnext_contract.cjs", "runners/guest_erpnext_signin.cjs"],
+      "assertions": ["browser-workflow", "browser-authorization-denial"],
+      "restoreAssertions": ["browser-workflow", "browser-authorization-denial", "source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"],
+      "url": "https://erp.p0.home.arpa/"
+    },
+    {
       "serviceId": "qbittorrent", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
       "action": "Read the original private transfer and login refusal in the stock WebUI; restore reads the original transfer without a peer.",
       "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_qbittorrent_case.py",

@@ -1327,10 +1327,15 @@ def owner_only_site_policy(image, scratch, *, seafile=False):
 
 def qbittorrent_review_site_policy(image, scratch):
     """Offline profile readback is not approval or legal consent."""
-    return _image_site_policy(image, scratch, qbt_review=True)
+    return _image_site_policy(image, scratch, review='qbittorrent')
 
 
-def _image_site_policy(image, scratch, *, seafile=False, qbt_review=False):
+def erpnext_review_site_policy(image, scratch):
+    """Offline profile readback; no setup operator, Company or scope admission."""
+    return _image_site_policy(image, scratch, review='erpnext')
+
+
+def _image_site_policy(image, scratch, *, seafile=False, review=None):
     """Read selected policy from canonical live media, without booting or mounting it."""
     info = standalone_image(image)
     require(image.stat().st_mode & 0o222 == 0 and 0 < info['virtual-size'] <= (8 if seafile else 5) * 1024**3,
@@ -1368,14 +1373,17 @@ def _image_site_policy(image, scratch, *, seafile=False, qbt_review=False):
                     'unexpected image V4 template')
         data = quiet(['unsquashfs', '-cat', squash, 'usr/share/p0/site-policy.list'],
                      'cannot read image-bound site policy', capture=True)
-        if qbt_review:
-            require(data == b'owner-email\nowner-login\nqbt-legal\nqbt-private-peer\n',
-                    'missing scoped qBittorrent peer and legal policy')
+        if review is not None:
+            fields, config = {
+                'qbittorrent': (b'qbt-legal\nqbt-private-peer\n', b'd4f0b8622da58717c2baa61cc05e3d597b72032121a2cba9af29f0e334461346'),
+                'erpnext': (b'erp-roster\n', b'4f81a4ebc448bd8a33890190146b5fe84b24ab5d9ad191793ec83f5e4ca0b78e'),
+            }[review]
+            require(data == b'owner-email\nowner-login\n' + fields, 'missing exact scoped site policy')
             inventory = quiet(['unsquashfs','-cat',squash,'usr/share/p0/images.tsv'],
-                              'cannot read image-bound qBittorrent pin', capture=True)
-            rows = [line for line in inventory.splitlines() if line.startswith(b'qbittorrent.oci\t')]
-            require(rows == [b'qbittorrent.oci\td4f0b8622da58717c2baa61cc05e3d597b72032121a2cba9af29f0e334461346'],
-                    'unexpected qBittorrent OCI config ID')
+                              'cannot read image-bound OCI pin', capture=True)
+            prefix = review.encode('ascii') + b'.oci\t'
+            rows = [line for line in inventory.splitlines() if line.startswith(prefix)]
+            require(rows == [prefix+config], 'unexpected scoped OCI config ID')
         else:
             require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
     require(file_identity(image) == before, 'release image changed during site policy readback')
@@ -1395,8 +1403,8 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
-    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus','grafana','qbittorrent')) and
-            (case is None or case.binding['case'] not in ('grafana--workflow--web--browser','qbittorrent--workflow--web--browser')), 'Scoped browser live admission held')
+    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus','grafana','qbittorrent','erpnext')) and
+            (case is None or case.binding['case'] not in ('grafana--workflow--web--browser','qbittorrent--workflow--web--browser','erpnext--workflow--web--browser')), 'Scoped browser live admission held')
     image = args.image.resolve(strict=True)
     work = args.run.parent.resolve(strict=True) / args.run.name
     browser = args.browser.resolve(strict=True)

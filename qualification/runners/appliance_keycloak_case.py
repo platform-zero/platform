@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '34dacbaf60ff4760a6d5baeee2a4513ce6a0016de605b1ef538be3670e25d632',
+    'test-private-browser-transport.py': '56085fbfdd1b09412458db43c47e573cf1824788abb3b7c3b49bf364e21eb7d9',
     'tests/private-browser-transport.sh': 'f07fd8f7388d09078624892f5683ca3b0e37e4834292d70b893a1616406edc3b',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -37,12 +37,13 @@ SOGO = 'sogo--workflow--web--browser'
 PROMETHEUS = 'prometheus--workflow--web--browser'
 GRAFANA = 'grafana--workflow--web--browser'
 QBT = 'qbittorrent--workflow--web--browser'
+ERP = 'erpnext--workflow--web--browser'
 QBT_ACTOR_SHA = '20835271402963e5fc919f06af938f5a817121df4e0a5db6dbe24d3e405cfb6d'
 # Offline review candidate only. This pin confers no live admission.
 GRAFANA_REVIEW_IMAGE = '2e58a313cc8e646dbec85684ab9227e83a4043705f15cc3c071cbc69a80f4ca2'
 # No admitted image/compiled route pair. No environment or command line override.
 NTFY_REVIEWED_ROUTES = {}
-ORIGINS = {QBT: 'https://qbittorrent.p0.home.arpa/', GRAFANA: 'https://grafana.p0.home.arpa/', PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ORIGINS = {ERP: 'https://erp.p0.home.arpa/', QBT: 'https://qbittorrent.p0.home.arpa/', GRAFANA: 'https://grafana.p0.home.arpa/', PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -285,6 +286,7 @@ def scoped_review_policy(path, case, grafana_actors=None):
         SOGO: ('SOGO1', 'sogo=private-drafts'),
         PROMETHEUS: ('PROMETHEUS-V1', 'owner-mail=private-delivery'),
         QBT: ('QBITTORRENT1', 'owner-mail=private-delivery\nqbt-fixture=temporary-private-original-v1'),
+        ERP: ('ERP1', 'owner-mail=private-delivery'),
     }
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         st = os.fstat(stream.fileno())
@@ -300,6 +302,12 @@ def scoped_review_policy(path, case, grafana_actors=None):
             f'qbittorrent=not-accepted\n{profile}\n')
     text = raw.decode('utf-8')
     terms = text.removeprefix(head)
+    if case == ERP:
+        visitor = re.match(r'erp-restricted=([a-z][a-z0-9]{2,23})\n', terms)
+        need(len(raw) <= 2048 and visitor and visitor[1] not in {
+            'labowner','admin','administrator','root','guest','system','default','support','rssobserver',
+            'true','false','null','yes','off','p0verify'})
+        terms = terms[visitor.end():]
     need(text.startswith(head) and terms.strip() and terms.endswith('\n') and
          not re.search(r'(?m)^(?:P0-COMMISSION-|[A-Za-z0-9-]+=)', terms) and
          all(c == '\n' or c.isprintable() and c not in '<>' for c in text))
@@ -309,7 +317,7 @@ def scoped_review_policy(path, case, grafana_actors=None):
 def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actors=None):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
-    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent'}.get(binding['case'])
+    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent', ERP: 'ERPNext'}.get(binding['case'])
     if scoped_review:
         admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
     if binding['case'] == GRAFANA:
@@ -370,6 +378,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         policy_pin = scoped_review_policy(notice, binding['case'], grafana_actors)
         if binding['case'] == QBT:
             tr['qbittorrent_review_site_policy'](image, root.parent)
+        elif binding['case'] == ERP:
+            tr['erpnext_review_site_policy'](image, root.parent)
         else:
             tr['owner_only_site_policy'](image, root.parent)
         verify()

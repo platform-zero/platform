@@ -41,6 +41,11 @@ class Review(unittest.TestCase):
             b'forgejo-roster=owner-collaborator-nonmember',
             b'owner-mail=private-delivery\ngrafana-maintainer=grafanaeditor\ngrafana-viewer=grafanareader'))
 
+    def test_erpnext_review_requires_a_distinct_erp1_visitor_and_no_effects(self):
+        self.review('erpnext', 'ERPNext', POLICY.replace(b'FORGEJO1', b'ERP1').replace(
+            b'forgejo-roster=owner-collaborator-nonmember',
+            b'owner-mail=private-delivery\nerp-restricted=deskvisitor'))
+
     def test_qbittorrent_review_requires_explicit_nonacceptance(self):
         self.review('qbittorrent', 'qBittorrent', POLICY.replace(b'FORGEJO1', b'QBITTORRENT1').replace(
             b'forgejo-roster=owner-collaborator-nonmember',
@@ -85,10 +90,11 @@ class Review(unittest.TestCase):
                 row, = (r for r in doc['applianceCases'] if r['adapter'] == 'runners/guest_prometheus_case.py')
                 legacy, = (r for r in doc['cases'] if r['adapter'] == 'runners/prometheus-browser.py')
                 self.assertEqual(legacy['url'], 'https://metrics.datamancy.net/')
-            elif service in ('grafana','qbittorrent'):
+            elif service in ('grafana','qbittorrent','erpnext'):
                 row, = (r for r in doc['applianceCases'] if r['serviceId'] == service)
                 legacy, = (r for r in doc['cases'] if r['adapter'] == f'runners/{service}-browser.py')
-                self.assertEqual(legacy['url'], 'https://torrents.datamancy.net/' if service=='qbittorrent' else 'https://grafana.datamancy.net/')
+                hostname = {'grafana':'grafana','qbittorrent':'torrents','erpnext':'erp'}[service]
+                self.assertEqual(legacy['url'], f'https://{hostname}.datamancy.net/')
             else:
                 row, = (r for r in doc['cases'] if r['adapter'] == f'runners/{service}-browser.py')
             files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
@@ -116,8 +122,11 @@ class Review(unittest.TestCase):
                     def qbt_readback(medium, scratch):
                         self.assertEqual(service, 'qbittorrent')
                         readback(medium, scratch)
-                    doc.update(owner_only_site_policy=readback if service!='qbittorrent' else no_launch,
-                               qbittorrent_review_site_policy=qbt_readback, launch=no_launch)
+                    def erp_readback(medium, scratch):
+                        self.assertEqual(service, 'erpnext')
+                        readback(medium, scratch)
+                    doc.update(owner_only_site_policy=readback if service not in ('qbittorrent','erpnext') else no_launch,
+                               qbittorrent_review_site_policy=qbt_readback, erpnext_review_site_policy=erp_readback, launch=no_launch)
                 return doc
 
             with patch.object(runpy, 'run_path', source), patch.object(shutil, 'disk_usage', return_value=SimpleNamespace(free=1<<40)):
@@ -142,6 +151,9 @@ class Review(unittest.TestCase):
                 with self.assertRaises(ValueError): entry(['--check-appliance-browser', *bad_pin, '--no-effects'])
                 bad_policies = [original.replace(b'not-accepted', b'accept-notice'), original+b'owner-mail=private-delivery\n',
                                 b'P0-COMMISSION-V1\n'+original.split(b'\n',1)[1]]
+                if service == 'erpnext':
+                    bad_policies += [original.replace(b'deskvisitor',name) for name in (b'labowner',b'administrator',b'')]
+                    bad_policies += [original+b'erp-restricted=another\n', original+b'x'*2048]
                 if service == 'qbittorrent':
                     bad_policies += [original.replace(b'qbt-fixture=temporary-private-original-v1\n', b''),
                                      original.replace(b'temporary-private-original-v1', b'unknown')]

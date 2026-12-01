@@ -375,12 +375,14 @@ def appliance_browser(args):
                 'prometheus--workflow--web--browser': ('prometheus', 'prometheus'),
                 'grafana--workflow--web--browser': ('grafana', 'grafana'),
                 'qbittorrent--workflow--web--browser': ('qbittorrent', 'qbittorrent'),
+                'erpnext--workflow--web--browser': ('erpnext', 'erp'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
     native_review = key in ('forgejo--workflow--web--browser', 'sogo--workflow--web--browser')
     prometheus = key == 'prometheus--workflow--web--browser'
     grafana = key == 'grafana--workflow--web--browser'
     qbt = key == 'qbittorrent--workflow--web--browser'
-    dedicated = prometheus or grafana or qbt
+    erp = key == 'erpnext--workflow--web--browser'
+    dedicated = prometheus or grafana or qbt or erp
     require(not (native_review or dedicated) or mode == '--check-appliance-browser', 'Scoped browser live admission held')
     owner_only = notice == '-'
     files_v4 = key == 'seafile--workflow--web--browser'
@@ -406,7 +408,7 @@ def appliance_browser(args):
     row = rows[0]
     base = {'browser-workflow', 'browser-authorization-denial'}
     adapter = f'guest_{service}_case.py' if dedicated else service + '-browser.py'
-    origin = f'https://{service}.p0.home.arpa/' if dedicated else (
+    origin = f'https://{selector}.p0.home.arpa/' if dedicated else (
         'https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/')
     require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'] == 'runners/' + adapter and
             row['url'] == origin and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
@@ -435,6 +437,10 @@ def appliance_browser(args):
                     'guest_grafana_supervisor.py','guest_grafana_policy.py','guest_grafana_host.py'] + [
             'guest_seafile_' + n + '.cjs' for n in ('ui','contract','identity','phase')] + [
             'guest_grafana_' + n + '.cjs' for n in ('driver','contract','phase','gate')]
+    if erp:
+        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
+                    'guest_erpnext_host.py','guest_erpnext_worker.py'] + [
+                        'guest_erpnext_' + n + '.cjs' for n in ('driver','phase','contract','signin')]
     if qbt:
         helpers += ['qbittorrent_host.py','qbittorrent_fixture.py','qbittorrent-native.py','a12_private.py',
                     'qbittorrent_guest_ui.py','qbittorrent_driver.cjs','guest_qbittorrent.cjs','guest_owner_mail.py',
