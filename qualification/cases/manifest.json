@@ -443,6 +443,10 @@
       "runnerFiles": [
         "runners/portable_site.py",
         "runners/prometheus-browser.py",
+        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
+        "runners/guest_alertmanager_native.sh", "runners/guest_alertmanager_host.py", "runners/guest_alertmanager_driver.cjs", "runners/guest_alertmanager_phase.cjs",
+        "runners/guest_alertmanager_contract.cjs", "runners/guest_multi_origin.cjs", "runners/guest_searxng.cjs",
+        "runners/guest_owner_mail.py", "runners/guest_https_relay.py",
         "runners/a12_private.py",
         "cases/official-clients.json"
       ],

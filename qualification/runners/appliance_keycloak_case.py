@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': '5c798fe7d27a52417f4ec3dd545a64757e53a75a726f434fab91c0c005c9c7a0',
-    'tests/private-browser-transport.sh': '630044db99ac20936347d4cc8281f9005006490ad08108a30311bf3d90e7efd0',
+    'test-private-browser-transport.py': '8cb7fd7886a9e048350551cdeffd8da64a50f7fbb808df63a67f505a7f7d20d6',
+    'tests/private-browser-transport.sh': 'acae432b1bfb978cb79b9c0e85431aa974d45c830078a81e832c1eb16707932e',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -27,7 +27,8 @@ PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  # 
 KEYCLOAK = 'keycloak--workflow--web--browser'
 SEARXNG = 'searxng--workflow--web--browser'
 WIKI = 'wikijs--workflow--web--browser'
-ORIGINS = {WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ALERTS = 'alertmanager--workflow--web--browser'
+ORIGINS = {ALERTS: 'https://alerts.p0.home.arpa/', WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -125,7 +126,7 @@ class Case:
                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None):
+    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, silence=None):
         self.unchanged()
         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
              and witness not in self.witnesses)
@@ -141,6 +142,10 @@ class Case:
             need(hexpin(wiki) and (not self.index or self.wiki_oracle==wiki)); self.wiki_oracle=wiki
             extra['originalHandbookOracleSha256']=wiki
         else: need(wiki is None)
+        if self.binding['case']==ALERTS:
+            need(hexpin(silence) and (not self.index or self.silence_oracle==silence)); self.silence_oracle=silence
+            extra['originalSilenceOracleSha256']=silence
+        else: need(silence is None)
         if self.binding.get('privateOwnerDelivery'):
             need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
             self.delivery = delivery
@@ -204,6 +209,8 @@ def execute(binding, row, paths, verify_case, save, check_only):
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
     search = binding['case'] == SEARXNG
     wiki = binding['case'] == WIKI
+    alerts = binding['case'] == ALERTS
+    if alerts: admission(check_only, 'Alertmanager live admission held pending review and release pin')
     if wiki:
         admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
@@ -236,23 +243,27 @@ def execute(binding, row, paths, verify_case, save, check_only):
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not wiki, wikijs=wiki,
+    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or alerts), wikijs=wiki, alertmanager=alerts,
                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
                            accept_disposable_qbt_notice=not check_only, playwright_module=module,
                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
-                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if wiki else 300, cold_seconds=7200,
+                           boot_seconds=3000, init_grace_seconds=1200, runner_seconds=900 if (wiki or alerts) else 300, cold_seconds=7200,
                            shutdown_seconds=900, no_issuer_trace=False, settle_within_boot=True)
-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki)).hexdigest()
+    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, alerts=alerts, consent=not check_only)).hexdigest()
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
-         (wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+         (wiki or alerts or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
     if search:
         tr['admit_search_code']()
         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
     if wiki:
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
+    if alerts:
+        cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
     if check_only:
         tr['standalone_image'](image)
         verify()  # Admission must still describe the exact installed bytes after reading the image.
+        if alerts:
+            print('Source closure checked; Alertmanager live admission held.'); return
         label = 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return

@@ -37,8 +37,8 @@ internal object MailRuntime {
         .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
 
     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
-        seafileRosterCapable: Boolean = false): String {
-        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable))
+        seafileRosterCapable: Boolean = false, alertmanagerRosterCapable: Boolean = false): String {
+        require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || alertmanagerRosterCapable))
         // Keep native provisioning, response checks and durable fences verbatim.
         // Narrow the compatibility script's fixture import to the empty directory.
         val script = bootstrapScript()
@@ -50,6 +50,7 @@ internal object MailRuntime {
             val historical = "user not in ('alice', 'bob', 'outsider') or "
             require(historical in hashing)
             val allowed = listOfNotNull("{'mailbox', 'sender'}",
+                "{'mailbox', 'sender', 'alertsvisitor'}".takeIf { alertmanagerRosterCapable },
                 "{'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}".takeIf { wikiRosterCapable },
                 "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable })
             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"

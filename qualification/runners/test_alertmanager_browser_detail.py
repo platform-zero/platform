@@ -55,7 +55,6 @@ class SilenceDetail(unittest.TestCase):
 
 
 class SharedDenialGap(unittest.TestCase):
-    @unittest.expectedFailure  # Remove when the shared helper distinguishes the actors.
     def test_login_redirect_is_not_an_authenticated_outsider_denial(self):
         browser = Mock()
         page = browser.new_context.return_value.new_page.return_value

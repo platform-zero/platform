@@ -117,8 +117,14 @@ def denied_browser(instance, url, outsider, host, forbidden=()):
     page = context.new_page(); route_original(page, host)
     response = page.goto(url, wait_until='domcontentloaded')
     code = response.status if response is not None else 0
-    need(code in (401, 403) or page.url.startswith('https://auth.datamancy.net/realms/p0v3/'),
-         'Real Caddy/Keykeeper denial or original auth redirect required')
+    if outsider is not None:
+        # Necessary response check, not independent proof the supplied identity
+        # has a working gateway session. Never count an anonymous login here.
+        need(code == 403 and page.url == url, 'Excluded subject requires product refusal')
+    else:
+        need((code in (401, 403) and page.url == url) or
+             page.url.startswith('https://auth.datamancy.net/realms/p0v3/'),
+             'Anonymous refusal or original auth redirect required')
     visible = page.locator('body').inner_text()
     need(QUERY not in visible and RULE not in visible and
          all(marker not in visible for marker in forbidden),

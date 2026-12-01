@@ -106,11 +106,13 @@ object Coverage {
         }
         val (adapter, selector) = when (key) {
             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
+            "alertmanager--workflow--web--browser" -> "alertmanager-browser" to "alerts"
             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
             else -> error("Unsupported appliance browser definition")
         }
         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
-            if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+            if (adapter == "alertmanager-browser") setOf("guest_alertmanager_native.sh", "guest_alertmanager_host.py", "guest_alertmanager_driver.cjs", "guest_alertmanager_phase.cjs", "guest_alertmanager_contract.cjs", "guest_multi_origin.cjs", "guest_searxng.cjs", "guest_owner_mail.py", "guest_https_relay.py")
+            else if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
             else emptySet()
         val required = CompletionRequirements.current().journeys.single { it.key.id == key }
         return manifest.cases.single { it.evidenceKey() == key }.also {

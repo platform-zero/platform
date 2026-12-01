@@ -154,6 +154,12 @@ internal object CanonicalGuestCompiler {
                         Files.writeString(team.resolve(name), text)
                     }
                 }
+                if (GuestAlertmanagerRoster.available(boot)) {
+                    val dir = Files.createDirectory(stage.resolve("site-alertmanager-templates"))
+                    for ((name, text) in GuestAlertmanagerRoster.templates(delivery)) {
+                        require(name in contents); Files.writeString(dir.resolve(name), text)
+                    }
+                }
                 if (GuestSeafileRoster.available(boot)) {
                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
                     for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {

@@ -12,7 +12,9 @@ if [[ ${!#} == issuer-trace ]]; then
     trace=yes
     set -- "${@:1:$#-1}"
 fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+alerts_case=
+if [[ $# == 7 && $6 == alertmanager && $7 =~ ^[a-f0-9]{64}$ ]]; then alerts_case=$7; set -- "${@:1:6}"; fi
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == alertmanager || $6 == wikijs || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
@@ -283,7 +285,41 @@ if [[ $phase != legacy ]]; then
 fi
 mark handoff
 public_pins=()
-if [[ ${6:-} == wikijs ]]; then
+if [[ ${6:-} == alertmanager ]]; then
+    [[ $(/usr/libexec/p0/site-commission value "$site" alertmanager-excluded) == alertsvisitor ]]
+    [[ $alerts_case =~ ^[a-f0-9]{64}$ ]]
+    source "${CREDENTIALS_DIRECTORY:?}/p0-alertmanager-native"
+    timeout 5 systemctl is-active --quiet p0v3-vm-alertmanager.service
+    root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+    op=Z; [[ $phase != first-use ]] || op=Y
+    {
+        printf '%s\n' "$site_id" "$policy_hash" "$leaf"
+        for h in keycloak-auth.p0.home.arpa alerts.p0.home.arpa; do
+            chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$h" -verify_hostname "$h" -verify_return_error -CAfile "$root" -no-CApath -no-CAstore </dev/null)
+            pin=$(printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum); printf '%s\n' "${pin%% *}"
+        done
+        alerts_native_original "$phase" "$alerts_case" "$site_id" "$policy_hash" "$subject" "${pin%% *}"
+        printf '%s\n' "$subject"
+        slot=$site/site-render/slots/alertmanager-excluded-sub
+        [[ $(realpath -e "$slot") == "$slot" && $(stat -c '%u:%g:%a:%h:%s' "$slot") == 0:0:400:1:32 ]]
+        hex=$(od -An -tx1 -v -N16 "$slot" | tr -d '[:space:]'); variant=$(( (16#${hex:16:1} & 3) | 8 ))
+        printf '%s-%s-4%s-%x%s-%s\n' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
+        cat "$ca" "$root"
+        if [[ $op == Y ]]; then
+            for pair in keycloak:labowner mail:labowner@p0.home.arpa alertmanager-excluded-issuer:alertsvisitor alertmanager-excluded-mailbox:alertsvisitor@p0.home.arpa; do
+                /usr/libexec/p0/owner-access "${pair%%:*}" "$private/actor"
+                { IFS= read -r login && IFS= read -r pass && ! IFS= read -r extra && [[ -z $extra && $login == "login=${pair#*:}" && $pass =~ ^initial-password=[0-9a-f]{64}$ ]]; } < "$private/actor" || exit 1
+                printf '%s\n' "${pass#initial-password=}"; unset pass; rm "$private/actor"
+            done
+            openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum | cut -c1-64
+            cat "$site/inputs/mail-ca.pem"
+        fi
+    } > "$private/handoff"
+    if [[ $op == Y ]]; then
+        mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+        private_ipv4 "$mail_ip"; public_pins=("$mail_ip")
+    fi
+elif [[ ${6:-} == wikijs ]]; then
     [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
     for service in wikijs mail; do
         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
@@ -437,8 +473,9 @@ my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[
               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
 my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
 my $wiki = $kind eq 'W' || $kind eq 'X';
-if ($kind eq 'W') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
-my $expected_prefix = $wiki ? qr/(?!)/ : ($prefix{$kind} or die);
+my $alerts = $kind eq 'Y' || $kind eq 'Z';
+if ($kind eq 'W' || $kind eq 'Y') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
+my $expected_prefix = ($wiki || $alerts) ? qr/(?!)/ : ($prefix{$kind} or die);
 open my $wire, '+<:raw', $port or die;
 my $chunk = 16384;
 sub emit {
@@ -468,7 +505,11 @@ sub take {
     my $data = do {local $/; <$in>};
     die unless defined($data) && length($data) <= $chunk;
     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
-    if ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
+    if ($alerts) {
+        my $initial = $kind eq 'Y' ? qr/(?:[a-f0-9]{64}\n){5}$cert/ : qr//;
+        die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){6}[a-f0-9-]{36}\n[A-Za-z0-9+\/=]{1,5464}\n(?:[a-f0-9-]{36}\n){2}$cert$cert$initial\z/;
+    }
+    elsif ($wiki) { die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){3}(?:[a-f0-9-]{36}\n){3}$cert$cert$extra\z/; }
     else { die unless $data =~ /\A(?:$expected_prefix)[0-9a-f-]{36}\n-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+\/=\n]+-----END CERTIFICATE-----\n?\z/; }
     emit($kind, 0, $data);
 }
@@ -548,7 +589,7 @@ while (1) {
     my $bytes = take($len);
     if ($op eq 'O' || $op eq 'M') {
         die unless $id > $last;
-        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W') || ++$mail_opened > ($kind eq 'W' ? 3 : 1));
+        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W' && $kind ne 'Y') || ++$mail_opened > ($kind eq 'W' ? 3 : $kind eq 'Y' ? 2 : 1));
         $last = $id;
         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
             PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);

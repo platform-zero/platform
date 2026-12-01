@@ -367,13 +367,15 @@ def appliance_browser(args):
     import resource
     require(len(args) == 12, 'Expected one fixed appliance browser invocation')
     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
-    selected = {'keycloak--workflow--web--browser': ('keycloak', 'auth'),
+    selected = {'alertmanager--workflow--web--browser': ('alertmanager', 'alerts'),
+                'keycloak--workflow--web--browser': ('keycloak', 'auth'),
                 'searxng--workflow--web--browser': ('searxng', 'search'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
     require(mode in ('--check-appliance-browser', '--execute-appliance-browser') and
             consent == ('--no-effects' if mode.startswith('--check') else '--accept-disposable-qbt-notice') and
             key in selected, 'Unsupported case or missing disposable policy choice')
     service, selector = selected[key]
+    require(service != 'alertmanager' or mode=='--check-appliance-browser', 'Alertmanager live admission held')
     require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
             'Mixed case authorities')
     suite = Path(__file__).resolve().parents[1]
@@ -392,6 +394,8 @@ def appliance_browser(args):
             {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
     files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
+    if service == 'alertmanager':
+        helpers += ['guest_alertmanager_native.sh','guest_alertmanager_host.py','guest_alertmanager_driver.cjs','guest_alertmanager_phase.cjs','guest_alertmanager_contract.cjs','guest_multi_origin.cjs','guest_searxng.cjs','guest_owner_mail.py','guest_https_relay.py']
     if service == 'wikijs':
         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']

@@ -18,6 +18,7 @@ def main():
     rosters = p.add_mutually_exclusive_group()
     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+    rosters.add_argument('--alertmanager-excluded', metavar='LOGIN', help='fresh private-mail site: one groupless identity, no Alertmanager grant')
     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
     p.add_argument('output', type=Path, help='new file in a trusted local directory')
     a = p.parse_args()
@@ -38,9 +39,13 @@ def main():
         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
     version = 'V2' if a.private_owner_mail else 'V1'
     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
-    if a.wiki_roster or a.seafile_roster:
+    if a.wiki_roster or a.seafile_roster or a.alertmanager_excluded is not None:
         kind, version, roles, people = ('wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster) if a.wiki_roster else (
             'seafile','V4',('reader','outsider'),a.seafile_roster)
+        if a.alertmanager_excluded is not None:
+            kind, version, roles, people = 'alertmanager', 'ALERTMANAGER1', ('excluded',), [a.alertmanager_excluded]
+            if re.search(rb'^(?:P0-COMMISSION-|[a-z]+-(?:roster|member-a|member-b|nonmember|reader|outsider|excluded)=)',terms,re.M):
+                p.error('mixed profile in notice')
         if not a.private_owner_mail or len(set(people + [a.owner_login])) != len(roles) + 1 or any(
                 not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
             p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
