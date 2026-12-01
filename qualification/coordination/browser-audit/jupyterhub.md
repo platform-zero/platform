@@ -1,14 +1,22 @@
-# JupyterHub — approved fresh-site entrance, not admitted
+# JupyterHub — fresh HUB1 candidate, not admitted
 
-### Scoped artifact review — no appliance admission
+### Scoped HUB1 candidate — offline only
 
-The nine-fragment canonical selection compiles with 20 services and eight initializers. It has private mail but no HUB1 renderer: the shipped guest authenticator remains closed to humans. No image or site was started for this review.
+`release/p0-qual-jupyterhub.json` selects eight canonical fragments (11 OCI archives, 18 services, seven initializers). The Hub fragment already contains its two notebook workers; it does not require the standalone Notebook service. Standalone read-only UEFI QCOW2 SHA-256 `e182b82f07dfe21f58a09e3708e09519762c16a66cdc5a26daf6c0e7fb0dfc77`; `qemu-img check` and immutable live-root readback passed.
+
+The default settings still select the closed human authenticator. Only a new, explicit `HUB1` policy with private mail selects the six alternate templates. The three distinct, initially unverified issuer subjects have separate mailboxes and Hub credentials. Only Alice and Bob have original fixed slots; the third has no worker or admin grant. Only the `notebooks` route changes: behind its existing subject and group checks, the protected stamp is added only to the exact `POST /hub/login` while preserving upstream TLS. The controller separately checks that method and path, one stamp, the exact issuer subject and group, and the independent password. No new public route or fallback login. Offline checks covered the scope of the generated route, closed default, partial-profile and mixed-policy refusal, immutable commissioning and original render reuse.
+
+No boot, verified mail, original login, active-worker denial, Lab save, recovery or qualification receipt. Do not enable v2 until the stock active-worker and Lab request sequence are established and the exact image is independently reviewed. The historical proposals below describe earlier revisions, not commands to apply to the current tree.
+
+### Earlier scoped artifact review — no appliance admission
+
+The earlier nine-fragment baseline compiled with 20 services and eight initializers. It had private mail but no HUB1 renderer. No image or site was started for that review.
 
 Read-only inspection verified the exact release OCI manifest, config, compressed layer digests and decompressed diff IDs for Hub (`f669aa09ac72264227e2be9e40ce149cc3ac0ca19cf7c04fc157b3b4105a96cc`) and the notebook worker (`fddc6a64838e4616cef65ea31bcd41e49d9edcbad01d841135b53b3513649b71`). The installed Hub `jupyterhub/handlers/base.py:UserUrlHandler.get` explicitly uses **404** for a logged-in user without the target server scope when Hub handles `/user/…`. The worker's `jupyterhub/singleuser/extension.py` separately checks access scopes and can return **403** for an identified but unauthorized user; its not-yet-authenticated path can redirect to OAuth first. The test's unconditional direct 403 is therefore not a valid general oracle. Do not just accept a generic 404 or login redirect: bind a successful same-subject Hub witness and the exact native denial on the active-worker path, while verifying the target and server state independently. The installed session handler supports updating a known session, but source inspection did not establish which requests the selected Lab UI actually emits for rename/reopen.
 
 Unblock: integrate and review HUB1 with the existing shared v2 chain, verify the active-worker stock denial and Lab request sequence (including recovery without execution) on a fresh authorized site, then run the original three-phase lifecycle. Notebook readback through Hub depends on those original Hub receipts; the standalone service is not a substitute.
 
-Read-only `git apply --check` at `a49d6f4` confirms the historical proposals are not drop-in patches: the roster overlaps federation/ingress, image assembly and commissioning/owner handoff; v2 overlaps the current observer, transport and selector. Reconcile the roster separately against the current mutually exclusive commissioning profiles before considering v2. Preserve the closed default and require the actual active-worker oracle; applying old shared hunks or accepting a generic 403/404 would not unblock either suite.
+Read-only `git apply --check` at `a49d6f4` showed that the historical roster and v2 proposals had shared overlaps. The roster is now reconciled separately. v2 still overlaps the current observer, transport and selector. Applying the old v2 hunks or accepting a generic 403/404 would not unblock either suite.
 
 ### Earlier handoff — v2 source proposals, not appliance admission
 

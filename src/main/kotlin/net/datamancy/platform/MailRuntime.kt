@@ -39,9 +39,9 @@ internal object MailRuntime {
     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
         seafileRosterCapable: Boolean = false, ntfyRosterCapable: Boolean = false, alertmanagerRosterCapable: Boolean = false,
         sogoRosterCapable: Boolean = false, prometheusRosterCapable: Boolean = false,
-        masRosterCapable: Boolean = false): String {
+        masRosterCapable: Boolean = false, hubRosterCapable: Boolean = false): String {
         require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || ntfyRosterCapable ||
-            alertmanagerRosterCapable || sogoRosterCapable || prometheusRosterCapable || masRosterCapable))
+            alertmanagerRosterCapable || sogoRosterCapable || prometheusRosterCapable || masRosterCapable || hubRosterCapable))
         // Keep native provisioning, response checks and durable fences verbatim.
         // Narrow the compatibility script's fixture import to the empty directory.
         val script = bootstrapScript()
@@ -60,7 +60,8 @@ internal object MailRuntime {
                 "{'groupwriter', 'groupvisitor'}".takeIf { sogoRosterCapable },
                 "{'mailbox', 'sender', 'metricsvisitor'}".takeIf { prometheusRosterCapable },
                 "{'mailbox', 'sender', 'masmembera', 'masmemberb', 'masnonmember'}".takeIf { masRosterCapable },
-                "{'mailbox', 'sender', 'elementmembera', 'elementmemberb', 'elementnonmember'}".takeIf { masRosterCapable })
+                "{'mailbox', 'sender', 'elementmembera', 'elementmemberb', 'elementnonmember'}".takeIf { masRosterCapable },
+                "{'mailbox', 'sender', 'hubalice', 'hubbob', 'huboutsider'}".takeIf { hubRosterCapable })
             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
                 else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
             return before + start + "    if users != {} and ($refused):\n" +

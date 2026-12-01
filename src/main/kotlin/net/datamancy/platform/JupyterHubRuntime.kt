@@ -160,11 +160,13 @@ internal object JupyterHubRuntime {
         val source = resource("hub-config.py")
         val fixtureAuth = "class FixtureAuthenticator(Authenticator):"
         val spawner = "class FixedContainerSpawner(Spawner):"
-        require(fixtureAuth in source && spawner in source.substringAfter(fixtureAuth))
+        val proxyConfig = "    c.ConfigurableHTTPProxy.auth_token = settings['proxyToken']"
+        require(fixtureAuth in source && spawner in source.substringAfter(fixtureAuth) && source.split(proxyConfig).size == 2)
         val config = "\"\"\"Native Hub with fixed worker endpoints and closed human authentication.\"\"\"\n" +
             source.substringAfter('\n').substringBefore(fixtureAuth).replace("import hmac\n", "") +
             "class ClosedAuthenticator(Authenticator):\n    async def authenticate(self, handler, data):\n        return None\n\n\n" +
-            spawner + source.substringAfter(spawner)
+            resource("hub-roster-auth.py") + "\n\n" + spawner + source.substringAfter(spawner)
+                .replace(proxyConfig, "    configure_people(c, settings)\n$proxyConfig")
         return buildMap {
             put("jupyterhub-hub-config.py", canonicalHubConfig(config, notebooks)
                 .replace("    FixtureAuthenticator.identities = settings['passwords']\n", "")

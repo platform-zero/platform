@@ -21,6 +21,8 @@ case $1 in
           slot=$1; field=${slot%-*};;
     element-member-a-issuer|element-member-b-issuer|element-nonmember-issuer|element-member-a-mailbox|element-member-b-mailbox|element-nonmember-mailbox)
           slot=$1; field=${slot%-*};;
+    hub-alice-issuer|hub-bob-issuer|hub-outsider-issuer|hub-alice-mailbox|hub-bob-mailbox|hub-outsider-mailbox|hub-alice-native|hub-bob-native|hub-outsider-native)
+          slot=$1; field=${slot%-*};;
     prometheus-excluded-issuer|prometheus-excluded-mailbox) slot=$1; field=prometheus-excluded;;
     sogo-owner|sogo-outsider) slot=$1; field=$1;;
     forgejo-owner-initial) login=fjowner;;
@@ -41,7 +43,7 @@ if [[ $1 != forgejo-*-initial ]]; then
 login=$(/usr/libexec/p0/site-commission value "$site" "$field")
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
-if [[ $1 == mail || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox || $1 == element-*-mailbox ]]; then login+=@p0.home.arpa; fi
+if [[ $1 == mail || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox || $1 == element-*-mailbox || $1 == hub-*-mailbox ]]; then login+=@p0.home.arpa; fi
 for dir in "$site/site-render" "$site/site-render/slots"; do
     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
 done

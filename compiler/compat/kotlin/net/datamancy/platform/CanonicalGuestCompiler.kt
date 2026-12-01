@@ -224,6 +224,13 @@ internal object CanonicalGuestCompiler {
                         Files.writeString(roster.resolve(name), text)
                     }
                 }
+                if (GuestHubRoster.available(boot)) {
+                    val dir = Files.createDirectory(stage.resolve("site-hub-templates"))
+                    for ((name, text) in GuestHubRoster.templates(delivery, contents)) {
+                        require(name in contents)
+                        Files.writeString(dir.resolve(name), text)
+                    }
+                }
                 if (GuestSeafileRoster.available(boot)) {
                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
                     for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {

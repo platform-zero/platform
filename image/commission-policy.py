@@ -16,6 +16,7 @@ def main():
     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     rosters = p.add_mutually_exclusive_group()
+    rosters.add_argument('--hub-roster', action='store_true', help='fresh disposable Hub: private mail, two fixed slots and one unallocated person')
     rosters.add_argument('--element-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh Element chat: three Matrix accounts; the third must not be admitted to the room')
     rosters.add_argument('--mas-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh chat site: two MAS members and one upstream-only identity; private verification delivery required')
     rosters.add_argument('--prometheus-roster', action='store_true', help='fresh private verification mail for the original owner and one ungrouped metrics visitor')
@@ -84,6 +85,13 @@ def main():
             p.error('mixed or unknown Forgejo profile fields before notice')
         version = 'FORGEJO1'
         mail = 'forgejo-roster=owner-collaborator-nonmember\n'
+    if a.hub_roster:
+        if not a.private_owner_mail or a.owner_login in {'alice','bob','outsider'}:
+            p.error('Hub roster requires private mail and three people distinct from the owner')
+        if re.search(rb'(?m)^(?:P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)', terms):
+            p.error('mixed or unknown Hub policy fields')
+        version = 'HUB1'
+        mail += 'hub-roster=disposable-fixed-two-plus-unallocated\n'
     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
     if len(record) > 49152:
         p.error('record too large')

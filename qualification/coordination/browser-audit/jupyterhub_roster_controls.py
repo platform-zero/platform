@@ -1,10 +1,9 @@
-"""Apply the proposed fresh-site overlay ONLY to disposable public source copies."""
+"""Offline controls for the installed HUB1 source, not a Hub or appliance run."""
 import ast
 import asyncio
 import contextlib
 import json
 import runpy
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,27 +14,14 @@ from unittest.mock import Mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-PATCH = HERE / 'proposals/jupyterhub-roster.patch'
 ROLES = ('alice', 'bob', 'outsider')
 
 
 class HubRoster(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(tmp.cleanup)
-        cls.tree = Path(tmp.name)
-        for row in subprocess.check_output(['git', 'apply', '--numstat', PATCH], cwd=ROOT, text=True).splitlines():
-            f = Path(row.split('\t')[2]); assert not f.is_absolute() and '..' not in f.parts
-            if (ROOT/f).exists():
-                (cls.tree/f.parent).mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ROOT/f, cls.tree/f)
-        subprocess.run(['git', 'apply', '--check', PATCH], cwd=cls.tree, check=True)
-        subprocess.run(['git', 'apply', PATCH], cwd=cls.tree, check=True)
-        for script in cls.tree.rglob('*.sh'):
-            subprocess.run(['bash', '-n', script], check=True)
-        # Only the proposed authentication functions; no Hub/worker/OS identity APIs.
-        cls.auth = runpy.run_path(str(cls.tree/'runtime/compat/resources/hub-roster-auth.py'),
+        # Only the authentication functions; no Hub/worker/OS identity APIs.
+        cls.auth = runpy.run_path(str(ROOT/'runtime/compat/resources/hub-roster-auth.py'),
                                   init_globals={'Authenticator': object})
 
     def setUp(self):
@@ -53,9 +39,10 @@ class HubRoster(unittest.TestCase):
         self.assertFalse(self.c.Authenticator.allow_all or self.c.Authenticator.allow_existing_users or self.c.Authenticator.admin_users)
         self.assertFalse(self.c.JupyterHub.redirect_to_server); self.assertEqual(self.c.JupyterHub.default_url,'/hub/home')
         self.assertTrue(self.c.Spawner.options_form); self.assertNotIn('outsider', self.settings['servers'])
-        def login(u, subjects, password, groups=('notebooks-web',), proof='e'*64):
-            h = NS(request=NS(headers=NS(get_list={'X-Webservices-SSO-Subject': subjects, 'Remote-Groups': list(groups),
-                                                    'X-Trusted-Proxy-Secret': [proof] if proof else []}.__getitem__)))
+        def login(u, subjects, password, groups=('notebooks-web',), proof='e'*64, method='POST', path='/hub/login'):
+            h = NS(request=NS(method=method, path=path, headers=NS(get_list={
+                'X-Webservices-SSO-Subject': subjects, 'Remote-Groups': list(groups),
+                'X-Trusted-Proxy-Secret': [proof] if proof else []}.__getitem__)))
             return asyncio.run(auth.authenticate(h,{'username':u,'password':password}))
         for role in ROLES:
             s = self.people[role]; self.assertEqual(login(role,[s['sub']],s['password']),role)
@@ -68,12 +55,14 @@ class HubRoster(unittest.TestCase):
             self.assertIsNone(login(role,[s['sub']],s['password'],proof=None))
             self.assertIsNone(login(role,[s['sub']],s['password'],proof=s['password']))
             self.assertIsNone(login(role,[s['sub']],s['password'],groups=('operators',)))
+            self.assertIsNone(login(role,[s['sub']],s['password'],method='GET'))
+            self.assertIsNone(login(role,[s['sub']],s['password'],path='/user/alice/lab'))
 
     def test_roster_cannot_add_slot_admin_or_reuse_identity(self):
         for settings in (dict(self.settings,hubPeople=self.people,servers={r:{} for r in ROLES}),
                          dict(self.settings,hubPeople=dict(self.people,admin=self.people['alice'])),
                          dict(self.settings,hubPeople=dict(self.people,outsider=self.people['alice'])),
-                         dict(self.settings,hubPeople=self.people,passwords={'admin':'unused'})):
+                         dict(self.settings,hubPeople=self.people,passwords={'admin':'unused'}), self.settings):
             with self.assertRaises(ValueError): self.auth['configure_people'](self.c,dict(settings,edgeProof='e'*64))
 
     def test_selected_worker_mounts_and_stock_spawner_entry(self):
@@ -98,12 +87,12 @@ class HubRoster(unittest.TestCase):
 
     def test_policy_opt_in_no_inferred_roster_no_replacement(self):
         # Host encoder and guest's pure policy parser only. No root, site enroll or render.
-        parser=(self.tree/'image/guest/site-commission.sh').read_text().split('validate() {',1)[1].split('\nhas_site_history()',1)[0]
+        parser=(ROOT/'image/guest/site-commission.sh').read_text().split('validate() {',1)[1].split('\nhas_site_history()',1)[0]
         parse = "set -euo pipefail; export LC_ALL=C; fail(){ exit 2; }; declare -A people; validate() {" + parser + '\nvalidate "$1"; printf %s "$hub_roster"'
         with tempfile.TemporaryDirectory() as tmp:
             d=Path(tmp); n=d/'notice'; n.write_text('Synthetic parser input, not acceptance.\n')
             def encode(name,owner,*opts):
-                return subprocess.run([sys.executable,'-IB',self.tree/'image/commission-policy.py','--owner-login',owner,
+                return subprocess.run([sys.executable,'-IB',ROOT/'image/commission-policy.py','--owner-login',owner,
                     '--owner-email',owner+'@p0.invalid','--planka-notice',n,*opts,d/name], capture_output=True).returncode
             def decision(f): return subprocess.run(['bash','-c',parse,'parser',d/f],capture_output=True)
             self.assertEqual(encode('base','labowner','--private-owner-mail'),0)
@@ -117,7 +106,8 @@ class HubRoster(unittest.TestCase):
             (d/'bad').write_text((d/'opt').read_text().replace('hub-roster=disposable-fixed-two-plus-unallocated','hub-roster=admin'))
             self.assertNotEqual(decision('bad').returncode,0)
             record=(d/'opt').read_text(); self.assertTrue(record.startswith('P0-COMMISSION-HUB1\n'))
-            for extra in ('wiki-member-a=other','hub-anything=yes','P0-COMMISSION-V4'):
+            self.assertNotEqual(encode('mixed','labowner','--private-owner-mail','--hub-roster','--prometheus-roster'),0)
+            for extra in ('wiki-member-a=other','Hub-anything=yes','P0-COMMISSION-V4'):
                 (d/'bad').write_text(record + extra + '\n'); self.assertNotEqual(decision('bad').returncode,0)
             (d/'bad').write_text(record.replace('HUB1','HUB2')); self.assertNotEqual(decision('bad').returncode,0)
 

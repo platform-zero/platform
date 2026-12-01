@@ -244,4 +244,28 @@ commission < "$w/element-policy"
 [[ $("$lib/site-commission" value "$site" element-nonmember) == elementvisitor && $("$lib/site-commission" value "$site" mas-roster) == off ]]
 "$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
 [[ $(<"$site/inputs/mas.yaml") == $'elementalice\nelementbob\nelementvisitor' ]]
+# Hub alternate is explicit, versioned and exclusive; no existing site can
+# switch into it. Only these synthetic renderer inputs are created here.
+site=$w/hub; b=$w/hub-bundle; mkdir -p "$site/inputs" "$b/site-templates" "$b/site-mail-templates"
+printf '%s\n' owner-email owner-login > "$b/site-policy.list"
+python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail --hub-roster "$w/hub-policy"
+refuse 'release lacks Hub roster support' commission < "$w/hub-policy"
+alt=$b/site-hub-templates; mkdir "$alt"
+refuse 'incomplete Hub roster templates' commission < "$w/hub-policy"
+for file in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json jupyterhub-hub-settings.json; do
+    printf '%s\t0:0\t0400\tRUNTIME\n' "$file" >> "$b/site-render.tsv"
+    printf '%s\thub\tRUNTIME\thub\tsite-render\n' "$file" >> "$b/inputs.tsv"
+    printf 'default\n' > "$b/site-templates/$file"
+    printf 'alternate\n' > "$alt/$file"
+done
+printf '%s\n' '{{p0:policy:hub-alice}} {{p0:uuid:hub-alice-sub}}' '{{p0:policy:hub-bob}} {{p0:uuid:hub-bob-sub}}' '{{p0:policy:hub-outsider}} {{p0:uuid:hub-outsider-sub}}' > "$alt/identity-realm.json"
+printf '%s\n' '{{p0:hex:hub-roster-edge-proof}}' > "$alt/caddy.json"
+printf '%s\n' '{{p0:hex:hub-roster-edge-proof}}' '{{p0:hex:hub-alice-native}}' > "$alt/jupyterhub-hub-settings.json"
+commission < "$w/hub-policy"
+[[ $("$lib/site-commission" value "$site" hub-roster) == enrolled && $("$lib/site-commission" value "$site" element-roster) == off ]]
+refuse 'refusing a different' commission < "$w/metrics-owner-only"
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+[[ $(grep -Ec '^(alice|bob|outsider) [a-f0-9-]{36}$' "$site/inputs/identity-realm.json") == 3 ]]
+[[ $(<"$site/inputs/caddy.json") == "$(head -n 1 "$site/inputs/jupyterhub-hub-settings.json")" ]]
+cp -a "$site" "$w/hub-restored"; "$lib/site-render" "$w/hub-restored" "$b" yes; diff -qr "$site" "$w/hub-restored"
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

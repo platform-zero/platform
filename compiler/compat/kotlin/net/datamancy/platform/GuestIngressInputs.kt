@@ -175,7 +175,22 @@ internal object GuestIngressInputs {
 
     fun filesRoster(base: String): String = scopedRoster(base, "files.p0.home.arpa", "admins|operators|users", "permitted", "files-web")
 
-    private fun scopedRoster(base: String, host: String, ordinary: String, matcher: String, group: String): String {
+    internal const val hubProof = "{{p0:hex:hub-roster-edge-proof}}"
+
+    fun hubRoster(base: String): String = scopedRoster(base, "notebooks.p0.home.arpa", "admins|operators|developers",
+        "permitted", "notebooks-web") { group ->
+        val plain = group.handlers()
+        val upstream = plain.single().getValue("handle").jsonArray.single().jsonObject
+        require(upstream["handler"] == JsonPrimitive("reverse_proxy") && "headers" !in upstream &&
+            upstream["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive("hub:8443")))) && "transport" in upstream)
+        val stamped = upstream.with("headers", obj("request" to obj("set" to obj("X-Trusted-Proxy-Secret" to strings(hubProof)))))
+        val post = rule(obj("method" to strings("POST"), "path" to strings("/hub/login")), stamped)
+            .with("terminal", JsonPrimitive(true))
+        group.with("handle", JsonArray(listOf(subroute(listOf(post) + plain))))
+    }.also { require(it.split(hubProof).size == 2) { "Expected exactly one Hub login proxy stamp" } }
+
+    private fun scopedRoster(base: String, host: String, ordinary: String, matcher: String, group: String,
+        scope: ((JsonObject) -> JsonObject)? = null): String {
         val original = Json.parseToJsonElement(base).jsonObject
         require(descendants(original).none { it["header_regexp"]?.jsonObject?.get(groups)?.toString()?.contains(group) == true })
         val apps = original.obj("apps"); val http = apps.obj("http"); val servers = http.obj("servers")
@@ -186,7 +201,10 @@ internal object GuestIngressInputs {
         require(descendants(files).count { it["header_regexp"] == old } == 1)
         val alternative = old.with(groups, regexp(matcher, pattern.replace("($ordinary)", "($ordinary|$group)")))
         fun change(v: JsonElement): JsonElement = when (v) {
-            is JsonObject -> JsonObject(v.mapValues { (k, x) -> if (k == "header_regexp" && x == old) alternative else change(x) })
+            is JsonObject -> {
+                val next = JsonObject(v.mapValues { (k, x) -> if (k == "header_regexp" && x == old) alternative else change(x) })
+                if (scope != null && v["match"] == JsonArray(listOf(obj("header_regexp" to old)))) scope(next) else next
+            }
             is JsonArray -> JsonArray(v.map(::change))
             else -> v
         }

@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -33,7 +33,7 @@ validate() {
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off
-    forgejo_roster=off; sogo_roster=off; prometheus_roster=off; mas_roster=off; element_roster=off
+    forgejo_roster=off; sogo_roster=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off
     if [[ $line1 == P0-COMMISSION-SOGO1 ]]; then
         [[ $(awk 'NR==5{print;exit}' "$1") == sogo=private-drafts && $login != groupwriter && $login != groupvisitor &&
             $email != groupwriter@p0.home.arpa && $email != groupvisitor@p0.home.arpa ]] || fail 'invalid SOGo disposable people choice'
@@ -47,6 +47,12 @@ validate() {
     elif [[ $line1 != P0-COMMISSION-V1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
+    fi
+    if [[ $line1 == P0-COMMISSION-HUB1 ]]; then
+        case $login in alice|bob|outsider) fail 'site owner overlaps Hub roster';; esac
+        [[ $(awk 'NR==6{print;exit}' "$1") == hub-roster=disposable-fixed-two-plus-unallocated ]] || fail 'missing Hub roster choice'
+        if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)' >/dev/null; then fail 'mixed Hub policy fields'; fi
+        hub_roster=enrolled; terms_start=7
     fi
     if [[ $line1 == P0-COMMISSION-PROMETHEUS-V1 ]]; then
         [[ $login == labowner ]] || fail 'invalid disposable metrics owner'
@@ -125,6 +131,13 @@ if [[ $1 == enroll ]]; then
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Element roster templates'
         done
     fi
+    if [[ $hub_roster == enrolled ]]; then
+        templates=$(dirname -- "$requirements")/site-hub-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'release lacks Hub roster support'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json jupyterhub-hub-settings.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Hub roster templates'
+        done
+    fi
     if [[ $prometheus_roster == enrolled ]]; then
         templates=$(dirname -- "$requirements")/site-prometheus-templates
         [[ -d $templates && ! -L $templates ]] || fail 'missing Prometheus roster'
@@ -185,6 +198,8 @@ else
             mas-member-a|mas-member-b|mas-nonmember) [[ $mas_roster == enrolled ]] || fail 'no MAS roster'; printf %s "${people[$3]}";;
             element-roster) printf %s "$element_roster";;
             element-member-a|element-member-b|element-nonmember) [[ $element_roster == enrolled ]] || fail 'no Element roster'; printf %s "${people[$3]}";;
+            hub-roster) printf %s "$hub_roster";;
+            hub-alice|hub-bob|hub-outsider) [[ $hub_roster == enrolled ]] || fail 'no Hub roster'; printf %s "${3#hub-}";;
             prometheus-roster) printf %s "$prometheus_roster";;
             prometheus-excluded) [[ $prometheus_roster == enrolled ]] || fail 'no Prometheus roster'; printf %s metricsvisitor;;
             sogo-owner|sogo-outsider) [[ $sogo_roster == enrolled ]] || fail 'no SOGo roster';
