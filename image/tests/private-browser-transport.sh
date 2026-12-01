@@ -16,7 +16,7 @@ seafile_image=
 if [[ $# == 7 && $6 == seafile && $7 =~ ^[a-f0-9]{64}$ ]]; then seafile_image=$7; set -- "${@:1:6}"; fi
 alerts_case=
 if [[ $# == 7 && $6 == alertmanager && $7 =~ ^[a-f0-9]{64}$ ]]; then alerts_case=$7; set -- "${@:1:6}"; fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == sogo || $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == prometheus || $6 == sogo || $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
@@ -326,6 +326,20 @@ if [[ $phase != legacy ]]; then
     unset tls
 fi
 mark handoff
+if [[ ${6:-} == prometheus ]]; then
+    [[ $(/usr/libexec/p0/site-commission value "$site" prometheus-roster) == enrolled ]]
+    until settled; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+    metrics_export=$site/inputs/.prometheus-browser-export.intent
+    metrics_marker() { printf 'PROMETHEUS-V1\n%s\n%s\n%s\n' "$site_id" "$policy_hash" "$leaf"; }
+    if [[ $phase == first-use ]]; then
+        [[ ! -e $metrics_export && ! -L $metrics_export ]]
+        (set -C; metrics_marker > "$metrics_export")
+        sync -f "$metrics_export"
+    else
+        [[ -f $metrics_export && ! -L $metrics_export && $(stat -c '%u:%g:%a:%h' "$metrics_export") == 0:0:600:1 ]]
+        metrics_marker | cmp -s -- "$metrics_export" -
+    fi
+fi
 public_pins=()
 if [[ ${6:-} == sogo ]]; then
     expected_leaf=$site/inputs/sogo-caddy-web.pem
@@ -509,7 +523,9 @@ await_search_services() {
         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || return 1; sleep 2; done
     done
 }
-if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
+if [[ ${6:-} == searxng || ${6:-} == searxng-mail || ${6:-} == prometheus ]]; then
+    app_host=websearch.p0.home.arpa
+    [[ $6 != prometheus ]] || app_host=prometheus.p0.home.arpa
     root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
     end=$((SECONDS + 120))
     until [[ -f $root && ! -L $root && -s $root && $(stat -c %s -- "$root") -le 8192 ]]; do
@@ -518,7 +534,7 @@ if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
     done
     cp -- "$root" "$private/caddy-ca.pem"
     printf '%s\n' "$leaf" > "$private/public-pins"
-    for name in keycloak-auth.p0.home.arpa websearch.p0.home.arpa; do
+    for name in keycloak-auth.p0.home.arpa "$app_host"; do
         until chain=$(timeout 8 openssl s_client -connect "$ip:443" -servername "$name" \
             -verify_hostname "$name" -verify_return_error -CAfile "$private/caddy-ca.pem" \
             -no-CApath -no-CAstore </dev/null); do
@@ -535,9 +551,37 @@ if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
     done
     cat -- "$private/caddy-ca.pem" >> "$private/public-pins"
     public_pins=("$private/public-pins")
-    await_search_services "$6"
-    mark search-ready
-    if [[ $6 == searxng-mail ]]; then
+    if [[ $6 == prometheus ]]; then
+        for service in auth-gateway prometheus mail; do
+            until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+        done
+        config=$(timeout 5 podman --remote=false inspect --type container --format '{{range .Mounts}}{{if and (eq .Destination "/etc/prometheus/prometheus.yml") (not .RW)}}{{println .Source}}{{end}}{{end}}' p0v3-vm-prometheus)
+        [[ $config == /* && $config != *$'\n'* && -f $config && ! -L $config && $(stat -c %s "$config") -le 65536 ]]
+        config_pin=$(sha256sum < "$config"); config_pin=${config_pin%% *}
+        [[ $config_pin == 3d0c70e81be5abcb9c1c3b6f057bde17318eb3c73b2ac0ee1a10d3535d6ef68d ]]
+        seed=$site/site-render/slots/prometheus-excluded-sub
+        [[ -f $seed && ! -L $seed && $(stat -c '%u:%g:%a:%h:%s' "$seed") == 0:0:400:1:32 ]]
+        h=$(od -An -v -N16 -tx1 "$seed" | tr -d '[:space:]'); v=$(( (16#${h:16:1} & 3) | 8 ))
+        {
+            printf '%s-%s-4%s-%x%s-%s\n' "${h:0:8}" "${h:8:4}" "${h:13:3}" "$v" "${h:17:3}" "${h:20:12}"
+            openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum | cut -c1-64
+            sha256sum < "$site/inputs/mail-ca.pem" | cut -c1-64
+            printf '%s\n' "$config_pin"
+            if [[ $phase == first-use ]]; then
+                for slot in issuer mailbox; do
+                    /usr/libexec/p0/owner-access "prometheus-excluded-$slot" "$private/actor"
+                    expected=metricsvisitor; [[ $slot != mailbox ]] || expected+=@p0.home.arpa
+                    { IFS= read -r login && IFS= read -r pass && ! IFS= read -r extra &&
+                        [[ -z $extra && $login == "login=$expected" && $pass =~ ^initial-password=[a-f0-9]{64}$ ]]; } < "$private/actor" || exit 1
+                    printf '%s\n' "${pass#initial-password=}"; unset pass; rm -- "$private/actor"
+                done
+            fi
+        } > "$private/metrics"
+    else
+        await_search_services "$6"
+        mark search-ready
+    fi
+    if [[ $6 == searxng-mail || ( $6 == prometheus && $phase == first-use ) ]]; then
         [[ $phase == first-use && $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]
         mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
         private_ipv4 "$mail_ip"
@@ -554,6 +598,10 @@ if [[ ${6:-} == searxng || ${6:-} == searxng-mail ]]; then
         } < "$private/mail-owner" > "$private/mail-handoff"
         rm -- "$private/mail-owner"
         public_pins+=("$mail_ip" "$private/mail-handoff")
+    fi
+    if [[ $6 == prometheus ]]; then
+        [[ $phase == first-use ]] || public_pins+=('' '')
+        public_pins+=("$private/metrics")
     fi
 fi
 # Only classify messages from the selected container for this boot. Do not copy the
@@ -584,8 +632,15 @@ use IO::Select;
 use IO::Socket::INET;
 use Socket qw(SHUT_WR);
 $SIG{PIPE} = 'IGNORE';
-my ($port, $ip, $handoff, $kind, $public_pins, $mail_ip, $mail_handoff) = @ARGV;
+my ($port, $ip, $handoff, $kind, $public_pins, $mail_ip, $mail_handoff, $metrics) = @ARGV;
 $kind //= 'H'; # legacy raw PTY test
+if (defined $metrics) {
+    die unless defined $public_pins && ($kind eq 'I' || $kind eq 'V');
+    if ($kind eq 'V') {
+        die unless defined($mail_ip) && $mail_ip eq '' && defined($mail_handoff) && $mail_handoff eq '';
+        undef $mail_ip; undef $mail_handoff;
+    } else { die unless defined($mail_ip) && length($mail_ip) && defined($mail_handoff) && length($mail_handoff); }
+}
 my %prefix = (H => qr/[0-9a-f]{64}\n/, I => qr/[0-9a-f]{64}\n[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/,
               V => qr/[0-9a-f-]{36}\n(?:[0-9a-f]{64}\n){2}/);
 my $cert = qr/-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n/;
@@ -661,6 +716,13 @@ if (defined $mail_handoff) {
     die unless length($data) <= $chunk && $data =~ /\A(?:[a-f0-9]{64}\n){2}-----BEGIN CERTIFICATE-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END CERTIFICATE-----\n?\z/;
     emit('A', 0, $data);
 }
+if (defined $metrics) {
+    open my $in, '<:raw', $metrics or die; unlink $metrics or die;
+    my $data = do {local $/; <$in>};
+    my $n = $kind eq 'I' ? 5 : 3;
+    die unless defined($data) && length($data) <= $chunk && $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){$n}\z/;
+    emit('Q', 0, $data);
+}
 my $mail_opened = 0;
 my $read = IO::Select->new($wire);
 my $write = IO::Select->new();
@@ -721,7 +783,7 @@ while (1) {
     my $bytes = take($len);
     if ($op eq 'O' || $op eq 'M') {
         die unless $id > $last;
-        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W' && $kind ne 'N' && $kind ne 'Y' && $kind ne 'S') || ++$mail_opened > ($kind eq 'S' ? 6 : $kind eq 'W' ? 3 : ($kind eq 'N' || $kind eq 'Y') ? 2 : 1));
+        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W' && $kind ne 'N' && $kind ne 'Y' && $kind ne 'S') || ++$mail_opened > ($kind eq 'S' ? 6 : $kind eq 'W' ? 3 : ($kind eq 'N' || $kind eq 'Y' || defined($metrics)) ? 2 : 1));
         $last = $id;
         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
             PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);

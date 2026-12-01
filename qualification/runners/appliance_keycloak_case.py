@@ -20,8 +20,8 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': 'bacbd5257e30fedba7a563bbfecb49cf3eea62aa2f8b46df623beaf60304478c',
-    'tests/private-browser-transport.sh': '8c49c2d4ffee24b021b711cffe493726e738cea611b8b6ddb8275f391d608d8f',
+    'test-private-browser-transport.py': '23a562174a40e7fc06e032eb816f4b05a0c5c3705082da9df0c397d17d70d562',
+    'tests/private-browser-transport.sh': '2d85d74782abf6bc2bb66695a6c3b3ae66ccfb1acd016449d3d0872bf01e7488',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -135,7 +135,7 @@ class Case:
                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, ntfy=None, silence=None, seafile=None, forgejo=None, sogo=None):
+    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, ntfy=None, silence=None, seafile=None, forgejo=None, sogo=None, prometheus=None):
         self.unchanged()
         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
              and witness not in self.witnesses)
@@ -158,6 +158,14 @@ class Case:
             need(hexpin(silence) and (not self.index or self.silence_oracle==silence)); self.silence_oracle=silence
             extra['originalSilenceOracleSha256']=silence
         else: need(silence is None)
+        if self.binding['case']==PROMETHEUS:
+            need(hexpin(prometheus) and prometheus==self.records.get('prometheus-original-window.json') and
+                 witness==self.records.get('prometheus-'+phase+'.checked.json') and
+                 (not self.index or self.prometheus_window==prometheus))
+            self.prometheus_window = prometheus
+            extra['originalPrometheusWindowSha256'] = prometheus
+        else:
+            need(prometheus is None)
         if self.binding['case']==SOGO:
             need(hexpin(sogo) and (not self.index or self.sogo_oracle == sogo))
             self.sogo_oracle = sogo
@@ -175,7 +183,7 @@ class Case:
             extra['originalSeafileOracleSha256']=seafile
         else: need(seafile is None)
         if self.binding.get('privateOwnerDelivery'):
-            need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
+            need(self.binding['case'] in (SEARXNG, PROMETHEUS) and hexpin(delivery) and (not self.index or self.delivery == delivery))
             self.delivery = delivery
             extra['originalPrivateDeliverySha256'] = delivery
         else:

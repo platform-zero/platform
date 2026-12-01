@@ -551,8 +551,21 @@ def sogo_handoff(root, phase, policy, op, sid, data):
         require(private_read(path) == worker['wire'](binding), 'different original SOGo custody')
 
 
+def metrics_broker():
+    return runpy.run_path(str(RUNNER.with_name('guest_prometheus_broker.py')))
+
+
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False, sogo=False):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False, sogo=False, metrics_fd=None):
+    metrics = metrics_fd is not None
+    if metrics:
+        require(not any((sogo, forgejo, seafile, ntfy, alertmanager, wikijs, searxng)) and phase in PHASES and
+                custody_root is not None and owner_delivery == (phase == 'first-use') and
+                metrics_fd >= 3 and stat.S_ISSOCK(os.fstat(metrics_fd).st_mode) and
+                len(command)==14 and command[:7]==['/usr/bin/python3','-IB',str(RUNNER),'--fixture',str(FIXTURE_ALIAS),'--phase',phase] and
+                command[7:10]==['--chromium',str(browser),'--chromium-sha256'] and
+                re.fullmatch(r'[a-f0-9]{64}', command[10]) and command[11]=='--playwright-module' and command[13]==ACCOUNT_UI,
+                'foreign Prometheus predecessor or broker')
     if sogo:
         require(not any((forgejo, seafile, ntfy, alertmanager, wikijs, searxng, owner_delivery)) and phase in PHASES and
                 custody_root is not None and len(command) == 9 and command[:6] == ['/usr/bin/python3','-IB',
@@ -580,7 +593,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
     if searxng:
         require(phase in PHASES and custody_root is not None, 'SearXNG requires a new named lifecycle')
         search_command(custody_root, phase, command, 'run')  # before accepting credentials
-    require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+    require(not owner_delivery or ((searxng or metrics) and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
             'owner delivery requires strict first use on the private search route')
     namespace_setup(work, outer_net, owner_delivery or ((wikijs or ntfy or alertmanager or seafile) and phase=='first-use'))
     rx, tx = await connect(work / 'browser.sock', boot_budget)
@@ -589,7 +602,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
     try:
         try:
             # The opt-in observer collects pins before opening the handoff stream.
-            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
+            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng or metrics else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
         if wikijs or ntfy or alertmanager or seafile or forgejo or sogo:
@@ -621,12 +634,13 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             witness_fresh(fixture, phase)
         handoff(data, root, phase, policy_sha)
         del data
-        if searxng:
+        if searxng or metrics:
             try:
                 pins = await asyncio.wait_for(frame(rx), 5)
             except (TimeoutError, asyncio.IncompleteReadError):
                 raise TransportError('missing SearXNG public pins frame') from None
-            accept_search_pins(root, phase, *pins)
+            if searxng:
+                accept_search_pins(root, phase, *pins)
             if owner_delivery:
                 op, ident, data = await asyncio.wait_for(frame(rx), 5)
                 require((op, ident) == (b'A', 0) and len(data) < 8400 and
@@ -636,7 +650,18 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
                 private_file(fixture / 'owner-mail.handoff', data)
                 del data, password
             index = PHASES.index(phase)
-            before = search_fingerprints(root, PHASES[:index])
+            if metrics:
+                extra = await asyncio.wait_for(frame(rx), 5)
+                initial = metrics_broker()['accept'](root, phase, policy_sha, pins, extra, private_file)
+                require(bool(initial)==owner_delivery, 'wrong Prometheus credential phase')
+                metrics_input = b'\n'.join([*initial, ca]) if owner_delivery else b''
+                if owner_delivery:
+                    projection = json.loads(private_read(root/'metrics-projection.json'))
+                    require(projection['mail'] == {'leafDerSha256':mail_pins['leafSha256'], 'caSha256':mail_pins['caSha256']},
+                            'Prometheus mailbox pin mismatch')
+                del initial, extra
+            else:
+                before = search_fingerprints(root, PHASES[:index])
             original_owner = fixture_fingerprints(root, PHASES[:index]) if index else None
         if phase != 'legacy':
             paths = (root / 'site-custody.json', *(fixture / n for n in (*SITE_INPUTS, 'replacement.txt')))
@@ -663,19 +688,33 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             require(runner_wait.result() == 0, 'browser runner failed; inspect its redacted result record')
             if phase != 'legacy':
                 require(sealed == tuple(sha(private_read(path)) for path in paths), 'named runner changed its inputs')
-            if searxng:
+            if searxng or metrics:
                 if phase == 'first-use':
                     (fixture / 'initial.txt').unlink()
                 checked_witness(root, phase, account_ui=command[-1:] == [ACCOUNT_UI])
                 if owner_delivery:
-                    mail_server.close()
-                    await mail_server.wait_closed()
+                    if not metrics:
+                        mail_server.close()
+                        await mail_server.wait_closed()
                     (fixture / 'owner-mail.handoff').unlink()
                     sync_directory(fixture)
                     checked_delivery(fixture, mail_pins)
                 if original_owner is not None:
                     require(original_owner == fixture_fingerprints(root, PHASES[:index]), 'named runner changed original owner custody')
                 owner = fixture_fingerprints(root, PHASES[:index + 1])
+                if metrics:
+                    extra = ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_prometheus_broker.py')),phase,str(root),
+                             str(browser),command[12],command[10],str(metrics_fd)]
+                    proc = await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000',
+                        'setpriv','--no-new-privs','--',*extra,cwd=work,env=env,pass_fds=(metrics_fd,),
+                        stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    runner_wait=asyncio.create_task(proc.communicate(metrics_input)); del metrics_input
+                    done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
+                    require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,
+                            'Prometheus worker did not complete')
+                    runner_wait.result()
+                    require(owner==fixture_fingerprints(root,PHASES[:index+1]), 'Prometheus changed original owner evidence')
+                    return
                 require(before == search_fingerprints(root, PHASES[:index]), 'named runner changed SearXNG inputs')
                 extra = search_command(root, phase, command, 'run')
                 proc = await asyncio.create_subprocess_exec(
@@ -960,7 +999,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     seafile=getattr(args,'seafile',False)
     forgejo=getattr(args,'forgejo',False)
     sogo=getattr(args,'sogo',False)
-    if sogo:
+    metrics=getattr(args,'prometheus',False)
+    if metrics:
+        require(case is not None and account_ui and owner_mail and not any((searxng,wiki,alerts,ntfy,seafile,forgejo,sogo)) and
+                case.binding['case']=='prometheus--workflow--web--browser' and case.binding.get('privateOwnerDelivery') is True and
+                root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'foreign Prometheus lifecycle')
+        mb=metrics_broker(); metrics_original=None
+    elif sogo:
         require(case is not None and not any((forgejo, seafile, ntfy, alerts, wiki, owner_mail, searxng, account_ui)) and
                 case.binding['case']=='sogo--workflow--web--browser' and root_hash==case.image_sha and
                 policy_sha==case.binding['policySha256']==args.sogo_policy_sha256, 'wrong SOGo authority')
@@ -994,7 +1039,9 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     if alerts: args.alerts_casepin=case.records['case-intent.json']
 
     def check_service_originals(index):
-        if sogo:
+        if metrics:
+            matches = mb['recovery_inputs'](case,work) == metrics_original
+        elif sogo:
             matches = sg['fingerprints'](gr) == sealed and sg['checks'](gr, SEARCH_PHASE[PHASES[index-1]], case.original) == original
         elif forgejo:
             _, _, _, inputs = fj['verify_phase'](fr, SEARCH_PHASE[PHASES[index-1]], original, policy_sha)
@@ -1006,7 +1053,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
 
     for index, phase in enumerate(PHASES):
         try:
-            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile or forgejo or sogo)
+            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile or forgejo or sogo or metrics)
             if scoped_recovery:
                 check_service_originals(index)  # refuse before issuing an intent or allocating a restore
             if case is not None:
@@ -1036,8 +1083,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
                 if scoped_recovery:
                     check_service_originals(index)  # cold copy may have taken time; no credentials released yet
-                run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
-                          command, phase=phase, custody_root=work, policy_sha=policy_sha)
+                if metrics:
+                    with mb['supervise'](case,phase,work,args.boot_seconds+2*args.runner_seconds+SEARCH_PIN_SECONDS+180) as (fd, metrics_result):
+                        run_phase(args,image,browser,phase_dir,disk,uuid,commission if not index else None,
+                                  command,phase=phase,custody_root=work,policy_sha=policy_sha,metrics_fd=fd)
+                else:
+                    run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
+                              command, phase=phase, custody_root=work, policy_sha=policy_sha)
             if sogo:
                 current = sg['fingerprints'](gr)
                 require(all(current.get(k)==v for k,v in sealed.items()) and file_identity(image)==root_id,
@@ -1119,7 +1171,15 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                             if searxng else {}),
                          **({'independentAuthenticatedByteExactRestore': True, 'sourceAndRootUnchanged': True}
                             if phase == 'restore' else {})}))
-            if case is not None:
+            if metrics:
+                current = mb['checked_inputs'](work,policy_sha)
+                require(not index or current == metrics_original, 'Prometheus predecessor changed during phase')
+                metrics_original = current
+                require(len(metrics_result)==2 and metrics_result[0]==case.records['prometheus-'+phase+'.checked.json'] and
+                        metrics_result[1]==case.records['prometheus-original-window.json'], 'missing checked Prometheus result')
+                case.completed(phase,sha(private_read(work/'site-custody.json')),metrics_result[0],
+                               source_hash if phase=='restore' else None,delivery=original_delivery,prometheus=metrics_result[1])
+            elif case is not None:
                 case.completed(phase, sha(private_read(work / 'site-custody.json')),
                                sha(private_read(work / 'keycloak' / (phase + '.result.json'))),
                                source_hash if phase == 'restore' else None,
@@ -1132,7 +1192,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
-    if ntfy or alerts or seafile or forgejo or sogo: return
+    if ntfy or alerts or seafile or forgejo or sogo or metrics: return
     if wiki:
         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
@@ -1204,7 +1264,7 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
-    require(not (getattr(args, 'forgejo', False) or getattr(args, 'sogo', False)), 'Native browser live admission held')
+    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus')), 'Scoped browser live admission held')
     image = args.image.resolve(strict=True)
     work = args.run.parent.resolve(strict=True) / args.run.name
     browser = args.browser.resolve(strict=True)
@@ -1266,7 +1326,9 @@ def launch(args, command, *, case=None):
 
 
 def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
-              phase='legacy', custody_root=None, policy_sha=None):
+              phase='legacy', custody_root=None, policy_sha=None, metrics_fd=None):
+    metrics = getattr(args,'prometheus',False)
+    require(metrics == (metrics_fd is not None) and (not metrics or phase in PHASES), 'invalid Prometheus broker handoff')
     require(phase in HANDOFF and (commission is not None) == (phase in ('legacy', 'first-use')),
             'invalid phase commission topology')
     qmp, serial, vars_file = (work / name for name in ('qmp.sock', 'browser.sock', 'vars.fd'))
@@ -1285,12 +1347,13 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     observer_args = (args.boot_seconds,)
     if phase != 'legacy':
         observer_seconds += args.init_grace_seconds
-        if searxng:
+        if searxng or metrics:
             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
         if getattr(args,'ntfy',False): observer_args += ('ntfy',)
         if getattr(args,'forgejo',False): observer_args += ('forgejo',)
         if getattr(args,'sogo',False): observer_args += ('sogo',)
+        if metrics: observer_args += ('prometheus',)
         if getattr(args,'seafile',False): observer_args += ('seafile', args.seafile_image_sha256)
         if getattr(args,'alertmanager',False): observer_args += ('alertmanager', args.alerts_casepin)
         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
@@ -1318,6 +1381,9 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         if getattr(args,'seafile',False): ns += ['--seafile']
         if getattr(args,'alertmanager',False): ns += ['--alertmanager']
         if getattr(args,'wikijs',False): ns += ['--wikijs']
+        if metrics:
+            ns += ['--prometheus',str(metrics_fd)]
+            if phase=='first-use': ns += ['--owner-delivery']
         if searxng:
             ns += ['--searxng']
             if phase == 'first-use' and getattr(args, 'private_owner_mail', False): ns += ['--owner-delivery']
@@ -1332,7 +1398,8 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         drain.start()
         grace_started = False
         try:
-            with subprocess.Popen(ns, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as witness:
+            with subprocess.Popen(ns, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  **({'pass_fds': (metrics_fd,)} if metrics else {})) as witness:
                 try:
                     while witness.poll() is None:
                         require(guest.poll() is None, 'QEMU exited during private browser witness')
@@ -1398,6 +1465,9 @@ def main():
                     options['alertmanager']=True; command=command[1:]
                 if command[:1] == ['--wikijs']:
                     options['wikijs']=True; command=command[1:]
+                if command[:1]==['--prometheus']:
+                    options['metrics_fd']=int(command[1]); command=command[2:]
+                    if command[:1]==['--owner-delivery']:options['owner_delivery']=True;command=command[1:]
                 if command[:1] == ['--searxng']:
                     options['searxng'] = True
                     command = command[1:]
