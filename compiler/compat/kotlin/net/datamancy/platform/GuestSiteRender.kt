@@ -9,12 +9,12 @@ internal object GuestSiteRender {
     fun policyFields(files: List<File>): List<String> = files.flatMap { file -> slot.findAll(file.text)
         .filter { it.groupValues[1] == "policy" }.map { it.groupValues[2] }.toList() }.distinct().sorted()
 
-    fun plan(fragments: List<GraphFragment>, grafanaRoster: Boolean = false): List<File> {
+    fun plan(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false): List<File> {
         val inputs = fragments.flatMap { it.inputs }.groupBy { it.name }
         val processes = fragments.flatMap { it.processes }
         val outputs = mutableMapOf<String,String>()
         for (producer in listOf(GuestDatabaseInputs::forSelection, GuestCoreSiteInputs::forSelection,
-                GuestAppSiteInputs::forSelection, { fs -> GuestFederationSiteInputs.forSelection(fs, grafanaRoster) }, GuestIdentitySiteInputs::forSelection,
+                GuestAppSiteInputs::forSelection, { fs -> GuestFederationSiteInputs.forSelection(fs, grafanaRoster, erpRoster) }, GuestIdentitySiteInputs::forSelection,
                 GuestBusinessSiteInputs::forSelection, GuestSocialSiteInputs::forSelection, GuestLocalSiteInputs::forSelection)) {
             for ((name,text) in producer(fragments)) {
                 require(outputs.put(name,text) == null) { "Duplicate site renderer: $name" }

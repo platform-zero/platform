@@ -175,6 +175,8 @@ internal object GuestIngressInputs {
 
     fun grafanaRoster(base: String): String = scopedRoster(base, "grafana.p0.home.arpa", "admins|operators", "permitted", "grafana-web")
 
+    fun erpRoster(base: String): String = scopedRoster(base, "erp.p0.home.arpa", "admins|operators", "permitted", "erp-web")
+
     fun filesRoster(base: String): String = scopedRoster(base, "files.p0.home.arpa", "admins|operators|users", "permitted", "files-web")
 
     internal const val hubProof = "{{p0:hex:hub-roster-edge-proof}}"

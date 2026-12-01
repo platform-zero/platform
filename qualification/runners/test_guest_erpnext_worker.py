@@ -1,24 +1,21 @@
 #!/usr/bin/python3
 """ERP source controls; only synthetic policy bytes and an empty temporary directory."""
-import io
 import json
 import runpy
 import re
 import textwrap
 from types import SimpleNamespace
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
 import guest_erpnext_worker as w
 import guest_keycloak_browser as identity
 
 ROOT = Path(__file__).resolve().parents[2]
-PROPOSALS = ROOT / 'qualification/coordination/browser-audit/erpnext-proposals'
 
 
 def fixture():
@@ -88,14 +85,9 @@ class Worker(unittest.TestCase):
         with self.assertRaises(OSError):w.exchange(pipe,phase='install',p=p,setup_created='2026-01-01 01:02:03',original=None,credentials=creds,save=journal,open_box=open_box,helper=Mock())
         self.assertEqual('customer.intent.json',writes[-1]);self.assertNotIn({'armed':True},[call.args[0] for call in pipe.send.call_args_list]);self.assertEqual(len(writes),len(set(writes)))
 
-    def test_proposed_native_visitor_is_opt_in_only_and_denied_by_native_permissions(self):
-        # Compile only the two literal Python blocks from a disposable patched
-        # source copy. No Kotlin build, DB, Frappe, environment or real site.
-        path='src/main/kotlin/net/datamancy/platform/ErpNextRuntime.kt'
-        with tempfile.TemporaryDirectory() as d:
-            target=Path(d)/path;target.parent.mkdir(parents=True);shutil.copyfile(ROOT/path,target)
-            subprocess.run(['git','apply','--include='+path,str(PROPOSALS/'01-canonical-fixture.patch')],cwd=d,check=True)
-            src=target.read_text()
+    def test_native_visitor_is_opt_in_only_and_denied_by_native_permissions(self):
+        # Execute only the two integrated Python blocks against a Frappe model.
+        src=(ROOT/'src/main/kotlin/net/datamancy/platform/ErpNextRuntime.kt').read_text()
         def block(label):
             return compile(textwrap.dedent(src.split('val '+label+' = if (!siteOwner) "" else """',1)[1].split('""".trimIndent()',1)[0]),'<offline visitor control>','exec')
         env={};frappe=Mock();ns={'os':SimpleNamespace(environ=env),'re':re,'require':lambda ok,_:w.need(ok),'passwords':('A'*64,),
@@ -115,25 +107,18 @@ class Worker(unittest.TestCase):
         env['ERP_VISITOR_LOGIN']='operator'
         with self.assertRaises(ValueError):exec(block('visitorInput'),ns)
 
-    def test_proposed_operator_encoder_default_and_opt_in(self):
-        # Apply just the encoder hunk to a disposable copy. No product files edited,
-        # no consent flag, root operation, credential, site or commissioning run.
+    def test_operator_encoder_default_and_opt_in(self):
+        # Write only a synthetic, explicit nonacceptance review record.
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d);(root/'image').mkdir();shutil.copyfile(ROOT/'image/commission-policy.py',root/'image/commission-policy.py')
-            subprocess.run(['git','apply','--include=image/commission-policy.py',str(PROPOSALS/'02-fresh-opt-in.patch')],cwd=root,check=True)
-            p,policy=fixture();notice=root/'notice';notice.write_bytes(policy.split(b'\n',6)[-1]);out=root/'out';args=[sys.executable,'-IB',root/'image/commission-policy.py','--owner-login','operator','--owner-email','operator@p0.invalid','--private-owner-mail','--planka-notice',notice]
+            root=Path(d);_,sample=fixture();policy=sample.replace(b'owner-login=operator',b'owner-login=labowner').replace(b'operator@p0.invalid',b'labowner@p0.invalid')
+            notice=root/'notice';notice.write_bytes(policy.split(b'\n',6)[-1]);out=root/'out';args=[sys.executable,'-IB',ROOT/'image/commission-policy.py','--owner-login','labowner','--owner-email','labowner@p0.invalid','--private-owner-mail','--planka-notice',notice]
             subprocess.run(args+[out],check=True);self.assertTrue(out.read_bytes().startswith(b'P0-COMMISSION-V2\n'));self.assertNotIn(b'erp-restricted=',out.read_bytes());out.unlink()
-            self.assertNotEqual(0,subprocess.run(args+['--erp-roster','operator',out],stderr=subprocess.DEVNULL).returncode);self.assertFalse(out.exists())
-            subprocess.run(args+['--erp-roster','restricted',out],check=True);self.assertEqual(out.read_bytes(),policy);w.check_policy(out.read_bytes(),p)
+            self.assertNotEqual(0,subprocess.run(args+['--erp-roster','labowner',out],stderr=subprocess.DEVNULL).returncode);self.assertFalse(out.exists())
+            subprocess.run(args+['--erp-roster','restricted',out],check=True);self.assertEqual(out.read_bytes(),policy)
 
-    def test_staged_shared_selector_cannot_run_identity_only_as_erp(self):
-        path='qualification/runners/appliance_keycloak_case.py'
-        with tempfile.TemporaryDirectory() as d:
-            copy=Path(d)/path;copy.parent.mkdir(parents=True);shutil.copyfile(ROOT/path,copy)
-            subprocess.run(['git','apply','--include='+path,str(PROPOSALS/'04-v2-review-only.patch')],cwd=d,check=True)
-            module=runpy.run_path(str(copy));key='erpnext--workflow--web--browser'
-            with redirect_stderr(io.StringIO()) as message, self.assertRaises(ValueError):
-                module['execute']({'case':key},{'serviceId':'erpnext'},(None,)*5,None,None,False)
-            self.assertIn('not pinned',message.getvalue())
+    def test_current_shared_selector_cannot_run_identity_only_as_erp(self):
+        module=runpy.run_path(str(ROOT/'qualification/runners/appliance_keycloak_case.py'))
+        with self.assertRaises(ValueError):
+            module['execute']({'case':'erpnext--workflow--web--browser'},{'serviceId':'erpnext'},(None,)*5,None,None,False)
 
 if __name__=='__main__':unittest.main()

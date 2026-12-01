@@ -305,4 +305,35 @@ refuse 'site not commissioned' commission < "$w/qbt-policy"
 { cat "$w/qbt-policy"; printf 'grafana-maintainer=other\n'; } > "$w/qbt-mixed"
 refuse 'mixed qBittorrent commissioning fields' commission < "$w/qbt-mixed"
 if python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail --qbittorrent-private-peer --prometheus-roster "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
+# ERP1 chooses exactly one scoped visitor roster, not a setup or Company receipt.
+site=$w/erp; b=$w/erp-bundle; mkdir -p "$site/inputs" "$b/site-templates" "$b/site-mail-templates"
+printf '%s\n' owner-email owner-login > "$b/site-policy.list"
+python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail --erp-roster deskvisitor "$w/erp-policy"
+grep -Fxq 'qbittorrent=not-accepted' "$w/erp-policy"
+refuse 'release lacks the disposable ERP roster profile' commission < "$w/erp-policy"
+printf '%s\n' erp-roster >> "$b/site-policy.list"
+refuse 'requires fresh ERP1' commission < "$w/metrics-owner-only"
+refuse 'release lacks ERP roster templates' commission < "$w/erp-policy"
+alt=$b/site-erp-templates; mkdir "$alt"
+refuse 'incomplete ERP roster templates' commission < "$w/erp-policy"
+{ cat "$w/erp-policy"; printf 'grafana-maintainer=other\n'; } > "$w/erp-mixed"
+refuse 'mixed ERP commissioning fields' commission < "$w/erp-mixed"
+if python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail --erp-roster labowner "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
+for file in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json erp-site-bootstrap.env; do
+    printf '%s\t0:0\t0400\tRUNTIME\n' "$file" >> "$b/site-render.tsv"
+    printf '%s\terpnext\tRUNTIME\terpnext\tsite-render\n' "$file" >> "$b/inputs.tsv"
+    printf 'default\n' > "$b/site-templates/$file"
+    printf 'alternate\n' > "$alt/$file"
+done
+printf '%s\n' '{{p0:policy:erp-restricted}} {{p0:uuid:erp-restricted-sub}}' > "$alt/identity-realm.json"
+printf '%s\n' 'ERP_VISITOR_LOGIN={{p0:policy:erp-restricted}}' 'ERP_VISITOR_PASSWORD={{p0:hex:erp-restricted-native}}' > "$alt/erp-site-bootstrap.env"
+commission < "$w/erp-policy"
+[[ $("$lib/site-commission" value "$site" erp-roster) == enrolled && $("$lib/site-commission" value "$site" grafana-roster) == off ]]
+refuse 'requires fresh ERP1' commission < "$w/metrics-owner-only"
+awk '{ sub(/^erp-restricted=deskvisitor$/, "erp-restricted=otherdesk"); print }' "$w/erp-policy" > "$w/erp-different"
+refuse 'refusing a different' commission < "$w/erp-different"
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+grep -Eq '^deskvisitor [a-f0-9-]{36}$' "$site/inputs/identity-realm.json"
+grep -Fxq 'ERP_VISITOR_LOGIN=deskvisitor' "$site/inputs/erp-site-bootstrap.env"
+cp -a "$site" "$w/erp-restored"; "$lib/site-render" "$w/erp-restored" "$b" yes; diff -qr "$site" "$w/erp-restored"
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

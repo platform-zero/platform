@@ -26,7 +26,7 @@ internal object GuestFederationSiteInputs {
     fun sogoDraftsCapable(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
         fs.any { it.product == "sogo" && it.id == "private-sogo-mail-groupware" && it.revision == 2 }
 
-    fun forSelection(fragments: List<GraphFragment>, grafanaRoster: Boolean = false): Map<String, String> {
+    fun forSelection(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
         val selected = fragments.filter { audited[it.product] == (it.id to it.revision) }
         val owners = selected.map { it.product }.toSet()
@@ -54,7 +54,8 @@ internal object GuestFederationSiteInputs {
                         prometheusRosterCapable = GuestOwnerMail.prometheusRoster(fragments),
                         masRosterCapable = GuestMasRoster.capable(fragments),
                         hubRosterCapable = GuestHubRoster.available(fragments),
-                        grafanaRosterCapable = grafanaRoster && GuestGrafanaRoster.available(fragments)),
+                        grafanaRosterCapable = grafanaRoster && GuestGrafanaRoster.available(fragments),
+                        erpRosterCapable = erpRoster && GuestBusinessSiteInputs.erpRosterAvailable(fragments)),
                     "mail-generation" to hex("mail-generation") + "\n",
                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
                     // Stalwart can serve its native listeners with no accounts.

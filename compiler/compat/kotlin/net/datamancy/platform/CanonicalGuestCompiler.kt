@@ -16,7 +16,7 @@ internal object CanonicalGuestCompiler {
         val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
         val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false,
         val disposableElementChat: Boolean = false, val disposableGrafanaRoster: Boolean = false,
-        val disposableQbittorrentPeer: Boolean = false)
+        val disposableQbittorrentPeer: Boolean = false, val disposableErpRoster: Boolean = false)
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
@@ -56,11 +56,14 @@ internal object CanonicalGuestCompiler {
         require(!selected.disposableGrafanaRoster || (!chatProfile && GuestGrafanaRoster.available(boot))) {
             "Disposable Grafana roster requires its canonical private mail, issuer, ingress and metrics closure without a mandatory chat roster"
         }
-        val disposableProfiles = listOf(chatProfile, selected.disposableGrafanaRoster, selected.disposableQbittorrentPeer)
+        val disposableProfiles = listOf(chatProfile, selected.disposableGrafanaRoster, selected.disposableQbittorrentPeer, selected.disposableErpRoster)
         require(disposableProfiles.count { it } <= 1) { "Select at most one disposable commissioning profile" }
         require(!selected.disposableQbittorrentPeer || (GuestOwnerMail.available(boot) &&
             boot.any { it.id == "private-qbittorrent" && it.revision == 1 })) {
             "Disposable qBittorrent peer requires qBittorrent r1 and canonical private owner mail"
+        }
+        require(!selected.disposableErpRoster || GuestBusinessSiteInputs.erpRosterAvailable(boot)) {
+            "Disposable ERP roster requires the selected ERP r1 and canonical private owner mail"
         }
         val attachments = validateClosure(boot)
         val missing = definitions.flatMap { it.artifacts }.distinct().sorted().filterNot {
@@ -170,7 +173,7 @@ internal object CanonicalGuestCompiler {
                 require(releaseInputs.add(name) && name !in freshEnvs) { "Duplicate artifact-derived release input: $name" }
                 Files.writeString(assets.resolve(name), text)
             }
-            val rendered = GuestSiteRender.plan(boot, grafanaRoster = selected.disposableGrafanaRoster)
+            val rendered = GuestSiteRender.plan(boot, grafanaRoster = selected.disposableGrafanaRoster, erpRoster = selected.disposableErpRoster)
             val siteRendered = mutableListOf<GuestSiteRender.File>()
             for (file in rendered) {
                 require(file.name !in releaseInputs && file.name !in freshEnvs) { "Conflicting payload sources for ${file.name}" }
@@ -234,6 +237,13 @@ internal object CanonicalGuestCompiler {
                         Files.writeString(roster.resolve(name), text)
                     }
                 }
+                if (selected.disposableErpRoster) {
+                    val dir = Files.createDirectory(stage.resolve("site-erp-templates"))
+                    for ((name, text) in GuestBusinessSiteInputs.erpRoster(delivery, contents)) {
+                        require(name in contents)
+                        Files.writeString(dir.resolve(name), text)
+                    }
+                }
                 if (selected.disposableGrafanaRoster) {
                     val dir = Files.createDirectory(stage.resolve("site-grafana-templates"))
                     for ((name, text) in GuestGrafanaRoster.templates(boot, delivery, contents)) {
@@ -283,7 +293,7 @@ internal object CanonicalGuestCompiler {
             }
             lines("site-policy.list", policyFields + listOfNotNull(
                 "mas-roster".takeIf { selected.disposableMasChat }, "element-roster".takeIf { selected.disposableElementChat },
-                "qbt-private-peer".takeIf { selected.disposableQbittorrentPeer }))
+                "qbt-private-peer".takeIf { selected.disposableQbittorrentPeer }, "erp-roster".takeIf { selected.disposableErpRoster }))
             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
                 "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; in siteNames -> "site-render"; else -> "site" }}"

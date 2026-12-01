@@ -247,7 +247,8 @@ class GuestBusinessSiteInputsTest {
             tree = ast.parse(sys.stdin.read())
             calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and
                      isinstance(n.func, ast.Attribute) and n.func.attr == 'has_permission']
-            assert len(calls) == 2
+            actors = [kw.value.id for call in calls for kw in call.keywords if kw.arg == 'user']
+            assert len(calls) == 3 and sorted(actors) == ['email', 'owner_email', 'owner_email']
             for call in calls:
                 assert {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords if kw.arg != 'user'} == {'throw': False}
             namespace = {'__name__': 'erp_cache_probe'}

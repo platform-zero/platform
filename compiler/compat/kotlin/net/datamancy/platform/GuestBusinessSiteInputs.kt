@@ -45,6 +45,22 @@ internal object GuestBusinessSiteInputs {
         }
     }
 
+    fun erpRosterAvailable(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
+        listOf("private-erpnext" to 1, "private-keycloak-auth-gateway" to 1, "private-caddy" to 3).all { (id, rev) ->
+            fs.any { it.id == id && it.revision == rev }
+        }
+
+    fun erpRoster(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
+        val field = "erp-restricted"
+        val visitor = GuestRosterPrincipal(field, "erpvisitor", "$field-issuer", "$field-mailbox", "/erp-web")
+        val bootstrap = files.getValue("erp-site-bootstrap.env")
+        require("ERP_OWNER_EMAIL=" in bootstrap && "ERP_DESK_FIXTURE" !in bootstrap && bootstrap.endsWith("\n"))
+        return guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor), "erp-web") + mapOf(
+            "caddy.json" to GuestIngressInputs.erpRoster(files.getValue("caddy.json")),
+            "erp-site-bootstrap.env" to bootstrap + "ERP_DESK_FIXTURE=workshop-v1\n" +
+                "ERP_VISITOR_LOGIN={{p0:policy:erp-restricted}}\nERP_VISITOR_PASSWORD={{p0:hex:erp-restricted-native}}\n")
+    }
+
     private fun financeInputs(fragment: GraphFragment): Map<String, String> =
         FireflyCanonical.guestDatabaseInputs(FINANCE_ORIGIN, IMPORTER_ORIGIN, "base64:${base64("firefly-app-key")}",
             hex("postgres-admin"), hex("firefly-runtime"), hex("firefly-migration"),

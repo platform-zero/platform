@@ -259,6 +259,39 @@ internal object ErpNextRuntime {
             assert_owner = '$FRESH_OWNER'
             assert_outsider = '$FRESH_OUTSIDER'
         """.trimIndent()
+        val visitorInput = if (!siteOwner) "" else """
+            visitor = os.environ.get('ERP_DESK_FIXTURE')
+            if visitor is not None:
+                require(visitor == 'workshop-v1', 'Foreign ERP fixture')
+                login = os.environ['ERP_VISITOR_LOGIN']; secret = os.environ['ERP_VISITOR_PASSWORD']
+                visitor_email = login + '@p0.home.arpa'
+                require(re.fullmatch(r'[a-z][a-z0-9]{2,23}', login) and login not in
+                    ('admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify',assert_owner) and
+                    visitor_email != owner_email and re.fullmatch('[a-f0-9]{64}', secret) and secret not in passwords,
+                    'Foreign ERP visitor')
+            else:
+                require(not {'ERP_VISITOR_LOGIN','ERP_VISITOR_PASSWORD'} & set(os.environ), 'Partial ERP fixture')
+        """.trimIndent()
+        val visitorEnroll = if (!siteOwner) "" else """
+            if visitor:
+                email = visitor_email
+                limited = 'P0v3 Desk Visitor'
+                require(not frappe.db.exists('Role', limited) and not frappe.db.exists('User', email) and
+                    not frappe.db.exists('User', {'username': login}), 'Existing ERP visitor retained')
+                frappe.get_doc({'doctype':'Role','role_name':limited,'desk_access':1}).insert(ignore_permissions=True)
+                person = frappe.get_doc({'doctype':'User','username':login,'email':email,'first_name':login,
+                    'user_type':'System User','enabled':1,'send_welcome_email':0})
+                person.flags.no_welcome_mail = True
+                person.append('roles', {'role': limited}); person.insert(ignore_permissions=True)
+                update_password(email, secret)
+                frappe.clear_cache(user=email)
+                actual = set(frappe.get_roles(email))
+                require(check_password(email, secret) == email and limited in actual and
+                    actual <= {limited, 'All', 'Guest', 'Desk User'} and
+                    not any(frappe.has_permission(dt, perm, user=email, throw=False)
+                        for dt in ('Company','Customer','Journal Entry') for perm in ('read','create','write','submit')),
+                    'Restricted ERP native permission mismatch')
+        """.trimIndent()
         val outsiderReadback = if (siteOwner) "" else """
             require(check_password(outsider_email, outsider_password) == outsider_email and
                 frappe.get_doc('User', outsider_email).username == assert_outsider and role not in frappe.get_roles(outsider_email),
@@ -368,6 +401,7 @@ ${guestCacheScope.prependIndent("        ")}
             generation = os.environ['ERP_GENERATION']
 ${ownerBinding.prependIndent("            ")}
             passwords = (migration, runtime, admin, owner_password${if (siteOwner) "" else ", outsider_password"})
+${visitorInput.prependIndent("            ")}
             require(all(re.fullmatch(r'[a-f0-9]{64}', s) for s in passwords) and
                 len(set(passwords)) == len(passwords) and
                 re.fullmatch(r'q-[a-f0-9]{12}', generation),
@@ -483,6 +517,7 @@ ${ownerBinding.prependIndent("            ")}
                     user.append('roles', {'role': role})
                 user.insert(ignore_permissions=True)
                 update_password(email, password)
+${visitorEnroll.prependIndent("            ")}
             frappe.db.commit()  # Native role, hashes and user rows before receipt.
             frappe.clear_cache()
             native_jobs = frappe.get_all('Scheduled Job Type', filters={'stopped': 0},
