@@ -46,6 +46,19 @@ class ApplianceBrowserTest {
         assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args.dropLast(1) + listOf("-", "--no-effects")) }
     }
 
+    @Test fun `SOGo keeps the original native browser closure check-only`() {
+        val id = "sogo--workflow--web--browser"
+        val full = Coverage.manifest(manifest)
+        val row = Coverage.applianceBrowser(full, id)
+        assertEquals("https://groupware.datamancy.net/", row.url)
+        assertTrue(Coverage.helperGaps(row, manifest.parent.parent).isEmpty())
+        assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(row.copy(runnerFiles = row.runnerFiles - "runners/guest_sogo.py"))), id) }
+        val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/policy")
+        assertEquals(listOf("--check-appliance-browser", id),
+            QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args + "--no-effects").subList(3, 5))
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
+    }
+
     @Test fun `ntfy selects shipped reader and accepts only the original policy authority`() {
         val full = Coverage.manifest(manifest)
         val id = "ntfy--workflow--web--browser"

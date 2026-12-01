@@ -135,7 +135,7 @@ def worker(phase, root, policy, module, elf, browser_pin, frame):
         with tempfile.TemporaryDirectory(prefix='sogo-') as d, identity.isolated_environment(Path(d)) as databases:
             # Public pin is independent of the relay handshake, with hostname verification.
             endpoints={HOST:{'authority':'groupware','caSha256':sha(ca),'leafDerSha256':binding['leafDerSha256']}}
-            trusts=relay.relay_trust(identity,Path(d),endpoints,{'groupware':ca})
+            trusts=relay.relay_trust(identity,Path(d),endpoints,{'groupware':ca},sogo_only=True)
             identity.empty_nss(databases);script=HERE/'guest_sogo_driver.cjs'
             with relay.driver(identity,script,module,elf,'untrusted') as pipe:
                 need(pipe.receive(80) == {'untrusted':True})

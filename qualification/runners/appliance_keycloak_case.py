@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '7cd1e8fe1bd34e8a094e22bc1e4ac33a927caa6a7b2fd69ba8114d7faa39728a',
+    'test-private-browser-transport.py': '8534f50af8ff45d64a62db9297e1c285edcde2a6c00e85b9cb9535da4405fb1b',
     'tests/private-browser-transport.sh': '06845a3412368eff30d9f64fc5d347ba642f194e3b74149ed8e2c0bce36ca236',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
@@ -33,9 +33,10 @@ SEAFILE = 'seafile--workflow--web--browser'
 ALERTS = 'alertmanager--workflow--web--browser'
 NTFY = 'ntfy--workflow--web--browser'
 FORGEJO = 'forgejo--workflow--web--browser'
+SOGO = 'sogo--workflow--web--browser'
 # No admitted image/compiled route pair. No environment or command line override.
 NTFY_REVIEWED_ROUTES = {}
-ORIGINS = {FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ORIGINS = {SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -224,15 +225,19 @@ def failure_kind(root, phase, read_private, *, search=False):
             b'native anonymous account UI identity disclosure\n': 'anonymous-disclosure'}.get(raw, 'browser-incomplete')
 
 
-def forgejo_policy(path):
-    """Validate the original scoped FORGEJO1 record. Do not generate or rewrite it."""
+def native_review_policy(path, case):
+    """Validate an original scoped native policy without generating or rewriting it."""
+    version, profile = {
+        FORGEJO: ('FORGEJO1', 'forgejo-roster=owner-collaborator-nonmember'),
+        SOGO: ('SOGO1', 'sogo=private-drafts'),
+    }[case]
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         st = os.fstat(stream.fileno())
         need(stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 49152)
         raw = stream.read(49153)
         need(len(raw) == st.st_size)
-    head = ('P0-COMMISSION-FORGEJO1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
-            'qbittorrent=not-accepted\nforgejo-roster=owner-collaborator-nonmember\n')
+    head = (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+            f'qbittorrent=not-accepted\n{profile}\n')
     text = raw.decode('utf-8')
     terms = text.removeprefix(head)
     need(text.startswith(head) and terms.strip() and terms.endswith('\n') and
@@ -244,9 +249,9 @@ def forgejo_policy(path):
 def execute(binding, row, paths, verify_case, save, check_only):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
-    forgejo = binding['case'] == FORGEJO
-    if forgejo:
-        admission(check_only, 'Forgejo live admission held pending private transport and exact-image review')
+    native_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo'}.get(binding['case'])
+    if native_review:
+        admission(check_only, native_review + ' live admission held pending exact-image and phase review')
     search = binding['case'] == SEARXNG
     seafile = binding['case'] == SEAFILE
     if seafile:
@@ -295,14 +300,14 @@ def execute(binding, row, paths, verify_case, save, check_only):
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
-    if forgejo:
+    if native_review:
         # No worker import, custody, allocation, or phase invocation in this source check.
-        policy_pin = forgejo_policy(notice)
+        policy_pin = native_review_policy(notice, binding['case'])
         tr['owner_only_site_policy'](image, root.parent)
         verify()
-        admission(file_sha(image) == binding['imageSha256'] and forgejo_policy(notice) == policy_pin,
-                  'Forgejo review inputs changed')
-        print('Source closure checked; Forgejo live admission held.')
+        admission(file_sha(image) == binding['imageSha256'] and native_review_policy(notice, binding['case']) == policy_pin,
+                  native_review + ' review inputs changed')
+        print(f'Source closure checked; {native_review} live admission held.')
         return
     if owner_only:
         # Bind the absence of product notices to the exact live root, not to a

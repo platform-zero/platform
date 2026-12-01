@@ -22,7 +22,12 @@ async function launch(modulePath, binary, origins) {
             '--host-resolver-rules=' + hosts.map(h => 'MAP ' + h + ' 127.0.0.1').concat('MAP * ~NOTFOUND').join(', ')] });
 }
 
-async function fresh(browser, origins, issuerOrigin, policy, action) {
+async function fresh(browser, origins, issuerOrigin, policy, action, options = null) {
+    const davAuthorization = options?.sogoDav ?? null;
+    const groupware = 'https://groupware.p0.home.arpa';
+    const nativeDav = davAuthorization !== null;
+    need(!nativeDav || (typeof davAuthorization === 'function' && issuerOrigin === null &&
+        origins.length === 1 && origins[0] === groupware));
     const ctx = await browser.newContext({ ignoreHTTPSErrors: false, acceptDownloads: false,
         serviceWorkers: 'block' });
     const allowed = new Set(origins);
@@ -57,19 +62,33 @@ async function fresh(browser, origins, issuerOrigin, policy, action) {
         const { frameTree } = await cdp.send('Page.getFrameTree');
         const root = frameTree.frame.id;
         cdp.on('Fetch.requestPaused', async event => {
-            const { requestId, request, resourceType, frameId } = event;
+            const { requestId, request, resourceType, frameId, redirectedRequestId } = event;
             let ok = false;
             let headers;
             try {
                 const u = parsed(request.url);
                 const entries = Object.entries(request.headers);
                 const auth = entries.some(([k]) => /^(authorization|proxy-authorization)$/i.test(k));
+                const main = frameId === root;
+                const args = [u, request.method, resourceType, main, request.postData];
+                const types = nativeDav ? entries.filter(([name]) => /^content-type$/i.test(name)) : [];
                 ok = allowed.has(u.origin) && (!auth || u.origin === issuerOrigin) &&
-                    policy(u, request.method, resourceType, frameId === root, request.postData);
+                    (nativeDav ? main && types.length <= 1 &&
+                        await policy(...args, types[0]?.[1] ?? '') === true : policy(...args) === true);
                 // Never propagate a callback URL or session parameters as Referer.
                 headers = entries.filter(([name]) => !/^referer$/i.test(name))
                     .map(([name, value]) => ({ name, value }));
                 headers.push({name: 'Referer', value: ''});
+                if (ok && nativeDav && u.pathname.startsWith('/SOGo/dav/')) {
+                    // Only this main-frame, non-redirect GET/PROPFIND may carry the
+                    // current native actor's credential. Never reuse a browser header.
+                    ok = !redirectedRequestId && !u.search && ['GET','PROPFIND'].includes(request.method);
+                    if (ok) {
+                        const value = davAuthorization(u, request.method);
+                        ok = typeof value === 'string' && /^Basic [A-Za-z0-9+/]{1,128}={0,2}$/.test(value);
+                        if (ok) headers.push({name: 'Authorization', value});
+                    }
+                }
             } catch (_) { /* closed by default */ }
             try {
                 if (ok) await cdp.send('Fetch.continueRequest', { requestId, headers });

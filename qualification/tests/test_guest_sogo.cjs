@@ -2,6 +2,7 @@
 // No Playwright launch. Exercise the actual per-hop policy and oracle contract.
 const test=require('node:test'), assert=require('node:assert/strict');
 const c=require('../runners/guest_sogo_contract.cjs'), {denial}=require('../runners/guest_sogo_phase.cjs');
+const {fresh}=require('../runners/guest_multi_origin.cjs');
 const app=c.home('owner'), nonce='1234567890abcdef', day='20261122', site='a'.repeat(64);
 const req=(g,p,m='GET',type='XHR',main=true)=>g.policy(new URL(p,c.origin),m,type,main);
 function start(g,role='owner'){g.login();assert.equal(g.policy(new URL('/SOGo/connect',c.origin),'POST','XHR',true,JSON.stringify({userName:c.people[role]})),true);}
@@ -30,6 +31,41 @@ test('no foreign login or preemptive Basic; bound DAV credentials do not reach m
  assert(cred(c.collection('contact','outsider'),'PROPFIND'));
  for(const [p,m] of [[resource,'PUT'],[c.collection('event'),'PROPFIND'],[resource+'?other=1','GET'],[c.mailView('27'),'GET'],['https://elsewhere.invalid'+resource,'GET']])assert(!cred(p,m));
 });
+test('CDP only adds native DAV authorization on the eligible original hop',async()=>{
+ const calls=[];let pause;
+ const cdp={on:(_,fn)=>{pause=fn;},send:async(method,args)=>{
+   calls.push([method,args]);return method==='Page.getFrameTree'?{frameTree:{frame:{id:'main'}}}:{};
+ }};
+ const page={on(){}};
+ const ctx={setDefaultTimeout(){},setDefaultNavigationTimeout(){},cookies:async()=>[],routeWebSocket:async()=>{},
+   newPage:async()=>page,on(){},route:async()=>{},newCDPSession:async()=>cdp,pages:()=>[page],close:async()=>{}};
+ const browser={newContext:async()=>ctx}, resource=c.collection('event')+'original.ics';
+ const policy=async(u,m,t,main,body,contentType)=>{
+   if(u.pathname==='/SOGo/connect')return m==='POST' && contentType==='application/json';
+   return main && m==='GET' && [resource,c.home('owner')+'Mail/view'].includes(u.pathname);
+ };
+ let requested=0;
+ await fresh(browser,[c.origin],null,policy,async()=>{
+   const hop=async(p,{headers={},method='GET',frame='main',redirect}={})=>{
+     await pause({requestId:'r',request:{url:new URL(p,c.origin).href,headers,method},resourceType:'XHR',frameId:frame,redirectedRequestId:redirect});
+     return calls.at(-1);
+   };
+   const [kind,ok]=await hop(resource);assert.equal(kind,'Fetch.continueRequest');
+   assert.deepEqual(ok.headers.filter(h=>h.name==='Authorization'),[{name:'Authorization',value:'Basic YTpi'}]);
+   assert.equal((await hop(resource,{redirect:'previous'}))[0],'Fetch.failRequest');
+   assert.equal((await hop(resource,{headers:{Authorization:'Basic dW5ib3VuZA=='}}))[0],'Fetch.failRequest');
+   assert.equal((await hop(resource,{frame:'other'}))[0],'Fetch.failRequest');
+   assert.equal((await hop(resource,{method:'PUT'}))[0],'Fetch.failRequest');
+   assert.equal((await hop(resource+'?other=1'))[0],'Fetch.failRequest');
+   assert.equal((await hop('https://outside.p0.home.arpa'+resource))[0],'Fetch.failRequest');
+   assert.equal((await hop('/SOGo/connect',{method:'POST',headers:{'Content-Type':'application/json'}}))[0],'Fetch.continueRequest');
+   assert.equal((await hop('/SOGo/connect',{method:'POST'}))[0],'Fetch.failRequest');
+   assert(!((await hop(c.home('owner')+'Mail/view'))[1].headers.some(h=>h.name==='Authorization')));
+ },{sogoDav:()=>{requested++;return 'Basic YTpi';}});
+ assert.equal(requested,1);
+ await assert.rejects(fresh(browser,[c.origin,'https://other.p0.home.arpa'],null,policy,async()=>{},{sogoDav:()=>null}));
+});
+
 test('arming an import never permits ACLs, alternate destination, another folder, frame or method',()=>{
  for(const [path,method,main] of [[app+'Calendar/personal/saveAcls','POST',true],['https://elsewhere.invalid/'+app+'Calendar/personal/import','POST',true],
   [app+'Contacts/personal/import','POST',true],[app+'Calendar/personal/import','POST',false],[app+'Calendar/personal/import','PUT',true],

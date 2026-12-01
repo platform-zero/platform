@@ -1,5 +1,4 @@
 """Offline synthetic turns and opt-in boundaries. No mode calls a product, site or gate."""
-import ast
 import copy
 from pathlib import Path
 import runpy
@@ -73,25 +72,14 @@ class GuestSogo(unittest.TestCase):
         for data,phase,pin in ((frame,'install',policy),(frame+slots,'reboot',policy),(frame,'restore','e'*64),(frame+slots.replace(b'c',b'b'),'install',policy)):
             with self.assertRaises(ValueError):S['unpack'](data,phase,pin)
 
-    def test_proposals_on_isolated_public_sources_no_site(self):
-        # Apply only into a scratch copy, never this worktree. No shared renderer, observer or runner is launched.
-        proposals=sorted((HERE/'coordination/browser-audit/sogo-proposals').glob('*.patch'))
-        self.assertEqual(len(proposals),3)
+    def test_integrated_roster_encoder_no_site(self):
         with tempfile.TemporaryDirectory() as d:
             tmp=Path(d)
-            for patch in proposals:
-                for line in patch.read_text().splitlines():
-                    if line.startswith('--- a/'):
-                        rel=line[6:];dest=tmp/rel;dest.parent.mkdir(parents=True,exist_ok=True)
-                        dest.write_bytes((ROOT/rel).read_bytes())
-                subprocess.run(['git','apply','--whitespace=error',str(patch)],cwd=tmp,check=True,capture_output=True)
-            for file in tmp.rglob('*.sh'):subprocess.run(['bash','-n',str(file)],check=True)
-            for file in tmp.rglob('*.py'):ast.parse(file.read_bytes())
-            # Exercise the proposed compiler's public record encoder. Keep qBittorrent NOT accepted.
+            # Exercise the integrated public record encoder. Keep qBittorrent NOT accepted.
             notice=tmp/'notice';notice.write_text('Offline plain text only.\n')
             def encode(*opts,login='labowner'):
                 policy=tmp/'policy';policy.unlink(missing_ok=True)
-                rc=subprocess.run([sys.executable,'-IB',str(tmp/'image/commission-policy.py'),'--owner-login',login,
+                rc=subprocess.run([sys.executable,'-IB',str(ROOT/'image/commission-policy.py'),'--owner-login',login,
                     '--owner-email',login+'@p0.invalid','--planka-notice',str(notice),*opts,str(policy)],capture_output=True).returncode
                 return rc,policy.read_text() if policy.exists() else ''
             rc,off=encode();self.assertEqual(rc,0);self.assertNotIn('private-drafts',off)
@@ -100,7 +88,4 @@ class GuestSogo(unittest.TestCase):
             for args in [('--sogo-private-drafts','--private-owner-mail'),('--sogo-private-drafts','--seafile-roster','reader','visitor')]:
                 self.assertNotEqual(encode(*args)[0],0)
             self.assertNotEqual(encode('--sogo-private-drafts',login='groupwriter')[0],0)
-            # Pass no actor, VM, socket or image to the gate. Even an opted-in release still needs coordinator review.
-            parsed=ast.parse((tmp/'qualification/runners/appliance_keycloak_case.py').read_text())
-            pin=next(n.value for n in parsed.body if isinstance(n,ast.Assign) and getattr(n.targets[0],'id',None)=='SOGO_REVIEWED_IMAGE')
-            self.assertIsNone(ast.literal_eval(pin))
+            self.assertNotEqual(encode('--sogo-private-drafts','--forgejo-roster')[0],0)

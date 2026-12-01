@@ -105,9 +105,9 @@ SEARCH_CODE = {
     'guest_searxng.py': '1acaed12ea78255edf5791c51d49ee1248541133c72c42ecce421f7eb251b014',
     # Early admission uses the same transitive pin that Keycloak checks at runtime.
     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
-    'guest_https_relay.py': 'e7073335b3a30eabd452ace52329f863dfbaae54f83a4956b48790f75ebe1b7b',
+    'guest_https_relay.py': 'd5a5a3e626c897a8194fc3a0abbceab57df51ef984a71fe928da2ee008f9a7c1',
     'guest_searxng.cjs': '6b63730479f91bce6252105c2c036a2b911adebdff7cce21d7557f39ff9cd1ad',
-    'guest_multi_origin.cjs': 'db25dc8e6a951d097e301b7d3d6619ddc0169c4eb24a1e7a216e6bae70e51215',
+    'guest_multi_origin.cjs': '0c5dfeedfaba2747adc1053b8ad24842b8df1331dd88de949770a63521bb86b7',
 }
 
 

@@ -3433,6 +3433,9 @@
       "adapter": "runners/sogo-browser.py",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
+        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py", "runners/guest_owner_mail.py",
+        "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_sogo.py",
+        "runners/guest_sogo_driver.cjs", "runners/guest_sogo_phase.cjs", "runners/guest_sogo_contract.cjs",
         "runners/mail_social_qualified.py",
         "runners/sogo-native.py",
         "runners/sogo_qualified.py",

@@ -148,7 +148,7 @@ async function runPhase(browser,{phase,site,nonce,day,original},credentials,inte
     const g=c.gate(role,phase,creating), password=await credentials(role);
     return fresh(browser,[c.origin],null,g.browserPolicy.bind(g),async(page,ctx)=>{
       const uids=await login(page,ctx,g,role,password);const result=await fn(page,g,uids);g.done();return result;
-    },(u,m)=>g.davCredential(u,m)?'Basic '+Buffer.from(c.people[role]+':'+password).toString('base64'):null);
+    },{sogoDav:(u,m)=>g.davCredential(u,m)?'Basic '+Buffer.from(c.people[role]+':'+password).toString('base64'):null});
   }
   const saved=first?await as('owner',true,(page,g,uids)=>{need(!uids.length);return produce(page,g,v,day,intent);}):original.draft;
   const observed=await as('owner',false,(page,g,uids)=>render(page,g,site,nonce,day,original,uids,saved));

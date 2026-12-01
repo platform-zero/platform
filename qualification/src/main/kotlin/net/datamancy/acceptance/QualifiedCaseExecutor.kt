@@ -196,7 +196,9 @@ object QualifiedCaseExecutor {
         require(args.size == 8)
         val ownerOnly = args[6] == "-"
         val filesV4 = key == "seafile--workflow--web--browser"
-        require(key != "forgejo--workflow--web--browser" || checkOnly) { "Forgejo live admission held" }
+        require(key !in setOf("forgejo--workflow--web--browser", "sogo--workflow--web--browser") || checkOnly) {
+            "Native browser live admission held"
+        }
         require((!filesV4 || ownerOnly) && (!ownerOnly || filesV4 || key in
             setOf("keycloak--workflow--web--browser", "searxng--workflow--web--browser")))
         val policyFlag = when {
