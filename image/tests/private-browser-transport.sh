@@ -16,7 +16,7 @@ seafile_image=
 if [[ $# == 7 && $6 == seafile && $7 =~ ^[a-f0-9]{64}$ ]]; then seafile_image=$7; set -- "${@:1:6}"; fi
 alerts_case=
 if [[ $# == 7 && $6 == alertmanager && $7 =~ ^[a-f0-9]{64}$ ]]; then alerts_case=$7; set -- "${@:1:6}"; fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == sogo || $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
@@ -104,6 +104,10 @@ if [[ ${6:-} == forgejo ]]; then
     [[ $trace == no && $(/usr/libexec/p0/site-commission value "$site" forgejo-roster) == enrolled ]]
     host=forgejo.p0.home.arpa
     ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+elif [[ ${6:-} == sogo ]]; then
+    [[ $trace == no && $(/usr/libexec/p0/site-commission value "$site" sogo-roster) == enrolled ]]
+    host=groupware.p0.home.arpa
+    ca=$site/inputs/sogo-ca.pem
 fi
 private=$(mktemp -d /run/p0-browser.XXXXXXXX)
 trap 'rm -rf -- "$private"; if [[ -n $watcher ]]; then wait "$watcher" || :; fi' EXIT
@@ -144,6 +148,18 @@ ready() {
         timeout 5 systemctl is-active --quiet p0v3-vm-forgejo.service || return 1
         ip=$(timeout 5 podman --remote=false inspect --type container --format \
             '{{with index .NetworkSettings.Networks "p0v3-vm-net-forgejo-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy) || return 1
+        private_ipv4 "$ip" || return 1
+        timeout 8 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
+            -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null >/dev/null || return 1
+        return 0
+    fi
+    if [[ $host == groupware.p0.home.arpa ]]; then
+        local service
+        for service in groupware sogod mail; do
+            timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service" || return 1
+        done
+        ip=$(timeout 5 podman --remote=false inspect --type container --format \
+            '{{with index .NetworkSettings.Networks "p0v3-vm-net-sogo-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy) || return 1
         private_ipv4 "$ip" || return 1
         timeout 8 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
             -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null >/dev/null || return 1
@@ -265,7 +281,7 @@ until ready; do
 done
 mark subject
 chmod 0600 -- "$port"
-if [[ ${6:-} != forgejo ]]; then
+if [[ ${6:-} != forgejo && ${6:-} != sogo ]]; then
     [[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
     hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
     [[ $hex =~ ^[a-f0-9]{32}$ ]]
@@ -302,7 +318,7 @@ if [[ $phase != legacy ]]; then
     mark certificate
     tls=$(timeout 10 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
         -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null)
-    if [[ ${6:-} == forgejo ]]; then
+    if [[ ${6:-} == forgejo || ${6:-} == sogo ]]; then
         printf '%s\n' "$tls" | openssl x509 -noout -ext subjectAltName |
             tail -n +2 | tr ',' '\n' | awk -v san="DNS:$host" '$1 == san { found=1 } END { exit !found }'
     fi
@@ -311,7 +327,38 @@ if [[ $phase != legacy ]]; then
 fi
 mark handoff
 public_pins=()
-if [[ ${6:-} == forgejo ]]; then
+if [[ ${6:-} == sogo ]]; then
+    expected_leaf=$site/inputs/sogo-caddy-web.pem
+    [[ -f $expected_leaf && ! -L $expected_leaf && $(stat -c %s "$expected_leaf") -le 8192 ]]
+    expected=$(openssl x509 -in "$expected_leaf" -outform DER | sha256sum)
+    [[ $leaf == "${expected%% *}" ]]
+    # Do not export either slot until the native jobs have settled on this boot.
+    until settled; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+    intent=$site/inputs/.sogo-browser-export.intent
+    marker() { printf 'SOGO1\n%s\n%s\n%s\n' "$site_id" "$policy_hash" "$leaf"; }
+    op=B
+    {
+        printf '%s\n' "$site_id" "$policy_hash" "$leaf"
+        cat -- "$ca"
+        if [[ $phase == first-use ]]; then
+            op=G
+            [[ ! -e $intent && ! -L $intent ]]
+            (set -C; marker > "$intent")
+            sync -f "$intent"
+            for pair in owner:groupwriter outsider:groupvisitor; do
+                /usr/libexec/p0/owner-access "sogo-${pair%:*}" "$private/actor"
+                { IFS= read -r login && IFS= read -r pass && ! IFS= read -r extra &&
+                    [[ -z $extra && $login == "login=${pair#*:}" && $pass =~ ^initial-password=[a-f0-9]{64}$ ]]; } < "$private/actor" || exit 1
+                printf '%s\n' "${pass#initial-password=}"
+                unset pass
+                rm -- "$private/actor"
+            done
+        else
+            [[ -f $intent && ! -L $intent && $(stat -c '%u:%g:%a:%h:%s' "$intent") == 0:0:600:1:173 ]]
+            marker | cmp -s -- "$intent" -
+        fi
+    } > "$private/handoff"
+elif [[ ${6:-} == forgejo ]]; then
     op=K
     {
         printf '%s\n' "$site_id" "$policy_hash" "$leaf"
@@ -512,7 +559,7 @@ fi
 # Only classify messages from the selected container for this boot. Do not copy the
 # journal out: OAuth events may include session IDs, redirect URIs and client data.
 # These labels are diagnostics, never success assertions.
-if [[ ${6:-} != forgejo ]]; then
+if [[ ${6:-} != forgejo && ${6:-} != sogo ]]; then
 (
     journalctl -b -f -q -n 0 -o cat CONTAINER_NAME=p0v3-vm-keycloak | while IFS= read -r line; do
         case $line in
@@ -547,9 +594,10 @@ my $alerts = $kind eq 'Y' || $kind eq 'Z';
 my $ntfy = $kind eq 'N' || $kind eq 'R';
 my $seafile = $kind eq 'S' || $kind eq 'T';
 my $forgejo = $kind eq 'J' || $kind eq 'K';
-die if $forgejo && (defined($public_pins) || defined($mail_ip) || defined($mail_handoff));
+my $sogo = $kind eq 'G' || $kind eq 'B';
+die if ($forgejo || $sogo) && (defined($public_pins) || defined($mail_ip) || defined($mail_handoff));
 if ($kind eq 'W' || $kind eq 'N' || $kind eq 'Y' || $kind eq 'S') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
-my $expected_prefix = ($wiki || $ntfy || $alerts || $seafile || $forgejo) ? qr/(?!)/ : ($prefix{$kind} or die);
+my $expected_prefix = ($wiki || $ntfy || $alerts || $seafile || $forgejo || $sogo) ? qr/(?!)/ : ($prefix{$kind} or die);
 open my $wire, '+<:raw', $port or die;
 my $chunk = 16384;
 sub emit {
@@ -579,7 +627,11 @@ sub take {
     my $data = do {local $/; <$in>};
     die unless defined($data) && length($data) <= $chunk;
     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
-    if ($forgejo) {
+    if ($sogo) {
+        my $people = $kind eq 'G' ? qr/(?:[a-f0-9]{64}\n){2}/ : qr//;
+        die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){2}$cert$people\z/;
+    }
+    elsif ($forgejo) {
         my $people = $kind eq 'J' ? qr/login=fjowner\ninitial-password=[ -~]{64}\nlogin=fjcollab\ninitial-password=[ -~]{64}\nlogin=fjvisitor\ninitial-password=[ -~]{64}\n/ : qr//;
         die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){2}$cert$people\z/;
     }

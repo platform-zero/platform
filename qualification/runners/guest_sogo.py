@@ -91,15 +91,19 @@ def fingerprints(root):
 def checks(root, phase, sitepin):
     """Called independently by the outer owner, after verified clean shutdown, never by the browser."""
     identity = SimpleNamespace(**runpy.run_path(str(HERE/'guest_keycloak_browser.py')))
+    need(phase in PHASES)
+    seen = PHASES[:PHASES.index(phase)+1]
     with identity.fixture(root) as fd:
+        expected = {'custody.json', 'original.json', 'actors.json', *(a+'.intent' for a in ACTIONS),
+                    *(p+s for p in seen for s in ('.intent', '.witness'))}
+        need(set(os.listdir(fd)) == expected)
         get = lambda name: identity.read_json(identity.private(fd,name))
         c = get('custody.json');o = get('original.json');nonce,day = c['nonce'],c['day']
-        need(phase in PHASES and sha(wire(c['binding'])) == sitepin and
-             sha(identity.private(fd,'actors.json')) == c['credentialPin'])
+        need(sha(wire(c['binding'])) == sitepin and sha(identity.private(fd,'actors.json')) == c['credentialPin'])
         check_oracle(o,sitepin,nonce,day);original = sha(wire(o))
         for a in ACTIONS:
             need(get(a+'.intent') == dict(action=a,site=sitepin,nonce=nonce,phase='install'))
-        for p in PHASES[:PHASES.index(phase)+1]:
+        for p in seen:
             intent = dict(phase=p,site=sitepin,nonce=nonce,day=day,original=None if p=='install' else original)
             need(get(p+'.intent') == intent and get(p+'.witness') == dict(phase=p,site=sitepin,
                  originalSha256=original,intentSha256=sha(wire(intent))))

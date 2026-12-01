@@ -233,6 +233,12 @@ def runner_command(args, browser, phase):
             'expected a canonical local Playwright directory')
     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
             'expected the pinned guest Keycloak browser runner')
+    if getattr(args, 'sogo', False):
+        require(phase in PHASES and not any(getattr(args, k, False) for k in
+                ('forgejo','seafile','ntfy','alertmanager','wikijs','searxng','account_ui_readback','private_owner_mail')) and
+                re.fullmatch(r'[a-f0-9]{64}', args.sogo_policy_sha256), 'mixed SOGo authority')
+        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_sogo.py')), SEARCH_PHASE[phase],
+                str(args.run/'sogo'),args.sogo_policy_sha256,str(module),str(browser),args.chromium_sha256]
     if getattr(args, 'forgejo', False):
         require(phase in PHASES and not any(getattr(args, k, False) for k in
                 ('seafile','ntfy','alertmanager','wikijs','searxng','account_ui_readback','private_owner_mail')) and
@@ -530,8 +536,28 @@ def forgejo_handoff(root, phase, policy, op, sid, data):
         require(private_read(path) == worker['encode'](binding), 'different original Forgejo custody')
 
 
+def sogo_handoff(root, phase, policy, op, sid, data):
+    first = phase == 'first-use'
+    require(phase in PHASES and (op, sid) == (b'G' if first else b'B', 0), 'foreign SOGo frame')
+    worker = runpy.run_path(str(RUNNER.with_name('guest_sogo.py')))
+    try:
+        binding, _, _ = worker['unpack'](data, SEARCH_PHASE[phase], policy)
+    except ValueError:
+        raise TransportError('invalid SOGo handoff envelope') from None
+    path = root/'site-custody.json'
+    if first:
+        require(absent(path) and absent(root/'sogo'), 'SOGo custody already claimed')
+    else:
+        require(private_read(path) == worker['wire'](binding), 'different original SOGo custody')
+
+
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False, sogo=False):
+    if sogo:
+        require(not any((forgejo, seafile, ntfy, alertmanager, wikijs, searxng, owner_delivery)) and phase in PHASES and
+                custody_root is not None and len(command) == 9 and command[:6] == ['/usr/bin/python3','-IB',
+                str(RUNNER.with_name('guest_sogo.py')), SEARCH_PHASE[phase], str(custody_root/'sogo'), policy_sha] and
+                command[7] == str(browser), 'foreign SOGo runner')
     if forgejo:
         require(not any((seafile, ntfy, alertmanager, wikijs, searxng, owner_delivery)) and phase in PHASES and
                 custody_root is not None and len(command) == 11 and command[:7] == ['/usr/bin/python3','-IB',
@@ -566,19 +592,21 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
-        if wikijs or ntfy or alertmanager or seafile or forgejo:
-            if forgejo:
+        if wikijs or ntfy or alertmanager or seafile or forgejo or sogo:
+            if sogo:
+                sogo_handoff(custody_root, phase, policy_sha, op, sid, data)
+            elif forgejo:
                 forgejo_handoff(custody_root, phase, policy_sha, op, sid, data)
             else:
                 kinds=(b'S',b'T') if seafile else (b'Y',b'Z') if alertmanager else (b'N',b'R') if ntfy else (b'W',b'X')
                 require((op,sid)==(kinds[phase!='first-use'],0), 'foreign roster handoff')
             async with AsyncExitStack() as servers:
                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
-                if phase=='first-use' and not forgejo:
+                if phase=='first-use' and not (forgejo or sogo):
                     await servers.enter_async_context(await asyncio.start_server(lambda r,w:bridge.accept(r,w,b'M'),LOOP,2993,limit=CHUNK*2))
                 receiver=asyncio.create_task(bridge.receive())
                 env = runner_env(work, browser)
-                if forgejo:
+                if forgejo or sogo:
                     env = {key: value for key, value in env.items() if not key.startswith('P0_BROWSER_')}
                 proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=env,stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 runner_wait=asyncio.create_task(proc.communicate(data));del data
@@ -931,7 +959,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     ntfy=getattr(args,'ntfy',False)
     seafile=getattr(args,'seafile',False)
     forgejo=getattr(args,'forgejo',False)
-    if forgejo:
+    sogo=getattr(args,'sogo',False)
+    if sogo:
+        require(case is not None and not any((forgejo, seafile, ntfy, alerts, wiki, owner_mail, searxng, account_ui)) and
+                case.binding['case']=='sogo--workflow--web--browser' and root_hash==case.image_sha and
+                policy_sha==case.binding['policySha256']==args.sogo_policy_sha256, 'wrong SOGo authority')
+        sg=runpy.run_path(str(RUNNER.with_name('guest_sogo.py'))); gr=work/'sogo'; sealed={}; original=None
+    elif forgejo:
         require(case is not None and not any((seafile, ntfy, alerts, wiki, owner_mail, searxng, account_ui)) and
                 case.binding['case']=='forgejo--workflow--web--browser' and root_hash==case.image_sha and
                 policy_sha==case.binding['policySha256']==args.forgejo_policy_sha256, 'wrong Forgejo authority')
@@ -960,7 +994,9 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     if alerts: args.alerts_casepin=case.records['case-intent.json']
 
     def check_service_originals(index):
-        if forgejo:
+        if sogo:
+            matches = sg['fingerprints'](gr) == sealed and sg['checks'](gr, SEARCH_PHASE[PHASES[index-1]], case.original) == original
+        elif forgejo:
             _, _, _, inputs = fj['verify_phase'](fr, SEARCH_PHASE[PHASES[index-1]], original, policy_sha)
             matches = inputs == sealed
         else:
@@ -970,7 +1006,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
 
     for index, phase in enumerate(PHASES):
         try:
-            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile or forgejo)
+            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile or forgejo or sogo)
             if scoped_recovery:
                 check_service_originals(index)  # refuse before issuing an intent or allocating a restore
             if case is not None:
@@ -1002,6 +1038,20 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                     check_service_originals(index)  # cold copy may have taken time; no credentials released yet
                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
+            if sogo:
+                current = sg['fingerprints'](gr)
+                require(all(current.get(k)==v for k,v in sealed.items()) and file_identity(image)==root_id,
+                        'changed original SOGo custody or image')
+                sitepin = sha(private_read(work/'site-custody.json'))
+                oracle = sg['checks'](gr, SEARCH_PHASE[phase], sitepin)
+                require(not index or oracle == original, 'SOGo original record changed')
+                sealed, original = current, oracle
+                if phase=='restore':
+                    require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,
+                            'SOGo stopped source changed')
+                witness = sha(private_read(gr/(SEARCH_PHASE[phase]+'.witness')))
+                case.completed(phase, sitepin, witness, source_hash if phase=='restore' else None, sogo=oracle)
+                continue
             if forgejo:
                 binding, original, witness, current = fj['verify_phase'](fr, SEARCH_PHASE[phase], original, policy_sha)
                 require(all(current.get(k)==v for k,v in sealed.items()) and private_read(work/'site-custody.json')==fj['encode'](binding) and
@@ -1082,7 +1132,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
-    if ntfy or alerts or seafile or forgejo: return
+    if ntfy or alerts or seafile or forgejo or sogo: return
     if wiki:
         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
@@ -1154,7 +1204,7 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
-    require(not getattr(args, 'forgejo', False), 'Forgejo live admission held')
+    require(not (getattr(args, 'forgejo', False) or getattr(args, 'sogo', False)), 'Native browser live admission held')
     image = args.image.resolve(strict=True)
     work = args.run.parent.resolve(strict=True) / args.run.name
     browser = args.browser.resolve(strict=True)
@@ -1240,13 +1290,14 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         observer_args += (phase, policy_sha, observer_seconds)
         if getattr(args,'ntfy',False): observer_args += ('ntfy',)
         if getattr(args,'forgejo',False): observer_args += ('forgejo',)
+        if getattr(args,'sogo',False): observer_args += ('sogo',)
         if getattr(args,'seafile',False): observer_args += ('seafile', args.seafile_image_sha256)
         if getattr(args,'alertmanager',False): observer_args += ('alertmanager', args.alerts_casepin)
         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
         if searxng:
             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
     issuer_trace = None
-    if phase in ('legacy', 'first-use') and not (getattr(args, 'no_issuer_trace', False) or getattr(args, 'forgejo', False)):
+    if phase in ('legacy', 'first-use') and not (getattr(args, 'no_issuer_trace', False) or getattr(args, 'forgejo', False) or getattr(args, 'sogo', False)):
         observer_args += ('issuer-trace',)
         issuer_trace = IssuerTrace()
     public={'p0-commission-v1': commission} if commission is not None else {}
@@ -1263,6 +1314,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
         if getattr(args,'ntfy',False): ns += ['--ntfy']
         if getattr(args,'forgejo',False): ns += ['--forgejo']
+        if getattr(args,'sogo',False): ns += ['--sogo']
         if getattr(args,'seafile',False): ns += ['--seafile']
         if getattr(args,'alertmanager',False): ns += ['--alertmanager']
         if getattr(args,'wikijs',False): ns += ['--wikijs']
@@ -1340,6 +1392,7 @@ def main():
                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
                 if command[:1]==['--ntfy']:options['ntfy']=True;command=command[1:]
                 if command[:1]==['--forgejo']:options['forgejo']=True;command=command[1:]
+                if command[:1]==['--sogo']:options['sogo']=True;command=command[1:]
                 if command[:1]==['--seafile']:options['seafile']=True;command=command[1:]
                 if command[:1] == ['--alertmanager']:
                     options['alertmanager']=True; command=command[1:]
