@@ -17,6 +17,9 @@ case $1 in
     ntfy-subscriber-issuer|ntfy-visitor-issuer|ntfy-subscriber-mailbox|ntfy-visitor-mailbox|ntfy-subscriber-token|ntfy-visitor-token)
           slot=$1; field=${slot%-*};;
     alertmanager-excluded-issuer|alertmanager-excluded-mailbox) slot=$1; field=alertmanager-excluded;;
+    forgejo-owner-initial) login=fjowner;;
+    forgejo-collaborator-initial) login=fjcollab;;
+    forgejo-nonmember-initial) login=fjvisitor;;
     keycloak) slot=keycloak-owner-password; field=owner-login;;
     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
           slot=owner-mail-reader; field=owner-login;;
@@ -28,6 +31,7 @@ case $1 in
     qbittorrent) slot=qbt-native; field=owner-login;;
     *) fail 'unknown local owner login (BookStack and Firefly use the commissioned OIDC identity)';;
 esac
+if [[ $1 != forgejo-*-initial ]]; then
 login=$(/usr/libexec/p0/site-commission value "$site" "$field")
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
@@ -43,12 +47,42 @@ if [[ $1 == ntfy-*-token ]]; then
 fi
 [[ -f $key && ! -L $key && $(stat -c '%u:%g:%a:%h:%s' "$key") == 0:0:400:1:32 &&
    -f $site/site-render/complete && ! -L $site/site-render/complete ]] || fail 'no original credential for this selection'
+fi
 # Do not publish to a recorder, tty, stdout, symlink or shared directory. Never overwrite.
 path=$2; [[ $path == /* && $path != */ && ${path##*/} != .* && $path != *$'\n'* ]] || fail 'give a new absolute filename'
 dir=$(dirname -- "$path")
 [[ $(realpath -es -- "$dir") == "$(realpath -e -- "$dir")" && $(stat -c '%u:%g:%a' -- "$dir") == 0:0:700 ]] || fail 'output parent must be a private root-owned directory'
+[[ ! -e $path && ! -L $path ]] || fail 'refusing to replace an output file'
+if [[ $1 == forgejo-*-initial ]]; then
+    [[ $(/usr/libexec/p0/site-commission value "$site" forgejo-roster) == enrolled ]] || fail 'no opted-in Forgejo roster'
+    unit=p0v3-vm-forgejo-owner-init; state=$site/initializers
+    [[ -d $state && ! -L $state && $(stat -c '%u:%g:%a' -- "$state") == 0:0:700 ]] || fail 'unsafe initializer ledger'
+    [[ -f $state/plan.tsv && ! -L $state/plan.tsv && $(stat -c '%u:%g:%a:%h' -- "$state/plan.tsv") == 0:0:400:1 ]] || fail 'unsafe initializer plan'
+    cmp -s -- "$state/plan.tsv" /usr/share/p0/initializers.tsv || fail 'different initializer plan'
+    identity=$(awk -F '\t' -v u="$unit" '$1==u {print $2}' "$state/plan.tsv")
+    [[ $identity =~ ^[a-f0-9]{64}$ ]] || fail 'invalid initializer identity'
+    for stamp in started completed; do
+        f=$state/$unit.$stamp
+        [[ -f $f && ! -L $f && $(stat -c '%u:%g:%a:%h:%s' -- "$f") == 0:0:600:1:65 && $(<"$f") == "$identity" ]] || fail 'uncertain original native issuance'
+    done
+    people=$site/volumes/forgejo-bootstrap/forgejo-people
+    [[ $(realpath -e -- "$people") == "$people" && -d $people && $(stat -c '%u:%g:%a' -- "$people") == 1000:1000:700 ]] || fail 'foreign roster custody'
+    intent=$people/$login.intent; result=$people/$login.result
+    [[ -f $intent && ! -L $intent && $(stat -c '%u:%g:%a:%h:%s' -- "$intent") == 1000:1000:600:1:$((${#login}+1)) && $(<"$intent") == "$login" ]] || fail 'missing native roster intent'
+    [[ -f $result && ! -L $result && $(stat -c '%u:%g:%a:%h' -- "$result") == 1000:1000:400:1 && $(stat -c '%s' -- "$result") -lt 512 ]] || fail 'unsafe roster result'
+    # Journal before reading/releasing the one original credential. Never read the bootstrap administrator's result.
+    mkdir -- "$state/$unit.$login.handoff" || fail 'original Forgejo handoff already spent'
+    sync -f "$state"
+    mapfile -t lines < "$result"; prefix="generated random password is '"
+    [[ ${#lines[@]} == 2 && ${lines[1]} == "New user '$login' has been successfully created!" && ${lines[0]} == "$prefix"*"'" ]] || fail 'unexpected Forgejo acknowledgement'
+    initial=${lines[0]#"$prefix"}; initial=${initial%\'}
+    [[ ${#initial} == 64 && $initial != *[![:print:]]* ]] || fail 'invalid generated password'
+fi
 tmp=$(mktemp -- "$dir/.p0-owner.XXXXXXXX"); trap 'rm -f -- "$tmp"' EXIT
-if [[ $1 == ntfy-*-token ]]; then
+if [[ $1 == forgejo-*-initial ]]; then
+    printf 'login=%s\ninitial-password=%s\n' "$login" "$initial" > "$tmp"
+    unset initial lines
+elif [[ $1 == ntfy-*-token ]]; then
     { printf 'issuer-login=%s\nnative-login=%s\npersonal-token=' "$login" "$field"; head -c 32 -- "$key"; printf '\n'; } > "$tmp"
 else
     { printf 'login=%s\ninitial-password=' "$login"; od -An -v -tx1 -- "$key" | tr -d '[:space:]'; printf '\n'; } > "$tmp"

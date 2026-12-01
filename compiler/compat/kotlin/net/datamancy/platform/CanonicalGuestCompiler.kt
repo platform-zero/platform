@@ -71,9 +71,31 @@ internal object CanonicalGuestCompiler {
                 "Wiki.js archive differs from the pinned v2.5.317 linux/amd64 config"
             }
             val inventory = AcquiredInventory(1, "acquired", verified)
+            val forgejoRoster = setOf("v2/forgejo/r5", "v3/caddy/r3").all { it in selected.fragments } &&
+                verified.single { it.product == "forgejo" }.imageId == "b5ae2a0d5d9abdf9a4ac005f65d8971068789d4f5e19a3b8b541e26e8d8a3c0f"
             val specs = boot.map { fragment ->
                 val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
-                if (fragment.id == "private-portal" && fragment.revision == 1) spec.copy(processes = listOf(GuestPortalWiring.probe(spec.processes.single())))
+                if (forgejoRoster && fragment.product == "forgejo") spec.copy(processes = spec.processes.map { p ->
+                    if (p.id != "forgejo-owner-init") p else {
+                        require(p.oneShot && p.entrypoint == "/bin/sh" && p.environmentFile == "forgejo-migration.env" &&
+                            p.command.size == 2 && p.command.first() == "-ec" && "set -C" in p.command.last())
+                        p.copy(command = listOf("-ec", p.command.last() + "\n" + """
+                            if [ "${'$'}{P0_FORGEJO_ROSTER:-off}" = fresh-disposable-v1 ]; then
+                                mkdir -m 700 /bootstrap/forgejo-people
+                                for name in fjowner fjcollab fjvisitor; do
+                                    d=/bootstrap/forgejo-people
+                                    printf '%s\n' "${'$'}name" > "${'$'}d/${'$'}name.intent"
+                                    sync
+                                    /usr/local/bin/forgejo --work-path /data --config /etc/forgejo/app.ini admin user create --username "${'$'}name" --email "${'$'}name@localhost.invalid" --random-password --random-password-length 64 --admin=false --must-change-password=true > "${'$'}d/${'$'}name.result" 2>/dev/null
+                                    chmod 0400 "${'$'}d/${'$'}name.result"
+                                done
+                                sync
+                            else
+                                test "${'$'}{P0_FORGEJO_ROSTER:-off}" = off
+                            fi
+                        """.trimIndent()))
+                    }
+                }) else if (fragment.id == "private-portal" && fragment.revision == 1) spec.copy(processes = listOf(GuestPortalWiring.probe(spec.processes.single())))
                 else if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
                     if (it.id in setOf("huly-redpanda", "huly-redpanda-acl")) HulyGuestRedpanda.project(it)
                     else it.copy(readiness = HulyRuntime.guestProbe(it.id, it.readiness))
@@ -142,6 +164,12 @@ internal object CanonicalGuestCompiler {
                 } else {
                     siteRendered += file; Files.writeString(templates.resolve(file.name),file.text)
                 }
+            }
+            if (forgejoRoster) {
+                val dir = Files.createDirectory(stage.resolve("site-forgejo-templates"))
+                val env = siteRendered.single { it.name == "forgejo-migration.env" }.text
+                require("P0_FORGEJO_ROSTER" !in env)
+                Files.writeString(dir.resolve("forgejo-migration.env"), env.trimEnd('\n') + "\nP0_FORGEJO_ROSTER=fresh-disposable-v1\n")
             }
             if (GuestOwnerMail.available(boot)) {
                 val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))

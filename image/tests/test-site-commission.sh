@@ -129,4 +129,30 @@ refuse 'refusing a different' commission < "$w/team"
 grep -Eq '^filereader@p0.home.arpa [a-f0-9]{64}$' "$site/inputs/seafile-users.json"; [[ ! -e $site/site-render/slots/wiki-member-a-sub ]]
 cp -a "$site" "$w/files-restored"; "$lib/site-render" "$w/files-restored" "$b" yes; diff -qr "$site" "$w/files-restored"
 printf '%s\n' '{{p0:policy:seafile-reader}}' >> "$alt/caddy.json"; refuse 'foreign Seafile roster binding' "$lib/site-render" "$w/files-restored" "$b" yes
+# Forgejo's separate native actors require a capable release and this exact opt-in.
+site=$w/forgejo; b=$w/forgejo-bundle; mkdir -p "$site/inputs" "$b/site-templates"
+printf '%s\n' owner-email owner-login > "$b/site-policy.list"
+printf '%s\n' 'No product notices selected.' > "$w/forgejo-notice"
+forge_args=(--owner-login labowner --owner-email labowner@p0.invalid --planka-notice "$w/forgejo-notice")
+python3 "$here/../commission-policy.py" "${forge_args[@]}" --forgejo-roster "$w/forgejo-policy"
+if python3 "$here/../commission-policy.py" "${forge_args[@]}" --forgejo-roster --private-owner-mail "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
+refuse 'release lacks the fresh Forgejo roster' commission < "$w/forgejo-policy"
+mkdir "$b/site-forgejo-templates"
+printf 'forgejo-migration.env\t0:0\t0400\tBOOTSTRAP\n' > "$b/site-render.tsv"
+printf 'forgejo-migration.env\tforgejo\tBOOTSTRAP\tforgejo-owner-init\tsite-render\n' > "$b/inputs.tsv"
+printf 'OWNER={{p0:policy:owner-login}}\n' > "$b/site-templates/forgejo-migration.env"
+printf 'OWNER={{p0:policy:owner-login}}\nP0_FORGEJO_ROSTER=fresh-disposable-v1\n' > "$b/site-forgejo-templates/forgejo-migration.env"
+printf '%s\n' qbt-legal >> "$b/site-policy.list"
+refuse 'site not commissioned' commission < "$w/forgejo-policy"
+[[ ! -e $site/commission.policy ]]
+printf '%s\n' owner-email owner-login > "$b/site-policy.list"
+commission < "$w/forgejo-policy"
+[[ $("$lib/site-commission" value "$site" forgejo-roster) == enrolled && $("$lib/site-commission" value "$site" owner-mail) == off ]]
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+[[ $(grep -c '^P0_FORGEJO_ROSTER=fresh-disposable-v1$' "$site/inputs/forgejo-migration.env") == 1 ]]
+site=$w/forgejo-base; mkdir -p "$site/inputs"
+python3 "$here/../commission-policy.py" "${forge_args[@]}" "$w/forgejo-base-policy"
+commission < "$w/forgejo-base-policy"; [[ $("$lib/site-commission" value "$site" forgejo-roster) == off ]]
+"$lib/site-render" "$site" "$b" no; [[ $(<"$site/inputs/forgejo-migration.env") == OWNER=labowner ]]
+refuse 'refusing a different' commission < "$w/forgejo-policy"
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

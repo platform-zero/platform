@@ -16,6 +16,7 @@ def main():
     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     rosters = p.add_mutually_exclusive_group()
+    rosters.add_argument('--forgejo-roster', action='store_true', help='fresh disposable site only: three ordinary Forgejo accounts without repository grants or mail')
     rosters.add_argument('--ntfy-roster', nargs=2, metavar=('SUBSCRIBER','VISITOR'), help='fresh private ntfy reader: two nonstaff issuer logins; requires local mail')
     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
@@ -55,6 +56,13 @@ def main():
                 not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
             p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
         mail += ''.join(f'{kind}-{role}={user}\n' for role,user in zip(roles, people))
+    if a.forgejo_roster:
+        if a.private_owner_mail or a.owner_login in {'fjowner','fjcollab','fjvisitor'}:
+            p.error('Forgejo standalone roster requires a distinct site login and no mailbox')
+        if re.match(rb'(?:[A-Za-z0-9-]+=|P0-COMMISSION-)', terms):
+            p.error('mixed or unknown Forgejo profile fields before notice')
+        version = 'FORGEJO1'
+        mail = 'forgejo-roster=owner-collaborator-nonmember\n'
     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
     if len(record) > 49152:
         p.error('record too large')

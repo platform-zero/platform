@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -33,7 +33,13 @@ validate() {
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off
-    if [[ $line1 != P0-COMMISSION-V1 ]]; then
+    forgejo_roster=off
+    if [[ $line1 == P0-COMMISSION-FORGEJO1 ]]; then
+        case $login in fjowner|fjcollab|fjvisitor) fail 'site owner overlaps Forgejo roster';; esac
+        [[ $(awk 'NR==5{print;exit}' "$1") == forgejo-roster=owner-collaborator-nonmember ]] || fail 'missing Forgejo roster choice'
+        [[ ! $(awk 'NR==6{print;exit}' "$1") =~ ^([A-Za-z0-9-]+=|P0-COMMISSION-) ]] || fail 'mixed Forgejo profile fields'
+        forgejo_roster=enrolled; terms_start=6
+    elif [[ $line1 != P0-COMMISSION-V1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
     fi
@@ -84,6 +90,10 @@ if [[ $1 == enroll ]]; then
     head -c 49153 > "$tmp"; validate "$tmp"
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+    if [[ $forgejo_roster == enrolled ]]; then
+        f=$(dirname -- "$requirements")/site-forgejo-templates/forgejo-migration.env
+        [[ -f $f && ! -L $f && ! -L ${f%/*} ]] || fail 'release lacks the fresh Forgejo roster'
+    fi
     if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
     if [[ $ntfy_roster == enrolled ]]; then
@@ -120,6 +130,7 @@ else
     if [[ $1 == value ]]; then
         case $3 in
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+            forgejo-roster) printf %s "$forgejo_roster";;
             wiki-roster) printf %s "$wiki_roster";;
             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
             ntfy-roster) printf %s "$ntfy_roster";;

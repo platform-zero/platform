@@ -90,6 +90,11 @@ policy_helper=$libexec/site-commission; [[ -x $policy_helper ]] || policy_helper
 declare -A source_dir
 for name in "${names[@]}"; do source_dir[$name]=$templates; done
 if present "$site/commission.policy"; then
+    if [[ $("$policy_helper" value "$site" forgejo-roster) == enrolled ]]; then
+        name=forgejo-migration.env; alternate=$bundle/site-forgejo-templates
+        [[ ${purposes[$name]-} == BOOTSTRAP && -d $alternate && ! -L $alternate ]] || die 'missing original Forgejo bootstrap binding'
+        source_dir[$name]=$alternate
+    fi
     mail=$("$policy_helper" value "$site" owner-mail)
     if [[ $mail == private-delivery ]]; then
         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)

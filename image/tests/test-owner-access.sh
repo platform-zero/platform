@@ -2,7 +2,10 @@
 # Private mount/user namespace; never opens an actual site or writes host /var/lib or /root.
 set -euo pipefail
 here=$(realpath "$(dirname "$0")/../guest")
-if [[ ${1:-} != in-namespace ]]; then exec unshare -Ur -m --propagation private -- "$0" in-namespace; fi
+if [[ ${1:-} != in-namespace ]]; then
+    if (( EUID == 0 )); then exec unshare -m --propagation private -- "$0" in-namespace; fi
+    exec unshare --user --map-root-user --map-auto -m --propagation private -- "$0" in-namespace
+fi
 [[ $EUID == 0 && $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]
 umask 077
 mount -t tmpfs -o mode=0755 tmpfs /var/lib
@@ -65,4 +68,35 @@ for pair in reader:filereader outsider:filevisitor; do
     done
 done
 if handoff wiki-member-a-password /root/foreign || handoff seafile-admin-native /root/admin; then exit 1; fi
+# FORGEJO1 consumes exactly one acknowledged handoff from a completed native initializer.
+mount -t tmpfs -o mode=0700 tmpfs "$site"
+mount -t tmpfs -o mode=0755 tmpfs /usr/share
+mkdir /usr/share/p0 "$site/inputs" /root/site-forgejo-templates
+: > /root/site-forgejo-templates/forgejo-migration.env
+printf '%s\n' P0-COMMISSION-FORGEJO1 owner-login=labowner owner-email=labowner@p0.invalid qbittorrent=not-accepted forgejo-roster=owner-collaborator-nonmember 'No product notices selected.' | /usr/libexec/p0/site-commission enroll "$site" /root/plan
+state=$site/initializers; people=$site/volumes/forgejo-bootstrap/forgejo-people; unit=p0v3-vm-forgejo-owner-init
+mkdir -p "$state" "$people"
+chown 1000:1000 "$people"
+runtime_id=$(printf 'compiled native roster job' | sha256sum | cut -d ' ' -f1)
+printf '%s\t%s\n' "$unit" "$runtime_id" > /usr/share/p0/initializers.tsv
+install -m 0400 /usr/share/p0/initializers.tsv "$state/plan.tsv"
+printf '%s\n' "$runtime_id" > "$state/$unit.started"
+if handoff forgejo-owner-initial /root/fj-early; then exit 1; fi
+[[ ! -e $state/$unit.fjowner.handoff ]]
+printf '%s\n' "$runtime_id" > "$state/$unit.completed"
+for pair in owner:fjowner collaborator:fjcollab nonmember:fjvisitor; do
+    name=${pair#*:}; output=/root/$name
+    secret=$(openssl rand -hex 32)
+    printf '%s\n' "$name" > "$people/$name.intent"
+    printf "generated random password is '%s'\nNew user '%s' has been successfully created!\n" "$secret" "$name" > "$people/$name.result"
+    chmod 0400 "$people/$name.result"; chown 1000:1000 "$people/$name."{intent,result}
+    if handoff "forgejo-${pair%:*}-initial" /root/dangling; then exit 1; fi
+    [[ ! -e $state/$unit.$name.handoff ]]
+    handoff "forgejo-${pair%:*}-initial" "$output"
+    printf 'login=%s\ninitial-password=%s\n' "$name" "$secret" | cmp - "$output"
+    [[ -d $state/$unit.$name.handoff && ! -s /root/stdout && $(stat -c '%a:%h' "$output") == 400:1 ]]
+    if handoff "forgejo-${pair%:*}-initial" "$output-again"; then exit 1; fi
+    [[ ! -e $output-again ]]; unset secret
+done
+if handoff forgejo-bootstrap-initial /root/admin; then exit 1; fi
 echo 'PASS: local owner handoff, no plaintext stdout or arbitrary master grant, protected no-replace output.'

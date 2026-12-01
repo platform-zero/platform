@@ -2,6 +2,10 @@
 
 **Scope.** Owner decision `684dc8c` approves a non-admin repo owner, a collaborator and a signed-in nonmember on an opted-in fresh disposable site. `release/p0-canonical-full.json` selects `v2/forgejo/r5`; `release/downloaded-candidate-inventory.json` identifies Forgejo 17.0.1 (config `b5ae2a0d5d9abdf9a4ac005f65d8971068789d4f5e19a3b8b541e26e8d8a3c0f`). `GuestDatabaseInputs.forgejo` and `GuestIngressWiring` project `https://forgejo.p0.home.arpa/` via Caddy to `forgejo:3000`. Registration is disabled and sign-in required. This is native APP login, not Keycloak. The existing r5 bootstrap administrator is **not** any browser actor.
 
+### Scoped roster candidate — not an appliance result
+
+`release/p0-qual-forgejo.json` selects seven pinned fragments (17 services, ten initializers). Read-only UEFI QCOW2 SHA-256: `e1f3d65cf08bbdac4be816e276db5b77fd11958de8104e7e2e50f2c80a2f1df4`. Direct readback from the media matched the initializer plan, native one-shot, and `FORGEJO1` alternate template; the standard template stays off and the selection requires just owner login/email. Mapped controls cover missing roster capability, refusing selected qBittorrent without acceptance, default-off rendering, preserved policy, and one-use protected export of the three non-admin roles, never the administrator. No VM/site, native issuance, browser journey or recovery result. The v2 binding and independently reviewed admission of this exact image both remain necessary.
+
 ### Implemented in lane
 
 - `guest_forgejo_worker.py` and `guest_forgejo_{driver,phase,ui,contract}.cjs` perform actual stock-form actions. INSTALL only: each actor rotates their separate initial password; the owner (`fjowner`) creates a private repo and issue, verifies the private setting and uses that repo's collaboration form to grant `fjcollab` access. That ordinary user comments as themselves. There is a durable exclusive intent **before each of the seven writes** and a one-use request guard. An uncertain write is not replayed.
