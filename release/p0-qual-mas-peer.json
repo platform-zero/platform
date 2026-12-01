@@ -3,6 +3,7 @@
   "fragments": [
     "v2/postgres/r1",
     "v3/caddy/r3",
+    "v3/element/r2",
     "v3/keycloak-auth-gateway/r1",
     "v3/keycloak/r3",
     "v3/mailserver/r1",

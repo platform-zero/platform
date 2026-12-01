@@ -173,6 +173,7 @@ internal object CanonicalGuestCompiler {
                 require("P0_FORGEJO_ROSTER" !in env)
                 Files.writeString(dir.resolve("forgejo-migration.env"), env.trimEnd('\n') + "\nP0_FORGEJO_ROSTER=fresh-disposable-v1\n")
             }
+            require(!selected.disposableMasChat || GuestMasRoster.capable(boot)) { "Disposable MAS chat requires the canonical Element, issuer and private mail closure" }
             if (GuestOwnerMail.available(boot)) {
                 val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))
                 val contents = siteRendered.associate { it.name to it.text }
@@ -203,6 +204,13 @@ internal object CanonicalGuestCompiler {
                     for ((name, text) in guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor))) {
                         require(name in contents)
                         Files.writeString(alternate.resolve(name), text)
+                    }
+                }
+                if (selected.disposableMasChat) {
+                    val dir = Files.createDirectory(stage.resolve("site-mas-templates"))
+                    for ((name, text) in GuestMasRoster.templates(delivery, contents.getValue("mas.yaml"))) {
+                        require(name in contents)
+                        Files.writeString(dir.resolve(name), text)
                     }
                 }
                 if (GuestFederationSiteInputs.sogoDraftsCapable(boot)) {
@@ -241,7 +249,8 @@ internal object CanonicalGuestCompiler {
             require(pkiNames.none { it in releaseInputs || it in freshEnvs || it in siteNames })
             lines("site-pki.tsv", pki.rows())
             lines("site-render.tsv", siteRendered.map { it.row() })
-            lines("site-policy.list", GuestSiteRender.policyFields(siteRendered))
+            lines("site-policy.list", GuestSiteRender.policyFields(siteRendered) +
+                listOfNotNull("mas-roster".takeIf { selected.disposableMasChat }))
             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
                 "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; in siteNames -> "site-render"; else -> "site" }}"

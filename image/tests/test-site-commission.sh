@@ -205,4 +205,28 @@ commission < "$w/metrics-policy"
 grep -Eq '^metricsvisitor [a-f0-9-]{36}$' "$site/inputs/identity-realm.json"
 python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail "$w/metrics-owner-only"
 refuse 'refusing a different' commission < "$w/metrics-owner-only"
+# Reciprocal chat media requires the exact MAS1 profile; normal media must
+# refuse it. This offline check does not authorize, create or link a MAS user.
+site=$w/mas; b=$w/mas-bundle; mkdir -p "$site/inputs" "$b/site-templates" "$b/site-mail-templates"
+printf '%s\n' owner-email owner-login > "$b/site-policy.list"
+mas=(--private-owner-mail --mas-roster matrixalice matrixbob matrixvisitor)
+python3 "$here/../commission-policy.py" "${forge_args[@]}" "${mas[@]}" "$w/mas-policy"
+refuse 'release does not declare the disposable chat peer' commission < "$w/mas-policy"
+printf '%s\n' mas-roster >> "$b/site-policy.list"
+refuse 'disposable chat image requires fresh MAS enrollment' commission < "$w/metrics-owner-only"
+refuse 'release has no disposable MAS roster' commission < "$w/mas-policy"
+alt=$b/site-mas-templates; mkdir "$alt"
+for file in identity-realm.json identity-runtime.env mail-seed.json mail-users.json mas.yaml; do
+    printf '%s\t0:0\t0400\tRUNTIME\n' "$file" >> "$b/site-render.tsv"
+    printf '%s\tmas\tRUNTIME\tmas\tsite-render\n' "$file" >> "$b/inputs.tsv"
+    printf 'default\n' > "$b/site-templates/$file"
+    printf 'alternate\n' > "$alt/$file"
+done
+printf '%s\n' '{{p0:policy:mas-member-a}} {{p0:uuid:mas-member-a-sub}}' '{{p0:policy:mas-member-b}} {{p0:uuid:mas-member-b-sub}}' > "$alt/mas.yaml"
+commission < "$w/mas-policy"
+[[ $("$lib/site-commission" value "$site" mas-nonmember) == matrixvisitor && $("$lib/site-commission" value "$site" prometheus-roster) == off ]]
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+[[ $(grep -Ec '^matrix(alice|bob) [a-f0-9-]{36}$' "$site/inputs/mas.yaml") == 2 ]]
+! grep -q matrixvisitor "$site/inputs/mas.yaml"
+cp -a "$site" "$w/mas-restored"; "$lib/site-render" "$w/mas-restored" "$b" yes; diff -qr "$site" "$w/mas-restored"
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

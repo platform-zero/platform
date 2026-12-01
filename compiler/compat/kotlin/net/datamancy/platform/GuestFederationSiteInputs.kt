@@ -51,7 +51,8 @@ internal object GuestFederationSiteInputs {
                         ntfyRosterCapable = GuestNtfyRoster.available(fragments),
                         alertmanagerRosterCapable = GuestAlertmanagerRoster.available(fragments),
                         sogoRosterCapable = sogoDraftsCapable(fragments),
-                        prometheusRosterCapable = GuestOwnerMail.prometheusRoster(fragments)),
+                        prometheusRosterCapable = GuestOwnerMail.prometheusRoster(fragments),
+                        masRosterCapable = GuestMasRoster.capable(fragments)),
                     "mail-generation" to hex("mail-generation") + "\n",
                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
                     // Stalwart can serve its native listeners with no accounts.

@@ -1,0 +1,42 @@
+package net.datamancy.platform
+
+import kotlinx.serialization.json.*
+
+/** Alternate inputs only; the immutable fresh-site policy selects all five together. */
+internal object GuestMasRoster {
+    fun capable(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
+        fs.any { it.id == "private-matrix-authentication-service" && it.revision == 3 &&
+            it.providerNetworks["synapse"] == listOf(GuestMasPeer.net) } &&
+        fs.any { it.id == "private-element" && it.revision == 2 } &&
+        fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
+
+    fun templates(delivery: Map<String,String>, baseMas: String): Map<String,String> {
+        val roles = listOf("member-a", "member-b", "nonmember")
+        val principals = roles.map { role -> val key = "mas-$role"
+            GuestRosterPrincipal(key, key.replace("-", ""), "$key-issuer", "$key-mailbox", null) }
+        val alternate = guestRosterTemplates(delivery, "matrix-mas", principals)
+        val realm = Json.parseToJsonElement(alternate.getValue("identity-realm.json")).jsonObject
+        val clients = realm.getValue("clients").jsonArray
+        val client = clients.single { it.jsonObject["clientId"] == JsonPrimitive("matrix-mas") }.jsonObject
+        require(client["serviceAccountsEnabled"] == JsonPrimitive(false) && client["directAccessGrantsEnabled"] == JsonPrimitive(false) &&
+            listOf("profile", "email").all { name -> realm.getValue("clientScopes").jsonArray.any { it.jsonObject["name"] == JsonPrimitive(name) } } &&
+            "optionalClientScopes" !in client)
+        val revised = JsonObject(client + mapOf("fullScopeAllowed" to JsonPrimitive(false),
+            "optionalClientScopes" to JsonArray(listOf("profile", "email").map(::JsonPrimitive))))
+        // Do not synthesize MAS rows. First real upstream login links the original issuer sub.
+        val empty = "registration:\n      allowed_usernames:\n        literals: []"
+        require(baseMas.split(empty).size == 2)
+        val names = roles.take(2).joinToString(", ") { "'{{p0:policy:mas-$it}}'" }
+        val prefer = "template: '{{ user.preferred_username }}'"
+        require(baseMas.split(prefer).size == 2 && "on_conflict: fail" in baseMas)
+        // The validated upstream provider fixes the issuer. A different sub with a
+        // recycled username/email must not obtain either allowed Matrix localpart.
+        val bySub = roles.take(2).joinToString("") {
+            "\"{{p0:policy:mas-$it}}\" if user.sub == \"{{p0:uuid:mas-$it-sub}}\" else "
+        }
+        val linked = "template: '{{ $bySub\"mas_not_enrolled\" }}'"
+        return alternate + mapOf("identity-realm.json" to JsonObject(realm + ("clients" to
+            JsonArray(clients.map { if (it == client) revised else it }))).toString(),
+            "mas.yaml" to baseMas.replace(prefer, linked).replace(empty, empty.removeSuffix("[]") + "[$names]"))
+    }
+}

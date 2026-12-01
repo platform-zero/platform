@@ -17,6 +17,8 @@ case $1 in
     ntfy-subscriber-issuer|ntfy-visitor-issuer|ntfy-subscriber-mailbox|ntfy-visitor-mailbox|ntfy-subscriber-token|ntfy-visitor-token)
           slot=$1; field=${slot%-*};;
     alertmanager-excluded-issuer|alertmanager-excluded-mailbox) slot=$1; field=alertmanager-excluded;;
+    mas-member-a-issuer|mas-member-b-issuer|mas-nonmember-issuer|mas-member-a-mailbox|mas-member-b-mailbox|mas-nonmember-mailbox)
+          slot=$1; field=${slot%-*};;
     prometheus-excluded-issuer|prometheus-excluded-mailbox) slot=$1; field=prometheus-excluded;;
     sogo-owner|sogo-outsider) slot=$1; field=$1;;
     forgejo-owner-initial) login=fjowner;;
@@ -37,7 +39,7 @@ if [[ $1 != forgejo-*-initial ]]; then
 login=$(/usr/libexec/p0/site-commission value "$site" "$field")
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
-if [[ $1 == mail || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox ]]; then login+=@p0.home.arpa; fi
+if [[ $1 == mail || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox ]]; then login+=@p0.home.arpa; fi
 for dir in "$site/site-render" "$site/site-render/slots"; do
     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
 done

@@ -38,9 +38,10 @@ internal object MailRuntime {
 
     internal fun siteBootstrapScript(ownerMailCapable: Boolean = false, wikiRosterCapable: Boolean = false,
         seafileRosterCapable: Boolean = false, ntfyRosterCapable: Boolean = false, alertmanagerRosterCapable: Boolean = false,
-        sogoRosterCapable: Boolean = false, prometheusRosterCapable: Boolean = false): String {
+        sogoRosterCapable: Boolean = false, prometheusRosterCapable: Boolean = false,
+        masRosterCapable: Boolean = false): String {
         require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || ntfyRosterCapable ||
-            alertmanagerRosterCapable || sogoRosterCapable || prometheusRosterCapable))
+            alertmanagerRosterCapable || sogoRosterCapable || prometheusRosterCapable || masRosterCapable))
         // Keep native provisioning, response checks and durable fences verbatim.
         // Narrow the compatibility script's fixture import to the empty directory.
         val script = bootstrapScript()
@@ -57,7 +58,8 @@ internal object MailRuntime {
                 "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable },
                 "{'mailbox', 'sender', 'notifysubscriber', 'notifyvisitor'}".takeIf { ntfyRosterCapable },
                 "{'groupwriter', 'groupvisitor'}".takeIf { sogoRosterCapable },
-                "{'mailbox', 'sender', 'metricsvisitor'}".takeIf { prometheusRosterCapable })
+                "{'mailbox', 'sender', 'metricsvisitor'}".takeIf { prometheusRosterCapable },
+                "{'mailbox', 'sender', 'masmembera', 'masmemberb', 'masnonmember'}".takeIf { masRosterCapable })
             val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
                 else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
             return before + start + "    if users != {} and ($refused):\n" +

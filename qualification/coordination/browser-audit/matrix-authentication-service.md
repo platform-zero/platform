@@ -4,7 +4,7 @@
 
 ### Compiled peer network — no live admission
 
-`release/p0-qual-mas-peer.json` opts into the reciprocal private network without changing the default selection. Both baseline and opted-in bundles compiled (nine fragments, 21 services, twelve initializers in the peer bundle). The generated `mas` and `synapse` Quadlets alone have a `Network=` attachment to its `Internal=true` network; Caddy, Valkey and the initializer jobs do not join. This connects the short names used by the existing configs on paper, not a live connectivity, authorization or login result. All eight Kotlin closure tests passed. Fresh roster, callback and v2 transport integration, independent image review and a real lifecycle remain open. No MAS VM or site was started.
+`release/p0-qual-mas-peer.json` opts into the reciprocal private network and the fresh `MAS1` roster without changing the default selection. The candidate includes Element as the configured client (ten fragments, 22 services, twelve initializers). Read-only UEFI QCOW2 SHA-256 `31b045fcc1ca4039cd1ca9046c8bb02ac2913d7b20f2db95c0350820e0bd4ad7`. Only `mas` and `synapse` join its internal network. The compiled recipes bind registration for two people to their exact issuer subjects; all three start unverified and ungrouped, and the upstream-only visitor is not in the MAS registration list. Normal media refuse this policy; chat media require it. Mapped commissioning and recovery-render controls passed. This is not a live connectivity, authorization, Element or login result. Actual callback/mail handling and v2 transport integration, independent image review and a real lifecycle remain open. No MAS VM or site was started.
 
 ### Reproduce the proposed entry
 
