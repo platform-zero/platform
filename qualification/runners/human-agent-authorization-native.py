@@ -11,7 +11,7 @@ try:
     # Do not dispatch to the retired /api/items workflow or use unpinned helpers.
     for name, digest in {
         "human_agent_bao.py": "5f820a1299f05ca2d8930218dca56729cdf44cc5d3b792f62d7e30c95ea60748",
-        "keykeeper_bao.py": "afb9d5e375fec5247c5958a203d98044d2807c23194b21d1cdd122cf5d0b733b",
+        "keykeeper_bao.py": "98491bda4e493a01caecfe413e3775895e9eafe262955c3a6527785fc525a651",
         "portable_site.py": "cd908edad105a370f80d52bf7dfffca66bbf2118d15ab1a31fbbe24a4e3070eb",
         "d05_identity_common.py": "33096939ef7c2bccae5332d7641a48dc0c7149158ef3a0d6186da084ccc0fc76",
     }.items():

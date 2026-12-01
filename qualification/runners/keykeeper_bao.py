@@ -568,7 +568,7 @@ class WebSession:
         page.context.route('**/*', self.route)
 
     def same_caller(self, request):
-        return (self.token is not None and request.frame == self.page.main_frame and
+        return (self.token is not None and request.redirected_from is None and request.frame == self.page.main_frame and
                 hmac.compare_digest(request.header_value('x-vault-token') or '', self.token))
 
     def permits(self, request):
@@ -618,6 +618,11 @@ class WebSession:
             version = reply.value.json()['data']['version']
             need(type(version) is int and version == cas + 1)
             self.next_cas += 1
+        except BaseException:
+            # The UI may have committed the version even when its reply was lost.
+            # This session must never re-arm either Save after an uncertain outcome.
+            self.refused = True
+            raise
         finally:
             self.pending = self.sent = None
 
@@ -744,7 +749,9 @@ def workflow(request, surface, api, browser, cli, restore, record):
     if restore:
         need(cluster_id == source['clusterId'])
     member, outsider = (credentials(cfg[key]) for key in ('member', 'outsider'))
-    need(member[0].casefold() != outsider[0].casefold() and member[2]['seed'] != outsider[2]['seed'])
+    need(member[0].casefold() != outsider[0].casefold() and member[1] != outsider[1] and
+         member[2]['seed'] != outsider[2]['seed'] and
+         all(cfg['member'][key] != cfg['outsider'][key] for key in ('subject', 'entityId')))
     observer = pin(cfg['observerToken']).decode('ascii').removesuffix('\n')
     need(re.fullmatch('[A-Za-z0-9._~-]{24,4096}', observer))
     inspection_token(api, observer, KEYKEEPER_OBSERVER)

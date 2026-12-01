@@ -18,7 +18,7 @@ VALUES = ['synthetic version one', 'synthetic version two']
 
 
 class PageFixture:
-    """Drive the proposed route handler and response predicate at goto/Save, without a browser."""
+    """Drive the integrated route handler and response predicate at goto/Save, without a browser."""
     def __init__(self, api, token):
         self.api, self.token = api, token
         self.page = Mock()
@@ -33,6 +33,7 @@ class PageFixture:
         self.offset, self.awaiting = 0, None
         self.forwarded, self.views = [], []
         self.denial, self.status, self.redirect = 'Permission denied', 403, None
+        self.request_predecessor = None
         self.revealed = False
 
     @contextmanager
@@ -50,7 +51,8 @@ class PageFixture:
         return self.reply
 
     def send(self, method, url, body=None):
-        request = Mock(url=url, method=method, frame=self.frame, post_data_json=body)
+        request = Mock(url=url, method=method, frame=self.frame, post_data_json=body,
+                       redirected_from=self.request_predecessor)
         request.header_value.side_effect = lambda name: self.token if name == 'x-vault-token' else None
         route = Mock(request=request)
         guard = self.page.context.route.call_args.args[1]
@@ -160,6 +162,19 @@ class BrowserContract(unittest.TestCase):
             self.member.send('POST', self.member.endpoint, self.member.payload(1, VALUES[1]))
         self.assertEqual(self.member.offset, 2)
 
+    def test_lost_save_acknowledgment_spends_session(self):
+        session = self.session(self.member, True)
+        self.member.page.locator('field').fill(VALUES[0])
+        # Forward the request but drop its reply at the browser I/O boundary.
+        with patch.object(self.member, 'deliver'), self.assertRaisesRegex(RuntimeError, 'No matching'):
+            session.save(0, VALUES[0])
+        self.assertEqual(self.member.offset, 1)
+        self.assertTrue(session.refused)
+        for cas in (0, 1):
+            with self.assertRaises(RuntimeError):
+                session.save(cas, VALUES[cas])
+        self.assertEqual(self.member.offset, 1)
+
     def test_recovery_and_outsider_deny_mutation_pre_and_post_login(self):
         for token in (None, fixture.TOKEN, fixture.OUTSIDER_TOKEN):
             for method in ('DELETE', 'POST', 'PUT', 'PATCH'):
@@ -196,7 +211,7 @@ class BrowserContract(unittest.TestCase):
                 self.assertFalse(self.member.revealed)
                 self.assertEqual(self.member.offset, 0)
 
-    def workflow(self, source=None, record=RECORD):
+    def workflow(self, source=None, record=RECORD, shared_password=False):
         restore = source is not None
         pages = iter([self.outsider.page, self.member.page])
 
@@ -217,9 +232,17 @@ class BrowserContract(unittest.TestCase):
                        'principalGroupId': fixture.GROUP_ID, 'bundle': {'sha256': 'b' * 64}, 'observerToken': None}}
         with (patch.object(fixture, 'RECORD', RECORD),
               patch.object(bao, 'pin', return_value=fixture.OBSERVER_TOKEN.encode()),
-              patch.object(bao, 'credentials', side_effect=lambda a: (a['actor'], '', {'seed': a['actor']})),
+              patch.object(bao, 'credentials', side_effect=lambda a: (a['actor'], 'shared' if shared_password else
+                           a['actor']+'-synthetic-password', {'seed': a['actor']})),
               patch.object(bao, 'ui_login', side_effect=login)):
             return bao.workflow(request, 'WEB', self.api, Mock(page=page), None, restore, record)
+
+    def test_shared_password_refused_before_ui_login(self):
+        with self.assertRaises(RuntimeError):
+            self.workflow(shared_password=True)
+        self.assertFalse(self.member.forwarded or self.outsider.forwarded)
+        self.member.page.context.route.assert_not_called()
+        self.outsider.page.context.route.assert_not_called()
 
     def test_api_only_outsider_denial_refused(self):
         self.outsider.denial = 'Service unavailable'
@@ -243,7 +266,7 @@ class BrowserContract(unittest.TestCase):
         self.assertEqual(len(self.outsider.views), 2)
 
     def test_denial_rejects_foreign_session_frame_record_redirect_leak_or_non403(self):
-        for defect in ('token', 'frame', 'record', 'login', 'disclosed', '200'):
+        for defect in ('token', 'frame', 'record', 'login', 'indirect', 'disclosed', '200'):
             with self.subTest(defect=defect):
                 page = PageFixture(self.api, fixture.OUTSIDER_TOKEN)
                 session = self.session(page)
@@ -255,6 +278,8 @@ class BrowserContract(unittest.TestCase):
                     page.endpoint += '-other'
                 elif defect == 'login':
                     page.redirect = bao.UI + 'vault/auth'
+                elif defect == 'indirect':
+                    page.request_predecessor = object()
                 elif defect == 'disclosed':
                     page.page.get_by_text.return_value.count.return_value = 1
                 else:

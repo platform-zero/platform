@@ -156,7 +156,7 @@ class BaoTest(unittest.TestCase):
             yield page
 
         def credential(cfg):
-            return cfg['actor'], 'synthetic password', {'seed': cfg['actor'] + '-totp'}
+            return cfg['actor'], cfg['actor'] + '-synthetic-password', {'seed': cfg['actor'] + '-totp'}
 
         def login(_page, actor):
             return OUTSIDER_TOKEN if actor[0] == 'outsider' else TOKEN
@@ -343,7 +343,7 @@ class BaoTest(unittest.TestCase):
 
         record = RECORD.replace('-cli-', '-ui-')
         reply = Mock(url=bao.ORIGIN + '/v1/' + bao.data_path(record), status=200)
-        reply.request.method = 'GET'
+        reply.request.method, reply.request.redirected_from = 'GET', None
         reply.json.return_value = {'data': self.api.doc}
         page = Mock(expect_response=expecting)
         session = bao.WebSession(page, bao.ISSUER, record)
