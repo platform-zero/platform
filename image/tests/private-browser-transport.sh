@@ -16,14 +16,14 @@ seafile_image=
 if [[ $# == 7 && $6 == seafile && $7 =~ ^[a-f0-9]{64}$ ]]; then seafile_image=$7; set -- "${@:1:6}"; fi
 alerts_case=
 if [[ $# == 7 && $6 == alertmanager && $7 =~ ^[a-f0-9]{64}$ ]]; then alerts_case=$7; set -- "${@:1:6}"; fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == grafana || $6 == prometheus || $6 == sogo || $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == qbittorrent || $6 == grafana || $6 == prometheus || $6 == sogo || $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
     [[ $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[0-9]{1,5}$ ]]
     case $phase in first-use) op=I;; reboot|restore) op=V;; *) exit 1;; esac
 fi
-[[ $trace == no || ( ${6:-} != grafana && ( $phase == legacy || $phase == first-use ) ) ]]
+[[ $trace == no || ( ${6:-} != grafana && ${6:-} != qbittorrent && ( $phase == legacy || $phase == first-use ) ) ]]
 # Test-only progress vocabulary. Never echo a command, URL, certificate or policy value.
 mark() { printf '\nP0-BROWSER stage %s\n' "$1" > /dev/ttyS0; }
 mark mount
@@ -318,7 +318,7 @@ if [[ $phase != legacy ]]; then
     mark certificate
     tls=$(timeout 10 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
         -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null)
-    if [[ ${6:-} == forgejo || ${6:-} == sogo || ${6:-} == grafana ]]; then
+    if [[ ${6:-} == forgejo || ${6:-} == sogo || ${6:-} == grafana || ${6:-} == qbittorrent ]]; then
         printf '%s\n' "$tls" | openssl x509 -noout -ext subjectAltName |
             tail -n +2 | tr ',' '\n' | awk -v san="DNS:$host" '$1 == san { found=1 } END { exit !found }'
     fi
@@ -326,6 +326,20 @@ if [[ $phase != legacy ]]; then
     unset tls
 fi
 mark handoff
+if [[ ${6:-} == qbittorrent ]]; then
+    [[ $(/usr/libexec/p0/site-commission value "$site" qbt-fixture) == temporary-private-original-v1 &&
+       $(/usr/libexec/p0/site-commission value "$site" qbt-legal) == true &&
+       $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]
+    grep -Fxq qbt-private-peer /usr/share/p0/site-policy.list
+    until settled; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+    for service in auth-gateway qbittorrent mail; do
+        until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+    done
+    qbt_actor=${CREDENTIALS_DIRECTORY:?}/p0-qbt-actor
+    [[ -x /usr/bin/python3 && -f $qbt_actor && ! -L $qbt_actor &&
+       $(sha256sum < "$qbt_actor") == '20835271402963e5fc919f06af938f5a817121df4e0a5db6dbe24d3e405cfb6d  -' &&
+       -c /dev/virtio-ports/p0.disposable.qbt ]]
+fi
 if [[ ${6:-} == prometheus ]]; then
     [[ $(/usr/libexec/p0/site-commission value "$site" prometheus-roster) == enrolled ]]
     until settled; do (( SECONDS < deadline )) || exit 1; sleep 2; done
@@ -571,9 +585,10 @@ await_search_services() {
         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || return 1; sleep 2; done
     done
 }
-if [[ ${6:-} == searxng || ${6:-} == searxng-mail || ${6:-} == prometheus ]]; then
+if [[ ${6:-} == searxng || ${6:-} == searxng-mail || ${6:-} == prometheus || ${6:-} == qbittorrent ]]; then
     app_host=websearch.p0.home.arpa
     [[ $6 != prometheus ]] || app_host=prometheus.p0.home.arpa
+    [[ $6 != qbittorrent ]] || app_host=qbittorrent.p0.home.arpa
     root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
     end=$((SECONDS + 120))
     until [[ -f $root && ! -L $root && -s $root && $(stat -c %s -- "$root") -le 8192 ]]; do
@@ -625,11 +640,11 @@ if [[ ${6:-} == searxng || ${6:-} == searxng-mail || ${6:-} == prometheus ]]; th
                 done
             fi
         } > "$private/metrics"
-    else
+    elif [[ $6 != qbittorrent ]]; then
         await_search_services "$6"
         mark search-ready
     fi
-    if [[ $6 == searxng-mail || ( $6 == prometheus && $phase == first-use ) ]]; then
+    if [[ $6 == searxng-mail || ( ( $6 == prometheus || $6 == qbittorrent ) && $phase == first-use ) ]]; then
         [[ $phase == first-use && $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]
         mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
         private_ipv4 "$mail_ip"
@@ -655,7 +670,7 @@ fi
 # Only classify messages from the selected container for this boot. Do not copy the
 # journal out: OAuth events may include session IDs, redirect URIs and client data.
 # These labels are diagnostics, never success assertions.
-if [[ ${6:-} != forgejo && ${6:-} != sogo && ${6:-} != grafana ]]; then
+if [[ ${6:-} != forgejo && ${6:-} != sogo && ${6:-} != grafana && ${6:-} != qbittorrent ]]; then
 (
     journalctl -b -f -q -n 0 -o cat CONTAINER_NAME=p0v3-vm-keycloak | while IFS= read -r line; do
         case $line in
@@ -669,6 +684,11 @@ if [[ ${6:-} != forgejo && ${6:-} != sogo && ${6:-} != grafana ]]; then
         esac
     done
 ) &
+fi
+if [[ ${6:-} == qbittorrent ]]; then
+    # Native protocol closes before any browser worker or relay. Recovery
+    # writes are rejected by both ends of the dedicated actor protocol.
+    timeout -k 2 "$5" /usr/bin/python3 -IB "$qbt_actor" "$phase" "$site_id" "$policy_hash" "$subject" "$leaf"
 fi
 mark relay
 /usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" "${public_pins[@]}" <<'PERL'

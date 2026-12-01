@@ -92,6 +92,13 @@ install -D -m 0755 "$here/guest/retired-bootstrap" "$root/usr/libexec/p0/retired
 for helper in prepare-site fresh-env site-identity site-commission owner-access site-pki site-render site-vapid initializer guest-ready rss-token-handoff; do
     install -D -m 0755 "$here/guest/$helper.sh" "$root/usr/libexec/p0/$helper"
 done
+# The disposable transfer observer is transient; only its interpreter is
+# required in the selected base, not an installed actor or daemon.
+if grep -Fxq qbt-private-peer "$bundle/site-policy.list"; then
+    [[ -x $root/usr/bin/python3 ]] && compgen -G "$root/usr/lib/python3.*/http/client.py" >/dev/null || {
+        echo 'scoped qBittorrent requires the Debian Python observer base' >&2; exit 2;
+    }
+fi
 # Only a capable base has the Python stdlib SQLite binding. Other releases
 # still build and refuse NTFY1 at commissioning, not during a later boot.
 if [[ -d $bundle/site-ntfy-templates && -x $root/usr/bin/python3 ]] && compgen -G "$root/usr/lib/python3.*/lib-dynload/_sqlite3*.so" >/dev/null; then

@@ -27,12 +27,20 @@ PROFILE=b'P0-COMMISSION-QBITTORRENT1'
 def policy(path):
     # This is the HUMAN'S complete record. Never synthesize or append consent.
     need(path.is_absolute() and path.resolve(strict=True)==path and path.is_file())
-    with path.open('rb') as fp: raw=fp.read(49153)
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as fp:
+        st=os.fstat(fp.fileno()); need(stat.S_ISREG(st.st_mode) and 0<st.st_size<=49152)
+        raw=fp.read(49153); need(len(raw)==st.st_size)
+    return policy_record(raw)
+
+
+def policy_record(raw):
+    """Validate retained operator bytes; never author or toggle acceptance."""
+    need(type(raw) is bytes)
     lines=raw.split(b'\n'); need(len(raw)<=49152 and len(lines)>=8 and lines[0]==PROFILE and
         lines[1:6]==[b'owner-login=labowner',b'owner-email=labowner@p0.invalid',b'qbittorrent=accept-notice',
                      b'owner-mail=private-delivery',b'qbt-fixture=temporary-private-original-v1'] and lines[-1]==b'' and
         any(x.strip() for x in lines[6:]) and all(all(c.isprintable() and c not in '<>' for c in x.decode('utf8')) and
-        not re.match(rb'^(?:P0-COMMISSION-|[a-z][a-z0-9-]*=)',x) for x in lines[6:]))
+        not re.match(rb'^(?:P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)',x) for x in lines[6:]))
     return raw
 
 

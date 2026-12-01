@@ -91,6 +91,8 @@ INIT_READY = b'P0-BROWSER native-initializers-settled'
 RUNNER = GUEST.parents[2] / 'qualification/runners/guest_keycloak_browser.py'
 ACCOUNT_UI = '--account-ui-readback'
 RUNNER_SHA256 = '32f2c73b9bede98ba454ff6f787f02a801524ef472043a3c4bcca1356224b00a'
+QBT_CASE = 'qbittorrent--workflow--web--browser'
+QBT_ACTOR_SHA = '20835271402963e5fc919f06af938f5a817121df4e0a5db6dbe24d3e405cfb6d'
 COLD_TOOL = GUEST.parents[1] / 'cold-site.py'
 CREDENTIALS = ('replacement.txt', 'enrolled-totp.json')
 SITE_INPUTS = ('site.json', 'identity-ca.pem')
@@ -322,7 +324,7 @@ def fixture_fingerprints(work, phases):
             {name: sha(private_read(work / 'keycloak' / name)) for name in files})
 
 
-def accept_search_pins(root, phase, op, sid, data):
+def accept_search_pins(root, phase, op, sid, data, *, qbittorrent=False):
     fields = data.split(b'\n', 3)
     require(phase in PHASES and (op, sid) == (b'P', 0) and len(fields) == 4 and
             all(re.fullmatch(HEX, pin) for pin in fields[:3]) and
@@ -338,12 +340,13 @@ def accept_search_pins(root, phase, op, sid, data):
     identity_ca = private_read(root / 'keycloak/identity-ca.pem')
     require(fields[0].decode() == custody['leafDerSha256'] and sha(identity_ca) == custody['site']['caSha256'],
             'SearXNG issuer disagrees with original handoff')
+    hosts = (*SEARCH_HOSTS[:2], 'qbittorrent.p0.home.arpa') if qbittorrent else SEARCH_HOSTS
     endpoints = {host: {'authority': authority, 'caSha256': sha(ca), 'leafDerSha256': pin.decode()}
-                 for host, authority, ca, pin in zip(SEARCH_HOSTS, ('identity', 'caddy', 'caddy'),
+                 for host, authority, ca, pin in zip(hosts, ('identity', 'caddy', 'caddy'),
                                                      (identity_ca, caddy_ca, caddy_ca), fields)}
     projection = record({'schemaVersion': 1, 'siteId': custody['siteId'], 'policySha256': custody['policySha256'],
                          'subject': custody['site']['subject'], 'endpoints': endpoints})
-    records = root / 'searxng'
+    records = root / ('qbittorrent' if qbittorrent else 'searxng')
     if phase == 'first-use':
         records.mkdir(mode=0o700)
         records.chmod(0o700)
@@ -571,13 +574,31 @@ def grafana_handoff(root, phase, policy, command, op, sid, data):
         raise TransportError('invalid Grafana handoff or original custody') from None
 
 
+def qbt_broker():
+    return runpy.run_path(str(RUNNER.with_name('qbittorrent_host.py')))
+
+
+def qbt_ui_command(root, phase, browser, command):
+    require(phase in PHASES and len(command)==14 and command[:7]==['/usr/bin/python3','-IB',str(RUNNER),
+            '--fixture',str(FIXTURE_ALIAS),'--phase',phase] and command[7:10]==['--chromium',str(browser),'--chromium-sha256'] and
+            re.fullmatch(r'[a-f0-9]{64}',command[10]) and command[11]=='--playwright-module' and command[13]==ACCOUNT_UI,
+            'foreign qBittorrent browser predecessor')
+    return ['/usr/bin/python3','-IB',str(RUNNER.with_name('qbittorrent_guest_ui.py')),str(root),phase,
+            str(browser),command[12],command[10],RUNNER_SHA256]
+
+
 def metrics_broker():
     return runpy.run_path(str(RUNNER.with_name('guest_prometheus_broker.py')))
 
 
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False, sogo=False, metrics_fd=None, grafana=False):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False, sogo=False, metrics_fd=None, grafana=False, qbittorrent=False):
     metrics = metrics_fd is not None
+    if qbittorrent:
+        require(not any((grafana,metrics,sogo,forgejo,seafile,ntfy,alertmanager,wikijs,searxng)) and
+                phase in PHASES and custody_root is not None and owner_delivery == (phase == 'first-use'),
+                'mixed qBittorrent observer authorities')
+        qbt_command = qbt_ui_command(custody_root,phase,browser,command)
     if grafana:
         require(not any((metrics,sogo,forgejo,seafile,ntfy,alertmanager,wikijs,searxng,owner_delivery)) and
                 phase in PHASES and custody_root is not None and len(command)==12 and command[:6]==['/usr/bin/python3','-IB',
@@ -620,7 +641,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
     if searxng:
         require(phase in PHASES and custody_root is not None, 'SearXNG requires a new named lifecycle')
         search_command(custody_root, phase, command, 'run')  # before accepting credentials
-    require(not owner_delivery or ((searxng or metrics) and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
+    require(not owner_delivery or ((searxng or metrics or qbittorrent) and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
             'owner delivery requires strict first use on the private search route')
     namespace_setup(work, outer_net, owner_delivery or ((wikijs or ntfy or alertmanager or seafile or grafana) and phase=='first-use'))
     rx, tx = await connect(work / 'browser.sock', boot_budget)
@@ -629,7 +650,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
     try:
         try:
             # The opt-in observer collects pins before opening the handoff stream.
-            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng or metrics or grafana else 0))
+            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng or metrics or grafana or qbittorrent else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
         if wikijs or ntfy or alertmanager or seafile or forgejo or sogo or grafana:
@@ -663,12 +684,14 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             witness_fresh(fixture, phase)
         handoff(data, root, phase, policy_sha)
         del data
-        if searxng or metrics:
+        if searxng or metrics or qbittorrent:
             try:
                 pins = await asyncio.wait_for(frame(rx), 5)
             except (TimeoutError, asyncio.IncompleteReadError):
-                raise TransportError('missing SearXNG public pins frame') from None
-            if searxng:
+                raise TransportError('missing scoped application pins frame') from None
+            if qbittorrent:
+                accept_search_pins(root, phase, *pins, qbittorrent=True)
+            elif searxng:
                 accept_search_pins(root, phase, *pins)
             if owner_delivery:
                 op, ident, data = await asyncio.wait_for(frame(rx), 5)
@@ -689,7 +712,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
                     require(projection['mail'] == {'leafDerSha256':mail_pins['leafSha256'], 'caSha256':mail_pins['caSha256']},
                             'Prometheus mailbox pin mismatch')
                 del initial, extra
-            else:
+            elif searxng:
                 before = search_fingerprints(root, PHASES[:index])
             original_owner = fixture_fingerprints(root, PHASES[:index]) if index else None
         if phase != 'legacy':
@@ -717,7 +740,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             require(runner_wait.result() == 0, 'browser runner failed; inspect its redacted result record')
             if phase != 'legacy':
                 require(sealed == tuple(sha(private_read(path)) for path in paths), 'named runner changed its inputs')
-            if searxng or metrics:
+            if searxng or metrics or qbittorrent:
                 if phase == 'first-use':
                     (fixture / 'initial.txt').unlink()
                 checked_witness(root, phase, account_ui=command[-1:] == [ACCOUNT_UI])
@@ -744,8 +767,11 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
                     runner_wait.result()
                     require(owner==fixture_fingerprints(root,PHASES[:index+1]), 'Prometheus changed original owner evidence')
                     return
-                require(before == search_fingerprints(root, PHASES[:index]), 'named runner changed SearXNG inputs')
-                extra = search_command(root, phase, command, 'run')
+                if qbittorrent:
+                    extra = qbt_command
+                else:
+                    require(before == search_fingerprints(root, PHASES[:index]), 'named runner changed SearXNG inputs')
+                    extra = search_command(root, phase, command, 'run')
                 proc = await asyncio.create_subprocess_exec(
                     'unshare', '-U', '--map-user=1000', '--map-group=1000',
                     'setpriv', '--no-new-privs', '--', *extra,
@@ -754,9 +780,9 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
                 done, _ = await asyncio.wait((runner_wait, receiver, bridge.failure), timeout=runner_budget,
                                              return_when=asyncio.FIRST_COMPLETED)
                 require(runner_wait in done and receiver not in done and bridge.failure not in done and
-                        runner_wait.result() == 0, 'SearXNG browser failed, timed out or lost its relay')
+                        runner_wait.result() == 0, 'scoped application browser failed, timed out or lost its relay')
                 require(owner == fixture_fingerprints(root, PHASES[:index + 1]) and absent(fixture / 'initial.txt') and
-                        before == search_fingerprints(root, PHASES[:index]), 'SearXNG changed original custody')
+                        (qbittorrent or before == search_fingerprints(root, PHASES[:index])), 'application changed original custody')
     finally:
         for task in (receiver, runner_wait):
             if task is not None:
@@ -1037,7 +1063,15 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     sogo=getattr(args,'sogo',False)
     metrics=getattr(args,'prometheus',False)
     grafana=getattr(args,'grafana',False)
-    if grafana:
+    qb=getattr(args,'qbittorrent',False)
+    if qb:
+        require(case is not None and work==case.root/'vm' and not any((metrics,grafana,sogo,forgejo,seafile,ntfy,alerts,wiki,searxng)) and
+                case.binding['case']==QBT_CASE and owner_mail and account_ui and case.binding.get('privateOwnerDelivery') is True and
+                not getattr(args,'accept_disposable_qbt_notice',False) and root_hash==case.image_sha and
+                policy_sha==case.binding['policySha256'], 'foreign qBittorrent lifecycle')
+        qbt = qbt_broker()
+        require(qbt['policy_record'](commission)==commission, 'qBittorrent requires original operator policy bytes')
+    elif grafana:
         require(case is not None and work==case.root/'vm' and not any((metrics,sogo,forgejo,seafile,ntfy,alerts,wiki,owner_mail,searxng,account_ui)) and
                 case.binding['case']=='grafana--workflow--web--browser' and root_hash==case.image_sha==args.grafana_image_sha256 and
                 policy_sha==case.binding['policySha256']==args.grafana_policy_sha256, 'foreign Grafana lifecycle')
@@ -1113,7 +1147,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 if recovery != work:
                     recovery.mkdir(mode=0o700, exist_ok=False)
                     recovery.chmod(0o700)
-                disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
+                if not qb:
+                    disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
             command = runner_command(args, browser, phase)
             if grafana:
                 command += list(grafana_pins)
@@ -1131,7 +1166,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 require(search_prior == search_fingerprints(work, PHASES[:index]), 'prior SearXNG evidence changed before boot')
             witness_fresh(work / 'keycloak', phase)
             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
-            with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
+            if qb and phase=='restore':
+                fence=qbt['restore_source'](case,source,recovery,args.cold_seconds,cold_copy)
+            else:
+                fence=case.source_fence(source) if case is not None and phase=='restore' else nullcontext()
+            with fence as restored:
+                if qb and phase=='restore':
+                    disk,source_id,source_hash=restored
                 if scoped_recovery:
                     check_service_originals(index)  # cold copy may have taken time; no credentials released yet
                 if metrics:
@@ -1140,7 +1181,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                                   command,phase=phase,custody_root=work,policy_sha=policy_sha,metrics_fd=fd)
                 else:
                     run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
-                              command, phase=phase, custody_root=work, policy_sha=policy_sha)
+                              command, phase=phase, custody_root=work, policy_sha=policy_sha,
+                              **({'qbt_case':case} if qb else {}))
                 if grafana and index:
                     check_service_originals(index)
             if grafana:
@@ -1235,7 +1277,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                             if searxng else {}),
                          **({'independentAuthenticatedByteExactRestore': True, 'sourceAndRootUnchanged': True}
                             if phase == 'restore' else {})}))
-            if metrics:
+            if qb:
+                witness=qbt['close_phase'](case,phase,source,source_hash if phase=='restore' else None)
+                case.completed(phase,sha(private_read(work/'site-custody.json')),witness,
+                               source_hash if phase=='restore' else None,delivery=original_delivery)
+            elif metrics:
                 current = mb['checked_inputs'](work,policy_sha)
                 require(not index or current == metrics_original, 'Prometheus predecessor changed during phase')
                 metrics_original = current
@@ -1256,7 +1302,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
-    if ntfy or alerts or seafile or forgejo or sogo or metrics: return
+    if ntfy or alerts or seafile or forgejo or sogo or metrics or qb: return
     if wiki:
         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
     if grafana:
@@ -1412,7 +1458,21 @@ def launch(args, command, *, case=None):
 
 
 def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
-              phase='legacy', custody_root=None, policy_sha=None, metrics_fd=None):
+              phase='legacy', custody_root=None, policy_sha=None, metrics_fd=None, qbt_case=None):
+    qb = getattr(args,'qbittorrent',False)
+    require(qb == (qbt_case is not None), 'invalid qBittorrent actor binding')
+    if qb:
+        require(phase in PHASES and custody_root==qbt_case.root/'vm' and work==custody_root/phase and
+                qbt_case.binding['case']==QBT_CASE and policy_sha==qbt_case.binding['policySha256'] and
+                (phase!='first-use' or (commission is not None and sha(commission)==policy_sha)) and
+                not any(getattr(args,k,False) for k in ('prometheus','grafana','sogo','forgejo','seafile','ntfy','alertmanager','wikijs','searxng')) and
+                len(os.fsencode(work/'qbt.sock'))<108, 'foreign qBittorrent observer')
+        qbt_ui_command(custody_root,phase,browser,command)
+        qbt=qbt_broker()
+        qbt['f'].bound(qbt_case,phase)
+        actor=GUEST.with_name('qbittorrent-actor.py')
+        actor_bytes=actor.read_bytes()
+        require(actor.resolve()==actor and sha(actor_bytes)==QBT_ACTOR_SHA, 'qBittorrent actor source changed')
     metrics = getattr(args,'prometheus',False)
     grafana = getattr(args,'grafana',False)
     require(not grafana or phase in PHASES, 'invalid Grafana phase')
@@ -1435,7 +1495,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     observer_args = (args.boot_seconds,)
     if phase != 'legacy':
         observer_seconds += args.init_grace_seconds
-        if searxng or metrics or grafana:
+        if searxng or metrics or grafana or qb:
             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
         if getattr(args,'ntfy',False): observer_args += ('ntfy',)
@@ -1443,16 +1503,21 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         if getattr(args,'sogo',False): observer_args += ('sogo',)
         if metrics: observer_args += ('prometheus',)
         if grafana: observer_args += ('grafana',)
+        if qb: observer_args += ('qbittorrent',)
         if getattr(args,'seafile',False): observer_args += ('seafile', args.seafile_image_sha256)
         if getattr(args,'alertmanager',False): observer_args += ('alertmanager', args.alerts_casepin)
         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
         if searxng:
             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
     issuer_trace = None
-    if phase in ('legacy', 'first-use') and not grafana and not (getattr(args, 'no_issuer_trace', False) or getattr(args, 'forgejo', False) or getattr(args, 'sogo', False)):
+    if phase in ('legacy', 'first-use') and not (grafana or qb) and not (getattr(args, 'no_issuer_trace', False) or getattr(args, 'forgejo', False) or getattr(args, 'sogo', False)):
         observer_args += ('issuer-trace',)
         issuer_trace = IssuerTrace()
     public={'p0-commission-v1': commission} if commission is not None else {}
+    if qb:
+        public['p0-qbt-actor']=actor_bytes
+        vm += ['-chardev',f'socket,id=qbt,path={work / "qbt.sock"},server=on,wait=off',
+               '-device','virtserialport,bus=browser_bus.0,chardev=qbt,name=p0.disposable.qbt']
     if getattr(args,'seafile',False):
         public['p0-seafile-observer']=GUEST.with_name('guest-seafile-observe.sh').read_bytes()
     if getattr(args,'alertmanager',False):
@@ -1468,6 +1533,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         if getattr(args,'forgejo',False): ns += ['--forgejo']
         if getattr(args,'sogo',False): ns += ['--sogo']
         if grafana: ns += ['--grafana']
+        if qb: ns += ['--qbittorrent'] + (['--owner-delivery'] if phase=='first-use' else [])
         if getattr(args,'seafile',False): ns += ['--seafile']
         if getattr(args,'alertmanager',False): ns += ['--alertmanager']
         if getattr(args,'wikijs',False): ns += ['--wikijs']
@@ -1488,6 +1554,8 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         drain.start()
         grace_started = False
         try:
+            if qb:
+                qbt['observe'](qbt_case,phase,work,args.boot_seconds+args.runner_seconds)
             with subprocess.Popen(ns, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   **({'pass_fds': (metrics_fd,)} if metrics else {})) as witness:
                 try:
@@ -1551,6 +1619,9 @@ def main():
                 if command[:1]==['--forgejo']:options['forgejo']=True;command=command[1:]
                 if command[:1]==['--sogo']:options['sogo']=True;command=command[1:]
                 if command[:1]==['--grafana']:options['grafana']=True;command=command[1:]
+                if command[:1]==['--qbittorrent']:
+                    options['qbittorrent']=True; command=command[1:]
+                    if command[:1]==['--owner-delivery']:options['owner_delivery']=True;command=command[1:]
                 if command[:1]==['--seafile']:options['seafile']=True;command=command[1:]
                 if command[:1] == ['--alertmanager']:
                     options['alertmanager']=True; command=command[1:]
