@@ -1,6 +1,14 @@
 # JupyterHub — approved fresh-site entrance, not admitted
 
-### Current handoff — v2 source integration, not appliance admission
+### Scoped artifact review — no appliance admission
+
+The nine-fragment canonical selection compiles with 20 services and eight initializers. It has private mail but no HUB1 renderer: the shipped guest authenticator remains closed to humans. No image or site was started for this review.
+
+Read-only inspection verified the exact release OCI manifest, config, compressed layer digests and decompressed diff IDs for Hub (`f669aa09ac72264227e2be9e40ce149cc3ac0ca19cf7c04fc157b3b4105a96cc`) and the notebook worker (`fddc6a64838e4616cef65ea31bcd41e49d9edcbad01d841135b53b3513649b71`). The installed Hub `jupyterhub/handlers/base.py:UserUrlHandler.get` explicitly uses **404** for a logged-in user without the target server scope when Hub handles `/user/…`. The worker's `jupyterhub/singleuser/extension.py` separately checks access scopes and can return **403** for an identified but unauthorized user; its not-yet-authenticated path can redirect to OAuth first. The test's unconditional direct 403 is therefore not a valid general oracle. Do not just accept a generic 404 or login redirect: bind a successful same-subject Hub witness and the exact native denial on the active-worker path, while verifying the target and server state independently. The installed session handler supports updating a known session, but source inspection did not establish which requests the selected Lab UI actually emits for rename/reopen.
+
+Unblock: integrate and review HUB1 with the existing shared v2 chain, verify the active-worker stock denial and Lab request sequence (including recovery without execution) on a fresh authorized site, then run the original three-phase lifecycle. Notebook readback through Hub depends on those original Hub receipts; the standalone service is not a substitute.
+
+### Earlier handoff — v2 source proposals, not appliance admission
 
 **Reproduce:** `sh qualification/coordination/browser-audit/jupyterhub_check_cycle.sh` from this branch. It stages all three proposal patches *together* with the lane files in a disposable copy of committed source. The real selector and closure check feed the existing `Case` and `cycle`, not a second lifecycle. `jupyterhub_cycle_controls.py` bridges the no-effects definition to `cycle` in lieu of runtime/image admission. It exercises `runner_command → isolated → guest_jupyterhub_worker.worker → BrowserPipe → guest_jupyterhub_driver → hubPhase`, then `seal → Case.completed → predecessor` in all three phases. Cold-copy, namespace/virtio/exec, PKI/NSS, mail delivery, browser page API and ext4 reads are external doubles. The child IPC, request fences, original-state comparisons, SQLite queries and exclusive file claims run for real. No acceptance switch is supplied by the control. Synthetic private files are temporary; no fixture packet or receipt is published.
 
