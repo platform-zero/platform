@@ -20,8 +20,8 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '0437bc2750761cd7bea0ff919115ba054365fbbc4ed84f8d86daa7ca70154c5a',
-    'tests/private-browser-transport.sh': '0d6d42202642a0a4fac16c9ea0cf9fb96d3583f30f366102052bff24610aa470',
+    'test-private-browser-transport.py': '7cd1e8fe1bd34e8a094e22bc1e4ac33a927caa6a7b2fd69ba8114d7faa39728a',
+    'tests/private-browser-transport.sh': '06845a3412368eff30d9f64fc5d347ba642f194e3b74149ed8e2c0bce36ca236',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -133,7 +133,7 @@ class Case:
                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, ntfy=None, silence=None, seafile=None):
+    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, ntfy=None, silence=None, seafile=None, forgejo=None):
         self.unchanged()
         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
              and witness not in self.witnesses)
@@ -156,6 +156,12 @@ class Case:
             need(hexpin(silence) and (not self.index or self.silence_oracle==silence)); self.silence_oracle=silence
             extra['originalSilenceOracleSha256']=silence
         else: need(silence is None)
+        if self.binding['case']==FORGEJO:
+            need(hexpin(forgejo) and (not self.index or self.forgejo_oracle == forgejo))
+            self.forgejo_oracle = forgejo
+            extra['originalPrivateIssueSha256'] = forgejo
+        else:
+            need(forgejo is None)
         if self.binding['case']==SEAFILE:
             need(hexpin(seafile) and (not self.index or self.seafile_oracle==seafile)); self.seafile_oracle=seafile
             extra['originalSeafileOracleSha256']=seafile

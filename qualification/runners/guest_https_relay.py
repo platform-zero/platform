@@ -61,8 +61,11 @@ class PinnedIssuer:
             raise
 
 
-def relay_trust(identity, root, endpoints, authorities):
+def relay_trust(identity, root, endpoints, authorities, *, forgejo_only=False):
     """The controller supplies independent pins, not TOFU from this listener."""
+    if forgejo_only:
+        host = 'forgejo.p0.home.arpa'
+        need(set(endpoints) == {host} and set(authorities) == {'caddy'} and endpoints[host]['authority'] == 'caddy')
     trusts = {}
     for index, (name, ca) in enumerate(authorities.items()):
         need(PUBLIC_CA.fullmatch(ca))
@@ -78,6 +81,8 @@ def relay_trust(identity, root, endpoints, authorities):
                 # Require the selected name as SAN (no common-name fallback).
                 need(('DNS', host) in tls.getpeercert().get('subjectAltName', ()) and
                      identity.sha(tls.getpeercert(binary_form=True)) == p['leafDerSha256'])
+    if forgejo_only:
+        return trusts
     path, context = trusts['identity']
     trusts['identity'] = path, PinnedIssuer(context, identity.HOST, endpoints[identity.HOST]['leafDerSha256'])
     return trusts

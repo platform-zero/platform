@@ -105,7 +105,7 @@ SEARCH_CODE = {
     'guest_searxng.py': '1acaed12ea78255edf5791c51d49ee1248541133c72c42ecce421f7eb251b014',
     # Early admission uses the same transitive pin that Keycloak checks at runtime.
     'keykeeper-browser.py': '228092a50b25ac2868c3b38b8e581bcd30225a29654cd4b15a7c892f26de2045',
-    'guest_https_relay.py': '22e2e1e978d05f74fa8cc34b29c327aba613e13fc3348161648bdaef8ebca6e6',
+    'guest_https_relay.py': 'e7073335b3a30eabd452ace52329f863dfbaae54f83a4956b48790f75ebe1b7b',
     'guest_searxng.cjs': '6b63730479f91bce6252105c2c036a2b911adebdff7cce21d7557f39ff9cd1ad',
     'guest_multi_origin.cjs': 'db25dc8e6a951d097e301b7d3d6619ddc0169c4eb24a1e7a216e6bae70e51215',
 }
@@ -233,6 +233,12 @@ def runner_command(args, browser, phase):
             'expected a canonical local Playwright directory')
     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
             'expected the pinned guest Keycloak browser runner')
+    if getattr(args, 'forgejo', False):
+        require(phase in PHASES and not any(getattr(args, k, False) for k in
+                ('seafile','ntfy','alertmanager','wikijs','searxng','account_ui_readback','private_owner_mail')) and
+                re.fullmatch(r'[a-f0-9]{64}', args.forgejo_policy_sha256), 'mixed Forgejo authority')
+        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_forgejo_worker.py')), '--v2-guest',
+                SEARCH_PHASE[phase],str(args.run/'forgejo'),args.forgejo_policy_sha256,str(module),str(browser),args.chromium_sha256]
     if getattr(args, 'seafile', False):
         require(phase in PHASES and not any(getattr(args,k,False) for k in
                 ('ntfy','alertmanager','wikijs','searxng','account_ui_readback','private_owner_mail')), 'mixed Seafile authority')
@@ -506,8 +512,32 @@ async def connect(path, seconds):
             await asyncio.sleep(0.1)
 
 
+def forgejo_handoff(root, phase, policy, op, sid, data):
+    first = phase == 'first-use'
+    require(phase in PHASES and (op, sid) == (b'J' if first else b'K', 0), 'foreign Forgejo frame')
+    worker = runpy.run_path(str(RUNNER.with_name('guest_forgejo_worker.py')))
+    try:
+        binding, _, _ = worker['unpack'](data, SEARCH_PHASE[phase], policy)
+    except ValueError:
+        raise TransportError('invalid Forgejo handoff envelope') from None
+    path = root/'site-custody.json'
+    if first:
+        require(absent(path), 'Forgejo custody already claimed')
+        (root/'forgejo').mkdir(mode=0o700, exist_ok=False)
+        (root/'forgejo').chmod(0o700)
+        private_file(path, worker['encode'](binding))
+    else:
+        require(private_read(path) == worker['encode'](binding), 'different original Forgejo custody')
+
+
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False):
+    if forgejo:
+        require(not any((seafile, ntfy, alertmanager, wikijs, searxng, owner_delivery)) and phase in PHASES and
+                custody_root is not None and len(command) == 11 and command[:7] == ['/usr/bin/python3','-IB',
+                str(RUNNER.with_name('guest_forgejo_worker.py')), '--v2-guest', SEARCH_PHASE[phase], str(custody_root/'forgejo'), policy_sha] and
+                command[8] == str(browser) and (command[-1] == '-' if phase == 'first-use' else re.fullmatch(r'[a-f0-9]{64}', command[-1])),
+                'foreign Forgejo runner')
     if seafile:
         require(not any((ntfy, alertmanager, wikijs, searxng, owner_delivery)) and phase in PHASES and
                 custody_root is not None and len(command) == 11 and command[:6] == ['/usr/bin/python3','-IB',
@@ -536,15 +566,21 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
-        if wikijs or ntfy or alertmanager or seafile:
-            kinds=(b'S',b'T') if seafile else (b'Y',b'Z') if alertmanager else (b'N',b'R') if ntfy else (b'W',b'X')
-            require((op,sid)==(kinds[phase!='first-use'],0), 'foreign roster handoff')
+        if wikijs or ntfy or alertmanager or seafile or forgejo:
+            if forgejo:
+                forgejo_handoff(custody_root, phase, policy_sha, op, sid, data)
+            else:
+                kinds=(b'S',b'T') if seafile else (b'Y',b'Z') if alertmanager else (b'N',b'R') if ntfy else (b'W',b'X')
+                require((op,sid)==(kinds[phase!='first-use'],0), 'foreign roster handoff')
             async with AsyncExitStack() as servers:
                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
-                if phase=='first-use':
+                if phase=='first-use' and not forgejo:
                     await servers.enter_async_context(await asyncio.start_server(lambda r,w:bridge.accept(r,w,b'M'),LOOP,2993,limit=CHUNK*2))
                 receiver=asyncio.create_task(bridge.receive())
-                proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=runner_env(work,browser),stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                env = runner_env(work, browser)
+                if forgejo:
+                    env = {key: value for key, value in env.items() if not key.startswith('P0_BROWSER_')}
+                proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=env,stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 runner_wait=asyncio.create_task(proc.communicate(data));del data
                 done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
                 require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private roster browser runner stopped')
@@ -894,7 +930,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     alerts = getattr(args, 'alertmanager', False)
     ntfy=getattr(args,'ntfy',False)
     seafile=getattr(args,'seafile',False)
-    if seafile:
+    forgejo=getattr(args,'forgejo',False)
+    if forgejo:
+        require(case is not None and not any((seafile, ntfy, alerts, wiki, owner_mail, searxng, account_ui)) and
+                case.binding['case']=='forgejo--workflow--web--browser' and root_hash==case.image_sha and
+                policy_sha==case.binding['policySha256']==args.forgejo_policy_sha256, 'wrong Forgejo authority')
+        fj=runpy.run_path(str(RUNNER.with_name('guest_forgejo_worker.py'))); fr=work/'forgejo'; sealed={}; original=None
+    elif seafile:
         require(case is not None and not any((ntfy, alerts, wiki, owner_mail, searxng, account_ui)) and
                 case.binding['case']=='seafile--workflow--web--browser' and root_hash==case.image_sha and
                 policy_sha==case.binding['policySha256'], 'wrong Seafile V4 authority')
@@ -917,16 +959,20 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 policy_sha == case.binding['policySha256'], 'wrong case image, policy or UI predicate')
     if alerts: args.alerts_casepin=case.records['case-intent.json']
 
-    def check_service_originals():
-        matches = sf.fingerprints(sr) == sealed if seafile else (nw['fingerprints'](nr) == sealed if ntfy else wk['fingerprints'](wr) == sealed)
+    def check_service_originals(index):
+        if forgejo:
+            _, _, _, inputs = fj['verify_phase'](fr, SEARCH_PHASE[PHASES[index-1]], original, policy_sha)
+            matches = inputs == sealed
+        else:
+            matches = sf.fingerprints(sr) == sealed if seafile else (nw['fingerprints'](nr) == sealed if ntfy else wk['fingerprints'](wr) == sealed)
         require(sha(private_read(work / 'site-custody.json')) == case.original and matches,
                 'original service custody changed before recovery')
 
     for index, phase in enumerate(PHASES):
         try:
-            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile)
+            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile or forgejo)
             if scoped_recovery:
-                check_service_originals()  # refuse before issuing an intent or allocating a restore
+                check_service_originals(index)  # refuse before issuing an intent or allocating a restore
             if case is not None:
                 case.begin(phase)
             disk = source
@@ -941,6 +987,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 command += [case.pending,original or '-',str(args.playwright_module),str(browser),args.chromium_sha256]
             if seafile:
                 command += [sha(sf.sf.raw(sealed)) if index else '-']
+            if forgejo:
+                command += [original or '-']
             phase_dir = work / phase
             phase_dir.mkdir(mode=0o700)
             if prior is not None:
@@ -951,9 +999,18 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
                 if scoped_recovery:
-                    check_service_originals()  # cold copy may have taken time; no credentials released yet
+                    check_service_originals(index)  # cold copy may have taken time; no credentials released yet
                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
+            if forgejo:
+                binding, original, witness, current = fj['verify_phase'](fr, SEARCH_PHASE[phase], original, policy_sha)
+                require(all(current.get(k)==v for k,v in sealed.items()) and private_read(work/'site-custody.json')==fj['encode'](binding) and
+                        file_identity(image)==root_id, 'changed original Forgejo custody or image')
+                sealed = current
+                if phase=='restore':
+                    require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash, 'Forgejo stopped source changed')
+                case.completed(phase, sha(fj['encode'](binding)), witness, source_hash if phase=='restore' else None, forgejo=original)
+                continue
             if seafile:
                 current = sf.fingerprints(sr)
                 require(all(current.get(k)==v for k,v in sealed.items()), 'Seafile original custody changed')
@@ -1025,7 +1082,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
-    if ntfy or alerts or seafile: return
+    if ntfy or alerts or seafile or forgejo: return
     if wiki:
         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
@@ -1097,6 +1154,7 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
+    require(not getattr(args, 'forgejo', False), 'Forgejo live admission held')
     image = args.image.resolve(strict=True)
     work = args.run.parent.resolve(strict=True) / args.run.name
     browser = args.browser.resolve(strict=True)
@@ -1181,13 +1239,14 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
         if getattr(args,'ntfy',False): observer_args += ('ntfy',)
+        if getattr(args,'forgejo',False): observer_args += ('forgejo',)
         if getattr(args,'seafile',False): observer_args += ('seafile', args.seafile_image_sha256)
         if getattr(args,'alertmanager',False): observer_args += ('alertmanager', args.alerts_casepin)
         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
         if searxng:
             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
     issuer_trace = None
-    if phase in ('legacy', 'first-use') and not getattr(args, 'no_issuer_trace', False):
+    if phase in ('legacy', 'first-use') and not (getattr(args, 'no_issuer_trace', False) or getattr(args, 'forgejo', False)):
         observer_args += ('issuer-trace',)
         issuer_trace = IssuerTrace()
     public={'p0-commission-v1': commission} if commission is not None else {}
@@ -1203,6 +1262,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     if phase != 'legacy':
         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
         if getattr(args,'ntfy',False): ns += ['--ntfy']
+        if getattr(args,'forgejo',False): ns += ['--forgejo']
         if getattr(args,'seafile',False): ns += ['--seafile']
         if getattr(args,'alertmanager',False): ns += ['--alertmanager']
         if getattr(args,'wikijs',False): ns += ['--wikijs']
@@ -1279,6 +1339,7 @@ def main():
                 root, phase, policy_sha, *command = command[1:]
                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
                 if command[:1]==['--ntfy']:options['ntfy']=True;command=command[1:]
+                if command[:1]==['--forgejo']:options['forgejo']=True;command=command[1:]
                 if command[:1]==['--seafile']:options['seafile']=True;command=command[1:]
                 if command[:1] == ['--alertmanager']:
                     options['alertmanager']=True; command=command[1:]

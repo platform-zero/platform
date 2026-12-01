@@ -16,7 +16,7 @@ seafile_image=
 if [[ $# == 7 && $6 == seafile && $7 =~ ^[a-f0-9]{64}$ ]]; then seafile_image=$7; set -- "${@:1:6}"; fi
 alerts_case=
 if [[ $# == 7 && $6 == alertmanager && $7 =~ ^[a-f0-9]{64}$ ]]; then alerts_case=$7; set -- "${@:1:6}"; fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
@@ -100,6 +100,11 @@ port=/dev/virtio-ports/p0.disposable.browser
 host=auth.p0.home.arpa
 ca=$site/inputs/identity-ca.pem
 sub=$site/site-render/slots/site-owner-sub
+if [[ ${6:-} == forgejo ]]; then
+    [[ $trace == no && $(/usr/libexec/p0/site-commission value "$site" forgejo-roster) == enrolled ]]
+    host=forgejo.p0.home.arpa
+    ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+fi
 private=$(mktemp -d /run/p0-browser.XXXXXXXX)
 trap 'rm -rf -- "$private"; if [[ -n $watcher ]]; then wait "$watcher" || :; fi' EXIT
 
@@ -135,6 +140,15 @@ ready() {
     # service that initializes its storage or imports the release archives.
     timeout 5 systemctl is-active --quiet p0-site-prepare.service || return 1
     [[ -c $port && -f $ca && ! -L $ca && -s $ca && $(stat -c %s "$ca") -le 8192 ]] || return 1
+    if [[ $host == forgejo.p0.home.arpa ]]; then
+        timeout 5 systemctl is-active --quiet p0v3-vm-forgejo.service || return 1
+        ip=$(timeout 5 podman --remote=false inspect --type container --format \
+            '{{with index .NetworkSettings.Networks "p0v3-vm-net-forgejo-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy) || return 1
+        private_ipv4 "$ip" || return 1
+        timeout 8 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
+            -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null >/dev/null || return 1
+        return 0
+    fi
     ip=$(identity_ip p0v3-vm-caddy) || return 1
     caddy=present network=no
     private_ipv4 "$ip" || return 1
@@ -251,11 +265,13 @@ until ready; do
 done
 mark subject
 chmod 0600 -- "$port"
-[[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
-hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
-[[ $hex =~ ^[a-f0-9]{32}$ ]]
-variant=$(( (16#${hex:16:1} & 3) | 8 ))
-printf -v subject '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
+if [[ ${6:-} != forgejo ]]; then
+    [[ -f $sub && ! -L $sub && $(stat -c '%u:%g:%a:%h:%s' "$sub") == 0:0:400:1:32 ]]
+    hex=$(od -An -tx1 -v -N16 "$sub" | tr -d '[:space:]')
+    [[ $hex =~ ^[a-f0-9]{32}$ ]]
+    variant=$(( (16#${hex:16:1} & 3) | 8 ))
+    printf -v subject '%s-%s-4%s-%x%s-%s' "${hex:0:8}" "${hex:8:4}" "${hex:13:3}" "$variant" "${hex:17:3}" "${hex:20:12}"
+fi
 if [[ $phase != legacy ]]; then
     mark custody
     imported=${CREDENTIALS_DIRECTORY:?}/p0-commission-v1
@@ -286,12 +302,41 @@ if [[ $phase != legacy ]]; then
     mark certificate
     tls=$(timeout 10 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
         -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null)
+    if [[ ${6:-} == forgejo ]]; then
+        printf '%s\n' "$tls" | openssl x509 -noout -ext subjectAltName |
+            tail -n +2 | tr ',' '\n' | awk -v san="DNS:$host" '$1 == san { found=1 } END { exit !found }'
+    fi
     leaf=$(printf '%s\n' "$tls" | openssl x509 -outform DER | sha256sum); leaf=${leaf%% *}
     unset tls
 fi
 mark handoff
 public_pins=()
-if [[ ${6:-} == seafile ]]; then
+if [[ ${6:-} == forgejo ]]; then
+    op=K
+    {
+        printf '%s\n' "$site_id" "$policy_hash" "$leaf"
+        cat -- "$ca"
+        if [[ $phase == first-use ]]; then
+            op=J
+            # Global intent precedes the first export; owner-access journals each
+            # individual release. A partial export blocks a new attempt on this site.
+            intent=$site/inputs/.forgejo-browser-export.intent
+            [[ ! -e $intent && ! -L $intent ]]
+            (set -C; printf 'FORGEJO1\n%s\n%s\n' "$site_id" "$policy_hash" > "$intent")
+            sync -f "$intent"
+            for role in owner collaborator nonmember; do
+                /usr/libexec/p0/owner-access "forgejo-$role-initial" "$private/actor"
+                cat -- "$private/actor"
+                rm -- "$private/actor"
+            done
+        fi
+    } > "$private/handoff"
+    if [[ $op == K ]]; then
+        intent=$site/inputs/.forgejo-browser-export.intent
+        [[ -f $intent && ! -L $intent && $(stat -c '%u:%g:%a:%h:%s' "$intent") == 0:0:600:1:111 ]]
+        printf 'FORGEJO1\n%s\n%s\n' "$site_id" "$policy_hash" | cmp -s -- "$intent" -
+    fi
+elif [[ ${6:-} == seafile ]]; then
     [[ $seafile_image =~ ^[a-f0-9]{64}$ ]]
     op=T; [[ $phase != first-use ]] || op=S
     for daemon in auth-gateway seafile-files mail; do
@@ -467,6 +512,7 @@ fi
 # Only classify messages from the selected container for this boot. Do not copy the
 # journal out: OAuth events may include session IDs, redirect URIs and client data.
 # These labels are diagnostics, never success assertions.
+if [[ ${6:-} != forgejo ]]; then
 (
     journalctl -b -f -q -n 0 -o cat CONTAINER_NAME=p0v3-vm-keycloak | while IFS= read -r line; do
         case $line in
@@ -480,6 +526,7 @@ fi
         esac
     done
 ) &
+fi
 mark relay
 /usr/bin/perl - "$port" "$ip" "$private/handoff" "$op" "${public_pins[@]}" <<'PERL'
 use strict;
@@ -499,8 +546,10 @@ my $wiki = $kind eq 'W' || $kind eq 'X';
 my $alerts = $kind eq 'Y' || $kind eq 'Z';
 my $ntfy = $kind eq 'N' || $kind eq 'R';
 my $seafile = $kind eq 'S' || $kind eq 'T';
+my $forgejo = $kind eq 'J' || $kind eq 'K';
+die if $forgejo && (defined($public_pins) || defined($mail_ip) || defined($mail_handoff));
 if ($kind eq 'W' || $kind eq 'N' || $kind eq 'Y' || $kind eq 'S') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
-my $expected_prefix = ($wiki || $ntfy || $alerts || $seafile) ? qr/(?!)/ : ($prefix{$kind} or die);
+my $expected_prefix = ($wiki || $ntfy || $alerts || $seafile || $forgejo) ? qr/(?!)/ : ($prefix{$kind} or die);
 open my $wire, '+<:raw', $port or die;
 my $chunk = 16384;
 sub emit {
@@ -530,7 +579,11 @@ sub take {
     my $data = do {local $/; <$in>};
     die unless defined($data) && length($data) <= $chunk;
     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
-    if ($seafile) { die unless $data =~ /\A(?:[A-Za-z0-9+\/=\-]+\n){17,26}\z/; }
+    if ($forgejo) {
+        my $people = $kind eq 'J' ? qr/login=fjowner\ninitial-password=[ -~]{64}\nlogin=fjcollab\ninitial-password=[ -~]{64}\nlogin=fjvisitor\ninitial-password=[ -~]{64}\n/ : qr//;
+        die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){2}$cert$people\z/;
+    }
+    elsif ($seafile) { die unless $data =~ /\A(?:[A-Za-z0-9+\/=\-]+\n){17,26}\z/; }
     elsif ($ntfy) { die unless length($data) > 0; } # host authenticates and bounds decompressed NTFY1 packet
     elsif ($alerts) {
         my $initial = $kind eq 'Y' ? qr/(?:[a-f0-9]{64}\n){5}$cert/ : qr//;
