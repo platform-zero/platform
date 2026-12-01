@@ -2,6 +2,14 @@
 
 Back up the **whole stopped site disk**, not files copied out of running containers. The raw partitionless ext4 filesystem labelled `P0SITE` includes the site identity, service configuration and credentials, persistent volumes, OCI cache, and even unused blocks. The release QCOW2 is separate. Keep both in protected storage; the release is not a backup of site data.
 
+## Planned recovery key at first site start
+
+Today the qualification harness generates a disposable `age` identity at backup time. The planned change is host-side: on first start of a fresh `P0SITE`, the provisioner requests one random identity from a protected recovery store outside the guest and original run directory. Bind its **public** recipient to the site, not to the shared QCOW2. Backup receives only that recipient; restore obtains the private identity from the store. Retry uses the original binding. If it cannot be verified, stop rather than minting a replacement. Neither reboot nor restore creates keys. This concerns the site archive, not Kopia's repository password or OpenBao shares.
+
+Before claiming this works, check that two sites using the same QCOW2 get different recipients, that each retains its own across restart, and that restore succeeds without access to the original run directory. Surviving loss of the physical host additionally requires custody independent of that host. No new systemd unit, timer or archive format is planned.
+
+## Current standalone procedure
+
 Shut the guest down normally. Wait for the QEMU process to exit and detach the disk from all consumers. Do not suspend the VM or manually set a clean bit. On a Linux filesystem that supports write leases and `O_TMPFILE`:
 
 ```sh

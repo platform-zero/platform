@@ -2,6 +2,8 @@
 
 The common root does not contain a human identity or usable credential. If `bundle/site-policy.list` is nonempty, the full target waits for an explicit local policy; the standalone PostgreSQL/Forgejo selection does not need one. The site operator chooses **one login, one email address, the Planka notice, and whether to run qBittorrent with its legal notice acknowledged**. No SMTP delivery, email verification, public route or web terms acceptance is inferred. If the full graph selects qBittorrent and the operator does not acknowledge its notice, preparation refuses before claiming the disk. These choices are not an approval/qualification gate from a host controller.
 
+**Planned host provisioning step:** At first start of a fresh site, before guest boot, bind the new site to its own public backup recipient as described in [cold site recovery](cold-recovery.md#planned-recovery-key-at-first-site-start). This is not an image-build step or a guest initializer. The private recovery key does not belong in the commissioning policy, firmware arguments or `P0SITE`.
+
 On the trusted build/operator host (use actual operator choices, not example production accounts):
 
 ```sh

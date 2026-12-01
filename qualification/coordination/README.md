@@ -2,6 +2,8 @@
 
 Four Pi/Astra xhigh Herdr tabs, each with its own branch/worktree, report only to the original coordinator. Scope: Wiki.js handbook, Seafile outsider, Jellyfin restricted media, ntfy private delivery. Keycloak/SearXNG are historical passes, not new lanes. No in-guest controller. This board schedules the existing qualification gate; it is not a test catalog or an acceptance oracle.
 
+**Planned recovery update (board remains paused):** The host provisioner, not systemd, will establish the [site recovery key at first start](../../image/cold-recovery.md#planned-recovery-key-at-first-site-start). Any future scheduled backup must use the site's recorded public recipient or stop if it is missing. No key creation or rotation in a unit, timer or retry; no private key in the queue or logs. No new unit, queue entry or board resume is needed for this change.
+
 ## Workers
 
 Work only in your lane worktree. Develop stock human UI and synthetic/component controls; do not start an appliance, emulator, long resource-heavy test or new agent. Ask the coordinator for the heavy component slot. No cross-agent messaging. Never place credentials, mail, raw responses, console/screenshots, session files, private disks or traces in a handoff or git. Keep authorization testing to documented UI permissions and legitimate isolated actors; no offensive tooling. Keep product inputs canonical and all original witnesses (TLS, S256, actual first use, nonmember vs anonymous, no restore writes). No privileged human shortcuts, host Podman socket, public routes or historical site reuse. No unrelated products, production deployment, destructive cleanup or edits to existing sites. Keep `p0-debian13-plan.service` inactive.

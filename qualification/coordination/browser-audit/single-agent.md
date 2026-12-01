@@ -26,6 +26,10 @@ The groups overlap; don't add them up as unique assurance claims. None is a VM, 
 | [Alertmanager](alertmanager.md) | `7322d82`. The no-effects v2 entry and phase driver checks run without a patch overlay. Shares the compiler, policy parser, mail, transport and case harness with ntfy. | Execution held. Tests read one original saved silence, not alert delivery. |
 | [OpenBao](openbao.md) | `5c04eca` and follow-up controls. The existing WEB adapter enforces one-use CAS writes and recovery readback. Run `python3 -B qualification/coordination/browser-audit/controls/check_openbao_proposal.py` in an isolated user/network namespace. | No appliance selector or initialization authority. Ordinary boot stays sealed. |
 
+## Planned recovery regression (not dispatched)
+
+After the [first-start recovery key](../../../image/cold-recovery.md#planned-recovery-key-at-first-site-start) is implemented and the two-site and retry controls pass, requalify **Kopia → Keycloak → SearXNG → Wiki.js**, serially, against their previously passing image digests. Each gets a fresh site, no-policy reboot, and an independent encrypted restore without access to the original run directory. Preserve source fencing, original application assertions, shutdown/fsck and independent receipt review. Kopia still needs its separate original repository password. The four prior results are baselines, not evidence for the new key path.
+
 ## Next integration steps
 
 1. Review the remaining paired dependencies (Hub/Notebook, Files/ONLYOFFICE, MAS/Element). [Seafile](seafile.md) already has its merged component source and operator-policy checks; a selected appliance entry is separate work.
