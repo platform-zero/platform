@@ -72,7 +72,7 @@ class Host(unittest.TestCase):
             yield
     def worker(self,p,data):
         pw=self.tmp/'node_modules/playwright';pw.mkdir(parents=True,exist_ok=True)
-        command=transport.runner_command(SimpleNamespace(alertmanager=True,chromium_sha256='b'*64,playwright_module=pw,
+        command=transport.runner_command(SimpleNamespace(alertmanager=True,alerts_policy_sha256=self.pol,chromium_sha256='b'*64,playwright_module=pw,
             account_ui_readback=False,searxng=False,wikijs=False,run=self.root.parent,planka_notice=self.notice,accept_disposable_qbt_notice=False),
             Path('/not-an-executable'),{'install':'first-use','reboot':'reboot','restore':'restore'}[p])
         self.assertEqual(command[:3],['/usr/bin/python3','-IB',str(RUN/'guest_alertmanager_host.py')]); self.assertEqual(command[3],p)

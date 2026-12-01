@@ -16,6 +16,7 @@ case $1 in
           slot=$1; field=${slot%-*};;
     ntfy-subscriber-issuer|ntfy-visitor-issuer|ntfy-subscriber-mailbox|ntfy-visitor-mailbox|ntfy-subscriber-token|ntfy-visitor-token)
           slot=$1; field=${slot%-*};;
+    alertmanager-excluded-issuer|alertmanager-excluded-mailbox) slot=$1; field=alertmanager-excluded;;
     keycloak) slot=keycloak-owner-password; field=owner-login;;
     mail) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]] || fail 'private owner delivery was not commissioned'
           slot=owner-mail-reader; field=owner-login;;
@@ -30,7 +31,7 @@ esac
 login=$(/usr/libexec/p0/site-commission value "$site" "$field")
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
-if [[ $1 == mail || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox ]]; then login+=@p0.home.arpa; fi
+if [[ $1 == mail || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox ]]; then login+=@p0.home.arpa; fi
 for dir in "$site/site-render" "$site/site-render/slots"; do
     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
 done

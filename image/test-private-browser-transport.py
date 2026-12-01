@@ -233,9 +233,12 @@ def runner_command(args, browser, phase):
     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
             'expected the pinned guest Keycloak browser runner')
     if getattr(args,'ntfy',False):
-        require(phase in PHASES and not (args.wikijs or args.searxng or args.account_ui_readback or args.private_owner_mail),'mixed ntfy authority')
+        require(phase in PHASES and not (getattr(args,'alertmanager',False) or args.wikijs or args.searxng or args.account_ui_readback or args.private_owner_mail),'mixed ntfy authority')
         require(re.fullmatch(r'[0-9a-f]{64}', args.ntfy_policy_sha256), 'missing original ntfy policy binding')
         return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_ntfy_host.py')),SEARCH_PHASE[phase],str(args.run/'ntfy'),args.ntfy_policy_sha256,args.route_pin]
+    if getattr(args, 'alertmanager', False):
+        require(phase in PHASES and not args.account_ui_readback and not args.searxng and not args.wikijs and not getattr(args,'ntfy',False) and not getattr(args,'private_owner_mail',False),'mixed Alertmanager case')
+        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_alertmanager_host.py')),SEARCH_PHASE[phase],str(args.run/'alertmanager'),args.alerts_policy_sha256,str(module),str(browser),args.chromium_sha256]
     if getattr(args, 'wikijs', False):
         require(phase in PHASES and not args.account_ui_readback and not args.searxng, 'mixed wiki case authorities')
         return ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],
@@ -496,9 +499,11 @@ async def connect(path, seconds):
 
 
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False):
     if ntfy:
-        require(phase in PHASES and not (searxng or owner_delivery or wikijs) and custody_root is not None and len(command)==12 and command[:6]==['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_ntfy_host.py')),SEARCH_PHASE[phase],str(custody_root/'ntfy'),policy_sha],'foreign ntfy runner')
+        require(phase in PHASES and not (alertmanager or searxng or owner_delivery or wikijs) and custody_root is not None and len(command)==12 and command[:6]==['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_ntfy_host.py')),SEARCH_PHASE[phase],str(custody_root/'ntfy'),policy_sha],'foreign ntfy runner')
+    if alertmanager:
+        require(not (ntfy or wikijs or searxng or owner_delivery) and phase in PHASES and custody_root is not None and len(command)==9 and command[:6]==['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_alertmanager_host.py')),SEARCH_PHASE[phase],str(custody_root/'alertmanager'),policy_sha], 'foreign Alertmanager runner')
     if wikijs:
         require(phase in PHASES and not searxng and not owner_delivery and custody_root is not None and
                 command[:6] == ['/usr/bin/python3','-IB',str(RUNNER.with_name('wikijs-browser.py')),SEARCH_PHASE[phase],str(custody_root/'wikijs'),policy_sha] and len(command)==9,
@@ -508,7 +513,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
         search_command(custody_root, phase, command, 'run')  # before accepting credentials
     require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
             'owner delivery requires strict first use on the private search route')
-    namespace_setup(work, outer_net, owner_delivery or ((wikijs or ntfy) and phase=='first-use'))
+    namespace_setup(work, outer_net, owner_delivery or ((wikijs or ntfy or alertmanager) and phase=='first-use'))
     rx, tx = await connect(work / 'browser.sock', boot_budget)
     bridge = Bridge(rx, tx)
     receiver = runner_wait = None
@@ -518,8 +523,9 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
-        if wikijs or ntfy:
-            tags=(b'N',b'R') if ntfy else (b'W',b'X');require((op,sid)==(tags[phase!='first-use'],0),'foreign roster handoff')
+        if wikijs or ntfy or alertmanager:
+            kinds=(b'Y',b'Z') if alertmanager else (b'N',b'R') if ntfy else (b'W',b'X')
+            require((op,sid)==(kinds[phase!='first-use'],0), 'foreign roster handoff')
             async with AsyncExitStack() as servers:
                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
                 if phase=='first-use':
@@ -630,11 +636,11 @@ def checked_delivery(fixture, pins=None):
     return sha(result)
 
 
-def policy(notice, owner_mail=False, wiki=False, ntfy=False):
+def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, consent=False):
     if ntfy:
         # This argument is a completed operator-authored record, not free text
         # from which the runner can infer acceptance. Preserve its exact bytes.
-        require(not (owner_mail or wiki) and notice.resolve(strict=True)==notice and notice.is_file(),'mixed or unsafe ntfy policy')
+        require(not (alerts or owner_mail or wiki) and notice.resolve(strict=True)==notice and notice.is_file(),'mixed or unsafe ntfy policy')
         data = private_read(notice)
         fields=data.split(b'\n',7)
         require(len(data)<=49152 and len(fields)==8 and fields[:3]==[b'P0-COMMISSION-NTFY1',b'owner-login=labowner',b'owner-email=labowner@p0.invalid'] and fields[3] in (b'qbittorrent=accept-notice',b'qbittorrent=not-accepted') and fields[4:7]==[b'owner-mail=private-delivery',b'ntfy-subscriber=ntfyreader',b'ntfy-visitor=ntfyvisitor'] and fields[7].strip() and all(c=='\n' or c.isprintable() and c not in '<>' for c in fields[7].decode('utf-8')),'original NTFY1 policy required')
@@ -648,6 +654,10 @@ def policy(notice, owner_mail=False, wiki=False, ntfy=False):
     if wiki:
         require(not owner_mail, 'mixed identity policy'); version='V3'
         choice='owner-mail=private-delivery\nwiki-member-a=wikieditora\nwiki-member-b=wikieditorb\nwiki-nonmember=wikivisitor\n'
+    if alerts:
+        require(not owner_mail and not wiki, 'mixed Alertmanager policy')
+        legal='accept-notice' if consent else 'not-accepted'
+        return (f'P0-COMMISSION-ALERTMANAGER1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent={legal}\nowner-mail=private-delivery\nalertmanager-excluded=alertsvisitor\n'+content.rstrip('\n')+'\n').encode()
     return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
             'qbittorrent=accept-notice\n' + choice + content.rstrip('\n') + '\n').encode()
 
@@ -857,10 +867,14 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     searxng = getattr(args, 'searxng', False)
     account_ui = getattr(args, 'account_ui_readback', False)
     wiki = getattr(args, 'wikijs', False)
+    alerts = getattr(args, 'alertmanager', False)
     ntfy=getattr(args,'ntfy',False)
     if ntfy:
-        require(case is not None and not (wiki or owner_mail or searxng or account_ui) and case.binding['case']=='ntfy--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'],'wrong ntfy authority')
+        require(case is not None and not (alerts or wiki or owner_mail or searxng or account_ui) and case.binding['case']=='ntfy--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'],'wrong ntfy authority')
         nw=runpy.run_path(str(RUNNER.with_name('guest_ntfy_host.py')));nr=work/'ntfy';sealed={};original=None
+    elif alerts:
+        require(case is not None and not (wiki or owner_mail or searxng or account_ui) and case.binding['case']=='alertmanager--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong Alertmanager case')
+        wk=runpy.run_path(str(RUNNER.with_name('guest_alertmanager_host.py'))); wr=work/'alertmanager'; sealed={}
     elif wiki:
         require(case is not None and not (owner_mail or searxng or account_ui) and case.binding['case']=='wikijs--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'wrong roster or case authority')
         wk = runpy.run_path(str(RUNNER.with_name('wikijs-browser.py'))); wr=work/'wikijs'; sealed={}
@@ -868,6 +882,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
         expected_case = ('searxng' if searxng else 'keycloak') + '--workflow--web--browser'
         require(account_ui and case.binding['case'] == expected_case and root_hash == case.image_sha and
                 policy_sha == case.binding['policySha256'], 'wrong case image, policy or UI predicate')
+    if alerts: args.alerts_casepin=case.records['case-intent.json']
     for index, phase in enumerate(PHASES):
         try:
             if case is not None:
@@ -902,13 +917,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 sitepin=sha(private_read(work/'site-custody.json'));witness=sha(private_read(nr/(SEARCH_PHASE[phase]+'.result')))
                 private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,'originalNtfyOracle':oracle}))
                 case.completed(phase,sitepin,witness,source_hash if phase=='restore' else None,ntfy=oracle);continue
-            if wiki:
+            if wiki or alerts:
                 current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
                 require(file_identity(image)==root_id,'release changed')
                 if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'original disk changed')
-                private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,'originalWikiOracle':oracle}))
-                case.completed(phase,sitepin,sha(private_read(wr/(SEARCH_PHASE[phase]+'.result.json'))), source_hash if phase=='restore' else None,wiki=oracle)
+                private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,('originalSilenceOracle' if alerts else 'originalWikiOracle'):oracle}))
+                case.completed(phase,sitepin,sha(private_read(wr/(SEARCH_PHASE[phase]+'.result.json'))), source_hash if phase=='restore' else None,**{('silence' if alerts else 'wiki'):oracle})
                 continue
             checked_witness(work, phase, account_ui=account_ui)
             if prior is not None:
@@ -948,7 +963,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
-    if ntfy:return
+    if ntfy or alerts: return
     if wiki:
         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
@@ -987,7 +1002,11 @@ def launch(args, command, *, case=None):
         require(digest(browser) == args.chromium_sha256, 'selected Chromium SHA-256 did not match')
         if getattr(args, 'searxng', False):
             admit_search_code()
-    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False),getattr(args,'ntfy',False))
+    commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False),
+                        getattr(args,'ntfy',False), alerts=getattr(args,'alertmanager',False), consent=args.accept_disposable_qbt_notice)
+    if getattr(args, 'alertmanager', False):
+        require(case is not None and sha(commission) == args.alerts_policy_sha256 == case.binding['policySha256'],
+                'original Alertmanager policy missing')
     if getattr(args,'ntfy',False):
         require(case is not None and sha(commission) == case.binding['policySha256'] == args.ntfy_policy_sha256 and
                 not args.accept_disposable_qbt_notice and commission.splitlines()[3] == b'qbittorrent=accept-notice',
@@ -1038,6 +1057,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
         if getattr(args,'ntfy',False): observer_args += ('ntfy',)
+        if getattr(args,'alertmanager',False): observer_args += ('alertmanager', args.alerts_casepin)
         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
         if searxng:
             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
@@ -1045,15 +1065,18 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     if phase in ('legacy', 'first-use') and not getattr(args, 'no_issuer_trace', False):
         observer_args += ('issuer-trace',)
         issuer_trace = IssuerTrace()
+    public={'p0-commission-v1': commission} if commission is not None else {}
+    if getattr(args,'alertmanager',False):
+        public['p0-alertmanager-native']=RUNNER.with_name('guest_alertmanager_native.sh').read_bytes()
     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
-                      public_credentials={'p0-commission-v1': commission} if commission is not None else {},
-                      import_credentials=('p0-commission-v1',) if commission is not None else ())
+                      public_credentials=public, import_credentials=tuple(public))
     ns = ['unshare', '-Urnmpf', '--mount-proc', '--kill-child', '--propagation', 'private',
           sys.executable, '-B', str(Path(__file__).resolve()), '--isolated', str(work),
           os.readlink('/proc/self/ns/net'), str(browser), str(args.boot_seconds), str(args.runner_seconds)]
     if phase != 'legacy':
         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
         if getattr(args,'ntfy',False): ns += ['--ntfy']
+        if getattr(args,'alertmanager',False): ns += ['--alertmanager']
         if getattr(args,'wikijs',False): ns += ['--wikijs']
         if searxng:
             ns += ['--searxng']
@@ -1128,6 +1151,8 @@ def main():
                 root, phase, policy_sha, *command = command[1:]
                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
                 if command[:1]==['--ntfy']:options['ntfy']=True;command=command[1:]
+                if command[:1] == ['--alertmanager']:
+                    options['alertmanager']=True; command=command[1:]
                 if command[:1] == ['--wikijs']:
                     options['wikijs']=True; command=command[1:]
                 if command[:1] == ['--searxng']:

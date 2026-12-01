@@ -60,7 +60,7 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
 done < "$bundle/inputs.tsv"
-for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-ntfy-templates; do
+for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-ntfy-templates site-alertmanager-templates; do
     [[ -d $bundle/$alternate ]] || continue
     [[ ! -L $bundle/$alternate ]]
     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)

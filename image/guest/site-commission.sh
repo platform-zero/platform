@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -32,15 +32,16 @@ validate() {
     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
-    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off
+    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off
     if [[ $line1 != P0-COMMISSION-V1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
     fi
-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 ]]; then
+    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 ]]; then
         local field value line kind; local -A seen=(["$login"]=1); local -a roles
         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-NTFY1 ]]; then kind=ntfy; roles=(subscriber visitor); ntfy_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-ALERTMANAGER1 ]]; then kind=alertmanager; roles=(excluded); alertmanager_roster=enrolled
         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
         for field in "${roles[@]}"; do
             line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
@@ -49,6 +50,7 @@ validate() {
             seen[$value]=1; people[$kind-$field]=$value; ((++terms_start))
         done
     fi
+    if [[ $alertmanager_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z]+-(roster|member-a|member-b|nonmember|reader|outsider|excluded)=)' >/dev/null; then fail 'mixed roster fields'; fi
     tail -n +"$terms_start" -- "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null || fail 'terms must be UTF-8 text'
     if tail -n +"$terms_start" -- "$1" | grep -aE '[[:cntrl:]<>]' >/dev/null; then fail 'terms must be plain text, without control characters or HTML tags'; fi
     tail -n +"$terms_start" -- "$1" | grep -aE '[^[:space:]]' >/dev/null || fail 'missing Planka terms text'
@@ -91,6 +93,13 @@ if [[ $1 == enroll ]]; then
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete ntfy roster templates'
         done
     fi
+    if [[ $alertmanager_roster == enrolled ]]; then
+        templates=$(dirname -- "$requirements")/site-alertmanager-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'release lacks Alertmanager roster'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Alertmanager roster'
+        done
+    fi
     if [[ $seafile_roster == enrolled ]]; then
         templates=$(dirname -- "$requirements")/site-seafile-templates
         [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
@@ -117,6 +126,8 @@ else
             ntfy-subscriber|ntfy-visitor) [[ $ntfy_roster == enrolled ]] || fail 'no ntfy roster'; printf %s "${people[$3]}";;
             seafile-roster) printf %s "$seafile_roster";;
             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
+            alertmanager-roster) printf %s "$alertmanager_roster";;
+            alertmanager-excluded) [[ $alertmanager_roster == enrolled ]] || fail 'no Alertmanager roster'; printf %s "${people[$3]}";;
             owner-mail) printf %s "$owner_mail";;
             planka-terms) tail -n +"$terms_start" -- "$policy";;
             qbt-legal) [[ $legal == true ]] || fail 'qBittorrent notice not accepted by site operator'; printf true;;

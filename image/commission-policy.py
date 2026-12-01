@@ -19,6 +19,7 @@ def main():
     rosters.add_argument('--ntfy-roster', nargs=2, metavar=('SUBSCRIBER','VISITOR'), help='fresh private ntfy reader: two nonstaff issuer logins; requires local mail')
     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
     rosters.add_argument('--wiki-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh site: two regular members and one identity without wiki access; requires private mail')
+    rosters.add_argument('--alertmanager-excluded', metavar='LOGIN', help='fresh private-mail site: one groupless identity, no Alertmanager grant')
     p.add_argument('--smbios', action='store_true', help='emit one QEMU -smbios argument instead of raw record; contains nonsecret owner details')
     p.add_argument('output', type=Path, help='new file in a trusted local directory')
     a = p.parse_args()
@@ -39,8 +40,12 @@ def main():
         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
     version = 'V2' if a.private_owner_mail else 'V1'
     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
-    if a.wiki_roster or a.seafile_roster or a.ntfy_roster:
-        if a.ntfy_roster:
+    if a.wiki_roster or a.seafile_roster or a.ntfy_roster or a.alertmanager_excluded is not None:
+        if a.alertmanager_excluded is not None:
+            kind, version, roles, people = 'alertmanager', 'ALERTMANAGER1', ('excluded',), [a.alertmanager_excluded]
+            if re.search(rb'^(?:P0-COMMISSION-|[a-z]+-(?:roster|member-a|member-b|nonmember|reader|outsider|excluded)=)',terms,re.M):
+                p.error('mixed profile in notice')
+        elif a.ntfy_roster:
             kind, version, roles, people = 'ntfy','NTFY1',('subscriber','visitor'),a.ntfy_roster
         elif a.wiki_roster:
             kind, version, roles, people = 'wiki','V3',('member-a','member-b','nonmember'),a.wiki_roster
