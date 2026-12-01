@@ -35,9 +35,12 @@ NTFY = 'ntfy--workflow--web--browser'
 FORGEJO = 'forgejo--workflow--web--browser'
 SOGO = 'sogo--workflow--web--browser'
 PROMETHEUS = 'prometheus--workflow--web--browser'
+GRAFANA = 'grafana--workflow--web--browser'
+# Offline review candidate only. This pin confers no live admission.
+GRAFANA_REVIEW_IMAGE = '2e58a313cc8e646dbec85684ab9227e83a4043705f15cc3c071cbc69a80f4ca2'
 # No admitted image/compiled route pair. No environment or command line override.
 NTFY_REVIEWED_ROUTES = {}
-ORIGINS = {PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ORIGINS = {GRAFANA: 'https://grafana.p0.home.arpa/', PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -246,6 +249,7 @@ def scoped_review_policy(path, case):
         FORGEJO: ('FORGEJO1', 'forgejo-roster=owner-collaborator-nonmember'),
         SOGO: ('SOGO1', 'sogo=private-drafts'),
         PROMETHEUS: ('PROMETHEUS-V1', 'owner-mail=private-delivery'),
+        GRAFANA: ('GRAFANA1', 'owner-mail=private-delivery'),
     }[case]
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         st = os.fstat(stream.fileno())
@@ -256,6 +260,12 @@ def scoped_review_policy(path, case):
             f'qbittorrent=not-accepted\n{profile}\n')
     text = raw.decode('utf-8')
     terms = text.removeprefix(head)
+    if case == GRAFANA:
+        roster = re.match(r'grafana-maintainer=([a-z][a-z0-9]{2,23})\ngrafana-viewer=([a-z][a-z0-9]{2,23})\n', terms)
+        reserved = {'labowner','admin','administrator','root','guest','system','default','support','rssobserver',
+                    'true','false','null','yes','off','p0verify'}
+        need(roster and roster[1] != roster[2] and not reserved.intersection(roster.groups()))
+        terms = terms[roster.end():]
     need(text.startswith(head) and terms.strip() and terms.endswith('\n') and
          not re.search(r'(?m)^(?:P0-COMMISSION-|[A-Za-z0-9-]+=)', terms) and
          all(c == '\n' or c.isprintable() and c not in '<>' for c in text))
@@ -265,9 +275,11 @@ def scoped_review_policy(path, case):
 def execute(binding, row, paths, verify_case, save, check_only):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
-    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus'}.get(binding['case'])
+    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana'}.get(binding['case'])
     if scoped_review:
         admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
+    if binding['case'] == GRAFANA:
+        admission(binding['imageSha256'] == GRAFANA_REVIEW_IMAGE, 'Grafana roster review image')
     search = binding['case'] == SEARXNG
     seafile = binding['case'] == SEAFILE
     if seafile:

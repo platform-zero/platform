@@ -2,6 +2,20 @@
   "schemaVersion": 2,
   "applianceCases": [
     {
+      "serviceId": "grafana", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
+      "action": "Original Editor creates a dashboard over the original local sample; distinct Viewer reads it and is refused creation. Recovery reads the same dashboard and sample.",
+      "runner": "scripts/qualified-runner.py", "adapter": "runners/grafana-browser.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": ["runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
+        "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_searxng.cjs",
+        "runners/guest_seafile_ui.cjs", "runners/guest_seafile_contract.cjs", "runners/guest_seafile_identity.cjs", "runners/guest_seafile_phase.cjs",
+        "runners/guest_grafana_supervisor.py", "runners/guest_grafana_host.py", "runners/guest_grafana_driver.cjs",
+        "runners/guest_grafana_phase.cjs", "runners/guest_grafana_contract.cjs", "runners/guest_grafana_gate.cjs"],
+      "assertions": ["browser-workflow", "browser-authorization-denial"],
+      "restoreAssertions": ["browser-workflow", "browser-authorization-denial", "source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"],
+      "url": "https://grafana.p0.home.arpa/"
+    },
+    {
       "serviceId": "prometheus", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
       "action": "Read an original natural scrape window in the stock Query Table; separately refuse the verified ungrouped visitor and the anonymous visitor. Reboot and independent restore read the original window.",
       "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_prometheus_case.py",

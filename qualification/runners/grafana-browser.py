@@ -315,11 +315,15 @@ def execute(request, browser_factory=None):
                           'grafana-original-browser.json': digest}}
 
 
-def execute_appliance_browser(*args):
-    # Same scoped v2 gate, not the legacy QClient predecessor or a standalone launcher.
+def execute_appliance_browser(binding, row, paths, verify, save, check_only):
+    # No legacy QClient predecessor or live execution in the appliance review path.
     import runpy
-    require(args[0]['case'] == 'grafana--workflow--web--browser', 'Foreign appliance selection')
-    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
+    require(binding['case'] == 'grafana--workflow--web--browser' and
+            row['adapter'] == 'runners/grafana-browser.py' and row['url'] == 'https://grafana.p0.home.arpa/',
+            'Foreign appliance selection')
+    require(check_only is True, 'Grafana live admission held')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](
+        binding, row, paths, verify, save, check_only)
 
 
 def main():
