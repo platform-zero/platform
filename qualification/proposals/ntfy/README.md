@@ -34,4 +34,19 @@ The combined command passed **50 offline tests**: 11 policy/earlier projection c
 
 **External doubles:** selected native container CLI; live Podman/namespace inspection, effective ingress and TLS/IMAPS endpoints; release/browser inventory, capacity, boot and disk backup/restore I/O; issuer, mailbox, Chromium/CDP/DOM and HTTP responses. `test_v2.py` supplies an in-process *control-only* inventory and substitutes the VM launch boundary; it does not turn `not-accepted` into consent. Real case selection, phase/fence/receipt chain, host stdin/broker, first-use predicates, reader, and submit listener execute. These tests cannot establish actual SMTP delivery, native credential acceptance, CDP observations, current running topology, encrypted restore or appliance behavior.
 
-**Next owner:** only a separate authorized release review may admit a qualified capable image and canonical route digest if appropriate. Actual operator policy and separately authorized later evidence are indispensable. No run request, synthetic production pin, or qualified receipt accompanies this candidate.
+## Prepared for independent release review (not admitted)
+
+`release/p0-qual-ntfy.json` selects eight canonical fragments, nine pinned OCI archives, 15 services and seven initializers. The Debian 13 base used `image/build-debian13-base.sh 20261129T000000Z 20261129T000000Z OUTPUT --ntfy-capable` (`mmdebstrap` 1.5.7-1+deb13u1, APT signature validation enabled; isolated private mount namespace). Base tar SHA-256 `15798afde4bd33cc3e4e6939c2e695170327554308f01710275ab3b1904ac1ca`. Canonical assembly used the pinned OCI bytes and source epoch of `135d2d2`.
+
+| Candidate binding | SHA-256 |
+| --- | --- |
+| Standalone read-only QCOW2 | `383f97fd7530c6055a963c9e60d1f0d9f31d0df2cdcc7f6b501e67f65c6ff031` |
+| Projected alternate Caddy pair | `32cd51e69a020ad0698feb5fa3b14a85eca462154122d15789130f711313a838` |
+| Embedded `site-policy.list` | `75e9b11987d8f5ed97204478aab91243c1de8b2afe0c8c292cec0f50b9b8674d` |
+| Embedded alternate `ntfy-config.yml` | `90ed4cf1d92672637e570c23edcdaff54ad035d57e8dcd25801895c9036659d7` |
+
+For independent readback, use `qemu-img check` and extract the FAT live root without mounting or booting. Confirm Python/SQLite, the pre-start check, and all six `usr/share/p0/site-ntfy-templates/` members from that root. In that directory's `caddy.json`, select exactly one route each for `ntfy.p0.home.arpa` then `ntfy-native.p0.home.arpa` from `apps.http.servers.srv0.routes`. Hash the JSON pair with sorted keys, compact separators and no trailing newline; compare to the projection above and apply `qualification/runners/guest_ntfy_routes.cjs:routes`. The file projection passed that validator; the live observer must still read, compare and pin the actual effective routes on each boot. A hand-supplied route digest or a successful HTTP request is not a substitute.
+
+No qBittorrent or Planka notice is selected in the immutable image. With original `qbittorrent=not-accepted`, host admission reads the exact image's policy requirements, refuses anything other than the owner-only manifest, and rechecks the image digest. This does not reinterpret the operator's choice or synthesize a complete NTFY1. Existing notice-dependent selections still require their original decision. The 50 ntfy offline controls and 33 shared lifecycle controls passed. No site or VM was started.
+
+**Next owner:** separately review and explicitly admit this exact image and projected pair, and supply the complete original NTFY1 and first-use authorization. `NTFY_REVIEWED_ROUTES` remains empty; no live or qualification claim is made.

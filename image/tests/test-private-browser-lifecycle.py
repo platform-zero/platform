@@ -190,6 +190,22 @@ class Lifecycle(unittest.TestCase):
                     self.assertEqual(tr.owner_only_site_policy(image, self.work), tr.sha(good))
                 self.assertFalse(list(self.work.glob('.site-policy-*')))
 
+    def test_original_ntfy_nonacceptance_requires_notice_free_exact_image(self):
+        image = self.work / 'release.qcow2'
+        image.write_bytes(b'synthetic')
+        image.chmod(0o400)
+        pin = tr.digest(image)
+        policy = b'P0-COMMISSION-NTFY1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=not-accepted\n'
+        with patch.object(tr, 'owner_only_site_policy') as readback:
+            tr.require_ntfy_notice_decision(image, self.work, policy, pin)
+            readback.assert_called_once_with(image, self.work)
+            with self.assertRaisesRegex(tr.TransportError, 'changed after notice readback'):
+                tr.require_ntfy_notice_decision(image, self.work, policy, '0' * 64)
+            readback.side_effect = tr.TransportError('selected product notice')
+            with self.assertRaisesRegex(tr.TransportError, 'selected product notice'):
+                tr.require_ntfy_notice_decision(image, self.work, policy, pin)
+            tr.require_ntfy_notice_decision(image, self.work, policy.replace(b'not-accepted', b'accept-notice'), pin)
+
     def test_parent_admission_creates_disk_only_for_new_work(self):
         image, browser, notice, run = (self.work / key for key in ('root.qcow2', 'browser', 'notice', 'run'))
         image.write_bytes(b'synthetic')

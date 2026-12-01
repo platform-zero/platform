@@ -55,6 +55,10 @@ class V2(unittest.TestCase):
                     def copy_disk(w,s,seconds):
                         restored=w/'restored.raw';shutil.copyfile(s,restored);return restored,glob['file_identity'](s),glob['digest'](s)
                     glob['run_phase']=boot;glob['cold_copy']=copy_disk
+                    def immutable_policy(selected, scratch):
+                        self.assertEqual((selected, scratch), (image, d))
+                        return h.sha(b'owner-email\nowner-login\n')
+                    glob['owner_only_site_policy']=immutable_policy  # synthetic release envelope only
                     def start(args,cmd,*,case):
                         # Replace QEMU allocator/launcher, not pre/postflight cycle, fence, Case or service worker.
                         work=args.run;work.mkdir();disk=work/'site.raw';disk.write_bytes(b'synthetic volume')

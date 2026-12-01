@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '0efa0cae275b88f5da04896664b2d5c5dd9b114729c9c0c41b7bf67fb164ffc6',
+    'test-private-browser-transport.py': '0437bc2750761cd7bea0ff919115ba054365fbbc4ed84f8d86daa7ca70154c5a',
     'tests/private-browser-transport.sh': '0d6d42202642a0a4fac16c9ea0cf9fb96d3583f30f366102052bff24610aa470',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
@@ -282,9 +282,12 @@ def execute(binding, row, paths, verify_case, save, check_only):
                            boot_seconds=900 if seafile else 480 if owner_only else 3000, init_grace_seconds=90 if owner_only else 1200,
                            runner_seconds=1800 if seafile else 900 if wiki or ntfy or alerts else 300, cold_seconds=1800 if owner_only else 7200,
                            shutdown_seconds=120 if owner_only else 900, no_issuer_trace=False, settle_within_boot=True)
-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, ntfy, alerts=alerts, consent=consent, seafile=seafile)).hexdigest()
+    commission = tr['policy'](notice, search, wiki, ntfy, alerts=alerts, consent=consent, seafile=seafile)
+    policy_pin = hashlib.sha256(commission).hexdigest()
     if seafile: args.seafile_policy_sha256, args.seafile_image_sha256 = policy_pin, binding['imageSha256']
-    if ntfy: args.ntfy_policy_sha256 = policy_pin
+    if ntfy:
+        args.ntfy_policy_sha256 = policy_pin
+        tr['require_ntfy_notice_decision'](image, root.parent, commission, binding['imageSha256'])
     if alerts: args.alerts_policy_sha256 = policy_pin
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
          (alerts or ntfy or wiki or seafile or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))

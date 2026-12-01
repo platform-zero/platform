@@ -1084,6 +1084,17 @@ def owner_only_site_policy(image, scratch, *, seafile=False):
     return sha(data)
 
 
+def require_ntfy_notice_decision(image, scratch, commission, image_pin):
+    decision = commission.splitlines()[3]
+    require(decision in (b'qbittorrent=accept-notice', b'qbittorrent=not-accepted'),
+            'invalid original NTFY1 notice decision')
+    if decision == b'qbittorrent=not-accepted':
+        # A complete NTFY1 stays byte-for-byte original. Nonacceptance is
+        # usable only if the exact immutable image needs no product notice.
+        owner_only_site_policy(image, scratch)
+        require(digest(image) == image_pin, 'NTFY1 image changed after notice readback')
+
+
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
     image = args.image.resolve(strict=True)
@@ -1116,8 +1127,8 @@ def launch(args, command, *, case=None):
                 'original Alertmanager policy missing')
     if getattr(args,'ntfy',False):
         require(case is not None and sha(commission) == case.binding['policySha256'] == args.ntfy_policy_sha256 and
-                not args.accept_disposable_qbt_notice and commission.splitlines()[3] == b'qbittorrent=accept-notice',
-                'original operator policy or selected dependency acceptance missing')
+                not args.accept_disposable_qbt_notice, 'original NTFY1 operator policy missing')
+        require_ntfy_notice_decision(image, work.parent, commission, case.image_sha)
     elif args.planka_notice is None:
         require(case is not None and not args.accept_disposable_qbt_notice and
                 case.binding.get('ownerOnlySitePolicySha256') == sha(b'owner-email\nowner-login\n') and
