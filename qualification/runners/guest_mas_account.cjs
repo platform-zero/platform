@@ -83,13 +83,19 @@ function returned(raw, state) {
 }
 // Arm before the last native issuer form in the nonmember's OWN previously verified
 // browser context. A KC OTP prompt, anonymous redirect or text on chat is not a denial.
-async function observeReturn(page, state, completeIssuer) {
+async function observeReturn(page, state, completeIssuer, expectedLink = null) {
   const [req] = await Promise.all([page.waitForRequest(req => req.isNavigationRequest() && req.method() === 'GET' &&
     req.frame() === page.mainFrame() && req.url().split('?')[0] === callback), completeIssuer()]);
   returned(req.url(), state);
   const prev = req.redirectedFrom();
   need(prev && prev.frame() === page.mainFrame() && prev.isNavigationRequest());
   const u = parsed(prev.url()); need((u.origin+u.pathname).startsWith(issuer+'/'));
+  if (expectedLink !== null) {
+    // Until the stock continuation is separately reviewed, accept only a
+    // direct main-frame GET from the one link released by original custody.
+    need(u.href===expectedLink && u.origin+u.pathname===issuer+'/login-actions/action-token' &&
+      one(u.searchParams,'client_id','matrix-mas') && prev.method()==='GET' && !prev.redirectedFrom());
+  }
   const response = await prev.response(); need(response && [302,303].includes(response.status()));
   const loc = await response.headerValue('location'); need(loc && new URL(loc,prev.url()).href === req.url());
 }

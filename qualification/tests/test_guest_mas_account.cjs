@@ -61,6 +61,20 @@ test('MAS refusal must follow a navigation callback for this issuer transaction,
   assert.throws(()=>a.upstreamState(request.replace('client_id=matrix-mas','client_id=wikijs')));
   page.url=()=>'https://auth.p0.home.arpa/';await assert.rejects(a.denialPage(page));
 });
+test('MAS mail return requires the original direct link and exact callback state',async()=>{
+  const cb=origin+'/upstream/callback/01HFVBY12TMNTYTBV8W921M5FA?state=exact&code=fixture';
+  const link='https://auth.p0.home.arpa/realms/p0v3/login-actions/action-token?client_id=matrix-mas&key=fixture';
+  const page={mainFrame:()=>42};
+  const req={url:()=>cb,method:()=>'GET',frame:()=>42,isNavigationRequest:()=>true};
+  const hop=(source=link, from=null, frame=42)=>({url:()=>source,frame:()=>frame,isNavigationRequest:()=>true,
+    method:()=>'GET',redirectedFrom:()=>from,response:async()=>({status:()=>302,headerValue:async()=>cb})});
+  page.waitForRequest=async pred=>{assert.ok(pred(req));return req;};
+  req.redirectedFrom=()=>hop();await a.observeReturn(page,'exact',async()=>{},link);
+  for(const rejected of [hop(link+'x'),hop(link,hop()),hop(link,null,43),hop(link.replace('action-token','required-action'))]){
+    req.redirectedFrom=()=>rejected;await assert.rejects(a.observeReturn(page,'exact',async()=>{},link));
+  }
+  req.redirectedFrom=()=>hop();await assert.rejects(a.observeReturn(page,'other',async()=>{},link));
+});
 test('interrupted enrollment cannot be repeated; reboot and restore cannot arm writes',async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mas-intent-'));try {
     const claim=a.reserveEnrollment(dir,'install','member-a',site.policySha256);

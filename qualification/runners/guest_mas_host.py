@@ -49,11 +49,31 @@ def save(p,data):
     finally:os.close(fd)
 
 
-def policy(owner_mail_record):
-    lines=owner_mail_record.split(b'\n',5)
-    need(lines[:5]==[b'P0-COMMISSION-V2',b'owner-login=labowner',b'owner-email=labowner@p0.invalid',b'qbittorrent=accept-notice',b'owner-mail=private-delivery'] and len(lines)==6 and
-         not re.search(rb'^(?:P0-COMMISSION-|[a-z][a-z0-9-]*=)',lines[-1],re.M))
-    return b'\n'.join([b'P0-COMMISSION-MAS1',*lines[1:5],*[f'mas-{r}={n}'.encode() for r,n in zip(ROLES,LOGINS)],lines[5]])
+POLICY_FILE = 'mas-policy.original'
+
+
+def policy(original):
+    """Validate the complete original profile; never rebuild policy or legal choice."""
+    need(type(original) is bytes and 0 < len(original) <= 49152)
+    head = b'\n'.join([b'P0-COMMISSION-MAS1',b'owner-login=labowner',b'owner-email=labowner@p0.invalid',
+        b'qbittorrent=not-accepted',b'owner-mail=private-delivery',*[f'mas-{r}={n}'.encode() for r,n in zip(ROLES,LOGINS)],b''])
+    terms = original.removeprefix(head)
+    need(original.startswith(head) and terms.strip() and terms.endswith(b'\n') and
+         not re.search(rb'^(?:P0-COMMISSION-|[A-Za-z0-9-]+=)',terms,re.M) and
+         all(c=='\n' or c.isprintable() and c not in '<>' for c in terms.decode('utf-8')))
+    return original
+
+
+def retain_policy(case, work, original):
+    """For the outer controller after first-use intent only, not a commission operation."""
+    case.unchanged()
+    need(work==case.root/'vm' and work.resolve(strict=True)==work and case.binding['case']==KEY and
+         case.index==0 and case.pending==case.records.get('first-use-intent.json') and
+         isinstance(case.pending,str) and re.fullmatch(H,case.pending))
+    intent=private(case.root/'first-use-intent.json')
+    need(sha(intent)==case.pending and json.loads(intent)=={'caseIntentSha256':case.records['case-intent.json'],'invocationId':case.id,'phase':'first-use'} and
+         sha(policy(original))==case.binding['policySha256'])
+    save(work/POLICY_FILE,original)
 
 
 def unpack(data,phase,binding):
@@ -73,7 +93,10 @@ def unpack(data,phase,binding):
 
 
 def gate(root):
-    b=json.loads(private(root.parent/'mas-gate.json'));need(b['case']==KEY and all(isinstance(b[k],str) and re.fullmatch(H,b[k]) for k in ('policySha256','imageSha256','manifestSha256','sourceClosureSha256','chromiumSha256')));return b
+    b=json.loads(private(root.parent/'mas-gate.json'))
+    need(b['case']==KEY and all(isinstance(b[k],str) and re.fullmatch(H,b[k]) for k in ('policySha256','imageSha256','manifestSha256','sourceClosureSha256','chromiumSha256')))
+    need(sha(policy(private(root.parent/POLICY_FILE)))==b['policySha256'])
+    return b
 
 
 def cookies(value):
@@ -86,10 +109,11 @@ def cookies(value):
 def worker(phase,root,payload,elf,module_path,browserpin):
     # Called inside the existing no-NIC child namespace, with store/relay authority
     # pinned by the v2 launcher. The only persistent files are owner-only custody.
-    identity=module('guest_keycloak_browser.py'); relay=module('guest_https_relay.py');mail=module('guest_owner_mail.py')
-    fixture=module('guest_mas_fixture.py');b=gate(root);need(b['chromiumSha256']==browserpin and root.is_absolute() and root.resolve()==root)
-    identity.bind_namespace();relay.admit_browser(elf,browserpin,module_path)
+    need(root.is_absolute() and root.resolve()==root and root.name=='mas' and root.parent.name=='vm')
+    b=gate(root);need(b['chromiumSha256']==browserpin)
     site,cas,initial=unpack(payload,phase,b);first=phase=='install';data=raw(site);sitefile=root.parent/'site-custody.json'
+    identity=module('guest_keycloak_browser.py'); relay=module('guest_https_relay.py'); mail=module('guest_owner_mail.py')
+    fixture=module('guest_mas_fixture.py');identity.bind_namespace();relay.admit_browser(elf,browserpin,module_path)
     if first:
         root.mkdir(mode=0o700);root.chmod(0o700);save(sitefile,data);original=None
     else:

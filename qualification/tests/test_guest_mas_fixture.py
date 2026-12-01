@@ -1,10 +1,13 @@
-"""Synthetic in-memory bindings; no mail, network, issuer or private files."""
+"""Offline bindings and synthetic policy files; no mail, network or issuer."""
 from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
 import runpy
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 mod = runpy.run_path(str(Path(__file__).resolve().parents[1]/'runners/guest_mas_fixture.py'))
 sha = lambda b: hashlib.sha256(b).hexdigest()
@@ -25,6 +28,39 @@ class MasFixture(unittest.TestCase):
     def project(self, policy=None, pin=None):
         raw = json.dumps(self.realm).encode()
         return mod['actors'](policy or self.policy,sha(policy or self.policy),raw,pin or sha(raw))
+
+    def test_worker_requires_the_original_mas1_policy_before_namespace_or_browser(self):
+        host = runpy.run_path(str(Path(__file__).resolve().parents[1]/'runners/guest_mas_host.py'))
+        raw, save, validate = (host[k] for k in ('raw','save','policy'))
+        original = (b'P0-COMMISSION-MAS1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+                    b'qbittorrent=not-accepted\nowner-mail=private-delivery\nmas-member-a=chatfirst\n'
+                    b'mas-member-b=chatsecond\nmas-nonmember=chatoutside\nOffline test only.\n')
+        self.assertIs(validate(original),original)
+        for changed in (original.replace(b'MAS1',b'V2'), original.replace(b'MAS1',b'ELEMENT1'),
+                        original.replace(b'not-accepted',b'accept-notice'), original.replace(b'chatoutside',b'chatfirst'),
+                        original+b'mas-member-b=foreign\n'):
+            with self.assertRaises(ValueError): validate(changed)
+        with tempfile.TemporaryDirectory() as d:
+            case=Path(d); vm=case/'vm'; vm.mkdir(mode=0o700); root=vm/'mas'
+            binding=dict(case=host['KEY'],policySha256=sha(original),imageSha256='1'*64,manifestSha256='2'*64,
+                         sourceClosureSha256='3'*64,chromiumSha256='4'*64)
+            save(vm/'mas-gate.json',raw(binding)); save(case/'first-use-intent.json',raw(dict(
+                caseIntentSha256='5'*64,invocationId='offline-id',phase='first-use')))
+            intent_pin=sha((case/'first-use-intent.json').read_bytes())
+            owner=SimpleNamespace(root=case,id='offline-id',binding=binding,index=0,pending=None,unchanged=lambda:None,
+                                  records={'first-use-intent.json':intent_pin,'case-intent.json':'5'*64})
+            with self.assertRaises(ValueError): host['retain_policy'](owner,vm,original)
+            worker=host['worker']
+            with patch.dict(worker.__globals__,module=lambda _:self.fail('worker import before custody admission')):
+                with self.assertRaises(FileNotFoundError):worker('install',root,b'fixture',None,None,binding['chromiumSha256'])
+                owner.pending=intent_pin;host['retain_policy'](owner,vm,original)
+                self.assertEqual(host['gate'](root),binding)
+                held=vm/host['POLICY_FILE'];self.assertEqual(held.read_bytes(),original)
+                with self.assertRaises(FileExistsError):host['retain_policy'](owner,vm,original)
+                held.write_bytes(original.replace(b'Offline',b'Foreign'))
+                for phase in ('install','reboot','restore'):
+                    with self.assertRaises(ValueError):worker(phase,root,b'fixture',None,None,binding['chromiumSha256'])
+                self.assertFalse(root.exists())
 
     def test_two_permitted_plus_distinct_upstream_only_not_setup_owner(self):
         r=self.project()

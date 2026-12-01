@@ -75,7 +75,7 @@ async function firstUse(page, phase, role, roster, custody, journalDir, policyPi
     claim('redeem-mail');
     const link = await custody.originalVerificationLink(role);
     need(action(link,'action-token') && new URL(link).searchParams.getAll('key').length === 1);
-    await masAccount.observeReturn(page,state,()=>page.goto(link,{waitUntil:'domcontentloaded'}));
+    await masAccount.observeReturn(page,state,()=>page.goto(link,{waitUntil:'domcontentloaded'}),link);
     if (role === 'nonmember') return await masAccount.denialPage(page);
     if (clientEntry) return; // Caller finishes the originating stock chat PKCE redirect, then reads MAS.
     // No generic Continue/Allow click, terms acceptance or second authorization. An
