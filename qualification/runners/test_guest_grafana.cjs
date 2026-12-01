@@ -2,7 +2,8 @@
 'use strict';
 // Offline predicates and one-use file controls only; never launch Chromium or a service.
 const test=require('node:test'), A=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const C=require('./guest_grafana_contract.cjs'),{gate}=require('./guest_grafana_gate.cjs'),{journal,grafanaPhase}=require('./guest_grafana_phase.cjs');
+const C=require('./guest_grafana_contract.cjs'),{gate}=require('./guest_grafana_gate.cjs'),{journal,grafanaPhase,mailReturn}=require('./guest_grafana_phase.cjs');
+const {enrollment}=require('./guest_seafile_identity.cjs');
 const site='ab763793-6428-4db3-bf6f-cdf918e17ec9', at=1735732800, value='1735732000.12', scrape='1735732792.317';
 const actors=Object.fromEntries(C.roles.map((r,i)=>[r,{login:'metric'+r,email:'metric'+r+'@p0.home.arpa',nativeId:i+3,orgId:1,
   nativePasswordSha256:C.sha(String(i).repeat(64)),subject:'10234567-abcd-4cde-b89a-12345678900'+i}]));
@@ -55,6 +56,27 @@ test('recovery permits only the original panel query, not another window or save
  for(const wrong of [{...query,to:String((at+60)*1000)},{...query,queries:[{...query.queries[0],expr:'up'}]}])A.equal(call(target,'POST','XHR',JSON.stringify(wrong)),false);
  A.throws(()=>g.done());
 });
+test('mail return accepts only the original GET link and at most one exact same-tab continuation',async()=>{
+ const main={}, setup=enrollment();setup.bindTab('original');setup.redeemed=()=>true;
+ const base=C.AUTH+'/realms/p0v3/login-actions/', link=base+'action-token?client_id=p0v3-edge&key=synthetic.only.fixture';
+ const continuation=base+'required-action?client_id=p0v3-edge&tab_id=original&client_data=fixture';
+ const callback=C.CALLBACK+'?state=bound&code=fixture';
+ const req=(url,to,prev=null,frame=main,method='GET')=>({url:()=>url,redirectedFrom:()=>prev,method:()=>method,
+   isNavigationRequest:()=>true,frame:()=>frame,response:async()=>({status:()=>302,headerValue:async n=>n==='location'?to:null})});
+ await mailReturn(req(callback,C.LOGIN,req(link,callback)),main,setup,link);
+ await mailReturn(req(callback,C.LOGIN,req(continuation,callback,req(link,continuation))),main,setup,link);
+ for(const bad of [
+   req(continuation,callback,req(link,continuation),{}),
+   req(continuation,callback,req(link,continuation),main,'POST'),
+   req(continuation,C.LOGIN,req(link,continuation)),
+   req(continuation.replace('original','other'),callback,req(link,continuation)),
+   req(continuation,callback,req(continuation,continuation,req(link,continuation))),
+   req(link,callback,req(link,link)),
+   req(link,C.LOGIN),
+ ])await A.rejects(mailReturn(req(callback,C.LOGIN,bad),main,setup,link));
+ await A.rejects(mailReturn(req(callback,C.LOGIN,req(link,callback)),main,{...setup,redeemed:()=>false},link));
+});
+
 test('exclusive fsynced install intent survives a lost acknowledgement',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'gf-audit-'));try{for(const phase of ['reboot','restore'])A.throws(()=>journal(root,phase,'content'));
  const j=journal(root,'install','content');A.throws(()=>j.spend('create-dashboard',b));j.spend('enroll-maintainer',b);j.close();A.throws(()=>journal(root,'install','content'));

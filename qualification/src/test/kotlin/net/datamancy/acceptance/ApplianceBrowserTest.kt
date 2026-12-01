@@ -70,6 +70,8 @@ class ApplianceBrowserTest {
         val row = Coverage.applianceBrowser(full, id)
         val legacy = full.cases.single { it.evidenceKey() == id }
         assertEquals("https://grafana.p0.home.arpa/", row.url)
+        assertEquals("runners/guest_grafana_case.py", row.adapter)
+        assertEquals("runners/grafana-browser.py", legacy.adapter)
         assertEquals("https://grafana.datamancy.net/", legacy.url)
         assertTrue(Coverage.helperGaps(row, manifest.parent.parent).isEmpty())
         assertFails { Coverage.applianceBrowser(full.copy(applianceCases = listOf(legacy)), id) }

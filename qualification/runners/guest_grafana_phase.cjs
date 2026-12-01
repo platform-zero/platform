@@ -24,6 +24,20 @@ async function returned(page,finish){const [response]=await Promise.all([page.wa
   r.request().isNavigationRequest() && r.frame()===page.mainFrame() && r.request().redirectedFrom()?.url().startsWith(C.CALLBACK+'?')),finish()]);
   const cb=response.request().redirectedFrom(),r=await cb.response();need(response.status()===200 && cb.method()==='GET' &&
     [302,303,307].includes(r.status()) && await r.headerValue('location')===C.LOGIN);await page.waitForURL(C.LOGIN);return cb;}
+async function mailReturn(cb,main,setup,link){
+  let redemption=cb.redirectedFrom(), target=cb.url();
+  const redirect=async(request,destination)=>{
+    need(request?.method()==='GET' && request.isNavigationRequest() && request.frame()===main);
+    const response=await request.response();
+    need([302,303,307].includes(response?.status()) && await response.headerValue('location')===destination);
+  };
+  // The enrollment gate already restricts this to one same-tab native continuation.
+  if(redemption && setup.continuation(redemption.url())){
+    await redirect(redemption,target);target=redemption.url();redemption=redemption.redirectedFrom();
+  }
+  need(redemption?.url()===link && !redemption.redirectedFrom() && setup.redeemed());
+  await redirect(redemption,target);
+}
 async function edge(page,g,actor,grant,setup,expectedPin=null){await loginScreen(page,C.LOGIN);
   const pass=await grant(setup?'temporary-password':'enrolled-password');need(C.hex(pass) &&
     (setup ? expectedPin===null : C.hex(expectedPin) && C.sha(pass)===expectedPin));
@@ -49,8 +63,7 @@ async function edge(page,g,actor,grant,setup,expectedPin=null){await loginScreen
   const text=await page.locator('p.instruction').allInnerTexts();need(text.some(t=>t.split(/[\s,;]+/).some(w=>w.replace(/\.$/,'')===actor.email)));
   // Host validates the one original message, recipient and subject before releasing the link.
   const link=await grant('redeem-mail');setup.link(link);const cb=await returned(page,()=>page.goto(link,{waitUntil:'domcontentloaded'}));
-  const redemption=cb.redirectedFrom();need(redemption?.url()===link && !redemption.redirectedFrom() &&
-    [302,303,307].includes((await redemption.response()).status()) && setup.redeemed());
+  await mailReturn(cb,page.mainFrame(),setup,link);
   await gateway(page,g,actor);return completed;
 }
 async function localJSON(page,p,body=null){need(new URL(page.url()).origin===C.APP);
@@ -112,4 +125,4 @@ async function grafanaPhase({browser,phase,site,actors,original,originalPin,jour
     const oracle={binding:b,uid:m.uid,id,datasourceId,dashboardSha256,issuerPins,history};need(browser.contexts().length===0 && (first || C.pin(oracle)===originalPin));
     return oracle; // private v2 host pipe only; never a qualification result
   }catch(_){throw Error('grafana-'+stage);}finally{log?.close();}}
-module.exports={origins,grafanaPhase,journal};
+module.exports={origins,grafanaPhase,journal,mailReturn};

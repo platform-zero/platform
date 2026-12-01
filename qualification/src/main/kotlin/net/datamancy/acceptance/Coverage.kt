@@ -98,7 +98,7 @@ object Coverage {
         if (key in setOf("prometheus--workflow--web--browser", "grafana--workflow--web--browser")) {
             val prometheus = key.startsWith("prometheus--")
             val service = if (prometheus) "prometheus" else "grafana"
-            val adapter = if (prometheus) "guest_prometheus_case.py" else "grafana-browser.py"
+            val adapter = "guest_${service}_case.py"
             val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py",
                 "guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_searxng.cjs") +
                 listOf("ui", "contract", "identity", "phase").map { "guest_seafile_$it.cjs" } +

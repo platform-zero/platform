@@ -402,7 +402,7 @@ def appliance_browser(args):
     require(doc['schemaVersion'] == 2 and len(rows) == 1, 'Missing or ambiguous browser case')
     row = rows[0]
     base = {'browser-workflow', 'browser-authorization-denial'}
-    adapter = 'guest_prometheus_case.py' if prometheus else service + '-browser.py'
+    adapter = f'guest_{service}_case.py' if prometheus or grafana else service + '-browser.py'
     origin = {'wikijs': 'https://wiki.p0.home.arpa/', 'prometheus': 'https://prometheus.p0.home.arpa/', 'grafana': 'https://grafana.p0.home.arpa/'}.get(service, f'https://{selector}.datamancy.net/')
     require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'] == 'runners/' + adapter and
             row['url'] == origin and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and

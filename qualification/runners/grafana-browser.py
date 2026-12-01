@@ -315,16 +315,8 @@ def execute(request, browser_factory=None):
                           'grafana-original-browser.json': digest}}
 
 
-def execute_appliance_browser(binding, row, paths, verify, save, check_only):
-    # No legacy QClient predecessor or live execution in the appliance review path.
-    import runpy
-    require(binding['case'] == 'grafana--workflow--web--browser' and
-            row['adapter'] == 'runners/grafana-browser.py' and row['url'] == 'https://grafana.p0.home.arpa/',
-            'Foreign appliance selection')
-    require(check_only is True, 'Grafana live admission held')
-    actors = runpy.run_path(str(Path(__file__).with_name('guest_grafana_policy.py')))['actors']
-    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](
-        binding, row, paths, verify, save, check_only, grafana_actors=actors)
+def execute_appliance_browser(*args):
+    raise ValueError('Legacy Grafana adapter cannot select an appliance run')
 
 
 def main():

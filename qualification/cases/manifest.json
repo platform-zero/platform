@@ -4,7 +4,7 @@
     {
       "serviceId": "grafana", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
       "action": "Original Editor creates a dashboard over the original local sample; distinct Viewer reads it and is refused creation. Recovery reads the same dashboard and sample.",
-      "runner": "scripts/qualified-runner.py", "adapter": "runners/grafana-browser.py",
+      "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_grafana_case.py",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": ["runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
         "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_searxng.cjs",
