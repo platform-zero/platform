@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '56085fbfdd1b09412458db43c47e573cf1824788abb3b7c3b49bf364e21eb7d9',
+    'test-private-browser-transport.py': '9528c9ca8a49e5e0400d841c7660600bd2cab41cbca9c70b41c76d7be964485b',
     'tests/private-browser-transport.sh': 'f07fd8f7388d09078624892f5683ca3b0e37e4834292d70b893a1616406edc3b',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -38,12 +38,14 @@ PROMETHEUS = 'prometheus--workflow--web--browser'
 GRAFANA = 'grafana--workflow--web--browser'
 QBT = 'qbittorrent--workflow--web--browser'
 ERP = 'erpnext--workflow--web--browser'
+MAS = 'matrix-authentication-service--workflow--web--browser'
+MAS_REVIEW_IMAGE = '31b045fcc1ca4039cd1ca9046c8bb02ac2913d7b20f2db95c0350820e0bd4ad7'  # offline only
 QBT_ACTOR_SHA = '20835271402963e5fc919f06af938f5a817121df4e0a5db6dbe24d3e405cfb6d'
 # Offline review candidate only. This pin confers no live admission.
 GRAFANA_REVIEW_IMAGE = '2e58a313cc8e646dbec85684ab9227e83a4043705f15cc3c071cbc69a80f4ca2'
 # No admitted image/compiled route pair. No environment or command line override.
 NTFY_REVIEWED_ROUTES = {}
-ORIGINS = {ERP: 'https://erp.p0.home.arpa/', QBT: 'https://qbittorrent.p0.home.arpa/', GRAFANA: 'https://grafana.p0.home.arpa/', PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ORIGINS = {MAS: 'https://matrix-auth.p0.home.arpa/', ERP: 'https://erp.p0.home.arpa/', QBT: 'https://qbittorrent.p0.home.arpa/', GRAFANA: 'https://grafana.p0.home.arpa/', PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -287,6 +289,7 @@ def scoped_review_policy(path, case, grafana_actors=None):
         PROMETHEUS: ('PROMETHEUS-V1', 'owner-mail=private-delivery'),
         QBT: ('QBITTORRENT1', 'owner-mail=private-delivery\nqbt-fixture=temporary-private-original-v1'),
         ERP: ('ERP1', 'owner-mail=private-delivery'),
+        MAS: ('MAS1', 'owner-mail=private-delivery\nmas-member-a=chatfirst\nmas-member-b=chatsecond\nmas-nonmember=chatoutside'),
     }
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         st = os.fstat(stream.fileno())
@@ -317,11 +320,13 @@ def scoped_review_policy(path, case, grafana_actors=None):
 def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actors=None):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
-    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent', ERP: 'ERPNext'}.get(binding['case'])
+    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent', ERP: 'ERPNext', MAS: 'MAS'}.get(binding['case'])
     if scoped_review:
         admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
     if binding['case'] == GRAFANA:
         admission(binding['imageSha256'] == GRAFANA_REVIEW_IMAGE, 'Grafana roster review image')
+    if binding['case'] == MAS:
+        admission(binding['imageSha256'] == MAS_REVIEW_IMAGE, 'MAS1 offline review image')
     search = binding['case'] == SEARXNG
     seafile = binding['case'] == SEAFILE
     if seafile:
@@ -380,6 +385,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
             tr['qbittorrent_review_site_policy'](image, root.parent)
         elif binding['case'] == ERP:
             tr['erpnext_review_site_policy'](image, root.parent)
+        elif binding['case'] == MAS:
+            tr['mas_review_site_policy'](image, root.parent)
         else:
             tr['owner_only_site_policy'](image, root.parent)
         verify()

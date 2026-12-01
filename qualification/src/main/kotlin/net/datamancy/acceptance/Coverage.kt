@@ -113,6 +113,19 @@ object Coverage {
                     it.restoreAssertions == required.restoreAssertions && it.runnerFiles.containsAll(helpers.map { name -> "runners/$name" }))
             }
         }
+        if (key == "matrix-authentication-service--workflow--web--browser") {
+            val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py",
+                "guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_mas_host.py",
+                "guest_mas_fixture.py", "guest_mas_links.sh") +
+                listOf("driver", "phase", "account", "enrollment").map { "guest_mas_$it.cjs" }
+            val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+            return manifest.applianceCases.single { it.evidenceKey() == key }.also {
+                require(it.journeyKey() == required.key && it.runner == "scripts/qualified-runner.py" &&
+                    it.adapter == "runners/guest_mas_case.py" && it.url == "https://matrix-auth.p0.home.arpa/" &&
+                    it.implementedPhases == ExecutionPhase.entries.toSet() && it.assertions == required.installAssertions &&
+                    it.restoreAssertions == required.restoreAssertions && it.runnerFiles.containsAll(helpers.map { name -> "runners/$name" }))
+            }
+        }
         if (key == "erpnext--workflow--web--browser") {
             val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py",
                 "guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_searxng.cjs",

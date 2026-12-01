@@ -376,13 +376,15 @@ def appliance_browser(args):
                 'grafana--workflow--web--browser': ('grafana', 'grafana'),
                 'qbittorrent--workflow--web--browser': ('qbittorrent', 'qbittorrent'),
                 'erpnext--workflow--web--browser': ('erpnext', 'erp'),
+                'matrix-authentication-service--workflow--web--browser': ('matrix-authentication-service', 'matrix-auth'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
     native_review = key in ('forgejo--workflow--web--browser', 'sogo--workflow--web--browser')
     prometheus = key == 'prometheus--workflow--web--browser'
     grafana = key == 'grafana--workflow--web--browser'
     qbt = key == 'qbittorrent--workflow--web--browser'
     erp = key == 'erpnext--workflow--web--browser'
-    dedicated = prometheus or grafana or qbt or erp
+    mas = key == 'matrix-authentication-service--workflow--web--browser'
+    dedicated = prometheus or grafana or qbt or erp or mas
     require(not (native_review or dedicated) or mode == '--check-appliance-browser', 'Scoped browser live admission held')
     owner_only = notice == '-'
     files_v4 = key == 'seafile--workflow--web--browser'
@@ -407,7 +409,7 @@ def appliance_browser(args):
     require(doc['schemaVersion'] == 2 and len(rows) == 1, 'Missing or ambiguous browser case')
     row = rows[0]
     base = {'browser-workflow', 'browser-authorization-denial'}
-    adapter = f'guest_{service}_case.py' if dedicated else service + '-browser.py'
+    adapter = 'guest_mas_case.py' if mas else f'guest_{service}_case.py' if dedicated else service + '-browser.py'
     origin = f'https://{selector}.p0.home.arpa/' if dedicated else (
         'https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/')
     require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'] == 'runners/' + adapter and
@@ -437,6 +439,10 @@ def appliance_browser(args):
                     'guest_grafana_supervisor.py','guest_grafana_policy.py','guest_grafana_host.py'] + [
             'guest_seafile_' + n + '.cjs' for n in ('ui','contract','identity','phase')] + [
             'guest_grafana_' + n + '.cjs' for n in ('driver','contract','phase','gate')]
+    if mas:
+        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_mas_host.py',
+                    'guest_mas_fixture.py','guest_mas_links.sh'] + [
+                        'guest_mas_' + n + '.cjs' for n in ('driver','phase','account','enrollment')]
     if erp:
         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
                     'guest_erpnext_host.py','guest_erpnext_worker.py'] + [

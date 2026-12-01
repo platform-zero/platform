@@ -1,12 +1,18 @@
 # MAS — ready for shared source review; live admission held
 
-**Current disposition.** The service worker, browser driver and controls are committed in this lane. The shared v2 binding, disposable-only product wiring and commissioning are **proposed, not integrated**. The offline lifecycle ran against a temporary source copy, not a VM. There is no appliance receipt, login result, connectivity result or chat/call qualification here.
+**Current disposition.** The MAS1 compiler/commissioning and a dedicated v2 check-only selector are integrated. The service worker and browser driver exist in source, but shared private phase transport is not integrated. Historical offline lifecycle controls used a temporary source copy, not a VM. There is no appliance receipt, login result, connectivity result or chat/call qualification here.
 
 ### Compiled peer network — no live admission
 
 `release/p0-qual-mas-peer.json` opts into the reciprocal private network and the fresh `MAS1` roster without changing the default selection. The candidate includes Element as the configured client (ten fragments, 22 services, twelve initializers). Read-only UEFI QCOW2 SHA-256 `31b045fcc1ca4039cd1ca9046c8bb02ac2913d7b20f2db95c0350820e0bd4ad7`. Only `mas` and `synapse` join its internal network. The compiled recipes bind registration for two people to their exact issuer subjects; all three start unverified and ungrouped, and the upstream-only visitor is not in the MAS registration list. Normal media refuse this policy; chat media require it. Mapped commissioning and recovery-render controls passed. This is not a live connectivity, authorization, Element or login result. Actual callback/mail handling and v2 transport integration, independent image review and a real lifecycle remain open. No MAS VM or site was started.
 
-### Reproduce the proposed entry
+### Current v2 source-only check
+
+The dedicated appliance row uses `guest_mas_case.py` and `https://matrix-auth.p0.home.arpa/`; no legacy manifest entry was changed. The candidate SHA above is permitted for **offline review only**. The selector checks the original explicit nonacceptance `MAS1` with the phase worker's three fixed, distinct names, full source closure, and the scoped media marker and OCI config pin. Kotlin, Python, adapter and launcher refuse live dispatch. Eight mapped review controls, four fixture controls and five Node checks passed with media I/O modeled; the held media was not opened. ELEMENT1, repeated/foreign identities, consent flags and self-consistently hashed foreign media are refused. No policy or case was written.
+
+Before integrating phase transport, replace its historical `policy()` synthesis with preservation of the original MAS1 bytes, review the actual state-bound private verification callback and TLS/relay, and allocate noncolliding opcodes: the draft `K`, `Y` and `J` already belong to Forgejo or Alertmanager. Do not weaken any other routing or verification controls or infer live approval from this check.
+
+### Historical proposal controls
 
 From this checkout as its unprivileged owner: `python3 -B qualification/tests/check_mas_proposals.py`. It applies `matrix-authentication-service-{peer,roster,verification,selector,entry}.patch` in that order under `proposals/` to copies of the shared sources at **`f1deca3`**, installs the service sources there and removes the copy on exit. It uses existing cached Kotlin jars, Python, Perl and Node; no Gradle build, network, namespace setup, real browser, guest or site. The held-image execute path must refuse **before creating a case**, and the check-only path must leave no case. Only the offline interpreter substitutes a synthetic image for the empty `MAS_REVIEWED_IMAGES` and substitutes external I/O.
 
