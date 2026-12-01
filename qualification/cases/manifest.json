@@ -2,6 +2,20 @@
   "schemaVersion": 2,
   "applianceCases": [
     {
+      "serviceId": "element", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
+      "action": "Use stock Element with two original members and a signed-in room nonmember; recover the original encrypted event with the original keys.",
+      "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_element_case.py",
+      "implementedPhases": ["INSTALL", "RESTORE"],
+      "runnerFiles": ["runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
+        "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs",
+        "runners/guest_mas_fixture.py", "runners/guest_mas_links.sh", "runners/guest_mas_account.cjs", "runners/guest_mas_enrollment.cjs",
+        "runners/guest_element_host.py", "runners/guest_element_driver.cjs", "runners/guest_element_login.cjs",
+        "runners/guest_element_phase.cjs", "runners/guest_element_ui.cjs", "runners/guest_element_contract.cjs", "runners/guest_element_writes.cjs"],
+      "assertions": ["browser-workflow", "browser-authorization-denial"],
+      "restoreAssertions": ["browser-workflow", "browser-authorization-denial", "source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"],
+      "url": "https://chat.p0.home.arpa/"
+    },
+    {
       "serviceId": "matrix-authentication-service", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
       "action": "Read the original pair of MAS accounts and sessions and observe a distinct issuer-authenticated nonmember refusal; recovery reads the same records.",
       "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_mas_case.py",

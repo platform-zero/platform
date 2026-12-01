@@ -1340,6 +1340,11 @@ def mas_review_site_policy(image, scratch):
     return _image_site_policy(image, scratch, review='matrix-authentication-service')
 
 
+def element_review_site_policy(image, scratch):
+    """Offline check of the chat-only ELEMENT1 capability."""
+    return _image_site_policy(image, scratch, review='element')
+
+
 def _image_site_policy(image, scratch, *, seafile=False, review=None):
     """Read selected policy from canonical live media, without booting or mounting it."""
     info = standalone_image(image)
@@ -1383,6 +1388,7 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None):
                 'qbittorrent': (b'qbt-legal\nqbt-private-peer\n', b'd4f0b8622da58717c2baa61cc05e3d597b72032121a2cba9af29f0e334461346'),
                 'erpnext': (b'erp-roster\n', b'4f81a4ebc448bd8a33890190146b5fe84b24ab5d9ad191793ec83f5e4ca0b78e'),
                 'matrix-authentication-service': (b'mas-roster\n', b'ccb3b6b88c4f0218f26bfcbb6b6ed4311045e093b535ee6c192d64da0293f46e'),
+                'element': (b'element-roster\n', b'c1bbbfe33653e37530c2bfdae0d9c10f4c99441c310131106e7c2882f849915d'),
             }[review]
             require(data == b'owner-email\nowner-login\n' + fields, 'missing exact scoped site policy')
             inventory = quiet(['unsquashfs','-cat',squash,'usr/share/p0/images.tsv'],
@@ -1409,9 +1415,9 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
-    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus','grafana','qbittorrent','erpnext','mas')) and
+    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus','grafana','qbittorrent','erpnext','mas','element')) and
             (case is None or case.binding['case'] not in ('grafana--workflow--web--browser','qbittorrent--workflow--web--browser',
-               'erpnext--workflow--web--browser','matrix-authentication-service--workflow--web--browser')), 'Scoped browser live admission held')
+               'erpnext--workflow--web--browser','matrix-authentication-service--workflow--web--browser','element--workflow--web--browser')), 'Scoped browser live admission held')
     image = args.image.resolve(strict=True)
     work = args.run.parent.resolve(strict=True) / args.run.name
     browser = args.browser.resolve(strict=True)

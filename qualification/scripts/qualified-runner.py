@@ -377,6 +377,7 @@ def appliance_browser(args):
                 'qbittorrent--workflow--web--browser': ('qbittorrent', 'qbittorrent'),
                 'erpnext--workflow--web--browser': ('erpnext', 'erp'),
                 'matrix-authentication-service--workflow--web--browser': ('matrix-authentication-service', 'matrix-auth'),
+                'element--workflow--web--browser': ('element', 'chat'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
     native_review = key in ('forgejo--workflow--web--browser', 'sogo--workflow--web--browser')
     prometheus = key == 'prometheus--workflow--web--browser'
@@ -384,7 +385,8 @@ def appliance_browser(args):
     qbt = key == 'qbittorrent--workflow--web--browser'
     erp = key == 'erpnext--workflow--web--browser'
     mas = key == 'matrix-authentication-service--workflow--web--browser'
-    dedicated = prometheus or grafana or qbt or erp or mas
+    element = key == 'element--workflow--web--browser'
+    dedicated = prometheus or grafana or qbt or erp or mas or element
     require(not (native_review or dedicated) or mode == '--check-appliance-browser', 'Scoped browser live admission held')
     owner_only = notice == '-'
     files_v4 = key == 'seafile--workflow--web--browser'
@@ -439,6 +441,10 @@ def appliance_browser(args):
                     'guest_grafana_supervisor.py','guest_grafana_policy.py','guest_grafana_host.py'] + [
             'guest_seafile_' + n + '.cjs' for n in ('ui','contract','identity','phase')] + [
             'guest_grafana_' + n + '.cjs' for n in ('driver','contract','phase','gate')]
+    if element:
+        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_mas_fixture.py',
+                    'guest_mas_links.sh','guest_mas_account.cjs','guest_mas_enrollment.cjs','guest_element_host.py'] + [
+                        'guest_element_' + n + '.cjs' for n in ('driver','login','phase','ui','contract','writes')]
     if mas:
         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_mas_host.py',
                     'guest_mas_fixture.py','guest_mas_links.sh'] + [

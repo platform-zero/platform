@@ -84,6 +84,22 @@ class ApplianceBrowserTest {
         assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
     }
 
+    @Test fun `Element review selects distinct room workflow and cannot launch`() {
+        val id = "element--workflow--web--browser"
+        val full = Coverage.manifest(manifest)
+        val row = Coverage.applianceBrowser(full, id)
+        assertEquals("runners/guest_element_case.py", row.adapter)
+        assertEquals("https://chat.p0.home.arpa/", row.url)
+        assertEquals("https://chat.datamancy.net/", full.cases.single { it.evidenceKey() == id }.url)
+        assertTrue(Coverage.helperGaps(row, manifest.parent.parent).isEmpty())
+        assertFails { Coverage.applianceBrowser(full.copy(applianceCases = listOf(row.copy(
+            runnerFiles = row.runnerFiles - "runners/guest_element_writes.cjs"))), id) }
+        val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/policy")
+        assertEquals(listOf("--check-appliance-browser", id),
+            QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args + "--no-effects").subList(3, 5))
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
+    }
+
     @Test fun `MAS review is private and cannot select legacy or Element`() {
         val id = "matrix-authentication-service--workflow--web--browser"
         val full = Coverage.manifest(manifest)

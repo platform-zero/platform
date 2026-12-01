@@ -41,6 +41,11 @@ class Review(unittest.TestCase):
             b'forgejo-roster=owner-collaborator-nonmember',
             b'owner-mail=private-delivery\ngrafana-maintainer=grafanaeditor\ngrafana-viewer=grafanareader'))
 
+    def test_element_review_requires_its_own_profile_and_no_effects(self):
+        self.review('element', 'Element', POLICY.replace(b'FORGEJO1',b'ELEMENT1').replace(
+            b'forgejo-roster=owner-collaborator-nonmember', b'owner-mail=private-delivery\n'
+            b'element-member-a=chalkcreator\nelement-member-b=chalkmember\nelement-nonmember=chalkvisitor'))
+
     def test_mas_review_accepts_only_mas1_and_no_effects(self):
         self.review('matrix-authentication-service', 'MAS', POLICY.replace(b'FORGEJO1', b'MAS1').replace(
             b'forgejo-roster=owner-collaborator-nonmember',
@@ -95,11 +100,11 @@ class Review(unittest.TestCase):
                 row, = (r for r in doc['applianceCases'] if r['adapter'] == 'runners/guest_prometheus_case.py')
                 legacy, = (r for r in doc['cases'] if r['adapter'] == 'runners/prometheus-browser.py')
                 self.assertEqual(legacy['url'], 'https://metrics.datamancy.net/')
-            elif service in ('grafana','qbittorrent','erpnext','matrix-authentication-service'):
+            elif service in ('grafana','qbittorrent','erpnext','matrix-authentication-service','element'):
                 row, = (r for r in doc['applianceCases'] if r['serviceId'] == service)
                 legacy, = (r for r in doc['cases'] if r['adapter'] == f'runners/{service}-browser.py')
                 hostname = {'grafana':'grafana','qbittorrent':'torrents','erpnext':'erp',
-                            'matrix-authentication-service':'login'}[service]
+                            'matrix-authentication-service':'login','element':'chat'}[service]
                 self.assertEqual(legacy['url'], f'https://{hostname}.datamancy.net/')
             else:
                 row, = (r for r in doc['cases'] if r['adapter'] == f'runners/{service}-browser.py')
@@ -119,6 +124,8 @@ class Review(unittest.TestCase):
                         doc['execute'].__globals__['GRAFANA_REVIEW_IMAGE'] = sha(b'fixture')
                     if service == 'matrix-authentication-service':
                         doc['execute'].__globals__['MAS_REVIEW_IMAGE'] = sha(b'fixture')
+                    if service == 'element':
+                        doc['execute'].__globals__['ELEMENT_REVIEW_IMAGE'] = sha(b'fixture')
                 if Path(path).name == 'test-private-browser-transport.py':
                     def readback(medium, scratch):
                         self.assertEqual((medium, scratch), (image, top))
@@ -136,10 +143,13 @@ class Review(unittest.TestCase):
                     def mas_readback(medium, scratch):
                         self.assertEqual(service, 'matrix-authentication-service')
                         readback(medium, scratch)
-                    dedicated = ('qbittorrent','erpnext','matrix-authentication-service')
+                    def element_readback(medium, scratch):
+                        self.assertEqual(service, 'element')
+                        readback(medium, scratch)
+                    dedicated = ('qbittorrent','erpnext','matrix-authentication-service','element')
                     doc.update(owner_only_site_policy=readback if service not in dedicated else no_launch,
                                qbittorrent_review_site_policy=qbt_readback, erpnext_review_site_policy=erp_readback,
-                               mas_review_site_policy=mas_readback, launch=no_launch)
+                               mas_review_site_policy=mas_readback, element_review_site_policy=element_readback, launch=no_launch)
                 return doc
 
             with patch.object(runpy, 'run_path', source), patch.object(shutil, 'disk_usage', return_value=SimpleNamespace(free=1<<40)):
@@ -151,20 +161,24 @@ class Review(unittest.TestCase):
                                    ('--execute-appliance-browser', '--accept-disposable-qbt-notice'),
                                    ('--check-appliance-browser', '--accept-disposable-qbt-notice')):
                     with self.assertRaises(ValueError): entry([mode, *args, flag])
-                if service in ('grafana','matrix-authentication-service'):
+                if service in ('grafana','matrix-authentication-service','element'):
                     # An immutable, self-consistently hashed but non-candidate medium is not enough.
                     image.chmod(0o600); image.write_bytes(b'foreign'); image.chmod(0o400)
                     foreign = [*args]; foreign[4] = sha(b'foreign')
                     with contextlib.redirect_stderr(io.StringIO()) as refusal:
                         with self.assertRaises(ValueError):
                             entry(['--check-appliance-browser', *foreign, '--no-effects'])
-                    expected = 'Grafana roster review image' if service=='grafana' else 'MAS1 offline review image'
+                    expected = {'grafana':'Grafana roster review image','matrix-authentication-service':'MAS1 offline review image',
+                                'element':'ELEMENT1 offline review image'}[service]
                     self.assertIn(expected, refusal.getvalue())
                     image.chmod(0o600); image.write_bytes(b'fixture'); image.chmod(0o400)
                 bad_pin = [*args]; bad_pin[2] = '0'*64
                 with self.assertRaises(ValueError): entry(['--check-appliance-browser', *bad_pin, '--no-effects'])
                 bad_policies = [original.replace(b'not-accepted', b'accept-notice'), original+b'owner-mail=private-delivery\n',
                                 b'P0-COMMISSION-V1\n'+original.split(b'\n',1)[1]]
+                if service == 'element':
+                    bad_policies += [original.replace(b'ELEMENT1',b'MAS1'), original.replace(b'chalkvisitor',b'chalkmember'),
+                                     original.replace(b'element-nonmember=',b'mas-nonmember=')]
                 if service == 'matrix-authentication-service':
                     bad_policies += [original.replace(b'MAS1',b'ELEMENT1'), original.replace(b'chatoutside',b'chatfirst'),
                                      original.replace(b'chatoutside',b'foreignactor')]
