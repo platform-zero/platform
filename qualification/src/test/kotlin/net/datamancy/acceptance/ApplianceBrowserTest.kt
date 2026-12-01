@@ -32,6 +32,20 @@ class ApplianceBrowserTest {
             assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(bad)), search) }
     }
 
+    @Test fun `Forgejo binds its native guest source closure for review only`() {
+        val id = "forgejo--workflow--web--browser"
+        val full = Coverage.manifest(manifest)
+        val row = Coverage.applianceBrowser(full, id)
+        assertEquals("runners/forgejo-browser.py", row.adapter)
+        assertTrue(Coverage.helperGaps(row, manifest.parent.parent).isEmpty())
+        assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(row.copy(runnerFiles = row.runnerFiles - "runners/guest_forgejo_worker.py"))), id) }
+        val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/policy")
+        val command = QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args + "--no-effects")
+        assertEquals(listOf("--check-appliance-browser", id), command.subList(3, 5))
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args.dropLast(1) + listOf("-", "--no-effects")) }
+    }
+
     @Test fun `ntfy selects shipped reader and accepts only the original policy authority`() {
         val full = Coverage.manifest(manifest)
         val id = "ntfy--workflow--web--browser"

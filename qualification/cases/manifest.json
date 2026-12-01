@@ -1014,7 +1014,10 @@
       "adapter": "runners/forgejo-browser.py",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": [
-        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py"
+        "cases/official-clients.json", "runners/a09_business.py", "runners/provider_native.py",
+        "runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py", "runners/guest_owner_mail.py",
+        "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_forgejo_worker.py",
+        "runners/guest_forgejo_driver.cjs", "runners/guest_forgejo_contract.cjs", "runners/guest_forgejo_phase.cjs", "runners/guest_forgejo_ui.cjs"
       ],
       "journey": "workflow",
       "variant": "BROWSER",

@@ -370,7 +370,10 @@ def appliance_browser(args):
     selected = {'alertmanager--workflow--web--browser': ('alertmanager', 'alerts'), 'ntfy--workflow--web--browser': ('ntfy','ntfy'), 'keycloak--workflow--web--browser': ('keycloak', 'auth'),
                 'searxng--workflow--web--browser': ('searxng', 'search'),
                 'seafile--workflow--web--browser': ('seafile', 'files'),
+                'forgejo--workflow--web--browser': ('forgejo', 'forgejo'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
+    forgejo = key == 'forgejo--workflow--web--browser'
+    require(not forgejo or mode == '--check-appliance-browser', 'Forgejo live admission held')
     owner_only = notice == '-'
     files_v4 = key == 'seafile--workflow--web--browser'
     require(key in selected and (not files_v4 or owner_only) and mode in ('--check-appliance-browser', '--execute-appliance-browser') and
@@ -401,6 +404,9 @@ def appliance_browser(args):
     helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
     if service=='ntfy':
         helpers+=['guest_ntfy_'+s+'.cjs' for s in ('context','driver','edge','identity','oracle','phase','publish','records','routes')]+['guest_ntfy_host.py','guest_https_relay.py','guest_multi_origin.cjs','guest_owner_mail.py','guest_searxng.cjs']
+    if forgejo:
+        helpers += ['guest_owner_mail.py', 'guest_https_relay.py', 'guest_multi_origin.cjs', 'guest_forgejo_worker.py'] + [
+            'guest_forgejo_' + name + '.cjs' for name in ('driver', 'contract', 'phase', 'ui')]
     if service == 'alertmanager':
         helpers += ['guest_alertmanager_native.sh','guest_alertmanager_host.py','guest_alertmanager_driver.cjs','guest_alertmanager_phase.cjs','guest_alertmanager_contract.cjs','guest_multi_origin.cjs','guest_searxng.cjs','guest_owner_mail.py','guest_https_relay.py']
     if service == 'wikijs':

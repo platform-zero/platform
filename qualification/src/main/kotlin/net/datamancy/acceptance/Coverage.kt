@@ -110,6 +110,7 @@ object Coverage {
             "alertmanager--workflow--web--browser" -> "alertmanager-browser" to "alerts"
             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
             "seafile--workflow--web--browser" -> "seafile-browser" to "files"
+            "forgejo--workflow--web--browser" -> "forgejo-browser" to "forgejo"
             else -> error("Unsupported appliance browser definition")
         }
         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
@@ -118,6 +119,8 @@ object Coverage {
             else if (adapter == "seafile-browser") setOf("guest_seafile_host.py", "guest_seafile_identity.py", "guest_https_relay.py",
                 "guest_multi_origin.cjs", "guest_owner_mail.py", "guest_searxng.cjs") +
                 listOf("identity", "contract", "driver", "journal", "phase", "ui").map { "guest_seafile_$it.cjs" }
+            else if (adapter == "forgejo-browser") setOf("guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_forgejo_worker.py") +
+                listOf("driver", "contract", "phase", "ui").map { "guest_forgejo_$it.cjs" }
             else if (adapter == "ntfy-browser") setOf("guest_ntfy_host.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_owner_mail.py", "guest_searxng.cjs") +
                 listOf("context", "driver", "edge", "identity", "oracle", "phase", "publish", "records", "routes").map { "guest_ntfy_$it.cjs" }
             else emptySet()

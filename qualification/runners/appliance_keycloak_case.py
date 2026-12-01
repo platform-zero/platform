@@ -32,9 +32,10 @@ WIKI = 'wikijs--workflow--web--browser'
 SEAFILE = 'seafile--workflow--web--browser'
 ALERTS = 'alertmanager--workflow--web--browser'
 NTFY = 'ntfy--workflow--web--browser'
+FORGEJO = 'forgejo--workflow--web--browser'
 # No admitted image/compiled route pair. No environment or command line override.
 NTFY_REVIEWED_ROUTES = {}
-ORIGINS = {SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ORIGINS = {FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -217,9 +218,29 @@ def failure_kind(root, phase, read_private, *, search=False):
             b'native anonymous account UI identity disclosure\n': 'anonymous-disclosure'}.get(raw, 'browser-incomplete')
 
 
+def forgejo_policy(path):
+    """Validate the original scoped FORGEJO1 record. Do not generate or rewrite it."""
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        st = os.fstat(stream.fileno())
+        need(stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 49152)
+        raw = stream.read(49153)
+        need(len(raw) == st.st_size)
+    head = ('P0-COMMISSION-FORGEJO1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+            'qbittorrent=not-accepted\nforgejo-roster=owner-collaborator-nonmember\n')
+    text = raw.decode('utf-8')
+    terms = text.removeprefix(head)
+    need(text.startswith(head) and terms.strip() and terms.endswith('\n') and
+         not re.search(r'(?m)^(?:P0-COMMISSION-|[A-Za-z0-9-]+=)', terms) and
+         all(c == '\n' or c.isprintable() and c not in '<>' for c in text))
+    return hashlib.sha256(raw).hexdigest()
+
+
 def execute(binding, row, paths, verify_case, save, check_only):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
+    forgejo = binding['case'] == FORGEJO
+    if forgejo:
+        admission(check_only, 'Forgejo live admission held pending private transport and exact-image review')
     search = binding['case'] == SEARXNG
     seafile = binding['case'] == SEAFILE
     if seafile:
@@ -268,6 +289,15 @@ def execute(binding, row, paths, verify_case, save, check_only):
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
+    if forgejo:
+        # No worker import, custody, allocation, or phase invocation in this source check.
+        policy_pin = forgejo_policy(notice)
+        tr['owner_only_site_policy'](image, root.parent)
+        verify()
+        admission(file_sha(image) == binding['imageSha256'] and forgejo_policy(notice) == policy_pin,
+                  'Forgejo review inputs changed')
+        print('Source closure checked; Forgejo live admission held.')
+        return
     if owner_only:
         # Bind the absence of product notices to the exact live root, not to a
         # caller-supplied sidecar or the release selection's name.
