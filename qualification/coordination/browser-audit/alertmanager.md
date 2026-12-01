@@ -2,6 +2,10 @@
 
 **Integrated in the shared source (`7322d82`); the selector permits a no-effects check only. Not live-qualified.** The fresh-site baseline approved in `684dc8c` is one saved silence. The stock UI is at `https://alerts.p0.home.arpa/`; Caddy strips caller identity and checks the gateway session, subject and `admins|operators` group before proxying to `alertmanager:9093`. This is route admission, not per-silence ownership. `release/p0-canonical-full.json` selects `alertmanager/r2`; the image inventory pins v0.34.2 at `sha256:7619e9399e623c9f99a40cb199c2bceb972cbf725598a51dcbde69d51dcaaedf`. The selected config has only `private-inert`.
 
+### Scoped no-effects candidate
+
+`release/p0-qual-alertmanager.json` builds eight pinned fragments (15 services, seven initializers) with the private mail roster and the unchanged `private-inert` receiver. The read-only QCOW2 is `20ac45cb187591a36a1ed0b7d8b1a0a6bafdb9cc5b42ebf7357d1dccd8d61256`. Its exact artifact and current source closure reached the v2 `--no-effects` result: `Source closure checked; Alertmanager live admission held.` No case directory was allocated. The mapped ordinary-user regression passed all 21 source controls. This is not a live silence or delivery result; independent image review and explicit live admission remain open.
+
 ### Implemented call path (committed source)
 
 `Coverage.applianceBrowser` → `qualified-runner.py:appliance_browser` (existing v2 closure, not another catalog) → `alertmanager-browser.py:execute_appliance_browser` → `appliance_keycloak_case.py` → the existing `test-private-browser-transport.py:cycle/run_phase/isolated` → `guest_alertmanager_host.py:main` → `guest_alertmanager_driver.cjs` / `silencePhase`. Live execution remains explicitly held. The historical QClient entry is separate.
