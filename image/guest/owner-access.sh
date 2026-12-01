@@ -17,6 +17,7 @@ case $1 in
     ntfy-subscriber-issuer|ntfy-visitor-issuer|ntfy-subscriber-mailbox|ntfy-visitor-mailbox|ntfy-subscriber-token|ntfy-visitor-token)
           slot=$1; field=${slot%-*};;
     alertmanager-excluded-issuer|alertmanager-excluded-mailbox) slot=$1; field=alertmanager-excluded;;
+    sogo-owner|sogo-outsider) slot=$1; field=$1;;
     forgejo-owner-initial) login=fjowner;;
     forgejo-collaborator-initial) login=fjcollab;;
     forgejo-nonmember-initial) login=fjvisitor;;

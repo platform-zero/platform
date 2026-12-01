@@ -96,7 +96,15 @@ if present "$site/commission.policy"; then
         source_dir[$name]=$alternate
     fi
     mail=$("$policy_helper" value "$site" owner-mail)
-    if [[ $mail == private-delivery ]]; then
+    if [[ $("$policy_helper" value "$site" sogo-roster) == enrolled ]]; then
+        alternate=$bundle/site-sogo-templates
+        [[ $mail == off && -d $alternate && ! -L $alternate ]] || die 'missing exclusive SOGo selection'
+        for name in mail-seed.json mail-users.json sogo-setup.sql sogo.conf; do
+            purpose=BOOTSTRAP; [[ $name != sogo.conf ]] || purpose=RUNTIME
+            [[ ${source_dir[$name]+present} && ${purposes[$name]} == "$purpose" ]] || die 'incomplete SOGo selection'
+            source_dir[$name]=$alternate
+        done
+    elif [[ $mail == private-delivery ]]; then
         wiki_choice=$("$policy_helper" value "$site" wiki-roster); files_choice=$("$policy_helper" value "$site" seafile-roster)
         alternate_names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
         ntfy_choice=$("$policy_helper" value "$site" ntfy-roster)
@@ -142,7 +150,9 @@ walk_template() {
                 esac
                 if [[ $phase == collect ]]; then policy_refs[$slot]=1; else "$policy_helper" value "$site" "$slot"; fi
             elif [[ $format == qbt-pbkdf || $format == bcrypt ]]; then
-                [[ $slot == qbt-native && ( $format:$name == qbt-pbkdf:qbittorrent-qbittorrent.conf || $format:$name == bcrypt:caddy.json ) ]] || die 'foreign native verifier binding'
+                [[ $slot == qbt-native && ( $format:$name == qbt-pbkdf:qbittorrent-qbittorrent.conf || $format:$name == bcrypt:caddy.json ) ]] ||
+                    [[ $format:$name == bcrypt:sogo-setup.sql && ${source_dir[$name]} == "$bundle/site-sogo-templates" &&
+                        ( $slot == sogo-owner || $slot == sogo-outsider ) ]] || die 'foreign native verifier binding'
                 if [[ $phase == collect ]]; then register_slot "$slot"; register_slot "$slot-$format-salt"; else
                     { head -c 32 -- "$custody/slots/$slot"; head -c 16 -- "$custody/slots/$slot-$format-salt"; } | "$password_helper" "$format" || die 'native password derivation failed'
                 fi

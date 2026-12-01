@@ -23,6 +23,9 @@ internal object GuestFederationSiteInputs {
         "sogo" to ("private-sogo-mail-groupware" to 2),
         "synapse" to ("private-synapse" to 1))
 
+    fun sogoDraftsCapable(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
+        fs.any { it.product == "sogo" && it.id == "private-sogo-mail-groupware" && it.revision == 2 }
+
     fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
         val selected = fragments.filter { audited[it.product] == (it.id to it.revision) }
@@ -46,7 +49,8 @@ internal object GuestFederationSiteInputs {
                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
                         GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments),
                         ntfyRosterCapable = GuestNtfyRoster.available(fragments),
-                        alertmanagerRosterCapable = GuestAlertmanagerRoster.available(fragments)),
+                        alertmanagerRosterCapable = GuestAlertmanagerRoster.available(fragments),
+                        sogoRosterCapable = sogoDraftsCapable(fragments)),
                     "mail-generation" to hex("mail-generation") + "\n",
                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
                     // Stalwart can serve its native listeners with no accounts.

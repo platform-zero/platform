@@ -155,4 +155,32 @@ python3 "$here/../commission-policy.py" "${forge_args[@]}" "$w/forgejo-base-poli
 commission < "$w/forgejo-base-policy"; [[ $("$lib/site-commission" value "$site" forgejo-roster) == off ]]
 "$lib/site-render" "$site" "$b" no; [[ $(<"$site/inputs/forgejo-migration.env") == OWNER=labowner ]]
 refuse 'refusing a different' commission < "$w/forgejo-policy"
+# SOGO1 keeps mail verifier inputs separate from all delivery profiles and uses
+# its own scoped SQL bcrypt slots only under the admitted alternate directory.
+site=$w/sogo; b=$w/sogo-bundle; mkdir -p "$site/inputs" "$b/site-templates"
+printf '%s\n' owner-email owner-login > "$b/site-policy.list"
+python3 "$here/../commission-policy.py" "${forge_args[@]}" --sogo-private-drafts "$w/sogo-policy"
+if python3 "$here/../commission-policy.py" "${forge_args[@]}" --sogo-private-drafts --forgejo-roster "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
+refuse 'release lacks SOGo roster' commission < "$w/sogo-policy"
+alt=$b/site-sogo-templates; mkdir "$alt"
+for file in mail-users.json mail-seed.json sogo-setup.sql sogo.conf; do
+    purpose=BOOTSTRAP; [[ $file != sogo.conf ]] || purpose=RUNTIME
+    printf '%s\t0:0\t0400\t%s\n' "$file" "$purpose" >> "$b/site-render.tsv"
+    printf '%s\tsogo\t%s\tsogo\tsite-render\n' "$file" "$purpose" >> "$b/inputs.tsv"
+    printf 'default\n' > "$b/site-templates/$file"
+    printf 'alternate\n' > "$alt/$file"
+done
+printf '%s\n' '{{p0:hex:sogo-owner}}' '{{p0:hex:sogo-outsider}}' > "$alt/mail-users.json"
+printf '%s\n' '{{p0:bcrypt:sogo-owner}}' '{{p0:bcrypt:sogo-outsider}}' > "$alt/sogo-setup.sql"
+commission < "$w/sogo-policy"
+[[ $("$lib/site-commission" value "$site" sogo-owner) == groupwriter && $("$lib/site-commission" value "$site" forgejo-roster) == off ]]
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+python3 - "$site" <<'PY'
+import ctypes,pathlib,sys
+site=pathlib.Path(sys.argv[1]); users=(site/'inputs/mail-users.json').read_bytes().splitlines()
+assert len(set(users))==2 and all(len(p)==64 for p in users)
+verifiers=(site/'inputs/sogo-setup.sql').read_bytes().splitlines()
+crypt=ctypes.CDLL('libcrypt.so.1').crypt; crypt.argtypes=[ctypes.c_char_p,ctypes.c_char_p]; crypt.restype=ctypes.c_char_p
+assert all(v.startswith(b'$2b$12$') and crypt(p,v)==v and crypt(q,v)!=v for p,q,v in zip(users,users[::-1],verifiers,strict=True))
+PY
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

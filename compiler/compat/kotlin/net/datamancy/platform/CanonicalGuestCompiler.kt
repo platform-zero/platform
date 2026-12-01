@@ -194,6 +194,13 @@ internal object CanonicalGuestCompiler {
                         require(name in contents); Files.writeString(dir.resolve(name), text)
                     }
                 }
+                if (GuestFederationSiteInputs.sogoDraftsCapable(boot)) {
+                    val roster = Files.createDirectory(stage.resolve("site-sogo-templates"))
+                    for ((name, text) in GuestSogoRoster.templates(contents)) {
+                        require(name in contents)
+                        Files.writeString(roster.resolve(name), text)
+                    }
+                }
                 if (GuestSeafileRoster.available(boot)) {
                     val files = Files.createDirectory(stage.resolve("site-seafile-templates"))
                     for ((name, text) in GuestSeafileRoster.templates(delivery, contents)) {

@@ -16,6 +16,7 @@ def main():
     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     rosters = p.add_mutually_exclusive_group()
+    rosters.add_argument('--sogo-private-drafts', action='store_true', help='fresh site: two ordinary SOGo users with separate private draft mailboxes, no send grant')
     rosters.add_argument('--forgejo-roster', action='store_true', help='fresh disposable site only: three ordinary Forgejo accounts without repository grants or mail')
     rosters.add_argument('--ntfy-roster', nargs=2, metavar=('SUBSCRIBER','VISITOR'), help='fresh private ntfy reader: two nonstaff issuer logins; requires local mail')
     rosters.add_argument('--seafile-roster', nargs=2, metavar=('READER','OUTSIDER'), help='fresh site: two distinct nonstaff Seafile users without file grants; requires private mail and a capable release')
@@ -56,6 +57,12 @@ def main():
                 not re.fullmatch('[a-z][a-z0-9]{2,23}', u) or u in {'admin','administrator','root','guest','system','default','support','rssobserver','true','false','null','yes','off','p0verify'} for u in people):
             p.error(f'{kind} roster requires distinct non-reserved logins and private mail')
         mail += ''.join(f'{kind}-{role}={user}\n' for role,user in zip(roles, people))
+    if a.sogo_private_drafts:
+        if a.private_owner_mail or a.owner_login in {'groupwriter','groupvisitor'} or a.owner_email in {'groupwriter@p0.home.arpa','groupvisitor@p0.home.arpa'}:
+            p.error('SOGo draft people must be separate from the site owner and delivery readers')
+        if re.search(rb'(?m)^(?:P0-COMMISSION-|[a-z][a-z0-9-]*=)', terms):
+            p.error('SOGo notice cannot contain commissioning fields')
+        version, mail = 'SOGO1', 'sogo=private-drafts\n'
     if a.forgejo_roster:
         if a.private_owner_mail or a.owner_login in {'fjowner','fjcollab','fjvisitor'}:
             p.error('Forgejo standalone roster requires a distinct site login and no mailbox')

@@ -2,6 +2,10 @@
 
 **Scope.** One existing v2 `sogo--workflow--web--browser` definition. Selected `v3/sogo/r2` + `v3/mailserver/r1`; SOGo 5.12.12-1, amd64 manifest `e707534377ba45814d9cb4208bd008184327e319605607c738318711c00c5b5a`. `groupware.datamancy.net` is the legacy selector, **not** the guest destination. The historical Java/QClient predecessor and attachment-download claim remain separate. No appliance account, browser, delivery, reboot or restore was exercised here.
 
+## Scoped roster candidate — not admitted
+
+`release/p0-qual-sogo.json` compiles 18 services and eight initializers from nine pinned fragments. The read-only candidate QCOW2 digest is `e0a3b9a7ea5b7afd1a6fd8fd062b92209c1c4ef095ac5051a07fa08a82be616a`. It includes the exclusive `SOGO1` alternate for two ordinary SQL/IMAP draft actors, with no send grant; baseline and private verification profiles remain separate. Kotlin and mapped guest controls checked the alternate, distinct paired SQL/IMAP verifiers and immutable policy. This is not live admission. The v2 binding, selected SOGo HTTPS handoff and independent exact-image review remain necessary. No SOGo VM or site was started.
+
 ## Entry to original-state readback
 
 1. `acceptance/Main.kt` → `QualifiedCaseExecutor.applianceBrowserCommand` → `Coverage.applianceBrowser` selects the existing manifest row and hashes its executable closure. `scripts/qualified-runner.py:appliance_browser` rechecks the definition, closure and invocation → `sogo-browser.py:execute_appliance_browser` → `appliance_keycloak_case.py:execute`. The proposed `SOGO_REVIEWED_IMAGE = None` refuses before guest I/O. No alternate execution switch.
