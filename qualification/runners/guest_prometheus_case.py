@@ -17,8 +17,10 @@ SERIES = 'process_start_time_seconds{instance="prometheus:9090",job="prometheus"
 ORIGIN = 'https://prometheus.p0.home.arpa'
 
 
-def execute_appliance_browser(*args):
-    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](*args)
+def execute_appliance_browser(binding, row, paths, verify, save, check_only):
+    need(check_only is True and binding['case'] == KEY and row['adapter'] == 'runners/guest_prometheus_case.py')
+    return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](
+        binding, row, paths, verify, save, check_only)
 
 
 def need(value):

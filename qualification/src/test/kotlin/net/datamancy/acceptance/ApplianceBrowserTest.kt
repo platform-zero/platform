@@ -46,6 +46,24 @@ class ApplianceBrowserTest {
         assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args.dropLast(1) + listOf("-", "--no-effects")) }
     }
 
+    @Test fun `Prometheus review selects the distinct appliance row and cannot execute`() {
+        val id = "prometheus--workflow--web--browser"
+        val full = Coverage.manifest(manifest)
+        val appliance = Coverage.applianceBrowser(full, id)
+        val legacy = full.cases.single { it.evidenceKey() == id }
+        assertEquals("runners/prometheus-browser.py", legacy.adapter)
+        assertEquals("runners/guest_prometheus_case.py", appliance.adapter)
+        assertTrue(Coverage.helperGaps(appliance, manifest.parent.parent).isEmpty())
+        assertFails { Coverage.applianceBrowser(full.copy(applianceCases = listOf(legacy)), id) }
+        assertFails { Coverage.applianceBrowser(full.copy(applianceCases = listOf(appliance, appliance)), id) }
+        assertFails { Coverage.applianceBrowser(full.copy(applianceCases = listOf(appliance.copy(
+            runnerFiles = appliance.runnerFiles - "runners/guest_prometheus_broker.py"))), id) }
+        val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/policy")
+        assertEquals(listOf("--check-appliance-browser", id),
+            QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args + "--no-effects").subList(3, 5))
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
+    }
+
     @Test fun `SOGo keeps the original native browser closure check-only`() {
         val id = "sogo--workflow--web--browser"
         val full = Coverage.manifest(manifest)

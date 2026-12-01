@@ -95,6 +95,20 @@ object Coverage {
     /** Explicit appliance adapters; a historical manifest URL is a selector, never the destination. */
     internal fun applianceBrowser(manifest: CoverageManifest, key: String): FunctionalCase {
         require(manifest.schemaVersion == 2)
+        if (key == "prometheus--workflow--web--browser") {
+            val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py",
+                "guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_searxng.py",
+                "guest_searxng.cjs", "guest_prometheus_broker.py", "guest_prometheus_transport.py") +
+                listOf("ui", "contract", "identity", "phase").map { "guest_seafile_$it.cjs" } +
+                listOf("driver", "contract", "phase", "history").map { "guest_prometheus_$it.cjs" }
+            val required = CompletionRequirements.current().journeys.single { it.key.id == key }
+            return manifest.applianceCases.single { it.evidenceKey() == key }.also {
+                require(it.journeyKey() == required.key && it.runner == "scripts/qualified-runner.py" &&
+                    it.adapter == "runners/guest_prometheus_case.py" && it.url == "https://prometheus.p0.home.arpa/" &&
+                    it.implementedPhases == ExecutionPhase.entries.toSet() && it.assertions == required.installAssertions &&
+                    it.restoreAssertions == required.restoreAssertions && it.runnerFiles.containsAll(helpers.map { name -> "runners/$name" }))
+            }
+        }
         if (key == "wikijs--workflow--web--browser") {
             require(manifest.cases.none { it.evidenceKey() == key })
             return manifest.applianceCases.single { it.evidenceKey() == key }.also {

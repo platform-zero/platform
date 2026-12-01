@@ -31,6 +31,10 @@ class Review(unittest.TestCase):
         self.review('sogo', 'SOGo', POLICY.replace(b'FORGEJO1', b'SOGO1').replace(
             b'forgejo-roster=owner-collaborator-nonmember', b'sogo=private-drafts'))
 
+    def test_prometheus_selects_only_the_appliance_row(self):
+        self.review('prometheus', 'Prometheus', POLICY.replace(b'FORGEJO1', b'PROMETHEUS-V1').replace(
+            b'forgejo-roster=owner-collaborator-nonmember', b'owner-mail=private-delivery'))
+
     def review(self, service, label, original):
         with tempfile.TemporaryDirectory(dir='/var/tmp') as tmp:
             top = Path(tmp); root = top/'new'; image = top/'image'; browser = top/'browser'; policy = top/'policy'
@@ -41,7 +45,13 @@ class Review(unittest.TestCase):
             for directory in (pw, pw.with_name('playwright-core')):
                 directory.mkdir(parents=True); (directory/'package.json').write_text('{}')
             manifest = (Q/'cases/manifest.json').read_bytes()
-            row, = (r for r in json.loads(manifest)['cases'] if r['adapter'] == f'runners/{service}-browser.py')
+            doc = json.loads(manifest)
+            if service == 'prometheus':
+                row, = (r for r in doc['applianceCases'] if r['adapter'] == 'runners/guest_prometheus_case.py')
+                legacy, = (r for r in doc['cases'] if r['adapter'] == 'runners/prometheus-browser.py')
+                self.assertEqual(legacy['url'], 'https://metrics.datamancy.net/')
+            else:
+                row, = (r for r in doc['cases'] if r['adapter'] == f'runners/{service}-browser.py')
             files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
             pins = sha(''.join(f'{name}\t{sha((Q/name).read_bytes())}\n' for name in files).encode())
             args = [f'{service}--workflow--web--browser', sha(manifest), pins, str(image), sha(image.read_bytes()), str(root), str(browser),
@@ -77,7 +87,7 @@ class Review(unittest.TestCase):
                 bad_pin = [*args]; bad_pin[2] = '0'*64
                 with self.assertRaises(ValueError): entry(['--check-appliance-browser', *bad_pin, '--no-effects'])
                 for changed in (original.replace(b'not-accepted', b'accept-notice'), original+b'owner-mail=private-delivery\n',
-                                original.replace(b'FORGEJO1', b'SOGO1').replace(b'P0-COMMISSION-SOGO1', b'P0-COMMISSION-V1')):
+                                b'P0-COMMISSION-V1\n'+original.split(b'\n',1)[1]):
                     policy.write_bytes(changed)
                     with self.assertRaises(ValueError): entry(['--check-appliance-browser', *args, '--no-effects'])
                 self.assertEqual(reads, [image]); self.assertFalse(calls); self.assertFalse(root.exists())

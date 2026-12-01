@@ -34,9 +34,10 @@ ALERTS = 'alertmanager--workflow--web--browser'
 NTFY = 'ntfy--workflow--web--browser'
 FORGEJO = 'forgejo--workflow--web--browser'
 SOGO = 'sogo--workflow--web--browser'
+PROMETHEUS = 'prometheus--workflow--web--browser'
 # No admitted image/compiled route pair. No environment or command line override.
 NTFY_REVIEWED_ROUTES = {}
-ORIGINS = {SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ORIGINS = {PROMETHEUS: 'https://prometheus.p0.home.arpa/', SOGO: 'https://groupware.p0.home.arpa/', FORGEJO: 'https://forgejo.p0.home.arpa/', SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -231,11 +232,12 @@ def failure_kind(root, phase, read_private, *, search=False):
             b'native anonymous account UI identity disclosure\n': 'anonymous-disclosure'}.get(raw, 'browser-incomplete')
 
 
-def native_review_policy(path, case):
-    """Validate an original scoped native policy without generating or rewriting it."""
+def scoped_review_policy(path, case):
+    """Validate the original scoped commissioning record without generating or rewriting it."""
     version, profile = {
         FORGEJO: ('FORGEJO1', 'forgejo-roster=owner-collaborator-nonmember'),
         SOGO: ('SOGO1', 'sogo=private-drafts'),
+        PROMETHEUS: ('PROMETHEUS-V1', 'owner-mail=private-delivery'),
     }[case]
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         st = os.fstat(stream.fileno())
@@ -255,9 +257,9 @@ def native_review_policy(path, case):
 def execute(binding, row, paths, verify_case, save, check_only):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
-    native_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo'}.get(binding['case'])
-    if native_review:
-        admission(check_only, native_review + ' live admission held pending exact-image and phase review')
+    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus'}.get(binding['case'])
+    if scoped_review:
+        admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
     search = binding['case'] == SEARXNG
     seafile = binding['case'] == SEAFILE
     if seafile:
@@ -306,14 +308,14 @@ def execute(binding, row, paths, verify_case, save, check_only):
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
-    if native_review:
+    if scoped_review:
         # No worker import, custody, allocation, or phase invocation in this source check.
-        policy_pin = native_review_policy(notice, binding['case'])
+        policy_pin = scoped_review_policy(notice, binding['case'])
         tr['owner_only_site_policy'](image, root.parent)
         verify()
-        admission(file_sha(image) == binding['imageSha256'] and native_review_policy(notice, binding['case']) == policy_pin,
-                  native_review + ' review inputs changed')
-        print(f'Source closure checked; {native_review} live admission held.')
+        admission(file_sha(image) == binding['imageSha256'] and scoped_review_policy(notice, binding['case']) == policy_pin,
+                  scoped_review + ' review inputs changed')
+        print(f'Source closure checked; {scoped_review} live admission held.')
         return
     if owner_only:
         # Bind the absence of product notices to the exact live root, not to a
