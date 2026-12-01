@@ -2,6 +2,10 @@
 
 **Current disposition.** The service worker, browser driver and controls are committed in this lane. The shared v2 binding, disposable-only product wiring and commissioning are **proposed, not integrated**. The offline lifecycle ran against a temporary source copy, not a VM. There is no appliance receipt, login result, connectivity result or chat/call qualification here.
 
+### Compiled peer network — no live admission
+
+`release/p0-qual-mas-peer.json` opts into the reciprocal private network without changing the default selection. Both baseline and opted-in bundles compiled (nine fragments, 21 services, twelve initializers in the peer bundle). The generated `mas` and `synapse` Quadlets alone have a `Network=` attachment to its `Internal=true` network; Caddy, Valkey and the initializer jobs do not join. This connects the short names used by the existing configs on paper, not a live connectivity, authorization or login result. All eight Kotlin closure tests passed. Fresh roster, callback and v2 transport integration, independent image review and a real lifecycle remain open. No MAS VM or site was started.
+
 ### Reproduce the proposed entry
 
 From this checkout as its unprivileged owner: `python3 -B qualification/tests/check_mas_proposals.py`. It applies `matrix-authentication-service-{peer,roster,verification,selector,entry}.patch` in that order under `proposals/` to copies of the shared sources at **`f1deca3`**, installs the service sources there and removes the copy on exit. It uses existing cached Kotlin jars, Python, Perl and Node; no Gradle build, network, namespace setup, real browser, guest or site. The held-image execute path must refuse **before creating a case**, and the check-only path must leave no case. Only the offline interpreter substitutes a synthetic image for the empty `MAS_REVIEWED_IMAGES` and substitutes external I/O.

@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 internal object CanonicalGuestCompiler {
     @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
         val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
-        val referenceModules: List<String> = emptyList())
+        val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false)
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
@@ -41,9 +41,11 @@ internal object CanonicalGuestCompiler {
         require(selected.schemaVersion == 1 && selected.fragments.isNotEmpty() &&
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
         val source = selected.fragments.sorted().map(::load)
-        val wired = GuestIngressWiring.project(GuestOwnerMail.wire(source.filter { it.taskBytes == null }.map {
+        val fragments = source.filter { it.taskBytes == null }.map {
             GuestPortalWiring.project(GuestFireflyImporterWiring.project(GuestErpWiring.project(it.fragment)))
-        })).associateBy { it.product }
+        }
+        val peers = if (selected.disposableMasChat) GuestMasPeer.wire(fragments) else fragments
+        val wired = GuestIngressWiring.project(GuestOwnerMail.wire(peers)).associateBy { it.product }
         val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
         val definitions = loaded.map { it.fragment }
         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }

@@ -45,6 +45,26 @@ class CanonicalGuestClosureTest {
         assertEquals(listOf("mastodon-rss-publisher"), rss.restore.processes)
     }
 
+    @Test fun `disposable MAS peer attaches only the two original daemons`() {
+        val boot = fragments().filterNot { it.product == "kopia" }
+        fun effectiveNetworks(graph: List<GraphFragment>): Map<String, Set<String>> {
+            val inherited = CanonicalGuestCompiler.validateClosure(graph)
+            return graph.flatMap { it.processes }.associate { p ->
+                p.id to (p.networks + inherited[p.id].orEmpty()).toSet()
+            }
+        }
+        val default = effectiveNetworks(boot)
+        assertTrue(default.values.none { GuestMasPeer.net in it })
+        val peer = GuestMasPeer.wire(boot)
+        val attached = effectiveNetworks(peer)
+        assertEquals(setOf("mas", "synapse"), attached.filterValues { GuestMasPeer.net in it }.keys)
+        assertEquals(default, attached.mapValues { (_, networks) -> networks - GuestMasPeer.net })
+        val mas = peer.single { it.product == "matrix-authentication-service" }
+        assertFalse(GuestMasPeer.net in mas.webNetworks)
+        assertFailsWith<IllegalArgumentException> { GuestMasPeer.wire(peer) }
+        assertFailsWith<NoSuchElementException> { GuestMasPeer.wire(boot.filterNot { it.product == "synapse" }) }
+    }
+
     @Test fun `finance frontend gets the acquired Caddy executable capability only on the selected guest command`() {
         val all = fragments(); val release = Json.parseToJsonElement(Files.readString(Path.of("release/p0-canonical-full.json"))).jsonObject
         val caps = release.getValue("imageFileCapabilities").jsonObject
