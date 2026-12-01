@@ -2,6 +2,10 @@
 
 **Fixed (`suite defect`):** `qualification/runners/livekit-browser.py` no longer turns the native SDK probe into `browser-workflow` and `browser-authorization-denial`. The WEB entry refuses before reading the request, loading the helper or writing a result. No change to native, shared harness, release, grants or admission. No appliance phase or client compatibility was verified.
 
+### Selected widget and media boundary checked offline
+
+The eleven-fragment Element chat plus LiveKit selection compiled (25 services, twelve initializers). Full OCI verification of the selected Element Web artifact confirms the local `app/widgets/element-call/index.html` and `config.json` are present. The active guest SFU recipe keeps TURN disabled and Caddy on the private HTTPS path. The existing no-NIC qualification relay transports HTTPS, not ICE media. The next unblock is an admitted original Element room lifecycle plus a destination-bound private media harness for two browser contexts using synthetic camera/mic. No SDK, public route or human substitutes; no VM or call ran.
+
 ### Where a person would make the call
 
 `release/p0-canonical-full.json` selects LiveKit r1, Element r2, Synapse r1, MAS r3, Keycloak r3 and Caddy r3. Image references in `release/{candidate-images,helper-candidates}.json`: livekit-server **1.13.11**, lk-jwt-service **0.9.0**, Element Web **1.12.33**. The `cases` WEB row selects `https://matrix-rtc.datamancy.net/`; there is no LiveKit `applianceCases` row. That URL is neither a guest destination nor a call UI.

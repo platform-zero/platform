@@ -1,6 +1,16 @@
 # Kopia — manual task; appliance WEB/BROWSER blocked by design
 
-**Evidence grade: selected source + offline adapter controls only.** No server, browser, guest or native task was run. No pass for INSTALL, reboot or RESTORE.
+**Scoped manual native PASS.** `release/p0-qual-kopia.json` builds a one-entry UEFI image (no service, initializer, schedule or commissioning policy). Exact read-only QCOW2 SHA-256 `d05d18938debda79a042d99c854867599190a26ed1238e5b65fb0f751990ecf6`. This qualifies only the selected manual task, not a browser, server or the full appliance.
+
+The explicit offline run used the shipped `kopia-task`: initialize one empty repository, snapshot one quiesced synthetic export, refuse duplicate initialization, remove the original export, then list and verify the same snapshot without accepting a wrong password. The original repository/password stayed distinct from the image; the password was held out of band and read through a fixed read-only test block device, not argv, logs or `P0SITE`. The original snapshot and repository were read again after a boot without commissioning policy. The independent age restore used a separate disk while the stopped original was fenced; the native task restored the original file bytes only to the restored disk. All boots proved clean ACPI unmount and shutdown and passed offline filesystem checks. A separate read-only review checked the original stopped disk and image hashes, all three receipts, and the recovered bytes. The earlier attempt stopped without an acknowledged witness because the serial framing did not match; it was not replayed.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| INSTALL | `0c1b005e00fb009006fc1bddbf39f868a91e16550825e2d97bad98b9ce85b39e` |
+| No-policy reboot | `fbdd227ada85de6fab1982eef905306f6505bfa9cbebc3310bbc46bd7876ec6f` |
+| Independent RESTORE | `ca6150bf5c51515b84ad3f95de65f708ce33014db65ea869c1f79c4158014083` |
+
+Foreground harness: `image/test-kopia-manual-ovmf.py IMAGE IMAGE_SHA NEW_RUN` under the exclusive disposable-VM lock. `image/tests/review-kopia-manual.py NEW_RUN IMAGE IMAGE_SHA` is offline and never opens the key or boots the case. No task or timer was installed in the shipped image. The sections below describe the separate, still-unqualified browser path.
 
 **What ships.** `release/p0-canonical-full.json` selects `v3/kopia/r1`; `release/downloaded-candidate-inventory.json` pins upstream Kopia 0.23.1, manifest `83d8bc7bce313dd8b2c17771b5f3f804e18e79ad7d7cc6bc994ff5872374794d`. `graph/resources/fragments/v3/kopia/r1/task.json`, not the `repository status` process in `fragment.yaml`, controls lifecycle. `CanonicalGuestCompiler.compile` excludes tasks from the boot/ingress set; `packageTask` checks the OCI config and packages the launcher and repository volume. No Kopia unit, timer, HTTP listener or browser principal. The r10 policy declares `kopia.datamancy.net` **FOLDED** with no process. `GuestIngressWiring.selectedManifest` excludes it from serving routes; `GuestIngressInputs` retains the rebased `kopia.p0.home.arpa` static 503 from `canonical/r10/generated-caddy.json`. That response is not a user's authorization denial.
 
