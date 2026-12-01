@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-GRAFANA1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-QBITTORRENT1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -33,7 +33,7 @@ validate() {
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off
-    forgejo_roster=off; sogo_roster=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off; grafana_roster=off
+    forgejo_roster=off; sogo_roster=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off; grafana_roster=off; qbt_fixture=off
     if [[ $line1 == P0-COMMISSION-SOGO1 ]]; then
         [[ $(awk 'NR==5{print;exit}' "$1") == sogo=private-drafts && $login != groupwriter && $login != groupvisitor &&
             $email != groupwriter@p0.home.arpa && $email != groupvisitor@p0.home.arpa ]] || fail 'invalid SOGo disposable people choice'
@@ -47,6 +47,11 @@ validate() {
     elif [[ $line1 != P0-COMMISSION-V1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
+    fi
+    if [[ $line1 == P0-COMMISSION-QBITTORRENT1 ]]; then
+        [[ $login == labowner && $(awk 'NR==6 {print;exit}' "$1") == qbt-fixture=temporary-private-original-v1 ]] || fail 'invalid disposable transfer choice'
+        if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)' >/dev/null; then fail 'mixed qBittorrent commissioning fields'; fi
+        qbt_fixture=temporary-private-original-v1; terms_start=7
     fi
     if [[ $line1 == P0-COMMISSION-HUB1 ]]; then
         case $login in alice|bob|outsider) fail 'site owner overlaps Hub roster';; esac
@@ -111,6 +116,12 @@ if [[ $1 == enroll ]]; then
     head -c 49153 > "$tmp"; validate "$tmp"
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+    if grep -Fxq qbt-private-peer "$requirements"; then
+        [[ $qbt_fixture == temporary-private-original-v1 ]] || fail 'disposable transfer image requires fresh QBITTORRENT1 commissioning'
+        grep -Fxq qbt-legal "$requirements" || fail 'disposable transfer image lacks the qBittorrent legal notice'
+    elif [[ $qbt_fixture != off ]]; then
+        fail 'release lacks the disposable qBittorrent peer profile'
+    fi
     if grep -Fxq mas-roster "$requirements"; then
         [[ $mas_roster == enrolled ]] || fail 'disposable chat image requires fresh MAS enrollment'
     fi
@@ -225,6 +236,7 @@ else
             alertmanager-excluded) [[ $alertmanager_roster == enrolled ]] || fail 'no Alertmanager roster'; printf %s "${people[$3]}";;
             owner-mail) printf %s "$owner_mail";;
             planka-terms) tail -n +"$terms_start" -- "$policy";;
+            qbt-fixture) printf %s "$qbt_fixture";;
             qbt-legal) [[ $legal == true ]] || fail 'qBittorrent notice not accepted by site operator'; printf true;;
             *) fail 'unknown policy field';;
         esac

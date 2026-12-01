@@ -15,7 +15,8 @@ internal object CanonicalGuestCompiler {
     @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
         val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
         val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false,
-        val disposableElementChat: Boolean = false, val disposableGrafanaRoster: Boolean = false)
+        val disposableElementChat: Boolean = false, val disposableGrafanaRoster: Boolean = false,
+        val disposableQbittorrentPeer: Boolean = false)
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
@@ -54,6 +55,12 @@ internal object CanonicalGuestCompiler {
         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
         require(!selected.disposableGrafanaRoster || (!chatProfile && GuestGrafanaRoster.available(boot))) {
             "Disposable Grafana roster requires its canonical private mail, issuer, ingress and metrics closure without a mandatory chat roster"
+        }
+        val disposableProfiles = listOf(chatProfile, selected.disposableGrafanaRoster, selected.disposableQbittorrentPeer)
+        require(disposableProfiles.count { it } <= 1) { "Select at most one disposable commissioning profile" }
+        require(!selected.disposableQbittorrentPeer || (GuestOwnerMail.available(boot) &&
+            boot.any { it.id == "private-qbittorrent" && it.revision == 1 })) {
+            "Disposable qBittorrent peer requires qBittorrent r1 and canonical private owner mail"
         }
         val attachments = validateClosure(boot)
         val missing = definitions.flatMap { it.artifacts }.distinct().sorted().filterNot {
@@ -270,8 +277,13 @@ internal object CanonicalGuestCompiler {
             require(pkiNames.none { it in releaseInputs || it in freshEnvs || it in siteNames })
             lines("site-pki.tsv", pki.rows())
             lines("site-render.tsv", siteRendered.map { it.row() })
-            lines("site-policy.list", GuestSiteRender.policyFields(siteRendered) +
-                listOfNotNull("mas-roster".takeIf { selected.disposableMasChat }, "element-roster".takeIf { selected.disposableElementChat }))
+            val policyFields = GuestSiteRender.policyFields(siteRendered)
+            require(!selected.disposableQbittorrentPeer || "qbt-legal" in policyFields && "planka-terms" !in policyFields) {
+                "Disposable qBittorrent peer requires the native legal notice without a Planka commissioning workflow"
+            }
+            lines("site-policy.list", policyFields + listOfNotNull(
+                "mas-roster".takeIf { selected.disposableMasChat }, "element-roster".takeIf { selected.disposableElementChat },
+                "qbt-private-peer".takeIf { selected.disposableQbittorrentPeer }))
             lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
                 "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; in siteNames -> "site-render"; else -> "site" }}"

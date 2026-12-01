@@ -1,6 +1,12 @@
 # qBittorrent — reviewable implementation; live admission held
 
-The service actor, host consumer and WebUI driver are implemented in this lane. The shared v2 wiring is a **proposal**, applied together in disposable source for offline tests only. Nothing has been integrated or live-qualified. Owner decision `684dc8c` approves a temporary inert peer; it is neither commissioning consent nor authority to dispatch.
+The service actor, host consumer and WebUI driver are present in source; shared v2 transport is still a historical proposal. Owner decision `684dc8c` approves a temporary inert peer as the test design, not commissioning consent or authority to dispatch. No peer, image build, VM or live qualification in this follow-up.
+
+### Scoped commissioning and compiled graph
+
+`release/p0-qual-qbittorrent.json` selects eight canonical fragments, 16 services, eight initializers and nine OCI archives. The compiler explicitly marks only the opt-in bundle with `qbt-private-peer` while retaining `qbt-legal`; the selected graph does not carry Planka. The qBittorrent config ID is `d4f0b8622da58717c2baa61cc05e3d597b72032121a2cba9af29f0e334461346`. The rendered `transfer-data` Quadlet is internal, qBittorrent has no published host port, and its template disables DHT, PeX, LSD and UPnP. Compile-only projection SHA-256 `a6f4327299b0f6fc78125435b6b1434f2d359fc481cc0a87b26a9d5bcb39b5eb` is the hash of `sha256sum` for `images.tsv`, `initializers.tsv`, `services.list`, `site-policy.list`, and in order the `transfer-data` network, `qbittorrent` and `qbittorrent-config-init` Quadlets. This is not a QCOW2 digest or a transfer result.
+
+`--qbittorrent-private-peer` writes a distinct `P0-COMMISSION-QBITTORRENT1` opt-in for the disposable owner with private verification delivery. It does not grant consent. Commissioning refuses that profile on an ordinary image even if qBittorrent is selected; the scoped bundle refuses any other profile. Mapped negative controls checked those refusals, mixed fields, and that explicit nonacceptance writes neither policy nor claim. The historical patch no longer applies to the current commissioning, cold lifecycle and v2 entry paths as a unit. Next rebase the source-only check gate and separately review the peer stop/absence and original-disk fence binding. Real legal consent and independent exact-image review remain external.
 
 ### Selected interface and actors
 
@@ -28,6 +34,6 @@ The script archives the lane commit, checks and applies the **entire** [shared p
 
 ### What remains external
 
-- **Shared harness — coordinator review/integration:** review the patch as one change across the two v2 selectors, existing manifest row, case publisher, transport/observer, cold helper, base and commission parser/author. Reconcile and repin against the integrated tree; retain other services' guards and historical V1–V4 profiles. The actual shared files here have not been changed.
+- **Shared harness — coordinator review/integration:** rebase the remaining v2 selector, receipt, transport/observer, cold helper and base changes; the profile parser and canonical selection above supersede those hunks of the old diff. Retain the separate legacy journey and other services' guards. No live selector was added.
 - **Product decision — operator only:** any future execution requires a fresh disposable image/site and an independently supplied complete profile with the operator's decision. No consent is supplied or requested in this handoff.
 - **Needs live evidence — admission owner, later only:** `Local.inspect/http/file/remove`, the selected stock login/assets and original row in `qbittorrent_driver.cjs`, guest firmware/serial delivery, actual daemon transfer, clean shutdown and independent encrypted recovery have not run on the product. Unexpected wire shapes or missing custody must stop the case. Historical native/component results are not substitutes. No dispatch, peer, browser, build or VM was run.

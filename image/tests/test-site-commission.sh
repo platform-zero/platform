@@ -291,4 +291,18 @@ refuse 'refusing a different' commission < "$w/metrics-owner-only"
 "$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
 [[ $(grep -Ec '^grafana(editor|viewer) [a-f0-9-]{36}$' "$site/inputs/identity-realm.json") == 2 ]]
 cp -a "$site" "$w/grafana-restored"; "$lib/site-render" "$w/grafana-restored" "$b" yes; diff -qr "$site" "$w/grafana-restored"
+# Peer opt-in is independent of legal consent and capabilities cannot be inherited.
+site=$w/qbt; b=$w/qbt-bundle; mkdir -p "$site/inputs" "$b/site-mail-templates"
+printf '%s\n' owner-email owner-login qbt-legal > "$b/site-policy.list"
+python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail --qbittorrent-private-peer "$w/qbt-policy"
+grep -Fxq 'qbittorrent=not-accepted' "$w/qbt-policy"
+grep -Fxq 'qbt-fixture=temporary-private-original-v1' "$w/qbt-policy"
+refuse 'release lacks the disposable qBittorrent peer profile' commission < "$w/qbt-policy"
+printf '%s\n' qbt-private-peer >> "$b/site-policy.list"
+refuse 'requires fresh QBITTORRENT1' commission < "$w/metrics-owner-only"
+refuse 'site not commissioned' commission < "$w/qbt-policy"
+[[ ! -e $site/commission.policy && ! -e $site/inputs/.commission.sha256 ]]
+{ cat "$w/qbt-policy"; printf 'grafana-maintainer=other\n'; } > "$w/qbt-mixed"
+refuse 'mixed qBittorrent commissioning fields' commission < "$w/qbt-mixed"
+if python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail --qbittorrent-private-peer --prometheus-roster "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'

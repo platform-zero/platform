@@ -16,6 +16,7 @@ def main():
     p.add_argument('--accept-qbittorrent-notice', action='store_true', help='explicit site operator decision; not Planka user acceptance')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     rosters = p.add_mutually_exclusive_group()
+    rosters.add_argument('--qbittorrent-private-peer', action='store_true', help='fresh disposable peer opt-in only; does not accept the legal notice')
     rosters.add_argument('--grafana-roster', nargs=2, metavar=('MAINTAINER','VIEWER'), help='fresh Grafana roster with private verification mail')
     rosters.add_argument('--hub-roster', action='store_true', help='fresh disposable Hub: private mail, two fixed slots and one unallocated person')
     rosters.add_argument('--element-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh Element chat: three Matrix accounts; the third must not be admitted to the room')
@@ -97,6 +98,13 @@ def main():
             p.error('mixed or unknown Hub policy fields')
         version = 'HUB1'
         mail += 'hub-roster=disposable-fixed-two-plus-unallocated\n'
+    if a.qbittorrent_private_peer:
+        if not a.private_owner_mail or a.owner_login != 'labowner' or re.search(rb'(?m)^(?:P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)', terms):
+            p.error('private peer requires the disposable owner, verification delivery and an unmixed profile')
+        version = 'QBITTORRENT1'
+        mail += 'qbt-fixture=temporary-private-original-v1\n'
+        if not terms.endswith(b'\n'):
+            terms += b'\n'
     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
     if len(record) > 49152:
         p.error('record too large')
