@@ -883,8 +883,18 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
         require(account_ui and case.binding['case'] == expected_case and root_hash == case.image_sha and
                 policy_sha == case.binding['policySha256'], 'wrong case image, policy or UI predicate')
     if alerts: args.alerts_casepin=case.records['case-intent.json']
+
+    def check_service_originals():
+        worker, directory = (nw, nr) if ntfy else (wk, wr)
+        require(sha(private_read(work / 'site-custody.json')) == case.original and
+                worker['fingerprints'](directory) == sealed,
+                'original service custody changed before recovery')
+
     for index, phase in enumerate(PHASES):
         try:
+            scoped_recovery = index > 0 and (ntfy or wiki or alerts)
+            if scoped_recovery:
+                check_service_originals()  # refuse before issuing an intent or allocating a restore
             if case is not None:
                 case.begin(phase)
             disk = source
@@ -896,7 +906,6 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
             command = runner_command(args, browser, phase)
             if ntfy:
-                if index:require(nw['fingerprints'](nr)==sealed,'ntfy original custody changed before boot')
                 command += [case.pending,original or '-',str(args.playwright_module),str(browser),args.chromium_sha256]
             phase_dir = work / phase
             phase_dir.mkdir(mode=0o700)
@@ -907,6 +916,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             witness_fresh(work / 'keycloak', phase)
             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
             with (case.source_fence(source) if case is not None and phase == 'restore' else nullcontext()):
+                if scoped_recovery:
+                    check_service_originals()  # cold copy may have taken time; no credentials released yet
                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
             if ntfy:
@@ -918,7 +929,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,'cleanShutdown':True,'offlineFsck':True,'originalNtfyOracle':oracle}))
                 case.completed(phase,sitepin,witness,source_hash if phase=='restore' else None,ntfy=oracle);continue
             if wiki or alerts:
-                current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original wiki custody changed'); sealed=current
+                current=wk['fingerprints'](wr); require(all(current.get(k)==v for k,v in sealed.items()),'original service custody changed during phase'); sealed=current
                 sitepin=sha(private_read(work/'site-custody.json')); oracle=wk['checks'](wr,SEARCH_PHASE[phase],sitepin)
                 require(file_identity(image)==root_id,'release changed')
                 if phase=='restore': require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,'original disk changed')

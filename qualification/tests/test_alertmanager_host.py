@@ -73,7 +73,9 @@ class Host(unittest.TestCase):
         command=transport.runner_command(SimpleNamespace(alertmanager=True,alerts_policy_sha256=self.pol,chromium_sha256='b'*64,playwright_module=pw,
             account_ui_readback=False,searxng=False,wikijs=False,run=self.root.parent,planka_notice=self.notice,accept_disposable_qbt_notice=False),
             Path('/not-an-executable'),{'install':'first-use','reboot':'reboot','restore':'restore'}[p])
-        self.assertEqual(command[:3],['/usr/bin/python3','-IB',str(RUN/'guest_alertmanager_host.py')]); self.assertEqual(command[3],p)
+        self.invoke(command,p,data)
+    def invoke(self,command,p,data):
+        self.assertEqual(command[:3],['/usr/bin/python3','-IB',str(RUN/'guest_alertmanager_host.py')]); self.assertEqual(command[3:6],[p,str(self.root),self.pol])
         with patch.object(sys,'stdin',SimpleNamespace(buffer=io.BytesIO(data))):host.main(command[3:])
     def test_real_host_driver_and_native_producer_all_three_boots(self):
         disk=self.site;native=self.producer('first-use');self.producer('first-use',False)
@@ -119,8 +121,80 @@ class Host(unittest.TestCase):
             with patch.object(runpy,'run_path',with_external_doubles),patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=2**40)),redirect_stdout(io.StringIO()) as out:
                 runner['appliance_browser'](argv)
                 self.assertIn('live admission held',out.getvalue());self.assertFalse(target.exists())
-                with self.assertRaises(Exception):runner['appliance_browser'](['--execute-appliance-browser',*argv[1:]])
+                with self.assertRaisesRegex(ValueError,'Alertmanager live admission held'):
+                    runner['appliance_browser'](['--execute-appliance-browser',*argv[1:-1],'--accept-disposable-qbt-notice'])
                 self.assertFalse(target.exists())
+
+    def cycle_below_hold(self, change_after=None):
+        # The public selector must stay closed. Enter its existing Case/cycle below
+        # admission; only storage, boot and the worker's external I/O are modeled.
+        runner=runpy.run_path(str(REPO/'qualification/scripts/qualified-runner.py'))
+        Case=runpy.run_path(str(RUN/'appliance_keycloak_case.py'))['Case']
+        image=self.tmp/'release'; image.write_bytes(b'public model, not an image'); image.chmod(0o400)
+        root=self.tmp/'scoped'; work=root/'vm'; disk=work/'site.raw'; self.root=work/'alertmanager'
+        policy=transport.policy(self.notice,alerts=True); self.assertIn(b'qbittorrent=not-accepted\n',policy)
+        row,=(r for r in json.loads((REPO/'qualification/cases/manifest.json').read_bytes())['cases']
+              if r['serviceId']=='alertmanager' and r['variant']=='BROWSER')
+        def save(path,payload):
+            pin=runner['save'](path,payload)
+            if path.name==change_after:
+                # Mutate only the test's disposable host custody between phases.
+                # A post-boot rejection is too late: no new login may happen.
+                (self.root/'operator.replacement').write_bytes(b'changed original')
+            return pin
+        cold=runpy.run_path(str(REPO/'image/cold-site.py'))
+        cold['check_site']=lambda fd:self.assertEqual(os.pread(fd,32,0),b'synthetic P0SITE')
+        case=Case(root,dict(case=host.KEY,imageSha256=transport.digest(image),policySha256=self.pol),row,
+                  lambda:self.assertEqual(transport.digest(image),case.image_sha),save,cold)
+        case.claim(); self.case=case.records['case-intent.json']; work.mkdir(); disk.write_bytes(b'synthetic P0SITE')
+        module=self.tmp/'module'; module.mkdir(); browser=Path('/not-an-executable'); world=self.tmp/'page-model'
+        args=SimpleNamespace(alertmanager=True,alerts_policy_sha256=self.pol,run=work,playwright_module=module,
+            chromium_sha256='b'*64,account_ui_readback=False,wikijs=False,searxng=False,cold_seconds=1)
+        boots=[]; copies=[]; original_site=self.site
+        def cold_copy(w,source,seconds):
+            self.assertEqual(source,disk); target=w/'restored.raw'; shutil.copyfile(source,target)
+            self.site=self.tmp/'copy'; shutil.copytree(original_site,self.site); copies.append(target)
+            if change_after=='cold-copy': (self.root/'operator.replacement').write_bytes(b'changed during copy')
+            return target,transport.file_identity(source),transport.digest(source)
+        def boot(opts,release,elf,phase_dir,selected_disk,sid,injected,command,*,phase,custody_root,policy_sha):
+            boots.append(phase); first=phase=='first-use'; self.assertEqual(opts.alerts_casepin,self.case)
+            self.assertEqual((sid,policy_sha,injected),(SUB[0],self.pol,policy if first else None))
+            self.assertEqual(selected_disk,copies[0] if phase=='restore' else disk)
+            native=self.producer(phase)
+            if first:
+                world.write_bytes(host.record({'row':json.loads(base64.b64decode(native.splitlines()[3])),
+                                    'subjects':dict(zip(host.PEOPLE,SUB[1:3]))}))
+            self.invoke(command,'install' if first else phase,self.frame(native,first))
+        with self.boundaries(world),patch.dict(transport.cycle.__globals__,cold_copy=cold_copy,run_phase=boot):
+            if change_after:
+                with self.assertRaisesRegex(transport.TransportError,'original service custody changed before recovery'):
+                    transport.cycle(args,image,browser,work,disk,SUB[0],policy,case=case)
+            else:
+                transport.cycle(args,image,browser,work,disk,SUB[0],policy,case=case)
+        self.assertEqual(len((original_site/'attempts').read_bytes().splitlines()),1)
+        if change_after:
+            expected=['first-use'] if change_after=='install-result.json' else ['first-use','reboot']
+            self.assertEqual(boots,expected); self.assertFalse((root/'restore-result.json').exists())
+            self.assertEqual(bool(copies),change_after=='cold-copy')
+            self.assertEqual((root/(transport.PHASES[len(boots)]+'-intent.json')).exists(),change_after=='cold-copy')
+        else:
+            self.assertEqual(boots,list(transport.PHASES)); self.assertTrue(case.fenced)
+            i,reboot,r=[runner['load'](root/n) for n in ('install-result.json','reboot-check.json','restore-result.json')]
+            self.assertEqual([i['originalSilenceOracleSha256']]*2,[p['originalSilenceOracleSha256'] for p in (reboot,r)])
+            self.assertEqual(r['sourceInstallSha256'],case.records['install-result.json'])
+            self.assertEqual(len((self.site/'attempts').read_bytes().splitlines()),1)
+
+    def test_cycle_binds_real_service_results_to_install_and_stopped_source(self):
+        self.cycle_below_hold()
+
+    def test_changed_install_custody_stops_before_reboot(self):
+        self.cycle_below_hold('install-result.json')
+
+    def test_changed_reboot_custody_stops_before_copy(self):
+        self.cycle_below_hold('reboot-check.json')
+
+    def test_custody_changed_during_copy_stops_before_restore_boot(self):
+        self.cycle_below_hold('cold-copy')
 
     def test_lost_native_ack_is_never_reissued(self):
         lost=SYNTHETIC.replace('>> "$site/attempts";', '>> "$site/attempts"; return 1;')
