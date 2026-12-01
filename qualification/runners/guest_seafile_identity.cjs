@@ -9,6 +9,7 @@ const {origins} = require('./guest_seafile_phase.cjs');
 const issuer = C.AUTH + '/realms/p0v3', oidc = issuer + '/protocol/openid-connect/';
 const account = issuer + '/account/', required = issuer + '/login-actions/required-action';
 const actions = ['UPDATE_PASSWORD','CONFIGURE_TOTP'], verify = 'VERIFY_EMAIL';
+const witnessStep = async (label, f) => { try { return await f(); } catch { throw new Error(label); } };
 const bounded = v => typeof v === 'string' && /^[A-Za-z0-9._~+/=-]{1,4096}$/.test(v);
 
 // Only used on INSTALL. Bind all native form actions to the tab of the
@@ -16,7 +17,10 @@ const bounded = v => typeof v === 'string' && /^[A-Za-z0-9._~+/=-]{1,4096}$/.tes
 // don't refresh the page, follow a resend link or repeat a POST on timeout.
 function enrollment() {
   const spent = new Set(), viewed = new Set();
-  let tab, armed, manual, manualUsed = false, link, redeemed = false;
+  let tab, armed, manual, manualUsed = false, link, redeemed = false, finalScreen = false;
+  const continuation = u => u.origin + u.pathname === required && one(u.searchParams,'client_id','p0v3-edge') &&
+    one(u.searchParams,'tab_id',tab) && u.searchParams.getAll('client_data').length === 1 &&
+    [...u.searchParams].every(([k,v]) => ['client_id','tab_id','client_data'].includes(k) && one(u.searchParams,k,v) && bounded(v));
   const matches = (u,exec) => u.origin + u.pathname === required &&
     one(u.searchParams,'client_id','p0v3-edge') && one(u.searchParams,'tab_id',tab) &&
     one(u.searchParams,'execution',exec) && [...u.searchParams].every(([k,v]) =>
@@ -43,8 +47,13 @@ function enrollment() {
       link = url;
     },
     redeemed: () => redeemed,
+    continuation: url => continuation(parsed(url)),
     policy(u,method) {
-      if (!tab || redeemed) return false;
+      if (!tab) return false;
+      if (redeemed) {
+        if (method !== 'GET' || finalScreen || !continuation(u)) return false;
+        finalScreen = true; return true;
+      }
       if (method === 'GET' && u.href === link) { redeemed = true; link = null; return true; }
       const exec = u.searchParams.get('execution');
       if (!matches(u,exec) || ![...actions,verify].includes(exec) || spent.has(exec)) return false;
@@ -94,12 +103,25 @@ async function firstLogin(page, gate, setup, actor, grant) {
     const at = text.indexOf(phrase);
     return at >= 0 && /^(?:[.,;]?(?:\s|$))/.test(text.slice(at+phrase.length));
   }));
-  const url = await grant('redeem-mail'); setup.link(url);
-  const cb = await ui.edgeReturn(page,gate,()=>page.goto(url,{waitUntil:'domcontentloaded'}));
-  const redemption = cb.redirectedFrom(), reply = await redemption?.response();
-  need(redemption && !redemption.redirectedFrom() && redemption.method()==='GET' && redemption.url()===url &&
-    redemption.frame()===page.mainFrame() && [302,303,307].includes(reply?.status()) &&
-    await reply.headerValue('location')===cb.url());
+  const url = await grant('redeem-mail');
+  await witnessStep('seafile-identity-mail-link', () => setup.link(url));
+  const cb = await witnessStep('seafile-identity-mail-return', () =>
+    ui.edgeReturn(page,gate,()=>page.goto(url,{waitUntil:'domcontentloaded'})));
+  // 26.8.1 may redirect through required-action with no execution after
+  // consuming the link. This is a one-shot same-tab finish, never a resend.
+  let redemption = cb.redirectedFrom(), target = cb.url();
+  const previous = async (request, destination) => {
+    const reply = await request?.response();
+    need(request?.method()==='GET' && request.isNavigationRequest() && request.frame()===page.mainFrame() &&
+      [302,303,307].includes(reply?.status()) && await reply.headerValue('location')===destination);
+  };
+  await witnessStep('seafile-identity-mail-chain', async () => {
+    if (redemption && setup.continuation(redemption.url())) {
+      await previous(redemption,target); target = redemption.url(); redemption = redemption.redirectedFrom();
+    }
+    need(redemption && !redemption.redirectedFrom() && redemption.url()===url);
+    await previous(redemption,target);
+  });
 }
 
 function consoleReadback() {
@@ -131,16 +153,20 @@ async function witness(browser, packet, grant) {
   const bearer = await fresh(browser,origins,C.AUTH,(...args)=>(readback ? consoleGate : gate).policy(...args),async page=>{
     if (setup) await firstLogin(page,gate,setup,actors[role],grant);
     else await ui.edgeLogin(page,gate,role,actors[role],(_,name)=>grant(name));
-    await ui.gateway(page,gate,actors[role]); gate.identityBound(); readback = true;
+    await witnessStep('seafile-identity-gateway', async () => {
+      await ui.gateway(page,gate,actors[role]); gate.identityBound(); readback = true;
+    });
     // Only the stock account client's own code exchange, not account REST,
     // account mutation or UI rendering. No new roles for the V4 readers.
-    const [r] = await Promise.all([page.waitForResponse(r=>r.url()===oidc+'token' && r.request().method()==='POST' &&
-      r.frame()===page.mainFrame()),page.goto(account,{waitUntil:'domcontentloaded'})]);
-    await page.waitForURL(u=>cleanURL(u.href)===account);
-    need(r.status()===200 && !r.request().redirectedFrom() && !r.fromServiceWorker());
-    const data = await r.json(); consoleGate.done();
-    need(data.token_type?.toLowerCase()==='bearer' && typeof data.access_token==='string' && /^[A-Za-z0-9_.-]{16,32768}$/.test(data.access_token));
-    return data.access_token;
+    return witnessStep('seafile-identity-account', async () => {
+      const [r] = await Promise.all([page.waitForResponse(r=>r.url()===oidc+'token' && r.request().method()==='POST' &&
+        r.frame()===page.mainFrame()),page.goto(account,{waitUntil:'domcontentloaded'})]);
+      await page.waitForURL(u=>cleanURL(u.href)===account);
+      need(r.status()===200 && !r.request().redirectedFrom() && !r.fromServiceWorker());
+      const data = await r.json(); consoleGate.done();
+      need(data.token_type?.toLowerCase()==='bearer' && typeof data.access_token==='string' && /^[A-Za-z0-9_.-]{16,32768}$/.test(data.access_token));
+      return data.access_token;
+    });
   });
   need(browser.contexts().length===0);
   return {role,binding,bearer}; // private host pipe ONLY

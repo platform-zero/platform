@@ -36,6 +36,10 @@ test('both realm action orders; same original tab and exact single-use link befo
     for (const bad of [token.replace('edge','wiki'),token.replace('tab_id=tab','tab_id=other'),token+'&key=two',
       token+'&redirect_uri='+C.FILES,token.replace(C.AUTH,C.EDGE)]) a.throws(()=>setup.link(bad));
     a.equal(p(callback),false); a.equal(p(token),false); setup.link(token); a.ok(p(token)); a.equal(p(token),false);
+    const finish = req(issuer+'/login-actions/required-action',{client_id:'p0v3-edge',tab_id:'tab',client_data:'data'});
+    a.equal(p(finish.replace('tab_id=tab','tab_id=other')),false);
+    a.equal(p(finish+'&execution=VERIFY_EMAIL'),false);
+    a.ok(p(finish)); a.equal(p(finish),false);
     a.equal(p(callback.replace('original','changed')),false); a.ok(p(callback)); a.ok(p(C.LOGIN));
     g.checkGateway(); a.ok(p(C.SESSION)); const actor={login:'reader',email:'reader@p0.home.arpa',subject:'subject'};
     g.checked(actor,202,{user:['subject'],'preferred-username':['reader'],email:[actor.email],groups:['files-web']});

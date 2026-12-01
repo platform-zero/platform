@@ -19,14 +19,15 @@ def main():
     sys.stdout.buffer.write(json.dumps(result,separators=(',',':')).encode())
 
 
-def phase_worker(data,code,records,files):
+def phase_worker(data,code,records,files, *, module=Path('/tmp/node_modules/playwright'),
+                 browser=Path('/usr/lib/chromium/chromium')):
     import guest_seafile_identity as sf, guest_keycloak_browser as kc, guest_https_relay as relay, guest_owner_mail as mail
     sf.need(0<len(data)<=16384)
     msg=kc.read_json(data);phase=msg['phase'];first=phase=='install'
     sf.need(set(msg)=={'p','phase','roots','native','pins','browserPin'}|({'credentials'} if first else set()) and phase in sf.PHASES)
     p=msg['p'];roots={k:v.encode('ascii') for k,v in msg['roots'].items()};pins=msg['pins'];sf.need(set(pins)==set({'install':[],
         'reboot':['install','file'],'restore':['install','reboot','file']}[phase]))
-    module=Path('/tmp/node_modules/playwright');browser=Path('/usr/lib/chromium/chromium');elf=msg['browserPin']
+    elf=msg['browserPin']
     install=pins.get('install');boot=pins.get('reboot');driver=code/'guest_seafile_driver.cjs'
     sf.projection(p)
     # Reach the exact JS service driver before any issuer exchange, including

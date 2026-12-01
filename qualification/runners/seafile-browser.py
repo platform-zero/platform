@@ -139,6 +139,12 @@ def execute(request, browser_factory=None):
             'artifacts': {'seafile-browser.png': artifact, 'seafile-browser-proof.json': evidence}}
 
 
+def execute_appliance_browser(*args):
+    # Independent V4 fresh-install case; never adopts the legacy native predecessor.
+    import runpy
+    return runpy.run_path(str(Path(__file__).resolve().with_name('appliance_keycloak_case.py')))['execute'](*args)
+
+
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('--request', required=True)
     parser.add_argument('--result', required=True); args = parser.parse_args()

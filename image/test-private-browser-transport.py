@@ -233,6 +233,13 @@ def runner_command(args, browser, phase):
             'expected a canonical local Playwright directory')
     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
             'expected the pinned guest Keycloak browser runner')
+    if getattr(args, 'seafile', False):
+        require(phase in PHASES and not any(getattr(args,k,False) for k in
+                ('ntfy','alertmanager','wikijs','searxng','account_ui_readback','private_owner_mail')), 'mixed Seafile authority')
+        require(re.fullmatch(rb'[0-9a-f]{64}', args.seafile_policy_sha256.encode()) and
+                re.fullmatch(rb'[0-9a-f]{64}', args.seafile_image_sha256.encode()), 'missing V4 bindings')
+        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_seafile_host.py')),SEARCH_PHASE[phase],str(args.run/'seafile'),
+                args.seafile_policy_sha256,args.seafile_image_sha256,str(module),str(browser),args.chromium_sha256]
     if getattr(args,'ntfy',False):
         require(phase in PHASES and not (getattr(args,'alertmanager',False) or args.wikijs or args.searxng or args.account_ui_readback or args.private_owner_mail),'mixed ntfy authority')
         require(re.fullmatch(r'[0-9a-f]{64}', args.ntfy_policy_sha256), 'missing original ntfy policy binding')
@@ -500,7 +507,12 @@ async def connect(path, seconds):
 
 
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False):
+    if seafile:
+        require(not any((ntfy, alertmanager, wikijs, searxng, owner_delivery)) and phase in PHASES and
+                custody_root is not None and len(command) == 11 and command[:6] == ['/usr/bin/python3','-IB',
+                str(RUNNER.with_name('guest_seafile_host.py')),SEARCH_PHASE[phase],str(custody_root/'seafile'),policy_sha],
+                'foreign Seafile V4 runner')
     if ntfy:
         require(phase in PHASES and not (alertmanager or searxng or owner_delivery or wikijs) and custody_root is not None and len(command)==12 and command[:6]==['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_ntfy_host.py')),SEARCH_PHASE[phase],str(custody_root/'ntfy'),policy_sha],'foreign ntfy runner')
     if alertmanager:
@@ -514,7 +526,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
         search_command(custody_root, phase, command, 'run')  # before accepting credentials
     require(not owner_delivery or (searxng and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
             'owner delivery requires strict first use on the private search route')
-    namespace_setup(work, outer_net, owner_delivery or ((wikijs or ntfy or alertmanager) and phase=='first-use'))
+    namespace_setup(work, outer_net, owner_delivery or ((wikijs or ntfy or alertmanager or seafile) and phase=='first-use'))
     rx, tx = await connect(work / 'browser.sock', boot_budget)
     bridge = Bridge(rx, tx)
     receiver = runner_wait = None
@@ -524,8 +536,8 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
             op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
-        if wikijs or ntfy or alertmanager:
-            kinds=(b'Y',b'Z') if alertmanager else (b'N',b'R') if ntfy else (b'W',b'X')
+        if wikijs or ntfy or alertmanager or seafile:
+            kinds=(b'S',b'T') if seafile else (b'Y',b'Z') if alertmanager else (b'N',b'R') if ntfy else (b'W',b'X')
             require((op,sid)==(kinds[phase!='first-use'],0), 'foreign roster handoff')
             async with AsyncExitStack() as servers:
                 await servers.enter_async_context(await asyncio.start_server(bridge.accept,LOOP,PORT,limit=CHUNK*2))
@@ -535,7 +547,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
                 proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=runner_env(work,browser),stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 runner_wait=asyncio.create_task(proc.communicate(data));del data
                 done,_=await asyncio.wait((runner_wait,receiver,bridge.failure),timeout=runner_budget,return_when=asyncio.FIRST_COMPLETED)
-                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private wiki runner stopped')
+                require(runner_wait in done and receiver not in done and bridge.failure not in done and proc.returncode==0,'private roster browser runner stopped')
                 runner_wait.result()
             return
         require(op == HANDOFF[phase] and sid == 0, 'unexpected guest handoff kind')
@@ -637,7 +649,11 @@ def checked_delivery(fixture, pins=None):
     return sha(result)
 
 
-def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, consent=False):
+def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, consent=False, seafile=False):
+    if seafile:
+        require(notice is None and not (owner_mail or wiki or ntfy or alerts or consent), 'mixed Seafile V4 policy choices')
+        return (b'P0-COMMISSION-V4\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=not-accepted\n'
+                b'owner-mail=private-delivery\nseafile-reader=filesreader\nseafile-outsider=filesoutsider\nNo product notices selected.\n')
     if ntfy:
         # This argument is a completed operator-authored record, not free text
         # from which the runner can infer acceptance. Preserve its exact bytes.
@@ -749,7 +765,7 @@ def watch_shutdown(console, evidence, settled, phase='legacy', issuer_trace=None
     # Never store or print a raw serial line. These fixed progress labels are diagnostic
     # only, not assertions. Suppress repeats and unknown/torn lines.
     stages = {b'P0-BROWSER stage ' + name.encode(): name for name in
-              ('mount', 'policy', 'issuer', 'subject', 'custody', 'certificate', 'handoff', 'search-ready', 'relay',
+              ('mount', 'policy', 'issuer', 'subject', 'custody', 'certificate', 'handoff', 'search-ready', 'seafile-tls', 'seafile-roles', 'relay',
                'kc-db-permission', 'kc-readonly', 'kc-invalid-code', 'kc-invalid-client', 'kc-token-error',
                'kc-service-error', 'kc-postgres-error')}
     overlong = False
@@ -877,7 +893,16 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     wiki = getattr(args, 'wikijs', False)
     alerts = getattr(args, 'alertmanager', False)
     ntfy=getattr(args,'ntfy',False)
-    if ntfy:
+    seafile=getattr(args,'seafile',False)
+    if seafile:
+        require(case is not None and not any((ntfy, alerts, wiki, owner_mail, searxng, account_ui)) and
+                case.binding['case']=='seafile--workflow--web--browser' and root_hash==case.image_sha and
+                policy_sha==case.binding['policySha256'], 'wrong Seafile V4 authority')
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('guest_seafile_host', RUNNER.with_name('guest_seafile_host.py'))
+        sf = importlib.util.module_from_spec(spec); spec.loader.exec_module(sf)
+        sr, sealed, original = work/'seafile', {}, None
+    elif ntfy:
         require(case is not None and not (alerts or wiki or owner_mail or searxng or account_ui) and case.binding['case']=='ntfy--workflow--web--browser' and root_hash==case.image_sha and policy_sha==case.binding['policySha256'],'wrong ntfy authority')
         nw=runpy.run_path(str(RUNNER.with_name('guest_ntfy_host.py')));nr=work/'ntfy';sealed={};original=None
     elif alerts:
@@ -893,14 +918,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     if alerts: args.alerts_casepin=case.records['case-intent.json']
 
     def check_service_originals():
-        worker, directory = (nw, nr) if ntfy else (wk, wr)
-        require(sha(private_read(work / 'site-custody.json')) == case.original and
-                worker['fingerprints'](directory) == sealed,
+        matches = sf.fingerprints(sr) == sealed if seafile else (nw['fingerprints'](nr) == sealed if ntfy else wk['fingerprints'](wr) == sealed)
+        require(sha(private_read(work / 'site-custody.json')) == case.original and matches,
                 'original service custody changed before recovery')
 
     for index, phase in enumerate(PHASES):
         try:
-            scoped_recovery = index > 0 and (ntfy or wiki or alerts)
+            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile)
             if scoped_recovery:
                 check_service_originals()  # refuse before issuing an intent or allocating a restore
             if case is not None:
@@ -915,6 +939,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             command = runner_command(args, browser, phase)
             if ntfy:
                 command += [case.pending,original or '-',str(args.playwright_module),str(browser),args.chromium_sha256]
+            if seafile:
+                command += [sha(sf.sf.raw(sealed)) if index else '-']
             phase_dir = work / phase
             phase_dir.mkdir(mode=0o700)
             if prior is not None:
@@ -928,6 +954,23 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                     check_service_originals()  # cold copy may have taken time; no credentials released yet
                 run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                           command, phase=phase, custody_root=work, policy_sha=policy_sha)
+            if seafile:
+                current = sf.fingerprints(sr)
+                require(all(current.get(k)==v for k,v in sealed.items()), 'Seafile original custody changed')
+                sealed = current
+                phase_name = SEARCH_PHASE[phase]
+                oracle = sf.result(sr, phase_name)['file']
+                require(not index or oracle==original, 'Seafile original file changed')
+                original = oracle
+                require(file_identity(image)==root_id, 'Seafile image changed')
+                if phase=='restore':
+                    require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash, 'Seafile source changed')
+                private_file(phase_dir/'verified.json',record({'phase':phase,'policyInjected':not index,'nativeInitializersSettled':True,
+                    'cleanShutdown':True,'offlineFsck':True,'originalFileOracle':oracle,
+                    **({'independentAuthenticatedByteExactRestore': True,'sourceAndRootUnchanged': True} if phase=='restore' else {})}))
+                sitepin=sha(private_read(work/'site-custody.json')); witness=sha(private_read(sr/(phase_name+'.result.json')))
+                case.completed(phase,sitepin,witness,source_hash if phase=='restore' else None,seafile=oracle)
+                continue
             if ntfy:
                 current=nw['fingerprints'](nr); require(all(current.get(k)==v for k,v in sealed.items()),'ntfy predecessor changed');sealed=current
                 oracle=nw['checks'](nr,SEARCH_PHASE[phase],case.pending);require(not index or oracle==original,'ntfy replacement event');original=oracle
@@ -982,7 +1025,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             raise TransportError(f'{phase}: {exc}') from None
         except Exception:
             raise TransportError(f'{phase}: local setup, I/O or witness record failure') from None
-    if ntfy or alerts: return
+    if ntfy or alerts or seafile: return
     if wiki:
         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
@@ -998,10 +1041,10 @@ def standalone_image(image):
     return info
 
 
-def owner_only_site_policy(image, scratch):
-    """Read the selected policy from a small canonical FAT/UEFI image, never boot or mount it."""
+def owner_only_site_policy(image, scratch, *, seafile=False):
+    """Read selected policy from canonical live media, without booting or mounting it."""
     info = standalone_image(image)
-    require(image.stat().st_mode & 0o222 == 0 and 0 < info['virtual-size'] <= 5 * 1024**3,
+    require(image.stat().st_mode & 0o222 == 0 and 0 < info['virtual-size'] <= (8 if seafile else 5) * 1024**3,
             'owner-only policy requires a read-only small canonical image')
     before = file_identity(image)
     with tempfile.TemporaryDirectory(dir=scratch, prefix='.site-policy-') as temp:
@@ -1011,11 +1054,29 @@ def owner_only_site_policy(image, scratch):
         table = json.loads(quiet(['/usr/sbin/sfdisk', '--json', raw], 'cannot inspect release partition',
                                  capture=True))['partitiontable']
         parts = table['partitions']
-        require(table['label'] == 'gpt' and table['sectorsize'] == 512 and len(parts) == 1 and
+        require(table['label'] == 'gpt' and table['sectorsize'] == 512 and len(parts) in (1, 2) and
                 parts[0]['start'] == 2048 and parts[0]['type'] == 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B',
-                'owner-only policy requires canonical FAT live media')
-        quiet(['mcopy', '-i', f'{raw}@@1048576', '::/live/filesystem.squashfs', squash],
-              'cannot read canonical live root', timeout=120)
+                'owner-only policy requires canonical GPT live media')
+        if len(parts) == 1:
+            quiet(['mcopy', '-i', f'{raw}@@1048576', '::/live/filesystem.squashfs', squash],
+                  'cannot read canonical FAT live root', timeout=120)
+        else:
+            p = parts[1]
+            require(seafile and p['name'] == 'P0ROOT' and p['type'] == '0FC63DAF-8483-4772-8E79-3D69D8477DE4' and
+                    p['start'] == 65 * 2048 and p['size'] % 2048 == 0 and
+                    0 < p['size']*512 <= info['virtual-size']-65*1024**2, 'unexpected canonical ext4 live media')
+            ext = Path(temp) / 'live.ext4'
+            quiet(['dd', f'if={raw}', f'of={ext}', 'bs=1M', 'skip=65', f"count={p['size']//2048}",
+                   'iflag=fullblock', 'conv=sparse', 'status=none'], 'cannot read live partition', timeout=120)
+            require('"' not in str(squash) and '\n' not in str(squash), 'unsafe readback path')
+            quiet(['/usr/sbin/debugfs', '-R', f'dump /live/filesystem.squashfs "{squash}"', ext],
+                  'cannot read canonical ext4 live root', timeout=120)
+        if seafile:
+            template = quiet(['unsquashfs','-cat',squash,'usr/share/p0/site-seafile-templates/seafile-users.json'],
+                             'missing image V4 template', capture=True)
+            doc = json.loads(template)
+            require(set(doc) == {'schema','owner','reader','outsider'} and doc['schema'] == 'p0-seafile-roster-v1',
+                    'unexpected image V4 template')
         data = quiet(['unsquashfs', '-cat', squash, 'usr/share/p0/site-policy.list'],
                      'cannot read image-bound site policy', capture=True)
         require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
@@ -1048,7 +1109,8 @@ def launch(args, command, *, case=None):
         if getattr(args, 'searxng', False):
             admit_search_code()
     commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False),
-                        getattr(args,'ntfy',False), alerts=getattr(args,'alertmanager',False), consent=args.accept_disposable_qbt_notice)
+                        getattr(args,'ntfy',False), alerts=getattr(args,'alertmanager',False), consent=args.accept_disposable_qbt_notice,
+                        seafile=getattr(args,'seafile',False))
     if getattr(args, 'alertmanager', False):
         require(case is not None and sha(commission) == args.alerts_policy_sha256 == case.binding['policySha256'],
                 'original Alertmanager policy missing')
@@ -1108,6 +1170,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
         if getattr(args,'ntfy',False): observer_args += ('ntfy',)
+        if getattr(args,'seafile',False): observer_args += ('seafile', args.seafile_image_sha256)
         if getattr(args,'alertmanager',False): observer_args += ('alertmanager', args.alerts_casepin)
         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
         if searxng:
@@ -1117,6 +1180,8 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         observer_args += ('issuer-trace',)
         issuer_trace = IssuerTrace()
     public={'p0-commission-v1': commission} if commission is not None else {}
+    if getattr(args,'seafile',False):
+        public['p0-seafile-observer']=GUEST.with_name('guest-seafile-observe.sh').read_bytes()
     if getattr(args,'alertmanager',False):
         public['p0-alertmanager-native']=RUNNER.with_name('guest_alertmanager_native.sh').read_bytes()
     vm += diagnostics(uuid, GUEST, observer_seconds, observer_args=observer_args, independent=True,
@@ -1127,6 +1192,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     if phase != 'legacy':
         ns += ['--cycle-phase', str(custody_root), phase, policy_sha]
         if getattr(args,'ntfy',False): ns += ['--ntfy']
+        if getattr(args,'seafile',False): ns += ['--seafile']
         if getattr(args,'alertmanager',False): ns += ['--alertmanager']
         if getattr(args,'wikijs',False): ns += ['--wikijs']
         if searxng:
@@ -1202,6 +1268,7 @@ def main():
                 root, phase, policy_sha, *command = command[1:]
                 options = dict(custody_root=Path(root), phase=phase, policy_sha=policy_sha)
                 if command[:1]==['--ntfy']:options['ntfy']=True;command=command[1:]
+                if command[:1]==['--seafile']:options['seafile']=True;command=command[1:]
                 if command[:1] == ['--alertmanager']:
                     options['alertmanager']=True; command=command[1:]
                 if command[:1] == ['--wikijs']:

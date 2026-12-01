@@ -369,11 +369,14 @@ def appliance_browser(args):
     mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
     selected = {'alertmanager--workflow--web--browser': ('alertmanager', 'alerts'), 'ntfy--workflow--web--browser': ('ntfy','ntfy'), 'keycloak--workflow--web--browser': ('keycloak', 'auth'),
                 'searxng--workflow--web--browser': ('searxng', 'search'),
+                'seafile--workflow--web--browser': ('seafile', 'files'),
                 'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
     owner_only = notice == '-'
-    require(key in selected and mode in ('--check-appliance-browser', '--execute-appliance-browser') and
-            (not owner_only or key in ('keycloak--workflow--web--browser', 'searxng--workflow--web--browser')) and
-            consent == ('--no-effects' if mode.startswith('--check') else '--no-product-notices' if owner_only else
+    files_v4 = key == 'seafile--workflow--web--browser'
+    require(key in selected and (not files_v4 or owner_only) and mode in ('--check-appliance-browser', '--execute-appliance-browser') and
+            (not owner_only or files_v4 or key in ('keycloak--workflow--web--browser', 'searxng--workflow--web--browser')) and
+            consent == ('--no-effects' if mode.startswith('--check') else '--fresh-seafile-v4-no-notices' if files_v4 else
+                        '--no-product-notices' if owner_only else
                         '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else '--accept-disposable-qbt-notice'),
             'Unsupported case or missing disposable policy choice')
     service, selector = selected[key]
@@ -403,6 +406,10 @@ def appliance_browser(args):
     if service == 'wikijs':
         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
                     'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
+    if files_v4:
+        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
+                    'guest_seafile_host.py','guest_seafile_identity.py'] + ['guest_seafile_'+name+'.cjs' for name in
+                    ('identity','contract','driver','journal','phase','ui')]
     if service == 'searxng':
         helpers += ['guest_owner_mail.py', 'guest_searxng.py', 'guest_searxng.cjs', 'guest_multi_origin.cjs', 'guest_https_relay.py']
     require(all('runners/' + name in files for name in helpers), 'Incomplete browser adapter closure')

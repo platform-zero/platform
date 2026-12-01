@@ -109,11 +109,15 @@ object Coverage {
             "keycloak--workflow--web--browser" -> "keycloak-browser" to "auth"
             "alertmanager--workflow--web--browser" -> "alertmanager-browser" to "alerts"
             "searxng--workflow--web--browser" -> "searxng-browser" to "search"
+            "seafile--workflow--web--browser" -> "seafile-browser" to "files"
             else -> error("Unsupported appliance browser definition")
         }
         val helpers = setOf("appliance_keycloak_case.py", "guest_keycloak_browser.py", "keykeeper-browser.py") +
             if (adapter == "alertmanager-browser") setOf("guest_alertmanager_native.sh", "guest_alertmanager_host.py", "guest_alertmanager_driver.cjs", "guest_alertmanager_phase.cjs", "guest_alertmanager_contract.cjs", "guest_multi_origin.cjs", "guest_searxng.cjs", "guest_owner_mail.py", "guest_https_relay.py")
             else if (adapter == "searxng-browser") setOf("guest_owner_mail.py", "guest_searxng.py", "guest_searxng.cjs", "guest_multi_origin.cjs", "guest_https_relay.py")
+            else if (adapter == "seafile-browser") setOf("guest_seafile_host.py", "guest_seafile_identity.py", "guest_https_relay.py",
+                "guest_multi_origin.cjs", "guest_owner_mail.py", "guest_searxng.cjs") +
+                listOf("identity", "contract", "driver", "journal", "phase", "ui").map { "guest_seafile_$it.cjs" }
             else if (adapter == "ntfy-browser") setOf("guest_ntfy_host.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_owner_mail.py", "guest_searxng.cjs") +
                 listOf("context", "driver", "edge", "identity", "oracle", "phase", "publish", "records", "routes").map { "guest_ntfy_$it.cjs" }
             else emptySet()

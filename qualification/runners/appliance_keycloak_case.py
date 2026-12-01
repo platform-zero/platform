@@ -18,8 +18,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 HOST_CODE = {
-    'test-private-browser-transport.py': 'd39064df9dc95bc4f00d21cd18606c1ff954ce3b162d077b41669ed24673e9e6',
-    'tests/private-browser-transport.sh': '89a183e311f1ba8e606e6387a46c0647e891ee9d97513ff58b8bda664819a248',
+    'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
+    'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
+    'test-private-browser-transport.py': '0efa0cae275b88f5da04896664b2d5c5dd9b114729c9c0c41b7bf67fb164ffc6',
+    'tests/private-browser-transport.sh': '0d6d42202642a0a4fac16c9ea0cf9fb96d3583f30f366102052bff24610aa470',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '5365e94ee49325cafb53436f01421b5ce7ff4d351030ec62dc5991a0ab9626e6',
 }
@@ -27,11 +29,12 @@ PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  # 
 KEYCLOAK = 'keycloak--workflow--web--browser'
 SEARXNG = 'searxng--workflow--web--browser'
 WIKI = 'wikijs--workflow--web--browser'
+SEAFILE = 'seafile--workflow--web--browser'
 ALERTS = 'alertmanager--workflow--web--browser'
 NTFY = 'ntfy--workflow--web--browser'
 # No admitted image/compiled route pair. No environment or command line override.
 NTFY_REVIEWED_ROUTES = {}
-ORIGINS = {ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
+ORIGINS = {SEAFILE:'https://files.p0.home.arpa/', ALERTS: 'https://alerts.p0.home.arpa/', NTFY:'https://ntfy.p0.home.arpa/',WIKI: 'https://wiki.p0.home.arpa/', KEYCLOAK: 'https://auth.p0.home.arpa/', SEARXNG: 'https://websearch.p0.home.arpa/'}
 PHASES = ('first-use', 'reboot', 'restore')
 
 
@@ -129,7 +132,7 @@ class Case:
                 need(fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK)
         self.fenced = True  # run_phase has stopped the restored VM, observed unmount/poweroff and fsck'd it.
 
-    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, ntfy=None, silence=None):
+    def completed(self, phase, identity, witness, cold_source, *, search=None, delivery=None, wiki=None, ntfy=None, silence=None, seafile=None):
         self.unchanged()
         need(self.index < 3 and phase == PHASES[self.index] and self.pending and hexpin(identity) and hexpin(witness)
              and witness not in self.witnesses)
@@ -152,6 +155,10 @@ class Case:
             need(hexpin(silence) and (not self.index or self.silence_oracle==silence)); self.silence_oracle=silence
             extra['originalSilenceOracleSha256']=silence
         else: need(silence is None)
+        if self.binding['case']==SEAFILE:
+            need(hexpin(seafile) and (not self.index or self.seafile_oracle==seafile)); self.seafile_oracle=seafile
+            extra['originalSeafileOracleSha256']=seafile
+        else: need(seafile is None)
         if self.binding.get('privateOwnerDelivery'):
             need(self.binding['case'] == SEARXNG and hexpin(delivery) and (not self.index or self.delivery == delivery))
             self.delivery = delivery
@@ -214,8 +221,11 @@ def execute(binding, row, paths, verify_case, save, check_only):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
     search = binding['case'] == SEARXNG
+    seafile = binding['case'] == SEAFILE
+    if seafile:
+        admission(check_only, 'Seafile V4 live admission held pending original issuer witness review')
     owner_only = notice == Path('-')
-    need(not owner_only or binding['case'] in (KEYCLOAK, SEARXNG))
+    need((not owner_only or binding['case'] in (KEYCLOAK, SEARXNG, SEAFILE)) and (not seafile or owner_only))
     if owner_only:
         notice, paths = None, paths[:-1]
     wiki = binding['case'] == WIKI
@@ -247,7 +257,7 @@ def execute(binding, row, paths, verify_case, save, check_only):
 
     # Source + logical age archive + separately allocated restore all live on this filesystem.
     # Refuse a known-impossible recovery before spending first use; this is not a space reservation.
-    site_gib = 52
+    site_gib = 56 if seafile else 52
     admission(shutil.disk_usage(root.parent).free >= (3 * site_gib + 1) * 1024**3, 'cold recovery capacity')
     verify()
     admission(file_sha(image) == binding['imageSha256'], 'release image digest')
@@ -261,22 +271,23 @@ def execute(binding, row, paths, verify_case, save, check_only):
     if owner_only:
         # Bind the absence of product notices to the exact live root, not to a
         # caller-supplied sidecar or the release selection's name.
-        policy_manifest_pin = tr['owner_only_site_policy'](image, root.parent)
+        policy_manifest_pin = tr['owner_only_site_policy'](image, root.parent, seafile=seafile)
         admission(file_sha(image) == binding['imageSha256'], 'release image digest after policy readback')
         binding = dict(binding, ownerOnlySitePolicySha256=policy_manifest_pin)
     consent = not (ntfy or check_only or owner_only)
-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or ntfy or alerts), alertmanager=alerts, wikijs=wiki, ntfy=ntfy, route_pin=route_pin,
+    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or ntfy or alerts or seafile), alertmanager=alerts, wikijs=wiki, ntfy=ntfy, route_pin=route_pin, seafile=seafile,
                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
                            accept_disposable_qbt_notice=consent, playwright_module=module,
                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
-                           boot_seconds=480 if owner_only else 3000, init_grace_seconds=90 if owner_only else 1200,
-                           runner_seconds=900 if wiki or ntfy or alerts else 300, cold_seconds=1800 if owner_only else 7200,
+                           boot_seconds=900 if seafile else 480 if owner_only else 3000, init_grace_seconds=90 if owner_only else 1200,
+                           runner_seconds=1800 if seafile else 900 if wiki or ntfy or alerts else 300, cold_seconds=1800 if owner_only else 7200,
                            shutdown_seconds=120 if owner_only else 900, no_issuer_trace=False, settle_within_boot=True)
-    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, ntfy, alerts=alerts, consent=consent)).hexdigest()
+    policy_pin = hashlib.sha256(tr['policy'](notice, search, wiki, ntfy, alerts=alerts, consent=consent, seafile=seafile)).hexdigest()
+    if seafile: args.seafile_policy_sha256, args.seafile_image_sha256 = policy_pin, binding['imageSha256']
     if ntfy: args.ntfy_policy_sha256 = policy_pin
     if alerts: args.alerts_policy_sha256 = policy_pin
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
-         (alerts or ntfy or wiki or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+         (alerts or ntfy or wiki or seafile or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
     if search:
         tr['admit_search_code']()
         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
@@ -284,11 +295,13 @@ def execute(binding, row, paths, verify_case, save, check_only):
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
     if alerts:
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
+    if seafile:
+        cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
     if check_only:
         tr['standalone_image'](image)
         verify()  # Admission must still describe the exact installed bytes after reading the image.
-        if alerts:
-            print('Source closure checked; Alertmanager live admission held.'); return
+        if alerts or seafile:
+            print('Source closure checked; '+('Seafile V4' if seafile else 'Alertmanager')+' live admission held.'); return
         label = 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return
@@ -311,4 +324,4 @@ def execute(binding, row, paths, verify_case, save, check_only):
     need(case.index == 3 and case.pending is None)
     case.unchanged()
     label = 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
-    print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+    print(f'PASS: scoped {"Seafile V4" if seafile else label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')

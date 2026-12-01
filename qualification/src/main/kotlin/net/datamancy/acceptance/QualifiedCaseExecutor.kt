@@ -195,9 +195,12 @@ object QualifiedCaseExecutor {
     internal fun applianceBrowserCommand(manifestPath: Path, key: String, checkOnly: Boolean, args: List<String>): List<String> {
         require(args.size == 8)
         val ownerOnly = args[6] == "-"
-        require(!ownerOnly || key in setOf("keycloak--workflow--web--browser", "searxng--workflow--web--browser"))
+        val filesV4 = key == "seafile--workflow--web--browser"
+        require((!filesV4 || ownerOnly) && (!ownerOnly || filesV4 || key in
+            setOf("keycloak--workflow--web--browser", "searxng--workflow--web--browser")))
         val policyFlag = when {
             checkOnly -> "--no-effects"
+            filesV4 -> "--fresh-seafile-v4-no-notices"
             ownerOnly -> "--no-product-notices"
             key == "ntfy--workflow--web--browser" -> "--use-original-ntfy1-policy"
             else -> "--accept-disposable-qbt-notice"

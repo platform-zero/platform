@@ -28,11 +28,27 @@ def need(ok):
         raise ValueError('seafile-identity-refused')
 
 
+class WitnessStopped(ValueError):
+    """Only a fixed diagnostic label may cross the browser boundary."""
+
+
+def receive(pipe, timeout):
+    msg = pipe.receive(timeout=timeout)
+    if set(msg) == {'failureStage'}:
+        stage = msg['failureStage']
+        if match(r'seafile-(?:driver-refused|identity-(?:mail-link|mail-return|mail-chain|gateway|account)|admission|(?:owner|reader|anonymous|outsider)-(?:session|gateway|profile(?:-body|-binding|-render|-reply|-close)?)|create|upload|sharing|owner-read|reader-read|outsider-denial)', stage):
+            raise WitnessStopped(stage)
+        need(False)
+    return msg
+
+
 def bounded(operation):
     @wraps(operation)
     def guarded(*args, **kwargs):
         try:
             return operation(*args, **kwargs)
+        except WitnessStopped:
+            raise
         except (Exception, KeyboardInterrupt):
             # A TLS/IMAP/parser error is not printable evidence. Retain all intents.
             raise ValueError('seafile-' + operation.__name__ + '-refused-no-replay') from None
@@ -202,7 +218,10 @@ def exchange(pipe, phase, role, p, binding, *, save, anchor, credentials, helper
         elif grant == 'change-password':
             value = credentials['replacement']
         elif grant == 'redeem-mail':
-            value = receive_mail()  # read-only PEEK; link released once after fsynced intent
+            try:
+                value = receive_mail()  # read-only PEEK after fsynced intent
+            except Exception:
+                raise WitnessStopped('seafile-identity-mail-receive') from None
         elif grant == 'enroll-totp':
             seed = msg['seed']
             need(match(r'[A-Z2-7]{16,128}', seed) and seed not in used_seeds)
@@ -218,7 +237,7 @@ def exchange(pipe, phase, role, p, binding, *, save, anchor, credentials, helper
             time.sleep(31 - time.time() % 30)  # never reuse an accepted time step or retry
             value = helper.totp(credentials['seed'], 'sha256')
         pipe.send({'value': value})
-    packet = pipe.receive(timeout=120)
+    packet = receive(pipe, 120)
     need(set(packet) == {'role', 'binding', 'bearer'} and packet['role'] == role and packet['binding'] == binding)
     return packet['bearer'], cred_pin
 
@@ -254,7 +273,7 @@ def file_exchange(identity, pipe, *, records, file_records, phase, p, phase_pin,
                 else:
                     value = native[role] if grant == 'seafile-password' else custody[role]['password']
                 pipe.send({'value': value})
-        msg = pipe.receive(timeout=150)
+        msg = receive(pipe, 150)
         pin = msg.get('fileOracleSha256')
         need(match(HEX, pin) and (phase == 'install' or pin == file_pin) and msg == {'fileOracleSha256': pin,
              'gateway': 'original-subject-login-email-groups', 'reader': 'original-file-read-only',
