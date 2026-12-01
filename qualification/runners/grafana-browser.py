@@ -322,8 +322,9 @@ def execute_appliance_browser(binding, row, paths, verify, save, check_only):
             row['adapter'] == 'runners/grafana-browser.py' and row['url'] == 'https://grafana.p0.home.arpa/',
             'Foreign appliance selection')
     require(check_only is True, 'Grafana live admission held')
+    actors = runpy.run_path(str(Path(__file__).with_name('guest_grafana_policy.py')))['actors']
     return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](
-        binding, row, paths, verify, save, check_only)
+        binding, row, paths, verify, save, check_only, grafana_actors=actors)
 
 
 def main():

@@ -103,7 +103,7 @@ object Coverage {
                 "guest_owner_mail.py", "guest_https_relay.py", "guest_multi_origin.cjs", "guest_searxng.cjs") +
                 listOf("ui", "contract", "identity", "phase").map { "guest_seafile_$it.cjs" } +
                 (if (prometheus) setOf("guest_searxng.py", "guest_prometheus_broker.py", "guest_prometheus_transport.py")
-                 else setOf("guest_grafana_supervisor.py", "guest_grafana_host.py")) +
+                 else setOf("guest_grafana_supervisor.py", "guest_grafana_policy.py", "guest_grafana_host.py")) +
                 listOf("driver", "contract", "phase", if (prometheus) "history" else "gate").map { "guest_${service}_$it.cjs" }
             val required = CompletionRequirements.current().journeys.single { it.key.id == key }
             return manifest.applianceCases.single { it.evidenceKey() == key }.also {

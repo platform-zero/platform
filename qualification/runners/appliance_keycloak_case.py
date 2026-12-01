@@ -243,36 +243,34 @@ def failure_kind(root, phase, read_private, *, search=False):
             b'native anonymous account UI identity disclosure\n': 'anonymous-disclosure'}.get(raw, 'browser-incomplete')
 
 
-def scoped_review_policy(path, case):
+def scoped_review_policy(path, case, grafana_actors=None):
     """Validate the original scoped commissioning record without generating or rewriting it."""
-    version, profile = {
+    profiles = {
         FORGEJO: ('FORGEJO1', 'forgejo-roster=owner-collaborator-nonmember'),
         SOGO: ('SOGO1', 'sogo=private-drafts'),
         PROMETHEUS: ('PROMETHEUS-V1', 'owner-mail=private-delivery'),
-        GRAFANA: ('GRAFANA1', 'owner-mail=private-delivery'),
-    }[case]
+    }
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         st = os.fstat(stream.fileno())
         need(stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 49152)
         raw = stream.read(49153)
         need(len(raw) == st.st_size)
+    if case == GRAFANA:
+        need(callable(grafana_actors))
+        grafana_actors(raw)
+        return hashlib.sha256(raw).hexdigest()
+    version, profile = profiles[case]
     head = (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
             f'qbittorrent=not-accepted\n{profile}\n')
     text = raw.decode('utf-8')
     terms = text.removeprefix(head)
-    if case == GRAFANA:
-        roster = re.match(r'grafana-maintainer=([a-z][a-z0-9]{2,23})\ngrafana-viewer=([a-z][a-z0-9]{2,23})\n', terms)
-        reserved = {'labowner','admin','administrator','root','guest','system','default','support','rssobserver',
-                    'true','false','null','yes','off','p0verify'}
-        need(roster and roster[1] != roster[2] and not reserved.intersection(roster.groups()))
-        terms = terms[roster.end():]
     need(text.startswith(head) and terms.strip() and terms.endswith('\n') and
          not re.search(r'(?m)^(?:P0-COMMISSION-|[A-Za-z0-9-]+=)', terms) and
          all(c == '\n' or c.isprintable() and c not in '<>' for c in text))
     return hashlib.sha256(raw).hexdigest()
 
 
-def execute(binding, row, paths, verify_case, save, check_only):
+def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actors=None):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
     scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana'}.get(binding['case'])
@@ -330,10 +328,10 @@ def execute(binding, row, paths, verify_case, save, check_only):
         sys.path.pop(0)
     if scoped_review:
         # No worker import, custody, allocation, or phase invocation in this source check.
-        policy_pin = scoped_review_policy(notice, binding['case'])
+        policy_pin = scoped_review_policy(notice, binding['case'], grafana_actors)
         tr['owner_only_site_policy'](image, root.parent)
         verify()
-        admission(file_sha(image) == binding['imageSha256'] and scoped_review_policy(notice, binding['case']) == policy_pin,
+        admission(file_sha(image) == binding['imageSha256'] and scoped_review_policy(notice, binding['case'], grafana_actors) == policy_pin,
                   scoped_review + ' review inputs changed')
         print(f'Source closure checked; {scoped_review} live admission held.')
         return

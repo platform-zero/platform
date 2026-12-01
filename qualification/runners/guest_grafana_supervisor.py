@@ -12,7 +12,6 @@ from types import SimpleNamespace
 HERE = Path(__file__).resolve().parent
 PHASES = ('install','reboot','restore')
 ROLES = ('maintainer','viewer')
-LOGIN = {'maintainer':'metricmaintainer','viewer':'metricviewer'}
 CERT = rb'-----BEGIN CERTIFICATE-----\n(?:[a-zA-Z0-9+/=]{1,76}\n){1,100}-----END CERTIFICATE-----\n'
 HEX = rb'[0-9a-f]{64}'
 UUID = rb'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
@@ -39,8 +38,10 @@ def save(p,obj):
     finally: os.close(fd)
     return sha(b)
 
-def unpack(frame,phase,policy,release):
+def unpack(frame,phase,policy,release,original_policy):
     first=phase=='install';need(phase in PHASES and pinned(policy) and pinned(release) and len(frame)<=16384)
+    need(type(original_policy) is bytes and sha(original_policy)==policy)
+    login_by_role=module('guest_grafana_policy.py').actors(original_policy)
     lines=frame.splitlines(keepends=True)
     def take(rx):
         need(lines);b=lines.pop(0);need(re.fullmatch(rx+b'\n',b));return b[:-1].decode('ascii')
@@ -51,7 +52,7 @@ def unpack(frame,phase,policy,release):
     need(Decimal(sample['value']) <= Decimal(sample['scrape']) <= at and at-Decimal(sample['scrape']) <= 60)
     actors={}; native={}
     for r,sub in zip(ROLES,subjects):
-        login=take(rb'[a-z][a-z0-9]{2,23}');need(login==LOGIN[r]);uid,org=(int(take(rb'[1-9][0-9]{0,12}')) for _ in range(2));pwd=take(HEX)
+        login=take(rb'[a-z][a-z0-9]{2,23}');need(login==login_by_role[r]);uid,org=(int(take(rb'[1-9][0-9]{0,12}')) for _ in range(2));pwd=take(HEX)
         actors[r]=dict(login=login,email=login+'@p0.home.arpa',subject=sub,nativeId=uid,orgId=org,nativePasswordSha256=pwd)
         if first:
             native[r]=take(HEX);need(sha(native[r].encode())==pwd)
@@ -92,7 +93,10 @@ def checks(root,phase,sitepin):
 
 def worker(phase,root,policy,release,pw,elf,elfpin,source,previous,frame):
     need(root.is_absolute() and root.resolve()==root and root.name=='grafana' and root.parent.stat().st_uid==os.getuid() and stat.S_IMODE(root.parent.stat().st_mode)==0o700 and pinned(elfpin))
-    projection,sample,cas,native,initial=unpack(frame,phase,policy,release);sitepin=sha(raw(projection));sitefile=root.parent/'site-custody.json'
+    # Read the caller's retained, byte-pinned commissioning authority, never a login from the handoff alone.
+    original_policy=private(root.parent/'grafana-policy.original')
+    projection,sample,cas,native,initial=unpack(frame,phase,policy,release,original_policy)
+    sitepin=sha(raw(projection));sitefile=root.parent/'site-custody.json'
     host=module('guest_grafana_host.py');host.actor_binding(projection['site'],projection['actors'])
     if phase=='install':
         need((source,previous)==('-','-'));root.mkdir(mode=0o700);save(sitefile,projection);save(root/'native.private',native);source=previous=None

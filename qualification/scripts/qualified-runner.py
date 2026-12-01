@@ -428,7 +428,7 @@ def appliance_browser(args):
             'guest_prometheus_' + n + '.cjs' for n in ('driver','contract','phase','history')]
     if grafana:
         helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
-                    'guest_grafana_supervisor.py','guest_grafana_host.py'] + [
+                    'guest_grafana_supervisor.py','guest_grafana_policy.py','guest_grafana_host.py'] + [
             'guest_seafile_' + n + '.cjs' for n in ('ui','contract','identity','phase')] + [
             'guest_grafana_' + n + '.cjs' for n in ('driver','contract','phase','gate')]
     if files_v4:

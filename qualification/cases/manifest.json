@@ -9,7 +9,7 @@
       "runnerFiles": ["runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",
         "runners/guest_owner_mail.py", "runners/guest_https_relay.py", "runners/guest_multi_origin.cjs", "runners/guest_searxng.cjs",
         "runners/guest_seafile_ui.cjs", "runners/guest_seafile_contract.cjs", "runners/guest_seafile_identity.cjs", "runners/guest_seafile_phase.cjs",
-        "runners/guest_grafana_supervisor.py", "runners/guest_grafana_host.py", "runners/guest_grafana_driver.cjs",
+        "runners/guest_grafana_supervisor.py", "runners/guest_grafana_policy.py", "runners/guest_grafana_host.py", "runners/guest_grafana_driver.cjs",
         "runners/guest_grafana_phase.cjs", "runners/guest_grafana_contract.cjs", "runners/guest_grafana_gate.cjs"],
       "assertions": ["browser-workflow", "browser-authorization-denial"],
       "restoreAssertions": ["browser-workflow", "browser-authorization-denial", "source-oracle-readback", "restore-isolation", "bootstrap-not-replayed"],
