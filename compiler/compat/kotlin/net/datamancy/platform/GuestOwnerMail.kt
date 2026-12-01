@@ -8,6 +8,11 @@ internal object GuestOwnerMail {
     fun available(fs: List<GraphFragment>) = fs.any { it.id == "identity-keycloak" && it.revision == 3 } &&
         fs.any { it.id == "private-native-mailserver" && it.revision == 1 }
 
+    fun prometheusRoster(fs: List<GraphFragment>) = available(fs) &&
+        fs.any { it.id == "private-prometheus" && it.revision == 2 } &&
+        fs.any { it.id == "private-caddy" && it.revision == 3 } &&
+        fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
+
     fun wire(fs: List<GraphFragment>): List<GraphFragment> = if (!available(fs)) fs else fs.map { f ->
         if (f.product != "keycloak") f else {
             val net = "identity-mail"

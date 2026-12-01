@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -33,7 +33,7 @@ validate() {
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off
-    forgejo_roster=off; sogo_roster=off
+    forgejo_roster=off; sogo_roster=off; prometheus_roster=off
     if [[ $line1 == P0-COMMISSION-SOGO1 ]]; then
         [[ $(awk 'NR==5{print;exit}' "$1") == sogo=private-drafts && $login != groupwriter && $login != groupvisitor &&
             $email != groupwriter@p0.home.arpa && $email != groupvisitor@p0.home.arpa ]] || fail 'invalid SOGo disposable people choice'
@@ -47,6 +47,11 @@ validate() {
     elif [[ $line1 != P0-COMMISSION-V1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
+    fi
+    if [[ $line1 == P0-COMMISSION-PROMETHEUS-V1 ]]; then
+        [[ $login == labowner ]] || fail 'invalid disposable metrics owner'
+        if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed Prometheus commissioning fields'; fi
+        prometheus_roster=enrolled
     fi
     if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 ]]; then
         local field value line kind; local -A seen=(["$login"]=1); local -a roles
@@ -95,6 +100,13 @@ if [[ $1 == enroll ]]; then
     head -c 49153 > "$tmp"; validate "$tmp"
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+    if [[ $prometheus_roster == enrolled ]]; then
+        templates=$(dirname -- "$requirements")/site-prometheus-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing Prometheus roster'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Prometheus roster'
+        done
+    fi
     if [[ $sogo_roster == enrolled ]]; then
         templates=$(dirname -- "$requirements")/site-sogo-templates
         [[ -d $templates && ! -L $templates ]] || fail 'release lacks SOGo roster'
@@ -144,6 +156,8 @@ else
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
             forgejo-roster) printf %s "$forgejo_roster";;
             sogo-roster) printf %s "$sogo_roster";;
+            prometheus-roster) printf %s "$prometheus_roster";;
+            prometheus-excluded) [[ $prometheus_roster == enrolled ]] || fail 'no Prometheus roster'; printf %s metricsvisitor;;
             sogo-owner|sogo-outsider) [[ $sogo_roster == enrolled ]] || fail 'no SOGo roster';
                 if [[ $3 == sogo-owner ]]; then printf groupwriter; else printf groupvisitor; fi;;
             wiki-roster) printf %s "$wiki_roster";;

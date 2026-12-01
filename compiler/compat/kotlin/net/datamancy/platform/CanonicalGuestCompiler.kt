@@ -194,6 +194,15 @@ internal object CanonicalGuestCompiler {
                         require(name in contents); Files.writeString(dir.resolve(name), text)
                     }
                 }
+                if (GuestOwnerMail.prometheusRoster(boot)) {
+                    val alternate = Files.createDirectory(stage.resolve("site-prometheus-templates"))
+                    val visitor = GuestRosterPrincipal("prometheus-excluded", "metricsvisitor",
+                        "prometheus-excluded-issuer", "prometheus-excluded-mailbox", null)
+                    for ((name, text) in guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor))) {
+                        require(name in contents)
+                        Files.writeString(alternate.resolve(name), text)
+                    }
+                }
                 if (GuestFederationSiteInputs.sogoDraftsCapable(boot)) {
                     val roster = Files.createDirectory(stage.resolve("site-sogo-templates"))
                     for ((name, text) in GuestSogoRoster.templates(contents)) {

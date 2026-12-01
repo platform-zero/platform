@@ -183,4 +183,26 @@ verifiers=(site/'inputs/sogo-setup.sql').read_bytes().splitlines()
 crypt=ctypes.CDLL('libcrypt.so.1').crypt; crypt.argtypes=[ctypes.c_char_p,ctypes.c_char_p]; crypt.restype=ctypes.c_char_p
 assert all(v.startswith(b'$2b$12$') and crypt(p,v)==v and crypt(q,v)!=v for p,q,v in zip(users,users[::-1],verifiers,strict=True))
 PY
+# Dedicated metrics visitor requires its exact private-mail alternate, not an
+# inferred or mixed roster. The mounted controls do not send or redeem mail.
+site=$w/metrics; b=$w/metrics-bundle; mkdir -p "$site/inputs" "$b/site-templates" "$b/site-mail-templates"
+printf '%s\n' owner-email owner-login > "$b/site-policy.list"
+python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail --prometheus-roster "$w/metrics-policy"
+if python3 "$here/../commission-policy.py" "${forge_args[@]}" --prometheus-roster "$w/forbidden" >/dev/null 2>&1; then exit 1; fi
+refuse 'missing Prometheus roster' commission < "$w/metrics-policy"
+alt=$b/site-prometheus-templates; mkdir "$alt"
+refuse 'incomplete Prometheus roster' commission < "$w/metrics-policy"
+for file in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+    printf '%s\t0:0\t0400\tRUNTIME\n' "$file" >> "$b/site-render.tsv"
+    printf '%s\tmail\tRUNTIME\tmail\tsite-render\n' "$file" >> "$b/inputs.tsv"
+    printf 'default\n' > "$b/site-templates/$file"
+    printf 'alternate\n' > "$alt/$file"
+done
+printf '%s\n' '{{p0:policy:prometheus-excluded}} {{p0:uuid:prometheus-excluded-sub}}' > "$alt/identity-realm.json"
+commission < "$w/metrics-policy"
+[[ $("$lib/site-commission" value "$site" prometheus-excluded) == metricsvisitor && $("$lib/site-commission" value "$site" wiki-roster) == off ]]
+"$lib/site-render" "$site" "$b" no; "$lib/site-render" "$site" "$b" yes
+grep -Eq '^metricsvisitor [a-f0-9-]{36}$' "$site/inputs/identity-realm.json"
+python3 "$here/../commission-policy.py" "${forge_args[@]}" --private-owner-mail "$w/metrics-owner-only"
+refuse 'refusing a different' commission < "$w/metrics-owner-only"
 echo 'PASS: explicit commissioning, no consent by default, immutable owner/terms, rendered reuse and restore, paired native PBKDF2 and bcrypt verification.'
