@@ -16,14 +16,14 @@ seafile_image=
 if [[ $# == 7 && $6 == seafile && $7 =~ ^[a-f0-9]{64}$ ]]; then seafile_image=$7; set -- "${@:1:6}"; fi
 alerts_case=
 if [[ $# == 7 && $6 == alertmanager && $7 =~ ^[a-f0-9]{64}$ ]]; then alerts_case=$7; set -- "${@:1:6}"; fi
-[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == prometheus || $6 == sogo || $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 5 || ( $# == 6 && ( $6 == grafana || $6 == prometheus || $6 == sogo || $6 == forgejo || $6 == alertmanager || $6 == ntfy || $6 == wikijs || $6 == seafile || $6 == searxng || ( $6 == searxng-mail && $3 == first-use ) ) ) ) && $1 =~ ^[a-f0-9-]{36}$ && $2 =~ ^[0-9]{1,5}$ ]]
 phase=${3:-legacy}
 op=H
 if (( $# >= 5 )); then
     [[ $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[0-9]{1,5}$ ]]
     case $phase in first-use) op=I;; reboot|restore) op=V;; *) exit 1;; esac
 fi
-[[ $trace == no || $phase == legacy || $phase == first-use ]]
+[[ $trace == no || ( ${6:-} != grafana && ( $phase == legacy || $phase == first-use ) ) ]]
 # Test-only progress vocabulary. Never echo a command, URL, certificate or policy value.
 mark() { printf '\nP0-BROWSER stage %s\n' "$1" > /dev/ttyS0; }
 mark mount
@@ -318,7 +318,7 @@ if [[ $phase != legacy ]]; then
     mark certificate
     tls=$(timeout 10 openssl s_client -connect "$ip:443" -servername "$host" -verify_hostname "$host" \
         -verify_return_error -CAfile "$ca" -no-CApath -no-CAstore </dev/null)
-    if [[ ${6:-} == forgejo || ${6:-} == sogo ]]; then
+    if [[ ${6:-} == forgejo || ${6:-} == sogo || ${6:-} == grafana ]]; then
         printf '%s\n' "$tls" | openssl x509 -noout -ext subjectAltName |
             tail -n +2 | tr ',' '\n' | awk -v san="DNS:$host" '$1 == san { found=1 } END { exit !found }'
     fi
@@ -341,7 +341,55 @@ if [[ ${6:-} == prometheus ]]; then
     fi
 fi
 public_pins=()
-if [[ ${6:-} == sogo ]]; then
+if [[ ${6:-} == grafana ]]; then
+    [[ $(/usr/libexec/p0/site-commission value "$site" grafana-roster) == enrolled ]]
+    until settled; do (( SECONDS < deadline )) || exit 1; sleep 2; done
+    handoff_source=/usr/libexec/p0/grafana-handoff
+    [[ -f $handoff_source && ! -L $handoff_source && $(sha256sum < "$handoff_source") == 'd2500e5f6e808685f53e9a3111589dabbf65b1b727c51f23d0f333be4dc1d7c5  -' ]]
+    # Bind the served SNI leaves before any credentials are exported. Refuse a
+    # wildcard/CN-only name even if it passed OpenSSL's hostname verification.
+    grafana_leaf() {
+        local address=$1 name=$2 trust=$3 chain
+        [[ -f $trust && ! -L $trust && -s $trust && $(stat -c %s -- "$trust") -le 8192 ]] || return 1
+        chain=$(timeout 10 openssl s_client -connect "$address" -servername "$name" -verify_hostname "$name" \
+            -verify_return_error -CAfile "$trust" -no-CApath -no-CAstore </dev/null) || return 1
+        printf '%s\n' "$chain" | openssl x509 -noout -ext subjectAltName |
+            tail -n +2 | tr ',' '\n' | awk -v san="DNS:$name" '$1 == san { found=1 } END { exit !found }' || return 1
+        printf '%s\n' "$chain" | openssl x509 -outform DER | sha256sum | cut -c1-64
+    }
+    root=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt
+    until gateway_pin=$(grafana_leaf "$ip:443" keycloak-auth.p0.home.arpa "$root") &&
+        app_pin=$(grafana_leaf "$ip:443" grafana.p0.home.arpa "$root"); do
+        (( SECONDS < deadline )) || exit 1; sleep 2
+    done
+    intent=$site/inputs/.grafana-browser-export.intent
+    marker() { printf 'GRAFANA1\n%s\n%s\n%s\n%s\n%s\n' "$site_id" "$policy_hash" "$leaf" "$gateway_pin" "$app_pin"; }
+    if [[ $phase == first-use ]]; then
+        [[ ! -e $intent && ! -L $intent ]]
+        mail_ip=$(timeout 5 podman --remote=false inspect --type container --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-mail"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+        private_ipv4 "$mail_ip"
+        mail_pin=$(grafana_leaf "$mail_ip:2993" mail "$site/inputs/mail-ca.pem")
+        [[ $(openssl x509 -in "$site/pki/mail/cert.pem" -outform DER | sha256sum) == "$mail_pin  -" ]]
+        (set -C; marker > "$intent")
+        sync -f "$intent"; sync -f "$site/inputs"
+    else
+        [[ -f $intent && ! -L $intent && $(stat -c '%u:%g:%a:%h' -- "$intent") == 0:0:600:1 ]]
+        marker | cmp -s -- "$intent" -
+    fi
+    # The old immutable helper uses private-local G/J. Translate once at this
+    # outer, single writer; G/J themselves never reach the wire for Grafana.
+    source "$handoff_source"
+    grafana_handoff
+    [[ $(awk 'NR==4 {print; exit}' "$private/handoff") == "$gateway_pin" &&
+       $(awk 'NR==5 {print; exit}' "$private/handoff") == "$app_pin" ]]
+    if [[ $phase == first-use ]]; then
+        [[ ${public_pins[*]} == "$mail_ip" ]]
+        op=E
+    else
+        [[ ${#public_pins[@]} == 0 ]]
+        op=U
+    fi
+elif [[ ${6:-} == sogo ]]; then
     expected_leaf=$site/inputs/sogo-caddy-web.pem
     [[ -f $expected_leaf && ! -L $expected_leaf && $(stat -c %s "$expected_leaf") -le 8192 ]]
     expected=$(openssl x509 -in "$expected_leaf" -outform DER | sha256sum)
@@ -607,7 +655,7 @@ fi
 # Only classify messages from the selected container for this boot. Do not copy the
 # journal out: OAuth events may include session IDs, redirect URIs and client data.
 # These labels are diagnostics, never success assertions.
-if [[ ${6:-} != forgejo && ${6:-} != sogo ]]; then
+if [[ ${6:-} != forgejo && ${6:-} != sogo && ${6:-} != grafana ]]; then
 (
     journalctl -b -f -q -n 0 -o cat CONTAINER_NAME=p0v3-vm-keycloak | while IFS= read -r line; do
         case $line in
@@ -650,9 +698,11 @@ my $ntfy = $kind eq 'N' || $kind eq 'R';
 my $seafile = $kind eq 'S' || $kind eq 'T';
 my $forgejo = $kind eq 'J' || $kind eq 'K';
 my $sogo = $kind eq 'G' || $kind eq 'B';
+my $grafana = $kind eq 'E' || $kind eq 'U';
 die if ($forgejo || $sogo) && (defined($public_pins) || defined($mail_ip) || defined($mail_handoff));
-if ($kind eq 'W' || $kind eq 'N' || $kind eq 'Y' || $kind eq 'S') { die unless defined($public_pins) && !defined($mail_ip); $mail_ip = $public_pins; undef $public_pins; }
-my $expected_prefix = ($wiki || $ntfy || $alerts || $seafile || $forgejo || $sogo) ? qr/(?!)/ : ($prefix{$kind} or die);
+if ($kind eq 'W' || $kind eq 'N' || $kind eq 'Y' || $kind eq 'S' || $kind eq 'E') { die unless defined($public_pins) && !defined($mail_ip) && !defined($mail_handoff); $mail_ip = $public_pins; undef $public_pins; }
+die if $kind eq 'U' && (defined($public_pins) || defined($mail_ip) || defined($mail_handoff));
+my $expected_prefix = ($wiki || $ntfy || $alerts || $seafile || $forgejo || $sogo || $grafana) ? qr/(?!)/ : ($prefix{$kind} or die);
 open my $wire, '+<:raw', $port or die;
 my $chunk = 16384;
 sub emit {
@@ -682,7 +732,17 @@ sub take {
     my $data = do {local $/; <$in>};
     die unless defined($data) && length($data) <= $chunk;
     my $extra = $kind eq 'W' ? qr/(?:[a-f0-9]{64}\n){7}$cert/ : qr//;
-    if ($sogo) {
+    if ($grafana) {
+        my $id = qr/[a-f0-9-]{36}\n/;
+        my $hex = qr/[a-f0-9]{64}\n/;
+        my $digits = qr/[1-9][0-9]{0,12}\n/;
+        my $stamp = qr/[1-9][0-9]{9}(?:\.[0-9]{1,9})?\n/;
+        my $initial = $kind eq 'E' ? $hex : qr//;
+        my $grants = $kind eq 'E' ? qr/(?:$hex){4}/ : qr//;
+        my $actor = qr/[a-z][a-z0-9]{2,23}\n$digits$digits$hex$initial/;
+        die unless $data =~ /\A$id(?:$hex){4}(?:$id){2}[1-9][0-9]{9}\n$stamp$stamp(?:$actor){2}$cert$cert$hex$cert$grants\z/;
+    }
+    elsif ($sogo) {
         my $people = $kind eq 'G' ? qr/(?:[a-f0-9]{64}\n){2}/ : qr//;
         die unless $data =~ /\A[a-f0-9-]{36}\n(?:[a-f0-9]{64}\n){2}$cert$people\z/;
     }
@@ -783,7 +843,10 @@ while (1) {
     my $bytes = take($len);
     if ($op eq 'O' || $op eq 'M') {
         die unless $id > $last;
-        die if $op eq 'M' && ((!defined($mail_handoff) && $kind ne 'W' && $kind ne 'N' && $kind ne 'Y' && $kind ne 'S') || ++$mail_opened > ($kind eq 'S' ? 6 : $kind eq 'W' ? 3 : ($kind eq 'N' || $kind eq 'Y' || defined($metrics)) ? 2 : 1));
+        if ($op eq 'M') {
+            die unless defined($mail_ip) && (defined($mail_handoff) || $kind =~ /\A[WNYSE]\z/);
+            die if ++$mail_opened > ($kind eq 'S' ? 6 : $kind eq 'W' ? 3 : ($kind =~ /\A[NYE]\z/ || defined($metrics)) ? 2 : 1);
+        }
         $last = $id;
         my $sock = keys(%stream) < 24 && IO::Socket::INET->new(
             PeerAddr => ($op eq 'M' ? $mail_ip : $ip), PeerPort => ($op eq 'M' ? 2993 : 443), Proto => 'tcp', Timeout => 2);

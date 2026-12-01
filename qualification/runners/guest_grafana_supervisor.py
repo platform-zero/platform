@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 PHASES = ('install','reboot','restore')
+CASE = 'grafana--workflow--web--browser'
+POLICY_FILE = 'grafana-policy.original'
 ROLES = ('maintainer','viewer')
 CERT = rb'-----BEGIN CERTIFICATE-----\n(?:[a-zA-Z0-9+/=]{1,76}\n){1,100}-----END CERTIFICATE-----\n'
 HEX = rb'[0-9a-f]{64}'
@@ -81,6 +83,11 @@ def install_actions(root,binding):
 def checks(root,phase,sitepin):
     need(phase in PHASES);projection=private(root.parent/'site-custody.json');need(sha(projection)==sitepin)
     a=json.loads(projection);host=module('guest_grafana_host.py');b=host.actor_binding(a['site'],a['actors']);blob=private(root/'grafana-source.private');source=sha(blob);held=json.loads(blob)
+    original=private(root.parent/POLICY_FILE)
+    need(sha(original)==a['policySha256'] and module('guest_grafana_policy.py').actors(original)==
+         {r:a['actors'][r]['login'] for r in ROLES})
+    native=json.loads(private(root/'native.private'))
+    need(set(native)==set(ROLES) and all(pinned(native[r]) and sha(native[r].encode())==a['actors'][r]['nativePasswordSha256'] for r in ROLES))
     need(held['projectionSha256']==sitepin and held['binding']==held['oracle']['binding']==b);host.check_oracle(held['oracle'],b)
     for r in ROLES:
         data={k:json.loads(private(root/f'grafana-{r}-{k}.private')) for k in ('password','seed')}
@@ -91,17 +98,55 @@ def checks(root,phase,sitepin):
         need(private(root/f'grafana-{p}-host.intent')==raw(intent)); proof=private(root/f'{p}.checked.json');need(proof==raw(dict(phase=p,previous=previous,site=sitepin,source=source,intent=sha(raw(intent)),actions=install_actions(root,b))));previous=sha(proof)
     return source,previous
 
+def checked_handoff(root, phase, policy, release, source, previous, frame):
+    """Verify the personal frame and settled original before any worker I/O."""
+    projection,sample,cas,native,initial=unpack(frame,phase,policy,release,private(root.parent/POLICY_FILE))
+    sitefile=root.parent/'site-custody.json'
+    module('guest_grafana_host.py').actor_binding(projection['site'],projection['actors'])
+    if phase=='install':
+        need((source,previous)==('-','-') and not os.path.lexists(root) and not os.path.lexists(sitefile))
+    else:
+        need(not any(os.path.lexists(root/name) for name in (f'grafana-{phase}-host.intent',f'{phase}.checked.json')))
+        need(pinned(source) and pinned(previous) and private(sitefile)==raw(projection) and
+             checks(root,PHASES[PHASES.index(phase)-1],sha(raw(projection)))==(source,previous))
+        held=json.loads(private(root/'grafana-source.private'))
+        need(sample==held['oracle']['history'] and not native and initial is None)
+    return projection,sample,cas,native,initial
+
+
+def recovery_inputs(case, work):
+    """Recheck host custody against this case's earlier receipts, not guest self-attestation."""
+    need(case.binding['case']==CASE and case.index in (1,2) and work==case.root/'vm')
+    case.unchanged()
+    root=work/'grafana'; projection=private(work/'site-custody.json'); sitepin=sha(projection)
+    profile=json.loads(projection)
+    need(sitepin==case.original and profile['policySha256']==case.binding['policySha256'] and
+         profile['bundleSha256']==case.image_sha)
+    previous=None
+    for label, phase, intent, name in (
+        ('INSTALL','install','first-use-intent.json','install-result.json'),
+        ('reboot','reboot','reboot-intent.json','reboot-check.json'),
+    )[:case.index]:
+        original,witness=checks(root,phase,sitepin)
+        receipt=private(case.root/name); need(sha(receipt)==case.records.get(name))
+        data=json.loads(receipt)
+        need(data['case']==CASE and data['invocationId']==case.id and data['phase']==label and
+             data['phaseIntentSha256']==case.records[intent] and data['siteOracleSha256']==sitepin and
+             data['originalGrafanaLocalHistorySha256']==original and data['strictUiWitnessSha256']==witness and
+             (previous is None or previous[0]==original))
+        previous=original,witness
+    return previous
+
+
 def worker(phase,root,policy,release,pw,elf,elfpin,source,previous,frame):
     need(root.is_absolute() and root.resolve()==root and root.name=='grafana' and root.parent.stat().st_uid==os.getuid() and stat.S_IMODE(root.parent.stat().st_mode)==0o700 and pinned(elfpin))
-    # Read the caller's retained, byte-pinned commissioning authority, never a login from the handoff alone.
-    original_policy=private(root.parent/'grafana-policy.original')
-    projection,sample,cas,native,initial=unpack(frame,phase,policy,release,original_policy)
+    projection,sample,cas,native,initial=checked_handoff(root,phase,policy,release,source,previous,frame)
     sitepin=sha(raw(projection));sitefile=root.parent/'site-custody.json'
-    host=module('guest_grafana_host.py');host.actor_binding(projection['site'],projection['actors'])
+    host=module('guest_grafana_host.py')
     if phase=='install':
-        need((source,previous)==('-','-'));root.mkdir(mode=0o700);save(sitefile,projection);save(root/'native.private',native);source=previous=None
+        root.mkdir(mode=0o700);save(sitefile,projection);save(root/'native.private',native);source=previous=None
     else:
-        need(pinned(source) and pinned(previous) and private(sitefile)==raw(projection) and checks(root,PHASES[PHASES.index(phase)-1],sitepin)==(source,previous));native=json.loads(private(root/'native.private'))
+        native=json.loads(private(root/'native.private'))
     result=host.guest_phase(identity=module('guest_keycloak_browser.py'),relay=module('guest_https_relay.py'),mail=module('guest_owner_mail.py'),projection=projection,projection_pin=sitepin,authorities=cas,module=pw,elf=elf,elf_sha=elfpin,phase=phase,root=root,native=native,predecessor=sample,initial=initial,source_pin=source)
     need(pinned(result) and (source is None or result==source));intent=sha(private(root/f'grafana-{phase}-host.intent'));save(root/f'{phase}.checked.json',dict(phase=phase,previous=previous,site=sitepin,source=result,intent=intent,actions=install_actions(root,host.actor_binding(projection['site'],projection['actors']))));checks(root,phase,sitepin)
 

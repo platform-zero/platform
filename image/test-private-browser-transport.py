@@ -233,6 +233,14 @@ def runner_command(args, browser, phase):
             'expected a canonical local Playwright directory')
     require(RUNNER.is_file() and RUNNER.resolve(strict=True) == RUNNER and digest(RUNNER) == RUNNER_SHA256,
             'expected the pinned guest Keycloak browser runner')
+    if getattr(args, 'grafana', False):
+        require(phase in PHASES and not any(getattr(args,k,False) for k in
+                ('prometheus','sogo','forgejo','seafile','ntfy','alertmanager','wikijs','searxng','account_ui_readback','private_owner_mail')) and
+                all(re.fullmatch(r'[a-f0-9]{64}', v) for v in (args.grafana_policy_sha256,args.grafana_image_sha256)),
+                'mixed Grafana authority')
+        return ['/usr/bin/python3','-IB',str(RUNNER.with_name('guest_grafana_supervisor.py')), SEARCH_PHASE[phase],
+                str(args.run/'grafana'),args.grafana_policy_sha256,args.grafana_image_sha256,
+                str(module),str(browser),args.chromium_sha256]
     if getattr(args, 'sogo', False):
         require(phase in PHASES and not any(getattr(args, k, False) for k in
                 ('forgejo','seafile','ntfy','alertmanager','wikijs','searxng','account_ui_readback','private_owner_mail')) and
@@ -551,13 +559,32 @@ def sogo_handoff(root, phase, policy, op, sid, data):
         require(private_read(path) == worker['wire'](binding), 'different original SOGo custody')
 
 
+def grafana_broker():
+    return runpy.run_path(str(RUNNER.with_name('guest_grafana_supervisor.py')))
+
+
+def grafana_handoff(root, phase, policy, command, op, sid, data):
+    require((op,sid)==(b'E' if phase=='first-use' else b'U',0), 'foreign Grafana frame')
+    try:
+        grafana_broker()['checked_handoff'](root/'grafana',SEARCH_PHASE[phase],policy,command[6],*command[-2:],data)
+    except (OSError, KeyError, TypeError, ValueError):
+        raise TransportError('invalid Grafana handoff or original custody') from None
+
+
 def metrics_broker():
     return runpy.run_path(str(RUNNER.with_name('guest_prometheus_broker.py')))
 
 
 async def isolated(work, outer_net, browser, boot_budget, runner_budget, command, *,
-                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False, sogo=False, metrics_fd=None):
+                   custody_root=None, phase='legacy', policy_sha=None, searxng=False, owner_delivery=False, wikijs=False, ntfy=False, alertmanager=False, seafile=False, forgejo=False, sogo=False, metrics_fd=None, grafana=False):
     metrics = metrics_fd is not None
+    if grafana:
+        require(not any((metrics,sogo,forgejo,seafile,ntfy,alertmanager,wikijs,searxng,owner_delivery)) and
+                phase in PHASES and custody_root is not None and len(command)==12 and command[:6]==['/usr/bin/python3','-IB',
+                str(RUNNER.with_name('guest_grafana_supervisor.py')),SEARCH_PHASE[phase],str(custody_root/'grafana'),policy_sha] and
+                command[8]==str(browser) and all(re.fullmatch(r'[a-f0-9]{64}', command[i]) for i in (5,6,9)) and
+                (command[-2:]==['-','-'] if phase=='first-use' else all(re.fullmatch(r'[a-f0-9]{64}', v) for v in command[-2:])),
+                'foreign Grafana runner')
     if metrics:
         require(not any((sogo, forgejo, seafile, ntfy, alertmanager, wikijs, searxng)) and phase in PHASES and
                 custody_root is not None and owner_delivery == (phase == 'first-use') and
@@ -595,18 +622,20 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
         search_command(custody_root, phase, command, 'run')  # before accepting credentials
     require(not owner_delivery or ((searxng or metrics) and phase == 'first-use' and command[-1:] == [ACCOUNT_UI]),
             'owner delivery requires strict first use on the private search route')
-    namespace_setup(work, outer_net, owner_delivery or ((wikijs or ntfy or alertmanager or seafile) and phase=='first-use'))
+    namespace_setup(work, outer_net, owner_delivery or ((wikijs or ntfy or alertmanager or seafile or grafana) and phase=='first-use'))
     rx, tx = await connect(work / 'browser.sock', boot_budget)
     bridge = Bridge(rx, tx)
     receiver = runner_wait = None
     try:
         try:
             # The opt-in observer collects pins before opening the handoff stream.
-            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng or metrics else 0))
+            op, sid, data = await asyncio.wait_for(frame(rx), boot_budget + (SEARCH_PIN_SECONDS if searxng or metrics or grafana else 0))
         except (TimeoutError, asyncio.IncompleteReadError):
             raise TransportError('no guest handoff: check disposable boot, commissioning, TLS and virtio readiness') from None
-        if wikijs or ntfy or alertmanager or seafile or forgejo or sogo:
-            if sogo:
+        if wikijs or ntfy or alertmanager or seafile or forgejo or sogo or grafana:
+            if grafana:
+                grafana_handoff(custody_root,phase,policy_sha,command,op,sid,data)
+            elif sogo:
                 sogo_handoff(custody_root, phase, policy_sha, op, sid, data)
             elif forgejo:
                 forgejo_handoff(custody_root, phase, policy_sha, op, sid, data)
@@ -619,7 +648,7 @@ async def isolated(work, outer_net, browser, boot_budget, runner_budget, command
                     await servers.enter_async_context(await asyncio.start_server(lambda r,w:bridge.accept(r,w,b'M'),LOOP,2993,limit=CHUNK*2))
                 receiver=asyncio.create_task(bridge.receive())
                 env = runner_env(work, browser)
-                if forgejo or sogo:
+                if forgejo or sogo or grafana:
                     env = {key: value for key, value in env.items() if not key.startswith('P0_BROWSER_')}
                 proc=await asyncio.create_subprocess_exec('unshare','-U','--map-user=1000','--map-group=1000','setpriv','--no-new-privs','--',*command,cwd=work,env=env,stdin=asyncio.subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 runner_wait=asyncio.create_task(proc.communicate(data));del data
@@ -1000,7 +1029,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     forgejo=getattr(args,'forgejo',False)
     sogo=getattr(args,'sogo',False)
     metrics=getattr(args,'prometheus',False)
-    if metrics:
+    grafana=getattr(args,'grafana',False)
+    if grafana:
+        require(case is not None and work==case.root/'vm' and not any((metrics,sogo,forgejo,seafile,ntfy,alerts,wiki,owner_mail,searxng,account_ui)) and
+                case.binding['case']=='grafana--workflow--web--browser' and root_hash==case.image_sha==args.grafana_image_sha256 and
+                policy_sha==case.binding['policySha256']==args.grafana_policy_sha256, 'foreign Grafana lifecycle')
+        gf=grafana_broker(); original=None; grafana_pins=('-','-')
+    elif metrics:
         require(case is not None and account_ui and owner_mail and not any((searxng,wiki,alerts,ntfy,seafile,forgejo,sogo)) and
                 case.binding['case']=='prometheus--workflow--web--browser' and case.binding.get('privateOwnerDelivery') is True and
                 root_hash==case.image_sha and policy_sha==case.binding['policySha256'], 'foreign Prometheus lifecycle')
@@ -1039,7 +1074,12 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     if alerts: args.alerts_casepin=case.records['case-intent.json']
 
     def check_service_originals(index):
-        if metrics:
+        if grafana:
+            try:
+                matches = gf['recovery_inputs'](case,work) == grafana_pins
+            except (OSError, KeyError, TypeError, ValueError):
+                raise TransportError('original Grafana custody changed before recovery') from None
+        elif metrics:
             matches = mb['recovery_inputs'](case,work) == metrics_original
         elif sogo:
             matches = sg['fingerprints'](gr) == sealed and sg['checks'](gr, SEARCH_PHASE[PHASES[index-1]], case.original) == original
@@ -1053,11 +1093,13 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
 
     for index, phase in enumerate(PHASES):
         try:
-            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile or forgejo or sogo or metrics)
+            scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile or forgejo or sogo or metrics or grafana)
             if scoped_recovery:
                 check_service_originals(index)  # refuse before issuing an intent or allocating a restore
             if case is not None:
                 case.begin(phase)
+            if grafana and not index:
+                private_file(work/gf['POLICY_FILE'], commission)
             disk = source
             if phase == 'restore':
                 recovery = getattr(args, 'new_recovery_dir', None) or work
@@ -1066,6 +1108,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                     recovery.chmod(0o700)
                 disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
             command = runner_command(args, browser, phase)
+            if grafana:
+                command += list(grafana_pins)
             if ntfy:
                 command += [case.pending,original or '-',str(args.playwright_module),str(browser),args.chromium_sha256]
             if seafile:
@@ -1090,6 +1134,19 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                 else:
                     run_phase(args, image, browser, phase_dir, disk, uuid, commission if index == 0 else None,
                               command, phase=phase, custody_root=work, policy_sha=policy_sha)
+                if grafana and index:
+                    check_service_originals(index)
+            if grafana:
+                sitepin=sha(private_read(work/'site-custody.json'))
+                current=gf['checks'](work/'grafana',SEARCH_PHASE[phase],sitepin)
+                require((not index or current[0]==original) and file_identity(image)==root_id and
+                        sha(private_read(work/gf['POLICY_FILE']))==policy_sha, 'original Grafana custody or image changed')
+                if phase=='restore':
+                    require(file_identity(source)==source_id and digest(source)==source_hash and digest(image)==root_hash,
+                            'Grafana stopped source changed')
+                original,grafana_pins=current[0],current
+                case.completed(phase,sitepin,current[1],source_hash if phase=='restore' else None,grafana=original)
+                continue
             if sogo:
                 current = sg['fingerprints'](gr)
                 require(all(current.get(k)==v for k,v in sealed.items()) and file_identity(image)==root_id,
@@ -1195,6 +1252,8 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
     if ntfy or alerts or seafile or forgejo or sogo or metrics: return
     if wiki:
         print('Verified disposable handbook INSTALL, no-policy reboot and independent cold restore.'); return
+    if grafana:
+        print('Verified disposable Grafana INSTALL, no-policy reboot and independent cold restore.'); return
     print('Verified disposable Keycloak browser lifecycle: first-use, no-policy reboot, and independent cold restore.')
     if searxng:
         print('Verified SearXNG guest journeys; historical QClient binding not established.')
@@ -1264,7 +1323,8 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
-    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus')), 'Scoped browser live admission held')
+    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus','grafana')) and
+            (case is None or case.binding['case']!='grafana--workflow--web--browser'), 'Scoped browser live admission held')
     image = args.image.resolve(strict=True)
     work = args.run.parent.resolve(strict=True) / args.run.name
     browser = args.browser.resolve(strict=True)
@@ -1328,6 +1388,8 @@ def launch(args, command, *, case=None):
 def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
               phase='legacy', custody_root=None, policy_sha=None, metrics_fd=None):
     metrics = getattr(args,'prometheus',False)
+    grafana = getattr(args,'grafana',False)
+    require(not grafana or phase in PHASES, 'invalid Grafana phase')
     require(metrics == (metrics_fd is not None) and (not metrics or phase in PHASES), 'invalid Prometheus broker handoff')
     require(phase in HANDOFF and (commission is not None) == (phase in ('legacy', 'first-use')),
             'invalid phase commission topology')
@@ -1347,20 +1409,21 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
     observer_args = (args.boot_seconds,)
     if phase != 'legacy':
         observer_seconds += args.init_grace_seconds
-        if searxng or metrics:
+        if searxng or metrics or grafana:
             observer_seconds += SEARCH_PIN_SECONDS + args.runner_seconds
         observer_args += (phase, policy_sha, observer_seconds)
         if getattr(args,'ntfy',False): observer_args += ('ntfy',)
         if getattr(args,'forgejo',False): observer_args += ('forgejo',)
         if getattr(args,'sogo',False): observer_args += ('sogo',)
         if metrics: observer_args += ('prometheus',)
+        if grafana: observer_args += ('grafana',)
         if getattr(args,'seafile',False): observer_args += ('seafile', args.seafile_image_sha256)
         if getattr(args,'alertmanager',False): observer_args += ('alertmanager', args.alerts_casepin)
         if getattr(args,'wikijs',False): observer_args += ('wikijs',)
         if searxng:
             observer_args += ('searxng-mail' if phase == 'first-use' and getattr(args, 'private_owner_mail', False) else 'searxng',)
     issuer_trace = None
-    if phase in ('legacy', 'first-use') and not (getattr(args, 'no_issuer_trace', False) or getattr(args, 'forgejo', False) or getattr(args, 'sogo', False)):
+    if phase in ('legacy', 'first-use') and not grafana and not (getattr(args, 'no_issuer_trace', False) or getattr(args, 'forgejo', False) or getattr(args, 'sogo', False)):
         observer_args += ('issuer-trace',)
         issuer_trace = IssuerTrace()
     public={'p0-commission-v1': commission} if commission is not None else {}
@@ -1378,6 +1441,7 @@ def run_phase(args, image, browser, work, disk, uuid, commission, command, *,
         if getattr(args,'ntfy',False): ns += ['--ntfy']
         if getattr(args,'forgejo',False): ns += ['--forgejo']
         if getattr(args,'sogo',False): ns += ['--sogo']
+        if grafana: ns += ['--grafana']
         if getattr(args,'seafile',False): ns += ['--seafile']
         if getattr(args,'alertmanager',False): ns += ['--alertmanager']
         if getattr(args,'wikijs',False): ns += ['--wikijs']
@@ -1460,6 +1524,7 @@ def main():
                 if command[:1]==['--ntfy']:options['ntfy']=True;command=command[1:]
                 if command[:1]==['--forgejo']:options['forgejo']=True;command=command[1:]
                 if command[:1]==['--sogo']:options['sogo']=True;command=command[1:]
+                if command[:1]==['--grafana']:options['grafana']=True;command=command[1:]
                 if command[:1]==['--seafile']:options['seafile']=True;command=command[1:]
                 if command[:1] == ['--alertmanager']:
                     options['alertmanager']=True; command=command[1:]
