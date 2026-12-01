@@ -1,5 +1,19 @@
 # SearXNG appliance browser case
 
+## Scoped eight-fragment result
+
+**PASS — fresh INSTALL, no-policy reboot and independent encrypted RESTORE**, read-only QCOW2 SHA-256 `980330fc11ff37103d033da971fbf98c553bf5c8f9e307279d72c2130863f57e`, built and executed at `8c74d12`. `release/p0-qual-searxng.json` selects SearXNG and private mail in addition to the six Keycloak dependencies (17 services, eight initializers). No unrelated product notice was accepted.
+
+A separate read-only review linked original native private mail redemption, strict account readback, the stock search and original corpus, and anonymous refusal. Authenticated CSV GET and POST both returned **403** on each phase. This does not establish the separate proposed signed-in nonmember case or exact CSV error-body representation. Recovery was independently authenticated and byte-exact, with the original stopped and fenced; all boots passed initializer settlement, clean shutdown and offline filesystem checks.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| INSTALL | `bbb1a6795ae4f54f0d295472ad88207f7e2ef16f7457e07e530dbbe2fb8518fe` |
+| No-policy reboot | `699388ee2e857eae1bac1fb88954969396b1073dd627d328ff5887bd35291ea0` |
+| Independent RESTORE | `3f03a39ab94465fcf64cd4e8a888d53954a6d373a801771c471185b70488ad08` |
+
+## Earlier full-image result
+
 **Qualified: INSTALL, no-policy reboot and independent RESTORE.** The scoped case is `searxng--workflow--web--browser`. Select it with the [appliance command](appliance-playwright.md#non-effectful-admission) and a **new** case directory. `search.datamancy.net` identifies the historical manifest row; the only application destination is `https://websearch.p0.home.arpa/`. Neither a direct upstream request nor the similarly named OpenSearch host tests this route.
 
 ## Qualified appliance result

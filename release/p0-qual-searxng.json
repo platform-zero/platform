@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "fragments": [
+    "v2/postgres/r1",
+    "v3/caddy/r3",
+    "v3/keycloak-auth-gateway/r1",
+    "v3/keycloak/r3",
+    "v3/mailserver/r1",
+    "v3/opensearch/r2",
+    "v3/searxng/r1",
+    "v3/valkey/r2"
+  ],
+  "imageFileCapabilities": {
+    "caddy": [
+      "NET_BIND_SERVICE"
+    ]
+  }
+}
