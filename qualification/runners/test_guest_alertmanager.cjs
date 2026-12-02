@@ -53,7 +53,8 @@ test('recovery login exclusively spends its intent before factor custody; failur
 test('operator sees detail + independent matcher and API original; list, comment-only, changed API are rejected',async()=>{
   const page=(url,text,record)=>({...navPage(document(C.HOME,200)),url:()=>url,
     getByText(comment,options){assert.equal(comment,w.silenceComment);assert.equal(options.exact,true);return {first:()=>({waitFor:async()=>{}})};},
-    locator:()=>({evaluate:async()=>text}),evaluate:async(_,args)=>{assert.equal(args.path,'/api/v2/silence/'+id);return record;}});
+    locator:sel=>({evaluate:async()=>text,evaluateAll:async()=>{assert.equal(sel,'.form-group.row:visible');return {ID:id,'Created by':row.createdBy,
+      Comment:row.comment,Matchers:'case="'+value+'"'};}}),evaluate:async(_,args)=>{assert.equal(args.path,'/api/v2/silence/'+id);return record;}});
   await observeDetail(page(C.detail(w),rendered,row),'operator',w);
   for (const [u,text,record] of [[C.HOME+'#/silences',rendered,row],[C.detail(w),w.silenceComment,row],
     [C.detail(w),w.silenceComment+'\ncase!="'+value+'"',row],[C.detail(w),rendered,{...row,id:siteId}],

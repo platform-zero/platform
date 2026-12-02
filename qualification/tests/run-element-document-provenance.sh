@@ -13,6 +13,7 @@ case ${4:-document} in
     seafile-session-cookie) script=seafile-session-cookie-control.cjs ;;
     forgejo-native-form) script=forgejo-native-form-control.cjs ;;
     sogo-original-login) script=sogo-original-login-control.cjs ;;
+    alertmanager-visible-detail) script=alertmanager-visible-detail-control.cjs ;;
     ntfy-poll-fetch) script=ntfy-poll-fetch-observation.cjs ;;
     ntfy-reader-allow|ntfy-reader-deny) script=ntfy-reader-context-control.cjs ;;
     *) exit 2 ;;
@@ -27,7 +28,7 @@ mkdir -m0700 "$work/tmp" "$work/run"
 timeout -k 5s 40s unshare -Urnmpf --mount-proc --kill-child --propagation private /bin/bash -eu -c '
     ip link set lo up
     [[ $(ip -o link show | wc -l) == 1 && -z $(ip route show) ]]
-    if [[ $6 == seafile-session-cookie || $6 == forgejo-native-form || $6 == sogo-original-login || $6 == ntfy-reader-allow || $6 == ntfy-reader-deny ]]; then
+    if [[ $6 == seafile-session-cookie || $6 == forgejo-native-form || $6 == sogo-original-login || $6 == alertmanager-visible-detail || $6 == ntfy-reader-allow || $6 == ntfy-reader-deny ]]; then
         printf "443\n" > /proc/sys/net/ipv4/ip_unprivileged_port_start
     fi
     mount --bind "$1/tmp" /tmp

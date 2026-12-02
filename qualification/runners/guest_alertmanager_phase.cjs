@@ -106,6 +106,25 @@ async function observeDetail(page,role,w) {
   need(role==='operator');
   await page.getByText(w.silenceComment,{exact:true}).first().waitFor({state:'visible'});
   C.rendered(w,page.url(),await body(page));
+  // Stock v0.34.2 Views.SilenceView.Views.formGroup renders one label and
+  // one value column. A matcher elsewhere on the page is not this silence's.
+  const labels=['ID','Created by','Comment','Matchers'];
+  const fields=await page.locator('.form-group.row:visible').evaluateAll((rows,labels)=>{
+    if(rows.length>32)return null;
+    const seen={};
+    for(const row of rows){
+      const names=row.querySelectorAll(':scope > label.col-form-label');
+      if(names.length!==1 || !names[0].checkVisibility())continue;
+      const name=names[0].innerText.trim(); if(!labels.includes(name))continue;
+      const values=row.querySelectorAll(':scope > div.col-10');
+      if(Object.hasOwn(seen,name) || values.length!==1 || !values[0].checkVisibility())return null;
+      const text=values[0].innerText.trim(); if(text.length>256)return null;
+      seen[name]=text;
+    }
+    return seen;
+  },labels);
+  need(fields && fields.ID===w.silenceId && fields['Created by']===w.silenceCreatedBy && fields.Comment===w.silenceComment &&
+    fields.Matchers==='case='+JSON.stringify(w.silenceMatchers[0].value));
   // Corroborate, don't substitute for rendering. Bound bytes before JSON parse;
   // read exactly this UUID, never query alerts or notification receivers.
   const result=await page.evaluate(async ({url,path})=>{

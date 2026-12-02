@@ -72,6 +72,8 @@ class Page {
       inputValue:async()=>'',fill:async v=>{if(selector.includes('username'))p.user=v;},filter:()=>at,isVisible:async()=>true,
       evaluate:async fn=>{if(selector==='body')return p.user==='labowner'?row.comment+'\ncase="'+row.matchers[0].value+'"':'Forbidden';
         if(selector.includes('type=submit'))return true;return fn(form);},
+      evaluateAll:async(fn,labels)=>{assert.equal(selector,'.form-group.row:visible');assert.deepEqual(labels,['ID','Created by','Comment','Matchers']);
+        assert.equal(p.user,'labowner');return {ID:row.id,'Created by':row.createdBy,Comment:row.comment,Matchers:'case="'+row.matchers[0].value+'"'};},
       innerText:async()=>p.user==='labowner'?'ABCDEFGHIJKLMNOP':'BBCDEFGHIJKLMNOP',getAttribute:async k=>k==='id'?(p.stage==='password'?'kc-passwd-update-form':'kc-totp-settings-form'):p.form()+'&mode=manual',
       click:()=>p.click(selector)};
     // Playwright locator.evaluate passes the argument through to the page function.
