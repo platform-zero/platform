@@ -1,6 +1,7 @@
 // Offline synthetic redirects only. No adopted routes or service I/O.
 const assert=require('node:assert/strict');
 const http=require('node:http');
+const {correlate}=require('./element-http-provenance-model.cjs');
 const {chromium}=require(process.argv[2]);
 const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(0,'127.0.0.1',()=>yes(server.address().port)));
 (async()=>{
@@ -33,6 +34,10 @@ const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(
   assert.ok(chain.slice(1).every((x,i)=>x.e.redirectedRequestId===chain[i].e.requestId));
   assert.ok(linked.slice(1).every((x,i)=>x.redirectResponse.url===linked[i].request.url));
   assert.equal(latest.url,a+'/done');assert.notEqual(latest.loader,original.loader);
-  console.log('PASS: all three document pauses retain the starting loader; Fetch redirect IDs form the separate observed chain');
+  const model={frame:root,committed:original,pauses:chain,network:linked};
+  const result=correlate(model);
+  assert.deepEqual(result.map(r=>r.redirectFrom),[null,a+'/begin',b+'/middle']);
+  assert.ok(result.every(r=>r.committedURL===a+'/home'&&r.committedLoader===original.loader));
+  console.log('PASS: the offline model separates the original committed loader from each observed redirect predecessor');
  }finally{if(browser)await browser.close();await Promise.all([one,two].map(s=>new Promise(ok=>s.close(()=>ok()))));}
 })().catch(()=>{console.error('Synthetic provenance experiment refused; no compatibility claim.');process.exitCode=1;});
