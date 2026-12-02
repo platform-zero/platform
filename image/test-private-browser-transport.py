@@ -812,7 +812,18 @@ def checked_delivery(fixture, pins=None):
     return sha(result)
 
 
-def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, consent=False, seafile=False):
+FORGEJO_SCOPED_IMAGE = 'e1f3d65cf08bbdac4be816e276db5b77fd11958de8104e7e2e50f2c80a2f1df4'
+
+
+def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, consent=False, seafile=False, forgejo=False):
+    if forgejo:
+        require(not any((owner_mail, wiki, ntfy, alerts, consent, seafile)) and notice is not None and
+                notice.resolve(strict=True) == notice, 'mixed Forgejo policy choices')
+        original = private_read(notice)
+        require(original == (b'P0-COMMISSION-FORGEJO1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+                             b'qbittorrent=not-accepted\nforgejo-roster=owner-collaborator-nonmember\nNo product notices selected.\n'),
+                'original notice-free disposable Forgejo roster required')
+        return original
     if seafile:
         require(notice is None and not (owner_mail or wiki or ntfy or alerts or consent), 'mixed Seafile V4 policy choices')
         return (b'P0-COMMISSION-V4\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=not-accepted\n'
@@ -1278,11 +1289,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             with fence as restored:
                 if qb and phase=='restore':
                     disk,source_id,source_hash=restored
-                if ntfy and phase=='restore':
+                if (ntfy or forgejo) and phase=='restore':
                     # cold_copy validated these bytes before releasing its own
                     # leases. Refuse a changed source before boot, under the
                     # live restore fence, rather than after releasing grants.
-                    require(file_identity(source)==source_id, 'ntfy stopped source changed before restore boot')
+                    require(file_identity(source)==source_id, ('Forgejo' if forgejo else 'ntfy') + ' stopped source changed before restore boot')
                 if scoped_recovery:
                     check_service_originals(index)  # cold copy may have taken time; no credentials released yet
                 if metrics:
@@ -1446,6 +1457,18 @@ def owner_only_site_policy(image, scratch, *, seafile=False):
     return _image_site_policy(image, scratch, seafile=seafile)
 
 
+FORGEJO_SCOPE_FILES = {
+    'services.list': '34e8dc1b9b870a4cb92f14ba54eb89577a8258949d10c4aa747fef02028ad64f',
+    'initializers.tsv': 'ea8c543c69b8565e0d6f15fed974f2b0eb9e62409e2908580556ae9cf43568cb',
+    'images.tsv': '4f24022560539c97fb0593ecded667e19cf7e73b613c5eece18c6c45d02440d4',
+    'site-forgejo-templates/forgejo-migration.env': '514c42cef6e1cb1f8c516f7c1fad2cc8c6f5d93877c3744bb96e89252d5077cf',
+}
+
+
+def scoped_forgejo_site_policy(image, scratch):
+    return _image_site_policy(image, scratch, forgejo=True)
+
+
 def scoped_wiki_site_policy(image, scratch):
     """Read back the exact notice-free handbook projection, not just roster support."""
     return _image_site_policy(image, scratch, wiki=True)
@@ -1482,7 +1505,7 @@ def element_review_site_policy(image, scratch):
     return _image_site_policy(image, scratch, review='element')
 
 
-def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False):
+def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False, forgejo=False):
     """Read selected policy from canonical live media, without booting or mounting it."""
     info = standalone_image(image)
     require(image.stat().st_mode & 0o222 == 0 and 0 < info['virtual-size'] <= (8 if seafile else 5) * 1024**3,
@@ -1535,11 +1558,11 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False
             require(rows == [prefix+config], 'unexpected scoped OCI config ID')
         else:
             require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
-        if wiki:
-            for name, digest_pin in WIKI_SCOPE_FILES.items():
+        if wiki or forgejo:
+            for name, digest_pin in (FORGEJO_SCOPE_FILES if forgejo else WIKI_SCOPE_FILES).items():
                 contents = media_command(['unsquashfs','-cat',squash,'usr/share/p0/'+name],
-                                 'missing exact scoped handbook projection',capture=True)
-                require(sha(contents)==digest_pin, 'scoped handbook projection differs from the reviewed bundle')
+                                 'missing exact scoped live-root projection',capture=True)
+                require(sha(contents)==digest_pin, ('scoped Forgejo' if forgejo else 'scoped handbook') + ' projection differs from the reviewed bundle')
     require(file_identity(image) == before, 'release image changed during site policy readback')
     return sha(data)
 
@@ -1557,7 +1580,10 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
-    require(not any(getattr(args,k,False) for k in ('forgejo','sogo','prometheus','grafana','qbittorrent','erpnext','mas','element')) and
+    forgejo = getattr(args, 'forgejo', False)
+    require(not forgejo or (case is not None and case.binding['case'] == 'forgejo--workflow--web--browser' and
+            case.image_sha == FORGEJO_SCOPED_IMAGE and args.lifecycle and not command), 'requires the scoped Forgejo case')
+    require(not any(getattr(args,k,False) for k in ('sogo','prometheus','grafana','qbittorrent','erpnext','mas','element')) and
             (case is None or case.binding['case'] not in ('grafana--workflow--web--browser','qbittorrent--workflow--web--browser',
                'erpnext--workflow--web--browser','matrix-authentication-service--workflow--web--browser','element--workflow--web--browser')), 'Scoped browser live admission held')
     image = args.image.resolve(strict=True)
@@ -1584,7 +1610,7 @@ def launch(args, command, *, case=None):
             admit_search_code()
     commission = policy(args.planka_notice, getattr(args, 'private_owner_mail', False), getattr(args,'wikijs',False),
                         getattr(args,'ntfy',False), alerts=getattr(args,'alertmanager',False), consent=args.accept_disposable_qbt_notice,
-                        seafile=getattr(args,'seafile',False))
+                        seafile=getattr(args,'seafile',False), forgejo=forgejo)
     if getattr(args, 'alertmanager', False):
         require(case is not None and sha(commission) == args.alerts_policy_sha256 == case.binding['policySha256'],
                 'original Alertmanager policy missing')
@@ -1592,6 +1618,10 @@ def launch(args, command, *, case=None):
         require(case is not None and sha(commission) == case.binding['policySha256'] == args.ntfy_policy_sha256 and
                 not args.accept_disposable_qbt_notice, 'original NTFY1 operator policy missing')
         require_ntfy_notice_decision(image, work.parent, commission, case.image_sha)
+    elif forgejo:
+        require(sha(commission) == case.binding['policySha256'] == args.forgejo_policy_sha256 and
+                case.binding['forgejoNoticeFreePolicySha256'] == sha(b'owner-email\nowner-login\n') and
+                digest(image) == case.image_sha, 'Forgejo source image or policy changed')
     elif args.planka_notice is None:
         policy_key = 'wikiNoticeFreePolicySha256' if getattr(args,'wikijs',False) else 'ownerOnlySitePolicySha256'
         require(case is not None and not args.accept_disposable_qbt_notice and

@@ -387,14 +387,15 @@ def appliance_browser(args):
     mas = key == 'matrix-authentication-service--workflow--web--browser'
     element = key == 'element--workflow--web--browser'
     dedicated = prometheus or grafana or qbt or erp or mas or element
-    require(not (native_review or dedicated) or mode == '--check-appliance-browser', 'Scoped browser live admission held')
+    require(not (key == 'sogo--workflow--web--browser' or dedicated) or mode == '--check-appliance-browser', 'Scoped browser live admission held')
     owner_only = notice == '-'
     files_v4 = key == 'seafile--workflow--web--browser'
     require(key in selected and (not files_v4 or owner_only) and mode in ('--check-appliance-browser', '--execute-appliance-browser') and
             (not owner_only or files_v4 or key in ('keycloak--workflow--web--browser', 'searxng--workflow--web--browser', 'wikijs--workflow--web--browser')) and
             consent == ('--no-effects' if mode.startswith('--check') else '--fresh-seafile-v4-no-notices' if files_v4 else
                         '--no-product-notices' if owner_only else
-                        '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else '--accept-disposable-qbt-notice'),
+                        '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else
+                        '--use-original-forgejo1-policy' if key=='forgejo--workflow--web--browser' else '--accept-disposable-qbt-notice'),
             'Unsupported case or missing disposable policy choice')
     service, selector = selected[key]
     require(service != 'alertmanager' or mode=='--check-appliance-browser', 'Alertmanager live admission held')

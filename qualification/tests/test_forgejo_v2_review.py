@@ -26,7 +26,7 @@ def sha(data):
 @unittest.skipIf(os.getuid() == 0, 'run as the ordinary reviewer')
 class Review(unittest.TestCase):
     def test_no_effects_binds_closure_and_preserves_explicit_nonacceptance(self):
-        self.review('forgejo', 'Forgejo', POLICY)
+        self.review('forgejo', 'Forgejo', POLICY.replace(b'Review fixture only.', b'No product notices selected.'))
 
     def test_sogo_review_remains_in_its_own_profile(self):
         self.review('sogo', 'SOGo', POLICY.replace(b'FORGEJO1', b'SOGO1').replace(
@@ -90,7 +90,7 @@ class Review(unittest.TestCase):
             top = Path(tmp); root = top/'new'; image = top/'image'; browser = top/'browser'; policy = top/'policy'
             image.write_bytes(b'fixture'); image.chmod(0o400)
             browser.write_bytes(b'fixture/browser'); browser.chmod(0o500)
-            policy.write_bytes(original)
+            policy.write_bytes(original); policy.chmod(0o600)
             pw = top/'node_modules/playwright'
             for directory in (pw, pw.with_name('playwright-core')):
                 directory.mkdir(parents=True); (directory/'package.json').write_text('{}')
@@ -125,7 +125,7 @@ class Review(unittest.TestCase):
                     if service == 'qbittorrent':
                         doc['execute'].__globals__['QBT_REVIEW_IMAGE'] = sha(b'fixture')
                     if service == 'forgejo':
-                        doc['execute'].__globals__['FORGEJO_REVIEW_IMAGE'] = sha(b'fixture')
+                        doc['execute'].__globals__['FORGEJO_IMAGE'] = sha(b'fixture')
                     if service == 'sogo':
                         doc['execute'].__globals__['SOGO_REVIEW_IMAGE'] = sha(b'fixture')
                     if service == 'prometheus':
@@ -156,7 +156,10 @@ class Review(unittest.TestCase):
                     def element_readback(medium, scratch):
                         self.assertEqual(service, 'element')
                         readback(medium, scratch)
-                    dedicated = ('qbittorrent','erpnext','matrix-authentication-service','element')
+                    if service == 'forgejo':
+                        doc.update(scoped_forgejo_site_policy=lambda image, parent: readback(image, parent) or sha(b'owner-email\nowner-login\n'),
+                                   standalone_image=lambda im: self.assertEqual(im, image))
+                    dedicated = ('forgejo','qbittorrent','erpnext','matrix-authentication-service','element')
                     doc.update(owner_only_site_policy=readback if service not in dedicated else no_launch,
                                qbittorrent_review_site_policy=qbt_readback, erpnext_review_site_policy=erp_readback,
                                mas_review_site_policy=mas_readback, element_review_site_policy=element_readback, launch=no_launch)
@@ -165,7 +168,7 @@ class Review(unittest.TestCase):
             with patch.object(runpy, 'run_path', source), patch.object(shutil, 'disk_usage', return_value=SimpleNamespace(free=1<<40)):
                 with contextlib.redirect_stdout(io.StringIO()) as result:
                     entry(['--check-appliance-browser', *args, '--no-effects'])
-                self.assertIn(f'{label} live admission held', result.getvalue())
+                self.assertIn('ADMITTED: Forgejo' if service == 'forgejo' else f'{label} live admission held', result.getvalue())
                 self.assertEqual(policy.read_bytes(), original)
                 for mode, flag in (('--execute-appliance-browser', '--no-effects'),
                                    ('--execute-appliance-browser', '--accept-disposable-qbt-notice'),
@@ -178,7 +181,7 @@ class Review(unittest.TestCase):
                     with contextlib.redirect_stderr(io.StringIO()) as refusal:
                         with self.assertRaises(ValueError):
                             entry(['--check-appliance-browser', *foreign, '--no-effects'])
-                    expected = {'forgejo':'FORGEJO1 offline review image','erpnext':'ERP1 offline review image',
+                    expected = {'forgejo':'exact read-only FORGEJO1 image','erpnext':'ERP1 offline review image',
                                 'qbittorrent':'QBITTORRENT1 offline review image',
                                 'sogo':'SOGO1 offline review image',
                                 'prometheus':'Prometheus history offline review image',

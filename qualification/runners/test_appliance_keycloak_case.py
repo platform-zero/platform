@@ -111,6 +111,23 @@ class ApplianceBrowser(unittest.TestCase):
         self.assertEqual(q['load'](c.root/'reboot-check.json')['originalPrivateDeliverySha256'], '8'*64)
         self.assertEqual(q['load'](c.root/'reboot-check.json')['originalSearchOracleSha256'], '4'*64)
 
+    def test_seafile_only_admits_the_pinned_read_only_v4_media(self):
+        image = self.root.parent/'image.qcow2'
+        image.touch(mode=0o400)
+        pin = '854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199'
+        for check_only in (False, True):
+            for digest, mode, accepted in ((pin, 0o444, True), ('a'*64, 0o444, False), (pin, 0o644, False)):
+                with self.subTest(check_only=check_only, digest=digest, mode=mode):
+                    image.chmod(mode)
+                    paths = (image, self.root.parent/'new', Path('/browser'), Path('/module'), Path('-'))
+                    # Stop at the first common path check. Don't model a successful VM or disk.
+                    class ReachedPathCheck(Exception): pass
+                    def path_check(*_): raise ReachedPathCheck
+                    with patch.object(os, 'getuid', path_check), self.assertRaises(ReachedPathCheck if accepted else ValueError):
+                        guest['execute']({'case':guest['SEAFILE'], 'imageSha256':digest}, {'serviceId':'seafile'},
+                                         paths, None, None, check_only)
+                    self.assertFalse(paths[1].exists())
+
     def test_seafile_mail_failure_reads_only_the_phase_label(self):
         def label(data):
             def read(path):

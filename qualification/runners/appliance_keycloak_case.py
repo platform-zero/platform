@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '838f1d068475b647d585c7fe110340ee8052fa089da5d266a99936fbbc24d590',
+    'test-private-browser-transport.py': '8c009d22222e0dbdb8b2a9dd1be3f99a8e93c8c537f5a25c686159962cededc9',
     'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -32,11 +32,12 @@ WIKI = 'wikijs--workflow--web--browser'
 WIKI_FULL_IMAGE = 'fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f'
 WIKI_SCOPED_IMAGE = '0265cc3e8d51945efe6b1befdf06edc76d8fbad27f87572724e5e935547de8f1'
 SEAFILE = 'seafile--workflow--web--browser'
+SEAFILE_V4_IMAGE = '854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199'
 ALERTS = 'alertmanager--workflow--web--browser'
 ALERTMANAGER_REVIEW_IMAGE = '20ac45cb187591a36a1ed0b7d8b1a0a6bafdb9cc5b42ebf7357d1dccd8d61256'  # offline only
 NTFY = 'ntfy--workflow--web--browser'
 FORGEJO = 'forgejo--workflow--web--browser'
-FORGEJO_REVIEW_IMAGE = 'e1f3d65cf08bbdac4be816e276db5b77fd11958de8104e7e2e50f2c80a2f1df4'  # offline only
+FORGEJO_IMAGE = 'e1f3d65cf08bbdac4be816e276db5b77fd11958de8104e7e2e50f2c80a2f1df4'
 SOGO = 'sogo--workflow--web--browser'
 SOGO_REVIEW_IMAGE = 'e0a3b9a7ea5b7afd1a6fd8fd062b92209c1c4ef095ac5051a07fa08a82be616a'  # offline only
 PROMETHEUS = 'prometheus--workflow--web--browser'
@@ -353,15 +354,16 @@ def scoped_review_policy(path, case, grafana_actors=None):
 def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actors=None):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
-    scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent', ERP: 'ERPNext', MAS: 'MAS', ELEMENT: 'Element'}.get(binding['case'])
+    forgejo = binding['case'] == FORGEJO
+    scoped_review = {SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent', ERP: 'ERPNext', MAS: 'MAS', ELEMENT: 'Element'}.get(binding['case'])
     if scoped_review:
         admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
     if binding['case'] == ERP:
         admission(binding['imageSha256'] == ERP_REVIEW_IMAGE, 'ERP1 offline review image')
     if binding['case'] == QBT:
         admission(binding['imageSha256'] == QBT_REVIEW_IMAGE, 'QBITTORRENT1 offline review image')
-    if binding['case'] == FORGEJO:
-        admission(binding['imageSha256'] == FORGEJO_REVIEW_IMAGE, 'FORGEJO1 offline review image')
+    if forgejo:
+        admission(binding['imageSha256'] == FORGEJO_IMAGE and image.stat().st_mode & 0o222 == 0, 'exact read-only FORGEJO1 image')
     if binding['case'] == SOGO:
         admission(binding['imageSha256'] == SOGO_REVIEW_IMAGE, 'SOGO1 offline review image')
     if binding['case'] == PROMETHEUS:
@@ -375,7 +377,10 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     search = binding['case'] == SEARXNG
     seafile = binding['case'] == SEAFILE
     if seafile:
-        admission(check_only, 'Seafile V4 live admission held pending original issuer witness review')
+        # Only the reviewed ten-fragment files image. The common checks below also hash
+        # the actual image and read the V4 roster and notice-free policy from its live root.
+        admission(binding['imageSha256'] == SEAFILE_V4_IMAGE and image.stat().st_mode & 0o222 == 0,
+                  'exact read-only Seafile V4 image required')
     owner_only = notice == Path('-')
     need((not owner_only or binding['case'] in (KEYCLOAK, SEARXNG, SEAFILE, WIKI)) and (not seafile or owner_only))
     if owner_only:
@@ -451,6 +456,11 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
                   scoped_review + ' review inputs changed')
         print(f'Source closure checked; {scoped_review} live admission held.')
         return
+    if forgejo:
+        original_policy_pin = scoped_review_policy(notice, FORGEJO)
+        media_policy = readback('scoped_forgejo_site_policy', image, root.parent)
+        admission(file_sha(image) == binding['imageSha256'], 'FORGEJO1 image changed during readback')
+        binding = dict(binding, forgejoNoticeFreePolicySha256=media_policy)
     if owner_only:
         # Bind the absence of product notices to the exact live root, not to a
         # caller-supplied sidecar or the release selection's name.
@@ -458,23 +468,28 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
                                readback('owner_only_site_policy',image,root.parent,seafile=seafile))
         admission(file_sha(image) == binding['imageSha256'], 'release image digest after policy readback')
         binding = dict(binding, **{('wikiNoticeFreePolicySha256' if wiki else 'ownerOnlySitePolicySha256'):policy_manifest_pin})
-    consent = not (ntfy or check_only or owner_only)
-    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or ntfy or alerts or seafile), alertmanager=alerts, wikijs=wiki, ntfy=ntfy, route_pin=route_pin, seafile=seafile,
+    consent = not (ntfy or check_only or owner_only or forgejo)
+    small = owner_only or forgejo
+    args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, forgejo=forgejo, account_ui_readback=not (wiki or ntfy or alerts or seafile or forgejo), alertmanager=alerts, wikijs=wiki, ntfy=ntfy, route_pin=route_pin, seafile=seafile,
                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
                            accept_disposable_qbt_notice=consent, playwright_module=module,
                            chromium_sha256=binding['chromiumSha256'], cpus=8, memory_mib=32768, site_gib=site_gib,
-                           boot_seconds=900 if seafile else 480 if owner_only else 3000, init_grace_seconds=90 if owner_only else 1200,
-                           runner_seconds=1800 if seafile else 900 if wiki or ntfy or alerts else 300, cold_seconds=1800 if owner_only else 7200,
-                           shutdown_seconds=120 if owner_only else 900, no_issuer_trace=False, settle_within_boot=True)
-    commission = tr['policy'](notice, search, wiki, ntfy, alerts=alerts, consent=consent, seafile=seafile)
+                           boot_seconds=900 if seafile else 480 if small else 3000, init_grace_seconds=90 if small else 1200,
+                           runner_seconds=1800 if seafile else 900 if wiki or ntfy or alerts or forgejo else 300, cold_seconds=1800 if small else 7200,
+                           shutdown_seconds=120 if small else 900, no_issuer_trace=False, settle_within_boot=True)
+    commission = tr['policy'](notice, search, wiki, ntfy, alerts=alerts, consent=consent, seafile=seafile, forgejo=forgejo)
     policy_pin = hashlib.sha256(commission).hexdigest()
+    if forgejo:
+        need(policy_pin == original_policy_pin)
+        args.forgejo_policy_sha256 = policy_pin
+        need(tr['runner_command'](args, browser, 'first-use')[3:7] == ['--v2-guest', 'install', str(args.run/'forgejo'), policy_pin])
     if seafile: args.seafile_policy_sha256, args.seafile_image_sha256 = policy_pin, binding['imageSha256']
     if ntfy:
         args.ntfy_policy_sha256 = policy_pin
         readback('require_ntfy_notice_decision', image, root.parent, commission, binding['imageSha256'])
     if alerts: args.alerts_policy_sha256 = policy_pin
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
-         (alerts or ntfy or wiki or seafile or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
+         (forgejo or alerts or ntfy or wiki or seafile or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
     if search:
         tr['admit_search_code']()
         need(tr['SEARCH_HOSTS'] == ('auth.p0.home.arpa', 'keycloak-auth.p0.home.arpa', 'websearch.p0.home.arpa'))
@@ -484,12 +499,12 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
     if seafile:
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
+    label = 'Forgejo' if forgejo else 'Seafile V4' if seafile else 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
     if check_only:
         readback('standalone_image', image)
         verify()  # Admission must still describe the exact installed bytes after reading the image.
-        if alerts or seafile:
-            print('Source closure checked; '+('Seafile V4' if seafile else 'Alertmanager')+' live admission held.'); return
-        label = 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
+        if alerts:
+            print('Source closure checked; Alertmanager live admission held.'); return
         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return
     args.recovery_store = tr['recovery_store'](os.environ.get('P0_SITE_RECOVERY_STORE'), root)
@@ -511,5 +526,4 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         raise
     need(case.index == 3 and case.pending is None)
     case.unchanged()
-    label = 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
-    print(f'PASS: scoped {"Seafile V4" if seafile else label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')
+    print(f'PASS: scoped {label} appliance browser INSTALL and independent RESTORE; not whole-trial qualification.')

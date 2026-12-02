@@ -196,7 +196,7 @@ object QualifiedCaseExecutor {
         require(args.size == 8)
         val ownerOnly = args[6] == "-"
         val filesV4 = key == "seafile--workflow--web--browser"
-        require(key !in setOf("forgejo--workflow--web--browser", "sogo--workflow--web--browser",
+        require(key !in setOf("sogo--workflow--web--browser",
             "prometheus--workflow--web--browser", "grafana--workflow--web--browser", "qbittorrent--workflow--web--browser", "erpnext--workflow--web--browser", "matrix-authentication-service--workflow--web--browser", "element--workflow--web--browser") || checkOnly) {
             "Scoped browser live admission held"
         }
@@ -207,6 +207,7 @@ object QualifiedCaseExecutor {
             filesV4 -> "--fresh-seafile-v4-no-notices"
             ownerOnly -> "--no-product-notices"
             key == "ntfy--workflow--web--browser" -> "--use-original-ntfy1-policy"
+            key == "forgejo--workflow--web--browser" -> "--use-original-forgejo1-policy"
             else -> "--accept-disposable-qbt-notice"
         }
         require(args.last() == policyFlag)

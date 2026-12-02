@@ -32,7 +32,7 @@ class ApplianceBrowserTest {
             assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(bad)), search) }
     }
 
-    @Test fun `Forgejo binds its native guest source closure for review only`() {
+    @Test fun `Forgejo binds its native guest source closure and requires the original opt-in policy`() {
         val id = "forgejo--workflow--web--browser"
         val full = Coverage.manifest(manifest)
         val row = Coverage.applianceBrowser(full, id)
@@ -44,6 +44,9 @@ class ApplianceBrowserTest {
         assertEquals(listOf("--check-appliance-browser", id), command.subList(3, 5))
         assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + "--accept-disposable-qbt-notice") }
         assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, true, args.dropLast(1) + listOf("-", "--no-effects")) }
+        assertEquals(listOf("--execute-appliance-browser", id), QualifiedCaseExecutor.applianceBrowserCommand(manifest,
+            id, false, args + "--use-original-forgejo1-policy").subList(3, 5))
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args.dropLast(1) + listOf("-", "--use-original-forgejo1-policy")) }
     }
 
     @Test fun `Prometheus review selects the distinct appliance row and cannot execute`() {
