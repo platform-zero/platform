@@ -12,6 +12,7 @@ case ${4:-document} in
     native-upgrade) script=browser-native-upgrade-observation.cjs ;;
     seafile-session-cookie) script=seafile-session-cookie-control.cjs ;;
     ntfy-poll-fetch) script=ntfy-poll-fetch-observation.cjs ;;
+    ntfy-reader-allow|ntfy-reader-deny) script=ntfy-reader-context-control.cjs ;;
     *) exit 2 ;;
 esac
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
@@ -24,7 +25,7 @@ mkdir -m0700 "$work/tmp" "$work/run"
 timeout -k 5s 40s unshare -Urnmpf --mount-proc --kill-child --propagation private /bin/bash -eu -c '
     ip link set lo up
     [[ $(ip -o link show | wc -l) == 1 && -z $(ip route show) ]]
-    if [[ $6 == seafile-session-cookie ]]; then
+    if [[ $6 == seafile-session-cookie || $6 == ntfy-reader-allow || $6 == ntfy-reader-deny ]]; then
         printf "443\n" > /proc/sys/net/ipv4/ip_unprivileged_port_start
     fi
     mount --bind "$1/tmp" /tmp
