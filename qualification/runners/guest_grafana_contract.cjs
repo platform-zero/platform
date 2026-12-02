@@ -68,6 +68,11 @@ function stored(role,m,id,reply,creator){const {dashboard:d,meta}=reply; need(d.
   d.title===m.title && d.panels.length===1 && d.panels[0].id===1 && d.panels[0].type==='table' && d.panels[0].title===title &&
   d.panels[0].datasource.uid===ds.uid && d.panels[0].targets.length===1 && d.panels[0].targets[0].expr===metric &&
   meta.createdBy===creator && meta.url===pathFor(m) && meta.canSave===(role==='maintainer') && meta.canEdit===(role==='maintainer'));
+  // Bind the saved query itself before treating this readback hash as the original.
+  // A target may name a different datasource from the panel default.
+  const panel=d.panels[0], query=panel.targets[0];
+  need(panel.datasource.type===ds.type && query.datasource?.type===ds.type && query.datasource.uid===ds.uid &&
+    query.refId==='A' && query.instant===true && query.range===false && query.format==='table');
   return pin(d);}
 function input({phase,site,actors,original,originalPin,journalRoot}){const b=binding(site,actors);
   if(phase==='install') need(original===null && originalPin===null && typeof journalRoot==='string');

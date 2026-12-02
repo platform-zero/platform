@@ -28,6 +28,21 @@ test('signed-in native Editor/Viewer, same org/record, no admin substitution',()
     const meta={createdBy:actors.maintainer.login,url:C.pathFor(m),canEdit:role==='maintainer',canSave:role==='maintainer'},d={dashboard:{...m,id:21,version:1},meta};
     A.ok(C.hex(C.stored(role,m,21,d,actors.maintainer.login)));A.throws(()=>C.stored(role,m,21,{...d,meta:{...meta,canSave:!meta.canSave}},actors.maintainer.login));}
 });
+test('saved dashboard must read back the original instant-table query and both datasource references',()=>{
+  for(const role of C.roles){
+    const read=change=>{
+      // Product JSON has independent panel and target objects, even when the submitted model shares them.
+      const dashboard={...JSON.parse(JSON.stringify(m)),id:21,version:1},panel=dashboard.panels[0];
+      change(panel,panel.targets[0]);
+      return C.stored(role,m,21,{dashboard,meta:{createdBy:actors.maintainer.login,url:C.pathFor(m),
+        canEdit:role==='maintainer',canSave:role==='maintainer'}},actors.maintainer.login);
+    };
+    A.ok(C.hex(read(()=>{})));
+    for(const change of [(p,q)=>{q.datasource.uid='other';},(p,q)=>{q.datasource.type='other';},
+      p=>{p.datasource.type='other';},(p,q)=>{q.instant=false;},(p,q)=>{q.range=true;},
+      (p,q)=>{q.format='time_series';},(p,q)=>{q.refId='B';}]) A.throws(()=>read(change));
+  }
+});
 test('held recovery oracle is checked before browser, credential or journal access',async()=>{
   const inputs={phase:'restore',site,actors,original,originalPin:C.pin(original),journalRoot:null};C.input(inputs);
   for(const override of [{original:null},{original:{...original,history:{...history,scrape:'1735732793'}}},{journalRoot:'/unopened'},
