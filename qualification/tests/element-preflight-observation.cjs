@@ -5,6 +5,7 @@ const {chromium}=require(process.argv[2]);
 const {fixturePreflight}=require('./element-preflight-model.cjs');
 const listen=s=>new Promise((ok,no)=>s.once('error',no).listen(0,'127.0.0.1',()=>ok('http://127.0.0.1:'+s.address().port)));
 const close=s=>new Promise(ok=>s.close(()=>ok()));
+const deny=process.argv[4]==='preflight-deny';
 let step='startup';
 const check=(label,ok)=>{if(!ok){step=label;throw Error('check refused');}};
 (async()=>{
@@ -12,9 +13,10 @@ const check=(label,ok)=>{if(!ok){step=label;throw Error('check refused');}};
   try {
     const a=await listen(home),b=await listen(peer),url=b+'/fixture-cors',hits=[],pending=[],net=[];
     const continued=[];
-    let invalid=false;
+    let invalid=false, arrivals=0, refusedMethod;
     home.on('request',(_,r)=>r.writeHead(200,{'Content-Type':'text/html'}).end('<title>Fixture</title>'));
     peer.on('request',(q,r)=>{
+      arrivals++;
       if(b+q.url!==url||q.headers.origin!==a){r.writeHead(403).end();return;}
       const cors={'Access-Control-Allow-Origin':a};
       if(q.method==='OPTIONS' && q.headers['access-control-request-method']==='GET' &&
@@ -47,7 +49,9 @@ const check=(label,ok)=>{if(!ok){step=label;throw Error('check refused');}};
       const e=paused.event;
       try {
         step='parent-bound '+e.request.method;
-        const result=gate.inspect({current,paused,network:net});
+        let result;
+        try {result=gate.inspect({current,paused,network:net});}
+        catch(error) {refusedMethod=e.request.method;throw error;}
         if(!result)return;
         check('early fixture delivery',hits.every(([method])=>result.method==='GET'&&method==='OPTIONS'));
         continued.push(result.method);
@@ -65,11 +69,20 @@ const check=(label,ok)=>{if(!ok){step=label;throw Error('check refused');}};
     });
     await cdp.send('Fetch.enable',{patterns:[{urlPattern:url,requestStage:'Request'}]});
     step='fixture read';
-    const result=await page.evaluate(async url=>{
-      const r=await fetch(url,{headers:{'X-Fixture':'synthetic'},credentials:'omit',redirect:'error',signal:AbortSignal.timeout(5000)});
-      if(!r.ok)throw Error();return r.text();
-    },url);
-    assert.equal(result,'fixture');assert.equal(invalid,false);
+    const result=await page.evaluate(async ({url,name})=>{
+      try {
+        const r=await fetch(url,{headers:{[name]:'synthetic'},credentials:'omit',redirect:'error',signal:AbortSignal.timeout(5000)});
+        return r.ok?{body:await r.text()}:{response:true};
+      } catch(error) {return {error:error.name};}
+    },{url,name:deny?'X-Unreviewed':'X-Fixture'});
+    if(deny) {
+      assert.deepEqual(result,{error:'TypeError'});
+      assert.equal(refusedMethod,'OPTIONS');assert.equal(invalid,true);
+      assert.equal(arrivals,0);assert.deepEqual(continued,[]);
+      console.log('PASS: unreviewed synthetic CORS header refused at the OPTIONS pause; neither request reached the endpoint');
+      return;
+    }
+    assert.deepEqual(result,{body:'fixture'});assert.equal(invalid,false);assert.equal(arrivals,2);
     assert.equal(net.length,2);assert.deepEqual([...continued].sort(),['GET','OPTIONS']);
     assert.deepEqual(hits.map(([method])=>method),['OPTIONS','GET']);
     assert.ok(hits.every(([method,released])=>released.includes(method)));
