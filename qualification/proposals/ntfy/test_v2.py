@@ -38,8 +38,26 @@ class V2(unittest.TestCase):
             files=sorted({row['runner'],row['adapter'],*row['runnerFiles']});pins=h.sha(''.join(f'{n}\t{h.sha((Q/n).read_bytes())}\n' for n in files).encode())
             real=runpy.run_path;entry=real(str(Q/'scripts/qualified-runner.py'))['appliance_browser'];ap=real(str(HERE/'appliance_keycloak_case.py'))
             imagepin=h.sha(image.read_bytes());brpin=h.sha(browser.read_bytes());args=[KEY,h.sha(manifest),pins,str(image),imagepin,str(root),str(browser),brpin,str(pw),str(notice)]
-            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(ValueError):entry(['--check-appliance-browser',*args,'--no-effects'])
-            self.assertFalse(root.exists());calls=[];ext=ExternalModel()
+            # Without the real independent pin neither mode may examine even
+            # the metadata of these placeholder inputs. Verify the exact gate,
+            # not an unrelated ValueError from media parsing or the CLI shape.
+            self.assertEqual(ap['execute'].__globals__['NTFY_REVIEWED_ROUTES'],{})
+            protected={image,root,browser,pw,notice,store}
+            def guarded_io(method):
+                def check(path,*a,**kw):
+                    if path in protected or any(path.is_relative_to(p) for p in (root,store)):
+                        self.fail('held candidate or custody touched')
+                    return method(path,*a,**kw)
+                return check
+            for mode,choice in (('--check-appliance-browser','--no-effects'),
+                                ('--execute-appliance-browser','--use-original-ntfy1-policy')):
+                err=io.StringIO()
+                with patch.object(Path,'open',guarded_io(Path.open)), patch.object(Path,'stat',guarded_io(Path.stat)), \
+                     contextlib.redirect_stderr(err), self.assertRaisesRegex(ValueError,'^Appliance browser case refused$'):
+                    entry([mode,*args,choice])
+                self.assertEqual(err.getvalue(),'Appliance browser admission refused: independent NTFY1 image and route admission required.\n')
+                self.assertFalse(root.exists());self.assertFalse(list(store.iterdir()))
+            calls=[];ext=ExternalModel()
             def load(path,*a,**kw):
                 module=real(path,*a,**kw);name=Path(path).name
                 if name=='appliance_keycloak_case.py':
