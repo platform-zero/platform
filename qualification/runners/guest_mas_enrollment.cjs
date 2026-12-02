@@ -15,7 +15,7 @@ function action(raw, type, execution) {
 // custody is held by the admitted caller, not data from the page. Storage for
 // replacement/seed is exclusive before their submission, mail is already armed for
 // just this actor/sub and the fixed matrix-mas client (no resend or other mailbox).
-async function firstUse(page, phase, role, roster, custody, journalDir, policyPin, clientEntry) {
+async function firstUse(page, phase, role, roster, custody, journalDir, policyPin, clientEntry, elementGate = null) {
   need(phase === 'install' && ['member-a','member-b','nonmember'].includes(role));
   const actor = roster[role]; // immutable output of guest_mas_fixture.actors, not a form-provided user
   need(masAccount.validLogin(actor.login) && actor.email === actor.login+'@p0.home.arpa' &&
@@ -29,6 +29,7 @@ async function firstUse(page, phase, role, roster, custody, journalDir, policyPi
     if (new URL(page.url()).origin === origin) await page.getByRole('link',{name:'Private Keycloak',exact:true}).click();
   })()]);
   const state = masAccount.upstreamState(request.url());
+  if (elementGate) need(elementGate.state() === state);
   let armed = null;
   const forms = async route => {
     const r = route.request();
@@ -40,7 +41,11 @@ async function firstUse(page, phase, role, roster, custody, journalDir, policyPi
   async function submit(selector, type, execution, values) {
     const doc = parsed(page.url());
     need(doc.origin === auth && (doc.href === request.url() || action(doc.href,type,execution)));
-    await nativeSubmit(page, selector, doc.href, url=>action(url,type,execution), values, url=>{need(!armed);armed=url;custody.armForm?.(url);});
+    await nativeSubmit(page, selector, doc.href, url=>action(url,type,execution), values, url=>{
+      need(!armed); armed=url;
+      if (elementGate) elementGate.arm(url,values,doc.href);
+      else custody.armForm?.(url);
+    });
     need(!armed);
   }
   try {
@@ -75,8 +80,9 @@ async function firstUse(page, phase, role, roster, custody, journalDir, policyPi
     claim('redeem-mail');
     const link = await custody.originalVerificationLink(role);
     need(action(link,'action-token') && new URL(link).searchParams.getAll('key').length === 1);
+    if (elementGate) elementGate.mail(link);
     await masAccount.observeReturn(page,state,()=>page.goto(link,{waitUntil:'domcontentloaded'}),link);
-    if (role === 'nonmember') return await masAccount.denialPage(page);
+    if (!elementGate && role === 'nonmember') return await masAccount.denialPage(page);
     if (clientEntry) return; // Caller finishes the originating stock chat PKCE redirect, then reads MAS.
     // No generic Continue/Allow click, terms acceptance or second authorization. An
     // unexpected confirmation or other account stops the case rather than guessing.
@@ -84,7 +90,19 @@ async function firstUse(page, phase, role, roster, custody, journalDir, policyPi
     await page.getByText('@'+actor.login+':matrix.p0.home.arpa',{exact:true}).waitFor({state:'visible'});
   } finally { await page.unroute(auth+'/**',forms); }
 }
-module.exports = {action, firstUse: async (...args) => {
+const elementRoster = Object.freeze({'member-a':'chalkcreator','member-b':'chalkmember','nonmember':'chalkvisitor'});
+async function elementFirstUse(page, role, roster, custody, journalDir, policyPin, gate) {
+  // Element enrolls all three in MAS. A later stock chat login has to prove
+  // the actual Matrix identity and room denial; this is never that evidence.
+  try {
+    need(Object.hasOwn(elementRoster,role) && Object.keys(roster).length === 3 &&
+         Object.entries(elementRoster).every(([r,login])=>roster[r]?.login===login &&
+           roster[r]?.email===login+'@p0.home.arpa') &&
+         ['arm','mail','state'].every(k=>typeof gate?.[k]==='function'));
+    return await firstUse(page,'install',role,roster,custody,journalDir,policyPin,undefined,gate);
+  } catch (_) { throw Error('Element issuer enrollment incomplete; no replay'); }
+}
+module.exports = {action, elementFirstUse, firstUse: async (...args) => {
   // Playwright exceptions may contain protected action URLs or form values.
-  try { return await firstUse(...args); } catch (_) { throw Error('MAS first-use incomplete; no replay'); }
+  try { need(args.length<=7); return await firstUse(...args); } catch (_) { throw Error('MAS first-use incomplete; no replay'); }
 }};
