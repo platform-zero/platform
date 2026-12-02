@@ -7,6 +7,7 @@ ulimit -c 0
 case ${4:-document} in
     document|form-redirect) script=element-document-provenance.cjs ;;
     subresource) script=element-subresource-provenance.cjs ;;
+    preflight) script=element-preflight-observation.cjs ;;
     native-upgrade) script=browser-native-upgrade-observation.cjs ;;
     *) exit 2 ;;
 esac
