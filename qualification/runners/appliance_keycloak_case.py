@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '0903e5d48e58a17826bd23d8646e2a1fc2653b95095afd373e113790c18627ac',
+    'test-private-browser-transport.py': 'a56b14f5f7adc4e4dd07d00748d500bb6bbdcb4dd9d819af6ceac6ae65c72499',
     'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
     'ovmf_test.py': '7acce44bb4f22e65aa185441afa0f4b19fb4c7cc2f1fe0c2821216471d8c5d43',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -32,7 +32,7 @@ WIKI = 'wikijs--workflow--web--browser'
 WIKI_FULL_IMAGE = 'fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f'
 WIKI_SCOPED_IMAGE = '0265cc3e8d51945efe6b1befdf06edc76d8fbad27f87572724e5e935547de8f1'
 SEAFILE = 'seafile--workflow--web--browser'
-SEAFILE_V4_IMAGE = '854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199'
+SEAFILE_V4_IMAGE = '2da2bb45d359b1d21cb6e746ea0b06ffb17140a287b65bf5750da14fd438210c'
 ALERTS = 'alertmanager--workflow--web--browser'
 ALERTMANAGER_REVIEW_IMAGE = '20ac45cb187591a36a1ed0b7d8b1a0a6bafdb9cc5b42ebf7357d1dccd8d61256'  # offline only
 NTFY = 'ntfy--workflow--web--browser'

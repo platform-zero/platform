@@ -868,7 +868,7 @@ _COMPACT_SITES = {
     ('forgejo--workflow--web--browser', FORGEJO_SCOPED_IMAGE): 16,
     ('keycloak--workflow--web--browser', '987daa6b48719b56c13e30df3402e296e4a811eb94cbf8a6234b43aa8e288bba'): 16,
     ('searxng--workflow--web--browser', '980330fc11ff37103d033da971fbf98c553bf5c8f9e307279d72c2130863f57e'): 24,
-    ('seafile--workflow--web--browser', '854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199'): 32,
+    ('seafile--workflow--web--browser', '2da2bb45d359b1d21cb6e746ea0b06ffb17140a287b65bf5750da14fd438210c'): 32,
 }
 
 
@@ -1556,6 +1556,10 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False
             doc = json.loads(template)
             require(set(doc) == {'schema','owner','reader','outsider'} and doc['schema'] == 'p0-seafile-roster-v1',
                     'unexpected image V4 template')
+            realm = media_command(['unsquashfs','-cat',squash,'usr/share/p0/site-seafile-templates/identity-realm.json'],
+                                 'missing image V4 issuer template', capture=True)
+            require(sha(realm) == '5bd97ca3d0919e3a8db0e1991b6417693902381af22208de558685c214311e9a',
+                    'unexpected V4 issuer UserInfo projection')
         data = media_command(['unsquashfs', '-cat', squash, 'usr/share/p0/site-policy.list'],
                      'cannot read image-bound site policy', capture=True)
         if review is not None:

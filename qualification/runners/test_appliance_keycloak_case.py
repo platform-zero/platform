@@ -114,9 +114,11 @@ class ApplianceBrowser(unittest.TestCase):
     def test_seafile_only_admits_the_pinned_read_only_v4_media(self):
         image = self.root.parent/'image.qcow2'
         image.touch(mode=0o400)
-        pin = '854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199'
+        pin = '2da2bb45d359b1d21cb6e746ea0b06ffb17140a287b65bf5750da14fd438210c'
+        old_image = '854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199'
         for check_only in (False, True):
-            for digest, mode, accepted in ((pin, 0o444, True), ('a'*64, 0o444, False), (pin, 0o644, False)):
+            for digest, mode, accepted in ((pin, 0o444, True), (old_image, 0o444, False),
+                                           ('a'*64, 0o444, False), (pin, 0o644, False)):
                 with self.subTest(check_only=check_only, digest=digest, mode=mode):
                     image.chmod(mode)
                     paths = (image, self.root.parent/'new', Path('/browser'), Path('/module'), Path('-'))
