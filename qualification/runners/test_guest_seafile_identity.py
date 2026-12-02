@@ -162,6 +162,22 @@ class Controls(unittest.TestCase):
                 with self.assertRaises(ValueError): drive(pipe)
             self.assertFalse(pipe.sent)
 
+    def test_upload_stop_while_waiting_for_reader_releases_no_reader_grant(self):
+        with kc.fixture(self.root) as fd:
+            first = self.records(fd,'install')
+        with tempfile.TemporaryDirectory() as files, patch.object(sf.time,'sleep'):
+            req = [{'role':'owner','grant':g} for g in ('enrolled-password','original-otp','seafile-password')]
+            label = 'seafile-upload-ticket-binding'
+            pipe = Pipe(req+[{'failureStage':label}])
+            with self.assertRaisesRegex(sf.WitnessStopped,'^'+label+'$'):
+                sf.file_exchange(kc,pipe,records=self.root,file_records=Path(files),phase='install',p=self.p,
+                    phase_pin=first,file_pin=None,native={r:hexval(41+i) for i,r in enumerate(sf.ROLES)})
+            self.assertEqual(len(pipe.sent),4)
+            self.assertTrue((self.root/'install.file-login.intent.json').is_file())
+        with self.assertRaises(ValueError) as refused:
+            sf.receive(Pipe([{'failureStage':label+'-arbitrary'}]),1)
+        self.assertNotIsInstance(refused.exception,sf.WitnessStopped)
+
     def test_stopped_file_login_is_not_resumed_after_partial_exchange(self):
         with kc.fixture(self.root) as fd:
             first = self.records(fd,'install')

@@ -38,7 +38,7 @@ async function runSeafile({browser, phase, site, actors, custody, journal, origi
               repo = await ui.create(page,actors.owner,spend); gate.bind(repo);
               stage = 'seafile-upload';
               note = 'Shift note: '+randomBytes(32).toString('hex');
-              await ui.upload(page,gate,repo,note,spend);
+              await ui.upload(page,gate,repo,note,spend,label=>{stage='seafile-upload-'+label;});
             }
             stage = 'seafile-sharing'; await ui.sharing(page,repo,actors.reader,spend);
             stage = 'seafile-owner-read';

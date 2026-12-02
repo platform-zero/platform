@@ -122,23 +122,25 @@ async function openLibrary(page, repo, shared, empty=false) {
   need(permission === (shared?'r':'rw') && Array.isArray(entries) && (empty ? entries.length === 0 :
     entries.length === 1 && entries[0].name === FILE && entries[0].type === 'file'));
 }
-async function upload(page, gate, repo, bytes, spend) {
+async function upload(page, gate, repo, bytes, spend, at=()=>{}) {
   await openLibrary(page,repo,false,true);
   await page.locator('.dir-operation [aria-label="More operations"]').click();
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'),page.getByText('Upload Files',exact).click()]);
   need(!await link(page,FILE).count()); await spend('upload');
   // Bind the one allowed upload to the actual GET result from *this repo's*
   // file chooser. The UI checks file-uploaded-bytes before it sends its POST.
+  at('ticket-reply');
   const token = page.waitForResponse(r => req(r,page,C.uploadLink(repo),'GET')).then(async r => {
-    need(r.status() === 200); return gate.uploadTarget(await r.json());
+    need(r.status() === 200); at('ticket-binding');
+    const target = gate.uploadTarget(await r.json()); at('transfer'); return target;
   });
   const [url,r] = await Promise.all([token, page.waitForResponse(r=>r.url().startsWith(FILES+'/seafhttp/upload-aj/') &&
     r.request().method() === 'POST' && r.frame() === page.mainFrame()),
     chooser.setFiles({name:FILE,mimeType:'text/plain',buffer:Buffer.from(bytes,'ascii')})]);
-  need(r.status() === 200 && req(r,page,url,'POST'));
-  await fileLink(page,repo);
+  at('ack'); need(r.status() === 200 && req(r,page,url,'POST'));
+  at('render'); await fileLink(page,repo);
   // Do not grant even read-only access to a container with other contents.
-  await openLibrary(page,repo,false); await fileLink(page,repo);
+  at('listing'); await openLibrary(page,repo,false); await fileLink(page,repo);
 }
 async function fileLink(page, repo) {
   const a = link(page,FILE); await a.waitFor();

@@ -40,7 +40,7 @@ def receive(pipe, timeout):
         raise WitnessStopped('seafile-driver-reply-unavailable') from None
     if set(msg) == {'failureStage'}:
         stage = msg['failureStage']
-        if match(r'seafile-(?:driver-refused|identity-(?:mail-(?:session-(?:absent|unbound)|link|not-requested|no-response|issuer-response|confirmation-required|continuation|callback|return|chain)|gateway|account)|admission|(?:owner|reader|anonymous|outsider)-(?:session|gateway|profile(?:-body|-binding|-render|-reply|-close)?)|create|upload|sharing|owner-read|reader-read|outsider-denial)', stage):
+        if match(r'seafile-(?:driver-refused|identity-(?:mail-(?:session-(?:absent|unbound)|link|not-requested|no-response|issuer-response|confirmation-required|continuation|callback|return|chain)|gateway|account)|admission|(?:owner|reader|anonymous|outsider)-(?:session|gateway|profile(?:-body|-binding|-render|-reply|-close)?)|create|upload(?:-ticket-reply|-ticket-binding|-transfer|-ack|-render|-listing)?|sharing|owner-read|reader-read|outsider-denial)', stage):
             raise WitnessStopped(stage)
         need(False)
     return msg
@@ -271,7 +271,7 @@ def file_exchange(identity, pipe, *, records, file_records, phase, p, phase_pin,
                    'sourcePin': file_pin, 'records': str(file_records)})
         for role in ROLES:
             for grant in ('enrolled-password', 'original-otp', 'seafile-password'):
-                need(pipe.receive(timeout=150) == {'role': role, 'grant': grant})
+                need(receive(pipe, 150) == {'role': role, 'grant': grant})
                 if grant == 'original-otp':
                     time.sleep(31 - time.time() % 30)
                     value = helper.totp(custody[role]['seed'], 'sha256')
