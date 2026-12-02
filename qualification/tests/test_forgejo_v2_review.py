@@ -120,6 +120,8 @@ class Review(unittest.TestCase):
                 doc = load(path, *a, **kw)
                 if Path(path).name == 'appliance_keycloak_case.py':
                     doc['execute'].__globals__['PW_TREE'] = doc['playwright_tree'](pw)
+                    if service == 'erpnext':
+                        doc['execute'].__globals__['ERP_REVIEW_IMAGE'] = sha(b'fixture')
                     if service == 'qbittorrent':
                         doc['execute'].__globals__['QBT_REVIEW_IMAGE'] = sha(b'fixture')
                     if service == 'sogo':
@@ -167,14 +169,15 @@ class Review(unittest.TestCase):
                                    ('--execute-appliance-browser', '--accept-disposable-qbt-notice'),
                                    ('--check-appliance-browser', '--accept-disposable-qbt-notice')):
                     with self.assertRaises(ValueError): entry([mode, *args, flag])
-                if service in ('qbittorrent','sogo','prometheus','grafana','matrix-authentication-service','element'):
+                if service in ('erpnext','qbittorrent','sogo','prometheus','grafana','matrix-authentication-service','element'):
                     # An immutable, self-consistently hashed but non-candidate medium is not enough.
                     image.chmod(0o600); image.write_bytes(b'foreign'); image.chmod(0o400)
                     foreign = [*args]; foreign[4] = sha(b'foreign')
                     with contextlib.redirect_stderr(io.StringIO()) as refusal:
                         with self.assertRaises(ValueError):
                             entry(['--check-appliance-browser', *foreign, '--no-effects'])
-                    expected = {'qbittorrent':'QBITTORRENT1 offline review image','sogo':'SOGO1 offline review image',
+                    expected = {'erpnext':'ERP1 offline review image','qbittorrent':'QBITTORRENT1 offline review image',
+                                'sogo':'SOGO1 offline review image',
                                 'prometheus':'Prometheus history offline review image',
                                 'grafana':'Grafana roster review image','matrix-authentication-service':'MAS1 offline review image',
                                 'element':'ELEMENT1 offline review image'}[service]
