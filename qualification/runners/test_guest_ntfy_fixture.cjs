@@ -87,7 +87,9 @@ class Page {
             const allowed=row!==null;let content=allowed?JSON.stringify(this.opt.replaced?{...row,id:'testEvent002'}:row)+'\n':forbidden;
             let status=allowed?200:403;if(!allowed && this.opt.staleEdge){content='';status=401;}
             if(!allowed && this.opt.empty403)content='';if(!allowed && this.opt.refusalLeak)content+=this.store.event.message;
-            this.response(APP+path,status,content,'fetch',headers,security);this.store.polls++;
+            if(allowed && this.opt.extraHistory)content+=JSON.stringify({...row,id:'testEvent002',message:'Other fixture message'})+'\n';
+            this.response(APP+path,status,content,'fetch',headers,{...security,
+                ...(allowed && this.opt.truncatedHistory?{'x-messages-truncated':'1'}:{})});this.store.polls++;
             return new Response(this.opt.wrongDom && allowed?marker:content,{status});
         }};
         vm.runInNewContext(js,env,{timeout:100});

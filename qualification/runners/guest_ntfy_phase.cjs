@@ -54,7 +54,8 @@ async function poll(page,controls,g,role,token,original,sessionPin,checkInitiato
     await security(r);
     const text=new TextDecoder('utf-8',{fatal:true}).decode(await bytes(r,role==='subscriber'?1<<20:512));
     if(role==='subscriber'){
-        need(r.status()===200,'subscriber-not-admitted');pollReadback(text,original,now());
+        need(r.status()===200 && await r.headerValue('x-messages-truncated')===null,'subscriber-incomplete');
+        pollReadback(text,original,now());
     }else refusal(role,r.status(),text);
     // The stock product script sets pre.textContent asynchronously after reading
     // the bounded stream. Wait for a transition from the checked empty state;

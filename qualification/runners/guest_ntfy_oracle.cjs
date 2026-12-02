@@ -48,16 +48,13 @@ function source(b, held, receiptPin, now) {
 }
 function pollReadback(text, expected, now) {
     need(typeof text === 'string' && Buffer.byteLength(text) <= 1 << 20, 'readback-limit');
-    let matches = 0;
-    for (const line of text.trimEnd().split('\n')) {
-        let item;
-        try { item = JSON.parse(line); } catch { throw Error('ntfy-record'); }
-        need(item && typeof item === 'object', 'ntfy-record');
-        if (item.id !== expected.id && item.message !== expected.message) continue;
-        need(JSON.stringify(event(item, now)) === JSON.stringify(expected), 'changed-event');
-        matches++;
-    }
-    need(matches === 1, 'original-event-count');
+    // This fresh topic has exactly one publication. The native poll sends
+    // cached records only, so unrelated records cannot be ignored here.
+    const lines = (text.endsWith('\n') ? text.slice(0,-1) : text).split('\n');
+    need(lines.length === 1 && lines[0].trim() !== '', 'original-event-count');
+    let item;
+    try { item = JSON.parse(lines[0]); } catch { throw Error('ntfy-record'); }
+    need(JSON.stringify(event(item, now)) === JSON.stringify(expected), 'changed-event');
 }
 function refusal(role, status, text) {
     // A stale credential, GROUP redirect or blocked network request is not an

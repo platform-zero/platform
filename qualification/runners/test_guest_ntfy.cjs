@@ -56,7 +56,9 @@ test('receipt-bound event and seven-day wall-clock expiry',()=>{
     for(const patch of [{event:'open'},{topic:'other-topic'},{id:'testEvent002'},{message:'replacement'},{time:T-1,expires:T-1+TTL},{expires:T+TTL+1}]){
         assert.throws(()=>source(binding,{...held,original:{...item,...patch}},pin,T));assert.throws(()=>pollReadback(JSON.stringify({...item,...patch}),held.original,T));
     }
-    assert.throws(()=>pollReadback(line+'\n'+line,held.original,T));
+    const unrelated=JSON.stringify({...item,id:'testEvent002',message:'Other fixture message'});
+    for(const body of [line+'\n'+line,unrelated+'\n'+line,line+'\n'+unrelated,line+'\n[]\n',line+'\n\n',''])
+        assert.throws(()=>pollReadback(body,held.original,T),/original-event-count/);
 });
 function armed(){const g=guard('nonsubscriber');const hop=(url,m='GET',type='Document')=>g.policy(new URL(url),m,type,true,{});
     assert(hop(HOME));const wrong=authURL();wrong.searchParams.set('code_challenge_method','plain');assert(!hop(wrong));assert(hop(authURL()));
@@ -173,6 +175,7 @@ test('uncertain publish leaves exclusive intents, no source/witness or replay',r
 });
 for(const [fault,label] of [ ['badPage','subscriber-reader'],['badScript','subscriber-reader'],['stale','subscriber-reader'],
     ['wrongDom','subscriber-poll'],['hidden','subscriber-poll'],['replaced','subscriber-poll'],['notCleared','subscriber-poll'],['persisted','subscriber-poll'],
+    ['extraHistory','subscriber-poll'],['truncatedHistory','subscriber-poll'],
     ['otherInitiator','subscriber-poll'],['wrongRequestId','subscriber-poll'],['staleLoader','subscriber-poll'],['changedDocument','subscriber-poll'],
     ['wrongNative','nonsubscriber-native-self'],['swappedToken','nonsubscriber-native-self'],['admin','subscriber-native-self'],
     ['wrongSubject','nonsubscriber-s256-group'],['broadGroup','nonsubscriber-s256-group'],['staleEdge','nonsubscriber-poll'],
