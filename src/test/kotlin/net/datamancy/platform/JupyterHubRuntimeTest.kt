@@ -55,14 +55,35 @@ class JupyterHubRuntimeTest {
         assertContains(ingress, "not header Origin https://notebooks.datamancy.net")
         assertFalse("respond @notebooks" in ingress)
         assertContains(hubInputs.getValue("jupyterhub-hub-config.py"), "c.JupyterHub.subdomain_host = ''")
-        assertContains(hubInputs.getValue("jupyterhub-alice.env"),
-            "JUPYTERHUB_OAUTH_CALLBACK_URL=https://notebooks.datamancy.net/user/alice/oauth_callback")
+        for (worker in listOf("alice", "bob")) {
+            val env = hubInputs.getValue("jupyterhub-$worker.env")
+            assertEquals(listOf("JUPYTERHUB_OAUTH_CALLBACK_URL=/user/$worker/oauth_callback"),
+                env.lineSequence().filter { it.startsWith("JUPYTERHUB_OAUTH_CALLBACK_URL=") }.toList())
+            assertContains(env, "JUPYTERHUB_PUBLIC_URL=https://notebooks.datamancy.net/user/$worker/")
+        }
         val personal = NotebookRuntime.canonicalFragment(inventory, "canonical-files")
         assertEquals(setOf("notebook-data", "notebook-web"), personal.spec.networks.toSet())
         val personalInputs = NotebookRuntime.canonicalInputs { "1".repeat(64) }
         assertEquals(PrivateDeployment.inputNames(personal.spec).toSet(), personalInputs.keys)
         assertEquals(personal.spec.volumes, NotebookRuntime.coldRestoreFragment(personal).spec.volumes)
         assertFails { NotebookRuntime.canonicalInputs { "!untrusted" } }
+    }
+    @Test fun `guest worker callback matches native same host registration`(): Unit {
+        val host = "notebooks.p0.home.arpa"
+        val inputs = JupyterHubRuntime.guestSiteInputs(host) { "a".repeat(64) }
+        val config = inputs.getValue("jupyterhub-hub-config.py")
+        assertContains(config, "c.JupyterHub.subdomain_host = ''")
+        assertContains(config, "c.JupyterHub.public_url = 'https://$host/'")
+        assertContains(config, "c.JupyterHub.admin_access = False")
+        for (worker in listOf("alice", "bob")) {
+            val env = inputs.getValue("jupyterhub-$worker.env").lineSequence().filter { '=' in it }
+                .associate { it.substringBefore('=') to it.substringAfter('=') }
+            assertEquals("/user/$worker/oauth_callback", env.getValue("JUPYTERHUB_OAUTH_CALLBACK_URL"))
+            assertEquals("jupyterhub-user-$worker", env.getValue("JUPYTERHUB_CLIENT_ID"))
+            assertEquals("https://$host/user/$worker/", env.getValue("JUPYTERHUB_PUBLIC_URL"))
+            assertEquals("https://$host", env.getValue("JUPYTERHUB_HOST"))
+            assertEquals("[]", env.getValue("JUPYTERHUB_OAUTH_CLIENT_ALLOWED_SCOPES"))
+        }
     }
     @Test fun `private certificates admit only bounded explicit DNS names`(): Unit {
         var extension = ""

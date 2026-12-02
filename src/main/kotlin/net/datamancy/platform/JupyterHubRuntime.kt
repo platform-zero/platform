@@ -259,7 +259,11 @@ internal object JupyterHubRuntime {
         .replace("c.JupyterHub.subdomain_host = 'https://hub:8443'", "c.JupyterHub.subdomain_host = ''")
 
     private fun canonicalWorkerEnvironment(content: String, notebooks: String) = users.fold(content) { env, worker ->
-        env.replace("https://$worker.hub:8443/", "https://$notebooks/")
+        // Native JupyterHub registers a relative callback when subdomains are off;
+        // the OAuth validator compares redirect_uri to that value exactly.
+        env.replace("JUPYTERHUB_OAUTH_CALLBACK_URL=https://$worker.hub:8443/user/$worker/oauth_callback\n",
+            "JUPYTERHUB_OAUTH_CALLBACK_URL=/user/$worker/oauth_callback\n")
+            .replace("https://$worker.hub:8443/", "https://$notebooks/")
     }.replace("JUPYTERHUB_PUBLIC_HUB_URL=https://hub:8443/hub/", "JUPYTERHUB_PUBLIC_HUB_URL=https://$notebooks/hub/")
 
     fun coldRestoreFragment(fresh: CanonicalProviderFragment): CanonicalProviderFragment {
