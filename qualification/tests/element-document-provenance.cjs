@@ -17,15 +17,41 @@ const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(
   const page=await context.newPage();const cdp=await context.newCDPSession(page);
   await cdp.send('Page.enable');await cdp.send('Network.enable');
   const tree=await cdp.send('Page.getFrameTree');const root=tree.frameTree.frame.id;
-  let latest=null; const pauses=[], network=[];
+  let latest=null, original=null, forwarded=0, refused=false;
+  const pauses=[], network=[], expected=[a+'/home',a+'/begin',b+'/middle',a+'/done'];
+  page.setDefaultTimeout(8000); page.setDefaultNavigationTimeout(8000);
   cdp.on('Page.frameNavigated',e=>{if(e.frame.id===root)latest={url:e.frame.url,loader:e.frame.loaderId};});
-  cdp.on('Network.requestWillBeSent',e=>{if(e.frameId===root&&e.type==='Document')network.push(e);});
-  cdp.on('Fetch.requestPaused',async e=>{
-   if(e.frameId===root&&e.resourceType==='Document')pauses.push({e,prior:latest});
-   try{await cdp.send('Fetch.continueRequest',{requestId:e.requestId});}catch{}
+  const fail=async(requestId)=>cdp.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
+  // The loopback navigation is serialized. Do not forward on the Fetch event
+  // alone: wait for the paired Network observation of the same document hop.
+  const forward=async()=>{
+   const p=pauses[forwarded], n=network[forwarded];
+   if(!p||!n||refused)return;
+   try {
+    assert.equal(p.e.request.url,expected[forwarded]);
+    assert.equal(p.e.networkId,n.requestId); assert.equal(n.request.url,p.e.request.url);
+    if(forwarded===0){
+     assert.equal(p.e.request.method,'GET');assert.equal(p.e.redirectedRequestId,undefined);
+     assert.equal(n.redirectResponse,undefined);
+    } else {
+     const facts=correlate({frame:root,committed:original,pauses:pauses.slice(1,forwarded+1),network:network.slice(1,forwarded+1)});
+     assert.equal(facts.at(-1).destination,expected[forwarded]);
+    }
+    forwarded++;
+    await cdp.send('Fetch.continueRequest',{requestId:p.e.requestId});
+   } catch {
+    refused=true; await fail(p.e.requestId).catch(()=>{});
+   }
+  };
+  cdp.on('Network.requestWillBeSent',e=>{
+   if(e.frameId===root&&e.type==='Document'){network.push(e); void forward();}
+  });
+  cdp.on('Fetch.requestPaused',e=>{
+   if(e.frameId!==root||e.resourceType!=='Document'||refused){void fail(e.requestId).catch(()=>{}); return;}
+   pauses.push({e,prior:latest}); void forward();
   });
   await cdp.send('Fetch.enable',{patterns:[{urlPattern:'http://127.0.0.1:*/*',requestStage:'Request'}]});
-  await page.goto(a+'/home');const original=latest;
+  await page.goto(a+'/home');original=latest;
   await page.getByRole('link',{name:'Continue'}).click();await page.waitForURL(a+'/done');
   const chain=pauses.slice(1); const linked=network.slice(1);
   assert.deepEqual(chain.map(({e})=>e.request.url),[a+'/begin',b+'/middle',a+'/done']);
@@ -34,10 +60,11 @@ const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(
   assert.ok(chain.slice(1).every((x,i)=>x.e.redirectedRequestId===chain[i].e.requestId));
   assert.ok(linked.slice(1).every((x,i)=>x.redirectResponse.url===linked[i].request.url));
   assert.equal(latest.url,a+'/done');assert.notEqual(latest.loader,original.loader);
+  assert.equal(forwarded,4);assert.equal(refused,false);
   const model={frame:root,committed:original,pauses:chain,network:linked};
   const result=correlate(model);
   assert.deepEqual(result.map(r=>r.redirectFrom),[null,a+'/begin',b+'/middle']);
   assert.ok(result.every(r=>r.committedURL===a+'/home'&&r.committedLoader===original.loader));
-  console.log('PASS: the offline model separates the original committed loader from each observed redirect predecessor');
+  console.log('PASS: paired Network and Fetch observations validated before each synthetic hop was forwarded');
  }finally{if(browser)await browser.close();await Promise.all([one,two].map(s=>new Promise(ok=>s.close(()=>ok()))));}
 })().catch(()=>{console.error('Synthetic provenance experiment refused; no compatibility claim.');process.exitCode=1;});
