@@ -118,6 +118,10 @@ class TransportError(RuntimeError):
     pass
 
 
+class MissingMediaTool(TransportError):
+    """A named, fixed release readback executable could not be found."""
+
+
 class InitializerSettlementTimeout(TransportError):
     """The required initializer marker was not observed by the end of the grace period."""
 
@@ -1406,8 +1410,19 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
         print('Verified SearXNG guest journeys; historical QClient binding not established.')
 
 
+def media_command(argv, stage, **kwargs):
+    # Keep diagnostics on an explicit tool vocabulary; never print argv,
+    # a caller-supplied filename or an underlying process exception.
+    tool = Path(argv[0]).name
+    require(tool in {'qemu-img','sfdisk','mcopy','dd','debugfs','unsquashfs'}, 'unknown media tool')
+    try:
+        return quiet(argv, stage, **kwargs)
+    except FileNotFoundError:
+        raise MissingMediaTool('required host media tool unavailable: ' + tool) from None
+
+
 def standalone_image(image):
-    info = json.loads(quiet(['qemu-img', 'info', '-f', 'qcow2', '--output=json', image],
+    info = json.loads(media_command(['qemu-img', 'info', '-f', 'qcow2', '--output=json', image],
                             'cannot inspect release QCOW2', capture=True))
     require('backing-filename' not in info and 'data-file' not in info['format-specific']['data'],
             'expected standalone read-only release QCOW2')
@@ -1463,16 +1478,16 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False
     before = file_identity(image)
     with tempfile.TemporaryDirectory(dir=scratch, prefix='.site-policy-') as temp:
         raw, squash = (Path(temp) / name for name in ('image.raw', 'root.squashfs'))
-        quiet(['qemu-img', 'convert', '-m', '1', '-f', 'qcow2', '-O', 'raw', image, raw],
+        media_command(['qemu-img', 'convert', '-m', '1', '-f', 'qcow2', '-O', 'raw', image, raw],
               'cannot read canonical release media', timeout=120)
-        table = json.loads(quiet(['/usr/sbin/sfdisk', '--json', raw], 'cannot inspect release partition',
+        table = json.loads(media_command(['/usr/sbin/sfdisk', '--json', raw], 'cannot inspect release partition',
                                  capture=True))['partitiontable']
         parts = table['partitions']
         require(table['label'] == 'gpt' and table['sectorsize'] == 512 and len(parts) in (1, 2) and
                 parts[0]['start'] == 2048 and parts[0]['type'] == 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B',
                 'site policy requires canonical GPT live media')
         if len(parts) == 1:
-            quiet(['mcopy', '-i', f'{raw}@@1048576', '::/live/filesystem.squashfs', squash],
+            media_command(['mcopy', '-i', f'{raw}@@1048576', '::/live/filesystem.squashfs', squash],
                   'cannot read canonical FAT live root', timeout=120)
         else:
             p = parts[1]
@@ -1480,18 +1495,18 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False
                     p['start'] == 65 * 2048 and p['size'] % 2048 == 0 and
                     0 < p['size']*512 <= info['virtual-size']-65*1024**2, 'unexpected canonical ext4 live media')
             ext = Path(temp) / 'live.ext4'
-            quiet(['dd', f'if={raw}', f'of={ext}', 'bs=1M', 'skip=65', f"count={p['size']//2048}",
+            media_command(['dd', f'if={raw}', f'of={ext}', 'bs=1M', 'skip=65', f"count={p['size']//2048}",
                    'iflag=fullblock', 'conv=sparse', 'status=none'], 'cannot read live partition', timeout=120)
             require('"' not in str(squash) and '\n' not in str(squash), 'unsafe readback path')
-            quiet(['/usr/sbin/debugfs', '-R', f'dump /live/filesystem.squashfs "{squash}"', ext],
+            media_command(['/usr/sbin/debugfs', '-R', f'dump /live/filesystem.squashfs "{squash}"', ext],
                   'cannot read canonical ext4 live root', timeout=120)
         if seafile:
-            template = quiet(['unsquashfs','-cat',squash,'usr/share/p0/site-seafile-templates/seafile-users.json'],
+            template = media_command(['unsquashfs','-cat',squash,'usr/share/p0/site-seafile-templates/seafile-users.json'],
                              'missing image V4 template', capture=True)
             doc = json.loads(template)
             require(set(doc) == {'schema','owner','reader','outsider'} and doc['schema'] == 'p0-seafile-roster-v1',
                     'unexpected image V4 template')
-        data = quiet(['unsquashfs', '-cat', squash, 'usr/share/p0/site-policy.list'],
+        data = media_command(['unsquashfs', '-cat', squash, 'usr/share/p0/site-policy.list'],
                      'cannot read image-bound site policy', capture=True)
         if review is not None:
             fields, config = {
@@ -1501,7 +1516,7 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False
                 'element': (b'element-roster\n', b'c1bbbfe33653e37530c2bfdae0d9c10f4c99441c310131106e7c2882f849915d'),
             }[review]
             require(data == b'owner-email\nowner-login\n' + fields, 'missing exact scoped site policy')
-            inventory = quiet(['unsquashfs','-cat',squash,'usr/share/p0/images.tsv'],
+            inventory = media_command(['unsquashfs','-cat',squash,'usr/share/p0/images.tsv'],
                               'cannot read image-bound OCI pin', capture=True)
             prefix = review.encode('ascii') + b'.oci\t'
             rows = [line for line in inventory.splitlines() if line.startswith(prefix)]
@@ -1510,7 +1525,7 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False
             require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
         if wiki:
             for name, digest_pin in WIKI_SCOPE_FILES.items():
-                contents = quiet(['unsquashfs','-cat',squash,'usr/share/p0/'+name],
+                contents = media_command(['unsquashfs','-cat',squash,'usr/share/p0/'+name],
                                  'missing exact scoped handbook projection',capture=True)
                 require(sha(contents)==digest_pin, 'scoped handbook projection differs from the reviewed bundle')
     require(file_identity(image) == before, 'release image changed during site policy readback')

@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '008811b67664ec87dd97890c56ad239542ea09ae4faefb3016c0eb4d50ef7490',
+    'test-private-browser-transport.py': 'b8762beef292a9b352c7167a6dccf77452b5ccd4c10c396c1cdb9be3cba0e46b',
     'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -414,19 +414,25 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
+    def readback(helper, *args, **kwargs):
+        try:
+            return tr[helper](*args, **kwargs)
+        except tr['MissingMediaTool'] as error:
+            admission(False, str(error))
+
     if scoped_review:
         # No worker import, custody, allocation, or phase invocation in this source check.
         policy_pin = scoped_review_policy(notice, binding['case'], grafana_actors)
         if binding['case'] == QBT:
-            tr['qbittorrent_review_site_policy'](image, root.parent)
+            readback('qbittorrent_review_site_policy', image, root.parent)
         elif binding['case'] == ERP:
-            tr['erpnext_review_site_policy'](image, root.parent)
+            readback('erpnext_review_site_policy', image, root.parent)
         elif binding['case'] == MAS:
-            tr['mas_review_site_policy'](image, root.parent)
+            readback('mas_review_site_policy', image, root.parent)
         elif binding['case'] == ELEMENT:
-            tr['element_review_site_policy'](image, root.parent)
+            readback('element_review_site_policy', image, root.parent)
         else:
-            tr['owner_only_site_policy'](image, root.parent)
+            readback('owner_only_site_policy', image, root.parent)
         verify()
         admission(file_sha(image) == binding['imageSha256'] and scoped_review_policy(notice, binding['case'], grafana_actors) == policy_pin,
                   scoped_review + ' review inputs changed')
@@ -435,8 +441,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if owner_only:
         # Bind the absence of product notices to the exact live root, not to a
         # caller-supplied sidecar or the release selection's name.
-        policy_manifest_pin = (tr['scoped_wiki_site_policy'](image,root.parent) if wiki else
-                               tr['owner_only_site_policy'](image,root.parent,seafile=seafile))
+        policy_manifest_pin = (readback('scoped_wiki_site_policy',image,root.parent) if wiki else
+                               readback('owner_only_site_policy',image,root.parent,seafile=seafile))
         admission(file_sha(image) == binding['imageSha256'], 'release image digest after policy readback')
         binding = dict(binding, **{('wikiNoticeFreePolicySha256' if wiki else 'ownerOnlySitePolicySha256'):policy_manifest_pin})
     consent = not (ntfy or check_only or owner_only)
@@ -452,7 +458,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if seafile: args.seafile_policy_sha256, args.seafile_image_sha256 = policy_pin, binding['imageSha256']
     if ntfy:
         args.ntfy_policy_sha256 = policy_pin
-        tr['require_ntfy_notice_decision'](image, root.parent, commission, binding['imageSha256'])
+        readback('require_ntfy_notice_decision', image, root.parent, commission, binding['imageSha256'])
     if alerts: args.alerts_policy_sha256 = policy_pin
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
          (alerts or ntfy or wiki or seafile or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
@@ -466,7 +472,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if seafile:
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
     if check_only:
-        tr['standalone_image'](image)
+        readback('standalone_image', image)
         verify()  # Admission must still describe the exact installed bytes after reading the image.
         if alerts or seafile:
             print('Source closure checked; '+('Seafile V4' if seafile else 'Alertmanager')+' live admission held.'); return

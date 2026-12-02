@@ -190,6 +190,18 @@ class Lifecycle(unittest.TestCase):
                     self.assertEqual(tr.owner_only_site_policy(image, self.work), tr.sha(good))
                 self.assertFalse(list(self.work.glob('.site-policy-*')))
 
+    def test_missing_media_tool_is_bounded_and_temp_readback_is_removed(self):
+        image = self.work / 'release.qcow2'
+        image.touch(); image.chmod(0o400)
+        table = {'partitiontable': {'label': 'gpt', 'sectorsize': 512, 'partitions': [
+            {'start': 2048, 'type': 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'}]}}
+        hidden = FileNotFoundError('/do-not-echo/private-path')
+        with patch.object(tr, 'standalone_image', return_value={'virtual-size': 1024}), \
+                patch.object(tr, 'quiet', side_effect=[None, json.dumps(table).encode(), hidden]):
+            with self.assertRaisesRegex(tr.MissingMediaTool, '^required host media tool unavailable: mcopy$'):
+                tr.owner_only_site_policy(image, self.work)
+        self.assertFalse(list(self.work.glob('.site-policy-*')))
+
     def test_wiki_notice_free_requires_exact_roster_projection(self):
         policy = tr.policy(None, wiki=True)
         self.assertTrue(policy.startswith(b'P0-COMMISSION-V3\n'))
