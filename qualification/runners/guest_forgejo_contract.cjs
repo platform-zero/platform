@@ -36,10 +36,36 @@ function installJournal(root) {
   }};
 }
 const repo = r => '/'+actors.owner+'/'+r.repository;
+// Forgejo 17 submits these two stock forms as FormData, then navigates through
+// a separate /-/fetch-redirect document post. Never accept files, duplicate
+// fields, content edits on recovery, or a caller-selected redirect destination.
+function fetchFields(body, action, r) {
+  if(typeof body!=='string' || body.length>8192) return false;
+  const [boundary]=body.split('\r\n'); if(!/^--[-A-Za-z0-9]{8,80}$/.test(boundary)) return false;
+  const parts=body.split(boundary); if(parts.shift()!=='' || !['--','--\r\n'].includes(parts.pop())) return false;
+  const q=new Map();
+  for(const part of parts) {
+    const m=/^\r\nContent-Disposition: form-data; name="([a-z_]+)"\r\n\r\n([^\r\n]*)\r\n$/.exec(part);
+    if(!m || q.has(m[1])) return false; q.set(m[1],m[2]);
+  }
+  if(q.get('content')!==(action==='issue'?r.body:r.comment)) return false;
+  q.delete('content');
+  if(action==='comment') return !q.size;
+  if(action!=='issue' || q.get('title')!==r.title) return false;
+  q.delete('title');
+  return [...q].every(([k,v])=>k==='edit_mode'?v==='true':
+    ['ref','search','label_ids','milestone_id','project_id','assignee_ids','redirect_after_creation'].includes(k) &&
+      (v==='' || (['milestone_id','project_id'].includes(k) && v==='0')));
+}
+function redirectOK(action,target,r) {
+  const prefix=repo(r)+'/issues/';
+  return typeof target==='string' && (action==='issue' ? target.startsWith(prefix) && id(target.slice(prefix.length)) :
+    action==='comment' && target.startsWith(prefix+r.issue+'#issuecomment-') && id(target.slice((prefix+r.issue+'#issuecomment-').length)));
+}
 function gate(phase, role, r) {
   need(['install','reboot','restore'].includes(phase) && (Object.hasOwn(actors,role)||role==='anonymous'));
   const base=repo(r), collab=base+'/settings/collaboration';
-  let pending=null; const used=new Set();
+  let pending=null, follow=null; const used=new Set();
   const writes = () => ({login, [role+'-password']:rotate, repository:'/repo/create', issue:base+'/issues/new',
     collaboration:collab, comment:base+'/issues/'+r.issue+'/comments'});
   function arm(action,pathname) {
@@ -52,16 +78,23 @@ function gate(phase, role, r) {
   function policy(u,method,type,main,body) {
     if(u.origin!==origin || !main) return false;
     if(method==='POST') {
-      if(type!=='Document' || u.search || !pending || u.pathname!==pending.pathname) return false;
+      if(follow && u.pathname==='/-/fetch-redirect' && !u.search && type==='Document') {
+        const q=new URLSearchParams(body), ok=q.size===1 && q.has('redirect') && redirectOK(follow,q.get('redirect'),r);
+        follow=null; return ok;
+      }
+      if(u.search || !pending || u.pathname!==pending.pathname) return false;
       const {action}=pending; pending=null;
+      if(action==='issue' || action==='comment') {
+        if(!['XHR','Fetch'].includes(type) || !fetchFields(body,action,r)) return false;
+        follow=action; return true;
+      }
+      if(type!=='Document') return false;
       const q=new URLSearchParams(body);
       const only=(k,v)=>q.getAll(k).length===1 && q.get(k)===v;
       if(action==='login') return only('user_name',actors[role]);
       if(action==='collaboration') return only('collaborator',actors.collaborator) &&
         [...q.keys()].every(k=>k==='_csrf'||k==='collaborator');
       if(action==='repository') return only('repo_name',r.repository) && ['on','true'].includes(q.get('private'));
-      if(action==='issue') return only('title',r.title) && only('content',r.body);
-      if(action==='comment') return only('content',r.comment) && !q.get('status');
       return action===role+'-password';
     }
     if(method!=='GET') return false;
@@ -79,6 +112,6 @@ function gate(phase, role, r) {
       (p==='/repo/create' || p===base+'/issues/new' || !r.issue && p.startsWith(base+'/issues/') && id(p.slice((base+'/issues/').length))))) return true;
     return false;
   }
-  return {arm,policy,settled:()=>need(!pending)};
+  return {arm,policy,settled:()=>need(!pending && !follow)};
 }
-module.exports={actors,origin,login,rotate,account,id,repo,record,digest,source,gate,installJournal};
+module.exports={actors,origin,login,rotate,account,id,repo,record,digest,source,gate,installJournal,redirectOK};

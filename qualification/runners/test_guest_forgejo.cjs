@@ -27,7 +27,24 @@ test('nonmember, readback and anonymous have no content/admin write path',()=>{
     if(phase!=='install') assert.throws(()=>g.arm(role+'-password',C.rotate));
   }
   const g=C.gate('install','collaborator',original); g.arm('comment',base+'/issues/7/comments');
-  assert.equal(post(g,base+'/issues/7/comments',new URLSearchParams({content:original.comment}).toString()),true);
+  assert.equal(post(g,base+'/issues/7/comments',new URLSearchParams({content:original.comment}).toString()),false);
+});
+test('stock fetch form and redirect are one-use, original-role and record scoped',()=>{
+  const boundary='----WebKitFormBoundary01234567';
+  const parts=fields=>fields.map(([k,v])=>boundary+'\r\nContent-Disposition: form-data; name="'+k+'"\r\n\r\n'+v+'\r\n').join('')+boundary+'--\r\n';
+  const make=(action,role)=>{ const g=C.gate('install',role,original), path=base+(action==='issue'?'/issues/new':'/issues/7/comments');
+    g.arm(action,path);return {g,write:(fields,type='XHR')=>g.policy(new URL(C.origin+path),'POST',type,true,parts(fields))};};
+  for(const [action,role,fields,target] of [['issue','owner',[['content',original.body],['title',original.title],['ref',''],['project_id','0']],base+'/issues/7'],
+      ['comment','collaborator',[['content',original.comment]],base+'/issues/7#issuecomment-9']]) {
+    const {g,write}=make(action,role);assert.equal(write(fields),true);assert.throws(()=>g.settled());
+    const dest='/-/fetch-redirect', encoded=new URLSearchParams({redirect:target}).toString();
+    assert.equal(post(g,dest,encoded),true);g.settled();assert.equal(post(g,dest,encoded),false);assert.equal(write(fields),false);
+    for(const changed of [[...fields,['status','close']],[...fields,fields[0]],fields.map(([k,v])=>[k,k==='content'?'other':v])])
+      assert.equal(make(action,role).write(changed),false);
+    for(const foreign of [C.origin+target,'//else.invalid/',base+'/settings',target+'?next=x']) {
+      const next=make(action,role);assert.ok(next.write(fields));assert.equal(post(next.g,dest,new URLSearchParams({redirect:foreign}).toString()),false);
+    }
+  }
 });
 test('one-use ordered journal survives loss of acknowledgement',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'forgejo-control-')); fs.chmodSync(dir,0o700);

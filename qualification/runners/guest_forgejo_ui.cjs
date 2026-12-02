@@ -10,11 +10,36 @@ async function document(page,path,statuses=[200]) {
     r.request().method()==='GET' && !r.request().redirectedFrom() && statuses.includes(r.status()));
 }
 async function visible(root,text) { const el=root.getByText(text,{exact:true}).filter({visible:true}); await el.first().waitFor(); }
-async function formSubmit(page, form, button, doc, path, action, gate, spend) {
+async function formSubmit(page, form, button, doc, path, action, gate, spend, record=null) {
   need(await form.count()===1 && await button.count()===1 && await button.isVisible() &&
     await button.evaluate((b, expected)=>b.form && b.form.ownerDocument.URL===expected[0] && b.form.action===expected[1] &&
       b.form.method==='post' && ['','_self'].includes(b.form.target) && b.type==='submit' &&
       ['formaction','formmethod','formtarget'].every(k=>!b.hasAttribute(k)), [url(doc),url(path)]));
+  if(action==='issue' || action==='comment') {
+    need(record && await form.evaluate(f=>f.classList.contains('form-fetch-action')));
+    const direct=(r,p)=>r.url()===url(p) && r.frame()===page.mainFrame() && r.request().method()==='POST' &&
+      !r.fromServiceWorker() && !r.request().redirectedFrom();
+    const dest='/-/fetch-redirect';
+    const ack=page.waitForResponse(r=>direct(r,path) && r.request().resourceType()==='fetch').then(async response=>{
+      need(response.status()===200 && /^application\/json\b/i.test(await response.headerValue('content-type')));
+      const data=await response.json(); need(data && Object.keys(data).join(',')==='redirect' && C.redirectOK(action,data.redirect,record));
+      return data.redirect;
+    });
+    // Hold the stock client's follow-up at the browser boundary until the native
+    // JSON ACK binds the exact destination. Never synthesize a redirect or POST.
+    const route=async hop=>{try {
+      const req=hop.request(), q=new URLSearchParams(req.postData());
+      need(req.frame()===page.mainFrame() && req.isNavigationRequest() && !req.redirectedFrom() && req.method()==='POST' &&
+        q.size===1 && q.get('redirect')===await ack); await hop.continue();
+    } catch { await hop.abort().catch(()=>{}); }};
+    await page.route(url(dest),route);
+    try {
+      await spend(action); gate.arm(action,path);
+      const [target, redirect]=await Promise.all([ack,page.waitForResponse(r=>direct(r,dest) && r.request().isNavigationRequest()),button.click()]);
+      need(redirect.status()===303 && await redirect.headerValue('location')===target);
+      await page.waitForURL(url(target)); gate.settled(); return;
+    } finally { await page.unroute(url(dest),route); }
+  }
   if(action!=='login') await spend(action); // durable EXCL + fsync before arming this POST
   gate.arm(action,path);
   const [ack]=await Promise.all([page.waitForResponse(r=>r.url()===url(path) && r.request().method()==='POST' &&
@@ -69,7 +94,7 @@ async function create(page,r,gate,spend) {
   const path=base+'/issues/new'; await document(page,path);
   const issue=page.locator('form:has(input[name=title]):has(textarea[name=content])');
   await issue.locator('[name=title]').fill(r.title); await issue.locator('[name=content]').fill(r.body);
-  await formSubmit(page,issue,issue.getByRole('button',{name:/^(create issue|submit new issue)$/i}),path,path,'issue',gate,spend);
+  await formSubmit(page,issue,issue.getByRole('button',{name:/^(create issue|submit new issue)$/i}),path,path,'issue',gate,spend,r);
   const prefix=url(base+'/issues/'); await page.waitForURL(u=>u.href.startsWith(prefix) && C.id(u.href.slice(prefix.length)));
   r.issue=page.url().slice(prefix.length); need(C.id(r.issue));
 }
@@ -89,10 +114,10 @@ async function membership(page,r,gate,spend) {
   }
   await link.waitFor({state:'visible'});
   // Check the collaboration row, not a dashboard suggestion or a permitted user merely seeing a repo.
-  const row=page.locator('.collaborator.list > .item, .flex-item, tr, li').filter({has:link})
-    .filter({has:page.locator('.dropdown > .text:visible')});
+  const mode='.access-mode > summary.options > .text:visible';
+  const row=page.locator('.flex-item').filter({has:link}).filter({has:page.locator(mode)});
   need(await row.count()===1);
-  const selected=row.locator('.dropdown > .text:visible');
+  const selected=row.locator(mode);
   need(await selected.count()===1); const access=(await selected.innerText()).trim().toLowerCase();
   need(['read','write'].includes(access) && await page.locator(`a[href="/${C.actors.nonmember}"]`).count()===0);
   return access;
@@ -106,7 +131,11 @@ async function entry(page,prefix,text,author) {
   need(await by.count()===1); return ids[0];
 }
 async function read(page,r,withComment) {
-  await document(page,C.repo(r)+'/issues/'+r.issue); await visible(page.locator('h1'),r.title);
+  await document(page,C.repo(r)+'/issues/'+r.issue);
+  const heading=page.locator('#issue-title-display h1:visible');
+  // The stock template renders title text and a separate visible #index in one H1.
+  need(await heading.count()===1 && (await heading.locator('span.index:visible').innerText()).trim()==='#'+r.issue &&
+    (await heading.innerText()).replace(/\s+/g,' ').trim().replace(/\s*#[1-9]\d*$/,'')===r.title);
   const issueId=await entry(page,'issue',r.body,r.owner);
   const commentId=withComment?await entry(page,'issuecomment',r.comment,r.collaborator):null;
   return {issueId,commentId};
@@ -116,7 +145,7 @@ async function comment(page,r,gate,spend) {
   need(before.issueId===r.issueId && await page.getByText(r.comment,{exact:true}).count()===0);
   const form=page.locator('form:has(textarea[name=content])').filter({has:page.getByRole('button',{name:/^comment$/i})});
   await form.locator('textarea[name=content]').fill(r.comment);
-  await formSubmit(page,form,form.getByRole('button',{name:/^comment$/i}),path,path+'/comments','comment',gate,spend);
+  await formSubmit(page,form,form.getByRole('button',{name:/^comment$/i}),path,path+'/comments','comment',gate,spend,r);
 }
 function hidden(body,r) { need([r.title,r.body,r.comment].every(s=>!body.includes(s))); }
 async function deny(page,r) {
