@@ -65,11 +65,11 @@ function redirectOK(action,target,r) {
 function gate(phase, role, r) {
   need(['install','reboot','restore'].includes(phase) && (Object.hasOwn(actors,role)||role==='anonymous'));
   const base=repo(r), collab=base+'/settings/collaboration';
-  let pending=null, follow=null; const used=new Set();
+  let pending=null, follow=null, destination=null; const used=new Set();
   const writes = () => ({login, [role+'-password']:rotate, repository:'/repo/create', issue:base+'/issues/new',
     collaboration:collab, comment:base+'/issues/'+r.issue+'/comments'});
   function arm(action,pathname) {
-    need(!pending && !used.has(action) && role!=='anonymous' && Object.hasOwn(writes(),action) && writes()[action]===pathname &&
+    need(!pending && !follow && !used.has(action) && role!=='anonymous' && Object.hasOwn(writes(),action) && writes()[action]===pathname &&
       (action==='login' || phase==='install' && (action===role+'-password' || role==='owner' && ['repository','issue','collaboration'].includes(action) ||
         role==='collaborator' && action==='comment' && id(r.issue))));
     if(action==='collaboration') need(id(r.issue) && id(r.issueId));
@@ -79,8 +79,9 @@ function gate(phase, role, r) {
     if(u.origin!==origin || !main) return false;
     if(method==='POST') {
       if(follow && u.pathname==='/-/fetch-redirect' && !u.search && type==='Document') {
-        const q=new URLSearchParams(body), ok=q.size===1 && q.has('redirect') && redirectOK(follow,q.get('redirect'),r);
-        follow=null; return ok;
+        const q=new URLSearchParams(body), ok=follow!=='refused' && destination!==null && q.size===1 && q.get('redirect')===destination;
+        destination=null; follow=ok?null:'refused';
+        return ok;
       }
       if(u.search || !pending || u.pathname!==pending.pathname) return false;
       const {action}=pending; pending=null;
@@ -112,6 +113,9 @@ function gate(phase, role, r) {
       (p==='/repo/create' || p===base+'/issues/new' || !r.issue && p.startsWith(base+'/issues/') && id(p.slice((base+'/issues/').length))))) return true;
     return false;
   }
-  return {arm,policy,settled:()=>need(!pending && !follow)};
+  function acknowledge(action,target) {
+    need(follow===action && destination===null && redirectOK(action,target,r)); destination=target;
+  }
+  return {arm,policy,acknowledge,settled:()=>need(!pending && !follow)};
 }
 module.exports={actors,origin,login,rotate,account,id,repo,record,digest,source,gate,installJournal,redirectOK};

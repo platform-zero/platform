@@ -38,11 +38,15 @@ test('stock fetch form and redirect are one-use, original-role and record scoped
       ['comment','collaborator',[['content',original.comment]],base+'/issues/7#issuecomment-9']]) {
     const {g,write}=make(action,role);assert.equal(write(fields),true);assert.throws(()=>g.settled());
     const dest='/-/fetch-redirect', encoded=new URLSearchParams({redirect:target}).toString();
+    g.acknowledge(action,target);assert.throws(()=>g.acknowledge(action,target));
     assert.equal(post(g,dest,encoded),true);g.settled();assert.equal(post(g,dest,encoded),false);assert.equal(write(fields),false);
     for(const changed of [[...fields,['status','close']],[...fields,fields[0]],fields.map(([k,v])=>[k,k==='content'?'other':v])])
       assert.equal(make(action,role).write(changed),false);
-    for(const foreign of [C.origin+target,'//else.invalid/',base+'/settings',target+'?next=x']) {
-      const next=make(action,role);assert.ok(next.write(fields));assert.equal(post(next.g,dest,new URLSearchParams({redirect:foreign}).toString()),false);
+    const noAck=make(action,role);assert.ok(noAck.write(fields));assert.equal(post(noAck.g,dest,encoded),false);assert.throws(()=>noAck.g.acknowledge(action,target));
+    for(const foreign of [C.origin+target,'//else.invalid/',base+'/settings',target+'?next=x',target.replace(/\d+$/,'8')]) {
+      const next=make(action,role);assert.ok(next.write(fields));next.g.acknowledge(action,target);
+      assert.equal(post(next.g,dest,new URLSearchParams({redirect:foreign}).toString()),false);assert.equal(post(next.g,dest,encoded),false);
+      assert.throws(()=>next.g.settled());
     }
   }
 });

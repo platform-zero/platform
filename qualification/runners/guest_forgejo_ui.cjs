@@ -20,25 +20,30 @@ async function formSubmit(page, form, button, doc, path, action, gate, spend, re
     const direct=(r,p)=>r.url()===url(p) && r.frame()===page.mainFrame() && r.request().method()==='POST' &&
       !r.fromServiceWorker() && !r.request().redirectedFrom();
     const dest='/-/fetch-redirect';
-    const ack=page.waitForResponse(r=>direct(r,path) && r.request().resourceType()==='fetch').then(async response=>{
-      need(response.status()===200 && /^application\/json\b/i.test(await response.headerValue('content-type')));
-      const data=await response.json(); need(data && Object.keys(data).join(',')==='redirect' && C.redirectOK(action,data.redirect,record));
-      return data.redirect;
-    });
-    // Hold the stock client's follow-up at the browser boundary until the native
-    // JSON ACK binds the exact destination. Never synthesize a redirect or POST.
-    const route=async hop=>{try {
-      const req=hop.request(), q=new URLSearchParams(req.postData());
-      need(req.frame()===page.mainFrame() && req.isNavigationRequest() && !req.redirectedFrom() && req.method()==='POST' &&
-        q.size===1 && q.get('redirect')===await ack); await hop.continue();
-    } catch { await hop.abort().catch(()=>{}); }};
-    await page.route(url(dest),route);
+    // Read the stock JSON before Chromium delivers it to the submitting page.
+    // Reading via Playwright after the delegate navigation races document teardown.
+    const session=await page.context().newCDPSession(page); let target=null;
     try {
+      const {frameTree}=await session.send('Page.getFrameTree');
+      session.on('Fetch.requestPaused',async e=>{
+        try {
+          need(target===null && e.frameId===frameTree.frame.id && e.request.url===url(path) &&
+            e.request.method==='POST' && ['XHR','Fetch'].includes(e.resourceType) && e.responseStatusCode===200 && !e.responseErrorReason);
+          const types=e.responseHeaders.filter(h=>h.name.toLowerCase()==='content-type');
+          need(types.length===1 && /^application\/json(?:\s*;|$)/i.test(types[0].value));
+          const {body,base64Encoded}=await session.send('Fetch.getResponseBody',{requestId:e.requestId});
+          need(body.length<=2048); const data=JSON.parse(base64Encoded?Buffer.from(body,'base64').toString('utf8'):body);
+          need(data && Object.keys(data).join(',')==='redirect' && C.redirectOK(action,data.redirect,record));
+          gate.acknowledge(action,data.redirect); target=data.redirect;
+          await session.send('Fetch.continueResponse',{requestId:e.requestId});
+        } catch (_) { await session.send('Fetch.failRequest',{requestId:e.requestId,errorReason:'BlockedByClient'}).catch(()=>{}); }
+      });
+      await session.send('Fetch.enable',{patterns:[{urlPattern:url(path),resourceType:'Fetch',requestStage:'Response'}]});
       await spend(action); gate.arm(action,path);
-      const [target, redirect]=await Promise.all([ack,page.waitForResponse(r=>direct(r,dest) && r.request().isNavigationRequest()),button.click()]);
-      need(redirect.status()===303 && await redirect.headerValue('location')===target);
+      const [redirect]=await Promise.all([page.waitForResponse(r=>direct(r,dest) && r.request().isNavigationRequest()),button.click()]);
+      need(target!==null && redirect.status()===303 && await redirect.headerValue('location')===target);
       await page.waitForURL(url(target)); gate.settled(); return;
-    } finally { await page.unroute(url(dest),route); }
+    } finally { await session.detach(); }
   }
   if(action!=='login') await spend(action); // durable EXCL + fsync before arming this POST
   gate.arm(action,path);
