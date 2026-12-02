@@ -45,6 +45,8 @@ On one fresh site the stock account console required a password change and TOTP 
 | No-policy reboot | `e7b92815dd3dc6dfbc891a97fbf0d56ada7d9e455c91659a4954f45d300caac5` |
 | Independent RESTORE | `4f2f0bcde4c6da3dca71be54b45da5679f8197911d03238adba21c285cf3daf8` |
 
+**First-start recovery-key regression (2026-12-02 AEDT): PASS on the same six-fragment QCOW2.** A fresh invocation with runner `8538d32` produced INSTALL `403db465276a49e630e37d9ca2bc062cc3cd1ba223230c0b804c0c960caa2a7c`, no-policy reboot `4c35592f9a41d4c7a50119004dad14e219b550e634fe221f8270cb802c717efd`, and independent RESTORE `c76eff203a449fc47148be7119ab13c9c600d649c52b7ae3a7b75d19d6599732`. Post-run review linked the recovery binding, assertions and browser witnesses with the frozen manifest and source closure, rehashed the image and stopped original disk, and checked the independent restored inode. No result from the earlier installation was reused.
+
 The two earlier attempts were stopped before browser handoff: missing scoped Valkey inputs, then a witness that still demanded an unselected notice. Each fix was tested on a new site; neither stopped site was reopened.
 
 ## Qualified appliance result
