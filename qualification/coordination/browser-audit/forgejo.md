@@ -1,5 +1,17 @@
 # Forgejo — scoped v2 private-repository browser journey
 
+## Qualified seven-fragment result
+
+**PASS — fresh INSTALL, no-policy reboot and independent encrypted RESTORE.** The invocation at `c37a608` used the read-only seven-fragment image `e1f3d65cf08bbdac4be816e276db5b77fd11958de8104e7e2e50f2c80a2f1df4`. The owner created a private repository and issue; the collaborator commented under their own account. Their issue, comment, authors, native IDs and access level matched on reboot and restore. A signed-in nonmember was refused and anonymous navigation led to login. The two earlier first-use attempts were not replayed.
+
+| Outer receipt | SHA-256 |
+| --- | --- |
+| INSTALL | `91ab652cf82ca3ed76840ec63d7176be23919e3598f98927fdade2f5e0e9c791` |
+| No-policy reboot | `8cbf264ac222065a1ac9d4d73101aad6b0b66ae8c4cc31e763b59f1a457685a4` |
+| Independent RESTORE | `efcdf8ed6e88a2c6a87d38f2825cf91ec71779f10de140bd26bf761887a8a8f4` |
+
+Post-run review linked the three distinct browser readbacks to the original issue record, seven INSTALL intents, notice-free policy, recovery binding and frozen closure. It verified image and stopped-source digests, matching filesystem UUIDs and distinct source/restore inodes. No credential file or recovery key was read. This qualifies the private issue workflow, not Git transport, CI or another image. The earlier proposal and admission notes below are historical.
+
 **Fresh-run entry.** The v2 selector now accepts `--use-original-forgejo1-policy` on the exact read-only seven-fragment image below. Supply a separate original FORGEJO1 record generated with `image/commission-policy.py --forgejo-roster`, owner `labowner` / `labowner@p0.invalid`, and only the scope statement `No product notices selected.` (one trailing newline). Do **not** pass any product acceptance switch. Before allocating a site the harness checks the image bytes and reads the service, initializer, OCI, roster-template and owner-only policy manifests from the QCOW2. Neither an accepted entry nor any of the offline results below proves the private issue workflow. Earlier review-only notes below describe the preceding implementation.
 
 **Scope.** Owner decision `684dc8c` approves a non-admin repo owner, a collaborator and a signed-in nonmember on an opted-in fresh disposable site. `release/p0-canonical-full.json` selects `v2/forgejo/r5`; `release/downloaded-candidate-inventory.json` identifies Forgejo 17.0.1 (config `b5ae2a0d5d9abdf9a4ac005f65d8971068789d4f5e19a3b8b541e26e8d8a3c0f`). `GuestDatabaseInputs.forgejo` and `GuestIngressWiring` project `https://forgejo.p0.home.arpa/` via Caddy to `forgejo:3000`. Registration is disabled and sign-in required. This is native APP login, not Keycloak. The existing r5 bootstrap administrator is **not** any browser actor.
