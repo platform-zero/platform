@@ -106,6 +106,28 @@ class V2(unittest.TestCase):
             self.assertEqual(calls,['first-use','reboot','restore']);i=json.loads(h.read(root/'install-result.json'));r=json.loads(h.read(root/'restore-result.json'))
             self.assertEqual(i['originalNtfyOracleSha256'],r['originalNtfyOracleSha256']);self.assertEqual(r['sourceInstallSha256'],h.sha(h.read(root/'install-result.json')))
             self.assertEqual((d/'held-original').read_bytes().splitlines()[3],b'qbittorrent=not-accepted')
+            # Check the separate index against the actual composed case/worker
+            # schemas. The index does not receive any disk, key or policy path.
+            index=real(str(Q/'scripts/index-owner-appliance-receipts.py'))['index']
+            review=index(root,imagepin)
+            self.assertEqual(review['kind'],'receipt-index-only')
+            self.assertEqual(review['originalNtfyOracleSha256'],i['originalNtfyOracleSha256'])
+            self.assertTrue(review['independentDiskAndImageReviewRequired'])
+            self.assertNotIn('Private handover notice',json.dumps(review))
+            for name,k,v,reason in (
+                ('vm/ntfy/reader/ntfy-publish.intent','bodySha256','f'*64,'ntfy publication differs'),
+                ('vm/ntfy/reboot.result','outer','f'*64,'ntfy witness differs'),
+                ('vm/ntfy/reader/restore.witness.json','observedOracleSha256','f'*64,'ntfy witness differs'),
+                ('vm/restore/verified.json','originalNtfyOracle','f'*64,'ntfy oracle link differs'),
+                ('vm/restore/verified.json','policyInjected',True,'missing phase checks'),
+                ('restore-result.json','sourceInstallSha256','f'*64,'missing linked restore checks'),
+            ):
+                record=root/name; saved=h.read(record)
+                try:
+                    record.write_bytes(h.raw(json.loads(saved)|{k:v}))
+                    with self.assertRaisesRegex(ValueError,reason):index(root,imagepin)
+                finally:record.write_bytes(saved)
+            self.assertEqual(index(root,imagepin),review)
 
 
 if __name__=='__main__':unittest.main()

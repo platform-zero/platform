@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Index a stopped Keycloak or SearXNG browser case; never reads disk, archive or key files."""
+"""Index completed Keycloak, SearXNG or ntfy case receipts; no disk, archive, key or PASS."""
 import argparse
 import hashlib
 import json
@@ -35,7 +35,46 @@ def receipt(root, name):
                 'unsafe receipt')
         data = stream.read(65537)
         require(len(data) == s.st_size, 'receipt changed during read')
-    return json.loads(data), sha(data)
+    def unique(items):
+        value = dict(items)
+        require(len(value) == len(items), 'duplicate receipt field')
+        return value
+    return json.loads(data, object_pairs_hook=unique), sha(data)
+
+
+def ntfy_source(root, site):
+    oracle, source_pin = receipt(root, 'vm/ntfy/reader/source-oracle.json')
+    publish, publish_pin = receipt(root, 'vm/ntfy/reader/ntfy-publish.intent')
+    e = oracle['original']
+    require(oracle['case']=='ntfy--workflow--web--browser' and oracle['siteId']==site['site'] and
+            oracle['readerRouteSha256']==site['route'] and e['event']=='message' and e['topic']=='webservices-alerts' and
+            re.fullmatch(r'[A-Za-z0-9]{12}', e['id']) and re.fullmatch(r'Private handover notice \[ntfy-[a-f0-9]{32}\]', e['message']) and
+            type(e['time']) is type(e['expires']) is int and e['time']>0 and e['expires']-e['time']==604800,
+            'foreign ntfy source event')
+    require(type(publish['schemaVersion']) is int and publish==dict(schemaVersion=1, case=oracle['case'], phase='install',
+            operation='POST_ONCE', installIntentSha256=oracle['installIntentSha256'], siteId=site['site'],
+            rosterSha256=oracle['rosterSha256'], host='ntfy-native.p0.home.arpa', topic=e['topic'],
+            bodySha256=sha(e['message'].encode('ascii'))), 'ntfy publication differs')
+    return oracle, source_pin, publish_pin
+
+
+def ntfy_observation(root, short, intent_pin, site_pin, oracle, source_pin, install):
+    lane, lane_pin = receipt(root,f'vm/ntfy/{short}.result')
+    host, _ = receipt(root,f'vm/ntfy/{short}.intent')
+    reader, reader_pin = receipt(root,f'vm/ntfy/reader/{short}.intent.json')
+    observed, observed_pin = receipt(root,f'vm/ntfy/reader/{short}.witness.json')
+    prior = None if install else source_pin
+    require(lane['outer']==intent_pin and lane['phase']==short and lane['site']==site_pin and lane['source']==source_pin and
+            lane['ui']==observed_pin and host==[short,site_pin,intent_pin,prior] and
+            reader['phase']==observed['phase']==short and reader['installOracleSha256']==prior and
+            reader['installIntentSha256']==oracle['installIntentSha256'] and reader['siteId']==oracle['siteId'] and
+            reader['readerRouteSha256']==oracle['readerRouteSha256'] and observed['intentSha256']==reader_pin and
+            observed['observedOracleSha256']==source_pin and observed['subscriber']=='shipped-reader-original-event' and
+            observed['nonsubscriber']=='verified-native-person-topic-403' and observed['anonymous']=='empty-edge-401',
+            'ntfy witness differs')
+    t=observed['observedAt'];e=oracle['original']
+    require(type(t) is int and e['time']-60<=t<e['expires'], 'ntfy observation outside original retention')
+    return lane_pin, t
 
 
 def index(root, image_pin):
@@ -46,7 +85,7 @@ def index(root, image_pin):
             not os.path.lexists(root / 'stopped.json'), 'not a completed owner-only case')
     case, case_pin = receipt(root, 'case-intent.json')
     key = case['case']; service = key.split('--', 1)[0]
-    require(service in ('keycloak', 'searxng') and key == service + '--workflow--web--browser' and
+    require(service in ('keycloak', 'searxng', 'ntfy') and key == service + '--workflow--web--browser' and
             case['mode'] == 'scoped-appliance-browser' and case['imageSha256'] == image_pin and
             case['recoveryKeyProvisioning'] == 'first-start-v1', 'foreign case or recovery version')
     manifest = (SUITE / 'cases/manifest.json').read_bytes()
@@ -64,7 +103,11 @@ def index(root, image_pin):
             original['schemaVersion']==1 and re.fullmatch(r'age1[0-9a-z]{58}',recipient) and
             original['recipientSha256']==sha(recipient.encode('ascii')), 'recovery binding differs')
     site, site_pin = receipt(root,'vm/site-custody.json')
-    require(site['policySha256']==case['policySha256'], 'original site policy differs')
+    ntfy = service=='ntfy'
+    require(site['policy' if ntfy else 'policySha256']==case['policySha256'], 'original site policy differs')
+    if ntfy:
+        require(site['site']==original['siteUuid'] and HEX.fullmatch(site['route']), 'ntfy recovery site or route differs')
+        oracle, source_pin, publish_pin = ntfy_source(root,site)
     search = service=='searxng'
     if search:
         _, source_oracle = receipt(root,'vm/searxng/source-oracle.json')
@@ -72,20 +115,29 @@ def index(root, image_pin):
     install = None
     seen_witnesses = set()
     report = {}
+    last_observed = 0
     for n,(phase, short, name) in enumerate(PHASES):
         intent,intent_pin = receipt(root,phase+'-intent.json')
         result,result_pin = receipt(root,name)
-        _, witness = receipt(root,f'vm/keycloak/{phase}.result.json')
+        if ntfy:
+            witness, observed = ntfy_observation(root,short,intent_pin,site_pin,oracle,source_pin,n==0)
+            require(observed>=last_observed and (n>0 or oracle['installIntentSha256']==intent_pin), 'ntfy original observation order differs')
+            last_observed=observed
+        else:
+            _, witness = receipt(root,f'vm/keycloak/{phase}.result.json')
         facts, facts_pin = receipt(root,f'vm/{phase}/verified.json')
         require(intent['phase']==phase and intent['caseIntentSha256']==case_pin and intent['recoveryBindingSha256']==public_pin and
                 intent['invocationId']==case['invocationId']==result['invocationId'] and result['case']==key and
                 result['phaseIntentSha256']==intent_pin and result['siteOracleSha256']==site_pin and
                 result['strictUiWitnessSha256']==witness and witness not in seen_witnesses, 'unlinked phase')
         seen_witnesses.add(witness)
+        checks = ('nativeInitializersSettled','cleanShutdown','offlineFsck')
+        if not ntfy:
+            checks += ('namedBrowserWitness','identityMatched','keycloakAccountUiWitness')
         require(facts['phase']==phase and facts['policyInjected'] is (n == 0) and
-                all(facts[k] is True for k in ('namedBrowserWitness','identityMatched','keycloakAccountUiWitness',
-                                              'nativeInitializersSettled','cleanShutdown','offlineFsck')),
-                'missing phase checks')
+                all(facts[k] is True for k in checks), 'missing phase checks')
+        if ntfy:
+            require(facts['originalNtfyOracle']==result['originalNtfyOracleSha256']==source_pin, 'ntfy oracle link differs')
         if search:
             _, search_witness = receipt(root,f'vm/searxng/{short}.result.json')
             require(result['searchUiWitnessSha256']==search_witness and result['originalSearchOracleSha256']==source_oracle and
@@ -94,8 +146,11 @@ def index(root, image_pin):
         if n:
             require(intent['installResultSha256']==install, 'recovery lost its original INSTALL link')
         if phase=='restore':
+            # ntfy's verified.json does not carry the ancillary booleans used
+            # by KC/Search. The outer result and private links are indexable;
+            # never infer those booleans or dispense with disk/image review.
             require(result['phase']=='RESTORE' and result['sourceInstallSha256']==install and HEX.fullmatch(result['stoppedSourceSha256']) and
-                    facts['independentAuthenticatedByteExactRestore'] is True and facts['sourceAndRootUnchanged'] is True and
+                    (ntfy or facts['independentAuthenticatedByteExactRestore'] is True and facts['sourceAndRootUnchanged'] is True) and
                     result['assertions']==dict.fromkeys(row['restoreAssertions'],True), 'missing linked restore checks')
         elif phase=='first-use':
             require(result['phase']=='INSTALL' and result['assertions']==dict.fromkeys(row['assertions'],True), 'missing install assertions')
@@ -107,6 +162,7 @@ def index(root, image_pin):
     return {'kind':'receipt-index-only','case':key,'imageSha256':image_pin,'caseIntentSha256':case_pin,
             'manifestSha256':case['manifestSha256'],'sourceClosureSha256':case['sourceClosureSha256'],
             'recoveryBindingSha256':public_pin,'stoppedSourceSha256':result['stoppedSourceSha256'],'phases':report,
+            **({'originalNtfyOracleSha256':source_pin,'originalNtfyPublishIntentSha256':publish_pin} if ntfy else {}),
             'independentDiskAndImageReviewRequired':True}
 
 
