@@ -36,6 +36,7 @@ ALERTS = 'alertmanager--workflow--web--browser'
 ALERTMANAGER_REVIEW_IMAGE = '20ac45cb187591a36a1ed0b7d8b1a0a6bafdb9cc5b42ebf7357d1dccd8d61256'  # offline only
 NTFY = 'ntfy--workflow--web--browser'
 FORGEJO = 'forgejo--workflow--web--browser'
+FORGEJO_REVIEW_IMAGE = 'e1f3d65cf08bbdac4be816e276db5b77fd11958de8104e7e2e50f2c80a2f1df4'  # offline only
 SOGO = 'sogo--workflow--web--browser'
 SOGO_REVIEW_IMAGE = 'e0a3b9a7ea5b7afd1a6fd8fd062b92209c1c4ef095ac5051a07fa08a82be616a'  # offline only
 PROMETHEUS = 'prometheus--workflow--web--browser'
@@ -349,6 +350,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         admission(binding['imageSha256'] == ERP_REVIEW_IMAGE, 'ERP1 offline review image')
     if binding['case'] == QBT:
         admission(binding['imageSha256'] == QBT_REVIEW_IMAGE, 'QBITTORRENT1 offline review image')
+    if binding['case'] == FORGEJO:
+        admission(binding['imageSha256'] == FORGEJO_REVIEW_IMAGE, 'FORGEJO1 offline review image')
     if binding['case'] == SOGO:
         admission(binding['imageSha256'] == SOGO_REVIEW_IMAGE, 'SOGO1 offline review image')
     if binding['case'] == PROMETHEUS:
