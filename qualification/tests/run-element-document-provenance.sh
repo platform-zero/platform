@@ -6,6 +6,7 @@ ulimit -c 0
 [[ ( $# == 3 || $# == 4 ) && $EUID != 0 ]]
 case ${4:-document} in
     document|form-redirect) script=element-document-provenance.cjs ;;
+    subresource) script=element-subresource-provenance.cjs ;;
     native-upgrade) script=browser-native-upgrade-observation.cjs ;;
     *) exit 2 ;;
 esac
