@@ -13,7 +13,7 @@ const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(
     assert.equal(q.method,entryMethod);r.writeHead(entryMethod==='POST'?303:302,{Location:b+'/middle'}).end();return;
    }
    const markup=entryMethod==='POST'?'<form method="post" action="/begin"><input type="hidden" name="fixture" value="present"><button>Continue</button></form>':'<a href="/begin">Continue</a>';
-   r.writeHead(200,{'Content-Type':'text/html'}).end(markup);});
+   r.writeHead(200,{'Content-Type':'text/html'}).end('<a href="#fixture-view">View</a>'+markup);});
   two.on('request',(q,r)=>r.writeHead(302,{Location:a+'/done'}).end());
   browser=await chromium.launch({executablePath:process.argv[3],headless:true,chromiumSandbox:true,args:['--no-proxy-server','--disable-quic']});
   const context=await browser.newContext({serviceWorkers:'block'});
@@ -21,10 +21,11 @@ const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(
   const page=await context.newPage();const cdp=await context.newCDPSession(page);
   await cdp.send('Page.enable');await cdp.send('Network.enable');
   const tree=await cdp.send('Page.getFrameTree');const root=tree.frameTree.frame.id;
-  let latest=null, original=null, forwarded=0, refused=false;
+  let latest=null, original=null, forwarded=0, refused=false, within=null;
   const pauses=[], network=[], paired=[], expected=[a+'/home',a+'/begin',b+'/middle',a+'/done'];
   page.setDefaultTimeout(8000); page.setDefaultNavigationTimeout(8000);
   cdp.on('Page.frameNavigated',e=>{if(e.frame.id===root)latest={url:e.frame.url,loader:e.frame.loaderId};});
+  cdp.on('Page.navigatedWithinDocument',e=>{if(e.frameId===root)within={url:e.url,committed:latest};});
   const fail=async(requestId)=>cdp.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
   // The loopback navigation is serialized. Do not forward on the Fetch event
   // alone: wait for the paired Network observation of the same document hop.
@@ -60,6 +61,10 @@ const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(
   });
   await cdp.send('Fetch.enable',{patterns:[{urlPattern:'http://127.0.0.1:*/*',requestStage:'Request'}]});
   await page.goto(a+'/home');original=latest;
+  await page.getByRole('link',{name:'View',exact:true}).click();
+  await page.waitForURL(a+'/home#fixture-view');
+  assert.deepEqual(within,{url:a+'/home#fixture-view',committed:original});
+  assert.equal(latest,original);assert.equal(forwarded,1);
   await page.getByRole(entryMethod==='POST'?'button':'link',{name:'Continue'}).click();await page.waitForURL(a+'/done');
   const chain=pauses.slice(1); const linked=paired.slice(1);
   assert.deepEqual(chain.map(({e})=>e.request.url),[a+'/begin',b+'/middle',a+'/done']);
