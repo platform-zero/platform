@@ -44,8 +44,14 @@ class Control(unittest.TestCase):
  def setUp(self):
     self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup);self.work=Path(self.temp.name)
     self.pw=self.work/'playwright';self.pw.mkdir();(self.pw/'index.js').write_text('module.exports=require('+json.dumps(str(HERE/'test_guest_grafana_browser_io.cjs'))+');\n');self.io=self.work/'io.json';self.elf=Path('/usr/bin/true').resolve()
-    notice=self.work/'notice';notice.write_text('Offline control only.\n');self.release=token();self.policy=sha(transport['policy'](notice,grafana=True,accepted=False));self.root=self.work/'grafana'
-    self.args=types.SimpleNamespace(grafana=True,chromium_sha256=sha(self.elf.read_bytes()),grafana_release=self.release,playwright_module=self.pw,run=self.work,planka_notice=notice,grafana_pins=('-','-'),accept_disposable_qbt_notice=False)
+    notice=self.work/'notice';notice.write_text('Offline control only.\n');self.release=token();self.root=self.work/'grafana'
+    retained=self.work/sup['POLICY_FILE']
+    subprocess.run([sys.executable,'-IB',str(ROOT/'image/commission-policy.py'),'--owner-login','labowner',
+                    '--owner-email','labowner@p0.invalid','--private-owner-mail','--grafana-roster','metricmaintainer','metricviewer',
+                    '--planka-notice',str(notice),str(retained)],check=True)
+    self.policy=sha(retained.read_bytes());self.pins=('-','-')
+    self.args=types.SimpleNamespace(grafana=True,chromium_sha256=sha(self.elf.read_bytes()),grafana_image_sha256=self.release,
+                                    grafana_policy_sha256=self.policy,playwright_module=self.pw,run=self.work)
     self.d={'site':str(uuid4()),'mailLeaf':token(),'leaves':[token() for _ in range(3)],'people':[], 'readOnly':False,
             'sample':{'at':1735732800,'value':'1735731900.123','scrape':'1735732795.023'}}
     for i,role in enumerate(('Editor','Viewer')):
@@ -71,18 +77,18 @@ class Control(unittest.TestCase):
                 self.assertEqual(phase,'install');a=next(x for x in self.d['people'] if x['email']==address);self.assertEqual(password,a['mail'].encode());self.assertEqual(pin.decode(),self.d['mailLeaf']);yield a
             def deliver(a,seconds,parse):
                 claims=dict(iss=obj.ISSUER,sub=a['subject'],typ='verify-email',eml=a['email']);payload=base64.urlsafe_b64encode(sup['raw'](claims)).rstrip(b'=').decode()
-                return parse(('From: '+obj.SENDER+'\r\nTo: '+a['email']+'\r\n\r\n'+obj.ISSUER+'/login-actions/action-token?client_id=p0v3-edge&key=x.'+payload+'.x\r\n').encode())
+                return parse(('From: '+obj.SENDER+'\r\nTo: '+a['email']+'\r\n\r\n'+obj.ISSUER+'/login-actions/action-token?client_id=p0v3-edge&tab_id=t&key=x.'+payload+'.x\r\n').encode())
             obj._inbox=inbox;obj._await_link=deliver
         if name=='guest_grafana_host.py':
             def clock():self.clock+=30;return self.clock
             obj.exchange.__globals__['time']=types.SimpleNamespace(time=clock,sleep=lambda _:None)
         return obj
-    cmd=transport['runner_command'](self.args,self.elf,'first-use' if phase=='install' else phase)
+    cmd=transport['runner_command'](self.args,self.elf,'first-use' if phase=='install' else phase)+list(self.pins)
     self.assertEqual(cmd[:4],['/usr/bin/python3','-IB',str(HERE/'guest_grafana_supervisor.py'),phase]);self.assertEqual(cmd[5],self.policy)
     async def isolated():
         # Use the real fixed dispatch, opcode/length checks, stdio handoff and exit barrier.
         # No namespace or socket creation: virtio and unshare are external I/O boundaries.
-        rx=asyncio.StreamReader();data=role_frame(d,phase,self.policy);op=b'G' if phase=='install' else b'J'
+        rx=asyncio.StreamReader();data=role_frame(d,phase,self.policy);op=b'E' if phase=='install' else b'U'
         rx.feed_data(transport['HEADER'].pack(op,0,len(data))+data)
         tx=types.SimpleNamespace(close=lambda:None,wait_closed=AsyncMock())
         async def launch(*argv,**kw):
@@ -95,7 +101,7 @@ class Control(unittest.TestCase):
         with patch.dict(fn.__globals__,namespace_setup=lambda *args:None,connect=AsyncMock(return_value=(rx,tx))),patch.object(asyncio,'start_server',AsyncMock(return_value=nullcontext())),patch.object(asyncio,'create_subprocess_exec',launch):
             await fn(subdir,'unused',self.elf,10,20,cmd,custody_root=self.work,phase=stage,policy_sha=self.policy,grafana=True)
     asyncio.run(isolated())
-    self.args.grafana_pins=sup['checks'](self.root,phase,sha((self.work/'site-custody.json').read_bytes()))
+    self.pins=sup['checks'](self.root,phase,sha((self.work/'site-custody.json').read_bytes()))
 
  def install(self):
     self.run_entry('install');d=json.loads(self.io.read_bytes());self.assertEqual(d['creator'],'metricmaintainer');self.assertEqual(d['dashboard']['version'],1);d['readOnly']=True
@@ -103,10 +109,10 @@ class Control(unittest.TestCase):
     self.io.write_bytes(sup['raw'](d));return self.io.read_bytes()
 
  def test_original_actors_record_source_and_independent_recovery(self):
-    state=self.install();pins=self.args.grafana_pins
+    state=self.install();pins=self.pins
     for phase in ('reboot','restore'):
         if phase=='restore':self.io.unlink();self.io.write_bytes(state);self.io.chmod(0o600) # distinct external model copy, NOT a source lease proof
-        self.run_entry(phase);self.assertEqual(self.io.read_bytes(),state);self.assertEqual(pins[0],self.args.grafana_pins[0]);self.assertNotEqual(pins[1],self.args.grafana_pins[1]);pins=self.args.grafana_pins
+        self.run_entry(phase);self.assertEqual(self.io.read_bytes(),state);self.assertEqual(pins[0],self.pins[0]);self.assertNotEqual(pins[1],self.pins[1]);pins=self.pins
     with self.assertRaises(transport['TransportError']):self.run_entry('restore')
 
  def test_changed_projection_or_scrape_cannot_complete_reboot(self):
@@ -123,9 +129,9 @@ class Control(unittest.TestCase):
 
  def test_no_live_admission(self):
     # Traverse the actual v2 selector, closure and adapter. Only no-effects mode.
-    suite=HERE.parent;manifest=(suite/'cases/manifest.json').read_bytes();row=next(r for r in json.loads(manifest)['cases'] if r.get('adapter')=='runners/grafana-browser.py')
+    suite=HERE.parent;manifest=(suite/'cases/manifest.json').read_bytes();row=next(r for r in json.loads(manifest)['applianceCases'] if r.get('adapter')=='runners/guest_grafana_case.py')
     files=sorted({row['runner'],row['adapter'],*row['runnerFiles']});closure=sha(''.join(f'{f}\t{sha((suite/f).read_bytes())}\n' for f in files).encode())
-    cmd=[sys.executable,'-IB',str(suite/row['runner']),'--check-appliance-browser','grafana--workflow--web--browser',sha(manifest),closure,str(self.work/'absent-image'),self.release,str(self.work/'unopened'),str(self.elf),self.args.chromium_sha256,str(self.pw),str(self.args.planka_notice),'--no-effects']
-    proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10);self.assertNotEqual(0,proc.returncode);self.assertIn(b'reviewed Grafana roster image',proc.stderr);self.assertFalse((self.work/'unopened').exists())
+    cmd=[sys.executable,'-IB',str(suite/row['runner']),'--check-appliance-browser','grafana--workflow--web--browser',sha(manifest),closure,str(self.work/'absent-image'),self.release,str(self.work/'unopened'),str(self.elf),self.args.chromium_sha256,str(self.pw),str(self.work/sup['POLICY_FILE']),'--no-effects']
+    proc=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10);self.assertNotEqual(0,proc.returncode);self.assertIn(b'Grafana roster review image',proc.stderr);self.assertFalse((self.work/'unopened').exists())
 
 if __name__=='__main__':unittest.main()

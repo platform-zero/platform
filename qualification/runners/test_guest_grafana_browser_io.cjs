@@ -22,7 +22,7 @@ class Page extends EventEmitter {
  async waitForURL(w){A.ok(typeof w==='string'?w===this.now:w(new URL(this.now)));}
  async returned(from){const cb=await this.response(C.CALLBACK+'?code=c&state=s',{from,code:302,location:C.LOGIN});this.edge=true;return this.response(C.LOGIN,{from:cb});}
  async goto(url){const d=data();if(process.argv[4]==='untrusted'){await this.io(url);throw Error('net::ERR_CERT_AUTHORITY_INVALID');}
-  if(url.startsWith(issuer+'login-actions/action-token?')){const r=await this.response(url,{code:302});A.ok(this.person && this.now===url);return this.returned(r);}
+  if(url.startsWith(issuer+'login-actions/action-token?')){const r=await this.response(url,{code:302,location:C.CALLBACK+'?code=c&state=s'});A.ok(this.person && this.now===url);return this.returned(r);}
   if(url.startsWith(required('CONFIGURE_TOTP'))){return this.response(url);}
   if(url===C.SESSION){const a=this.edge?this.person:null;return this.response(url,{code:a?202:401,headers:a?{'x-auth-request-user':[a.subject],'x-auth-request-preferred-username':[a.login],'x-auth-request-email':[a.email],'x-auth-request-groups':['grafana-web']}:{} });}
   if(!this.edge){const auth=issuer+'protocol/openid-connect/auth?'+new URLSearchParams({client_id:'p0v3-edge',redirect_uri:C.CALLBACK,response_type:'code',state:'s',scope:'openid profile email groups',code_challenge_method:'S256',code_challenge:'a'.repeat(43)});
