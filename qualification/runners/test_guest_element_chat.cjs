@@ -67,6 +67,27 @@ test('setup requires observed one-use backup and role storage writes before clos
  b.gate.end();b.finish();assert.throws(()=>b.gate.begin());
 });
 
+test('the actual shared Fetch callback supplies no committed Element document and fails closed',async()=>{
+ const {fresh}=require('./guest_multi_origin.cjs');
+ const {guard}=require('./guest_element_login.cjs');
+ const roster=Object.fromEntries(C.roles.map(r=>[r,{login:r}]));
+ const g=guard('nonmember',roster,true), mas=C.registration.masIssuer.replace(/\/$/,'');
+ const calls=[]; let paused;
+ const cd={on(event,fn){assert.equal(event,'Fetch.requestPaused');paused=fn;},async send(operation,params){
+   if(operation==='Page.getFrameTree')return {frameTree:{frame:{id:'main'}}};
+   if(operation!=='Fetch.enable')calls.push([operation,params.requestId]);
+ }};
+ const ctx={setDefaultTimeout(){},setDefaultNavigationTimeout(){},async cookies(){return [];},
+   async routeWebSocket(){},async newPage(){return page;},on(){},async route(){},
+   async newCDPSession(p){assert.equal(p,page);return cd;},pages:()=>[page],async close(){}};
+ const page={on(){}};
+ const check=(...args)=>{assert.equal(args.length,5);return g.policy(...args);};
+ await fresh({async newContext(){return ctx;}},[mas,'https://auth.p0.home.arpa'],
+   'https://auth.p0.home.arpa',check,async()=>paused({requestId:'model',frameId:'main',resourceType:'Document',
+     request:{url:mas+'/account/',method:'GET',headers:{}}}));
+ assert.deepEqual(calls,[['Fetch.failRequest','model']]);
+});
+
 test('a different committed document cannot spend even an armed room intent',()=>{
  for(const committed of ['about:blank','https://matrix-auth.p0.home.arpa/account/',undefined]){
   const lane=businessLane('creator',{spend(){}},actors);lane.arm('create-room',null);
