@@ -28,7 +28,8 @@ class V2(unittest.TestCase):
         os.umask(0o077)
         with tempfile.TemporaryDirectory(dir='/var/tmp',prefix='ntfy-source-') as tmp:
             d=Path(tmp);root=d/'case';pw=d/'node_modules/playwright';browser=d/'model';image=d/'inventory';notice=d/'policy'
-            image.write_bytes(b'not an image');image.chmod(0o400);browser.write_bytes(b'not Chromium');browser.chmod(0o700)
+            store=d/'external-recovery';store.mkdir(mode=0o700)
+            image.write_bytes(b'not an image');image.chmod(0o400);browser.write_bytes(b'\x7fELF model');browser.chmod(0o700)
             for m in (pw,pw.parent/'playwright-core'):m.mkdir(parents=True);(m/'package.json').write_text('{}')
             # Explicit non-consent. This record cannot commission the full graph;
             # no system under test may rewrite it or interpret it as acceptance.
@@ -52,24 +53,38 @@ class V2(unittest.TestCase):
                         p=packet(command[3],Path(command[4]));self.assertEqual(p['policy'],policy_sha)
                         wire=SimpleNamespace(buffer=io.BytesIO(zlib.compress(h.raw(p))))
                         with patch.object(h,'External',return_value=ext),patch.object(h.sys,'argv',command[2:]),patch.object(h.sys,'stdin',wire):h.main()
-                    def copy_disk(w,s,seconds):
+                    def copy_disk(w,s,seconds,*,recovery):
+                        location,bind=recovery
+                        self.assertEqual(location,store)
+                        self.assertEqual(bind,json.loads((root/'vm/recovery-binding.json').read_bytes()))
+                        self.assertTrue((store/SID/'identity.agekey').is_file())
                         restored=w/'restored.raw';shutil.copyfile(s,restored);return restored,glob['file_identity'](s),glob['digest'](s)
                     glob['run_phase']=boot;glob['cold_copy']=copy_disk
                     def immutable_policy(selected, scratch):
-                        self.assertEqual((selected, scratch), (image, d))
+                        self.assertEqual(selected,image)
+                        self.assertIn(scratch,(d,root))
                         return h.sha(b'owner-email\nowner-login\n')
                     glob['owner_only_site_policy']=immutable_policy  # synthetic release envelope only
-                    def start(args,cmd,*,case):
-                        # Replace QEMU allocator/launcher, not pre/postflight cycle, fence, Case or service worker.
-                        work=args.run;work.mkdir();disk=work/'site.raw';disk.write_bytes(b'synthetic volume')
-                        original=module['policy'](notice,ntfy=True)
+                    glob['standalone_image']=lambda _:None  # synthetic release inventory
+                    def new_disk(work, size):
+                        disk=work/'site.raw';disk.write_bytes(b'synthetic volume');return disk,SID
+                    glob['new_site']=new_disk
+                    def cycle(args, image, browser, work, disk, site, original, *, case):
                         # No phase handoff, including recovery, can re-open the external policy file.
                         notice.rename(d/'held-original')
-                        module['cycle'](args,image,browser,work,disk,SID,original,case=case)
-                    module['launch']=start
+                        module['cycle'](args,image,browser,work,disk,site,original,case=case)
+                    glob['cycle']=cycle
                 return module
             with patch.object(runpy,'run_path',load),patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=1<<40)),contextlib.redirect_stdout(io.StringIO()):
-                entry(['--execute-appliance-browser',*args,'--use-original-ntfy1-policy'])
+                with patch.dict(os.environ,{'P0_SITE_RECOVERY_STORE':''}),self.assertRaisesRegex(Exception,'configure an independent'):
+                    entry(['--execute-appliance-browser',*args,'--use-original-ntfy1-policy'])
+                self.assertFalse(root.exists());self.assertFalse(list(store.iterdir()))
+                with patch.dict(os.environ,{'P0_SITE_RECOVERY_STORE':str(store)}):
+                    entry(['--execute-appliance-browser',*args,'--use-original-ntfy1-policy'])
+            binding_pin=h.sha(h.read(root/'recovery-binding.json'))
+            for name in ('first-use','reboot','restore'):
+                self.assertEqual(json.loads(h.read(root/(name+'-intent.json')))['recoveryBindingSha256'],binding_pin)
+            self.assertEqual(len(list(store.iterdir())),1)
             self.assertEqual(calls,['first-use','reboot','restore']);i=json.loads(h.read(root/'install-result.json'));r=json.loads(h.read(root/'restore-result.json'))
             self.assertEqual(i['originalNtfyOracleSha256'],r['originalNtfyOracleSha256']);self.assertEqual(r['sourceInstallSha256'],h.sha(h.read(root/'install-result.json')))
             self.assertEqual((d/'held-original').read_bytes().splitlines()[3],b'qbittorrent=not-accepted')
