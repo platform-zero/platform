@@ -1,6 +1,18 @@
-# Scoped Seafile V4 appliance candidate
+# Scoped Seafile V4 appliance result
 
-**Scoped V4 fresh-run admission, not a qualification result.** Use the v2 `seafile--workflow--web--browser` selector with the exact read-only image pin below, `-` as the notice path, and `--fresh-seafile-v4-no-notices`. The live media check reads the roster capability and requires only `owner-email` and `owner-login`. The same-tab and original realm-cookie checks below must pass before the browser navigates to the mail link; an uncertain first use is never resumed. The canonical selection in `release/p0-qual-seafile.json` includes the pinned ONLYOFFICE provider for the shipped Files TLS bundle. Its 10 fragments produced 24 services and 11 initializers. The unmodified read-only image under test was `854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199`; the exact selected root requires owner fields only and carries the V4 roster template. No notice was accepted. This selection does not qualify the editor.
+**PASS — fresh INSTALL, no-policy reboot and independent encrypted RESTORE** on the ten-fragment Files image `2da2bb45d359b1d21cb6e746ea0b06ffb17140a287b65bf5750da14fd438210c` with runner `7a29b83`. Each phase checked the original three actors, owner and read-only reader access to the same file, signed-in outsider denial and anonymous gateway denial. INSTALL additionally checked private mail settlement. This qualifies the Files workflow only, not the editor or another image.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| INSTALL | `62680cd172bdaf46adfc8e1a0944efef218fbbd2544890fc59abba03287c3496` |
+| No-policy reboot | `75a8c56b166254ff7a231fdde870c2a013100940e79c751e89e80a7ca82c502c` |
+| Independent RESTORE | `54c44a5cf36f74b2a2a115566a376f5ea06cbc375c50d19defe1fbc36d9f61d7` |
+
+Post-run review linked the phase intents, recovery binding, actor receipts and original file oracle to the frozen manifest and source closure. The stopped source and read-only image digests matched; the restored disk had a distinct inode and the original filesystem UUID. No credential records, private messages or recovery keys were read in the review.
+
+## Earlier admission and stopped attempts
+
+**Admission alone is not qualification.** Use the v2 `seafile--workflow--web--browser` selector with the exact read-only passing image pin above, `-` as the notice path, and `--fresh-seafile-v4-no-notices`. The live media check reads the roster capability and requires only `owner-email` and `owner-login`. The same-tab and original realm-cookie checks below must pass before the browser navigates to the mail link; an uncertain first use is never resumed. The canonical selection in `release/p0-qual-seafile.json` includes the pinned ONLYOFFICE provider for the shipped Files TLS bundle. Its 10 fragments produced 24 services and 11 initializers. The unmodified read-only image under test was `854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199`; the exact selected root requires owner fields only and carries the V4 roster template. No notice was accepted. This selection does not qualify the editor.
 
 The selected v2 adapter now checks the exact live root and the V4 closure. The disposable observer supplies only fixed V4 commitments and first-use handoffs over the existing no-NIC relay. The browser uses the real identity and file witnesses; the earlier component wrapper is not evidence. The host is structured to bind the original file and actor proofs before recovery allocation and again inside the stopped-source fence.
 
