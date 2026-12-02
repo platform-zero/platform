@@ -51,7 +51,21 @@ The composed source control follows the bounded finish for one actor and the dir
 | Embedded `site-policy.list` | `75e9b11987d8f5ed97204478aab91243c1de8b2afe0c8c292cec0f50b9b8674d` |
 | Embedded alternate `ntfy-config.yml` | `90ed4cf1d92672637e570c23edcdaff54ad035d57e8dcd25801895c9036659d7` |
 
-For independent readback, use `qemu-img check` and extract the FAT live root without mounting or booting. Confirm Python/SQLite, the pre-start check, and all six `usr/share/p0/site-ntfy-templates/` members from that root. In that directory's `caddy.json`, select exactly one route each for `ntfy.p0.home.arpa` then `ntfy-native.p0.home.arpa` from `apps.http.servers.srv0.routes`. Hash the JSON pair with sorted keys, compact separators and no trailing newline; compare to the projection above and apply `qualification/runners/guest_ntfy_routes.cjs:routes`. The file projection passed that validator; the live observer must still read, compare and pin the actual effective routes on each boot. A hand-supplied route digest or a successful HTTP request is not a substitute.
+For independent readback, use `qemu-img check` and extract the FAT live root without mounting or booting. Compare packaged helpers against the recorded assembly epoch `135d2d267cd716a6b42c82f86b1f0c8acf5540b0`, not the current checkout. The current selection file SHA-256 is `4912a055d4c576014fe522999aaad72339376d49ed488d6e6f7a7be159ba0bb9`; this records the review input, not a substitute for live-root readback. These expected helper hashes were derived from Git blobs only:
+
+| Expected live-root path | SHA-256 |
+| --- | --- |
+| `usr/libexec/p0/prepare-site` | `0b6a2f8b8cd0800f8d92157dce4a9af7d6e142410236dffda0786fe8b9c6d3ca` |
+| `usr/libexec/p0/owner-access` | `930cb59a994713a2cebf6bd64961edf7eef985b4e1871e0e0bdb9b61182235d4` |
+| `usr/libexec/p0/site-commission` | `6304f932e4a0bde18765d6fcf47b9cf2ab7a3661837d6c2a53b5089090d4b377` |
+| `usr/libexec/p0/site-render` | `7bacb9b5bfca9fdf53c201ee3be78f0dbb1e7f61597476d3f361811ecc838b74` |
+| `usr/libexec/p0/ntfy-original` | `8d27eabba6d1000677f74db0f97e89788f9fd4d13bac510a287ba4b7bc22b141` |
+| `usr/libexec/p0/ntfy-observe` | `b72075bccddd5e0ceb0ad6fe3e1c3bc181c50d0d925990a691ecf9ab35362b6f` |
+| `usr/libexec/p0/ntfy-contract.json` | `aede06fc43be0184a1bc7a7adc0862788a8d1937d60bd7aac8fbca4bb6d1e264` |
+
+Later shared assembly, owner-access, commissioning and renderer changes mean a current rebuild is not assumed byte-equivalent. The current host/reader closure (including the bounded issuer continuation) is a separate review item.
+
+ Confirm Python/SQLite, the pre-start check, and all six `usr/share/p0/site-ntfy-templates/` members from that root. In that directory's `caddy.json`, select exactly one route each for `ntfy.p0.home.arpa` then `ntfy-native.p0.home.arpa` from `apps.http.servers.srv0.routes`. Hash the JSON pair with sorted keys, compact separators and no trailing newline; compare to the projection above and apply `qualification/runners/guest_ntfy_routes.cjs:routes`. The file projection passed that validator; the live observer must still read, compare and pin the actual effective routes on each boot. A hand-supplied route digest or a successful HTTP request is not a substitute.
 
 For compile-only review without opening the held image, run `python3 -IB qualification/scripts/check-ntfy-bundle.py COMPILED_BUNDLE` after canonical bundle generation from `release/p0-qual-ntfy.json`. It binds the OCI, service, initializer and policy manifests and all six alternate templates, computes the exact pair, and calls `guest_ntfy_routes.cjs:routes`. The fresh compilation produced closure SHA-256 `584e03fdedf7e39e02a580900743c69c1b8f7c817abe86d7d39b0520aeabaa9c` and reproduced the pair digest above. Four altered-copy controls rejected changed policy/Caddy/roster bytes and an extra template. This is a compiler projection, not image readback, effective routing, independent approval or admission.
 
