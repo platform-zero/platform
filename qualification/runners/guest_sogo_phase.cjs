@@ -155,4 +155,6 @@ async function runPhase(browser,{phase,site,nonce,day,original},credentials,inte
   if(!first)need(require('node:util').isDeepStrictEqual(observed,original));
   await as('outsider',false,(page,g)=>denied(page,g,observed));return observed;
 }
-module.exports={runPhase,denial};
+// login is also exercised against a loopback-only navigation fixture, without
+// granting that fixture a phase result or accepting an existing actor session.
+module.exports={runPhase,denial,login};
