@@ -36,6 +36,7 @@ ALERTS = 'alertmanager--workflow--web--browser'
 NTFY = 'ntfy--workflow--web--browser'
 FORGEJO = 'forgejo--workflow--web--browser'
 SOGO = 'sogo--workflow--web--browser'
+SOGO_REVIEW_IMAGE = 'e0a3b9a7ea5b7afd1a6fd8fd062b92209c1c4ef095ac5051a07fa08a82be616a'  # offline only
 PROMETHEUS = 'prometheus--workflow--web--browser'
 GRAFANA = 'grafana--workflow--web--browser'
 QBT = 'qbittorrent--workflow--web--browser'
@@ -340,6 +341,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent', ERP: 'ERPNext', MAS: 'MAS', ELEMENT: 'Element'}.get(binding['case'])
     if scoped_review:
         admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
+    if binding['case'] == SOGO:
+        admission(binding['imageSha256'] == SOGO_REVIEW_IMAGE, 'SOGO1 offline review image')
     if binding['case'] == GRAFANA:
         admission(binding['imageSha256'] == GRAFANA_REVIEW_IMAGE, 'Grafana roster review image')
     if binding['case'] == MAS:
