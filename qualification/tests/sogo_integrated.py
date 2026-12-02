@@ -1,9 +1,10 @@
-"""Run only in the jointly patched SOURCE copy. No launch(), VM, product, or operator acceptance.
+"""Run on the integrated SOURCE copy. No launch(), VM, product, or operator acceptance.
 The unreviewed v2 entry must refuse. Exercise the same post-admission host command/frame/worker path
 with socket, namespace, certificate and Playwright I/O doubles. Never publish a Case result.
 """
 import asyncio
 from contextlib import nullcontext, redirect_stderr
+import base64
 import hashlib
 import io
 import json
@@ -49,20 +50,22 @@ def check(root):
     record=root/'record'
     subprocess.run([sys.executable,'-IB',ROOT/'image/commission-policy.py','--owner-login','labowner','--owner-email',
                     'labowner@p0.invalid','--planka-notice',notice,'--sogo-private-drafts',record],check=True)
-    raw=tr['sogo_record'](record); assert b'qbittorrent=not-accepted\n' in raw
+    host=runpy.run_path(str(SUITE/'runners/appliance_keycloak_case.py')); raw=record.read_bytes(); assert b'qbittorrent=not-accepted\n' in raw
+    def policy_digest(): return host['scoped_review_policy'](record,host['SOGO'])
     # Run the guest's pure grammar, not enroll/value or a root/site simulation.
     text=(ROOT/'image/guest/site-commission.sh').read_text(); grammar=text[text.index('declare -A people'):text.index('has_site_history()')]
     grammar='set -euo pipefail; export LC_ALL=C; fail() { exit 1; };\n'+grammar+'\nvalidate "$1"; [[ $owner_mail:$wiki_roster:$seafile_roster:$sogo_roster == off:off:off:enrolled ]]'
     for n,data in enumerate((raw,raw.replace(b'SOGO1',b'SOGO2'),raw+b'\nowner-mail=private-delivery\n',raw.replace(b'sogo=private-drafts',b'sogo=unknown'))):
         record.write_bytes(data);status=subprocess.run(['bash','-c',grammar,'parse',record],capture_output=True).returncode
         assert (status==0)==(n==0)
-        try:tr['sogo_record'](record)
-        except tr['TransportError']:assert n!=0
-        else:assert n==0
-    record.write_bytes(raw)
-    try: tr['policy'](record,sogo=True)
-    except tr['TransportError']:pass
+        try:observed=policy_digest()
+        except ValueError:assert n!=0
+        else:assert n==0 and observed==sha(data)
+    record.write_bytes(raw.replace(b'qbittorrent=not-accepted\n',b''))
+    try:policy_digest()
+    except ValueError:pass
     else:raise AssertionError('missing decision accepted')
+    record.write_bytes(raw)
     # Exercise qualified-runner.py -> existing row -> sogo-browser.py -> actual closed admission.
     manifest=(SUITE/'cases/manifest.json').read_bytes(); row=next(r for r in json.loads(manifest)['cases'] if
         (r['serviceId'],r['variant'])==('sogo','BROWSER'))
@@ -73,9 +76,9 @@ def check(root):
     elf=Path('/usr/bin/true').resolve(); elfpin=sha(elf.read_bytes()); work=root/'private';work.mkdir(mode=0o700)
     r=subprocess.run([sys.executable,'-IB',SUITE/row['runner'],'--check-appliance-browser',key,sha(manifest),closure,
         elf,elfpin,root/'never',elf,elfpin,module,record,'--no-effects'],capture_output=True)
-    assert r.returncode==1 and b'reviewed fresh groupware release' in r.stderr and not (root/'never').exists()
+    assert r.returncode==1 and b'SOGO1 offline review image' in r.stderr and not (root/'never').exists()
     a=SimpleNamespace(run=work,boot_seconds=2,runner_seconds=20,sogo=True,account_ui_readback=False,wikijs=False,searxng=False,private_owner_mail=False,
-        planka_notice=record,playwright_module=module,chromium_sha256=elfpin)
+        planka_notice=record,playwright_module=module,chromium_sha256=elfpin,sogo_policy_sha256=sha(raw),memory_mib=512,cpus=1,init_grace_seconds=1,shutdown_seconds=1)
     S=runpy.run_path(str(SUITE/'runners/guest_sogo.py')); g=tr['isolated'].__globals__
     site=b'12345678-1234-4234-a123-123456789abc'; policy=sha(raw); ca=b'-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----\n'
     pub=site+b'\n'+policy.encode()+b'\n'+sha(b'model-leaf').encode()+b'\n'+ca
@@ -92,12 +95,12 @@ def check(root):
         if wrong:handoff=handoff.replace(site,b'12345678-1234-4234-a123-123456789abd')
         if name=='first-use':handoff+=b'b'*64+b'\n'+b'c'*64+b'\n'
         async def connect(*_):
-            rx=asyncio.StreamReader();rx.feed_data(tr['HEADER'].pack(b'G' if name=='first-use' else b'J',0,len(handoff))+handoff)
+            rx=asyncio.StreamReader();rx.feed_data(tr['HEADER'].pack(b'G' if name=='first-use' else b'B',0,len(handoff))+handoff)
             return rx,SimpleNamespace(close=lambda:None,wait_closed=AsyncMock())
         proc=SimpleNamespace(returncode=None)
-        refused=[]
+        refused=[]; children=[]
         async def child(*args,**kwargs):
-            sub=args[args.index('--')+1:];assert list(sub)==cmd and Path(sub[2])==SUITE/'runners/guest_sogo.py'
+            children.append(name); sub=args[args.index('--')+1:];assert list(sub)==cmd and Path(sub[2])==SUITE/'runners/guest_sogo.py'
             async def communicate(data):
                 with patch.object(runpy,'run_path',load),patch('socket.create_connection',return_value=nullcontext(None)):
                     try:S['main'](sub[3:],io.BytesIO(data))
@@ -105,15 +108,37 @@ def check(root):
                         assert wrong or recovery_write;refused.append('guest');proc.returncode=1;return
                 proc.returncode=0
             proc.communicate=communicate;return proc
-        ns=tr['witness_command'](a,wd,elf,name,work,policy,cmd); start=ns.index('--isolated')
-        with patch.dict(g,namespace_setup=lambda *a:None,connect=connect),patch.object(asyncio,'start_server',AsyncMock(return_value=nullcontext())),patch.object(asyncio,'create_subprocess_exec',child),patch.object(sys,'argv',ns[start-1:]),redirect_stderr(io.StringIO()):
+        # Intercept both process launches. Check the actual observer and isolated
+        # argv generated by run_phase without booting, touching a disk or minting receipts.
+        class Captured(Exception): pass
+        ns=[]
+        def capture(words,**kwargs):
+            if words[0]=='qemu-system-x86_64':
+                prefix='type=11,value=io.systemd.credential.binary:'
+                entries=dict(word[len(prefix):].split('=',1) for word in words if word.startswith(prefix))
+                unit=base64.b64decode(entries['systemd.extra-unit.p0-cold-observe.service']).decode()
+                assert unit.split('ExecStart=')[1].splitlines()[0].endswith(' sogo')
+                assert ('p0-commission-v1' in entries)==(name=='first-use')
+                if name=='first-use':assert base64.b64decode(entries['p0-commission-v1'])==raw
+                return nullcontext(SimpleNamespace(stdout=io.BytesIO(),poll=lambda:1))
+            assert words[0]=='unshare' and words[-len(cmd):]==cmd
+            ns.extend(words);raise Captured
+        (wd/'OVMF_VARS_4M.fd').touch()
+        with patch.dict(g,FIRMWARE=wd),patch.object(subprocess,'Popen',capture):
+            try:tr['run_phase'](a,wd/'unused-image',elf,wd,wd/'unused-disk','offline',raw if name=='first-use' else None,cmd,
+                                phase=name,custody_root=work,policy_sha=policy)
+            except Captured:pass
+        start=ns.index('--isolated')
+        err=io.StringIO()
+        with patch.dict(g,namespace_setup=lambda *a:None,connect=connect),patch.object(asyncio,'start_server',AsyncMock(return_value=nullcontext())),patch.object(asyncio,'create_subprocess_exec',child),patch.object(sys,'argv',ns[start-1:]),redirect_stderr(err):
             status=tr['main']()
             if status:
-                assert refused==['guest']
-                if wrong:assert not (work/'sogo/reboot.intent').exists()
-                else:assert recovery_write and (work/'sogo/restore.intent').exists() and not (work/'sogo/restore.witness').exists()
+                if wrong:
+                    assert err.getvalue().strip()=='private browser transport: different original SOGo custody'
+                    assert not children and not refused and not (work/'sogo/reboot.intent').exists()
+                else:assert refused==['guest'] and recovery_write and (work/'sogo/restore.intent').exists() and not (work/'sogo/restore.witness').exists()
                 return
-            assert not (wrong or recovery_write)
+            assert children==[name] and not (wrong or recovery_write)
     sealed={};original=None;source=None
     for host,label in tr['SEARCH_PHASE'].items():
         if host=='reboot':

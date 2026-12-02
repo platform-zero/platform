@@ -6,7 +6,9 @@ scratch=$(mktemp -d); trap 'rm -rf -- "$scratch"' EXIT
 mkdir "$scratch/source"; cd "$scratch/source"
 git -C "$repo" archive HEAD | tar -xf -
 python3 -B -m unittest discover -v -s qualification/tests -p 'test_*sogo*.py'
-git apply --whitespace=error qualification/coordination/browser-audit/sogo-proposals/*.patch
+# Those proposals were integrated separately. Exercise the checked-in selector
+# (including foreign image/policy and live refusal), not a patched legacy tree.
+python3 -IB qualification/tests/test_forgejo_v2_review.py Review.test_sogo_review_remains_in_its_own_profile
 node --test qualification/tests/test_guest_sogo.cjs
 python3 -IB qualification/tests/sogo_integrated.py
 # Compile just two Kotlin files, never the release/distribution. No Gradle resolve or daemon.
