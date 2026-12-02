@@ -12,6 +12,14 @@ A separate read-only review linked original native private mail redemption, stri
 | No-policy reboot | `699388ee2e857eae1bac1fb88954969396b1073dd627d328ff5887bd35291ea0` |
 | Independent RESTORE | `3f03a39ab94465fcf64cd4e8a888d53954a6d373a801771c471185b70488ad08` |
 
+**First-start recovery regression, 2026-12-03 AEDT: PASS.** One fresh run at `bd68d8e` used the same eight-fragment image and provisioned a new recovery identity. Independent post-run review linked the strict account and delivery receipts, original two-result corpus and anonymous refusal across all three phases. CSV GET and POST each returned 403 on every phase. The frozen source closure, read-only image bytes, stopped-source digest and independent restored inode were checked. This is the existing owner/anonymous case, not a signed-in nonmember or CSV body claim.
+
+| First-start receipt | SHA-256 |
+| --- | --- |
+| INSTALL | `3fa2a003a4abddb3663f841b8b1f512b2dcfedec6d59308203a274abe8fa014b` |
+| No-policy reboot | `e9835ed99b71c6928165c22b4283637e1e437ac5b9e970f1cf062eb02a0df42f` |
+| Independent RESTORE | `ffd7a2016b228472c3beab310e9b97d86233cf9800680182712bbf9fdce0ea51` |
+
 ## Earlier full-image result
 
 **Qualified: INSTALL, no-policy reboot and independent RESTORE.** The scoped case is `searxng--workflow--web--browser`. Select it with the [appliance command](appliance-playwright.md#non-effectful-admission) and a **new** case directory. `search.datamancy.net` identifies the historical manifest row; the only application destination is `https://websearch.p0.home.arpa/`. Neither a direct upstream request nor the similarly named OpenSearch host tests this route.
