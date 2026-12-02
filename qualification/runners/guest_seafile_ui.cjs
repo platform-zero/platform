@@ -164,6 +164,18 @@ async function openUserShares(page,repo,open,dialog,at) {
     })()]);
   need(list.status()===200 && !list.fromServiceWorker()); return list.json();
 }
+// UserSelect consumes Escape on keydown; the enclosing stock Modal toggles on
+// Escape keyup. Close only the picker with a neutral click inside the panel.
+async function finishRecipient(panel,pop,name) {
+  const picker=panel.locator('#user-select'), selected=picker.locator('.user-name');
+  await selected.waitFor();
+  need(await selected.count()===1 && await selected.innerText()===name);
+  const expanded=await picker.getAttribute('aria-expanded'); need(['true','false'].includes(expanded));
+  if(expanded==='true') await panel.getByRole('columnheader',{name:'Permission',exact:true}).click();
+  await pop.waitFor({state:'hidden'});
+  need(await panel.isVisible() && await picker.getAttribute('aria-expanded')==='false' &&
+    await selected.isVisible() && await selected.innerText()===name);
+}
 async function sharing(page, repo, reader, spend, at=()=>{}) {
   await okDocument(page,MINE);
   const a = link(page,LIB); await a.waitFor(); need(new URL(await a.getAttribute('href'),MINE).href === library(repo));
@@ -180,11 +192,12 @@ async function sharing(page, repo, reader, spend, at=()=>{}) {
     at('recipient'); need(results.status() === 200); const {users} = await results.json();
     need(Array.isArray(users) && users.length === 1 && users[0].email === reader.email && typeof users[0].name === 'string');
     const option = pop.getByRole('option'); await option.getByText(users[0].name,exact).click();
-    const selected=panel.locator('#user-select .user-name'); await selected.waitFor();
-    need(await selected.count()===1 && await selected.innerText()===users[0].name); await page.keyboard.press('Escape');
+    await finishRecipient(panel,pop,users[0].name);
     at('permission');
     await panel.locator('.permission-editor__control').click();
-    await page.locator('.permission-editor__option').filter({hasText:/^Read-Only/}).click();
+    await page.locator('#wrapper .permission-editor__option:visible').filter({hasText:/^Read-Only/}).click();
+    const value=panel.locator('.permission-editor__single-value:visible');
+    need(await value.count()===1 && /^Read-Only(?:\n|$)/.test((await value.innerText()).trim()));
     at('submit'); await spend('share');
     const [r] = await Promise.all([page.waitForResponse(r=>req(r,page,grant(repo),'PUT')),button(panel,'Submit').click()]);
     need(r.status() === 200); const result = await r.json(); need(Array.isArray(result.failed) && !result.failed.length); rows = result.success;
@@ -219,4 +232,4 @@ async function outsider(page, repo, text, actor) {
   // A lost session must not masquerade as a product-level exclusion.
   await account(page,actor);
 }
-module.exports = {loginScreen,edgeLogin,edgeReturn,gateway,login,account,create,upload,sharing,readFile,outsider,acl,openUserShares};
+module.exports = {loginScreen,edgeLogin,edgeReturn,gateway,login,account,create,upload,sharing,readFile,outsider,acl,openUserShares,finishRecipient};
