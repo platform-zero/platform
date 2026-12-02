@@ -3,7 +3,12 @@
 set -euo pipefail
 umask 077
 ulimit -c 0
-[[ $# == 3 && $EUID != 0 ]]
+[[ ( $# == 3 || $# == 4 ) && $EUID != 0 ]]
+case ${4:-document} in
+    document) script=element-document-provenance.cjs ;;
+    native-upgrade) script=browser-native-upgrade-observation.cjs ;;
+    *) exit 2 ;;
+esac
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 [[ $1 == /* && $2 == /* && $3 == /* ]]
 [[ $(sha256sum < "$2") == '8f75d56e13d6c6f0c745349e11b1a93939c1a7049d6a7ec858f9a5b674af2764  -' ]]
@@ -17,5 +22,5 @@ timeout -k 5s 40s unshare -Urnmpf --mount-proc --kill-child --propagation privat
     mount --bind "$1/tmp" /tmp
     mount --bind "$1/run" /run
     exec unshare -U --map-user=1000 --map-group=1000 setpriv --no-new-privs -- \
-        env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME=/tmp TMPDIR=/tmp node "$2/element-document-provenance.cjs" "$4" "$3"
-' -- "$work" "$here" "$2" "$3"
+        env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME=/tmp TMPDIR=/tmp node "$2/$5" "$4" "$3"
+' -- "$work" "$here" "$2" "$3" "$script"
