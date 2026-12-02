@@ -38,7 +38,21 @@ class GuestSeafileRosterTest {
         fun decode(k: String) = Json.parseToJsonElement(out.getValue(k)).jsonObject
         val baseline = Json.parseToJsonElement(mail.getValue("identity-realm.json")).jsonObject
         val realm = decode("identity-realm.json")
-        assertEquals(baseline - setOf("users", "groups"), realm - setOf("users", "groups"))
+        val originalClients = baseline.getValue("clients").jsonArray
+        val verified = buildJsonObject {
+            put("name", "files-account-userinfo-email-verified"); put("protocol", "openid-connect")
+            put("protocolMapper", "oidc-usermodel-property-mapper"); putJsonObject("config") {
+                put("user.attribute", "emailVerified"); put("claim.name", "email_verified"); put("jsonType.label", "boolean")
+                put("userinfo.token.claim", "true"); put("id.token.claim", "false"); put("access.token.claim", "false")
+                put("introspection.token.claim", "false"); put("access.tokenResponse.claim", "false")
+            }
+        }
+        val expectedClients = originalClients.map { client ->
+            val c = client.jsonObject
+            if (c["clientId"] != JsonPrimitive("account-console")) c
+            else JsonObject(c + ("protocolMappers" to JsonArray(c.getValue("protocolMappers").jsonArray + verified)))
+        }
+        assertEquals((baseline + ("clients" to JsonArray(expectedClients))) - setOf("users", "groups"), realm - setOf("users", "groups"))
         assertEquals(baseline["groups"]!!.jsonArray + buildJsonObject { put("name", "files-web") }, realm["groups"]!!.jsonArray.toList())
         val users = realm["users"]!!.jsonArray; assertEquals(3, users.size); assertEquals(baseline["users"]!!.jsonArray.single(), users.first())
         val native = decode("seafile-users.json"); assertEquals(setOf("schema","owner","reader","outsider"), native.keys)
