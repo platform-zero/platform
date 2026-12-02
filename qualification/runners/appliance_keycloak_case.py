@@ -22,7 +22,7 @@ HOST_CODE = {
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
     'test-private-browser-transport.py': '0903e5d48e58a17826bd23d8646e2a1fc2653b95095afd373e113790c18627ac',
     'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
-    'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
+    'ovmf_test.py': '7acce44bb4f22e65aa185441afa0f4b19fb4c7cc2f1fe0c2821216471d8c5d43',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
 }
 PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  # 1.58.2 + matching core

@@ -239,6 +239,33 @@ class Lifecycle(unittest.TestCase):
                 tr.require_ntfy_notice_decision(image, self.work, policy, pin)
             tr.require_ntfy_notice_decision(image, self.work, policy.replace(b'not-accepted', b'accept-notice'), pin)
 
+    def test_observer_and_seafile_helper_fit_one_oem_string_table(self):
+        helper = (IMAGE/'tests/guest-seafile-observe.sh').read_bytes()
+        public = {'p0-seafile-observer': helper, 'p0-commission-v1': tr.policy(None, seafile=True)}
+        args = tr.diagnostics(PID.decode(), tr.GUEST, 3000, independent=True,
+                              observer_args=(900,'first-use','f'*64,3000,'seafile','e'*64,'issuer-trace'),
+                              public_credentials=public, import_credentials=tuple(public))
+        rows = [s.removeprefix('type=11,value=') for s in args[1::2]]
+        self.assertLessEqual(6 + sum(len(row.encode()) + 1 for row in rows), 65535)
+        self.assertIn('io.systemd.credential.binary:p0-seafile-observer=' + base64.b64encode(helper).decode(), rows)
+
+    def test_packed_observer_preserves_args_exit_status_and_refuses_bad_payload(self):
+        script = self.work/'original.sh'
+        script.write_bytes(b'printf "%s\\n" "$@"\nexit 27\n' + b'# harmless padding\n'*3000)
+        def packed(extra=None):
+            args = tr.diagnostics('first-use', script, observer_args=('alpha','omega'), public_credentials=extra)
+            row, = (a for a in args if '=io.systemd.credential.binary:p0-cold-script=' in a)
+            return base64.b64decode(row.split('p0-cold-script=',1)[1], validate=True)
+        shell = packed()
+        self.assertNotEqual(shell, script.read_bytes())
+        for body, expected, status in ((shell, b'first-use\nalpha\nomega\n', 27),
+                                        (shell.replace(tr.sha(script.read_bytes()).encode(), b'0'*64), b'', 1)):
+            f = self.work/'launch.sh'; f.write_bytes(body)
+            p = subprocess.run(['/bin/bash',f,'first-use','alpha','omega'],capture_output=True)
+            self.assertEqual((p.stdout,p.returncode),(expected,status))
+        with self.assertRaisesRegex(RuntimeError, 'SMBIOS table capacity'):
+            packed({'p0-too-big': b'x'*50000})
+
     def test_compact_site_requires_matching_case_and_exact_generated_image(self):
         case = 'forgejo--workflow--web--browser'; pin = tr.FORGEJO_SCOPED_IMAGE
         self.assertEqual(tr.scoped_site_gib(case, pin), 16)

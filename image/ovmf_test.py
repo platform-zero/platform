@@ -1,5 +1,6 @@
 """Disposable OVMF test transport. Never installed in the appliance."""
 import base64
+import gzip
 import hashlib
 import json
 import os
@@ -109,10 +110,38 @@ TimeoutStartSec={seconds}
     values = {'systemd.extra-unit.p0-cold-observe.service': unit.encode(),
               'systemd.unit-dropin.multi-user.target': b'[Unit]\nWants=p0-cold-observe.service\n',
               'p0-cold-script': observer.read_bytes(), **public_credentials}
-    args = []
-    for name, value in values.items():
-        args += ['-smbios', f'type=11,value=io.systemd.credential.binary:{name}={base64.b64encode(value).decode()}']
-    return args
+    # QEMU combines the strings into a single SMBIOS type 11 structure. Sizing
+    # each credential independently misses a failed early boot on multi-helper cases.
+    def oem_strings():
+        return [f'io.systemd.credential.binary:{name}={base64.b64encode(value).decode("ascii")}'
+                for name, value in values.items()]
+
+    def footprint(rows):
+        return 6 + sum(len(s) + 1 for s in rows)  # 5 header bytes + final NUL
+
+    rows = oem_strings()
+    if footprint(rows) > 65535:
+        # Compact only the *public observer*, not policy or handoff bytes. Unpack
+        # fully and check the original hash before invoking Bash with the original argv.
+        raw = values['p0-cold-script']
+        payload = base64.b64encode(gzip.compress(raw, mtime=0)).decode('ascii')
+        values['p0-cold-script'] = f'''#!/bin/bash
+set -euo pipefail
+umask 077
+d=$(/usr/bin/mktemp -d)
+trap '/usr/bin/rm -rf -- "$d"' EXIT
+/usr/bin/base64 -d <<'P0_GZIP' | /usr/bin/gzip -dc > "$d/observer"
+{payload}
+P0_GZIP
+(cd "$d" && /usr/bin/sha256sum --check --status <<'P0_SHA'
+{hashlib.sha256(raw).hexdigest()}  observer
+P0_SHA
+)
+/bin/bash "$d/observer" "$@"
+'''.encode('ascii')
+        rows = oem_strings()
+    need(footprint(rows) <= 65535, 'public observer credentials exceed SMBIOS table capacity')
+    return [arg for row in rows for arg in ('-smbios', 'type=11,value=' + row)]
 
 
 _UNMOUNT = re.compile(r'Unmounted .*var-lib-p0\.mount.* /var/lib/p0\.')
