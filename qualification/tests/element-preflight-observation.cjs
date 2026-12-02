@@ -2,6 +2,7 @@
 // A normal CORS preflight and read on two synthetic loopback servers, no app routes.
 const assert=require('node:assert/strict'),http=require('node:http');
 const {chromium}=require(process.argv[2]);
+const {fixturePreflight}=require('./element-preflight-model.cjs');
 const listen=s=>new Promise((ok,no)=>s.once('error',no).listen(0,'127.0.0.1',()=>ok('http://127.0.0.1:'+s.address().port)));
 const close=s=>new Promise(ok=>s.close(()=>ok()));
 let step='startup';
@@ -31,43 +32,36 @@ const check=(label,ok)=>{if(!ok){step=label;throw Error('check refused');}};
     await page.goto(a+'/home',{timeout:8000});
     const committed=(await cdp.send('Page.getFrameTree')).frameTree.frame;
     assert.equal(committed.url,a+'/home');assert.ok(committed.loaderId);
+    let current={frame:committed.id,url:committed.url,loader:committed.loaderId,revision:0};
+    const gate=fixturePreflight({snapshot:current,destination:url});
+    cdp.on('Page.frameNavigated',({frame})=>{
+      if(frame.id===committed.id)current={frame:frame.id,url:frame.url,loader:frame.loaderId,revision:current.revision+1};
+    });
+    cdp.on('Page.navigatedWithinDocument',e=>{
+      if(e.frameId===committed.id)current={...current,revision:current.revision+1};
+    });
     const fail=e=>cdp.send('Fetch.failRequest',{requestId:e.requestId,errorReason:'BlockedByClient'}).catch(()=>{});
-    const isParent=n=>n?.frameId===committed.id && n.loaderId===committed.loaderId && n.type==='Fetch' &&
-      n.request.method==='GET' && n.request.url===url && n.redirectResponse===undefined;
     async function inspect() {
-      const e=pending[continued.length];
-      if(!e||invalid)return;
+      const paused=pending[continued.length];
+      if(!paused||invalid)return;
+      const e=paused.event;
       try {
-        const matches=net.filter(n=>n.requestId===e.networkId);
-        if(!matches.length)return;
-        check('ambiguous pause',matches.length===1);
-        const [n]=matches,m=e.request.method;
-        check('not the direct request',n.request.method===m && n.redirectResponse===undefined);
-        if(m==='GET') {
-          check('GET parent identity',e.frameId===committed.id && isParent(n));
-          check('GET delivery before gate',hits.every(([method])=>method==='OPTIONS'));
-        } else {
-          check('OPTIONS type and loader',n.type==='Other' && n.loaderId!==committed.loaderId);
-          check('OPTIONS parent identifier',n.initiator.type==='preflight' && !!n.initiator.requestId);
-          const parents=net.filter(p=>p.requestId===n.initiator.requestId);
-          if(!parents.length){step='waiting for OPTIONS parent';return;}
-          check('OPTIONS parent linkage',parents.length===1 && isParent(parents[0]));
-          check('OPTIONS delivery before gate',hits.length===0);
-        }
-        // Valid only for this exact loopback fixture; live transport stays closed.
-        continued.push(m);
+        step='parent-bound '+e.request.method;
+        const result=gate.inspect({current,paused,network:net});
+        if(!result)return;
+        check('early fixture delivery',hits.every(([method])=>result.method==='GET'&&method==='OPTIONS'));
+        continued.push(result.method);
         await cdp.send('Fetch.continueRequest',{requestId:e.requestId});
       } catch {invalid=true;await fail(e);}
     }
-    cdp.on('Network.requestWillBeSent',e=>{
-      if(e.request.url===url && net.length<4) {net.push(e);void inspect();}
+    cdp.on('Network.requestWillBeSent',event=>{
+      if(event.request.url===url && net.length<4) {net.push({event,snapshot:current});void inspect();}
     });
-    cdp.on('Fetch.requestPaused',async e=>{
-      if(invalid||pending.length>=2||!e.networkId||e.request.url!==url||!['GET','OPTIONS'].includes(e.request.method)||
-         pending.some(p=>p.request.method===e.request.method)||e.redirectedRequestId!==undefined||e.responseStatusCode!==undefined) {
-        invalid=true;await fail(e);return;
+    cdp.on('Fetch.requestPaused',async event=>{
+      if(invalid||pending.length>=2||event.request.url!==url||!['GET','OPTIONS'].includes(event.request.method)) {
+        invalid=true;await fail(event);return;
       }
-      pending.push(e);void inspect();
+      pending.push({event,snapshot:current});void inspect();
     });
     await cdp.send('Fetch.enable',{patterns:[{urlPattern:url,requestStage:'Request'}]});
     step='fixture read';
