@@ -8,7 +8,7 @@ case ${4:-document} in
     document|form-redirect) script=element-document-provenance.cjs ;;
     subresource) script=element-subresource-provenance.cjs ;;
     preflight|preflight-deny) script=element-preflight-observation.cjs ;;
-    entry-tls|entry-deny|entry-redirect|entry-untrusted) script=element-initial-navigation.cjs ;;
+    entry-tls|entry-deny|entry-redirect|entry-untrusted|entry-handoff|entry-handoff-stale) script=element-initial-navigation.cjs ;;
     native-upgrade) script=browser-native-upgrade-observation.cjs ;;
     *) exit 2 ;;
 esac
