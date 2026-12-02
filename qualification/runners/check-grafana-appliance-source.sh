@@ -17,8 +17,8 @@ node --test qualification/runners/test_guest_grafana.cjs
 for test in test_guest_grafana_host test_guest_grafana_entry test_grafana_browser_audit test_appliance_keycloak_case; do
     python3 -IB "qualification/runners/$test.py" -v
 done
-for test in test_grafana_handoff_policy test_grafana_v2_transport; do
-    python3 -IB "qualification/tests/$test.py" -v
-done
+# Discovery adds only the archived test directory for sibling fixture imports
+# and runs the handoff module even though it has no unittest.main() entry.
+python3 -IB -m unittest discover -v -s qualification/tests -p 'test_grafana_*.py'
 python3 -IB qualification/tests/test_forgejo_v2_review.py Review.test_grafana_requires_the_appliance_row_and_two_distinct_roles
 printf 'Grafana integrated source checked; dispatch remains held.\n'
