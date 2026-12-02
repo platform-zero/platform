@@ -54,6 +54,11 @@ class Controls(unittest.TestCase):
         self.assertTrue(reviewed['matchesRecipeFinalBase'])
         self.assertFalse(reviewed['localPatchedOutputEstablished'])
         self.assertFalse(reviewed['liveAdmission'])
+        self.assertEqual(reviewed['unpinnedBuildStages'],['build'])
+        pinned_recipe=recipe.replace('FROM build AS', 'FROM build@sha256:'+'d'*64+' AS')
+        pinned=inventory_review(record,pinned_recipe)
+        self.assertEqual(pinned['unpinnedBuildStages'],[])
+        self.assertFalse(pinned['localPatchedOutputEstablished'])
         for altered in (recipe.replace(ref, 'docker.io/donetick/donetick:latest'), recipe.replace('COPY --from=build', 'RUN')):
             with self.assertRaises(ValueError): inventory_review(record, altered)
         with self.assertRaises(ValueError): inventory_review(dict(record,pinnedImage='foreign:latest'), recipe)

@@ -96,8 +96,13 @@ def inventory_review(record, recipe):
             'selected upstream manifest no longer matches the local recipe final base')
     require(re.search(r'^COPY --from=build /donetick /donetick$', stages[-1], re.M),
             'expected a distinct final-stage binary replacement')
+    # Build-stage input pins are a separate prerequisite from recognizing the base.
+    refs = [s.split()[0] for s in stages[1:-1]]
+    require(refs and all(re.fullmatch(r'[a-zA-Z0-9._/:@-]+', ref) for ref in refs), 'unexpected build-stage image reference')
+    unpinned = [ref for ref in refs if not re.search(r'@sha256:' + HEX + r'$', ref)]
     return {'manifest':manifest,'config':'sha256:'+config,'platform':'linux/amd64',
-            'matchesRecipeFinalBase':True,'localPatchedOutputEstablished':False,'liveAdmission':False}
+            'matchesRecipeFinalBase':True,'localPatchedOutputEstablished':False,
+            'unpinnedBuildStages':unpinned,'liveAdmission':False}
 
 
 if __name__ == '__main__':
