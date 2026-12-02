@@ -1,56 +1,16 @@
 'use strict';
 // One configured synthetic first navigation only. No app, media or site custody.
-const assert=require('node:assert/strict'), crypto=require('node:crypto'), fs=require('node:fs');
-const https=require('node:https'),tls=require('node:tls'),path=require('node:path');
-const {execFileSync}=require('node:child_process');
+const assert=require('node:assert/strict'), https=require('node:https');
+const {tlsFixture,verifyFixture}=require('./loopback-fixture-tls.cjs');
 const {chromium}=require(process.argv[2]);
 const {directRead}=require('./element-direct-read-model.cjs');
 const mode=process.argv[4],name='entry.p0-fixture.test';
 const handoff=mode==='entry-handoff'||mode==='entry-handoff-stale';
 const listen=s=>new Promise((ok,no)=>s.once('error',no).listen(0,'127.0.0.1',()=>ok(s.address().port)));
 const close=s=>new Promise(ok=>s.close(()=>ok()));
-const make=(bin,args)=>execFileSync(bin,args,{stdio:'ignore',timeout:8000});
-
-function tlsFixture() {
-  const dir=fs.mkdtempSync('/tmp/p0-entry.');
-  const file=n=>path.join(dir,n);
-  fs.writeFileSync(file('extensions'),`[leaf]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:${name}\n`);
-  make('/usr/bin/openssl',['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-days','1',
-    '-subj','/CN=isolated fixture authority','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign',
-    '-keyout',file('ca.key'),'-out',file('ca.pem')]);
-  make('/usr/bin/openssl',['req','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN='+name,
-    '-keyout',file('leaf.key'),'-out',file('leaf.csr')]);
-  make('/usr/bin/openssl',['x509','-req','-in',file('leaf.csr'),'-CA',file('ca.pem'),'-CAkey',file('ca.key'),'-set_serial','2',
-    '-days','1','-extfile',file('extensions'),'-extensions','leaf','-out',file('leaf.pem')]);
-  if(mode!=='entry-untrusted') {
-    const db=path.join(process.env.HOME,'.pki','nssdb');
-    fs.mkdirSync(db,{mode:0o700,recursive:true});
-    make('/usr/bin/certutil',['-N','-d','sql:'+db,'--empty-password']);
-    make('/usr/bin/certutil',['-A','-d','sql:'+db,'-n','isolated fixture CA','-t','C,,','-i',file('ca.pem')]);
-  }
-  const ca=fs.readFileSync(file('ca.pem')), cert=fs.readFileSync(file('leaf.pem')), key=fs.readFileSync(file('leaf.key'));
-  fs.rmSync(dir,{recursive:true});
-  return {ca,cert,key};
-}
-
-function verifyFixture(port,fixture) {
-  const pin=new crypto.X509Certificate(fixture.cert).fingerprint256;
-  return new Promise((resolve,reject)=>{
-    const sock=tls.connect({host:'127.0.0.1',port,servername:name,ca:fixture.ca,rejectUnauthorized:true});
-    sock.once('error',reject);
-    sock.setTimeout(4000,()=>sock.destroy(Error('TLS check timed out')));
-    sock.once('secureConnect',()=>{
-      const cert=sock.getPeerX509Certificate();
-      if(!sock.authorized || cert?.checkHost(name,{subject:'never'})!==name || cert?.fingerprint256!==pin) {
-        sock.destroy(Error('TLS check refused'));return;
-      }
-      sock.end();resolve();
-    });
-  });
-}
 
 (async()=>{
-  const fixture=tlsFixture();let browser,arrivals=0,accepted=0,denied=0;
+  const fixture=tlsFixture(name,{trust:mode!=='entry-untrusted'});let browser,arrivals=0,accepted=0,denied=0;
   const server=https.createServer(fixture,(req,res)=>{
     arrivals++;
     if(handoff && req.url==='/configured/read' && req.method==='GET'){
@@ -62,7 +22,7 @@ function verifyFixture(port,fixture) {
   });
   try {
     const port=await listen(server), url=`https://${name}:${port}/configured`;
-    await verifyFixture(port,fixture);
+    await verifyFixture(name,port,fixture);
     browser=await chromium.launch({executablePath:process.argv[3],headless:true,chromiumSandbox:true,
       args:['--no-proxy-server','--disable-quic',`--host-resolver-rules=MAP ${name} 127.0.0.1,MAP * ~NOTFOUND`]});
     const ctx=await browser.newContext({ignoreHTTPSErrors:false,serviceWorkers:'block',acceptDownloads:false});

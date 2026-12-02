@@ -10,6 +10,7 @@ case ${4:-document} in
     preflight|preflight-deny) script=element-preflight-observation.cjs ;;
     entry-tls|entry-deny|entry-redirect|entry-untrusted|entry-handoff|entry-handoff-stale) script=element-initial-navigation.cjs ;;
     native-upgrade) script=browser-native-upgrade-observation.cjs ;;
+    seafile-session-cookie) script=seafile-session-cookie-control.cjs ;;
     *) exit 2 ;;
 esac
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
@@ -22,6 +23,9 @@ mkdir -m0700 "$work/tmp" "$work/run"
 timeout -k 5s 40s unshare -Urnmpf --mount-proc --kill-child --propagation private /bin/bash -eu -c '
     ip link set lo up
     [[ $(ip -o link show | wc -l) == 1 && -z $(ip route show) ]]
+    if [[ $6 == seafile-session-cookie ]]; then
+        printf "443\n" > /proc/sys/net/ipv4/ip_unprivileged_port_start
+    fi
     mount --bind "$1/tmp" /tmp
     mount --bind "$1/run" /run
     exec unshare -U --map-user=1000 --map-group=1000 setpriv --no-new-privs -- \
