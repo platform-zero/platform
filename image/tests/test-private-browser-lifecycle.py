@@ -213,9 +213,11 @@ class Lifecycle(unittest.TestCase):
         browser.chmod(0o700)
         notice.write_bytes(POLICY)
         args = SimpleNamespace(image=image, browser=browser, planka_notice=notice, run=run, lifecycle=True,
-                               chromium_sha256=tr.digest(browser), accept_disposable_qbt_notice=True, site_gib=64, cpus=1, memory_mib=512, boot_seconds=1,
+                               recovery_store=self.work/'store', chromium_sha256=tr.digest(browser), accept_disposable_qbt_notice=True, site_gib=64, cpus=1, memory_mib=512, boot_seconds=1,
                                runner_seconds=1, shutdown_seconds=1, init_grace_seconds=1, cold_seconds=1)
         with patch.object(tr.os, 'getuid', return_value=1000), patch.object(tr, 'runner_command'), \
+                patch.object(tr, 'recovery_store', return_value=args.recovery_store), \
+                patch.object(tr, 'provision_recovery') as provision, \
                 patch.object(tr, 'quiet', return_value=b'{"format-specific":{"data":{}}}'), \
                 patch.object(tr, 'new_site', return_value=(run / 'site.raw', PID.decode())) as fresh, \
                 patch.object(tr, 'cycle') as lifecycle:
@@ -232,6 +234,8 @@ class Lifecycle(unittest.TestCase):
             args.new_recovery_dir = None
             tr.launch(args, [])
             fresh.assert_called_once_with(run, 64)
+            provision.assert_called_once_with(args.recovery_store,run,PID.decode())
+            self.assertEqual(args.site_recovery,(args.recovery_store,provision.return_value))
             self.assertEqual(lifecycle.call_args.args[3:6], (run, run / 'site.raw', PID.decode()))
 
     def simulated_cycle(self, issue=None, scoped=False):
@@ -749,14 +753,18 @@ class Lifecycle(unittest.TestCase):
         with source.open('xb') as stream:
             stream.truncate(16 * 1024 * 1024)
         subprocess.run(['/usr/sbin/mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', source], check=True, capture_output=True)
-        restored, source_id, source_hash = tr.cold_copy(self.work, source, 30)
+        store=self.work/'store'; run=self.work/'run'
+        store.mkdir(mode=0o700); run.mkdir(mode=0o700)
+        site=tr.site_disk_uuid(source)
+        binding=tr.provision_recovery(store,run,site)
+        restored, source_id, source_hash = tr.cold_copy(run, source, 30, recovery=(store,binding))
         self.assertEqual(tr.file_identity(source), source_id)
         self.assertEqual(tr.digest(restored), source_hash)
         self.assertFalse(source.samefile(restored))
-        with (self.work / 'site.age').open('rb') as archive:
+        with (run / 'site.age').open('rb') as archive:
             self.assertEqual(archive.readline(64), b'age-encryption.org/v1\n')
         with self.assertRaises(tr.TransportError):
-            tr.cold_copy(self.work, source, 30)
+            tr.cold_copy(run, source, 30, recovery=(store,binding))
         self.assertEqual(tr.digest(restored), source_hash)
 
 

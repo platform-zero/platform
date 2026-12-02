@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '98c3627e712a376553d6b25f2abb52239910e339d2e487345cb806ab59546869',
+    'test-private-browser-transport.py': '0062173607826d902efbc55ab5c0d28f288587963078294943ae2ea5c34b00d5',
     'tests/private-browser-transport.sh': 'f07fd8f7388d09078624892f5683ca3b0e37e4834292d70b893a1616406edc3b',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -125,6 +125,8 @@ class Case:
 
     def begin(self, phase):
         self.unchanged()
+        if self.binding.get('recoveryKeyProvisioning') == 'first-start-v1':
+            need('recovery-binding.json' in self.records)
         need(self.index < 3 and phase == PHASES[self.index] and self.pending is None and
              'case-intent.json' in self.records)
         if self.index:
@@ -132,6 +134,7 @@ class Case:
             need(site.resolve() == site and file_sha(site) == self.original)
         self.pending = self.publish(phase + '-intent.json', {'invocationId': self.id, 'phase': phase,
             'caseIntentSha256': self.records['case-intent.json'],
+            **({'recoveryBindingSha256': self.records['recovery-binding.json']} if 'recovery-binding.json' in self.records else {}),
             **({'installResultSha256': self.records['install-result.json']} if self.index else {})})
 
     @contextmanager
@@ -441,7 +444,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         label = 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return
-    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
+    args.recovery_store = tr['recovery_store'](os.environ.get('P0_SITE_RECOVERY_STORE'), root)
+    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, recoveryKeyProvisioning='first-start-v1', **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     case.claim()
     try:

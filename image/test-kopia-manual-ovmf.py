@@ -58,7 +58,7 @@ def boot(run, image, disk, password_disk, phase, prior):
     return pin
 
 
-def execute(image, pin, run):
+def execute(image, pin, run, recovery_store):
     image = image.absolute(); run = run.absolute()
     need(os.getuid()!=0 and re.fullmatch(HEX,pin) and image.resolve(strict=True)==image and
          image.is_file() and not image.stat().st_mode & 0o222 and run.parent.resolve(strict=True)==run.parent and
@@ -67,11 +67,12 @@ def execute(image, pin, run):
          'invalid isolated appliance input')
     tr = runpy.run_path(str(HERE/'test-private-browser-transport.py'))
     cold = runpy.run_path(str(HERE/'cold-site.py'))
+    store = tr['recovery_store'](recovery_store,run)
     tr['standalone_image'](image)
     need(digest(image)==pin and shutil.disk_usage(run.parent).free>14*1024**3, 'image digest or recovery capacity')
     run.mkdir(mode=0o700)
     case = save(run/'case.intent', {'case':'kopia-manual','imageSha256':pin,'applianceBrowser':False,
-              'observerSha256':digest(HERE/'tests/kopia-manual-lifecycle.sh')})
+              'observerSha256':digest(HERE/'tests/kopia-manual-lifecycle.sh'),'recoveryKeyProvisioning':'first-start-v1'})
     password_disk = run/'operator-key.raw'
     with password_disk.open('xb') as key:
         key.write((secrets.token_hex(32)+'\n').encode().ljust(512,b'\0')); key.flush(); os.fsync(key.fileno())
@@ -82,13 +83,17 @@ def execute(image, pin, run):
     call(['/usr/sbin/mke2fs','-q','-F','-t','ext4','-L','P0SITE','-E','root_owner=0:0,root_perms=0700',source])
     previous = case; original = 'new'; phase='install'
     try:
+        recovery = tr['provision_recovery'](store,run,tr['site_disk_uuid'](source))
+        binding_pin = digest(run/'recovery-binding.json')
         for phase in PHASES:
-            intent = save(run/(phase+'.intent'), {'caseIntentSha256':case,'phase':phase,'previousReceiptSha256':previous})
+            need(digest(run/'recovery-binding.json')==binding_pin,'original recovery binding changed')
+            intent = save(run/(phase+'.intent'), {'caseIntentSha256':case,'phase':phase,'previousReceiptSha256':previous,
+                                                   'recoveryBindingSha256':binding_pin})
             if phase != 'restore':
                 disk=source
                 seen=boot(run,image,disk,password_disk,phase,original)
             else:
-                disk, source_id, source_pin = tr['cold_copy'](run,source,900)
+                disk, source_id, source_pin = tr['cold_copy'](run,source,900,recovery=(store,recovery))
                 with cold['opened'](source,os.O_RDWR | os.O_NONBLOCK) as fd:
                     cold['check_file'](fd)
                     with cold['cold_lease'](fd):
@@ -116,8 +121,9 @@ if __name__=='__main__':
     os.umask(0o077)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     a=argparse.ArgumentParser(description=__doc__);a.add_argument('image',type=Path);a.add_argument('sha256');a.add_argument('new_run',type=Path)
+    a.add_argument('--recovery-store',type=Path,required=True,help='separate existing owner-only recovery store')
     args=a.parse_args()
-    try: execute(args.image,args.sha256,args.new_run)
+    try: execute(args.image,args.sha256,args.new_run,args.recovery_store)
     except (Exception,KeyboardInterrupt) as e:
         if re.fullmatch(r'P0-KOPIA stop (install|reboot|restore) [a-z-]+',str(e)): print(str(e),file=sys.stderr)
         print('Kopia manual lifecycle stopped; do not replay.',file=sys.stderr)

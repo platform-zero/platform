@@ -4,6 +4,8 @@
 
 The selector reads the actual `cases/manifest.json` row, checks its two assertion sets against `CompletionRequirements`, and invokes its declared `scripts/qualified-runner.py` and `runners/keycloak-browser.py`. The shared runner rechecks the manifest and selected executable/helper hashes. The adapter uses the pinned host VM transport and strictly selects the stock Personal Info DOM plus separate anonymous-context denial. A redirect, token, UserInfo response or basic Keycloak lifecycle record cannot satisfy the case. It does not capture the screen. `auth.datamancy.net` is the manifest selector, **not** a destination: only `https://auth.p0.home.arpa/` with the commissioned `labowner` is used. Other case keys, weaker phases, alternate issuer/owner inputs and arbitrary runner commands are not accepted.
 
+Live lifecycle runs require `P0_SITE_RECOVERY_STORE` to name a separate, existing owner-only (`0700`) directory. Only the live launcher provisions an identity; `--no-effects` does not create one. See [cold site recovery](../../image/cold-recovery.md#planned-recovery-key-at-first-site-start).
+
 ## Non-effectful admission
 
 Use Java 21 outside the appliance. From the product checkout:

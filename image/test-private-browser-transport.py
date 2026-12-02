@@ -25,7 +25,7 @@ Optional lifecycle (no `--` command, existing disk, or resume option):
   python3 image/test-private-browser-transport.py RELEASE.qcow2 NEW_RUN \
     --planka-notice NOTICE --browser /abs/chromium-elf \
     --accept-disposable-qbt-notice --lifecycle --chromium-sha256 SHA256 \
-    --playwright-module /abs/node_modules/playwright
+    --playwright-module /abs/node_modules/playwright --recovery-store /abs/private-store
 
 Runs only the pinned guest_keycloak_browser.py from this tree. Boots one new
 P0SITE, reboots it without policy injection, then boots an independent,
@@ -34,8 +34,8 @@ Use a short path on a private filesystem supporting write leases and O_TMPFILE,
 with room for both the full-size archive and restored disk plus the source.
 Keep the tree, run directory, Chromium and Playwright outside /tmp and /run,
 which are hidden by private tmpfs mounts in the browser namespace.
-The run contains disposable credentials, disk data and the recovery key; protect
-all of it. On failure retain intent and discard the site; never replay first-use.
+The run contains disposable credentials and disk data; protect it. The recovery
+identity is provisioned before boot in the separate owner-only recovery store. On failure retain intent and discard the site; never replay first-use.
 Add --searxng to --lifecycle to also check the private SearXNG GROUP route
 in each boot, after the unchanged Keycloak witness. Neither witness establishes
 historical QClient binding or full-stack qualification.
@@ -50,6 +50,7 @@ import argparse
 import asyncio
 from contextlib import AsyncExitStack, nullcontext, suppress
 import hashlib
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -854,9 +855,7 @@ def new_site(work, site_gib):
                 and st.st_uid == os.getuid() and st.st_blocks == 0, 'site must be a new standalone sparse file')
     quiet(['/usr/sbin/mke2fs', '-q', '-F', '-t', 'ext4', '-L', 'P0SITE', '-E', 'root_owner=0:0,root_perms=0700', disk],
           'cannot format new disposable site')
-    uuid = quiet(['/usr/sbin/blkid', '-p', '-s', 'UUID', '-o', 'value', disk], 'cannot identify new site', capture=True).strip()
-    require(re.fullmatch(UUID, uuid), 'invalid new site UUID')
-    return disk, uuid.decode('ascii')
+    return disk, site_disk_uuid(disk)
 
 
 ISSUER_TRACE = b'P0-BROWSER issuer-'
@@ -1017,28 +1016,113 @@ def cold_command(arguments, error, timeout):
         require(rc == 0, error)
 
 
-def cold_copy(work, source, timeout, *, expected_cut=None):
+RECIPIENT = re.compile(rb'age1[0-9a-z]{58}')
+
+
+def recovery_store(value, run, archive_dir=None):
+    require(bool(value), 'configure an independent P0SITE recovery store')
+    store=Path(value)
+    for path in (store, *(p for p in (run, archive_dir) if p is not None)):
+        require(path.is_absolute() and path.resolve()==path, 'noncanonical recovery or run path')
+    st=store.lstat()
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700 and
+            all(not (store.is_relative_to(p) or p.is_relative_to(store)) for p in (run,archive_dir) if p is not None),
+            'recovery store must be owner-only and separate from run and archive directories')
+    return store
+
+
+def site_disk_uuid(source):
+    raw=quiet(['/usr/sbin/blkid','-p','-s','UUID','-o','value',source], 'cannot identify P0SITE',capture=True).strip()
+    require(re.fullmatch(UUID,raw), 'invalid site UUID')
+    return raw.decode('ascii')
+
+
+def recovery_recipient(key):
+    st=key.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and
+            stat.S_IMODE(st.st_mode)==0o400, 'unsafe original recovery identity')
+    raw=quiet(['/usr/bin/age-keygen','-y',key], 'cannot read original recovery recipient',capture=True).strip()
+    require(RECIPIENT.fullmatch(raw), 'invalid original recovery recipient')
+    return raw.decode('ascii')
+
+
+def provision_recovery(store, work, site):
+    # Only the fresh-site launcher calls this. A durable site claim is made before
+    # generation. An incomplete claim may be inspected but never regenerates a key.
+    require(re.fullmatch(UUID,site.encode('ascii')), 'invalid recovery site UUID')
+    store=recovery_store(store,work)
+    intent=work/'recovery-intent.json'
+    expected=record({'schemaVersion':1,'siteUuid':site})
+    fresh=absent(intent)
+    if fresh:
+        private_file(intent,expected)
+    require(private_read(intent)==expected, 'recovery site intent changed')
+    entry=store/site
+    if fresh:
+        entry.mkdir(mode=0o700)
+        entry.chmod(0o700)
+        sync_directory(store)
+    key=entry/'identity.agekey'
+    fd=os.open(entry,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        st=os.fstat(fd)
+        require(st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700, 'unsafe recovery claim')
+        fcntl.flock(fd,fcntl.LOCK_EX)
+        if fresh:
+            pending=entry/'identity.pending'
+            quiet(['/usr/bin/age-keygen','-o',pending], 'recovery key generation failed')
+            pending.chmod(0o400)
+            with pending.open('rb') as stream: os.fsync(stream.fileno())
+            require(absent(key), 'recovery identity already exists')
+            pending.rename(key)
+            os.fsync(fd)
+        recipient=recovery_recipient(key)
+        payload={'schemaVersion':1,'siteUuid':site,'recipient':recipient,'recipientSha256':sha(recipient.encode('ascii'))}
+        binding=work/'recovery-binding.json'
+        if absent(binding):
+            private_file(binding,record(payload))
+        require(private_read(binding)==record(payload), 'original recovery binding changed')
+        return payload
+    finally:
+        os.close(fd)
+
+
+def restore_site_archive(store, binding, archive, restored, timeout):
+    site, recipient=binding['siteUuid'],binding['recipient']
+    require(re.fullmatch(UUID,site.encode('ascii')) and RECIPIENT.fullmatch(recipient.encode('ascii')) and
+            binding['recipientSha256']==sha(recipient.encode('ascii')), 'invalid original recovery binding')
+    store=recovery_store(store,restored.parent,archive.parent)
+    entry=store/site
+    st=entry.lstat()
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700,
+            'unsafe original recovery claim')
+    key=entry/'identity.agekey'
+    require(recovery_recipient(key)==recipient, 'original recovery identity does not match the site')
+    cold_command(['restore',archive,key,restored], 'authenticated no-clobber cold restore failed',timeout)
+
+
+def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None):
     source_id = file_identity(source)
     if expected_cut is not None:
         expected_id, expected_sha = expected_cut
         require(expected_id == source_id and re.fullmatch(r'[a-f0-9]{64}', expected_sha), 'stopped source changed before cold copy')
-    key, archive, restored = (work / name for name in ('recovery.key', 'site.age', 'restored.raw'))
-    require(all(absent(path) for path in (key, archive, restored)), 'cold artifact path already exists')
+    archive, restored = (work / name for name in ('site.age', 'restored.raw'))
+    require(all(absent(path) for path in (archive, restored)), 'cold artifact path already exists')
     # age streams the whole logical disk, including holes; a raw restore allocates it too.
     # Avoid starting a known-impossible recovery. This is an estimate, not a reservation.
     size = source_id[2]
     require(shutil.disk_usage(work).free >= 2 * size + max(16 * 1024**2, size // 100),
             'insufficient free space for a full encrypted archive and independent restore')
-    quiet(['age-keygen', '-o', key], 'cannot create a disposable recovery identity')
-    recipient = quiet(['age-keygen', '-y', key], 'cannot derive the disposable age recipient', capture=True).strip()
-    require(re.fullmatch(rb'age1[0-9a-z]{58}', recipient), 'invalid disposable age recipient')
+    require(recovery is not None, 'site has no provisioned recovery identity')
+    store,binding=recovery
+    recipient=binding['recipient']
+    require(site_disk_uuid(source)==binding['siteUuid'] and RECIPIENT.fullmatch(recipient.encode('ascii')) and
+            binding['recipientSha256']==sha(recipient.encode('ascii')), 'cold source does not match the recovery binding')
     require(file_identity(source) == source_id, 'stopped source changed before encryption')
     source_hash = digest(source) if expected_cut is None else expected_sha
-    backup = ['backup', source, recipient.decode('ascii'), archive]
-    if expected_cut is not None:
-        backup += ['--expected-source-sha256', expected_sha]
+    backup = ['backup', source, recipient, archive, '--expected-source-sha256', source_hash]
     cold_command(backup, 'encrypted cold backup failed', timeout)
-    cold_command(['restore', archive, key, restored], 'authenticated no-clobber cold restore failed', timeout)
+    restore_site_archive(store,binding,archive,restored,timeout)
     st = restored.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid() and
             stat.S_IMODE(st.st_mode) == 0o600 and not source.samefile(restored) and
@@ -1132,8 +1216,16 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
         require(sha(private_read(work / 'site-custody.json')) == case.original and matches,
                 'original service custody changed before recovery')
 
+    provisioned=getattr(args,'site_recovery',None)
+    def copy_for_site(where, disk, timeout, **options):
+        if provisioned is not None:
+            options['recovery']=provisioned
+        return cold_copy(where,disk,timeout,**options)
+
     for index, phase in enumerate(PHASES):
         try:
+            if provisioned is not None:
+                require(private_read(work/'recovery-binding.json')==record(provisioned[1]), 'original recovery binding changed')
             scoped_recovery = index > 0 and (ntfy or wiki or alerts or seafile or forgejo or sogo or metrics or grafana)
             if scoped_recovery:
                 check_service_originals(index)  # refuse before issuing an intent or allocating a restore
@@ -1148,7 +1240,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
                     recovery.mkdir(mode=0o700, exist_ok=False)
                     recovery.chmod(0o700)
                 if not qb:
-                    disk, source_id, source_hash = cold_copy(recovery, source, args.cold_seconds)
+                    disk, source_id, source_hash = copy_for_site(recovery, source, args.cold_seconds)
             command = runner_command(args, browser, phase)
             if grafana:
                 command += list(grafana_pins)
@@ -1167,7 +1259,7 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             witness_fresh(work / 'keycloak', phase)
             # The scoped case holds the stopped original exclusively throughout the restored VM's life.
             if qb and phase=='restore':
-                fence=qbt['restore_source'](case,source,recovery,args.cold_seconds,cold_copy)
+                fence=qbt['restore_source'](case,source,recovery,args.cold_seconds,copy_for_site)
             else:
                 fence=case.source_fence(source) if case is not None and phase=='restore' else nullcontext()
             with fence as restored:
@@ -1461,6 +1553,7 @@ def launch(args, command, *, case=None):
             1 <= args.boot_seconds <= 14400 and 1 <= args.runner_seconds <= 14400 and
             1 <= args.shutdown_seconds <= 900 and 1 <= args.init_grace_seconds <= 14400 and
             1 <= args.cold_seconds <= 14400, 'out-of-range witness budget')
+    store = recovery_store(getattr(args,'recovery_store',None),case.root if case is not None else work,recovery) if args.lifecycle else None
     standalone_image(image)
     before = file_identity(image)
     work.mkdir(mode=0o700)
@@ -1468,6 +1561,10 @@ def launch(args, command, *, case=None):
     sync_directory(work.parent)
     disk, uuid = new_site(work, args.site_gib)
     if args.lifecycle:
+        binding=provision_recovery(store,work,uuid)
+        args.site_recovery=(store,binding)
+        if case is not None:
+            case.publish('recovery-binding.json', {**binding,'caseIntentSha256':case.records['case-intent.json']})
         if case is None:
             cycle(args, image, browser, work, disk, uuid, commission)
         else:
@@ -1679,7 +1776,8 @@ def main():
         parser.add_argument('--lifecycle', action='store_true', help='run the pinned three-phase Keycloak witness')
         parser.add_argument(ACCOUNT_UI, action='store_true', help='require stock Keycloak profile DOM readback in the lifecycle')
         parser.add_argument('--searxng', action='store_true', help='also witness private SearXNG in the new guest lifecycle')
-        parser.add_argument('--new-recovery-dir', type=Path, help='optional NEW directory under an owned mode-0700 parent for the encrypted archive, key and independent restore')
+        parser.add_argument('--new-recovery-dir', type=Path, help='optional NEW directory under an owned mode-0700 parent for the encrypted archive and independent restore')
+        parser.add_argument('--recovery-store', type=Path, help='separate existing owner-only recovery store required for lifecycle runs')
         parser.add_argument('--chromium-sha256')
         parser.add_argument('--playwright-module', type=Path)
         parser.add_argument('--init-grace-seconds', type=int, default=600)

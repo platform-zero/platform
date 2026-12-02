@@ -42,6 +42,10 @@ internal fun runApplianceBrowserGate(checkOnly: Boolean, args: List<String>, err
         builder.environment().clear()
         builder.environment().putAll(mapOf("PATH" to "/usr/sbin:/usr/bin:/sbin:/bin", "LANG" to "C.UTF-8",
             "HOME" to System.getProperty("user.home")))
+        // The only extra input is a path, not a recovery identity or a secret value.
+        if (!checkOnly) System.getenv("P0_SITE_RECOVERY_STORE")?.let {
+            builder.environment()["P0_SITE_RECOVERY_STORE"] = it
+        }
         val child = builder.start()
         val stop = Thread { child.destroy(); child.waitFor(300, java.util.concurrent.TimeUnit.SECONDS) }
         Runtime.getRuntime().addShutdownHook(stop)

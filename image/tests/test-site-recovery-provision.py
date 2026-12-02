@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Offline tests with real age and tiny ext4 files; no guest or existing site."""
+import importlib.util
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+IMAGE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(IMAGE))
+spec = importlib.util.spec_from_file_location('site_recovery_transport', IMAGE/'test-private-browser-transport.py')
+tr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tr)
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.store = self.directory('store')
+
+    def directory(self, name):
+        p = self.root/name
+        p.mkdir(mode=0o700)
+        return p
+
+    def site(self, name):
+        run = self.directory(name)
+        disk = run/'site.raw'
+        with disk.open('xb') as stream:
+            stream.truncate(16 * 1024**2)
+        tr.quiet(['/usr/sbin/mke2fs','-q','-F','-t','ext4','-L','P0SITE',disk], 'test format failed')
+        return run, disk, tr.site_disk_uuid(disk)
+
+    def test_two_sites_and_retry_have_distinct_stable_recipients(self):
+        for name in ('one','two'):
+            run, _, site = self.site(name)
+            bound = tr.provision_recovery(self.store, run, site)
+            self.assertEqual(bound, tr.provision_recovery(self.store, run, site))
+            self.assertFalse((run/'recovery.key').exists())
+            if name == 'one':
+                first = bound
+        self.assertNotEqual(first['recipient'], bound['recipient'])
+        self.assertEqual(len(list(self.store.glob('*/identity.agekey'))), 2)
+
+    def test_acknowledgment_loss_does_not_regenerate(self):
+        run, _, site = self.site('first')
+        write = tr.private_file
+        def lost(path, data):
+            if path.name == 'recovery-binding.json':
+                raise OSError('injected acknowledgment failure')
+            write(path, data)
+        with patch.object(tr,'private_file',side_effect=lost), self.assertRaises(OSError):
+            tr.provision_recovery(self.store,run,site)
+        key = self.store/site/'identity.agekey'
+        original = tr.recovery_recipient(key)
+        self.assertEqual(tr.provision_recovery(self.store,run,site)['recipient'],original)
+        key.unlink()
+        with self.assertRaises(OSError):
+            tr.provision_recovery(self.store,run,site)
+        self.assertFalse(key.exists())
+
+    def test_existing_binding_refuses_a_substituted_identity(self):
+        run, _, site = self.site('original')
+        bound = tr.provision_recovery(self.store, run, site)
+        other, _, other_site = self.site('other')
+        tr.provision_recovery(self.store, other, other_site)
+        (self.store/other_site/'identity.agekey').replace(self.store/site/'identity.agekey')
+        with self.assertRaisesRegex(tr.TransportError,'original recovery binding changed'):
+            tr.provision_recovery(self.store,run,site)
+        self.assertEqual(tr.private_read(run/'recovery-binding.json'),tr.record(bound))
+
+    def test_archive_can_be_encrypted_without_store_and_restored_without_run(self):
+        run,disk,site = self.site('original')
+        bound = tr.provision_recovery(self.store,run,site)
+        expected = tr.digest(disk)
+        restore = self.directory('restore')
+        archive, target = restore/'site.age', restore/'site.raw'
+        offline = self.root/'offline-store'
+        self.store.rename(offline)
+        tr.cold_command(['backup',disk,bound['recipient'],archive], 'backup failed',30)
+        run.rename(self.root/'offline-original')
+        self.assertFalse(run.exists())
+        with self.assertRaises(OSError):
+            tr.restore_site_archive(self.store,bound,archive,target,30)
+        self.assertFalse(target.exists())
+        offline.rename(self.store)
+        other,_,foreign = self.site('wrong')
+        wrong = tr.provision_recovery(self.store,other,foreign)
+        with self.assertRaisesRegex(tr.TransportError,'authenticated no-clobber'):
+            tr.restore_site_archive(self.store,wrong,archive,target,30)
+        self.assertFalse(target.exists())
+        tr.restore_site_archive(self.store,bound,archive,target,30)
+        self.assertEqual(tr.digest(target),expected)
+        self.assertEqual(tr.site_disk_uuid(target),site)
+        tr.fsck(target)
+
+    def test_missing_binding_and_wrong_site_cannot_create_an_archive(self):
+        run,disk,_ = self.site('one')
+        other,_,site = self.site('two')
+        bound = tr.provision_recovery(self.store,other,site)
+        for recovery, message in ((None,'no provisioned'),((self.store,bound),'does not match')):
+            with self.assertRaisesRegex(tr.TransportError,message):
+                tr.cold_copy(run,disk,30,recovery=recovery)
+        self.assertFalse((run/'site.age').exists())
+        with self.assertRaisesRegex(tr.TransportError,'separate'):
+            tr.recovery_store(run,run)
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    unittest.main()

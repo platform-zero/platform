@@ -43,10 +43,11 @@ For the **three-phase Keycloak journey**, start with another new directory. The 
 ```sh
 python3 image/test-private-browser-transport.py "$root_image" "$new_cycle_run" \
   --planka-notice "$disposable_notice" --accept-disposable-qbt-notice --browser "$chromium_elf" \
-  --lifecycle --site-gib 64 --chromium-sha256 "$chromium_sha256" --playwright-module "$playwright_module"
+  --lifecycle --site-gib 64 --chromium-sha256 "$chromium_sha256" --playwright-module "$playwright_module" \
+  --recovery-store "$private_recovery_store"
 ```
 
-If the source volume cannot also hold a full encrypted disk and independent restore, `--new-recovery-dir /absolute/private-parent/new-name` keeps only those recovery artifacts on a separate filesystem. The existing parent must be owned and mode `0700`, and the destination must not already exist. Treat it as sensitive: it includes the test recovery key and restored site.
+If the source volume cannot also hold a full encrypted disk and independent restore, `--new-recovery-dir /absolute/private-parent/new-name` keeps only those recovery artifacts on a separate filesystem. The existing parent must be owned and mode `0700`, and the destination must not already exist. Treat it as sensitive: it includes the restored site. The recovery key is held only in the separate [`--recovery-store`](cold-recovery.md#planned-recovery-key-at-first-site-start).
 
 For a **new full guest** only, add `--searxng --runner-seconds 420` to the lifecycle command above. This does not replace the named Keycloak witness or introduce a command override. It adds an independent browser budget per boot and runs the SearXNG journey over the same relay, only after checking that phase's Keycloak witness. Omitting the flag keeps the original `H`/`I`/`V` handoffs and lifecycle behavior. Use an immutable, reviewed checkout and trusted local Chromium and Playwright installations; the opt-in path pins the first-party Python and Node runner closure and preserves the standalone Keycloak pin.
 

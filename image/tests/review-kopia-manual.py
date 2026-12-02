@@ -46,12 +46,23 @@ def review(run, image, image_pin):
         need(len(read)<=1024);return read
     case, casehash=record('case.intent')
     observer=Path(__file__).resolve().with_name('kopia-manual-lifecycle.sh')
-    need(case=={'case':'kopia-manual','imageSha256':image_pin,'applianceBrowser':False,'observerSha256':digest(observer)})
+    base={'case':'kopia-manual','imageSha256':image_pin,'applianceBrowser':False,'observerSha256':digest(observer)}
+    modern={'recoveryKeyProvisioning':'first-start-v1'}
+    need(case in (base,{**base,**modern}))
+    binding_link={}
+    if case != base:
+        bound,pin=record('recovery-binding.json')
+        site,recipient=bound['siteUuid'],bound['recipient']
+        need(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',site) and
+             re.fullmatch(r'age1[0-9a-z]{58}',recipient) and bound=={'schemaVersion':1,'siteUuid':site,
+             'recipient':recipient,'recipientSha256':sha(recipient.encode('ascii'))})
+        expected,_=record('recovery-intent.json'); need(expected=={'schemaVersion':1,'siteUuid':site})
+        binding_link={'recoveryBindingSha256':pin}
     prior, original = casehash, None
     out=[]
     for phase in PHASES:
         intent, h=record(phase+'.intent')
-        need(intent=={'caseIntentSha256':casehash,'phase':phase,'previousReceiptSha256':prior})
+        need(intent=={'caseIntentSha256':casehash,'phase':phase,'previousReceiptSha256':prior,**binding_link})
         r,rh=record(phase+'.receipt'); x=r['originalSnapshotAndRepositorySha256']
         if original is None:original=x
         need(PIN.fullmatch(x) and x==original)
