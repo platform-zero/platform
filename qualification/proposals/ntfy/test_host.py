@@ -10,6 +10,7 @@ from model_db import rpc
 import subprocess as sp
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 import zlib
 
@@ -57,6 +58,20 @@ def packet(phase,root):
 
 
 class Test(unittest.TestCase):
+    def test_bounded_reader_failure_cannot_become_a_grant_or_resume(self):
+        with tempfile.TemporaryDirectory() as wd:
+            root=Path(wd); sidecar=root/'install.failure-stage'
+            def deliver(msg):
+                return h.receive(SimpleNamespace(receive=lambda **_:msg),root,'install')
+            for msg in ({'failureStage':'ntfy-subscriber-poll\nprivate'}, {'failureStage':[]},
+                        {'failureStage':'ntfy-subscriber-poll','value':'private'}):
+                with self.assertRaisesRegex(ValueError,'ntfy-host-refused'):deliver(msg)
+                self.assertFalse(sidecar.exists())
+            with self.assertRaisesRegex(ValueError,'ntfy-host-refused'):deliver({'failureStage':'ntfy-subscriber-poll'})
+            self.assertEqual(h.read(sidecar),b'ntfy-subscriber-poll\n')
+            with self.assertRaises(FileExistsError):deliver({'failureStage':'ntfy-original-publish'})
+            self.assertEqual(h.read(sidecar),b'ntfy-subscriber-poll\n')
+
     def test_phases(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as wd:
             root=Path(wd)/'ntfy';ext=ExternalModel();original=None

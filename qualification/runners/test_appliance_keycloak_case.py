@@ -124,6 +124,18 @@ class ApplianceBrowser(unittest.TestCase):
             self.assertEqual(label(f'seafile-identity-mail-session-{suffix}\n'.encode()), f'seafile-mail-session-{suffix}')
         self.assertEqual(label(b'seafile-identity-mail-return\nprivate'),'seafile-incomplete')
 
+    def test_ntfy_failure_labels_are_bounded_and_read_only(self):
+        stages = runpy.run_path(str(RUNNERS/'guest_ntfy_host.py'))['STOP_STAGES']
+        def label(data):
+            def read(path):
+                self.assertEqual(path,self.vm/'ntfy/install.failure-stage')
+                return data
+            return guest['failure_kind'](self.root,'first-use',read,ntfy=True)
+        for stage in stages:
+            self.assertEqual(label((stage+'\n').encode('ascii')),stage)
+        self.assertEqual(label(b'ntfy-original-publish\nprivate'),'ntfy-incomplete')
+        self.assertEqual(label(b'seafile-identity-mail-return\n'),'ntfy-incomplete')
+
     def test_search_callback_failure_is_bounded_and_not_an_authorization_pass(self):
         def label(data): return guest['failure_kind'](self.root, 'first-use', lambda p: data, search=True)
         self.assertEqual(label(b'edge-callback-http-500\n'), 'edge-callback-http-500')

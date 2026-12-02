@@ -266,8 +266,18 @@ class Case:
         self.pending = None
 
 
-def failure_kind(root, phase, read_private, *, search=False, seafile=False):
+def failure_kind(root, phase, read_private, *, search=False, seafile=False, ntfy=False):
     # The fixture is protected. Do not copy a stage string, HTTP body, URL or exception into case evidence.
+    if ntfy:
+        name = 'install' if phase == 'first-use' else phase
+        try:
+            raw = read_private(root / 'vm/ntfy' / (name + '.failure-stage'))
+        except (OSError, RuntimeError, ValueError):
+            return 'lifecycle-incomplete'
+        stages = ('ntfy-identity','ntfy-inputs','ntfy-original-publish','ntfy-original-oracle','ntfy-nonsubscriber-recheck',
+                  'ntfy-anonymous-history-denial','ntfy-anonymous-context',*(f'ntfy-{role}-{step}'
+                  for role in ('subscriber','nonsubscriber') for step in ('context','s256-group','reader','native-self','poll')))
+        return {f'{s}\n'.encode('ascii'):s for s in stages}.get(raw,'ntfy-incomplete')
     if seafile:
         name = 'install' if phase == 'first-use' else phase
         try:
@@ -495,7 +505,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         elif isinstance(error, tr['InitializerSettlementTimeout']):
             reason = 'initializer-settlement-timeout'
         else:
-            reason = failure_kind(root, phase, tr['private_read'], search=search, seafile=seafile)
+            reason = failure_kind(root, phase, tr['private_read'], search=search, seafile=seafile, ntfy=ntfy)
         case.publish('stopped.json', {'invocationId': case.id, 'phase': phase, 'reason': reason})
         print(f'Scoped appliance browser stopped: {phase}, {reason}; do not replay.', file=sys.stderr)
         raise

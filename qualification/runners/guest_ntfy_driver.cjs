@@ -85,7 +85,7 @@ async function main(){
                     need(rejected,'untrusted');
                 });
             }else{
-                stage='journey';
+                stage=mode==='identity'?'ntfy-identity':'journey';
                 const input=require('node:readline').createInterface({input:process.stdin})[Symbol.asyncIterator]();
                 const recv=async()=>{const {done,value}=await input.next();need(!done && Buffer.byteLength(value)<=98304,'input-limit');return JSON.parse(value);};
                 const configuration=await recv();

@@ -18,6 +18,9 @@ import zlib
 
 HERE=Path(__file__).resolve().parent; PHASES=('install','reboot','restore'); ROLES=('subscriber','nonsubscriber'); NATIVE=('ntfy-subscriber','ntfy-visitor'); LOGINS=('ntfyreader','ntfyvisitor')
 HOSTS=tuple(n+'.p0.home.arpa' for n in ('auth','keycloak-auth','ntfy','ntfy-native')); CERT=r'-----BEGIN CERTIFICATE-----\n(?:[\w+/=]+\n)+-----END CERTIFICATE-----\n?'
+STOP_STAGES = frozenset(('ntfy-identity','ntfy-inputs','ntfy-original-publish','ntfy-original-oracle',
+    'ntfy-nonsubscriber-recheck','ntfy-anonymous-history-denial','ntfy-anonymous-context')) | frozenset(
+    f'ntfy-{role}-{step}' for role in ROLES for step in ('context','s256-group','reader','native-self','poll'))
 UUID=r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}'
 # Coordinator-owned independent image/compiled route-pair admission. No CLI or environment override.
 # Release admission belongs to the outer appliance case, never the worker.
@@ -42,6 +45,16 @@ def save(p,b):
     try:os.fsync(fd)
     finally:os.close(fd)
     return sha(b)
+
+
+def receive(pipe, root, phase):
+    message=pipe.receive(timeout=120)
+    if isinstance(message,dict) and 'failureStage' in message:
+        label=message['failureStage']
+        if set(message)=={'failureStage'} and isinstance(label,str) and label in STOP_STAGES:
+            save(root/(phase+'.failure-stage'),(label+'\n').encode('ascii'))
+        need(False)  # Neither valid nor unknown failure packets may release another grant.
+    return message
 
 
 def parse(frame,phase,policy,route):
@@ -158,7 +171,7 @@ def worker(ext,phase,root,policy,route,outer,source,frame):
             with (ext.mailbox(p,role) if first else nullcontext()) as box, ext.driver('identity') as pipe:
                 pipe.send(dict(phase=phase,role=role,site=p['site'],actors=actors));seen=set()
                 for i in range(4 if first else 2):
-                    msg=pipe.receive(timeout=120);op=msg['op'];need(msg['role']==role and set(msg)==({'role','op','seed'} if op=='enroll-totp' else {'role','op'}) and op not in seen)
+                    msg=receive(pipe,root,phase);op=msg['op'];need(msg['role']==role and set(msg)==({'role','op','seed'} if op=='enroll-totp' else {'role','op'}) and op not in seen)
                     need(op in ((('temporary-password',),('change-password','enroll-totp'),('change-password','enroll-totp'),('redeem-mail',))[i] if first else (('enrolled-password',),('original-otp',))[i]));seen.add(op)
                     save(root/(phase+'-'+role+'-'+op+'.intent'),raw([outer,sitepin,role,op]))
                     if op=='temporary-password':v=p['grants'][role]['issuer']
@@ -168,7 +181,7 @@ def worker(ext,phase,root,policy,route,outer,source,frame):
                     elif op=='redeem-mail':v=ext.link(box,a)
                     else:v=ext.otp(c['seed'])
                     pipe.send({'value':v})
-                done=pipe.receive(timeout=120);need(set(done)=={'role','binding','bearer'} and done['role']==role and done['binding']==actorpin and re.fullmatch('[A-Za-z0-9_.-]{16,32768}',done['bearer']))
+                done=receive(pipe,root,phase);need(set(done)=={'role','binding','bearer'} and done['role']==role and done['binding']==actorpin and re.fullmatch('[A-Za-z0-9_.-]{16,32768}',done['bearer']))
             ext.userinfo(a,done['bearer']);issuer[role]=save(root/(phase+'-'+role+'.issuer'),raw([outer,sitepin,role,actorpin,sha(read(path))]));del done
         initial=json.loads(read(root/'install.intent'))[2];b=dict(siteId=p['site'],installIntentSha256=initial,rosterSha256=sha(raw([sitepin,*[sha(read(root/('install-'+r+'.issuer'))) for r in ROLES]])),readerRouteSha256=route,nativeCaSha256=p['endpoints'][HOSTS[-1]]['caSha256'],nativeLeafSha256=p['endpoints'][HOSTS[-1]]['leafDerSha256'],subscriberTokenSha256=p['pins'][NATIVE[0]],nonsubscriberTokenSha256=p['pins'][NATIVE[1]])
         config=dict(phase=phase,root=str(reader),binding=b,subject={r:actors[r]['subject'] for r in ROLES},nativeCaPem=p['ca']['caddy'],selectedRoutesJson=p['pair'],installOracleSha256=source)
@@ -177,8 +190,8 @@ def worker(ext,phase,root,policy,route,outer,source,frame):
             pipe.send(config)
             for r in ROLES:
                 for op in ('issuer-password','otp','personal-token'):
-                    need(pipe.receive(timeout=120)=={'role':r,'op':op});pipe.send({'value':creds[r]['password'] if op=='issuer-password' else creds[r]['token'] if op=='personal-token' else ext.otp(creds[r]['seed'])})
-            need(pipe.receive(timeout=120)=={'status':'phase-witness-written'})
+                    need(receive(pipe,root,phase)=={'role':r,'op':op});pipe.send({'value':creds[r]['password'] if op=='issuer-password' else creds[r]['token'] if op=='personal-token' else ext.otp(creds[r]['seed'])})
+            need(receive(pipe,root,phase)=={'status':'phase-witness-written'})
     pin0=sha(read(reader/'source-oracle.json'));need(first or pin0==source);ui=json.loads(read(reader/(phase+'.witness.json')));need(ui['observedOracleSha256']==pin0)
     save(root/(phase+'.result'),raw(dict(phase=phase,outer=outer,site=sitepin,source=pin0,ui=sha(read(reader/(phase+'.witness.json'))),issuer=issuer)));return checks(root,phase,outer)
 
