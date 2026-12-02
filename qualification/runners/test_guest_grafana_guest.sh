@@ -10,7 +10,11 @@ base=(python3 -IB "$repo/image/commission-policy.py" --owner-login labowner --ow
 validate(){ # Run the exact guest parser body, without running its root-only enrollment entry.
     (set -eu; export LC_ALL=C; fail(){ exit 1; }; declare -A people
      source <(awk '/^validate\(\) \{/{p=1} p{print} p && /^}/{exit}' "$repo/image/guest/site-commission.sh")
-     validate "$1"; [[ $grafana_roster == "$2" ]]); }
+     validate "$1"; [[ $grafana_roster == "$2" ]] || exit 1
+     if [[ $# == 3 ]]; then
+         [[ $legal == false && ! ${people[grafana-maintainer]+set} && ! ${people[grafana-viewer]+set} ]] || exit 1
+         tail -n +"$terms_start" -- "$1" | cmp -s -- "$3" - || exit 1
+     fi); }
 for n in 1 2 3 4; do
  args=(); [[ $n == 1 ]] || args+=(--private-owner-mail)
  case $n in 3) args+=(--wiki-roster memberone membertwo visitor);; 4) args+=(--seafile-roster reader outsider);; esac
@@ -22,8 +26,16 @@ for shape in unknown mixed duplicate; do
  case $shape in unknown) awk 'NR==1{$0="P0-COMMISSION-UNKNOWN"}1' g;; mixed) awk '{print}NR==7{print "wiki-member-a=wrong"}' g;; duplicate) awk 'NR==7{$0="grafana-viewer=metricmaintainer"}1' g;; esac > bad
  ! validate bad enrolled || exit 1
 done
-{ command cat p2; printf 'grafana-viewer=wrong\n'; } > bad; ! validate bad off || exit 1
 if "${base[@]}" --private-owner-mail --seafile-roster reader outsider --grafana-roster editor viewer conflict 2>/dev/null; then exit 1; fi
+# Field-shaped text is inert in an ordinary V2 notice. The same text in
+# an explicit GRAFANA1 notice is a mixed policy and must be refused.
+printf 'grafana-viewer=wrong\n' >> notice
+"${base[@]}" --private-owner-mail v2-text
+grep -Fxq P0-COMMISSION-V2 v2-text; validate v2-text off notice
+if validate v2-text enrolled; then exit 1; fi
+{ command cat g; printf 'grafana-viewer=wrong\n'; } > bad
+if validate bad enrolled; then exit 1; fi
+if "${base[@]}" --private-owner-mail --grafana-roster metricmaintainer metricviewer mixed-text 2>/dev/null; then exit 1; fi
 source "$repo/image/tests/qualify-observability.sh"; source "$repo/image/guest/grafana-handoff.sh"
 site=$w/model; mkdir "$site"; phase=first-use
 # Only container inspection, wall clock, HTTP wire and guest uid projection are doubled.

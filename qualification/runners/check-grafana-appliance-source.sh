@@ -6,8 +6,8 @@ root=$(git -C "$(dirname -- "$0")" rev-parse --show-toplevel)
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 git -C "$root" archive HEAD | tar -x -C "$work"
 cd "$work"
-p=qualification/coordination/browser-audit/proposals/grafana-appliance-integration.patch
-git apply --whitespace=error -- "$p"
+# Shared changes are integrated. The historical patch is for its original
+# proposal base only, not an input to this check of committed HEAD.
 for script in image/{build-debian13,guest/site-render,guest/site-commission,guest/grafana-handoff,tests/private-browser-transport}.sh; do bash -n "$script"; done
 # Syntax-check the observer relay, do not start it.
 awk '/<<.PERL.$/{p=1;next} /^PERL$/{p=0} p' image/tests/private-browser-transport.sh | perl -c
@@ -17,4 +17,8 @@ node --test qualification/runners/test_guest_grafana.cjs
 for test in test_guest_grafana_host test_guest_grafana_entry test_grafana_browser_audit test_appliance_keycloak_case; do
     python3 -IB "qualification/runners/$test.py" -v
 done
-printf 'Grafana source assembly checked; dispatch remains held.\n'
+for test in test_grafana_handoff_policy test_grafana_v2_transport; do
+    python3 -IB "qualification/tests/$test.py" -v
+done
+python3 -IB qualification/tests/test_forgejo_v2_review.py Review.test_grafana_requires_the_appliance_row_and_two_distinct_roles
+printf 'Grafana integrated source checked; dispatch remains held.\n'
