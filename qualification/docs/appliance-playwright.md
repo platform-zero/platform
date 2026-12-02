@@ -23,7 +23,7 @@ cli=qualification/build/install/p0-v3-acceptance/bin/p0-v3-acceptance
   "$public_disposable_notice" --no-effects
 ```
 
-Paths to artifacts and the new directory must be canonical and absolute. Supply independently known release and Chromium hashes, the pinned Playwright 1.58.2 `node_modules/playwright` with matching sibling `playwright-core`, and a **nonexistent** case directory beneath a short, owned mode-0700 parent. Use a local filesystem supporting exclusive leases and `O_TMPFILE` with space for the 52 GiB site, its logical encrypted archive and its independent restore (157 GiB conservative admission check). Admission checks source, client and image bytes; it allocates no site, starts no browser/VM and issues no result.
+Paths to artifacts and the new directory must be canonical and absolute. Supply independently known release and Chromium hashes, the pinned Playwright 1.58.2 `node_modules/playwright` with matching sibling `playwright-core`, and a **nonexistent** case directory beneath a short, owned mode-0700 parent. Use a local filesystem supporting exclusive leases and `O_TMPFILE`. Admission requires three whole site disks plus 1 GiB of free space. New blank sites for the exact scoped Keycloak/Forgejo, SearXNG and Seafile images use 16, 24 and 32 GiB respectively; other images keep the existing 52 GiB default (56 for Seafile). A smaller site is not a partial backup: the encrypted archive and independent restore still cover every byte. Existing sites are never resized. Admission checks source, client and image bytes; it allocates no site, starts no browser/VM and issues no result.
 
 ## Execution boundary
 

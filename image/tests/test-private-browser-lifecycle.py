@@ -239,6 +239,21 @@ class Lifecycle(unittest.TestCase):
                 tr.require_ntfy_notice_decision(image, self.work, policy, pin)
             tr.require_ntfy_notice_decision(image, self.work, policy.replace(b'not-accepted', b'accept-notice'), pin)
 
+    def test_compact_site_requires_matching_case_and_exact_generated_image(self):
+        case = 'forgejo--workflow--web--browser'; pin = tr.FORGEJO_SCOPED_IMAGE
+        self.assertEqual(tr.scoped_site_gib(case, pin), 16)
+        for footprint in (None, (case, 'f'*64), ('wikijs--workflow--web--browser', pin)):
+            with self.assertRaises(tr.TransportError): tr.new_site(self.work, 16, scope=footprint)
+        with self.assertRaises(tr.TransportError): tr.new_site(self.work, 15, scope=(case, pin))
+        self.assertFalse((self.work/'site.raw').exists())
+        # Real sparse inode under the owner's normal private launch mask; formatter doubled.
+        with patch.object(tr, 'quiet', return_value=b''), patch.object(tr, 'site_disk_uuid', return_value=PID.decode()):
+            old = os.umask(0o077)
+            try: disk, _ = tr.new_site(self.work, 16, scope=(case, pin))
+            finally: os.umask(old)
+        self.assertEqual(disk.stat().st_size, 16 * 1024**3)
+        self.assertEqual(disk.stat().st_blocks, 0)
+
     def test_parent_admission_creates_disk_only_for_new_work(self):
         image, browser, notice, run = (self.work / key for key in ('root.qcow2', 'browser', 'notice', 'run'))
         image.write_bytes(b'synthetic')

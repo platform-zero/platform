@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '8c009d22222e0dbdb8b2a9dd1be3f99a8e93c8c537f5a25c686159962cededc9',
+    'test-private-browser-transport.py': '0903e5d48e58a17826bd23d8646e2a1fc2653b95095afd373e113790c18627ac',
     'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -419,12 +419,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         admission(playwright_tree(module) == PW_TREE, 'Playwright distribution')
         admission(file_sha(browser) == binding['chromiumSha256'], 'Chromium digest')
 
-    # Source + logical age archive + separately allocated restore all live on this filesystem.
-    # Refuse a known-impossible recovery before spending first use; this is not a space reservation.
-    site_gib = 56 if seafile else 52
-    admission(shutil.disk_usage(root.parent).free >= (3 * site_gib + 1) * 1024**3, 'cold recovery capacity')
     verify()
-    admission(file_sha(image) == binding['imageSha256'], 'release image digest')
     # Trusted local transport, not code supplied by a case context. Its other imports are stdlib + pinned ovmf_test.
     sys.path.insert(0, str(image_dir))
     try:
@@ -432,6 +427,11 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
+    # Reserve headroom for three *whole* images before reading media or creating a site.
+    site_gib = tr['scoped_site_gib'](binding['case'], binding['imageSha256'])
+    admission(shutil.disk_usage(root.parent).free >= (3 * site_gib + 1) * 1024**3, 'cold recovery capacity')
+    admission(file_sha(image) == binding['imageSha256'], 'release image digest')
+
     def readback(helper, *args, **kwargs):
         try:
             return tr[helper](*args, **kwargs)
@@ -508,7 +508,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return
     args.recovery_store = tr['recovery_store'](os.environ.get('P0_SITE_RECOVERY_STORE'), root)
-    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, recoveryKeyProvisioning='first-start-v1', **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
+    case = Case(root, dict(binding, policySha256=policy_pin, playwrightTreeSha256=PW_TREE, siteGiB=site_gib, recoveryKeyProvisioning='first-start-v1', **({'privateOwnerDelivery': True} if search else {})), row, verify, save, cold)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     case.claim()
     try:

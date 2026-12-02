@@ -862,8 +862,23 @@ def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, co
             'qbittorrent=accept-notice\n' + choice + content.rstrip('\n') + '\n').encode()
 
 
-def new_site(work, site_gib):
-    require(48 <= site_gib <= 96, 'expected 48 to 96 GiB for the full disposable site')
+# Size the *new blank filesystem*, not the recovery operation: cold_copy still
+# encrypts, restores and compares every logical byte. Never shrink an existing site.
+_COMPACT_SITES = {
+    ('forgejo--workflow--web--browser', FORGEJO_SCOPED_IMAGE): 16,
+    ('keycloak--workflow--web--browser', '987daa6b48719b56c13e30df3402e296e4a811eb94cbf8a6234b43aa8e288bba'): 16,
+    ('searxng--workflow--web--browser', '980330fc11ff37103d033da971fbf98c553bf5c8f9e307279d72c2130863f57e'): 24,
+    ('seafile--workflow--web--browser', '854df2e7272735496a1e0684666407d00265bb6e1478b83e8a74deae39235199'): 32,
+}
+
+
+def scoped_site_gib(case, image_pin):
+    return _COMPACT_SITES.get((case, image_pin), 56 if case == 'seafile--workflow--web--browser' else 52)
+
+
+def new_site(work, site_gib, *, scope=None):
+    require(type(site_gib) is int and (48 <= site_gib <= 96 or site_gib == _COMPACT_SITES.get(scope)),
+            'unexpected disposable site size for this image')
     disk = work / 'site.raw'
     with disk.open('xb') as stream:
         stream.truncate(site_gib * 1024**3)
@@ -1640,7 +1655,12 @@ def launch(args, command, *, case=None):
     work.mkdir(mode=0o700)
     work.chmod(0o700)  # clear inherited setgid
     sync_directory(work.parent)
-    disk, uuid = new_site(work, args.site_gib)
+    if args.site_gib < 48:
+        require(case is not None and case.binding.get('siteGiB') == args.site_gib and digest(image) == case.image_sha,
+                'compact site requires the original scoped image and size binding')
+        disk, uuid = new_site(work, args.site_gib, scope=(case.binding['case'], case.image_sha))
+    else:
+        disk, uuid = new_site(work, args.site_gib)
     if args.lifecycle:
         binding=provision_recovery(store,work,uuid)
         args.site_recovery=(store,binding)
