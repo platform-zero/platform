@@ -142,6 +142,10 @@ class ApplianceBrowser(unittest.TestCase):
         for suffix in ('absent', 'unbound'):
             self.assertEqual(label(f'seafile-identity-mail-session-{suffix}\n'.encode()), f'seafile-mail-session-{suffix}')
         self.assertEqual(label(b'seafile-identity-mail-return\nprivate'),'seafile-incomplete')
+        for name in ('file-oracle','file-driver-exit','mail-settlement-count','mail-settlement-login'):
+            token = 'seafile-'+name
+            self.assertEqual(label((token+'\n').encode()),token)
+            self.assertEqual(label((token+'\nprivate').encode()),'seafile-incomplete')
 
     def test_ntfy_failure_labels_are_bounded_and_read_only(self):
         stages = runpy.run_path(str(RUNNERS/'guest_ntfy_host.py'))['STOP_STAGES']

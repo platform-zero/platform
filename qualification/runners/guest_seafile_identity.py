@@ -280,14 +280,18 @@ def file_exchange(identity, pipe, *, records, file_records, phase, p, phase_pin,
                 pipe.send({'value': value})
         msg = receive(pipe, 150)
         pin = msg.get('fileOracleSha256')
-        need(match(HEX, pin) and (phase == 'install' or pin == file_pin) and msg == {'fileOracleSha256': pin,
-             'gateway': 'original-subject-login-email-groups', 'reader': 'original-file-read-only',
-             'outsider': 'signed-in-seahub-refusal', 'anonymous': 'untouched-gateway-login'})
-        source = identity.private(files_fd, 'seafile-source.json')
-        oracle = identity.read_json(source)
-        need(sha(source) == pin and set(oracle) == {'binding', 'fileUuid', 'repo', 'sha256'} and
-             oracle['binding'] == projection(p) and match(HEX, oracle['sha256']) and
-             all(match(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', oracle[k]) for k in ('repo', 'fileUuid')))
+        if not (match(HEX, pin) and (phase == 'install' or pin == file_pin) and msg == {'fileOracleSha256': pin,
+                'gateway': 'original-subject-login-email-groups', 'reader': 'original-file-read-only',
+                'outsider': 'signed-in-seahub-refusal', 'anonymous': 'untouched-gateway-login'}):
+            raise WitnessStopped('seafile-file-ack')
+        try:
+            source = identity.private(files_fd, 'seafile-source.json')
+            oracle = identity.read_json(source)
+            need(sha(source) == pin and set(oracle) == {'binding', 'fileUuid', 'repo', 'sha256'} and
+                 oracle['binding'] == projection(p) and match(HEX, oracle['sha256']) and
+                 all(match(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', oracle[k]) for k in ('repo', 'fileUuid')))
+        except Exception:
+            raise WitnessStopped('seafile-file-oracle') from None
         return pin
 
 

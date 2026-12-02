@@ -48,9 +48,16 @@ def phase_worker(data,code,records,files, *, module=Path('/tmp/node_modules/play
             with relay.driver(kc,driver,module,browser,'untrusted') as pipe:sf.need(pipe.receive(90)=={'untrusted':'three-private-origins'})
             for ca,_ in trusts.values():
                 for db in dbs:kc.local_command('/usr/bin/certutil','-A','-d','sql:'+str(db),'-n',ca.stem,'-t','C,,','-i',ca)
-            with relay.driver(kc,driver,module,browser,'journey') as pipe:
-                fpin=sf.file_exchange(kc,pipe,records=records,file_records=files,phase=phase,p=p,phase_pin=pin,
-                    native=msg['native'],file_pin=pins.get('file'),install_pin=install,reboot_pin=boot)
+            stage='seafile-file-exchange'
+            try:
+                with relay.driver(kc,driver,module,browser,'journey') as pipe:
+                    fpin=sf.file_exchange(kc,pipe,records=records,file_records=files,phase=phase,p=p,phase_pin=pin,
+                        native=msg['native'],file_pin=pins.get('file'),install_pin=install,reboot_pin=boot)
+                    stage='seafile-file-driver-exit'
+            except sf.WitnessStopped:
+                raise
+            except Exception:
+                raise sf.WitnessStopped(stage) from None
     result={'identity':pin,'file':fpin}
     if first:result['settledMail']=settled_mail(roots,p,msg['credentials'],sf)
     return result
@@ -58,16 +65,29 @@ def phase_worker(data,code,records,files, *, module=Path('/tmp/node_modules/play
 
 def settled_mail(roots,p,credentials,sf):
     # Read-only STATUS, not another retrieval, redemption or resend.
-    context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT);context.load_verify_locations(cadata=roots['mail'].decode('ascii'))
     counts=[]
-    for role in sf.ROLES:
-        with imaplib.IMAP4_SSL('mail',2993,ssl_context=context,timeout=10) as imap:
-            cert=imap.sock.getpeercert();sf.need(('DNS','mail') in cert['subjectAltName'] and
-                hashlib.sha256(imap.sock.getpeercert(True)).hexdigest()==p['mail']['leafDerSha256'])
-            sf.need(imap.login(p['actors'][role]['login']+'@p0.home.arpa',credentials[role]['mailPassword'])[0]=='OK')
-            status,rows=imap.status('INBOX','(MESSAGES UIDNEXT UIDVALIDITY)');sf.need(status=='OK' and len(rows)==1)
-            row=rows[0];sf.need(len(row)<180 and re.search(rb'\bMESSAGES 1\b',row) and re.search(rb'\bUIDNEXT [1-9][0-9]*\b',row) and
-                               re.search(rb'\bUIDVALIDITY [1-9][0-9]*\b',row));counts.append(role.encode()+b':'+row)
+    stage='seafile-mail-settlement-trust'
+    try:
+        context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT);context.load_verify_locations(cadata=roots['mail'].decode('ascii'))
+        for role in sf.ROLES:
+            stage='seafile-mail-settlement-connect'
+            with imaplib.IMAP4_SSL('mail',2993,ssl_context=context,timeout=10) as imap:
+                stage='seafile-mail-settlement-peer'
+                cert=imap.sock.getpeercert();sf.need(('DNS','mail') in cert['subjectAltName'] and
+                    hashlib.sha256(imap.sock.getpeercert(True)).hexdigest()==p['mail']['leafDerSha256'])
+                stage='seafile-mail-settlement-login'
+                sf.need(imap.login(p['actors'][role]['login']+'@p0.home.arpa',credentials[role]['mailPassword'])[0]=='OK')
+                stage='seafile-mail-settlement-status'
+                status,rows=imap.status('INBOX','(MESSAGES UIDNEXT UIDVALIDITY)');sf.need(status=='OK' and len(rows)==1)
+                row=rows[0];sf.need(type(row) is bytes and len(row)<180)
+                stage='seafile-mail-settlement-count';sf.need(re.search(rb'\bMESSAGES 1\b',row))
+                stage='seafile-mail-settlement-uids'
+                sf.need(re.search(rb'\bUIDNEXT [1-9][0-9]*\b',row) and re.search(rb'\bUIDVALIDITY [1-9][0-9]*\b',row))
+                counts.append(role.encode()+b':'+row)
+                stage='seafile-mail-settlement-close'
+    except Exception:
+        # Never propagate a mailbox, response, socket error or IMAP text.
+        raise sf.WitnessStopped(stage) from None
     return hashlib.sha256(b'\n'.join(counts)).hexdigest()
 
 

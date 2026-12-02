@@ -43,7 +43,7 @@ class Host(unittest.TestCase):
         self.p['mail']={'leafDerSha256':sf.sha(b'leaf'),'caSha256':sf.sha(ca)}
         for v in self.p['endpoints'].values():v['caSha256']=sf.sha(ca)
 
-    def drive(self,phase,call=None):
+    def drive(self,phase,call=None,*,settled_rows=None):
         first=phase=='install';stack=ExitStack()
         def patched(obj,name,**kw):return stack.enter_context(patch.object(obj,name,**kw))
         def readback(_,url,bearer=None):
@@ -101,7 +101,7 @@ class Host(unittest.TestCase):
                 # Only IMAPS/TLS are doubled for the settled STATUS checkpoint.
                 conn=patched(worker.imaplib,'IMAP4_SSL').return_value.__enter__.return_value
                 conn.sock.getpeercert.side_effect=lambda binary=False:b'leaf' if binary else {'subjectAltName':[('DNS','mail')]}
-                conn.login.return_value=('OK',[]);conn.status.return_value=('OK',[b'INBOX (MESSAGES 1 UIDNEXT 2 UIDVALIDITY 1)'])
+                conn.login.return_value=('OK',[]);conn.status.return_value=('OK',settled_rows if settled_rows is not None else [b'INBOX (MESSAGES 1 UIDNEXT 2 UIDVALIDITY 1)'])
                 patched(worker.ssl,'SSLContext')
             else:
                 for name in ('_inbox','_await_link'):patched(mail,name,side_effect=AssertionError('recovery-mail'))
@@ -140,6 +140,13 @@ class Host(unittest.TestCase):
         self.assertEqual([w['browser']['file'] for w in witnesses],[witnesses[0]['browser']['file']]*3)
         self.assertTrue(all(w['componentOnly'] for w in witnesses));st.verify_copy(source,self.target,
             witnesses[1]['frozenRestartSource'],witnesses[0]['stoppedInstall']) # fixture recovery made zero application changes
+
+    def test_mail_settlement_stops_after_original_file_oracle_without_publishing(self):
+        with self.assertRaisesRegex(sf.WitnessStopped,'^seafile-mail-settlement-count$'):
+            self.drive('install',settled_rows=[b'INBOX (MESSAGES 2 UIDNEXT 3 UIDVALIDITY 1)'])
+        self.assertTrue((self.files/'seafile-source.json').is_file())
+        self.assertEqual(self.actions,['install']);self.assertFalse(self.pins)
+        self.assertFalse((self.root/'install.component-witness').exists())
 
     def test_independent_stopped_copy_and_all_three_host_phases(self):
         self.lifecycle()

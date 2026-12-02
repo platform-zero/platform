@@ -19,7 +19,7 @@ from uuid import uuid4
 
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
-    'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
+    'tests/private-browser-seafile/worker.py': '7832812c9c432d074f7c64a5eeacf0eec35cfcc2e96a9f9062d9e4e64f84f1b3',
     'test-private-browser-transport.py': 'a56b14f5f7adc4e4dd07d00748d500bb6bbdcb4dd9d819af6ceac6ae65c72499',
     'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
     'ovmf_test.py': '7acce44bb4f22e65aa185441afa0f4b19fb4c7cc2f1fe0c2821216471d8c5d43',
@@ -287,7 +287,11 @@ def failure_kind(root, phase, read_private, *, search=False, seafile=False, ntfy
             return 'lifecycle-incomplete'
         stages = ('mail-receive','mail-session-absent','mail-session-unbound','mail-link','mail-not-requested','mail-no-response','mail-issuer-response',
                   'mail-confirmation-required','mail-continuation','mail-callback','mail-return','mail-chain','gateway','account')
-        return {f'seafile-identity-{s}\n'.encode('ascii'):f'seafile-{s}' for s in stages}.get(raw,'seafile-incomplete')
+        labels = {f'seafile-identity-{s}\n'.encode('ascii'):f'seafile-{s}' for s in stages}
+        for name in ('file-exchange','file-ack','file-oracle','file-driver-exit',
+                     *('mail-settlement-'+step for step in ('trust','connect','peer','login','status','count','uids','close'))):
+            labels[f'seafile-{name}\n'.encode('ascii')] = 'seafile-'+name
+        return labels.get(raw,'seafile-incomplete')
     if search:
         name = 'install' if phase == 'first-use' else phase
         try:
