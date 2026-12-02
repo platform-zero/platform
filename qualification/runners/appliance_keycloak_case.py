@@ -42,6 +42,7 @@ PROMETHEUS = 'prometheus--workflow--web--browser'
 PROMETHEUS_REVIEW_IMAGE = 'b5da127dd6ae5e3345b0dc889f1292a1129d7ecb2c76cc5291f29f857f811f7e'  # offline only
 GRAFANA = 'grafana--workflow--web--browser'
 QBT = 'qbittorrent--workflow--web--browser'
+QBT_REVIEW_IMAGE = '58d004ecbf353daba7fc50a3dd86af2d808f5ea0c3baa87e82d0c9c1201c90cf'  # offline only
 ERP = 'erpnext--workflow--web--browser'
 MAS = 'matrix-authentication-service--workflow--web--browser'
 ELEMENT = 'element--workflow--web--browser'
@@ -343,6 +344,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     scoped_review = {FORGEJO: 'Forgejo', SOGO: 'SOGo', PROMETHEUS: 'Prometheus', GRAFANA: 'Grafana', QBT: 'qBittorrent', ERP: 'ERPNext', MAS: 'MAS', ELEMENT: 'Element'}.get(binding['case'])
     if scoped_review:
         admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
+    if binding['case'] == QBT:
+        admission(binding['imageSha256'] == QBT_REVIEW_IMAGE, 'QBITTORRENT1 offline review image')
     if binding['case'] == SOGO:
         admission(binding['imageSha256'] == SOGO_REVIEW_IMAGE, 'SOGO1 offline review image')
     if binding['case'] == PROMETHEUS:

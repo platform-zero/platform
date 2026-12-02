@@ -55,16 +55,22 @@ class Dispatch(unittest.TestCase):
             policy=b'opaque source-order control, not a commissioning record'; pin=tr.sha(policy)
             case=SimpleNamespace(root=root,image_sha=tr.digest(media),binding={'case':tr.QBT_CASE,
                                  'privateOwnerDelivery':True,'policySha256':pin})
-            args=SimpleNamespace(qbittorrent=True,account_ui_readback=True,private_owner_mail=True,cold_seconds=1)
+            bound={'siteUuid':'synthetic-id','recipient':'synthetic-recipient'}
+            provisioned=(root/'separate-model-store',bound)
+            tr.private_file(vm/'recovery-binding.json',tr.record(bound))
+            args=SimpleNamespace(qbittorrent=True,account_ui_readback=True,private_owner_mail=True,cold_seconds=1,
+                                 site_recovery=provisioned)
             events=[]; held=False
             case.begin=lambda phase:events.append(('intent',phase))
             case.completed=lambda phase,*_,**kw:events.append(('receipt',phase))
             @contextmanager
             def restore(c,s,w,seconds,copy):
                 nonlocal held
-                self.assertEqual((c,s,w,seconds,copy),(case,source,vm,1,tr.cold_copy))
-                events.append(('cut','restore')); held=True
-                try:yield restored,tr.file_identity(source),tr.digest(source)
+                self.assertEqual((c,s,w,seconds),(case,source,vm,1))
+                events.append(('cut','restore'))
+                copied=copy(w,s,seconds,expected_cut=(tr.file_identity(s),tr.digest(s)))
+                held=True
+                try:yield copied
                 finally:held=False; events.append(('fence-exit','restore'))
             def boot(_args,_media,_browser,_directory,disk,_uuid,commission,_command,*,phase,custody_root,policy_sha,qbt_case):
                 self.assertEqual((qbt_case,custody_root,policy_sha),(case,vm,pin))
@@ -75,14 +81,19 @@ class Dispatch(unittest.TestCase):
                 self.assertEqual((c,s,held),(case,source,False))
                 self.assertEqual(cold,tr.digest(source) if phase=='restore' else None)
                 events.append(('close',phase)); return 'a'*64
+            def copy(work,disk,seconds,*,expected_cut,recovery):
+                self.assertEqual((work,disk,seconds,recovery),(vm,source,1,provisioned))
+                self.assertEqual(expected_cut,(tr.file_identity(source),tr.digest(source)))
+                events.append(('copy','restore'))
+                return restored,*expected_cut
             broker=dict(policy_record=lambda raw:raw,restore_source=restore,close_phase=close)
-            with patch.multiple(tr,qbt_broker=lambda:broker,run_phase=boot,runner_command=lambda *_:['model'],
+            with patch.multiple(tr,qbt_broker=lambda:broker,run_phase=boot,cold_copy=copy,runner_command=lambda *_:['model'],
                                 checked_witness=lambda *_,**kw:None,fixture_fingerprints=lambda w,phases:tuple(phases),
                                 checked_delivery=lambda _: 'b'*64):
                 tr.cycle(args,media,Path('/unused'),vm,source,'model-uuid',policy,case=case)
             self.assertEqual(events,[('intent','first-use'),('actor','first-use'),('shutdown/fsck','first-use'),
                 ('close','first-use'),('receipt','first-use'),('intent','reboot'),('actor','reboot'),('shutdown/fsck','reboot'),
-                ('close','reboot'),('receipt','reboot'),('intent','restore'),('cut','restore'),('actor','restore'),
+                ('close','reboot'),('receipt','reboot'),('intent','restore'),('cut','restore'),('copy','restore'),('actor','restore'),
                 ('shutdown/fsck','restore'),('fence-exit','restore'),('close','restore'),('receipt','restore')])
 
     def test_unaccepted_qbt_profile_is_not_a_live_record(self):
