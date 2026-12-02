@@ -19,10 +19,15 @@ class GuestCaseInventory(unittest.TestCase):
         self.assertEqual(sorted(p['ref'] for p in r['products'].values()), sorted(selected))
         self.assertIn('keykeeper', r['otherManifestTargets'])
         self.assertTrue(all(v['key'].startswith('openbao--') for v in r['products']['openbao']['cases']))
+        variants = [v for v in r['products']['element']['cases'] if v['key']=='element--workflow--WEB--BROWSER']
+        self.assertEqual({v['lane'] for v in variants},{'legacy','appliance'})
+        self.assertEqual(len(variants),2)
+        self.assertTrue(all('passed' not in v for v in variants))
 
     def test_selected_phase_entrypoints_are_directly_executable(self):
         selected = inv.report(inv.SELECTION, inv.MANIFEST, inv.SUITE)['products']
-        rows = json.loads(inv.MANIFEST.read_bytes())['cases']
+        manifest = json.loads(inv.MANIFEST.read_bytes())
+        rows = manifest['cases'] + manifest['applianceCases']
         for row in rows:
             if row['serviceId'] in selected and row['implementedPhases']:
                 for name in (row['runner'], row['adapter']):
@@ -50,3 +55,6 @@ class GuestCaseInventory(unittest.TestCase):
             (d/'asset').touch(); self.assertEqual(check(dict(base, implementedPhases=[]))['bothPhasesWithFiles'], 0)
             self.assertEqual(check(base)['bothPhasesWithFiles'], 1)
             with self.assertRaises(ValueError): check(dict(base, runner='../elsewhere'))
+            manifest.write_text(json.dumps(dict(schemaVersion=2, targets=[{'serviceId':'example'}], cases=[base], applianceCases=[base,base])))
+            with self.assertRaisesRegex(ValueError,'duplicate'):
+                inv.report(selection,manifest,d)

@@ -125,13 +125,13 @@ class DeskTest(unittest.TestCase):
                     read.assert_not_called()
                 create.assert_not_called(); save.assert_not_called(); browser.close.assert_called_once()
 
-    def test_isolated_appliance_selector_is_still_closed(self):
-        # Exercise the current shared gate only. Trap reads before any image,
-        # artifact, policy or case path could be opened, even if it is relaxed.
+    def test_live_appliance_selector_is_still_closed(self):
+        # ERP1 permits check-only review. An execute request must still stop
+        # before reading the manifest, an image or any private input.
         gate = runpy.run_path(str(HERE.parent / 'scripts/qualified-runner.py'))['appliance_browser']
         with patch.object(Path, 'read_bytes', side_effect=AssertionError('unexpected admission')), \
-                self.assertRaisesRegex(ValueError, 'Unsupported case'):
-            gate(['--check-appliance-browser', 'erpnext--workflow--web--browser', *['unused']*9, '--no-effects'])
+                self.assertRaisesRegex(ValueError, 'Scoped browser live admission held'):
+            gate(['--execute-appliance-browser', 'erpnext--workflow--web--browser', *['unused']*9, '--accept-disposable-qbt-notice'])
 
 
 if __name__ == '__main__':

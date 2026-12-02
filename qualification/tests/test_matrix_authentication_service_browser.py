@@ -10,7 +10,8 @@ from unittest.mock import patch
 SUITE = Path(__file__).resolve().parents[1]
 SERVICE = 'matrix-authentication-service'
 MANIFEST = json.loads((SUITE / 'cases/manifest.json').read_text())
-ROW, = (r for r in MANIFEST['cases'] + MANIFEST['applianceCases']
+# This is the generation adapter, not the distinct check-only appliance row.
+ROW, = (r for r in MANIFEST['cases']
         if (r['serviceId'], r['surface'], r['variant']) == (SERVICE, 'WEB', 'BROWSER'))
 SPEC = importlib.util.spec_from_file_location('mas_browser', SUITE / ROW['adapter'])
 ADAPTER = importlib.util.module_from_spec(SPEC)

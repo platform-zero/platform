@@ -52,7 +52,8 @@ class Integration(unittest.TestCase):
 
     def test_search_wait_observes_serving_jobs_on_every_handoff_mail_only_on_first_use(self):
         script = tr.GUEST.read_text(); fn = 'await_search_services() {' + script.split('await_search_services() {',1)[1].split('\n}',1)[0] + '\n}'
-        self.assertLess(script.index('    await_search_services "$6"'), script.index('    if [[ $6 == searxng-mail ]]'))
+        self.assertLess(script.index('await_search_services "$6"'), script.index('owner-access mail "$private/mail-owner"'))
+        self.assertIn('[[ $phase == first-use && $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]]',script)
         test = fn + '\ndeadline=0\ntimeout() { printf "%s\\n" "$*"; [[ $5 != "${unready:-}" ]]; }\nawait_search_services "$1"'
         prefix='5 systemctl is-active --quiet p0v3-vm-'; services=['auth-gateway','searxng','searxng-web']
         for mode, units in [('searxng',services), ('searxng-mail',services+['mail'])]:

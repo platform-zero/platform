@@ -19,7 +19,9 @@ python3 -IB "$r/keycloak-form-control.py"
 # but have no __main__; invoking the file directly would silently run zero tests.
 for file in "$r"/test_{guest_keycloak_browser,d05_identity_browser,appliance_keycloak_case,wikijs_appliance,guest_seafile_identity,guest_owner_mail,a12_searxng_phase_contract,donetick_browser,erpnext_browser,forgejo_browser,firefly_browser,homeassistant_browser,jupyter_notebook_browser_audit,livekit_browser_boundary,onlyoffice_browser_control,grafana_browser_audit,element_browser_audit,searxng_browser_oracle,alertmanager_browser_detail}.py \
   "$t"/test_{guest_case_inventory,mastodon_browser_audit,matrix_authentication_service_browser,sogo_qualified}.py \
-  qualification/scripts/test_planka_adapters.py image/tests/test-private-browser-lifecycle.py image/tests/private-browser-searxng/test-integration.py; do
+  "$t"/test_{forgejo_v2_review,qbittorrent_v2_transport}.py \
+  qualification/scripts/test_planka_adapters.py image/tests/test-private-browser-lifecycle.py \
+  image/tests/test-site-recovery-provision.py image/tests/private-browser-searxng/test-integration.py; do
   python3 -IB - "$file" <<'PY'
 import importlib.util, pathlib, sys, unittest
 p=pathlib.Path(sys.argv[1]).resolve()
