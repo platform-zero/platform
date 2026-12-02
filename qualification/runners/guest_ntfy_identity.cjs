@@ -15,7 +15,10 @@ const bounded = v => typeof v === 'string' && /^[A-Za-z0-9._~+/=-]{1,4096}$/.tes
 // don't refresh the page, follow a resend link or repeat a POST on timeout.
 function enrollment() {
   const spent = new Set(), viewed = new Set();
-  let tab, armed, manual, manualUsed = false, link, redeemed = false;
+  let tab, armed, manual, manualUsed = false, link, redeemed = false, clientData, finished = false;
+  const continuation = u => u.origin + u.pathname === required && !!clientData &&
+    [...u.searchParams].length === 3 && one(u.searchParams,'client_id','p0v3-edge') &&
+    one(u.searchParams,'tab_id',tab) && one(u.searchParams,'client_data',clientData);
   const matches = (u,exec) => u.origin + u.pathname === required &&
     one(u.searchParams,'client_id','p0v3-edge') && one(u.searchParams,'tab_id',tab) &&
     one(u.searchParams,'execution',exec) && [...u.searchParams].every(([k,v]) =>
@@ -36,14 +39,21 @@ function enrollment() {
       // From/To and original subject/email claims. Keycloak authenticates the token.
       const u = parsed(url), q = u.searchParams;
       need(spent.size === 2 && !link && !redeemed && url.length < 8192 && u.origin + u.pathname === issuer+'/login-actions/action-token' &&
-        one(q,'client_id','p0v3-edge') && (!q.has('tab_id') || one(q,'tab_id',tab)) &&
+        one(q,'client_id','p0v3-edge') && one(q,'tab_id',tab) &&
         q.getAll('key').length === 1 && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(q.get('key')) &&
-        [...q.keys()].every(k=>['key','client_id','tab_id','client_data','execution'].includes(k) && q.getAll(k).length===1));
-      link = url;
+        [...q.keys()].every(k=>['key','client_id','tab_id','client_data'].includes(k) && q.getAll(k).length===1) &&
+        (!q.has('client_data') || bounded(q.get('client_data'))));
+      clientData = q.get('client_data'); link = url;
     },
     redeemed: () => redeemed,
+    followed: () => finished,
+    continuation: url => continuation(parsed(url)),
     policy(u,method) {
-      if (!tab || redeemed) return false;
+      if (!tab) return false;
+      if (redeemed) {
+        if (finished || method !== 'GET' || !continuation(u)) return false;
+        finished = true; return true;
+      }
       if (method === 'GET' && u.href === link) { redeemed = true; link = null; return true; }
       const exec = u.searchParams.get('execution');
       if (!matches(u,exec) || ![...actions,verify].includes(exec) || spent.has(exec)) return false;
@@ -98,12 +108,28 @@ async function firstLogin(page, gate, setup, actor, grant) {
   }));
   const url = await grant('redeem-mail'); setup.link(url);
   const home=await page.goto(url,{waitUntil:'domcontentloaded'}), cb=home?.request().redirectedFrom();
-  need(home?.status()===200 && home.url()===HOME && cb && gate.callback(cb.url()) &&
-       await (await cb.response()).headerValue('location')===HOME);gate.admitted();
-  const redemption = cb.redirectedFrom(), reply = await redemption?.response();
-  need(redemption && !redemption.redirectedFrom() && redemption.method()==='GET' && redemption.url()===url &&
-    redemption.frame()===page.mainFrame() && [302,303,307].includes(reply?.status()) &&
-    await reply.headerValue('location')===cb.url());
+  await checkMailReturn(page,gate,setup,url,home,cb);
+  gate.admitted();
+}
+
+async function checkMailReturn(page,gate,setup,link,home,cb) {
+  const main = r => r?.method()==='GET' && r.isNavigationRequest() && r.frame()===page.mainFrame();
+  const transition = async (r,to) => {
+    need(main(r));
+    const reply = await r.response();
+    need(reply && !reply.fromServiceWorker() && [302,303,307].includes(reply.status()) &&
+      await reply.headerValue('location')===to);
+  };
+  need(setup.redeemed() && home?.status()===200 && !home.fromServiceWorker() && home.url()===HOME &&
+    main(home.request()) && cb && gate.callback(cb.url()));
+  await transition(cb,HOME);
+  let previous = cb.redirectedFrom(), to = cb.url();
+  if (previous && setup.continuation(previous.url())) {
+    need(setup.followed());
+    await transition(previous,to); to = previous.url(); previous = previous.redirectedFrom();
+  } else need(!setup.followed());
+  need(previous && !previous.redirectedFrom() && previous.url()===link);
+  await transition(previous,to);
 }
 
 function consoleReadback() {
@@ -150,4 +176,4 @@ async function witness(browser, packet, grant) {
   need(browser.contexts().length===0);
   return {role,binding,bearer}; // private host pipe ONLY
 }
-module.exports = {witness,enrollment,consoleReadback};
+module.exports = {witness,enrollment,checkMailReturn,consoleReadback};

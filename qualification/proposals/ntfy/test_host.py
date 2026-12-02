@@ -27,7 +27,7 @@ class ExternalModel(h.External):
     def mailbox(self,p,role):self.calls.append('mailbox');return nullcontext(role)
     def link(self,role,actor):
         assert role in h.ROLES and actor['login']==h.LOGINS[h.ROLES.index(role)]
-        return 'https://auth.p0.home.arpa/realms/p0v3/login-actions/action-token?client_id=p0v3-edge&key=a.b.c&tab_id=tab'
+        return 'https://auth.p0.home.arpa/realms/p0v3/login-actions/action-token?client_id=p0v3-edge&key=a.b.c&tab_id=tab&client_data=fixture'
     def otp(self,seed,new=False):return '000000'
     def userinfo(self,a,bearer):unittest.TestCase().assertEqual(bearer,'control-principal-'+h.ROLES[h.LOGINS.index(a['login'])])
     @contextmanager

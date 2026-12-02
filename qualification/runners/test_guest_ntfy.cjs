@@ -3,6 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {execFileSync}=require('node:child_process');
 const {APP,TOPIC,TTL,sha,oracle,source,pollReadback,refusal,PAGE_SHA,SCRIPT_SHA}=require('./guest_ntfy_oracle.cjs');
 const {guard,HOME,AUTH,CALLBACK,GROUP,POLL,SCRIPT}=require('./guest_ntfy_edge.cjs');
+const {enrollment,checkMailReturn}=require('./guest_ntfy_identity.cjs');
 const {routes}=require('./guest_ntfy_routes.cjs');
 const {intent,publishOnce}=require('./guest_ntfy_publish.cjs');
 const records=require('./guest_ntfy_records.cjs');const {check,journey,phaseIntent,observation}=require('./guest_ntfy_driver.cjs');
@@ -77,6 +78,51 @@ test('one unchanged Bearer on exactly one top-frame, same-origin, unredirected r
     const a=guard('anonymous');assert(!a.policy(new URL(POLL),'GET','Document',true,{Cookie:'fixture'}));
     assert(!a.policy(new URL(POLL),'GET','Document',true,headers));assert(a.policy(new URL(POLL),'GET','Document',true,{}));
 });
+const mailIssuer=AUTH+'/realms/p0v3/login-actions/';
+const sameTab='client_id=p0v3-edge&tab_id=tab';
+const mail=mailIssuer+'action-token?'+sameTab+'&key=synthetic.link.sig&client_data=fixture';
+const finish=mailIssuer+'required-action?'+sameTab+'&client_data=fixture';
+function enrolled(){
+    const setup=enrollment();setup.bindTab('tab');
+    for(const action of ['UPDATE_PASSWORD','CONFIGURE_TOTP']){
+        const form=mailIssuer+'required-action?'+sameTab+'&session_code=sc&execution='+action;
+        setup.arm(form,action);assert(setup.policy(new URL(form),'POST'));
+    }
+    return setup;
+}
+test('mail admits one exact original tab/action and at most one same-client-data finish',()=>{
+    const setup=enrolled(), hop=(url,m='GET')=>setup.policy(new URL(url),m);
+    for(const url of [mail.replace('&tab_id=tab',''),mail+'&execution=VERIFY_EMAIL',mail+'&tab_id=tab',mail.replace('=fixture','=')])
+        assert.throws(()=>setup.link(url));
+    setup.link(mail);assert(!hop(finish));assert(hop(mail));assert(!hop(mail));
+    for(const url of [finish.replace('=fixture','=different'),finish+'S',finish+'&auth_session_id=other',finish+'&execution=VERIFY_EMAIL',finish.replace('tab_id=tab','tab_id=other')])
+        assert(!hop(url));
+    assert(!hop(finish,'POST'));assert(hop(finish));assert(!hop(finish));assert(setup.followed());
+    const direct=enrolled(), noData=mail.replace('&client_data=fixture','');
+    direct.link(noData);assert(direct.policy(new URL(noData),'GET'));assert(!direct.policy(new URL(finish),'GET'));
+});
+test('mail return requires the observed original redirect chain before the gateway is admitted',async()=>{
+    const frame={}, target=CALLBACK+'?code=one&state=state';
+    const reply=(from,url,status,to,opts={})=>{
+        const res={status:()=>status,url:()=>url,headerValue:async()=>to,fromServiceWorker:()=>!!opts.worker};
+        res.request=()=>({method:()=>opts.method||'GET',url:()=>url,frame:()=>opts.frame||frame,isNavigationRequest:()=>true,
+            redirectedFrom:()=>from,response:async()=>res});return res;
+    };
+    for(const mode of ['direct','same-tab','missing-hop','wrong-location','worker','other-frame','other-link','unexpected-action']){
+        const page={mainFrame:()=>frame}, gate={callback:url=>url===target}, setup=enrolled();
+        setup.link(mail);assert(setup.policy(new URL(mail),'GET'));
+        const withFinish=mode!=='direct';
+        if(withFinish)assert(setup.policy(new URL(finish),'GET'));
+        const u=mode==='unexpected-action'?finish+'&execution=VERIFY_EMAIL':finish;
+        const link=reply(null,mode==='other-link'?mail.replace('synthetic','notoriginal'):mail,302,withFinish?u:target);
+        const prev=withFinish&&mode!=='missing-hop'?reply(link.request(),u,302,mode==='wrong-location'?HOME:target,
+            {worker:mode==='worker',frame:mode==='other-frame'?{}:frame}):link;
+        const callback=reply(prev.request(),target,302,HOME), home=reply(callback.request(),HOME,200,null);
+        const check=checkMailReturn(page,gate,setup,mail,home,callback.request());
+        if(['direct','same-tab'].includes(mode))await check;else await assert.rejects(check);
+    }
+});
+
 test('clean anonymous edge 401 and signed native 403 are not interchangeable',()=>{
     refusal('anonymous',401,'');refusal('nonsubscriber',403,forbidden+'\n');
     for(const args of [['anonymous',403,''],['anonymous',401,forbidden],['anonymous',302,''],['nonsubscriber',401,''],

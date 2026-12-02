@@ -26,7 +26,12 @@ function identity(p){
  goto:async u=>{await hop(u);url=u;
  if(u===HOME){const h=response(u,302),s=EDGE+'/oauth2/start?rd='+encodeURIComponent(HOME);await hop(s);const e=response(s,302,h.request());url=F.authURL().href;await hop(url);return response(url,200,e.request());}
  if(u===GROUP)return response(u,202,null,{'x-auth-request-user':p.actors[role].subject,'x-auth-request-preferred-username':ROSTER[role],'x-auth-request-groups':'ntfyweb'});
- if(u.startsWith(issuer+'/login-actions/action-token?'))return ret(response(u,302,null,{location:next}).request());
+ if(u.startsWith(issuer+'/login-actions/action-token?')) {
+   if(role!=='subscriber')return ret(response(u,302,null,{location:next}).request());
+   const finish=issuer+'/login-actions/required-action?client_id=p0v3-edge&tab_id=tab&client_data=fixture';
+   const original=response(u,302,null,{location:finish}).request();await hop(finish);
+   return ret(response(finish,302,original,{location:next}).request());
+ }
  assert.equal(u,account);const v='v'.repeat(48),challenge=createHash('sha256').update(v).digest('base64url');const authorize=oidc+'auth?'+new URLSearchParams({client_id:'account-console',redirect_uri:account,response_type:'code',scope:'openid',state:'acct-state',code_challenge_method:'S256',code_challenge:challenge});await hop(authorize);
  await hop(account+'?code=acct-code&state=acct-state');await hop(oidc+'token','POST','Fetch',new URLSearchParams({client_id:'account-console',grant_type:'authorization_code',code:'acct-code',redirect_uri:account,code_verifier:v}).toString());response(oidc+'token',200,null,{}, {token_type:'bearer',access_token:'control-principal-'+role},'POST');return response(account);},
  getByRole:()=>({waitFor:async()=>{}}),locator:s=>{
