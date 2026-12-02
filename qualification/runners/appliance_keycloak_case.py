@@ -20,8 +20,8 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '0062173607826d902efbc55ab5c0d28f288587963078294943ae2ea5c34b00d5',
-    'tests/private-browser-transport.sh': 'f07fd8f7388d09078624892f5683ca3b0e37e4834292d70b893a1616406edc3b',
+    'test-private-browser-transport.py': '008811b67664ec87dd97890c56ad239542ea09ae4faefb3016c0eb4d50ef7490',
+    'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
 }
@@ -29,6 +29,8 @@ PW_TREE = 'ff93caa67c6bd5780704fcca3b8a9b5dc76433c02532dc3c15b894fcfd84b8e0'  # 
 KEYCLOAK = 'keycloak--workflow--web--browser'
 SEARXNG = 'searxng--workflow--web--browser'
 WIKI = 'wikijs--workflow--web--browser'
+WIKI_FULL_IMAGE = 'fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f'
+WIKI_SCOPED_IMAGE = '0265cc3e8d51945efe6b1befdf06edc76d8fbad27f87572724e5e935547de8f1'
 SEAFILE = 'seafile--workflow--web--browser'
 ALERTS = 'alertmanager--workflow--web--browser'
 NTFY = 'ntfy--workflow--web--browser'
@@ -340,7 +342,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if seafile:
         admission(check_only, 'Seafile V4 live admission held pending original issuer witness review')
     owner_only = notice == Path('-')
-    need((not owner_only or binding['case'] in (KEYCLOAK, SEARXNG, SEAFILE)) and (not seafile or owner_only))
+    need((not owner_only or binding['case'] in (KEYCLOAK, SEARXNG, SEAFILE, WIKI)) and (not seafile or owner_only))
     if owner_only:
         notice, paths = None, paths[:-1]
     wiki = binding['case'] == WIKI
@@ -352,7 +354,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     alerts = binding['case'] == ALERTS
     if alerts: admission(check_only, 'Alertmanager live admission held pending review and release pin')
     if wiki:
-        admission(binding['imageSha256']=='fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f' and image.stat().st_mode & 0o222 == 0, 'read-only roster image')
+        admission(binding['imageSha256']==(WIKI_SCOPED_IMAGE if owner_only else WIKI_FULL_IMAGE) and
+                  image.stat().st_mode & 0o222 == 0, 'exact read-only handbook image for this notice mode')
     need(os.getuid() != 0 and all(p.is_absolute() and p.resolve() == p for p in paths) and
          root.parent.is_dir() and root.parent.stat().st_uid == os.getuid() and
          stat.S_IMODE(root.parent.stat().st_mode) == 0o700 and not os.path.lexists(root) and
@@ -407,9 +410,10 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if owner_only:
         # Bind the absence of product notices to the exact live root, not to a
         # caller-supplied sidecar or the release selection's name.
-        policy_manifest_pin = tr['owner_only_site_policy'](image, root.parent, seafile=seafile)
+        policy_manifest_pin = (tr['scoped_wiki_site_policy'](image,root.parent) if wiki else
+                               tr['owner_only_site_policy'](image,root.parent,seafile=seafile))
         admission(file_sha(image) == binding['imageSha256'], 'release image digest after policy readback')
-        binding = dict(binding, ownerOnlySitePolicySha256=policy_manifest_pin)
+        binding = dict(binding, **{('wikiNoticeFreePolicySha256' if wiki else 'ownerOnlySitePolicySha256'):policy_manifest_pin})
     consent = not (ntfy or check_only or owner_only)
     args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, account_ui_readback=not (wiki or ntfy or alerts or seafile), alertmanager=alerts, wikijs=wiki, ntfy=ntfy, route_pin=route_pin, seafile=seafile,
                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,

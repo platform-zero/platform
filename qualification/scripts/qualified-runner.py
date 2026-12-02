@@ -391,7 +391,7 @@ def appliance_browser(args):
     owner_only = notice == '-'
     files_v4 = key == 'seafile--workflow--web--browser'
     require(key in selected and (not files_v4 or owner_only) and mode in ('--check-appliance-browser', '--execute-appliance-browser') and
-            (not owner_only or files_v4 or key in ('keycloak--workflow--web--browser', 'searxng--workflow--web--browser')) and
+            (not owner_only or files_v4 or key in ('keycloak--workflow--web--browser', 'searxng--workflow--web--browser', 'wikijs--workflow--web--browser')) and
             consent == ('--no-effects' if mode.startswith('--check') else '--fresh-seafile-v4-no-notices' if files_v4 else
                         '--no-product-notices' if owner_only else
                         '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else '--accept-disposable-qbt-notice'),

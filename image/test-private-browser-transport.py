@@ -821,10 +821,12 @@ def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, co
         fields=data.split(b'\n',7)
         require(len(data)<=49152 and len(fields)==8 and fields[:3]==[b'P0-COMMISSION-NTFY1',b'owner-login=labowner',b'owner-email=labowner@p0.invalid'] and fields[3] in (b'qbittorrent=accept-notice',b'qbittorrent=not-accepted') and fields[4:7]==[b'owner-mail=private-delivery',b'ntfy-subscriber=ntfyreader',b'ntfy-visitor=ntfyvisitor'] and fields[7].strip() and all(c=='\n' or c.isprintable() and c not in '<>' for c in fields[7].decode('utf-8')),'original NTFY1 policy required')
         return data
+    wiki_fields = ('owner-mail=private-delivery\nwiki-member-a=wikieditora\n'
+                   'wiki-member-b=wikieditorb\nwiki-nonmember=wikivisitor\n')
     if notice is None:
-        require(not (wiki or alerts or consent), 'mixed product notice choices')
-        version, choice = ('V2', 'owner-mail=private-delivery\n') if owner_mail else ('V1', '')
-        # V1/V2 require a nonempty trailing text field. This is a scope statement,
+        require(not (alerts or consent or (wiki and owner_mail)), 'mixed product notice choices')
+        version, choice = ('V3', wiki_fields) if wiki else (('V2', 'owner-mail=private-delivery\n') if owner_mail else ('V1', ''))
+        # The nonempty trailing text field is a scope statement,
         # not a Planka notice or the operator's acceptance of any product terms.
         return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
                 'qbittorrent=not-accepted\n' + choice + 'No product notices selected.\n').encode()
@@ -836,7 +838,7 @@ def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, co
     version, choice = ('V2', 'owner-mail=private-delivery\n') if owner_mail else ('V1', '')
     if wiki:
         require(not owner_mail, 'mixed identity policy'); version='V3'
-        choice='owner-mail=private-delivery\nwiki-member-a=wikieditora\nwiki-member-b=wikieditorb\nwiki-nonmember=wikivisitor\n'
+        choice=wiki_fields
     if alerts:
         require(not owner_mail and not wiki, 'mixed Alertmanager policy')
         legal='accept-notice' if consent else 'not-accepted'
@@ -1417,6 +1419,22 @@ def owner_only_site_policy(image, scratch, *, seafile=False):
     return _image_site_policy(image, scratch, seafile=seafile)
 
 
+def scoped_wiki_site_policy(image, scratch):
+    """Read back the exact notice-free handbook projection, not just roster support."""
+    return _image_site_policy(image, scratch, wiki=True)
+
+
+WIKI_SCOPE_FILES = {
+    'services.list': '6c0dc7d881f7560b84ae6ee8369ba8ffe828de5ded85f93100cf42b649fac171',
+    'initializers.tsv': '7c50ed583ffe42e4cec2de5717f8b43e6f89319cded3f33103487539794708b7',
+    'images.tsv': '067ac264df5b84adfa2956cb56bde68de26a3b409463ebf5ca6de9f03429b4c8',
+    'site-wiki-templates/identity-realm.json': '6b6c7106d8f10b34c5078d3a3b4052208d38c4724112b2277032c553f4e5aba8',
+    'site-wiki-templates/identity-runtime.env': '1d0863ca320fc26ab548ed881c4cee5919a71d474a7ecf45013cec1e7ae54f85',
+    'site-wiki-templates/mail-seed.json': '1aaeccec3b8c51c033fa130f2c163db47900c0daf747d7a86ace81fa61f03227',
+    'site-wiki-templates/mail-users.json': 'b1b07503afe9b9097a2470ac0ddf2c4594bba37e6a61af71b474788123ebd026',
+}
+
+
 def qbittorrent_review_site_policy(image, scratch):
     """Offline profile readback is not approval or legal consent."""
     return _image_site_policy(image, scratch, review='qbittorrent')
@@ -1437,7 +1455,7 @@ def element_review_site_policy(image, scratch):
     return _image_site_policy(image, scratch, review='element')
 
 
-def _image_site_policy(image, scratch, *, seafile=False, review=None):
+def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False):
     """Read selected policy from canonical live media, without booting or mounting it."""
     info = standalone_image(image)
     require(image.stat().st_mode & 0o222 == 0 and 0 < info['virtual-size'] <= (8 if seafile else 5) * 1024**3,
@@ -1490,6 +1508,11 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None):
             require(rows == [prefix+config], 'unexpected scoped OCI config ID')
         else:
             require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
+        if wiki:
+            for name, digest_pin in WIKI_SCOPE_FILES.items():
+                contents = quiet(['unsquashfs','-cat',squash,'usr/share/p0/'+name],
+                                 'missing exact scoped handbook projection',capture=True)
+                require(sha(contents)==digest_pin, 'scoped handbook projection differs from the reviewed bundle')
     require(file_identity(image) == before, 'release image changed during site policy readback')
     return sha(data)
 
@@ -1543,8 +1566,9 @@ def launch(args, command, *, case=None):
                 not args.accept_disposable_qbt_notice, 'original NTFY1 operator policy missing')
         require_ntfy_notice_decision(image, work.parent, commission, case.image_sha)
     elif args.planka_notice is None:
+        policy_key = 'wikiNoticeFreePolicySha256' if getattr(args,'wikijs',False) else 'ownerOnlySitePolicySha256'
         require(case is not None and not args.accept_disposable_qbt_notice and
-                case.binding.get('ownerOnlySitePolicySha256') == sha(b'owner-email\nowner-login\n') and
+                case.binding.get(policy_key) == sha(b'owner-email\nowner-login\n') and
                 sha(commission) == case.binding['policySha256'] and digest(image) == case.image_sha,
                 'requires image-bound owner-only site policy')
     else:

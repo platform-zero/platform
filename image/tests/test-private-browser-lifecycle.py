@@ -190,6 +190,27 @@ class Lifecycle(unittest.TestCase):
                     self.assertEqual(tr.owner_only_site_policy(image, self.work), tr.sha(good))
                 self.assertFalse(list(self.work.glob('.site-policy-*')))
 
+    def test_wiki_notice_free_requires_exact_roster_projection(self):
+        policy = tr.policy(None, wiki=True)
+        self.assertTrue(policy.startswith(b'P0-COMMISSION-V3\n'))
+        self.assertIn(b'qbittorrent=not-accepted\n',policy)
+        self.assertIn(b'wiki-nonmember=wikivisitor\n',policy)
+        for options in ({'consent':True},{'owner_mail':True}):
+            with self.assertRaises(tr.TransportError):tr.policy(None,wiki=True,**options)
+        image=self.work/'wiki.qcow2'; image.touch(); image.chmod(0o400)
+        table={'partitiontable':{'label':'gpt','sectorsize':512,'partitions':[
+            {'start':2048,'type':'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'}]}}
+        good=b'owner-email\nowner-login\n'; sample=b'roster'
+        pins={'site-wiki-templates/identity-realm.json':tr.sha(sample)}
+        with patch.object(tr,'WIKI_SCOPE_FILES',pins), patch.object(tr,'standalone_image',return_value={'virtual-size':1024}), patch.object(tr,'quiet') as command:
+            prefix=[None,json.dumps(table).encode(),None]
+            command.side_effect=prefix+[good,sample]
+            self.assertEqual(tr.scoped_wiki_site_policy(image,self.work),tr.sha(good))
+            command.side_effect=prefix+[good,b'foreign roster']
+            with self.assertRaisesRegex(tr.TransportError,'scoped handbook projection differs'):tr.scoped_wiki_site_policy(image,self.work)
+            command.side_effect=prefix+[good+b'qbt-legal\n']
+            with self.assertRaisesRegex(tr.TransportError,'owner-only site policy'):tr.scoped_wiki_site_policy(image,self.work)
+
     def test_original_ntfy_nonacceptance_requires_notice_free_exact_image(self):
         image = self.work / 'release.qcow2'
         image.write_bytes(b'synthetic')

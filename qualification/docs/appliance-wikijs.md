@@ -20,9 +20,9 @@ Board attempt **3** at `81869eb2c9fcd0849bc7618d9ae13c4007df682d` passed indepen
 
 Only this scoped handbook case and image are qualified. No prior INSTALL was reused. Later roster changes, other services and Android do not inherit this result.
 
-## Scoped recovery regression candidate — compile only
+## Scoped notice-free recovery regression candidate
 
-`release/p0-qual-wikijs.json` keeps the private issuer, gateway, mail and database dependencies for the three handbook actors. The canonical compiler produced 18 services, 10 initializers and nine pinned OCI archives from eight fragments. Neither Planka nor qBittorrent is selected. `site-policy.list` contains only `owner-email` and `owner-login`; the separate `site-wiki-templates` contains the realm, identity runtime, mail seed and mail users templates. This is not a QCOW2 or live result. The existing Wiki selector pins the previously qualified full image and the notice-free policy builder refuses Wiki. Next: bind a distinct notice-free three-person policy to the exact scoped image and template set, test rejection of the full or wrong image, then run the unchanged handbook lifecycle on a fresh site. Do not relax notice requirements on the full image or transfer its receipts.
+`release/p0-qual-wikijs.json` keeps the private issuer, gateway, mail and database dependencies for the three handbook actors. The canonical compiler produced 18 services, 10 initializers and nine pinned OCI archives from eight fragments. Neither Planka nor qBittorrent is selected. `site-policy.list` contains only `owner-email` and `owner-login`; the separate `site-wiki-templates` contains the realm, identity runtime, mail seed and mail users templates. Read-only QCOW2 SHA-256 `0265cc3e8d51945efe6b1befdf06edc76d8fbad27f87572724e5e935547de8f1` passed `qemu-img check`. The existing v2 path accepts `--no-product-notices` only for this exact scoped image and checks the immutable service, initializer, image and roster template files. No-effects testing admitted the scoped image and refused the full image in that mode before allocating a site or recovery key. On a fresh site it retains explicit nonacceptance and the same private V3 handbook actors; the previously qualified full image still needs its own notice inputs. Admission is not a browser or recovery pass.
 
 ## First appliance invocation — STOP, not qualified
 

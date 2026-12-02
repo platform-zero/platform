@@ -11,6 +11,7 @@ import sys
 
 KEY = 'wikijs--workflow--web--browser'
 IMAGE = 'fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3e8f'
+SCOPED_IMAGE = '0265cc3e8d51945efe6b1befdf06edc76d8fbad27f87572724e5e935547de8f1'
 ROLES = {'member-a','member-b','nonmember'}
 
 def require(ok):
@@ -38,6 +39,11 @@ def review(case, image, manifest):
         require(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',site_id) and re.fullmatch(r'age1[0-9a-z]{58}',recipient) and
                 vm_binding=={'schemaVersion':1,'siteUuid':site_id,'recipient':recipient,'recipientSha256':sha(recipient.encode('ascii'))} and
                 recovery=={**vm_binding,'caseIntentSha256':inv_hash})
+    if bound['imageSha256']==SCOPED_IMAGE:
+        require(recovery_pin is not None and bound['wikiNoticeFreePolicySha256']==sha(b'owner-email\nowner-login\n') and
+                bound['policySha256']=='a2091d0b16d1c639e08a222ebff4fb5008f2f5f3144f68c2982d60e06685ca58')
+    else:
+        require(bound['imageSha256']==IMAGE and 'wikiNoticeFreePolicySha256' not in bound)
     site,site_hash=get('vm/site-custody.json');require(site['policySha256']==bound['policySha256'] and set(site['subjects'])==ROLES and len(set(site['subjects'].values()))==3 and set(site['origins'])=={'wiki.p0.home.arpa','auth.p0.home.arpa'})
     actors=case/'vm/wikijs'; actions={'home','publish','improve'}|{r+'-'+a for r in ROLES for a in ('first-use','redeem')}
     require({p.name for p in actors.glob('*.intent')}=={a+'.intent' for a in actions} and not list(actors.glob('*.stop')))
@@ -56,7 +62,7 @@ def review(case, image, manifest):
         pins.append(rh)
     source=case/'vm/site.raw'; restored=case/'vm/restored.raw'; enc=case/'vm/site.age'
     require(not source.samefile(restored) and source.stat().st_size==restored.stat().st_size>0 and enc.stat().st_size>=source.stat().st_size)
-    require(digest(source)==r['stoppedSourceSha256'] and bound['imageSha256']==IMAGE==digest(image) and not image.stat().st_mode&0o222)
+    require(digest(source)==r['stoppedSourceSha256'] and bound['imageSha256']==digest(image) and not image.stat().st_mode&0o222)
     return pins
 
 if __name__=='__main__':

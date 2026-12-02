@@ -511,7 +511,14 @@ elif [[ ${6:-} == alertmanager ]]; then
         private_ipv4 "$mail_ip"; public_pins=("$mail_ip")
     fi
 elif [[ ${6:-} == wikijs ]]; then
-    [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled && $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
+    [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled ]]
+    if /usr/libexec/p0/site-commission value "$site" qbt-legal >/dev/null 2>&1; then
+        [[ $(wc -l < /usr/share/p0/initializers.tsv) == 52 && $(wc -l < /usr/share/p0/services.list) == 115 ]]
+    else
+        [[ $(sha256sum < /usr/share/p0/site-policy.list) == '75e9b11987d8f5ed97204478aab91243c1de8b2afe0c8c292cec0f50b9b8674d  -' &&
+           $(sha256sum < /usr/share/p0/services.list) == '6c0dc7d881f7560b84ae6ee8369ba8ffe828de5ded85f93100cf42b649fac171  -' &&
+           $(sha256sum < /usr/share/p0/initializers.tsv) == '7c50ed583ffe42e4cec2de5717f8b43e6f89319cded3f33103487539794708b7  -' ]]
+    fi
     for service in wikijs mail; do
         until timeout 5 systemctl is-active --quiet "p0v3-vm-$service.service"; do (( SECONDS < deadline )) || exit 1; sleep 2; done
     done

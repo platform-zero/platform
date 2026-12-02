@@ -201,7 +201,7 @@ object QualifiedCaseExecutor {
             "Scoped browser live admission held"
         }
         require((!filesV4 || ownerOnly) && (!ownerOnly || filesV4 || key in
-            setOf("keycloak--workflow--web--browser", "searxng--workflow--web--browser")))
+            setOf("keycloak--workflow--web--browser", "searxng--workflow--web--browser", "wikijs--workflow--web--browser")))
         val policyFlag = when {
             checkOnly -> "--no-effects"
             filesV4 -> "--fresh-seafile-v4-no-notices"
