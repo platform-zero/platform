@@ -33,7 +33,11 @@ class WitnessStopped(ValueError):
 
 
 def receive(pipe, timeout):
-    msg = pipe.receive(timeout=timeout)
+    try:
+        msg = pipe.receive(timeout=timeout)
+    except Exception:
+        # EOF, timeout, or a malformed child packet. Never expose parser text.
+        raise WitnessStopped('seafile-driver-reply-unavailable') from None
     if set(msg) == {'failureStage'}:
         stage = msg['failureStage']
         if match(r'seafile-(?:driver-refused|identity-(?:mail-(?:session-(?:absent|unbound)|link|not-requested|no-response|issuer-response|confirmation-required|continuation|callback|return|chain)|gateway|account)|admission|(?:owner|reader|anonymous|outsider)-(?:session|gateway|profile(?:-body|-binding|-render|-reply|-close)?)|create|upload|sharing|owner-read|reader-read|outsider-denial)', stage):
@@ -205,7 +209,7 @@ def exchange(pipe, phase, role, p, binding, *, save, anchor, credentials, helper
     seen = set()
     cred_pin = None
     for _ in range(len(required)):
-        msg = pipe.receive(timeout=100)
+        msg = receive(pipe, 100)
         grant = msg.get('grant')
         need(grant in required and grant not in seen and msg['role'] == role and
              set(msg) == ({'role', 'grant', 'seed'} if grant == 'enroll-totp' else {'role', 'grant'}))
@@ -238,7 +242,8 @@ def exchange(pipe, phase, role, p, binding, *, save, anchor, credentials, helper
             value = helper.totp(credentials['seed'], 'sha256')
         pipe.send({'value': value})
     packet = receive(pipe, 120)
-    need(set(packet) == {'role', 'binding', 'bearer'} and packet['role'] == role and packet['binding'] == binding)
+    if not (set(packet) == {'role', 'binding', 'bearer'} and packet['role'] == role and packet['binding'] == binding):
+        raise WitnessStopped('seafile-identity-result-binding')
     return packet['bearer'], cred_pin
 
 
@@ -339,11 +344,20 @@ def run(identity, relay, *, records, p, roots, phase, module, browser, browser_s
                     # Open an empty private INBOX *before* the login that triggers delivery.
                     box = mail.seafile_inbox(roots['mail'], p['mail']['leafDerSha256'].encode('ascii'),
                         c['mailPassword'].encode('ascii'), mailbox=a['login']+'@p0.home.arpa') if first else nullcontext()
-                    with box as receive_mail, relay.driver(identity, script, module, browser, 'identity') as pipe:
-                        bearer, pin = exchange(pipe, phase, role, p, start['actorPin'], helper=helper,
-                            credentials=c, anchor=anchor, save=save if first else None, used_seeds=seeds,
-                            receive_mail=receive_mail)
-                    userinfo(identity, trust, a, bearer)
+                    stage = 'seafile-identity-session-open'
+                    try:
+                        with box as receive_mail, relay.driver(identity, script, module, browser, 'identity') as pipe:
+                            stage = 'seafile-identity-grant-exchange'
+                            bearer, pin = exchange(pipe, phase, role, p, start['actorPin'], helper=helper,
+                                credentials=c, anchor=anchor, save=save if first else None, used_seeds=seeds,
+                                receive_mail=receive_mail)
+                            stage = 'seafile-identity-driver-exit'
+                        stage = 'seafile-identity-userinfo'
+                        userinfo(identity, trust, a, bearer)
+                    except WitnessStopped:
+                        raise
+                    except Exception:
+                        raise WitnessStopped(stage) from None
                     del bearer
                     cred = pin if first else sha(identity.private(fd, role+'-enrolled.json'))
                     pins[role] = save(phase+'-'+role+'.witness.json', actor_witness(start, role, cred))

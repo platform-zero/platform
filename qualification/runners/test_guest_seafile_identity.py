@@ -82,6 +82,16 @@ class Controls(unittest.TestCase):
             sf.receive(Pipe([{'failureStage': stage+'\nprivate'}]), 1)
         self.assertNotIsInstance(refused.exception, sf.WitnessStopped)
 
+    def test_actor_grant_and_final_reply_refusals_are_distinguished_without_a_grant(self):
+        stage = 'seafile-identity-mail-session-unbound'
+        for final, label in [({'failureStage': stage}, stage), (None, 'seafile-driver-reply-unavailable')]:
+            pipe = Pipe([final] if final else [])
+            with self.assertRaisesRegex(sf.WitnessStopped, '^'+label+'$'):
+                sf.exchange(pipe, 'install', 'owner', self.p, sf.projection(self.p), save=lambda *_: self.fail('write'),
+                    anchor=hexval(1), credentials=grants()['owner'], helper=self.helper,
+                    receive_mail=lambda: self.fail('mail'), used_seeds=set())
+            self.assertEqual(len(pipe.sent), 1)  # role binding only
+
     def test_projection_and_disjoint_inputs(self):
         sf.projection(self.p); c = grants(); sf.install_inputs(c)
         c['outsider']['mailPassword'] = c['owner']['temporary']
