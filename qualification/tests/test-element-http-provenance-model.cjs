@@ -24,6 +24,16 @@ test('a direct request and its next hop retain the original committed document',
   assert.equal(correlate(input)[0].redirectFrom,null);
 });
 
+test('the form fixture expressly requires one POST followed by a 303 to GET',()=>{
+  const input=model();
+  input.entryMethod='POST'; input.pauses[0].e.request.method='POST'; input.network[0].request.method='POST';
+  input.network[1].redirectResponse.status=303;
+  assert.equal(correlate(input)[1].redirectFrom,urls[0]);
+  assert.throws(()=>correlate({...input,entryMethod:'GET'}));
+  input.network[1].redirectResponse.status=307;
+  assert.throws(()=>correlate(input));
+});
+
 test('missing, stale and mismatched browser facts do not produce a projection',()=>{
   for (const change of [
     m=>m.pauses.pop(),

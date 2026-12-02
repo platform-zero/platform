@@ -11,10 +11,10 @@ const url = raw => {
   return u;
 };
 
-function correlate({frame, committed, pauses, network}) {
+function correlate({frame, committed, pauses, network, entryMethod = 'GET'}) {
   // All inputs must already come from the one trusted page CDP session. A
   // frame or request ID supplied by application JS is not browser evidence.
-  need(token(frame) && token(committed?.loader) && url(committed.url) &&
+  need(['GET','POST'].includes(entryMethod) && token(frame) && token(committed?.loader) && url(committed.url) &&
        Array.isArray(pauses) && Array.isArray(network) && pauses.length === network.length &&
        pauses.length > 0 && pauses.length <= 8);
   const distinct = new Set();
@@ -28,12 +28,14 @@ function correlate({frame, committed, pauses, network}) {
          n.loaderId === root.loaderId && e.responseStatusCode === undefined && e.responseErrorReason === undefined);
     distinct.add(e.requestId);
     const target = url(e.request.url);
-    need(n.request.url === target.href && n.request.method === 'GET' && e.request.method === 'GET');
+    const method = i ? 'GET' : entryMethod;
+    need(n.request.url === target.href && n.request.method === method && e.request.method === method);
     if (!i) need(e.redirectedRequestId === undefined && n.redirectResponse === undefined);
     else {
       const r = n.redirectResponse;
       need(e.redirectedRequestId === last.requestId && r?.url === last.request.url &&
-           [301,302,303,307,308].includes(r?.status) && !r.fromServiceWorker);
+           (last.request.method === 'POST' ? r.status===303 : [301,302,303,307,308].includes(r?.status)) &&
+           !r.fromServiceWorker);
       const location = Object.entries(r.headers ?? {}).filter(([name]) => name.toLowerCase() === 'location');
       need(location.length === 1 && typeof location[0][1] === 'string' && location[0][1].length <= 2048 &&
            !/[\r\n]/.test(location[0][1]) && new URL(location[0][1], r.url).href === target.href);

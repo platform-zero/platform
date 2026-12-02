@@ -5,7 +5,7 @@ umask 077
 ulimit -c 0
 [[ ( $# == 3 || $# == 4 ) && $EUID != 0 ]]
 case ${4:-document} in
-    document) script=element-document-provenance.cjs ;;
+    document|form-redirect) script=element-document-provenance.cjs ;;
     native-upgrade) script=browser-native-upgrade-observation.cjs ;;
     *) exit 2 ;;
 esac
@@ -22,5 +22,5 @@ timeout -k 5s 40s unshare -Urnmpf --mount-proc --kill-child --propagation privat
     mount --bind "$1/tmp" /tmp
     mount --bind "$1/run" /run
     exec unshare -U --map-user=1000 --map-group=1000 setpriv --no-new-privs -- \
-        env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME=/tmp TMPDIR=/tmp node "$2/$5" "$4" "$3"
-' -- "$work" "$here" "$2" "$3" "$script"
+        env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME=/tmp TMPDIR=/tmp node "$2/$5" "$4" "$3" "$6"
+' -- "$work" "$here" "$2" "$3" "$script" "${4:-document}"
