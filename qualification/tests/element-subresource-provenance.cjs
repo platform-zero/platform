@@ -3,6 +3,7 @@
 // namespace. Not a substitute for child-frame, service worker or Upgrade gating.
 const assert=require('node:assert/strict'), http=require('node:http');
 const {chromium}=require(process.argv[2]);
+const {directRead}=require('./element-direct-read-model.cjs');
 const listen=server=>new Promise((yes,no)=>server.once('error',no).listen(0,'127.0.0.1',()=>yes('http://127.0.0.1:'+server.address().port)));
 const close=server=>new Promise(ok=>server.close(()=>ok()));
 let step='startup', failedCheck='none';
@@ -13,13 +14,13 @@ const check=(label,ok)=>{if(!ok){failedCheck=label;throw Error('check refused');
     const hits=[];
     try {
         const a=await listen(home), b=await listen(other), homeURL=a+'/home', location=homeURL+'#fixture-view';
-        const plans=[{path:a+'/fixture-xhr',label:'/fixture-xhr',type:'XHR',pauseType:'XHR',value:'fixture-xhr'},
-            {path:b+'/fixture-fetch',label:'/fixture-fetch',type:'Fetch',pauseType:'XHR',value:'fixture-fetch'}];
+        const plans=[{url:a+'/fixture-xhr',label:'/fixture-xhr',type:'XHR',value:'fixture-xhr'},
+            {url:b+'/fixture-fetch',label:'/fixture-fetch',type:'Fetch',value:'fixture-fetch'}];
         function handle(q,r,origin) {
             if(origin===a && q.url==='/home') {
                 r.writeHead(200,{'Content-Type':'text/html'}).end('<a href="#fixture-view">View</a>');return;
             }
-            const plan=plans.find(p=>p.path===origin+q.url);
+            const plan=plans.find(p=>p.url===origin+q.url);
             if(!plan||q.method!=='GET'){r.writeHead(404).end();return;}
             hits.push(q.url);
             const headers=origin===b?{'Access-Control-Allow-Origin':a}:{};
@@ -42,6 +43,7 @@ const check=(label,ok)=>{if(!ok){failedCheck=label;throw Error('check refused');
         await page.getByRole('link',{name:'View',exact:true}).click({timeout:8000});
         await page.waitForURL(location,{timeout:8000});assert.equal(view,location);assert.equal(committed,original);
         const paused=[], network=[], observed=[];
+        const snapshot=()=>({frame,...committed,location:view});
         const refuse=id=>cdp.send('Fetch.failRequest',{requestId:id,errorReason:'BlockedByClient'}).catch(()=>{});
         async function consider() {
             const i=observed.length, p=paused[i];
@@ -49,41 +51,32 @@ const check=(label,ok)=>{if(!ok){failedCheck=label;throw Error('check refused');
             const e=p.event;
             try {
                 const plan=plans[i];
-                check('paused identity',plan && e.networkId && e.frameId===frame && p.committed===original);
-                check('paused target',e.request.url===plan.path);
-                const pauseType=['XHR','Fetch','Other','Preflight'].includes(e.resourceType)?e.resourceType:'unexpected';
-                check('paused type '+pauseType,pauseType===plan.pauseType);
-                check('paused request stage',e.redirectedRequestId===undefined && e.responseStatusCode===undefined);
-                const matches=network.filter(n=>n.requestId===e.networkId && n.frameId===frame && n.type===plan.type &&
-                    n.request.url===plan.path && n.request.method==='GET');
-                if(!matches.length)return;
-                check('paired observation count',matches.length===1);
-                const [n]=matches;
-                check('direct read',e.request.method==='GET' && n.redirectResponse===undefined);
-                check('initiator type',n.initiator.type==='script');check('committed loader',n.loaderId===original.loader);
-                check('document URL',n.documentURL===homeURL);
-                check('fresh location',committed===original && view===location && p.view===view);
+                check('fresh location',committed===original && view===location);
+                let facts;
+                try {facts=directRead({expected:plan,snapshot:p.snapshot,current:snapshot(),pause:e,network});}
+                catch {check('direct read projection',false);}
+                if(!facts)return;
                 check('no early forward',hits.length===i && hits.every((h,j)=>h===plans[j].label));
-                observed.push(n.type);
+                observed.push(facts.type);
                 await cdp.send('Fetch.continueRequest',{requestId:e.requestId});
             } catch {refusal=true;await refuse(e.requestId);}
         }
-        cdp.on('Network.requestWillBeSent',e=>{if(plans.some(p=>p.path===e.request.url)) {network.push(e);void consider();}});
+        cdp.on('Network.requestWillBeSent',e=>{network.push(e);void consider();});
         cdp.on('Fetch.requestPaused',e=>{
             if(refusal||paused.length>=plans.length){refusal=true;void refuse(e.requestId);return;}
-            paused.push({event:e,committed,view});void consider();
+            paused.push({event:e,snapshot:snapshot()});void consider();
         });
         await cdp.send('Fetch.enable',{patterns:[{urlPattern:'http://127.0.0.1:*/fixture-*',requestStage:'Request'}]});
         step='XHR';
         const xhr=await page.evaluate(url=>new Promise((ok,no)=>{
             const r=new XMLHttpRequest();r.open('GET',url);r.timeout=5000;
             r.onload=()=>r.status===200?ok(r.responseText):no(Error());r.onerror=r.ontimeout=()=>no(Error());r.send();
-        }),plans[0].path);
+        }),plans[0].url);
         step='Fetch';
         const fetched=await page.evaluate(async url=>{
             const r=await fetch(url,{redirect:'error',credentials:'omit',signal:AbortSignal.timeout(5000)});
             if(!r.ok)throw Error();return r.text();
-        },plans[1].path);
+        },plans[1].url);
         assert.deepEqual([xhr,fetched],plans.map(p=>p.value));
         assert.equal(refusal,false);assert.deepEqual(observed,['XHR','Fetch']);assert.deepEqual(hits,plans.map(p=>p.label));
         console.log('PASS: synthetic XHR and Fetch pair to the committed URL/loader before forwarding; Fetch pauses label both XHR');

@@ -40,7 +40,8 @@ done
 node --test --test-concurrency=1 --test-reporter=tap \
   "$r"/test_guest_{alertmanager,donetick_tasks,element_chat,erpnext,firefly,forgejo,grafana,homeassistant,jupyterhub,jupyterhub_kernel,ntfy,onlyoffice,onlyoffice_phase,prometheus_history,prometheus_phase,qbittorrent,seafile,seafile_identity}.cjs \
   "$t"/test_{guest_mas_account,guest_sogo,mastodon_composer}.cjs \
-  "$t"/test-element-first-use-boundary.cjs "$t"/test-element-http-provenance-model.cjs "$t"/test-element-mail-navigation-model.cjs \
+  "$t"/test-element-first-use-boundary.cjs "$t"/test-element-http-provenance-model.cjs \
+  "$t"/test-element-mail-navigation-model.cjs "$t"/test-element-direct-read-model.cjs \
   qualification/scripts/test_guest_planka.cjs
 OFFLINE
 printf 'Consolidated browser source regression OK: %s (offline only)\n' "$rev"
