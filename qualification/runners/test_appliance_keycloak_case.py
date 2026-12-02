@@ -120,6 +120,8 @@ class ApplianceBrowser(unittest.TestCase):
         self.assertEqual(label(b'seafile-identity-mail-continuation\n'),'seafile-mail-continuation')
         self.assertEqual(label(b'seafile-identity-mail-confirmation-required\n'),'seafile-mail-confirmation-required')
         self.assertEqual(label(b'seafile-identity-mail-confirmation-required\nprivate'),'seafile-incomplete')
+        for suffix in ('absent', 'unbound'):
+            self.assertEqual(label(f'seafile-identity-mail-session-{suffix}\n'.encode()), f'seafile-mail-session-{suffix}')
         self.assertEqual(label(b'seafile-identity-mail-return\nprivate'),'seafile-incomplete')
 
     def test_search_callback_failure_is_bounded_and_not_an_authorization_pass(self):

@@ -274,7 +274,7 @@ def failure_kind(root, phase, read_private, *, search=False, seafile=False):
             raw = read_private(root / 'vm/seafile' / (name + '.failure-stage'))
         except (OSError, RuntimeError, ValueError):
             return 'lifecycle-incomplete'
-        stages = ('mail-receive','mail-link','mail-not-requested','mail-no-response','mail-issuer-response',
+        stages = ('mail-receive','mail-session-absent','mail-session-unbound','mail-link','mail-not-requested','mail-no-response','mail-issuer-response',
                   'mail-confirmation-required','mail-continuation','mail-callback','mail-return','mail-chain','gateway','account')
         return {f'seafile-identity-{s}\n'.encode('ascii'):f'seafile-{s}' for s in stages}.get(raw,'seafile-incomplete')
     if search:

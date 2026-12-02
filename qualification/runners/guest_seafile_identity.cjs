@@ -1,6 +1,7 @@
 'use strict';
 // Separate pre-file witness. No native password, library route, account UI role,
 // stored browser state, generic URL, or second login in the readback client.
+const {createHash} = require('node:crypto');
 const {fresh, nativeSubmit, parsed, one, need, cleanURL} = require('./guest_multi_origin.cjs');
 const {authn, accountSSO} = require('./guest_searxng.cjs');
 const C = require('./guest_seafile_contract.cjs');
@@ -8,6 +9,7 @@ const ui = require('./guest_seafile_ui.cjs');
 const {origins} = require('./guest_seafile_phase.cjs');
 const issuer = C.AUTH + '/realms/p0v3', oidc = issuer + '/protocol/openid-connect/';
 const account = issuer + '/account/', required = issuer + '/login-actions/required-action';
+const mailAction = issuer + '/login-actions/action-token';
 const actions = ['UPDATE_PASSWORD','CONFIGURE_TOTP'], verify = 'VERIFY_EMAIL';
 const witnessStep = async (label, f) => { try { return await f(); } catch { throw new Error(label); } };
 const bounded = v => typeof v === 'string' && /^[A-Za-z0-9._~+/=-]{1,4096}$/.test(v);
@@ -40,10 +42,12 @@ function enrollment() {
       // The admitted host mail parser has already checked the unique message,
       // From/To and original subject/email claims. Keycloak authenticates the token.
       const u = parsed(url), q = u.searchParams;
-      need(spent.size === 2 && !link && !redeemed && url.length < 8192 && u.origin + u.pathname === issuer+'/login-actions/action-token' &&
-        one(q,'client_id','p0v3-edge') && (!q.has('tab_id') || one(q,'tab_id',tab)) &&
+      // The stock 26.8.1 mail builder emits the original tab, not an execution override.
+      need(spent.size === 2 && !link && !redeemed && url.length < 8192 && u.origin + u.pathname === mailAction &&
+        one(q,'client_id','p0v3-edge') && one(q,'tab_id',tab) &&
         q.getAll('key').length === 1 && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(q.get('key')) &&
-        [...q.keys()].every(k=>['key','client_id','tab_id','client_data','execution'].includes(k) && q.getAll(k).length===1));
+        [...q.keys()].every(k=>['key','client_id','tab_id','client_data'].includes(k) && q.getAll(k).length===1) &&
+        (!q.has('client_data') || bounded(q.get('client_data'))));
       link = url;
     },
     redeemed: () => redeemed,
@@ -112,6 +116,34 @@ async function observeMailReturn(page, gate, setup, link, finish) {
   finally { page.off('request', onRequest); page.off('response', onResponse); }
 }
 
+// Read only the cookie scoped to the issuer action path from the current
+// browser context. This proves browser continuity, not issuer token/session
+// acceptance. The short-lived pin stays in this closure, never in a receipt.
+async function guardOriginalMailSession(page, doc) {
+  async function sample() {
+    try {
+      const u = parsed(doc);
+      need(page.url() === doc && u.origin + u.pathname === required);
+      const cookies = await page.context().cookies(mailAction);
+      need(page.url() === doc);
+      const candidates = cookies.filter(c => c.name === 'AUTH_SESSION_ID');
+      if (!candidates.length) return null;
+      const [c] = candidates;
+      need(candidates.length === 1 && c.domain === new URL(C.AUTH).hostname && c.path === '/realms/p0v3/' &&
+        c.httpOnly === true && c.secure === true && c.sameSite === 'None' && typeof c.value === 'string' &&
+        c.value.length > 0 && c.value.length <= 4096);
+      return createHash('sha256').update(c.value).digest('hex');
+    } catch { throw Error('seafile-identity-mail-session-unbound'); }
+  }
+  const before = await sample();
+  if (before === null) throw Error('seafile-identity-mail-session-absent');
+  return async () => {
+    const now = await sample();
+    if (now === null) throw Error('seafile-identity-mail-session-absent');
+    if (now !== before) throw Error('seafile-identity-mail-session-unbound');
+  };
+}
+
 async function firstLogin(page, gate, setup, actor, grant) {
   const initial=await ui.loginScreen(page,C.LOGIN);
   const password = await grant('temporary-password'); need(C.hex(password));
@@ -147,7 +179,11 @@ async function firstLogin(page, gate, setup, actor, grant) {
     const at = text.indexOf(phrase);
     return at >= 0 && /^(?:[.,;]?(?:\s|$))/.test(text.slice(at+phrase.length));
   }));
+  const doc = page.url();
+  need(setup.matches(doc,verify));
+  const recheck = await guardOriginalMailSession(page,doc);
   const url = await grant('redeem-mail');
+  await recheck();
   await witnessStep('seafile-identity-mail-link', () => setup.link(url));
   const cb = await observeMailReturn(page,gate,setup,url, () =>
     ui.edgeReturn(page,gate,()=>page.goto(url,{waitUntil:'domcontentloaded'})));
@@ -215,4 +251,4 @@ async function witness(browser, packet, grant) {
   need(browser.contexts().length===0);
   return {role,binding,bearer}; // private host pipe ONLY
 }
-module.exports = {witness,enrollment,consoleReadback,observeMailReturn};
+module.exports = {witness,enrollment,consoleReadback,observeMailReturn,guardOriginalMailSession};

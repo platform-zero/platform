@@ -3,7 +3,7 @@
 const test = require('node:test'), a = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const {EventEmitter}=require('node:events');
-const {enrollment,consoleReadback,observeMailReturn} = require('./guest_seafile_identity.cjs');
+const {enrollment,consoleReadback,observeMailReturn,guardOriginalMailSession} = require('./guest_seafile_identity.cjs');
 const C = require('./guest_seafile_contract.cjs');
 const issuer = C.AUTH+'/realms/p0v3', oidc = issuer+'/protocol/openid-connect/', account = issuer+'/account/';
 const req = (path,fields) => path+'?'+new URLSearchParams(fields);
@@ -34,7 +34,8 @@ test('both realm action orders; same original tab and exact single-use link befo
       setup.arm(url,exec); a.ok(p(url,'POST')); a.throws(()=>setup.arm(url,exec));
     }
     a.ok(p(verify)); a.equal(p(verify),false); a.equal(p(verify+'&resend=true'),false);
-    for (const bad of [token.replace('edge','wiki'),token.replace('tab_id=tab','tab_id=other'),token+'&key=two',
+    for (const bad of [token.replace('edge','wiki'),token.replace('tab_id=tab','tab_id=other'),token.replace('&tab_id=tab',''),
+      token+'&tab_id=tab',token+'&key=two',token+'&execution=VERIFY_EMAIL',token+'&client_data=',token+'&auth_session_id=fixture',
       token+'&redirect_uri='+C.FILES,token.replace(C.AUTH,C.EDGE)]) a.throws(()=>setup.link(bad));
     a.equal(p(callback),false); a.equal(p(token),false); setup.link(token); a.ok(p(token)); a.equal(p(token),false);
     const finish = req(issuer+'/login-actions/required-action',{client_id:'p0v3-edge',tab_id:'tab',client_data:'data'});
@@ -46,6 +47,28 @@ test('both realm action orders; same original tab and exact single-use link befo
     g.checked(actor,202,{user:['subject'],'preferred-username':['reader'],email:[actor.email],groups:['files-web']});
     g.identityBound(); a.throws(()=>g.nativeForm(C.LOGIN)); a.equal(p(C.LOGIN),false);
   }
+});
+
+test('original issuer cookie is scoped to the action path and rechecked without exporting data',async()=>{
+  const cookie={name:'AUTH_SESSION_ID',value:'fixture-cookie',domain:new URL(C.AUTH).hostname,path:'/realms/p0v3/',
+    httpOnly:true,secure:true,sameSite:'None'};
+  let rows=[cookie],current=verify,move=false;
+  const context={cookies:async url=>{a.equal(url,issuer+'/login-actions/action-token');if(move)current=account;return rows;}};
+  const page={url:()=>current,context:()=>context};
+  const arm=await guardOriginalMailSession(page,verify);
+  a.equal(await arm(),undefined);
+  rows=[];
+  await a.rejects(arm(),{message:'seafile-identity-mail-session-absent'});
+  await a.rejects(guardOriginalMailSession(page,verify),{message:'seafile-identity-mail-session-absent'});
+  for(const invalid of [[cookie,cookie],[{...cookie,path:'/'}],[{...cookie,secure:false}],
+    [{...cookie,domain:'.'+cookie.domain}],[{...cookie,httpOnly:false}],[{...cookie,sameSite:'Lax'}]]) {
+    rows=invalid;
+    await a.rejects(guardOriginalMailSession(page,verify),{message:'seafile-identity-mail-session-unbound'});
+  }
+  rows=[{...cookie,value:'substituted-fixture-cookie'}];
+  await a.rejects(arm(),{message:'seafile-identity-mail-session-unbound'});
+  rows=[cookie];move=true;
+  await a.rejects(arm(),{message:'seafile-identity-mail-session-unbound'});
 });
 
 test('recovery cannot arm enrollment, get verification or spend a mail token',()=>{
