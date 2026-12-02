@@ -77,6 +77,20 @@ class Test(unittest.TestCase):
                 original=pin
             self.assertEqual(ext.calls.count('identity'),6);self.assertEqual(ext.calls.count('journey'),3);self.assertEqual(ext.calls.count('mailbox'),2)
             self.assertEqual(h.sha(h.read(root/'reader/source-oracle.json')),original)
+            # Check the separate host verifier, not the JS writer or its own
+            # validation. Substituting the intent alone must defeat readback.
+            journal=root/'reader/ntfy-publish.intent'; saved=h.read(journal); fields=json.loads(saved)
+            changes=[json.dumps(fields|{key:value},separators=(',',':')).encode('ascii') for key,value in (
+                ('bodySha256','f'*64),('installIntentSha256','f'*64),('rosterSha256','f'*64),
+                ('topic','unrelated'),('phase','restore'),('operation','POST_AGAIN'),('schemaVersion',True))]
+            changes.extend((saved+b'\n', saved.replace(b'"operation":"POST_ONCE",',b'"operation":"POST_ONCE","operation":"POST_ONCE",')))
+            for changed in changes:
+                journal.write_bytes(changed)
+                with self.assertRaisesRegex(ValueError,'^ntfy-host-refused$'):h.checks(root,'restore',outer)
+            journal.unlink()
+            with self.assertRaises(FileNotFoundError):h.checks(root,'restore',outer)
+            h.save(journal,saved)
+            self.assertEqual(h.checks(root,'restore',outer),original)
 
 
 if __name__=='__main__':unittest.main()

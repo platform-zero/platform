@@ -77,6 +77,16 @@ def actors_digest(site,actors):
     return sha(raw([site,*[[r,actors[r]['subject'],actors[r]['login'],actors[r]['email']] for r in ROLES]]))
 
 
+def check_publish_intent(reader, site, install_intent, roster, message):
+    # Independently reproduce the JS writer's fixed ASCII record. No output or
+    # recovery action: this only binds the original journal to the saved event.
+    expected = dict(schemaVersion=1, case='ntfy--workflow--web--browser', phase='install',
+                    operation='POST_ONCE', installIntentSha256=install_intent, siteId=site,
+                    rosterSha256=roster, host=HOSTS[-1], topic='webservices-alerts',
+                    bodySha256=sha(message.encode('ascii')))
+    need(read(reader/'ntfy-publish.intent') == json.dumps(expected, separators=(',', ':')).encode('ascii'))
+
+
 def checks(root,phase,outer):
     first=json.loads(read(root/'install.result'));data=json.loads(read(root/(phase+'.result')));pin0=sha(read(root/'reader/source-oracle.json'))
     need(data['source']==first['source']==pin0 and data['phase']==phase and data['outer']==outer and data['site']==sha(read(root.parent/'site-custody.json')) and data['ui']==sha(read(root/'reader'/(phase+'.witness.json'))))
@@ -91,8 +101,13 @@ def checks(root,phase,outer):
     lane=read(root/'reader'/(phase+'.intent.json'));w=json.loads(read(root/'reader'/(phase+'.witness.json')));o=json.loads(read(root/'reader/source-oracle.json'));e=o['original']
     need(w['intentSha256']==sha(lane) and w['observedOracleSha256']==pin0 and w['phase']==phase and w['subscriber']=='shipped-reader-original-event' and w['nonsubscriber']=='verified-native-person-topic-403' and w['anonymous']=='empty-edge-401')
     need(e['topic']=='webservices-alerts' and e['event']=='message' and re.fullmatch('[A-Za-z0-9]{12}',e['id']) and re.fullmatch(r'Private handover notice \[ntfy-[a-f0-9]{32}\]',e['message']) and e['expires']-e['time']==604800 and e['time']-60<=w['observedAt']<e['expires'])
-    native=base['endpoints'][HOSTS[-1]];need(o['siteId']==base['site'] and o['readerRouteSha256']==base['route'] and o['nativeCaSha256']==native['caSha256'] and o['nativeLeafSha256']==native['leafDerSha256'] and o['installIntentSha256']==json.loads(read(root/'install.intent'))[2] and o['rosterSha256']==sha(raw([data['site'],*[sha(read(root/('install-'+r+'.issuer'))) for r in ROLES]])))
+    native=base['endpoints'][HOSTS[-1]]
+    install_intent=json.loads(read(root/'install.intent'))[2]
+    install_roster=sha(raw([data['site'],*[sha(read(root/('install-'+r+'.issuer'))) for r in ROLES]]))
+    need(o['siteId']==base['site'] and o['readerRouteSha256']==base['route'] and o['nativeCaSha256']==native['caSha256'] and
+         o['nativeLeafSha256']==native['leafDerSha256'] and o['installIntentSha256']==install_intent and o['rosterSha256']==install_roster)
     need(all(o[r+'TokenSha256']==base['pins'][n] for r,n in zip(ROLES,NATIVE)))
+    check_publish_intent(root/'reader',base['site'],install_intent,install_roster,e['message'])
     return pin0
 
 
