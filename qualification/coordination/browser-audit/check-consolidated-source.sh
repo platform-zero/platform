@@ -42,7 +42,7 @@ node --test --test-concurrency=1 --test-reporter=tap \
   "$t"/test_{guest_mas_account,guest_sogo,mastodon_composer}.cjs \
   "$t"/test-element-first-use-boundary.cjs "$t"/test-element-http-provenance-model.cjs \
   "$t"/test-element-mail-navigation-model.cjs "$t"/test-element-direct-read-model.cjs \
-  "$t"/test-element-preflight-model.cjs \
+  "$t"/test-element-preflight-model.cjs "$t"/test-jupyterhub-oauth-denial-model.cjs \
   qualification/scripts/test_guest_planka.cjs
 OFFLINE
 printf 'Consolidated browser source regression OK: %s (offline only)\n' "$rev"
