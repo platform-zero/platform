@@ -1,0 +1,21 @@
+#!/bin/bash
+# Run the ordinary navigation control on loopback only; no media, fixture site, or key store.
+set -euo pipefail
+umask 077
+ulimit -c 0
+[[ $# == 3 && $EUID != 0 ]]
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+[[ $1 == /* && $2 == /* && $3 == /* ]]
+[[ $(sha256sum < "$2") == '8f75d56e13d6c6f0c745349e11b1a93939c1a7049d6a7ec858f9a5b674af2764  -' ]]
+[[ $(sha256sum < "$3/../playwright-core/lib/server/chromium/crNetworkManager.js") == 'ad55830a87387450440a4b372ae6a93a6c91c089ccc1e72ffeb298662dddb744  -' ]]
+work=$(mktemp -d -- "$1/element-http-provenance.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+mkdir -m0700 "$work/tmp" "$work/run"
+timeout -k 5s 40s unshare -Urnmpf --mount-proc --kill-child --propagation private /bin/bash -eu -c '
+    ip link set lo up
+    [[ $(ip -o link show | wc -l) == 1 && -z $(ip route show) ]]
+    mount --bind "$1/tmp" /tmp
+    mount --bind "$1/run" /run
+    exec unshare -U --map-user=1000 --map-group=1000 setpriv --no-new-privs -- \
+        env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME=/tmp TMPDIR=/tmp node "$2/element-document-provenance.cjs" "$4" "$3"
+' -- "$work" "$here" "$2" "$3"
