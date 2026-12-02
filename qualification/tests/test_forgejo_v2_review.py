@@ -122,6 +122,8 @@ class Review(unittest.TestCase):
                     doc['execute'].__globals__['PW_TREE'] = doc['playwright_tree'](pw)
                     if service == 'sogo':
                         doc['execute'].__globals__['SOGO_REVIEW_IMAGE'] = sha(b'fixture')
+                    if service == 'prometheus':
+                        doc['execute'].__globals__['PROMETHEUS_REVIEW_IMAGE'] = sha(b'fixture')
                     if service == 'grafana':
                         doc['execute'].__globals__['GRAFANA_REVIEW_IMAGE'] = sha(b'fixture')
                     if service == 'matrix-authentication-service':
@@ -163,14 +165,15 @@ class Review(unittest.TestCase):
                                    ('--execute-appliance-browser', '--accept-disposable-qbt-notice'),
                                    ('--check-appliance-browser', '--accept-disposable-qbt-notice')):
                     with self.assertRaises(ValueError): entry([mode, *args, flag])
-                if service in ('sogo','grafana','matrix-authentication-service','element'):
+                if service in ('sogo','prometheus','grafana','matrix-authentication-service','element'):
                     # An immutable, self-consistently hashed but non-candidate medium is not enough.
                     image.chmod(0o600); image.write_bytes(b'foreign'); image.chmod(0o400)
                     foreign = [*args]; foreign[4] = sha(b'foreign')
                     with contextlib.redirect_stderr(io.StringIO()) as refusal:
                         with self.assertRaises(ValueError):
                             entry(['--check-appliance-browser', *foreign, '--no-effects'])
-                    expected = {'sogo':'SOGO1 offline review image','grafana':'Grafana roster review image','matrix-authentication-service':'MAS1 offline review image',
+                    expected = {'sogo':'SOGO1 offline review image','prometheus':'Prometheus history offline review image',
+                                'grafana':'Grafana roster review image','matrix-authentication-service':'MAS1 offline review image',
                                 'element':'ELEMENT1 offline review image'}[service]
                     self.assertIn(expected, refusal.getvalue())
                     image.chmod(0o600); image.write_bytes(b'fixture'); image.chmod(0o400)

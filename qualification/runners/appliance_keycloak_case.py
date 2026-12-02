@@ -38,6 +38,7 @@ FORGEJO = 'forgejo--workflow--web--browser'
 SOGO = 'sogo--workflow--web--browser'
 SOGO_REVIEW_IMAGE = 'e0a3b9a7ea5b7afd1a6fd8fd062b92209c1c4ef095ac5051a07fa08a82be616a'  # offline only
 PROMETHEUS = 'prometheus--workflow--web--browser'
+PROMETHEUS_REVIEW_IMAGE = 'b5da127dd6ae5e3345b0dc889f1292a1129d7ecb2c76cc5291f29f857f811f7e'  # offline only
 GRAFANA = 'grafana--workflow--web--browser'
 QBT = 'qbittorrent--workflow--web--browser'
 ERP = 'erpnext--workflow--web--browser'
@@ -343,6 +344,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         admission(check_only, scoped_review + ' live admission held pending exact-image and phase review')
     if binding['case'] == SOGO:
         admission(binding['imageSha256'] == SOGO_REVIEW_IMAGE, 'SOGO1 offline review image')
+    if binding['case'] == PROMETHEUS:
+        admission(binding['imageSha256'] == PROMETHEUS_REVIEW_IMAGE, 'Prometheus history offline review image')
     if binding['case'] == GRAFANA:
         admission(binding['imageSha256'] == GRAFANA_REVIEW_IMAGE, 'Grafana roster review image')
     if binding['case'] == MAS:
