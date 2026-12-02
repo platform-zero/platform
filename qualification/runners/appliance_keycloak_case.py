@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': '2ba42019c4d375d3051d5bb652a1e58a4e504ec032b0fdc32a8f9c3995472cdb',
-    'test-private-browser-transport.py': '9739ab6830fc038ab372e9c0ef50e7ed0736d278774238e157809fb017fa56a9',
+    'test-private-browser-transport.py': '838f1d068475b647d585c7fe110340ee8052fa089da5d266a99936fbbc24d590',
     'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
     'ovmf_test.py': '11c81d56d8f38354e298b70775a117ecbcf109ffd5075b01ba35a94e35bbeb20',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',

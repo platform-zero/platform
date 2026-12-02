@@ -25,6 +25,12 @@ HERE=Path(__file__).resolve().parent; Q=HERE.parent; KEY='ntfy--workflow--web--b
 
 class V2(unittest.TestCase):
     def test_v2(self):
+        self.exercise_v2()
+
+    def test_stopped_source_change_refuses_before_restore_boot(self):
+        self.exercise_v2(changed_source=True)
+
+    def exercise_v2(self, *, changed_source=False):
         os.umask(0o077)
         with tempfile.TemporaryDirectory(dir='/var/tmp',prefix='ntfy-source-') as tmp:
             d=Path(tmp);root=d/'case';pw=d/'node_modules/playwright';browser=d/'model';image=d/'inventory';notice=d/'policy'
@@ -76,7 +82,14 @@ class V2(unittest.TestCase):
                         self.assertEqual(location,store)
                         self.assertEqual(bind,json.loads((root/'vm/recovery-binding.json').read_bytes()))
                         self.assertTrue((store/SID/'identity.agekey').is_file())
-                        restored=w/'restored.raw';shutil.copyfile(s,restored);return restored,glob['file_identity'](s),glob['digest'](s)
+                        restored=w/'restored.raw';shutil.copyfile(s,restored)
+                        cut=glob['file_identity'](s),glob['digest'](s)
+                        if changed_source:
+                            # Model an out-of-band change after the copy's final
+                            # check, but before the lifecycle takes its fence.
+                            st=s.stat();os.utime(s,ns=(st.st_atime_ns,st.st_mtime_ns+1_000_000_000))
+                            self.assertNotEqual(glob['file_identity'](s),cut[0])
+                        return (restored,*cut)
                     glob['run_phase']=boot;glob['cold_copy']=copy_disk
                     def immutable_policy(selected, scratch):
                         self.assertEqual(selected,image)
@@ -98,7 +111,17 @@ class V2(unittest.TestCase):
                     entry(['--execute-appliance-browser',*args,'--use-original-ntfy1-policy'])
                 self.assertFalse(root.exists());self.assertFalse(list(store.iterdir()))
                 with patch.dict(os.environ,{'P0_SITE_RECOVERY_STORE':str(store)}):
-                    entry(['--execute-appliance-browser',*args,'--use-original-ntfy1-policy'])
+                    command=['--execute-appliance-browser',*args,'--use-original-ntfy1-policy']
+                    if changed_source:
+                        with self.assertRaisesRegex(Exception,'ntfy stopped source changed before restore boot'):
+                            entry(command)
+                    else:entry(command)
+            if changed_source:
+                self.assertEqual(calls,['first-use','reboot'])
+                self.assertEqual(json.loads(h.read(root/'stopped.json'))['phase'],'restore')
+                for f in ('restore-result.json','vm/restore/verified.json','vm/ntfy/restore.intent'):
+                    self.assertFalse((root/f).exists())
+                return
             binding_pin=h.sha(h.read(root/'recovery-binding.json'))
             for name in ('first-use','reboot','restore'):
                 self.assertEqual(json.loads(h.read(root/(name+'-intent.json')))['recoveryBindingSha256'],binding_pin)

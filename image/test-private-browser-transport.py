@@ -1278,6 +1278,11 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             with fence as restored:
                 if qb and phase=='restore':
                     disk,source_id,source_hash=restored
+                if ntfy and phase=='restore':
+                    # cold_copy validated these bytes before releasing its own
+                    # leases. Refuse a changed source before boot, under the
+                    # live restore fence, rather than after releasing grants.
+                    require(file_identity(source)==source_id, 'ntfy stopped source changed before restore boot')
                 if scoped_recovery:
                     check_service_originals(index)  # cold copy may have taken time; no credentials released yet
                 if metrics:
