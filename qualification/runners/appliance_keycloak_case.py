@@ -260,8 +260,17 @@ class Case:
         self.pending = None
 
 
-def failure_kind(root, phase, read_private, *, search=False):
+def failure_kind(root, phase, read_private, *, search=False, seafile=False):
     # The fixture is protected. Do not copy a stage string, HTTP body, URL or exception into case evidence.
+    if seafile:
+        name = 'install' if phase == 'first-use' else phase
+        try:
+            raw = read_private(root / 'vm/seafile' / (name + '.failure-stage'))
+        except (OSError, RuntimeError, ValueError):
+            return 'lifecycle-incomplete'
+        stages = ('mail-receive','mail-link','mail-not-requested','mail-no-response','mail-issuer-response',
+                  'mail-continuation','mail-callback','mail-return','mail-chain','gateway','account')
+        return {f'seafile-identity-{s}\n'.encode('ascii'):f'seafile-{s}' for s in stages}.get(raw,'seafile-incomplete')
     if search:
         name = 'install' if phase == 'first-use' else phase
         try:
@@ -461,7 +470,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         elif isinstance(error, tr['InitializerSettlementTimeout']):
             reason = 'initializer-settlement-timeout'
         else:
-            reason = failure_kind(root, phase, tr['private_read'], search=search)
+            reason = failure_kind(root, phase, tr['private_read'], search=search, seafile=seafile)
         case.publish('stopped.json', {'invocationId': case.id, 'phase': phase, 'reason': reason})
         print(f'Scoped appliance browser stopped: {phase}, {reason}; do not replay.', file=sys.stderr)
         raise

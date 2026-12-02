@@ -68,6 +68,35 @@ function enrollment() {
   };
 }
 
+// Observe only the requests made by the existing one-use flow. The labels
+// describe progress, not token acceptance. Do not retain URLs or responses.
+async function observeMailReturn(page, gate, setup, link, finish) {
+  let stage = 'mail-not-requested';
+  const positions = ['mail-not-requested','mail-no-response','mail-issuer-response',
+                     'mail-continuation','mail-callback','mail-return'];
+  const advance = next => { if (positions.indexOf(next) > positions.indexOf(stage)) stage = next; };
+  const main = r => r?.method() === 'GET' && r.isNavigationRequest() && r.frame() === page.mainFrame();
+  const direct = r => main(r) && r.url() === link && !r.redirectedFrom();
+  const continuation = r => main(r) && direct(r.redirectedFrom()) && setup.continuation(r.url());
+  const callback = r => main(r) && gate.callback(parsed(r.url())) &&
+    (direct(r.redirectedFrom()) || continuation(r.redirectedFrom()));
+  const onRequest = r => { try { if (direct(r)) advance('mail-no-response'); } catch {} };
+  const onResponse = reply => {
+    try {
+      const r = reply.request();
+      if (reply.fromServiceWorker()) return;
+      if (direct(r)) advance('mail-issuer-response');
+      else if (continuation(r)) advance('mail-continuation');
+      else if (callback(r)) advance('mail-callback');
+      else if (main(r) && r.url() === C.LOGIN && callback(r.redirectedFrom())) advance('mail-return');
+    } catch { /* ignored, never diagnostic evidence */ }
+  };
+  page.on('request', onRequest); page.on('response', onResponse);
+  try { return await finish(); }
+  catch { throw new Error('seafile-identity-' + stage); }
+  finally { page.off('request', onRequest); page.off('response', onResponse); }
+}
+
 async function firstLogin(page, gate, setup, actor, grant) {
   const initial=await ui.loginScreen(page,C.LOGIN);
   const password = await grant('temporary-password'); need(C.hex(password));
@@ -105,7 +134,7 @@ async function firstLogin(page, gate, setup, actor, grant) {
   }));
   const url = await grant('redeem-mail');
   await witnessStep('seafile-identity-mail-link', () => setup.link(url));
-  const cb = await witnessStep('seafile-identity-mail-return', () =>
+  const cb = await observeMailReturn(page,gate,setup,url, () =>
     ui.edgeReturn(page,gate,()=>page.goto(url,{waitUntil:'domcontentloaded'})));
   // 26.8.1 may redirect through required-action with no execution after
   // consuming the link. This is a one-shot same-tab finish, never a resend.
@@ -171,4 +200,4 @@ async function witness(browser, packet, grant) {
   need(browser.contexts().length===0);
   return {role,binding,bearer}; // private host pipe ONLY
 }
-module.exports = {witness,enrollment,consoleReadback};
+module.exports = {witness,enrollment,consoleReadback,observeMailReturn};

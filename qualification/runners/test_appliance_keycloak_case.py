@@ -111,6 +111,15 @@ class ApplianceBrowser(unittest.TestCase):
         self.assertEqual(q['load'](c.root/'reboot-check.json')['originalPrivateDeliverySha256'], '8'*64)
         self.assertEqual(q['load'](c.root/'reboot-check.json')['originalSearchOracleSha256'], '4'*64)
 
+    def test_seafile_mail_failure_reads_only_the_phase_label(self):
+        def label(data):
+            def read(path):
+                self.assertEqual(path,self.vm/'seafile/install.failure-stage')
+                return data
+            return guest['failure_kind'](self.root,'first-use',read,seafile=True)
+        self.assertEqual(label(b'seafile-identity-mail-continuation\n'),'seafile-mail-continuation')
+        self.assertEqual(label(b'seafile-identity-mail-return\nprivate'),'seafile-incomplete')
+
     def test_search_callback_failure_is_bounded_and_not_an_authorization_pass(self):
         def label(data): return guest['failure_kind'](self.root, 'first-use', lambda p: data, search=True)
         self.assertEqual(label(b'edge-callback-http-500\n'), 'edge-callback-http-500')

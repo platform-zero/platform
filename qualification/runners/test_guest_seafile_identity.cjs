@@ -2,7 +2,8 @@
 // No browser/network. Exercise the same per-hop gates as the native UI worker.
 const test = require('node:test'), a = require('node:assert/strict');
 const {createHash} = require('node:crypto');
-const {enrollment,consoleReadback} = require('./guest_seafile_identity.cjs');
+const {EventEmitter}=require('node:events');
+const {enrollment,consoleReadback,observeMailReturn} = require('./guest_seafile_identity.cjs');
 const C = require('./guest_seafile_contract.cjs');
 const issuer = C.AUTH+'/realms/p0v3', oidc = issuer+'/protocol/openid-connect/', account = issuer+'/account/';
 const req = (path,fields) => path+'?'+new URLSearchParams(fields);
@@ -58,6 +59,25 @@ test('recovery cannot arm enrollment, get verification or spend a mail token',()
     }
     a.equal(p(callback),false); a.throws(()=>g.identityBound());
   }
+});
+
+test('mail diagnostics only count exact main-frame hops and never expose URLs or errors',async()=>{
+  const page=new EventEmitter(), frame={}; page.mainFrame=()=>frame;
+  const setup={continuation:url=>url===verify}, g={callback:url=>url.href===callback};
+  const request=(url,from=null,f=frame,m='GET')=>({url:()=>url,method:()=>m,frame:()=>f,
+    redirectedFrom:()=>from,isNavigationRequest:()=>true});
+  const original=request(token), intermediate=request(verify,original), cb=request(callback,intermediate);
+  const reply=r=>page.emit('response',{request:()=>r,fromServiceWorker:()=>false});
+  const begin=()=>page.emit('request',original);
+  for(const [events,label] of [[()=>{reply(request(token,null,{}));reply(request(callback));},'mail-not-requested'],
+    [begin,'mail-no-response'],[()=>{begin();reply(original);},'mail-issuer-response'],
+    [()=>reply(intermediate),'mail-continuation'],[()=>reply(cb),'mail-callback'],
+    [()=>reply(request(C.LOGIN,cb)),'mail-return']]){
+    await a.rejects(observeMailReturn(page,g,setup,token,async()=>{events();throw Error(token);}),
+      {message:'seafile-identity-'+label});
+    a.equal(page.listenerCount('request'),0); a.equal(page.listenerCount('response'),0);
+  }
+  a.equal(await observeMailReturn(page,g,setup,token,async()=>cb),cb);
 });
 
 test('issuer readback is an independent SSO; no edge-code reuse, second login, or profile role',()=>{
