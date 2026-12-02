@@ -6,6 +6,10 @@ The selector reads the actual `cases/manifest.json` row, checks its two assertio
 
 Live lifecycle runs require `P0_SITE_RECOVERY_STORE` to name a separate, existing owner-only (`0700`) directory. Only the live launcher provisions an identity; `--no-effects` does not create one. See [cold site recovery](../../image/cold-recovery.md#planned-recovery-key-at-first-site-start).
 
+## Read-only receipt index
+
+For a completed first-start Keycloak or SearXNG case, `python3 -IB qualification/scripts/index-owner-appliance-receipts.py CASE EXPECTED_IMAGE_SHA256` lists linked phase, recovery binding and witness digests. It uses the matching case manifest, rejects stopped or unlinked cases, and does not open the archive, image, site disks or key store. It is not a pass command. A separate reviewer still checks the matching source closure, disk and image bytes, and the original assertions.
+
 ## Non-effectful admission
 
 Use Java 21 outside the appliance. From the product checkout:
