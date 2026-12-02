@@ -74,6 +74,14 @@ class Controls(unittest.TestCase):
             pins[role] = save(phase+'-'+role+'.witness.json',sf.actor_witness(start,role,pins[role]))
         return save(phase+'.result.json', sf.result(start, pins))
 
+    def test_browser_confirmation_stop_is_only_a_fixed_label(self):
+        stage = 'seafile-identity-mail-confirmation-required'
+        with self.assertRaisesRegex(sf.WitnessStopped, '^'+stage+'$'):
+            sf.receive(Pipe([{'failureStage': stage}]), 1)
+        with self.assertRaises(ValueError) as refused:
+            sf.receive(Pipe([{'failureStage': stage+'\nprivate'}]), 1)
+        self.assertNotIsInstance(refused.exception, sf.WitnessStopped)
+
     def test_projection_and_disjoint_inputs(self):
         sf.projection(self.p); c = grants(); sf.install_inputs(c)
         c['outsider']['mailPassword'] = c['owner']['temporary']

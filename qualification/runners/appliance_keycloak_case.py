@@ -275,7 +275,7 @@ def failure_kind(root, phase, read_private, *, search=False, seafile=False):
         except (OSError, RuntimeError, ValueError):
             return 'lifecycle-incomplete'
         stages = ('mail-receive','mail-link','mail-not-requested','mail-no-response','mail-issuer-response',
-                  'mail-continuation','mail-callback','mail-return','mail-chain','gateway','account')
+                  'mail-confirmation-required','mail-continuation','mail-callback','mail-return','mail-chain','gateway','account')
         return {f'seafile-identity-{s}\n'.encode('ascii'):f'seafile-{s}' for s in stages}.get(raw,'seafile-incomplete')
     if search:
         name = 'install' if phase == 'first-use' else phase

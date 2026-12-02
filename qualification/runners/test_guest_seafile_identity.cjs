@@ -80,6 +80,26 @@ test('mail diagnostics only count exact main-frame hops and never expose URLs or
   a.equal(await observeMailReturn(page,g,setup,token,async()=>cb),cb);
 });
 
+test('the native fresh-session screen is a fixed stop, never another action or completed return',async()=>{
+  for(const input of [{},{status:302},{otherDocument:true},{hidden:true},{foreignFrame:true},{worker:true}]) {
+    const page=new EventEmitter(),frame={};
+    page.mainFrame=()=>frame;
+    page.url=()=>input.otherDocument?verify:token;
+    page.locator=selector=>{a.equal(selector,'#kc-info-message');return {isVisible:async()=>!input.hidden};};
+    page.getByRole=(role,opts)=>{a.equal(role,'heading');a.deepEqual(opts,{name:'Email address validation',exact:true});
+      return {isVisible:async()=>true};};
+    const r={method:()=> 'GET',frame:()=>input.foreignFrame?{}:frame,url:()=>token,
+      isNavigationRequest:()=>true,redirectedFrom:()=>null};
+    const label=input.foreignFrame||input.worker?'mail-not-requested':Object.keys(input).length===0?
+      'mail-confirmation-required':'mail-issuer-response';
+    await a.rejects(observeMailReturn(page,{},{},token,async()=>{
+      page.emit('response',{request:()=>r,fromServiceWorker:()=>!!input.worker,status:()=>input.status??200});
+      throw Error(token);
+    }),{message:'seafile-identity-'+label});
+    a.equal(page.listenerCount('request')+page.listenerCount('response'),0);
+  }
+});
+
 test('issuer readback is an independent SSO; no edge-code reuse, second login, or profile role',()=>{
   const flow=consoleReadback(), p=(s,m='GET',type='Document',body)=>flow.policy(new URL(s),m,type,true,body);
   a.throws(()=>flow.done()); a.ok(p(account)); a.equal(p(auth),false);

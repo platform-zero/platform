@@ -71,7 +71,7 @@ function enrollment() {
 // Observe only the requests made by the existing one-use flow. The labels
 // describe progress, not token acceptance. Do not retain URLs or responses.
 async function observeMailReturn(page, gate, setup, link, finish) {
-  let stage = 'mail-not-requested';
+  let stage = 'mail-not-requested', directInfo = false;
   const positions = ['mail-not-requested','mail-no-response','mail-issuer-response',
                      'mail-continuation','mail-callback','mail-return'];
   const advance = next => { if (positions.indexOf(next) > positions.indexOf(stage)) stage = next; };
@@ -85,7 +85,10 @@ async function observeMailReturn(page, gate, setup, link, finish) {
     try {
       const r = reply.request();
       if (reply.fromServiceWorker()) return;
-      if (direct(r)) advance('mail-issuer-response');
+      if (direct(r)) {
+        advance('mail-issuer-response');
+        directInfo = reply.status() === 200;
+      }
       else if (continuation(r)) advance('mail-continuation');
       else if (callback(r)) advance('mail-callback');
       else if (main(r) && r.url() === C.LOGIN && callback(r.redirectedFrom())) advance('mail-return');
@@ -93,7 +96,19 @@ async function observeMailReturn(page, gate, setup, link, finish) {
   };
   page.on('request', onRequest); page.on('response', onResponse);
   try { return await finish(); }
-  catch { throw new Error('seafile-identity-' + stage); }
+  catch {
+    // The stock 26.8.1 fresh-session branch offers a second action. It is
+    // not completion, is not part of this attempt, and must never be followed.
+    if (stage === 'mail-issuer-response' && directInfo) {
+      try {
+        if (page.url() === link && await page.locator('#kc-info-message').isVisible() &&
+            await page.getByRole('heading',{name:'Email address validation',exact:true}).isVisible() && page.url() === link &&
+            stage === 'mail-issuer-response')
+          stage = 'mail-confirmation-required';
+      } catch { /* keep the last proved response stage */ }
+    }
+    throw new Error('seafile-identity-' + stage);
+  }
   finally { page.off('request', onRequest); page.off('response', onResponse); }
 }
 
