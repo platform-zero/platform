@@ -63,6 +63,38 @@ class Recovery(unittest.TestCase):
             tr.provision_recovery(self.store,run,site)
         self.assertFalse(key.exists())
 
+    def test_interrupted_unpublished_identity_never_regenerates(self):
+        run, _, site = self.site('interrupted')
+        def lose(argv, *args, **kwargs):
+            self.assertEqual(tuple(argv[:2]),('/usr/bin/age-keygen','-o'))
+            argv[2].write_bytes(b'incomplete synthetic generation')
+            raise OSError('injected interruption before publication')
+        with patch.object(tr,'quiet',side_effect=lose), self.assertRaises(OSError):
+            tr.provision_recovery(self.store,run,site)
+        entry=self.store/site
+        self.assertTrue((run/'recovery-intent.json').is_file())
+        self.assertFalse((run/'recovery-binding.json').exists())
+        with patch.object(tr,'quiet') as executed, self.assertRaises(OSError):
+            tr.provision_recovery(self.store,run,site)
+        executed.assert_not_called()
+        self.assertEqual((entry/'identity.pending').read_bytes(),b'incomplete synthetic generation')
+        self.assertFalse((entry/'identity.agekey').exists())
+
+    def test_fresh_claim_cannot_adopt_a_previously_claimed_site_uuid(self):
+        run, _, site = self.site('first')
+        binding = tr.provision_recovery(self.store,run,site)
+        foreign = self.directory('foreign')
+        with patch.object(tr,'quiet') as executed, self.assertRaises(FileExistsError):
+            tr.provision_recovery(self.store,foreign,site)
+        executed.assert_not_called()
+        # The losing attempt already has its own durable local intent. On retry
+        # that intent still must not be enough to adopt the winner's key.
+        self.assertTrue((foreign/'recovery-intent.json').is_file())
+        with self.assertRaisesRegex(tr.TransportError,'recovery claim does not match'):
+            tr.provision_recovery(self.store,foreign,site)
+        self.assertFalse((foreign/'recovery-binding.json').exists())
+        self.assertEqual(tr.provision_recovery(self.store,run,site),binding)
+
     def test_existing_binding_refuses_a_substituted_identity(self):
         run, _, site = self.site('original')
         bound = tr.provision_recovery(self.store, run, site)

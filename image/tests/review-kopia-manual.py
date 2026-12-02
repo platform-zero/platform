@@ -56,7 +56,12 @@ def review(run, image, image_pin):
         need(re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',site) and
              re.fullmatch(r'age1[0-9a-z]{58}',recipient) and bound=={'schemaVersion':1,'siteUuid':site,
              'recipient':recipient,'recipientSha256':sha(recipient.encode('ascii'))})
-        expected,_=record('recovery-intent.json'); need(expected=={'schemaVersion':1,'siteUuid':site})
+        expected,_=record('recovery-intent.json')
+        old_intent={'schemaVersion':1,'siteUuid':site}
+        if expected!=old_intent:
+            claim=expected.get('claimNonce')
+            need(isinstance(claim,str) and PIN.fullmatch(claim) and
+                 expected=={'schemaVersion':2,'siteUuid':site,'claimNonce':claim})
         binding_link={'recoveryBindingSha256':pin}
     prior, original = casehash, None
     out=[]

@@ -1058,11 +1058,14 @@ def provision_recovery(store, work, site):
     require(re.fullmatch(UUID,site.encode('ascii')), 'invalid recovery site UUID')
     store=recovery_store(store,work)
     intent=work/'recovery-intent.json'
-    expected=record({'schemaVersion':1,'siteUuid':site})
     fresh=absent(intent)
     if fresh:
-        private_file(intent,expected)
-    require(private_read(intent)==expected, 'recovery site intent changed')
+        private_file(intent,record({'schemaVersion':2,'siteUuid':site,'claimNonce':secrets.token_hex(32)}))
+    expected=private_read(intent)
+    claim=json.loads(expected)
+    nonce=claim.get('claimNonce')
+    require(isinstance(nonce,str) and re.fullmatch(HEX,nonce.encode('ascii')) and
+            expected==record({'schemaVersion':2,'siteUuid':site,'claimNonce':nonce}), 'recovery site intent changed')
     entry=store/site
     if fresh:
         entry.mkdir(mode=0o700)
@@ -1074,6 +1077,10 @@ def provision_recovery(store, work, site):
         st=os.fstat(fd)
         require(st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700, 'unsafe recovery claim')
         fcntl.flock(fd,fcntl.LOCK_EX)
+        store_claim=entry/'claim.json'
+        if fresh:
+            private_file(store_claim,expected)
+        require(private_read(store_claim)==expected, 'original recovery claim does not match')
         if fresh:
             pending=entry/'identity.pending'
             quiet(['/usr/bin/age-keygen','-o',pending], 'recovery key generation failed')
