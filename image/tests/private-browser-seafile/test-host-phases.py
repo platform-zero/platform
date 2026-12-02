@@ -43,7 +43,7 @@ class Host(unittest.TestCase):
         self.p['mail']={'leafDerSha256':sf.sha(b'leaf'),'caSha256':sf.sha(ca)}
         for v in self.p['endpoints'].values():v['caSha256']=sf.sha(ca)
 
-    def drive(self,phase,call=None,*,settled_rows=None):
+    def drive(self,phase,call=None,*,settled_exists=b'1',settled_uidnext=b'2'):
         first=phase=='install';stack=ExitStack()
         def patched(obj,name,**kw):return stack.enter_context(patch.object(obj,name,**kw))
         def readback(_,url,bearer=None):
@@ -98,10 +98,16 @@ class Host(unittest.TestCase):
             if first:
                 patched(mail,'_inbox',side_effect=lambda *args:nullcontext(object()))
                 patched(mail,'_await_link',return_value='synthetic-verification')
-                # Only IMAPS/TLS are doubled for the settled STATUS checkpoint.
+                # Only IMAPS/TLS are doubled for the settled EXAMINE checkpoint.
                 conn=patched(worker.imaplib,'IMAP4_SSL').return_value.__enter__.return_value
                 conn.sock.getpeercert.side_effect=lambda binary=False:b'leaf' if binary else {'subjectAltName':[('DNS','mail')]}
-                conn.login.return_value=('OK',[]);conn.status.return_value=('OK',settled_rows if settled_rows is not None else [b'INBOX (MESSAGES 1 UIDNEXT 2 UIDVALIDITY 1)'])
+                conn.login.return_value=('OK',[])
+                def examine(mailbox,readonly=False):
+                    self.assertEqual((mailbox,readonly),('INBOX',True));return 'OK',[settled_exists]
+                conn.select.side_effect=examine
+                conn.response.side_effect=lambda key:(key,[{'UIDNEXT':settled_uidnext,'UIDVALIDITY':b'1'}[key]])
+                conn.status.side_effect=AssertionError('ungranted STATUS')
+                conn.fetch.side_effect=conn.uid.side_effect=AssertionError('unexpected mail retrieval')
                 patched(worker.ssl,'SSLContext')
             else:
                 for name in ('_inbox','_await_link'):patched(mail,name,side_effect=AssertionError('recovery-mail'))
@@ -143,10 +149,15 @@ class Host(unittest.TestCase):
 
     def test_mail_settlement_stops_after_original_file_oracle_without_publishing(self):
         with self.assertRaisesRegex(sf.WitnessStopped,'^seafile-mail-settlement-count$'):
-            self.drive('install',settled_rows=[b'INBOX (MESSAGES 2 UIDNEXT 3 UIDVALIDITY 1)'])
+            self.drive('install',settled_exists=b'2')
         self.assertTrue((self.files/'seafile-source.json').is_file())
         self.assertEqual(self.actions,['install']);self.assertFalse(self.pins)
         self.assertFalse((self.root/'install.component-witness').exists())
+
+    def test_single_message_with_missing_uidnext_is_not_a_settled_witness(self):
+        with self.assertRaisesRegex(sf.WitnessStopped,'^seafile-mail-settlement-uids$'):
+            self.drive('install',settled_uidnext=None)
+        self.assertFalse(self.pins)
 
     def test_independent_stopped_copy_and_all_three_host_phases(self):
         self.lifecycle()

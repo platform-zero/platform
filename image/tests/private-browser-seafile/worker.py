@@ -64,7 +64,8 @@ def phase_worker(data,code,records,files, *, module=Path('/tmp/node_modules/play
 
 
 def settled_mail(roots,p,credentials,sf):
-    # Read-only STATUS, not another retrieval, redemption or resend.
+    # The generated reader role has EXAMINE, not STATUS. Capture the three
+    # counters from one read-only INBOX selection; never fetch a message here.
     counts=[]
     stage='seafile-mail-settlement-trust'
     try:
@@ -78,12 +79,18 @@ def settled_mail(roots,p,credentials,sf):
                 stage='seafile-mail-settlement-login'
                 sf.need(imap.login(p['actors'][role]['login']+'@p0.home.arpa',credentials[role]['mailPassword'])[0]=='OK')
                 stage='seafile-mail-settlement-status'
-                status,rows=imap.status('INBOX','(MESSAGES UIDNEXT UIDVALIDITY)');sf.need(status=='OK' and len(rows)==1)
-                row=rows[0];sf.need(type(row) is bytes and len(row)<180)
-                stage='seafile-mail-settlement-count';sf.need(re.search(rb'\bMESSAGES 1\b',row))
+                status,exists=imap.select('INBOX',readonly=True);sf.need(status=='OK')
+                stage='seafile-mail-settlement-count';sf.need(exists==[b'1'])
                 stage='seafile-mail-settlement-uids'
-                sf.need(re.search(rb'\bUIDNEXT [1-9][0-9]*\b',row) and re.search(rb'\bUIDVALIDITY [1-9][0-9]*\b',row))
-                counts.append(role.encode()+b':'+row)
+                # imaplib.select flushes prior untagged responses. response() is
+                # local: consume only UID metadata actually returned by EXAMINE.
+                fields=[]
+                for key in ('UIDNEXT','UIDVALIDITY'):
+                    code,rows=imap.response(key)
+                    sf.need(code==key and len(rows)==1 and type(rows[0]) is bytes and
+                            re.fullmatch(rb'[1-9][0-9]{0,9}',rows[0]) and int(rows[0])<=0xffffffff)
+                    fields.append(key.encode()+b' '+rows[0])
+                counts.append(role.encode()+b':INBOX (MESSAGES '+exists[0]+b' '+b' '.join(fields)+b')')
                 stage='seafile-mail-settlement-close'
     except Exception:
         # Never propagate a mailbox, response, socket error or IMAP text.
