@@ -11,6 +11,16 @@ const url = raw => {
   return u;
 };
 
+function pairObservation(frame, paused, observations) {
+  need(token(frame) && paused?.frameId === frame && paused.resourceType === 'Document' &&
+       token(paused.networkId) && Array.isArray(observations) && observations.length <= 8);
+  const destination=url(paused.request.url).href;
+  const matches=observations.filter(n=>n?.frameId===frame && n.type==='Document' &&
+    n.requestId===paused.networkId && n.request?.url===destination && n.request?.method===paused.request.method);
+  need(matches.length<=1);
+  return matches[0] ?? null;
+}
+
 function correlate({frame, committed, pauses, network, entryMethod = 'GET'}) {
   // All inputs must already come from the one trusted page CDP session. A
   // frame or request ID supplied by application JS is not browser evidence.
@@ -45,4 +55,4 @@ function correlate({frame, committed, pauses, network, entryMethod = 'GET'}) {
   });
 }
 
-module.exports = {correlate};
+module.exports = {correlate,pairObservation};

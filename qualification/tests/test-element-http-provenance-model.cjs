@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {correlate} = require('./element-http-provenance-model.cjs');
+const {correlate,pairObservation} = require('./element-http-provenance-model.cjs');
 const committed = {url:'https://source.invalid/home', loader:'old'};
 const urls = ['https://source.invalid/start','https://second.invalid/finish'];
 function model() {
@@ -22,6 +22,15 @@ test('a direct request and its next hop retain the original committed document',
     committedLoader:committed.loader,redirectFrom:urls[i-1]??null,destination})));
   input.pauses.pop();input.network.pop();
   assert.equal(correlate(input)[0].redirectFrom,null);
+});
+
+test('pairing uses browser IDs and request facts, not arrival order',()=>{
+  const input=model(), second=input.pauses[1].e;
+  const sameURLDifferentId={...input.network[1],requestId:'unrelated'};
+  assert.equal(pairObservation(input.frame,second,[input.network[0],sameURLDifferentId]),null);
+  assert.equal(pairObservation(input.frame,second,[input.network[1],sameURLDifferentId,input.network[0]]),input.network[1]);
+  assert.throws(()=>pairObservation(input.frame,second,[input.network[1],input.network[1]]));
+  assert.throws(()=>pairObservation('different-frame',second,input.network));
 });
 
 test('the form fixture expressly requires one POST followed by a 303 to GET',()=>{

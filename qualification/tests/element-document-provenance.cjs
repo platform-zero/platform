@@ -1,7 +1,7 @@
 // Offline synthetic redirects only. No adopted routes or service I/O.
 const assert=require('node:assert/strict');
 const http=require('node:http');
-const {correlate}=require('./element-http-provenance-model.cjs');
+const {correlate,pairObservation}=require('./element-http-provenance-model.cjs');
 const {chromium}=require(process.argv[2]);
 const entryMethod=process.argv[4]==='form-redirect'?'POST':'GET';
 const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(0,'127.0.0.1',()=>yes(server.address().port)));
@@ -22,24 +22,27 @@ const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(
   await cdp.send('Page.enable');await cdp.send('Network.enable');
   const tree=await cdp.send('Page.getFrameTree');const root=tree.frameTree.frame.id;
   let latest=null, original=null, forwarded=0, refused=false;
-  const pauses=[], network=[], expected=[a+'/home',a+'/begin',b+'/middle',a+'/done'];
+  const pauses=[], network=[], paired=[], expected=[a+'/home',a+'/begin',b+'/middle',a+'/done'];
   page.setDefaultTimeout(8000); page.setDefaultNavigationTimeout(8000);
   cdp.on('Page.frameNavigated',e=>{if(e.frame.id===root)latest={url:e.frame.url,loader:e.frame.loaderId};});
   const fail=async(requestId)=>cdp.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
   // The loopback navigation is serialized. Do not forward on the Fetch event
   // alone: wait for the paired Network observation of the same document hop.
   const forward=async()=>{
-   const p=pauses[forwarded], n=network[forwarded];
-   if(!p||!n||refused)return;
+   const p=pauses[forwarded];
+   if(!p||refused)return;
    try {
+    const n=pairObservation(root,p.e,network);
+    if(!n)return;
+    assert.equal(latest,p.prior);
     assert.equal(p.e.request.url,expected[forwarded]);
-    assert.equal(p.e.networkId,n.requestId); assert.equal(n.request.url,p.e.request.url);
+    paired.push(n);
     if(forwarded===0){
      assert.equal(p.e.request.method,'GET');assert.equal(p.e.redirectedRequestId,undefined);
      assert.equal(n.redirectResponse,undefined);
     } else {
      if(forwarded===1 && entryMethod==='POST')assert.equal(p.e.request.postData,'fixture=present');
-     const facts=correlate({frame:root,committed:original,pauses:pauses.slice(1,forwarded+1),network:network.slice(1,forwarded+1),entryMethod});
+     const facts=correlate({frame:root,committed:original,pauses:pauses.slice(1,forwarded+1),network:paired.slice(1,forwarded+1),entryMethod});
      assert.equal(facts.at(-1).destination,expected[forwarded]);
     }
     forwarded++;
@@ -58,7 +61,7 @@ const listen=async server=>new Promise((yes,no)=>server.once('error',no).listen(
   await cdp.send('Fetch.enable',{patterns:[{urlPattern:'http://127.0.0.1:*/*',requestStage:'Request'}]});
   await page.goto(a+'/home');original=latest;
   await page.getByRole(entryMethod==='POST'?'button':'link',{name:'Continue'}).click();await page.waitForURL(a+'/done');
-  const chain=pauses.slice(1); const linked=network.slice(1);
+  const chain=pauses.slice(1); const linked=paired.slice(1);
   assert.deepEqual(chain.map(({e})=>e.request.url),[a+'/begin',b+'/middle',a+'/done']);
   assert.equal(original.url,a+'/home');assert.ok(chain.every(x=>x.prior.url===original.url&&x.prior.loader===original.loader));
   assert.ok(chain.every(x=>x.e.networkId&&x.e.networkId===chain[0].e.networkId));
