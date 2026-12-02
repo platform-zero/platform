@@ -3,7 +3,7 @@
 const test = require('node:test'), a = require('node:assert/strict'), fs = require('node:fs');
 const os = require('node:os'), path = require('node:path');
 const C = require('./guest_seafile_contract.cjs');
-const {acl} = require('./guest_seafile_ui.cjs');
+const {acl,openUserShares} = require('./guest_seafile_ui.cjs');
 const {installJournal} = require('./guest_seafile_journal.cjs');
 const {records} = require('./guest_seafile_driver.cjs');
 const site='00000000-0000-4000-8000-000000000000', repo=site.slice(0,-1)+'f', reader='reader@p0.home.arpa';
@@ -34,6 +34,22 @@ function bound(role='owner',phase='install') {
 const boundary='----SyntheticBoundary';
 const multipart=(pairs)=>pairs.map(([k,v])=>boundary+'\r\nContent-Disposition: form-data; name="'+k+'"\r\n\r\n'+v+'\r\n').join('')+boundary+'--\r\n';
 const fields=[['share_type','user'],['permission','r'],['username',reader]];
+
+test('observe the original ACL GET whether Share to user mounts on open or after tab selection',async()=>{
+  for (const alreadyActive of [true,false]) {
+    let observe, clicks=0, mounted=false; const frame={}, rows=[];
+    const page={mainFrame:()=>frame,waitForResponse:pred=>new Promise(resolve=>{observe=r=>{if(pred(r)) resolve(r);};})};
+    const mount=()=>{a.ok(observe);a.ok(!mounted);mounted=true;
+      observe({url:()=>C.grant(repo)+'&share_type=user',request:()=>({method:()=>'GET',redirectedFrom:()=>null}),frame:()=>frame,
+        status:()=>200,fromServiceWorker:()=>false,json:async()=>rows});};
+    const tab={waitFor:async()=>{},getAttribute:async k=>{a.equal(k,'aria-selected');return String(alreadyActive);},
+      getByText:()=>({click:async()=>{clicks++;mount();}})};
+    const dialog={getByRole:(r,o)=>{a.equal(r,'tab');a.deepEqual(o,{name:'Share to user',exact:true});return tab;},
+      locator:s=>s==='#share-to-user-panel'?{waitFor:async()=>a.ok(mounted)}:{filter:()=>({waitFor:async()=>{}})}};
+    a.equal(await openUserShares(page,repo,async()=>{if(alreadyActive)mount();},dialog,()=>{}),rows);
+    a.equal(clicks,alreadyActive?0:1);
+  }
+});
 
 test('selected r10 files route starts OAuth inside Caddy, not at a browser-visible edge start URL',()=>{
   const cfg=require('../../graph/resources/fragments/v3/canonical/r10/generated-caddy.json');

@@ -40,7 +40,7 @@ async function runSeafile({browser, phase, site, actors, custody, journal, origi
               note = 'Shift note: '+randomBytes(32).toString('hex');
               await ui.upload(page,gate,repo,note,spend,label=>{stage='seafile-upload-'+label;});
             }
-            stage = 'seafile-sharing'; await ui.sharing(page,repo,actors.reader,spend);
+            stage = 'seafile-sharing'; await ui.sharing(page,repo,actors.reader,spend,label=>{stage='seafile-sharing-'+label;});
             stage = 'seafile-owner-read';
             const read = await ui.readFile(page,repo,actors.owner,false);
             observed = {binding, repo, fileUuid:read.fileUuid, sha256:C.digest(read.text)};

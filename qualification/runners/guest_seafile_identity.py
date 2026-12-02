@@ -40,7 +40,7 @@ def receive(pipe, timeout):
         raise WitnessStopped('seafile-driver-reply-unavailable') from None
     if set(msg) == {'failureStage'}:
         stage = msg['failureStage']
-        if match(r'seafile-(?:driver-refused|identity-(?:mail-(?:session-(?:absent|unbound)|link|not-requested|no-response|issuer-response|confirmation-required|continuation|callback|return|chain)|gateway|account)|admission|(?:owner|reader|anonymous|outsider)-(?:session|gateway|profile(?:-body|-binding|-render|-reply|-close)?)|create|upload(?:-ticket-reply|-ticket-binding|-transfer|-ack|-render|-listing)?|sharing|owner-read|reader-read|outsider-denial)', stage):
+        if match(r'seafile-(?:driver-refused|identity-(?:mail-(?:session-(?:absent|unbound)|link|not-requested|no-response|issuer-response|confirmation-required|continuation|callback|return|chain)|gateway|account)|admission|(?:owner|reader|anonymous|outsider)-(?:session|gateway|profile(?:-body|-binding|-render|-reply|-close)?)|create|upload(?:-ticket-reply|-ticket-binding|-transfer|-ack|-render|-listing)?|sharing(?:-row|-dialog|-tab|-list|-empty|-search|-recipient|-permission|-submit|-acl)?|owner-read|reader-read|outsider-denial)', stage):
             raise WitnessStopped(stage)
         need(False)
     return msg

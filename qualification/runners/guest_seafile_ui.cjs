@@ -151,31 +151,45 @@ function acl(rows, reader) {
     rows[0].is_admin === false && rows[0].user_info?.name === reader.email &&
     typeof rows[0].user_info.nickname === 'string' && rows[0].user_info.nickname.length > 0;
 }
-async function sharing(page, repo, reader, spend) {
+async function openUserShares(page,repo,open,dialog,at) {
+  // ShareToUser reads the ACL on mount. It can be the initially selected tab;
+  // start observing before opening, not after a click that might be a no-op.
+  const [list] = await Promise.all([page.waitForResponse(r=>req(r,page,grant(repo)+'&share_type=user','GET')),
+    (async()=>{
+      at('dialog'); await open(); await dialog.locator('.op-target').filter({hasText:/^Shift handoff$/}).waitFor();
+      at('tab'); const tab=dialog.getByRole('tab',{name:'Share to user',exact:true}); await tab.waitFor();
+      const active=await tab.getAttribute('aria-selected'); need(active==='true' || active==='false');
+      if(active==='false') await tab.getByText('Share to user',exact).click();
+      await dialog.locator('#share-to-user-panel').waitFor(); at('list');
+    })()]);
+  need(list.status()===200 && !list.fromServiceWorker()); return list.json();
+}
+async function sharing(page, repo, reader, spend, at=()=>{}) {
   await okDocument(page,MINE);
   const a = link(page,LIB); await a.waitFor(); need(new URL(await a.getAttribute('href'),MINE).href === library(repo));
-  const row = page.locator('tr').filter({has:a}); await row.hover(); await row.getByTitle('Share',exact).click();
-  const dialog = page.locator('.share-dialog'); await dialog.locator('.op-target').filter({hasText:/^Shift handoff$/}).waitFor();
-  const [list] = await Promise.all([page.waitForResponse(r=>req(r,page,grant(repo)+'&share_type=user','GET')),
-    dialog.getByText('Share to user',exact).click()]);
-  need(list.status() === 200); let rows = await list.json();
+  const row = page.locator('tr').filter({has:a}); at('row'); await row.hover();
+  const dialog = page.locator('.share-dialog');
+  let rows = await openUserShares(page,repo,()=>button(row,'Share').click(),dialog,at);
   const panel = dialog.locator('#share-to-user-panel');
   if (spend) {
-    need(Array.isArray(rows) && rows.length === 0); await panel.getByText('No items',exact).waitFor();
+    at('empty'); need(Array.isArray(rows) && rows.length === 0); await panel.getByText('No items',exact).waitFor();
+    at('search');
     await panel.locator('#user-select').click(); const pop = page.locator('.user-select-popover');
     const [results] = await Promise.all([page.waitForResponse(r=>req(r,page,FILES+'/api2/search-user/?q='+encodeURIComponent(reader.email),'GET')),
       pop.getByPlaceholder('Search users',exact).fill(reader.email)]);
-    need(results.status() === 200); const {users} = await results.json();
+    at('recipient'); need(results.status() === 200); const {users} = await results.json();
     need(Array.isArray(users) && users.length === 1 && users[0].email === reader.email && typeof users[0].name === 'string');
     const option = pop.getByRole('option'); await option.getByText(users[0].name,exact).click();
-    await panel.locator('#user-select .user-name').waitFor(); await page.keyboard.press('Escape');
+    const selected=panel.locator('#user-select .user-name'); await selected.waitFor();
+    need(await selected.count()===1 && await selected.innerText()===users[0].name); await page.keyboard.press('Escape');
+    at('permission');
     await panel.locator('.permission-editor__control').click();
     await page.locator('.permission-editor__option').filter({hasText:/^Read-Only/}).click();
-    await spend('share');
+    at('submit'); await spend('share');
     const [r] = await Promise.all([page.waitForResponse(r=>req(r,page,grant(repo),'PUT')),button(panel,'Submit').click()]);
     need(r.status() === 200); const result = await r.json(); need(Array.isArray(result.failed) && !result.failed.length); rows = result.success;
   }
-  need(acl(rows,reader));
+  at('acl'); need(acl(rows,reader));
   const grantRow = panel.locator('.share-list-container tbody tr'); await grantRow.getByText(rows[0].user_info.nickname,exact).waitFor();
   await grantRow.getByText('Read-Only',exact).waitFor(); need(await grantRow.count() === 1);
 }
@@ -205,4 +219,4 @@ async function outsider(page, repo, text, actor) {
   // A lost session must not masquerade as a product-level exclusion.
   await account(page,actor);
 }
-module.exports = {loginScreen,edgeLogin,edgeReturn,gateway,login,account,create,upload,sharing,readFile,outsider,acl};
+module.exports = {loginScreen,edgeLogin,edgeReturn,gateway,login,account,create,upload,sharing,readFile,outsider,acl,openUserShares};
