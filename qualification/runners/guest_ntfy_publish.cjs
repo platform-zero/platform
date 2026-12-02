@@ -73,14 +73,17 @@ async function verifyPerson(b,caPem,role,token) {
     const self=await native({caPem,leafDerSha256:b.nativeLeafSha256},null,token);
     need(self?.role==='user' && self.username===PEOPLE[role],'wrong-native-self');
 }
-async function publishOnce(phase, dir, b, g) {
+async function publishOnce(phase, dir, b, g, ready) {
     need(phase === 'install', 'no-recovery-publish');
     grant(g); bound(b); isolated();
-    need(g.caSha256===b.nativeCaSha256 && g.leafDerSha256===b.nativeLeafSha256,'publisher-binding');
+    need(g.caSha256===b.nativeCaSha256 && g.leafDerSha256===b.nativeLeafSha256 && typeof ready==='function','publisher-binding');
     const message = 'Private handover notice [ntfy-'+randomBytes(16).toString('hex')+']';
     intent(dir,b,message);
     const self = await native(g);
     need(self?.username===user && self.role==='user','wrong-publisher');
+    // The native self-read is asynchronous. Refuse before POST if the
+    // committed, watched reader was lost while waiting for that response.
+    ready();
     const start = now();
     const sent = await native(g,message);
     need(sent?.message === message && Number.isSafeInteger(sent.time) && sent.time >= start-60, 'publish-ack');

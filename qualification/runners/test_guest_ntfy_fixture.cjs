@@ -121,7 +121,9 @@ function scenario(store,opt={}){
         const role=['subscriber','nonsubscriber','anonymous'][roles.length];roles.push(role);
         assert(settings.ignoreHTTPSErrors===false && settings.serviceWorkers==='block' && !settings.httpCredentials && !settings.extraHTTPHeaders);
         let decision;const listeners={};const session={on:(name,f)=>{listeners[name]=f;},send:async(name,v)=>{
-            if(name==='Page.getFrameTree')return {frameTree:{frame:{id:'root',url:page.href,loaderId:'committed-reader'}}};decision={name,v};}};
+            if(name==='Page.getFrameTree')return {frameTree:{frame:{id:'root',url:page.href,
+                loaderId:opt.missingLoader?null:'committed-reader'}}};decision={name,v};}};
+        if(role==='subscriber')store.detachReader=()=>listeners['Page.frameDetached']({frameId:'root'});
         const ctx={setDefaultTimeout(){},setDefaultNavigationTimeout(){},on(){},routeWebSocket:async()=>{},route:async()=>{},newCDPSession:async()=>session,
             close:async()=>{},newPage:async()=>page,pages:()=>[page],storageState:async()=>({cookies:role===opt.contaminated?[{}]:[],origins:opt.persisted && page.fields?.result.textContent?[{origin:APP}]:[]}),
             cookies:async()=>page.submitted!==2?[]:[{name:'_p0v3_edge',value:'synthetic-'+role,domain:'.p0.home.arpa',path:'/',sameSite:'Lax',secure:true,httpOnly:true,expires:T+600}],
@@ -159,7 +161,9 @@ function nativeMock(t,store,opt){
                 store.event=opt.external?opt.external('post',{password:o.auth.split(':')[1],message}):{...item,message};if(opt.lostAck){req.emit('error',Error('uncertain'));return;}body=store.event;
             }else{
                 assert(o.method==='GET' && o.path==='/v1/account' && !message && !o.headers.Cookie);
-                if(o.auth){assert(store.phase==='install' && o.auth==='ntfy-publisher:'+(opt.publisher??publisher.password));body=opt.external?opt.external('self',{password:o.auth.split(':')[1]}):{username:'ntfy-publisher',role:'user'};}
+                if(o.auth){assert(store.phase==='install' && o.auth==='ntfy-publisher:'+(opt.publisher??publisher.password));
+                    if(opt.detachDuringPublisherRead)store.detachReader();
+                    body=opt.external?opt.external('self',{password:o.auth.split(':')[1]}):{username:'ntfy-publisher',role:'user'};}
                 else{const r=Object.keys(secrets).find(r=>o.headers.Authorization==='Bearer '+secrets[r]);assert(r);store.self.push(r);
                     body=opt.external?opt.external('self',{token:secrets[r]}):{username:r==='nonsubscriber' && (opt.wrongNative || opt.nativeExpired && store.self.filter(v=>v===r).length===2)?'everyone':people[r],role:opt.admin?'admin':'user'};}
             }

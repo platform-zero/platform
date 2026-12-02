@@ -93,10 +93,11 @@ async function runNtfy(browser,{phase,binding:b,caPem,install,held,installOracle
                 stage=role+'-s256-group';const sessionPin=await groupLogin(page,role,custody,g);
                 stage=role+'-reader';const controls=await openReader(page);clean();
                 stage=role+'-native-self';const token=await custody.token(role);await verifyPerson(b,caPem,role,token);
+                stage=role+'-poll';const checkInitiator=await watchPoll();
                 if(role==='subscriber' && phase==='install'){
-                    clean();stage='original-publish';held=await publishOnce(phase,install.records,b,install.grant);
+                    clean();stage='original-publish';held=await publishOnce(phase,install.records,b,install.grant,clean);
                 }
-                stage=role+'-poll';await poll(page,controls,g,role,token,held.original,sessionPin,await watchPoll());clean();
+                stage=role+'-poll';await poll(page,controls,g,role,token,held.original,sessionPin,checkInitiator);clean();
                 if(role==='nonsubscriber'){
                     // Same token still authenticates the ordinary user on the
                     // original native route; the same edge session is still admitted.

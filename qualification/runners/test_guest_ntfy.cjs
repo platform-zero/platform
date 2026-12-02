@@ -151,6 +151,19 @@ test('three fresh synthetic boots, exact rendered original and native/edge refus
     }
     assert.equal(s.posts,1);assert.equal(s.polls,6);assert.deepEqual(s.self,Array(3).fill(['subscriber','nonsubscriber','nonsubscriber']).flat());
 });
+for (const [fault,stage,publishIntentExists] of [
+    ['missingLoader','subscriber-poll',false],['detachDuringPublisherRead','original-publish',true]
+]) {
+    test('INSTALL refuses before POST: '+fault,regular,async t=>{
+        const input=boot(t,'install'),s=store(input),opts={[fault]:true};nativeMock(t,s,opts);
+        await assert.rejects(journey(scenario(s,opts),input,ask),new RegExp('^Error: ntfy-'+stage+'$'));
+        assert.equal(s.posts,0);assert.equal(s.polls,0);
+        assert.equal(fs.existsSync(path.join(input.root,'ntfy-publish.intent')),publishIntentExists);
+        for(const f of ['source-oracle.json','install.witness.json'])assert(!fs.existsSync(path.join(input.root,f)));
+        await assert.rejects(journey(scenario(s),input,ask));assert.equal(s.posts,0);
+    });
+}
+
 test('uncertain publish leaves exclusive intents, no source/witness or replay',regular,async t=>{
     const input=boot(t,'install'),s=store(input),b=scenario(s);nativeMock(t,s,{lostAck:true});
     await assert.rejects(journey(b,input,ask),/^Error: ntfy-original-publish$/);assert.equal(s.posts,1);assert.equal(s.polls,0);
