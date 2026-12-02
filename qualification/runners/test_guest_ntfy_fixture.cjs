@@ -121,15 +121,21 @@ function scenario(store,opt={}){
         const role=['subscriber','nonsubscriber','anonymous'][roles.length];roles.push(role);
         assert(settings.ignoreHTTPSErrors===false && settings.serviceWorkers==='block' && !settings.httpCredentials && !settings.extraHTTPHeaders);
         let decision;const listeners={};const session={on:(name,f)=>{listeners[name]=f;},send:async(name,v)=>{
-            if(name==='Page.getFrameTree')return {frameTree:{frame:{id:'root'}}};decision={name,v};}};
+            if(name==='Page.getFrameTree')return {frameTree:{frame:{id:'root',url:page.href,loaderId:'committed-reader'}}};decision={name,v};}};
         const ctx={setDefaultTimeout(){},setDefaultNavigationTimeout(){},on(){},routeWebSocket:async()=>{},route:async()=>{},newCDPSession:async()=>session,
             close:async()=>{},newPage:async()=>page,pages:()=>[page],storageState:async()=>({cookies:role===opt.contaminated?[{}]:[],origins:opt.persisted && page.fields?.result.textContent?[{origin:APP}]:[]}),
             cookies:async()=>page.submitted!==2?[]:[{name:'_p0v3_edge',value:'synthetic-'+role,domain:'.p0.home.arpa',path:'/',sameSite:'Lax',secure:true,httpOnly:true,expires:T+600}],
             hop:async(url,method='GET',type='Document',headers={})=>{
                 decision=null;const request={url,method,headers};
-                if(type==='Fetch')listeners['Network.requestWillBeSent']({request,requestId:'network',type,frameId:'root',documentURL:HOME,
+                const network=()=>listeners['Network.requestWillBeSent']({request,requestId:'network',type,frameId:'root',
+                    loaderId:opt.staleLoader?'stale-reader':'committed-reader',documentURL:HOME,
                     initiator:{type:'script',stack:{callFrames:[{url:opt.otherInitiator?HOME:SCRIPT}]}}});
-                await listeners['Fetch.requestPaused']({requestId:'id',networkId:opt.wrongRequestId?'other':'network',request,resourceType:type,frameId:'root'});
+                if(type==='Fetch' && !opt.pauseFirst && !opt.changedDocument)await network();
+                await listeners['Fetch.requestPaused']({requestId:'id',networkId:opt.wrongRequestId?'other':'network',request,
+                    resourceType:type==='Fetch'?'XHR':type,frameId:'root'});
+                if(type==='Fetch' && opt.pauseFirst){assert.equal(decision,null);await network();}
+                if(type==='Fetch' && opt.changedDocument){assert.equal(decision,null);listeners['Page.frameNavigated']({frame:{id:'root'}});
+                    await network();}
                 assert(decision.name==='Fetch.continueRequest');
                 if(headers.authorization)assert(!Object.hasOwn(decision.v,'headers')); // observer never injects a credential
                 const continued=decision.v.headers??Object.entries(headers).map(([name,value])=>({name,value}));

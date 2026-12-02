@@ -40,6 +40,10 @@ The held NTFY1 client previously accepted only a direct redirect from the origin
 
 The composed source control follows the bounded finish for one actor and the direct path for the other. Focused controls reject wrong tab/client data, second continuation, unrelated document/frame, incorrect Location and a service-worker response. No shared HTTP router or release admission changed. This closes a source mismatch, not the independent review or original authority hold.
 
+## Pinned Chromium reader boundary
+
+The synthetic `ntfy-poll-fetch` mode of `qualification/tests/run-element-document-provenance.sh` measured a normal same-origin TLS Fetch from an external loopback fixture script with a synthetic header. Pinned Chromium reports it as `XHR` in the request-stage Fetch pause but as `Fetch` with the committed loader and script initiator in Network. Neither destination nor a bare `XHR` label is enough for the actual ntfy token. The lane-local `readerContext` now waits for the exact matching Network ID, current main-frame reader loader, exact script and direct GET before calling the reader's original credentials guard. It sends only the continuation decision, not replacement headers. A changed document, stale loader, wrong/missing ID, foreign initiator, unexpected credential-bearing request or duplicate fails closed. The 2-second pairing deadline aborts an unproved pause. The general browser router and release hold are unchanged; the measurement did not open any appliance route or use a real token.
+
 ## Prepared for independent release review (not admitted)
 
 `release/p0-qual-ntfy.json` selects eight canonical fragments, nine pinned OCI archives, 15 services and seven initializers. The Debian 13 base used `image/build-debian13-base.sh 20261129T000000Z 20261129T000000Z OUTPUT --ntfy-capable` (`mmdebstrap` 1.5.7-1+deb13u1, APT signature validation enabled; isolated private mount namespace). Base tar SHA-256 `15798afde4bd33cc3e4e6939c2e695170327554308f01710275ab3b1904ac1ca`. Canonical assembly used the pinned OCI bytes and source epoch of `135d2d2`.

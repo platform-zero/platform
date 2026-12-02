@@ -144,7 +144,7 @@ test('three fresh synthetic boots, exact rendered original and native/edge refus
     const first=boot(t,'install'),s=store(first);nativeMock(t,s,{});
     await journey(scenario(s),first,ask);const original=fs.readFileSync(path.join(first.root,'source-oracle.json')),sourcePin=sha(original);
     for(const phase of ['reboot','restore']){
-        const {publisher:_p,...rest}=first;s.phase=phase;const b=scenario(s),input={...rest,phase,installOracleSha256:sourcePin};
+        const {publisher:_p,...rest}=first;s.phase=phase;const b=scenario(s,{pauseFirst:phase==='restore'}),input={...rest,phase,installOracleSha256:sourcePin};
         await journey(b,input,ask);assert.deepEqual(b.roles,['subscriber','nonsubscriber','anonymous']);
         assert.deepEqual(check(first.root,phase,binding,subject,sourcePin).original,s.event);
         assert(fs.readFileSync(path.join(first.root,'source-oracle.json')).equals(original));
@@ -160,7 +160,7 @@ test('uncertain publish leaves exclusive intents, no source/witness or replay',r
 });
 for(const [fault,label] of [ ['badPage','subscriber-reader'],['badScript','subscriber-reader'],['stale','subscriber-reader'],
     ['wrongDom','subscriber-poll'],['hidden','subscriber-poll'],['replaced','subscriber-poll'],['notCleared','subscriber-poll'],['persisted','subscriber-poll'],
-    ['otherInitiator','subscriber-poll'],['wrongRequestId','subscriber-poll'],
+    ['otherInitiator','subscriber-poll'],['wrongRequestId','subscriber-poll'],['staleLoader','subscriber-poll'],['changedDocument','subscriber-poll'],
     ['wrongNative','nonsubscriber-native-self'],['swappedToken','nonsubscriber-native-self'],['admin','subscriber-native-self'],
     ['wrongSubject','nonsubscriber-s256-group'],['broadGroup','nonsubscriber-s256-group'],['staleEdge','nonsubscriber-poll'],
     ['empty403','nonsubscriber-poll'],['refusalLeak','nonsubscriber-poll'],['hiddenDisclosure','nonsubscriber-poll'],
@@ -171,6 +171,7 @@ for(const [fault,label] of [ ['badPage','subscriber-reader'],['badScript','subsc
         const custody=(r,op)=>fault==='swappedToken' && r==='nonsubscriber' && op==='personal-token'?secrets.subscriber:ask(r,op);
         await assert.rejects(journey(b,input,custody),new RegExp('^Error: ntfy-'+label+'$'));
         assert.equal(s.posts,0);assert(!fs.existsSync(path.join(input.root,'restore.witness.json')));
+        if(['otherInitiator','wrongRequestId','staleLoader','changedDocument'].includes(fault))assert.equal(s.polls,0);
         await assert.rejects(journey(scenario(s),input,ask),{code:'EEXIST'});
     });
 }

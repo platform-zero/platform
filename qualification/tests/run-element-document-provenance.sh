@@ -11,6 +11,7 @@ case ${4:-document} in
     entry-tls|entry-deny|entry-redirect|entry-untrusted|entry-handoff|entry-handoff-stale) script=element-initial-navigation.cjs ;;
     native-upgrade) script=browser-native-upgrade-observation.cjs ;;
     seafile-session-cookie) script=seafile-session-cookie-control.cjs ;;
+    ntfy-poll-fetch) script=ntfy-poll-fetch-observation.cjs ;;
     *) exit 2 ;;
 esac
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
