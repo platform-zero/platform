@@ -109,18 +109,24 @@ class Host(unittest.TestCase):
         real=runpy.run_path
         def with_external_doubles(path,*a,**k):
             mod=real(path,*a,**k)
-            if Path(path).name=='appliance_keycloak_case.py': mod['execute'].__globals__['playwright_tree']=lambda module:mod['PW_TREE']
+            if Path(path).name=='appliance_keycloak_case.py':
+                mod['execute'].__globals__.update(playwright_tree=lambda module:mod['PW_TREE'],
+                                                  ALERTMANAGER_REVIEW_IMAGE=host.sha(b'offline image'))
             if Path(path).name=='test-private-browser-transport.py':
                 def inspect(argv,stage,*,capture):
                     self.assertEqual(argv[:5],['qemu-img','info','-f','qcow2','--output=json']);return b'{"format-specific":{"data":{}}}'
                 mod['standalone_image'].__globals__['quiet']=inspect
             return mod
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as short:
-            p=Path(short);elf=p/'elf';elf.write_bytes(b'offline');elf.chmod(0o700);module=p/'pw';module.mkdir();image=p/'image';image.write_bytes(b'offline image');target=p/'c'
+            p=Path(short);elf=p/'elf';elf.write_bytes(b'offline');elf.chmod(0o700);module=p/'pw';module.mkdir();image=p/'image';image.write_bytes(b'offline image');image.chmod(0o400);target=p/'c'
             argv=['--check-appliance-browser',host.KEY,host.sha(manifest),closure,str(image),host.sha(image.read_bytes()),str(target),str(elf),host.sha(elf.read_bytes()),str(module),str(self.notice),'--no-effects']
             with patch.object(runpy,'run_path',with_external_doubles),patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=2**40)),redirect_stdout(io.StringIO()) as out:
                 runner['appliance_browser'](argv)
                 self.assertIn('live admission held',out.getvalue());self.assertFalse(target.exists())
+                image.chmod(0o600); image.write_bytes(b'foreign image'); image.chmod(0o400)
+                foreign=list(argv); foreign[5]=host.sha(b'foreign image')
+                with self.assertRaises(ValueError): runner['appliance_browser'](foreign)
+                self.assertFalse(target.exists())
                 with self.assertRaisesRegex(ValueError,'Alertmanager live admission held'):
                     runner['appliance_browser'](['--execute-appliance-browser',*argv[1:-1],'--accept-disposable-qbt-notice'])
                 self.assertFalse(target.exists())

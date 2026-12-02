@@ -4,7 +4,7 @@
 
 ### Scoped no-effects candidate
 
-`release/p0-qual-alertmanager.json` builds eight pinned fragments (15 services, seven initializers) with the private mail roster and the unchanged `private-inert` receiver. The read-only QCOW2 is `20ac45cb187591a36a1ed0b7d8b1a0a6bafdb9cc5b42ebf7357d1dccd8d61256`. Its exact artifact and current source closure reached the v2 `--no-effects` result: `Source closure checked; Alertmanager live admission held.` No case directory was allocated. The mapped ordinary-user regression passed all 21 source controls. This is not a live silence or delivery result; independent image review and explicit live admission remain open.
+`release/p0-qual-alertmanager.json` builds eight pinned fragments (15 services, seven initializers) with the private mail roster and the unchanged `private-inert` receiver. The read-only QCOW2 is `20ac45cb187591a36a1ed0b7d8b1a0a6bafdb9cc5b42ebf7357d1dccd8d61256`. Its exact artifact reached the v2 `--no-effects` result; the current shared adapter now declines a different self-consistently hashed image before inspection, and the successful review message remains: `Source closure checked; Alertmanager live admission held.` No case directory was allocated. The mapped ordinary-user regression passed all 21 source controls. This is not a live silence or delivery result; independent image review and explicit live admission remain open.
 
 ### Implemented call path (committed source)
 

@@ -33,6 +33,7 @@ WIKI_FULL_IMAGE = 'fa5b4614b8739382f5cb32f5202140d5403d32c9b91043afab1fff8e1e0a3
 WIKI_SCOPED_IMAGE = '0265cc3e8d51945efe6b1befdf06edc76d8fbad27f87572724e5e935547de8f1'
 SEAFILE = 'seafile--workflow--web--browser'
 ALERTS = 'alertmanager--workflow--web--browser'
+ALERTMANAGER_REVIEW_IMAGE = '20ac45cb187591a36a1ed0b7d8b1a0a6bafdb9cc5b42ebf7357d1dccd8d61256'  # offline only
 NTFY = 'ntfy--workflow--web--browser'
 FORGEJO = 'forgejo--workflow--web--browser'
 SOGO = 'sogo--workflow--web--browser'
@@ -367,7 +368,10 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         route_pin = NTFY_REVIEWED_ROUTES.get(binding['imageSha256'])
         admission(hexpin(route_pin) and image.stat().st_mode & 0o222 == 0, 'independent NTFY1 image and route admission required')
     alerts = binding['case'] == ALERTS
-    if alerts: admission(check_only, 'Alertmanager live admission held pending review and release pin')
+    if alerts:
+        admission(check_only, 'Alertmanager live admission held pending independent phase review')
+        admission(binding['imageSha256'] == ALERTMANAGER_REVIEW_IMAGE and image.stat().st_mode & 0o222 == 0,
+                  'Alertmanager silence offline review image')
     if wiki:
         admission(binding['imageSha256']==(WIKI_SCOPED_IMAGE if owner_only else WIKI_FULL_IMAGE) and
                   image.stat().st_mode & 0o222 == 0, 'exact read-only handbook image for this notice mode')
