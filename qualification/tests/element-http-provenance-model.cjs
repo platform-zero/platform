@@ -51,7 +51,8 @@ function correlate({frame, committed, pauses, network, entryMethod = 'GET'}) {
            !/[\r\n]/.test(location[0][1]) && new URL(location[0][1], r.url).href === target.href);
     }
     return {committedURL: committed.url, committedLoader: committed.loader,
-            redirectFrom: last?.request.url ?? null, destination: target.href};
+            redirectFrom: last?.request.url ?? null, redirectStatus: n.redirectResponse?.status ?? null,
+            destination: target.href};
   });
 }
 

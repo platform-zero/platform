@@ -19,7 +19,7 @@ function model() {
 test('a direct request and its next hop retain the original committed document',()=>{
   const input=model();
   assert.deepEqual(correlate(input),urls.map((destination,i)=>({committedURL:committed.url,
-    committedLoader:committed.loader,redirectFrom:urls[i-1]??null,destination})));
+    committedLoader:committed.loader,redirectFrom:urls[i-1]??null,redirectStatus:i?302:null,destination})));
   input.pauses.pop();input.network.pop();
   assert.equal(correlate(input)[0].redirectFrom,null);
 });
