@@ -20,6 +20,10 @@ Board attempt **3** at `81869eb2c9fcd0849bc7618d9ae13c4007df682d` passed indepen
 
 Only this scoped handbook case and image are qualified. No prior INSTALL was reused. Later roster changes, other services and Android do not inherit this result.
 
+## Scoped recovery regression candidate — compile only
+
+`release/p0-qual-wikijs.json` keeps the private issuer, gateway, mail and database dependencies for the three handbook actors. The canonical compiler produced 18 services, 10 initializers and nine pinned OCI archives from eight fragments. Neither Planka nor qBittorrent is selected. `site-policy.list` contains only `owner-email` and `owner-login`; the separate `site-wiki-templates` contains the realm, identity runtime, mail seed and mail users templates. This is not a QCOW2 or live result. The existing Wiki selector pins the previously qualified full image and the notice-free policy builder refuses Wiki. Next: bind a distinct notice-free three-person policy to the exact scoped image and template set, test rejection of the full or wrong image, then run the unchanged handbook lifecycle on a fresh site. Do not relax notice requirements on the full image or transfer its receipts.
+
 ## First appliance invocation — STOP, not qualified
 
 One no-effects-admitted invocation on the read-only `4443c9f0…` image booted one fresh no-NIC site. The external Chromium witness admitted the private TLS endpoints, opened the first actor's private mailbox, reached native password change and TOTP setup, and recorded the original enrollment seed under private custody. Its last bounded host stage was **`member-a-enroll`**. There is no verification redemption intent, home/procedure write intent, INSTALL result, reboot check or RESTORE result. The record does **not** say whether Keycloak accepted the TOTP submission or issued a message. No resend, credential retry, site reuse or second VM was performed.
