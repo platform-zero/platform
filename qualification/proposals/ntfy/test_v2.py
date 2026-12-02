@@ -109,7 +109,14 @@ class V2(unittest.TestCase):
             # Check the separate index against the actual composed case/worker
             # schemas. The index does not receive any disk, key or policy path.
             index=real(str(Q/'scripts/index-owner-appliance-receipts.py'))['index']
-            review=index(root,imagepin)
+            opened=os.open
+            def receipts_only(path,*a,**kw):
+                self.assertTrue(Path(path).is_relative_to(root))
+                self.assertFalse(Path(path).name.endswith(('.custody','.qcow2','.raw','.age','.agekey')))
+                self.assertIn(Path(path).suffix,('.json','.intent','.issuer','.result'))
+                return opened(path,*a,**kw)
+            with patch.object(os,'open',receipts_only):
+                review=index(root,imagepin)
             self.assertEqual(review['kind'],'receipt-index-only')
             self.assertEqual(review['originalNtfyOracleSha256'],i['originalNtfyOracleSha256'])
             self.assertTrue(review['independentDiskAndImageReviewRequired'])
@@ -127,6 +134,18 @@ class V2(unittest.TestCase):
                     record.write_bytes(h.raw(json.loads(saved)|{k:v}))
                     with self.assertRaisesRegex(ValueError,reason):index(root,imagepin)
                 finally:record.write_bytes(saved)
+            for phase,reason in (('install','ntfy install issuer roster differs'),
+                                 ('restore','ntfy original issuer custody differs')):
+                records=root/'vm/ntfy'; actor=records/(phase+'-subscriber.issuer'); lane=records/(phase+'.result')
+                saved={p:h.read(p) for p in (actor,lane)}
+                try:
+                    proof=json.loads(saved[actor]);proof[4]='f'*64
+                    actor.write_bytes(h.raw(proof))
+                    with self.assertRaisesRegex(ValueError,'ntfy issuer receipt differs'):index(root,imagepin)
+                    row=json.loads(saved[lane]);row['issuer']['subscriber']=h.sha(h.read(actor));lane.write_bytes(h.raw(row))
+                    with self.assertRaisesRegex(ValueError,reason):index(root,imagepin)
+                finally:
+                    for p,b in saved.items():p.write_bytes(b)
             self.assertEqual(index(root,imagepin),review)
 
 

@@ -11,6 +11,7 @@ import sys
 
 SUITE = Path(__file__).resolve().parents[1]
 HEX = re.compile(r'[a-f0-9]{64}')
+NTFY_ROLES = ('subscriber', 'nonsubscriber')
 PHASES = (('first-use', 'install', 'install-result.json'),
           ('reboot', 'reboot', 'reboot-check.json'),
           ('restore', 'restore', 'restore-result.json'))
@@ -58,7 +59,29 @@ def ntfy_source(root, site):
     return oracle, source_pin, publish_pin
 
 
-def ntfy_observation(root, short, intent_pin, site_pin, oracle, source_pin, install):
+def packed_sha(value):
+    return sha(json.dumps(value, separators=(',', ':')).encode('ascii'))
+
+
+def ntfy_issuer_links(root, short, lane, intent_pin, site, site_pin):
+    # Read issuer receipts only; the protected credential files are never opened.
+    actors = site['actors']
+    actor_pin = packed_sha([site['site'], *[[role, actors[role]['subject'], actors[role]['login'],
+                                           actors[role]['email']] for role in NTFY_ROLES]])
+    require(set(lane['issuer']) == set(NTFY_ROLES), 'ntfy issuer roles differ')
+    receipt_pins, credential_pins = [], []
+    for role in NTFY_ROLES:
+        evidence, pin = receipt(root, f'vm/ntfy/{short}-{role}.issuer')
+        require(isinstance(evidence, list) and len(evidence) == 5 and
+                evidence[:4] == [intent_pin, site_pin, role, actor_pin] and
+                HEX.fullmatch(evidence[4]) and lane['issuer'][role] == pin, 'ntfy issuer receipt differs')
+        receipt_pins.append(pin)
+        credential_pins.append(evidence[4])
+    require(len(set(credential_pins)) == len(NTFY_ROLES), 'ntfy issuer credentials not distinct')
+    return packed_sha([site_pin, *receipt_pins]), credential_pins
+
+
+def ntfy_observation(root, short, intent_pin, site, site_pin, oracle, source_pin, install):
     lane, lane_pin = receipt(root,f'vm/ntfy/{short}.result')
     host, _ = receipt(root,f'vm/ntfy/{short}.intent')
     reader, reader_pin = receipt(root,f'vm/ntfy/reader/{short}.intent.json')
@@ -74,7 +97,10 @@ def ntfy_observation(root, short, intent_pin, site_pin, oracle, source_pin, inst
             'ntfy witness differs')
     t=observed['observedAt'];e=oracle['original']
     require(type(t) is int and e['time']-60<=t<e['expires'], 'ntfy observation outside original retention')
-    return lane_pin, t
+    roster, credential_pins = ntfy_issuer_links(root, short, lane, intent_pin, site, site_pin)
+    if install:
+        require(roster == oracle['rosterSha256'], 'ntfy install issuer roster differs')
+    return lane_pin, t, credential_pins
 
 
 def index(root, image_pin):
@@ -116,13 +142,18 @@ def index(root, image_pin):
     seen_witnesses = set()
     report = {}
     last_observed = 0
+    original_credentials = None
     for n,(phase, short, name) in enumerate(PHASES):
         intent,intent_pin = receipt(root,phase+'-intent.json')
         result,result_pin = receipt(root,name)
         if ntfy:
-            witness, observed = ntfy_observation(root,short,intent_pin,site_pin,oracle,source_pin,n==0)
+            witness, observed, credentials = ntfy_observation(root,short,intent_pin,site,site_pin,oracle,source_pin,n==0)
             require(observed>=last_observed and (n>0 or oracle['installIntentSha256']==intent_pin), 'ntfy original observation order differs')
             last_observed=observed
+            if n==0:
+                original_credentials = credentials
+            else:
+                require(credentials == original_credentials, 'ntfy original issuer custody differs')
         else:
             _, witness = receipt(root,f'vm/keycloak/{phase}.result.json')
         facts, facts_pin = receipt(root,f'vm/{phase}/verified.json')
