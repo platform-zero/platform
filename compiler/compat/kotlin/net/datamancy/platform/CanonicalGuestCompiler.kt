@@ -217,7 +217,7 @@ internal object CanonicalGuestCompiler {
                     val alternate = Files.createDirectory(stage.resolve("site-prometheus-templates"))
                     val visitor = GuestRosterPrincipal("prometheus-excluded", "metricsvisitor",
                         "prometheus-excluded-issuer", "prometheus-excluded-mailbox", null)
-                    for ((name, text) in guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor))) {
+                    for ((name, text) in withConsoleVerification(guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor)))) {
                         require(name in contents)
                         Files.writeString(alternate.resolve(name), text)
                     }

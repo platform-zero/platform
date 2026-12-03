@@ -72,6 +72,8 @@ test('issuer UserInfo must confirm this excluded subject and stored verified ema
         return {status:200,url,json:()=>data};}})}; }
   const g={issuer(){},userinfo(){}};
   await checkIssuer(page(info),g,actor);
-  for(const bad of [{email_verified:false},{sub:actors.operator.subject},{email:actors.operator.email},{preferred_username:'other'}])
+  const {email_verified,...missing}=info;
+  await assert.rejects(checkIssuer(page(missing),g,actor));
+  for(const bad of [{email_verified:false},{email_verified:'true'},{sub:actors.operator.subject},{email:actors.operator.email},{preferred_username:'other'}])
     await assert.rejects(checkIssuer(page({...info,...bad}),g,actor));
 });
