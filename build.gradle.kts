@@ -58,6 +58,8 @@ tasks.processResources {
 val retainedRigTests = listOf(
     "**/Q74ImportedImageInstalledUnitTerminalTest*",
     "**/Q5962TerminalNativeReadOnlyDiagnosticTest*",
+    // verifyLive attests the retired host's real Podman/Worklane store, not a VM fixture.
+    "**/WorklaneFullPrepareReturnProbeTest*",
 )
 tasks.test {
     exclude("**/*RealIntegrationTest*")
