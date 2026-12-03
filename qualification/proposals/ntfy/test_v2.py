@@ -23,6 +23,10 @@ import guest_ntfy_host as h
 HERE=Path(__file__).resolve().parent; Q=HERE.parent; KEY='ntfy--workflow--web--browser'
 
 
+# new_site formats the disk; the guest issues a separate application site-id.
+FS_UUID='00000000-0000-4000-8000-000000000042'
+
+
 class V2(unittest.TestCase):
     def test_v2(self):
         self.exercise_v2()
@@ -72,6 +76,7 @@ class V2(unittest.TestCase):
                 if name=='test-private-browser-transport.py':
                     glob=module['cycle'].__globals__
                     def boot(args,image,browser,phase_dir,disk,uuid,commission,command,*,phase,custody_root,policy_sha):
+                        self.assertEqual(uuid,FS_UUID);self.assertNotEqual(uuid,SID)
                         self.assertEqual(commission,(d/'held-original').read_bytes() if phase=='first-use' else None)
                         self.assertEqual(disk.name,'restored.raw' if phase=='restore' else 'site.raw');self.assertEqual(command[:3],['/usr/bin/python3','-IB',str(HERE/'guest_ntfy_host.py')]);self.assertEqual(command[5:7],[policy_sha,route]);self.assertEqual(command[9:],[str(pw),str(browser),brpin]);calls.append(phase)
                         p=packet(command[3],Path(command[4]));self.assertEqual(p['policy'],policy_sha)
@@ -81,7 +86,8 @@ class V2(unittest.TestCase):
                         location,bind=recovery
                         self.assertEqual(location,store)
                         self.assertEqual(bind,json.loads((root/'vm/recovery-binding.json').read_bytes()))
-                        self.assertTrue((store/SID/'identity.agekey').is_file())
+                        self.assertEqual(bind['siteUuid'],FS_UUID)
+                        self.assertTrue((store/FS_UUID/'identity.agekey').is_file())
                         restored=w/'restored.raw';shutil.copyfile(s,restored)
                         cut=glob['file_identity'](s),glob['digest'](s)
                         if changed_source:
@@ -98,7 +104,7 @@ class V2(unittest.TestCase):
                     glob['owner_only_site_policy']=immutable_policy  # synthetic release envelope only
                     glob['standalone_image']=lambda _:None  # synthetic release inventory
                     def new_disk(work, size):
-                        disk=work/'site.raw';disk.write_bytes(b'synthetic volume');return disk,SID
+                        disk=work/'site.raw';disk.write_bytes(b'synthetic volume');return disk,FS_UUID
                     glob['new_site']=new_disk
                     def cycle(args, image, browser, work, disk, site, original, *, case):
                         # No phase handoff, including recovery, can re-open the external policy file.
@@ -144,7 +150,18 @@ class V2(unittest.TestCase):
             self.assertEqual(review['originalNtfyOracleSha256'],i['originalNtfyOracleSha256'])
             self.assertTrue(review['independentDiskAndImageReviewRequired'])
             self.assertNotIn('Private handover notice',json.dumps(review))
+            # Even if BOTH copies of the recovery binding name the guest's app ID,
+            # they no longer match the original pre-boot binding pinned by the phase.
+            bindings=[root/'recovery-binding.json',root/'vm/recovery-binding.json']
+            saved_bindings=[h.read(p) for p in bindings]
+            try:
+                for p,b in zip(bindings,saved_bindings):p.write_bytes(h.raw(dict(json.loads(b),siteUuid=SID)))
+                with self.assertRaisesRegex(ValueError,'unlinked phase'):index(root,imagepin)
+            finally:
+                for p,b in zip(bindings,saved_bindings):p.write_bytes(b)
             for name,k,v,reason in (
+                ('vm/site-custody.json','site',FS_UUID,'foreign ntfy source event'),
+                ('vm/ntfy/reader/source-oracle.json','siteId',FS_UUID,'foreign ntfy source event'),
                 ('vm/ntfy/reader/ntfy-publish.intent','bodySha256','f'*64,'ntfy publication differs'),
                 ('vm/ntfy/reboot.result','outer','f'*64,'ntfy witness differs'),
                 ('vm/ntfy/reader/restore.witness.json','observedOracleSha256','f'*64,'ntfy witness differs'),
