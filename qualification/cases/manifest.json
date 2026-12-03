@@ -56,7 +56,7 @@
     },
     {
       "serviceId": "grafana", "surface": "WEB", "journey": "workflow", "variant": "BROWSER",
-      "action": "Original Editor creates a dashboard over the original local sample; distinct Viewer reads it and is refused creation. Recovery reads the same dashboard and sample.",
+      "action": "Editor seeds one dashboard via the Grafana API. Editor and Viewer read the saved dashboard and original sample in the UI; Viewer is refused creation. Recovery reads the originals. Does not witness Editor UI creation.",
       "runner": "scripts/qualified-runner.py", "adapter": "runners/guest_grafana_case.py",
       "implementedPhases": ["INSTALL", "RESTORE"],
       "runnerFiles": ["runners/appliance_keycloak_case.py", "runners/guest_keycloak_browser.py", "runners/keykeeper-browser.py",

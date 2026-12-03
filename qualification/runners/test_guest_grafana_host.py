@@ -22,7 +22,7 @@ class HostCustody(unittest.TestCase):
         self.data = {r:{'password':c*64,'seed':c.upper()*32} for r,c in zip(g.ROLES,['a','b'])}
         binding = g.actor_binding(self.site,self.actors); self.projection_pin = 'c'*64
         self.source = {'binding':binding,'projectionSha256':self.projection_pin,'credentialPins':{r:g.pin(d) for r,d in self.data.items()},
-                       'oracle':{'binding':binding,'uid':'local-'+binding[:16],'id':9,'datasourceId':5,'dashboardSha256':'d'*64,
+                       'oracle':{'binding':binding,'dashboardOrigin':'editor-api','uid':'local-'+binding[:16],'id':9,'datasourceId':5,'dashboardSha256':'d'*64,
                                  'history':{'at':1735732800,'value':'1735731000.12','scrape':'1735732793.234'},'issuerPins':{r:g.sha(d['password'].encode()) for r,d in self.data.items()}}}
         self.db = {'grafana-source.private':json.dumps(self.source).encode()}
         self.held = g.sha(self.db['grafana-source.private'])

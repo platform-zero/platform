@@ -49,7 +49,8 @@ def actor_binding(site, actors):
 
 
 def check_oracle(o, binding):
-    need(set(o) == {'binding','uid','id','datasourceId','dashboardSha256','issuerPins','history'} and o['binding'] == binding and
+    need(set(o) == {'binding','dashboardOrigin','uid','id','datasourceId','dashboardSha256','issuerPins','history'} and
+         o['dashboardOrigin'] == 'editor-api' and o['binding'] == binding and
          o['uid'] == 'local-'+binding[:16] and all(type(o[k]) is int and 0 < o[k] < 2**53 for k in ('id','datasourceId')) and hex32(o['dashboardSha256']) and
          set(o['issuerPins']) == set(ROLES) and all(hex32(v) for v in o['issuerPins'].values()) and len(set(o['issuerPins'].values())) == 2)
     h = o['history']; need(set(h) == {'at','value','scrape'} and type(h['at']) is int and 10**9 <= h['at'] < 10**10 and

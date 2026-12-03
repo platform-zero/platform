@@ -9,7 +9,7 @@ const actors=Object.fromEntries(C.roles.map((r,i)=>[r,{login:'metric'+r,email:'m
   nativePasswordSha256:C.sha(String(i).repeat(64)),subject:'10234567-abcd-4cde-b89a-12345678900'+i}]));
 const b=C.binding(site,actors),m=C.model(b),v={status:'success',data:{resultType:'vector',result:[{metric:{__name__:'process_start_time_seconds',job:'prometheus',instance:'prometheus:9090'},value:[at,value]}]}},
  t={status:'success',data:{resultType:'scalar',result:[at,scrape]}};
-const history={at,value,scrape},original={binding:b,uid:m.uid,id:21,datasourceId:5,dashboardSha256:'d'.repeat(64),issuerPins:{maintainer:'a'.repeat(64),viewer:'b'.repeat(64)},history};
+const history={at,value,scrape},original={binding:b,dashboardOrigin:'editor-api',uid:m.uid,id:21,datasourceId:5,dashboardSha256:'d'.repeat(64),issuerPins:{maintainer:'a'.repeat(64),viewer:'b'.repeat(64)},history};
 test('historical source value AND raw timestamp at one original instant',()=>{
   A.deepEqual(C.sample(at,v,t),history);A.notDeepEqual(C.queries(at),C.queries(at+60));
   for(const [reply,clock] of [[v,{...t,data:{...t.data,result:[at+60,scrape]}}],
@@ -45,7 +45,8 @@ test('saved dashboard must read back the original instant-table query and both d
 });
 test('held recovery oracle is checked before browser, credential or journal access',async()=>{
   const inputs={phase:'restore',site,actors,original,originalPin:C.pin(original),journalRoot:null};C.input(inputs);
-  for(const override of [{original:null},{original:{...original,history:{...history,scrape:'1735732793'}}},{journalRoot:'/unopened'},
+  const promoted={...original,dashboardOrigin:'editor-ui'};
+  for(const override of [{original:promoted,originalPin:C.pin(promoted)},{original:null},{original:{...original,history:{...history,scrape:'1735732793'}}},{journalRoot:'/unopened'},
     {actors:{...actors,viewer:{...actors.viewer,nativePasswordSha256:'0'.repeat(64)}}}]){
     let touched=false;await A.rejects(grafanaPhase({...inputs,...override,browser:{contexts(){touched=true;}},custody(){touched=true;}}),/grafana-inputs/);A.equal(touched,false);}
 });
@@ -94,6 +95,6 @@ test('mail return accepts only the original GET link and at most one exact same-
 
 test('exclusive fsynced install intent survives a lost acknowledgement',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'gf-audit-'));try{for(const phase of ['reboot','restore'])A.throws(()=>journal(root,phase,'content'));
- const j=journal(root,'install','content');A.throws(()=>j.spend('create-dashboard',b));j.spend('enroll-maintainer',b);j.close();A.throws(()=>journal(root,'install','content'));
+ const j=journal(root,'install','content');A.throws(()=>j.spend('api-seed-dashboard',b));j.spend('enroll-maintainer',b);j.close();A.throws(()=>journal(root,'install','content'));
  A.deepEqual(fs.readdirSync(root),['grafana-enroll-maintainer.intent']);}finally{fs.rmSync(root,{recursive:true});}
 });

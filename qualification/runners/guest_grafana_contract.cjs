@@ -77,7 +77,8 @@ function stored(role,m,id,reply,creator){const {dashboard:d,meta}=reply; need(d.
 function input({phase,site,actors,original,originalPin,journalRoot}){const b=binding(site,actors);
   if(phase==='install') need(original===null && originalPin===null && typeof journalRoot==='string');
   else {need(['reboot','restore'].includes(phase) && journalRoot==null && hex(originalPin) && pin(original)===originalPin &&
-    keys(original,['binding','uid','id','datasourceId','dashboardSha256','issuerPins','history']) && original.binding===b && original.uid===model(b).uid &&
+    keys(original,['binding','dashboardOrigin','uid','id','datasourceId','dashboardSha256','issuerPins','history']) &&
+    original.dashboardOrigin==='editor-api' && original.binding===b && original.uid===model(b).uid &&
     pos(original.id) && pos(original.datasourceId) && hex(original.dashboardSha256) && keys(original.issuerPins,roles) && roles.every(r=>hex(original.issuerPins[r])) &&
     keys(original.history,['at','value','scrape']) && stamp(original.history.value) && stamp(original.history.scrape)); windowAt(original.history.at);}
   return b;}

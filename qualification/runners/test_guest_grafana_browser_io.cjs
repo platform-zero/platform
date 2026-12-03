@@ -55,7 +55,10 @@ class Locator {
  async inputValue(){return this.s==='Username'?this.p.person.login:'';} async fill(v){this.p.fields[this.s]=v;}
  async evaluate(fn,arg){const p=this.p;let s=this.s;if(s.includes('#kc-passwd-update-form:visible'))s='#'+await this.getAttribute('id');if(s.includes('type=submit'))return fn({hasAttribute:()=>false});
   const form={ownerDocument:{URL:p.now},action:p.formAction(s),target:'',method:'post',querySelectorAll:sel=>[{form,name:sel.match(/name="([^"]+)"/)[1],getClientRects:()=>[1],set value(v){p.fields[sel.match(/name="([^"]+)"/)[1]]=v;}}]};return fn(form,arg);}
- async click(){const p=this.p;if(this.s==='a#mode-manual')return p.goto(await this.getAttribute('href'));if(this.parent)return p.submit(this.parent);
+ async click(){const p=this.p;
+  // The model has a usable API but no working Editor Create or Save control.
+  if(p.native && /create|save dashboard/i.test(String(this.s)))throw Error('broken dashboard creation control');
+  if(this.s==='a#mode-manual')return p.goto(await this.getAttribute('href'));if(this.parent)return p.submit(this.parent);
   const user=p.fields['input[name=user]'],password=p.fields['input[name=password]'];A.equal(user,p.person.login);A.equal(password,p.person.native);p.native=true;await p.response(C.LOGIN,{method:'POST',type:'XHR',body:JSON.stringify({user,password})});}
 }
 class Context extends EventEmitter {constructor(b){super();this.b=b;this.seq=0;this.cdp=new EventEmitter();this.cdp.send=async(cmd)=>{this.decision=cmd;return {frameTree:{frame:{id:'frame'}}};};}

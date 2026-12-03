@@ -11,7 +11,7 @@ const C=require('./guest_grafana_contract.cjs'), {gate}=require('./guest_grafana
 const origins=Object.freeze([C.AUTH,C.EDGE,C.APP]);
 function journal(root,phase,scope){need(phase==='install' && ['content','commission'].includes(scope) && path.isAbsolute(root) && fs.realpathSync(root)===root);
   const f=fs.constants,dir=fs.openSync(root,f.O_DIRECTORY|f.O_RDONLY|f.O_NOFOLLOW),st=fs.fstatSync(dir);
-  const actions=scope==='content'?['enroll-maintainer','enroll-viewer','create-dashboard']:
+  const actions=scope==='content'?['enroll-maintainer','enroll-viewer','api-seed-dashboard']:
     ['create-maintainer','assign-editor','create-viewer'];let n=0;
   try {need(st.uid===process.getuid() && (st.mode & 0o7777)===0o700);
     for(const a of actions)need(!fs.lstatSync(`/proc/self/fd/${dir}/grafana-${a}.intent`,{throwIfNoEntry:false}));
@@ -114,7 +114,7 @@ async function grafanaPhase({browser,phase,site,actors,original,originalPin,jour
         if(datasourceId)need(ds===datasourceId);else datasourceId=ds;
         const [v,t]=C.queries(at);
         const s=C.sample(at,await localJSON(page,v),await localJSON(page,t));need(C.pin(history)===C.pin(s));
-        if(first && role==='maintainer'){stage='create-dashboard';log.spend('create-dashboard',C.pin([b,m,s]));
+        if(first && role==='maintainer'){stage='api-seed-dashboard';log.spend('api-seed-dashboard',C.pin([b,m,s]));
           const ack=await localJSON(page,'/api/dashboards/db',g.armSave());need(ack.status==='success' && ack.uid===m.uid && C.pos(ack.id) && ack.version===1);id=ack.id;}
         stage=role+'-dashboard';const current=C.stored(role,m,id,await localJSON(page,g.byUid),actors.maintainer.login);
         if(dashboardSha256)need(current===dashboardSha256);else dashboardSha256=current;
@@ -122,7 +122,7 @@ async function grafanaPhase({browser,phase,site,actors,original,originalPin,jour
     need(issuerPins.viewer!==issuerPins.maintainer);stage='anonymous';const entry=C.APP+C.pathFor(m)+'?'+new URLSearchParams({...C.windowAt(at),timezone:'utc'});
     const g=gate({role:'anonymous',phase,model:m,at,entry});await fresh(browser,origins,C.AUTH,g.policy,async page=>{
       await loginScreen(page,entry);need(!(await page.locator('body').innerText()).includes(m.title));await gateway(page,g,null);g.done();});
-    const oracle={binding:b,uid:m.uid,id,datasourceId,dashboardSha256,issuerPins,history};need(browser.contexts().length===0 && (first || C.pin(oracle)===originalPin));
+    const oracle={binding:b,dashboardOrigin:'editor-api',uid:m.uid,id,datasourceId,dashboardSha256,issuerPins,history};need(browser.contexts().length===0 && (first || C.pin(oracle)===originalPin));
     return oracle; // private v2 host pipe only; never a qualification result
   }catch(_){throw Error('grafana-'+stage);}finally{log?.close();}}
 module.exports={origins,grafanaPhase,journal,mailReturn};

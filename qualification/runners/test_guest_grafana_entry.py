@@ -115,6 +115,14 @@ class Control(unittest.TestCase):
         self.run_entry(phase);self.assertEqual(self.io.read_bytes(),state);self.assertEqual(pins[0],self.pins[0]);self.assertNotEqual(pins[1],self.pins[1]);pins=self.pins
     with self.assertRaises(transport['TransportError']):self.run_entry('restore')
 
+ def test_broken_create_ui_only_witnesses_read_of_api_seed(self):
+    self.install()
+    held=json.loads((self.root/'grafana-source.private').read_bytes())['oracle']
+    self.assertEqual(held['dashboardOrigin'],'editor-api')
+    self.assertTrue((self.root/'grafana-api-seed-dashboard.intent').is_file())
+    host=sup['module']('guest_grafana_host.py')
+    with self.assertRaises(ValueError):host.check_oracle(dict(held,dashboardOrigin='editor-ui'),held['binding'])
+
  def test_changed_projection_or_scrape_cannot_complete_reboot(self):
     self.install(); d=deepcopy(self.d);d['people'][1]['subject']=str(uuid4())
     with self.assertRaises(transport['TransportError']):self.run_entry('reboot',d)

@@ -77,7 +77,7 @@ def install_actions(root,binding):
         need(private(root/f'grafana-enroll-{r}.intent')==f'p0-grafana-install-v1\nenroll-{r}\n{binding}\n'.encode())
         for action in ('temporary-password','change-password','enroll-totp','redeem-mail'):
             need(private(root/f'grafana-{r}-{action}.intent')==raw(dict(role=r,action=action,anchor=anchor)))
-    create=private(root/'grafana-create-dashboard.intent');need(re.fullmatch(rb'p0-grafana-install-v1\ncreate-dashboard\n[0-9a-f]{64}\n',create))
+    create=private(root/'grafana-api-seed-dashboard.intent');need(re.fullmatch(rb'p0-grafana-install-v1\napi-seed-dashboard\n[0-9a-f]{64}\n',create))
     return sha(raw([anchor,*pins,sha(create)]))
 
 def checks(root,phase,sitepin):
