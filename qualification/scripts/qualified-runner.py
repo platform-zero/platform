@@ -394,11 +394,11 @@ def appliance_browser(args):
             (not owner_only or files_v4 or key in ('keycloak--workflow--web--browser', 'searxng--workflow--web--browser', 'wikijs--workflow--web--browser')) and
             consent == ('--no-effects' if mode.startswith('--check') else '--fresh-seafile-v4-no-notices' if files_v4 else
                         '--no-product-notices' if owner_only else
+                        '--use-original-alertmanager1-policy' if key=='alertmanager--workflow--web--browser' else
                         '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else
                         '--use-original-forgejo1-policy' if key=='forgejo--workflow--web--browser' else '--accept-disposable-qbt-notice'),
             'Unsupported case or missing disposable policy choice')
     service, selector = selected[key]
-    require(service != 'alertmanager' or mode=='--check-appliance-browser', 'Alertmanager live admission held')
     require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
             'Mixed case authorities')
     suite = Path(__file__).resolve().parents[1]

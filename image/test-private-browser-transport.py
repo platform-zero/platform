@@ -816,6 +816,14 @@ FORGEJO_SCOPED_IMAGE = 'e1f3d65cf08bbdac4be816e276db5b77fd11958de8104e7e2e50f2c8
 
 
 def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, consent=False, seafile=False, forgejo=False):
+    if alerts:
+        require(not any((owner_mail, wiki, ntfy, consent, seafile, forgejo)) and notice is not None and
+                notice.resolve(strict=True) == notice, 'mixed Alertmanager policy choices')
+        original = private_read(notice)
+        require(original == (b'P0-COMMISSION-ALERTMANAGER1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+                             b'qbittorrent=not-accepted\nowner-mail=private-delivery\nalertmanager-excluded=alertsvisitor\n'
+                             b'No product notices selected.\n'), 'original notice-free ALERTMANAGER1 policy required')
+        return original
     if forgejo:
         require(not any((owner_mail, wiki, ntfy, alerts, consent, seafile)) and notice is not None and
                 notice.resolve(strict=True) == notice, 'mixed Forgejo policy choices')
@@ -854,10 +862,6 @@ def policy(notice, owner_mail=False, wiki=False, ntfy=False, *, alerts=False, co
     if wiki:
         require(not owner_mail, 'mixed identity policy'); version='V3'
         choice=wiki_fields
-    if alerts:
-        require(not owner_mail and not wiki, 'mixed Alertmanager policy')
-        legal='accept-notice' if consent else 'not-accepted'
-        return (f'P0-COMMISSION-ALERTMANAGER1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent={legal}\nowner-mail=private-delivery\nalertmanager-excluded=alertsvisitor\n'+content.rstrip('\n')+'\n').encode()
     return (f'P0-COMMISSION-{version}\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
             'qbittorrent=accept-notice\n' + choice + content.rstrip('\n') + '\n').encode()
 
@@ -1304,11 +1308,12 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
             with fence as restored:
                 if qb and phase=='restore':
                     disk,source_id,source_hash=restored
-                if (ntfy or forgejo) and phase=='restore':
+                if (ntfy or forgejo or alerts) and phase=='restore':
                     # cold_copy validated these bytes before releasing its own
                     # leases. Refuse a changed source before boot, under the
                     # live restore fence, rather than after releasing grants.
-                    require(file_identity(source)==source_id, ('Forgejo' if forgejo else 'ntfy') + ' stopped source changed before restore boot')
+                    label = 'Alertmanager' if alerts else 'Forgejo' if forgejo else 'ntfy'
+                    require(file_identity(source)==source_id, label + ' stopped source changed before restore boot')
                 if scoped_recovery:
                     check_service_originals(index)  # cold copy may have taken time; no credentials released yet
                 if metrics:
@@ -1480,6 +1485,23 @@ FORGEJO_SCOPE_FILES = {
 }
 
 
+ALERTMANAGER_SCOPE_FILES = {
+    'services.list': '27ba1a1e538a8b5e607582ec38dcd52de21e927699fec773de634c430e5c7f26',
+    'initializers.tsv': '9f9d917ac1074ae94f420f7685400809ca1ca5413372db5b83fce49c28594b00',
+    'images.tsv': '287362680c466e460ed4dcae639c65c86b4cad14109e99379b8cf5f58b82e096',
+    'release-inputs/alertmanager.yml': '567fd4bd72a73c51d611e907bd05a76e9360ae1689c40b00e667f588f0fdfa4b',
+    'site-templates/caddy.json': '4ec8e867dfc34ce084ab3f22bc62c0920cfe12f706c32d119371c4b52cdcd9d3',
+    'site-alertmanager-templates/identity-realm.json': '5ec559a2c72f590c5677a2e759103abdb60363793abc95289a6241c5b76b218b',
+    'site-alertmanager-templates/identity-runtime.env': '1d0863ca320fc26ab548ed881c4cee5919a71d474a7ecf45013cec1e7ae54f85',
+    'site-alertmanager-templates/mail-seed.json': '9e997b4ee71f88aa1b6a6313a90080900ddab5f2d05436808e56a35c1c6a733a',
+    'site-alertmanager-templates/mail-users.json': '33a47d91a01abdd8cd1654849aaea3b3ac57d4e4ea0cc5e64f7911a183eec251',
+}
+
+
+def scoped_alertmanager_site_policy(image, scratch):
+    return _image_site_policy(image, scratch, alerts=True)
+
+
 def scoped_forgejo_site_policy(image, scratch):
     return _image_site_policy(image, scratch, forgejo=True)
 
@@ -1520,7 +1542,7 @@ def element_review_site_policy(image, scratch):
     return _image_site_policy(image, scratch, review='element')
 
 
-def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False, forgejo=False):
+def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False, forgejo=False, alerts=False):
     """Read selected policy from canonical live media, without booting or mounting it."""
     info = standalone_image(image)
     require(image.stat().st_mode & 0o222 == 0 and 0 < info['virtual-size'] <= (8 if seafile else 5) * 1024**3,
@@ -1577,11 +1599,13 @@ def _image_site_policy(image, scratch, *, seafile=False, review=None, wiki=False
             require(rows == [prefix+config], 'unexpected scoped OCI config ID')
         else:
             require(data == b'owner-email\nowner-login\n', 'selected image does not have owner-only site policy')
-        if wiki or forgejo:
-            for name, digest_pin in (FORGEJO_SCOPE_FILES if forgejo else WIKI_SCOPE_FILES).items():
+        if wiki or forgejo or alerts:
+            scope_files = ALERTMANAGER_SCOPE_FILES if alerts else FORGEJO_SCOPE_FILES if forgejo else WIKI_SCOPE_FILES
+            for name, digest_pin in scope_files.items():
                 contents = media_command(['unsquashfs','-cat',squash,'usr/share/p0/'+name],
                                  'missing exact scoped live-root projection',capture=True)
-                require(sha(contents)==digest_pin, ('scoped Forgejo' if forgejo else 'scoped handbook') + ' projection differs from the reviewed bundle')
+                label = 'scoped Alertmanager' if alerts else 'scoped Forgejo' if forgejo else 'scoped handbook'
+                require(sha(contents)==digest_pin, label + ' projection differs from the reviewed bundle')
     require(file_identity(image) == before, 'release image changed during site policy readback')
     return sha(data)
 
@@ -1600,6 +1624,10 @@ def require_ntfy_notice_decision(image, scratch, commission, image_pin):
 def launch(args, command, *, case=None):
     require(os.getuid() != 0, 'run as the unprivileged owner, not root')
     forgejo = getattr(args, 'forgejo', False)
+    # The case, not a missing service boolean, selects which legal decision applies.
+    require(bool(getattr(args, 'alertmanager', False)) ==
+            (case is not None and case.binding['case'] == 'alertmanager--workflow--web--browser'),
+            'mismatched Alertmanager launch profile')
     require(not forgejo or (case is not None and case.binding['case'] == 'forgejo--workflow--web--browser' and
             case.image_sha == FORGEJO_SCOPED_IMAGE and args.lifecycle and not command), 'requires the scoped Forgejo case')
     require(not any(getattr(args,k,False) for k in ('sogo','prometheus','grafana','qbittorrent','erpnext','mas','element')) and
@@ -1631,9 +1659,12 @@ def launch(args, command, *, case=None):
                         getattr(args,'ntfy',False), alerts=getattr(args,'alertmanager',False), consent=args.accept_disposable_qbt_notice,
                         seafile=getattr(args,'seafile',False), forgejo=forgejo)
     if getattr(args, 'alertmanager', False):
-        require(case is not None and sha(commission) == args.alerts_policy_sha256 == case.binding['policySha256'],
-                'original Alertmanager policy missing')
-    if getattr(args,'ntfy',False):
+        require(case is not None and case.binding['case'] == 'alertmanager--workflow--web--browser' and args.lifecycle and
+                not command and not args.accept_disposable_qbt_notice and
+                case.binding.get('alertsNoticeFreePolicySha256') == sha(b'owner-email\nowner-login\n') and
+                sha(commission) == args.alerts_policy_sha256 == case.binding['policySha256'] and
+                digest(image) == case.image_sha, 'original Alertmanager image or policy missing')
+    elif getattr(args,'ntfy',False):
         require(case is not None and sha(commission) == case.binding['policySha256'] == args.ntfy_policy_sha256 and
                 not args.accept_disposable_qbt_notice, 'original NTFY1 operator policy missing')
         require_ntfy_notice_decision(image, work.parent, commission, case.image_sha)

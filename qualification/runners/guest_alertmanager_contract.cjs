@@ -60,6 +60,6 @@ function row(w,r) {
     Array.isArray(r.matchers) && r.matchers.length===1 && matcher(r.matchers[0]) && r.matchers[0].value===w.silenceMatchers[0].value);
 }
 function noMarkers(w,body) {
-  need(typeof body==='string' && body.length<=65536 && [w.silenceId,w.silenceComment,w.silenceMatchers[0].value].every(s=>!body.includes(s)));
+  need(typeof body==='string' && body.length<=65536 && [w.silenceId,w.silenceCreatedBy,w.silenceComment,w.silenceMatchers[0].value].every(s=>!body.includes(s)));
 }
 module.exports={APP,AUTH,EDGE,HOME,SESSION,roles,bind,session,detail,rendered,row,noMarkers};

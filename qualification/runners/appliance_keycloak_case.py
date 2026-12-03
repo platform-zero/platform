@@ -20,7 +20,7 @@ from uuid import uuid4
 HOST_CODE = {
     'tests/guest-seafile-observe.sh': '02a7a41b3aca1624a6ffd2492370912b2abba5d121bc0e36fd670681aac27502',
     'tests/private-browser-seafile/worker.py': 'f65defdde4ef0b4495c1643d0b89f5a6625ac594b7728d428535d1222c7e0f75',
-    'test-private-browser-transport.py': 'a56b14f5f7adc4e4dd07d00748d500bb6bbdcb4dd9d819af6ceac6ae65c72499',
+    'test-private-browser-transport.py': '6959bb23b0874c6a4a9e7ff90dceeb3b9ea757327fbfc808c1c9465c8b8200f6',
     'tests/private-browser-transport.sh': '65b7589ea4cd68efa62977748cda917be6257c8e7e84d2acea644476c4dae20a',
     'ovmf_test.py': '7acce44bb4f22e65aa185441afa0f4b19fb4c7cc2f1fe0c2821216471d8c5d43',
     'cold-site.py': '595e126d5cc0b60075c0259aeffaf3ab00a8154ad4cb4b28d7bf6876970eb559',
@@ -34,7 +34,7 @@ WIKI_SCOPED_IMAGE = '0265cc3e8d51945efe6b1befdf06edc76d8fbad27f87572724e5e935547
 SEAFILE = 'seafile--workflow--web--browser'
 SEAFILE_V4_IMAGE = '2da2bb45d359b1d21cb6e746ea0b06ffb17140a287b65bf5750da14fd438210c'
 ALERTS = 'alertmanager--workflow--web--browser'
-ALERTMANAGER_REVIEW_IMAGE = '20ac45cb187591a36a1ed0b7d8b1a0a6bafdb9cc5b42ebf7357d1dccd8d61256'  # offline only
+ALERTMANAGER_IMAGE = 'd96ac2a03fad18c6f6634e105dbd0a8f81181decebb793cacf02b0e4e0247040'
 NTFY = 'ntfy--workflow--web--browser'
 FORGEJO = 'forgejo--workflow--web--browser'
 FORGEJO_IMAGE = 'e1f3d65cf08bbdac4be816e276db5b77fd11958de8104e7e2e50f2c80a2f1df4'
@@ -397,9 +397,8 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         admission(hexpin(route_pin) and image.stat().st_mode & 0o222 == 0, 'independent NTFY1 image and route admission required')
     alerts = binding['case'] == ALERTS
     if alerts:
-        admission(check_only, 'Alertmanager live admission held pending independent phase review')
-        admission(binding['imageSha256'] == ALERTMANAGER_REVIEW_IMAGE and image.stat().st_mode & 0o222 == 0,
-                  'Alertmanager silence offline review image')
+        admission(binding['imageSha256'] == ALERTMANAGER_IMAGE and image.stat().st_mode & 0o222 == 0,
+                  'exact read-only ALERTMANAGER1 image')
     if wiki:
         admission(binding['imageSha256']==(WIKI_SCOPED_IMAGE if owner_only else WIKI_FULL_IMAGE) and
                   image.stat().st_mode & 0o222 == 0, 'exact read-only handbook image for this notice mode')
@@ -472,7 +471,13 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
                                readback('owner_only_site_policy',image,root.parent,seafile=seafile))
         admission(file_sha(image) == binding['imageSha256'], 'release image digest after policy readback')
         binding = dict(binding, **{('wikiNoticeFreePolicySha256' if wiki else 'ownerOnlySitePolicySha256'):policy_manifest_pin})
-    consent = not (ntfy or check_only or owner_only or forgejo)
+    if alerts:
+        # Both CHECK and EXECUTE consume an original, private, notice-free record.
+        original_policy_pin = hashlib.sha256(tr['policy'](notice, alerts=True)).hexdigest()
+        media_policy = readback('scoped_alertmanager_site_policy', image, root.parent)
+        admission(file_sha(image) == binding['imageSha256'], 'ALERTMANAGER1 image changed during readback')
+        binding = dict(binding, alertsNoticeFreePolicySha256=media_policy)
+    consent = not (alerts or ntfy or check_only or owner_only or forgejo)
     small = owner_only or forgejo
     args = SimpleNamespace(image=image, run=root / 'vm', browser=browser, lifecycle=True, forgejo=forgejo, account_ui_readback=not (wiki or ntfy or alerts or seafile or forgejo), alertmanager=alerts, wikijs=wiki, ntfy=ntfy, route_pin=route_pin, seafile=seafile,
                            searxng=search, private_owner_mail=search, planka_notice=notice, new_recovery_dir=None,
@@ -491,7 +496,9 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if ntfy:
         args.ntfy_policy_sha256 = policy_pin
         readback('require_ntfy_notice_decision', image, root.parent, commission, binding['imageSha256'])
-    if alerts: args.alerts_policy_sha256 = policy_pin
+    if alerts:
+        need(not consent and policy_pin == original_policy_pin)
+        args.alerts_policy_sha256 = policy_pin
     need(tr['HOST'] == 'auth.p0.home.arpa' and tr['USER'] == 'labowner' and
          (forgejo or alerts or ntfy or wiki or seafile or tr['runner_command'](args, browser, 'first-use')[-1] == '--account-ui-readback'))
     if search:
@@ -500,7 +507,10 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if wiki:
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
     if alerts:
-        cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
+        for phase, name in zip(PHASES, ('install', 'reboot', 'restore')):
+            need(tr['runner_command'](args, browser, phase) == ['/usr/bin/python3', '-IB',
+                 str(Path(__file__).with_name('guest_alertmanager_host.py')), name, str(args.run/'alertmanager'),
+                 policy_pin, str(module), str(browser), args.chromium_sha256])
     if seafile:
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
     label = 'Forgejo' if forgejo else 'Seafile V4' if seafile else 'ntfy manual reader' if ntfy else 'Wiki.js' if wiki else ('SearXNG' if search else 'Keycloak')
@@ -508,7 +518,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         readback('standalone_image', image)
         verify()  # Admission must still describe the exact installed bytes after reading the image.
         if alerts:
-            print('Source closure checked; Alertmanager live admission held.'); return
+            print('Alertmanager image, original policy and phase commands checked; no site or VM.'); return
         print(f'ADMITTED: {label} appliance browser case; no VM, credentials, or phase result.')
         return
     args.recovery_store = tr['recovery_store'](os.environ.get('P0_SITE_RECOVERY_STORE'), root)

@@ -30,6 +30,10 @@ alerts_native_add() { printf '%s\\n' "$1" >> "$site/attempts"; printf '10000000-
 alerts_native_get() { local k; read -r k < "$site/attempts"; printf '{"id":"%s","createdBy":"p0v3-qualification","comment":"Original private synthetic-only qualification %s","matchers":[{"name":"case","value":"%s","isRegex":false,"isEqual":true}],"startsAt":"2020-01-01T00:00:00Z","endsAt":"2099-01-01T00:00:00Z","status":{"state":"active"}}\\n' "$1" "$k" "$k"; }
 alerts_native_original "$@"
 '''
+POLICY = (b'P0-COMMISSION-ALERTMANAGER1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+          b'qbittorrent=not-accepted\nowner-mail=private-delivery\nalertmanager-excluded=alertsvisitor\n'
+          b'No product notices selected.\n')
+
 class Box:
     def __init__(self,a): self.a=a; self.ready=False
     def uid(self,cmd,*args):
@@ -41,7 +45,7 @@ class Box:
 class Host(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup); self.tmp=Path(self.tmp.name)
-        self.root=self.tmp/'vm/alertmanager';self.root.parent.mkdir();self.site=self.tmp/'synthetic-site';self.site.mkdir(); self.notice=self.tmp/'notice';self.notice.write_text('offline notice only\n');self.pol=host.sha(transport.policy(self.notice,alerts=True))
+        self.root=self.tmp/'vm/alertmanager';self.root.parent.mkdir();self.site=self.tmp/'synthetic-site';self.site.mkdir(); self.notice=self.tmp/'notice';self.notice.write_bytes(POLICY);self.notice.chmod(0o600);self.pol=host.sha(transport.policy(self.notice,alerts=True))
         self.case=host.save(self.tmp/'case-intent.json',host.record({'case':host.KEY,'policySha256':self.pol,'mode':'scoped-appliance-browser','origin':'https://alerts.p0.home.arpa/'}))
     def producer(self,phase,ok=True,daemon=SYNTHETIC):
         r=subprocess.run(['bash','-c',daemon,'offline',RUN/'guest_alertmanager_native.sh',self.site,phase,self.case,SUB[0],self.pol,SUB[1],'d'*64],capture_output=True,timeout=10)
@@ -114,7 +118,17 @@ class Host(unittest.TestCase):
             self.assertFalse((self.root/'reboot.result.json').exists());self.assertTrue((self.root/'reboot-excluded-original-otp.intent').exists())
             self.assertEqual(len((self.site/'attempts').read_bytes().splitlines()),1)
 
-    def test_v2_checked_entry_and_execution_hold(self):
+    def test_alertmanager_never_derives_a_legal_decision_from_free_text_or_consent(self):
+        for bad in (POLICY.replace(b'not-accepted',b'accept-notice'), b'No product notices selected.\n',
+                    POLICY.replace(b'alertsvisitor',b'outsider'), POLICY+b'qbittorrent=accept-notice\n'):
+            self.notice.write_bytes(bad)
+            with self.assertRaises(transport.TransportError): transport.policy(self.notice,alerts=True)
+        self.notice.write_bytes(POLICY)
+        for switch in ('consent','owner_mail','wiki','ntfy','seafile','forgejo'):
+            with self.assertRaises(transport.TransportError): transport.policy(self.notice,alerts=True,**{switch:True})
+        self.assertEqual(transport.policy(self.notice,alerts=True),self.notice.read_bytes())
+
+    def test_v2_checked_entry_and_notice_free_launch_preallocation(self):
         # The image/package/capacity are external admissions; no QEMU executable or image is opened.
         # Use an ephemeral non-/tmp directory for this one test of the actual path rules.
         runner=runpy.run_path(str(REPO/'qualification/scripts/qualified-runner.py'))
@@ -122,33 +136,51 @@ class Host(unittest.TestCase):
         files=sorted({row['runner'],row['adapter'],*row['runnerFiles']}); self.assertIn('runners/guest_alertmanager_native.sh',files)
         closure=host.sha(''.join(f'{n}\t{host.sha((REPO/"qualification"/n).read_bytes())}\n' for n in files).encode())
         real=runpy.run_path
+        reached=[]
+        class Preallocation(Exception): pass
         def with_external_doubles(path,*a,**k):
             mod=real(path,*a,**k)
             if Path(path).name=='appliance_keycloak_case.py':
                 mod['execute'].__globals__.update(playwright_tree=lambda module:mod['PW_TREE'],
-                                                  ALERTMANAGER_REVIEW_IMAGE=host.sha(b'offline image'))
+                                                  ALERTMANAGER_IMAGE=host.sha(b'offline image'))
             if Path(path).name=='test-private-browser-transport.py':
                 def inspect(argv,stage,*,capture):
                     self.assertEqual(argv[:5],['qemu-img','info','-f','qcow2','--output=json']);return b'{"format-specific":{"data":{}}}'
-                mod['standalone_image'].__globals__['quiet']=inspect
+                def media_policy(image,scratch):
+                    self.assertEqual(image.read_bytes(), b'offline image'); return host.sha(b'owner-email\nowner-login\n')
+                def no_disk(*args,**kw):
+                    reached.append('new blank site requested'); raise Preallocation
+                mod['scoped_alertmanager_site_policy']=media_policy
+                mod['launch'].__globals__.update(quiet=inspect,new_site=no_disk)
             return mod
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as short:
-            p=Path(short);elf=p/'elf';elf.write_bytes(b'offline');elf.chmod(0o700);module=p/'pw';module.mkdir();image=p/'image';image.write_bytes(b'offline image');image.chmod(0o400);target=p/'c'
+            p=Path(short);elf=p/'elf';elf.write_bytes(b'\x7fELFoffline');elf.chmod(0o700);module=p/'pw';module.mkdir();image=p/'image';image.write_bytes(b'offline image');image.chmod(0o400);target=p/'c'
             argv=['--check-appliance-browser',host.KEY,host.sha(manifest),closure,str(image),host.sha(image.read_bytes()),str(target),str(elf),host.sha(elf.read_bytes()),str(module),str(self.notice),'--no-effects']
             with patch.object(runpy,'run_path',with_external_doubles),patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=2**40)),redirect_stdout(io.StringIO()) as out:
                 runner['appliance_browser'](argv)
-                self.assertIn('live admission held',out.getvalue());self.assertFalse(target.exists())
+                self.assertIn('no site or VM',out.getvalue());self.assertFalse(target.exists())
+                live=['--execute-appliance-browser',*argv[1:-1],'--use-original-alertmanager1-policy']
+                with self.assertRaisesRegex(ValueError,'missing disposable policy choice'):
+                    runner['appliance_browser']([*live[:-1],'--accept-disposable-qbt-notice'])
+                self.assertFalse(target.exists())
+                self.notice.write_bytes(POLICY.replace(b'not-accepted',b'accept-notice'))
+                with self.assertRaisesRegex(RuntimeError,'original notice-free ALERTMANAGER1 policy required'): runner['appliance_browser'](live)
+                self.assertFalse(target.exists()); self.notice.write_bytes(POLICY)
                 image.chmod(0o600); image.write_bytes(b'foreign image'); image.chmod(0o400)
                 foreign=list(argv); foreign[5]=host.sha(b'foreign image')
                 with self.assertRaises(ValueError): runner['appliance_browser'](foreign)
                 self.assertFalse(target.exists())
-                with self.assertRaisesRegex(ValueError,'Alertmanager live admission held'):
-                    runner['appliance_browser'](['--execute-appliance-browser',*argv[1:-1],'--accept-disposable-qbt-notice'])
-                self.assertFalse(target.exists())
+                image.chmod(0o600);image.write_bytes(b'offline image');image.chmod(0o400)
+                store=p/'keys';store.mkdir(mode=0o700)
+                with patch.dict(os.environ,P0_SITE_RECOVERY_STORE=str(store)),self.assertRaises(Preallocation):
+                    runner['appliance_browser'](live)
+                self.assertEqual(reached,['new blank site requested'])
+                self.assertEqual(json.loads((target/'case-intent.json').read_bytes())['policySha256'], host.sha(POLICY))
+                self.assertFalse((target/'vm/site.raw').exists()); self.assertEqual(list(store.iterdir()),[])
 
     def cycle_below_hold(self, change_after=None):
-        # The public selector must stay closed. Enter its existing Case/cycle below
-        # admission; only storage, boot and the worker's external I/O are modeled.
+        # Exercise Case/cycle with test-owned storage, simulated boots and doubled worker I/O.
+        # A modeled phase result cannot authorize execution of the production CLI.
         runner=runpy.run_path(str(REPO/'qualification/scripts/qualified-runner.py'))
         Case=runpy.run_path(str(RUN/'appliance_keycloak_case.py'))['Case']
         image=self.tmp/'release'; image.write_bytes(b'public model, not an image'); image.chmod(0o400)
@@ -176,7 +208,9 @@ class Host(unittest.TestCase):
             self.assertEqual(source,disk); target=w/'restored.raw'; shutil.copyfile(source,target)
             self.site=self.tmp/'copy'; shutil.copytree(original_site,self.site); copies.append(target)
             if change_after=='cold-copy': (self.root/'operator.replacement').write_bytes(b'changed during copy')
-            return target,transport.file_identity(source),transport.digest(source)
+            cut=transport.file_identity(source)
+            if change_after=='stale-cut': cut=(*cut[:-1],cut[-1]-1)
+            return target,cut,transport.digest(source)
         def boot(opts,release,elf,phase_dir,selected_disk,sid,injected,command,*,phase,custody_root,policy_sha):
             boots.append(phase); first=phase=='first-use'; self.assertEqual(opts.alerts_casepin,self.case)
             self.assertEqual((sid,policy_sha,injected),(SUB[0],self.pol,policy if first else None))
@@ -188,7 +222,8 @@ class Host(unittest.TestCase):
             self.invoke(command,'install' if first else phase,self.frame(native,first))
         with self.boundaries(world),patch.dict(transport.cycle.__globals__,cold_copy=cold_copy,run_phase=boot):
             if change_after:
-                with self.assertRaisesRegex(transport.TransportError,'original service custody changed before recovery'):
+                reason='stopped source changed before restore boot' if change_after=='stale-cut' else 'original service custody changed before recovery'
+                with self.assertRaisesRegex(transport.TransportError,reason):
                     transport.cycle(args,image,browser,work,disk,SUB[0],policy,case=case)
             else:
                 transport.cycle(args,image,browser,work,disk,SUB[0],policy,case=case)
@@ -196,8 +231,8 @@ class Host(unittest.TestCase):
         if change_after:
             expected=['first-use'] if change_after=='install-result.json' else ['first-use','reboot']
             self.assertEqual(boots,expected); self.assertFalse((root/'restore-result.json').exists())
-            self.assertEqual(bool(copies),change_after=='cold-copy')
-            self.assertEqual((root/(transport.PHASES[len(boots)]+'-intent.json')).exists(),change_after=='cold-copy')
+            self.assertEqual(bool(copies),change_after in ('cold-copy','stale-cut'))
+            self.assertEqual((root/(transport.PHASES[len(boots)]+'-intent.json')).exists(),bool(copies))
         else:
             self.assertEqual(boots,list(transport.PHASES)); self.assertTrue(case.fenced)
             i,reboot,r=[runner['load'](root/n) for n in ('install-result.json','reboot-check.json','restore-result.json')]
@@ -216,6 +251,9 @@ class Host(unittest.TestCase):
 
     def test_custody_changed_during_copy_stops_before_restore_boot(self):
         self.cycle_below_hold('cold-copy')
+
+    def test_stale_source_cut_stops_before_restore_boot(self):
+        self.cycle_below_hold('stale-cut')
 
     def test_lost_native_ack_is_never_reissued(self):
         lost=SYNTHETIC.replace('>> "$site/attempts";', '>> "$site/attempts"; return 1;')

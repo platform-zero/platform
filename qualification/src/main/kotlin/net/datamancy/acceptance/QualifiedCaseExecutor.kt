@@ -206,6 +206,7 @@ object QualifiedCaseExecutor {
             checkOnly -> "--no-effects"
             filesV4 -> "--fresh-seafile-v4-no-notices"
             ownerOnly -> "--no-product-notices"
+            key == "alertmanager--workflow--web--browser" -> "--use-original-alertmanager1-policy"
             key == "ntfy--workflow--web--browser" -> "--use-original-ntfy1-policy"
             key == "forgejo--workflow--web--browser" -> "--use-original-forgejo1-policy"
             else -> "--accept-disposable-qbt-notice"

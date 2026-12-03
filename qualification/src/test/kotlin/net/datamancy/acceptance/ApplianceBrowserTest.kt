@@ -32,6 +32,17 @@ class ApplianceBrowserTest {
             assertFails { Coverage.applianceBrowser(full.copy(cases = listOf(bad)), search) }
     }
 
+    @Test fun `Alertmanager cannot select the generic notice acceptance path`() {
+        val id = "alertmanager--workflow--web--browser"
+        val flag = "--use-original-alertmanager1-policy"
+        val args = listOf("/i", "0".repeat(64), "/new", "/elf", "1".repeat(64), "/pw", "/policy")
+        assertEquals(args + flag, QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + flag).takeLast(8))
+        for (wrong in listOf("--accept-disposable-qbt-notice", "--no-effects", "--use-original-ntfy1-policy"))
+            assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args + wrong) }
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, id, false, args.dropLast(1) + listOf("-", flag)) }
+        assertFails { QualifiedCaseExecutor.applianceBrowserCommand(manifest, key, false, args + flag) }
+    }
+
     @Test fun `Forgejo binds its native guest source closure and requires the original opt-in policy`() {
         val id = "forgejo--workflow--web--browser"
         val full = Coverage.manifest(manifest)

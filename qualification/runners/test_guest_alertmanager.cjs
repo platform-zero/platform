@@ -79,7 +79,7 @@ test('excluded needs direct product 403 with no original markers, not 200/401/is
   const page=(r,text,url=C.detail(w))=>({...navPage(r),url:()=>url,locator:()=>({evaluate:async()=>text})});
   await observeDetail(page(document(C.HOME,403),'Forbidden'),'excluded',w);
   for(const [r,text,url] of [[document(C.HOME,200),'Forbidden'],[document(C.HOME,401),'Sign in'],
-    [document(auth,200),'Sign in',auth],[document(C.HOME,403),id],[document(C.HOME,403),value],
+    [document(auth,200),'Sign in',auth],[document(C.HOME,403),id],[document(C.HOME,403),value],[document(C.HOME,403),w.silenceCreatedBy],
     [document(C.HOME,403,{from:document(auth,302).request()}),'Forbidden']])
     await assert.rejects(observeDetail(page(r,text,url),'excluded',w));
 });
