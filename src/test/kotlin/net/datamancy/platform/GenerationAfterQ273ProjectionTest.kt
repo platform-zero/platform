@@ -15,7 +15,7 @@ class GenerationAfterQ273ProjectionTest {
         // q583's sealed old ownership-source hash cannot be reissued. Exercise
         // only a theoretical current-source projection; never mutate its file.
         val current=ReleaseLocks.sha256(Files.readAllBytes(Path.of(
-            "/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")))
+            "src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")))
         val request=historical.copy(abandonedPreparation=assertNotNull(historical.abandonedPreparation).copy(
             correctedOwnershipSourceSha256=current))
         val inventory=GenerationAssembly.readInventory(root.resolve("inventory.json"))

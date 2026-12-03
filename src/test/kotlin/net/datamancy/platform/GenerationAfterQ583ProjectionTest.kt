@@ -29,7 +29,7 @@ class GenerationAfterQ583ProjectionTest {
         // Historical q9b sources remain frozen; project a current-source copy,
         // not a reissued historical ownership-source hash.
         val current=ReleaseLocks.sha256(Files.readAllBytes(Path.of(
-            "/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")))
+            "src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")))
         val candidate=request.copy(abandonedPreparation=assertNotNull(request.abandonedPreparation).copy(
             correctedOwnershipSourceSha256=current))
         val plan=GenerationAssembly().plan(candidate,GenerationAssembly.readInventory(root.resolve("inventory.json")))

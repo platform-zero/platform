@@ -145,8 +145,7 @@ internal object GenerationR10SuccessorSource {
         val old=json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence=true)).jsonObject
         require(old.getValue("candidateSha256").jsonPrimitive.content==
             "913dbaa2970459116c513b4398d2f9ddd94e4b4b47da096101e9df8a7b7756c0")
-        val source=Path.of("/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")
-        val ownershipSourceSha=ReleaseLocks.sha256(Files.readAllBytes(source))
+        val ownershipSourceSha=AbandonedPreparationLineages.ownershipSourceSha256
         val lineage=buildJsonObject {
             old.getValue("abandonedPreparation").jsonObject.forEach { (name,value) -> put(name,value) }
             put("correctedOwnershipSourceSha256",ownershipSourceSha)

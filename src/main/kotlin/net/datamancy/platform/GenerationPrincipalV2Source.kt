@@ -67,9 +67,8 @@ internal object GenerationPrincipalV2Source {
         val originalFile = GenerationRuntime.BASE.resolve(terminal.generation).resolve("bundle.json")
         val old = json.decodeFromString<GenerationBundle>(bytes(originalFile,terminal.bundleSha256,4194304)
             .decodeToString(throwOnInvalidSequence = true))
-        val source = Path.of("/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")
         val ancestry = requireNotNull(old.request.abandonedPreparation).copy(
-            correctedOwnershipSourceSha256 = ReleaseLocks.sha256(Files.readAllBytes(source)))
+            correctedOwnershipSourceSha256 = AbandonedPreparationLineages.ownershipSourceSha256)
         AbandonedPreparationLineages.inspect(generation,controller,ancestry)
         return ancestry
     }

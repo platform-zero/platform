@@ -68,8 +68,7 @@ internal object GenerationAfterNativeImportSource {
             val lineage=old.getValue("abandonedPreparation").jsonObject
             put("abandonedPreparation",if(revision)buildJsonObject {
                 lineage.forEach { (name,value)->put(name,value) }
-                put("correctedOwnershipSourceSha256",ReleaseLocks.sha256(Files.readAllBytes(Path.of(
-                    "/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt"))))
+                put("correctedOwnershipSourceSha256",AbandonedPreparationLineages.ownershipSourceSha256)
             } else lineage)
             put("id",id);put("inventorySha256",ReleaseLocks.sha256(bytes(root.resolve("inventory.json"))))
             put("candidateSha256",controller);put("releaseCandidateSha256",controller)

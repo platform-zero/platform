@@ -12,7 +12,7 @@ class GenerationAfterNativeImportProjectionTest {
     private val inventory by lazy { GenerationAssembly.readInventory(dir.resolve("inventory.json")) }
     private fun corrected():AssemblyRequest {
         val original=GenerationAssembly.readRequest(dir.resolve("assembly-request.r10-after-native-import.budgeted.json"))
-        val source=Path.of("/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")
+        val source=Path.of("src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")
         return original.copy(abandonedPreparation=assertNotNull(original.abandonedPreparation).copy(
             correctedOwnershipSourceSha256=ReleaseLocks.sha256(Files.readAllBytes(source))))
     }

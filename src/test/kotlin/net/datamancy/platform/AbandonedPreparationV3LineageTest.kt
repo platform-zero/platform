@@ -21,7 +21,7 @@ class AbandonedPreparationV3LineageTest {
             ActivationInput(census.toString(),ReleaseLocks.sha256(Files.readAllBytes(census))),
             priorControllerSha256="80f3d3d195534d51766eb4114641b3e50637bebd884ba60bff0e7728cacdc27f",
             correctedOwnershipSourceSha256=ReleaseLocks.sha256(Files.readAllBytes(Path.of(
-                "/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt"))))
+                "src/main/kotlin/net/datamancy/platform/SiteOwnership.kt"))))
         val changedController="1".repeat(64) // source-only negative/positive shape, never an issued controller
         val saved=AbandonedPreparationLineages.inspect(target,changedController,lineage)
         assertEquals(old,saved.generation)

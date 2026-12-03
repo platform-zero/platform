@@ -18,13 +18,17 @@ import kotlinx.serialization.json.Json
 internal object AbandonedPreparationLineages {
     private val id=Regex("q-[a-f0-9]{12}")
     private val hash=Regex("[a-f0-9]{64}")
-    private val source=Path.of("/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")
+    internal val ownershipSourceSha256: String by lazy {
+        val bytes = requireNotNull(javaClass.getResourceAsStream("/provenance/SiteOwnership.kt")) {
+            "Controller build is missing ownership source provenance"
+        }.use { it.readBytes() }
+        ReleaseLocks.sha256(bytes)
+    }
     private val json=Json { ignoreUnknownKeys=false }
     /** Prospective NEW requests have no historical source exception, even if a
      * previous release happens to have sealed another generation. */
     fun inspect(target:String,newController:String,lineage:AbandonedPreparationLineage):PreparationTerminalDisposition {
-        require(Files.isRegularFile(source,NOFOLLOW_LINKS) && !Files.isSymbolicLink(source) &&
-            ReleaseLocks.sha256(Files.readAllBytes(source))==lineage.correctedOwnershipSourceSha256) {
+        require(ownershipSourceSha256 == lineage.correctedOwnershipSourceSha256) {
             "Fresh successor must bind current corrected ownership source"
         }
         return inspectBound(target,newController,lineage)

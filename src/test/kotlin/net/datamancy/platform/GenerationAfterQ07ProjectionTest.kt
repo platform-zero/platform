@@ -24,7 +24,10 @@ class GenerationAfterQ07ProjectionTest {
             assertNotNull(request.qc3PreparedNoStartPredecessor),
             assertNotNull(request.uncertainNativeImportPredecessor),
             assertNotNull(request.isolatedRootlessProbePredecessor))
-        val plan=GenerationAssembly().plan(request,GenerationAssembly.readInventory(root.resolve("inventory.json")))
+        // This projects a fresh candidate from the historical request; leave the original receipt intact.
+        val candidate = request.copy(abandonedPreparation = assertNotNull(request.abandonedPreparation).copy(
+            correctedOwnershipSourceSha256 = AbandonedPreparationLineages.ownershipSourceSha256))
+        val plan=GenerationAssembly().plan(candidate,GenerationAssembly.readInventory(root.resolve("inventory.json")))
         val projected=SiteOwnerships.project(plan.summary.request)
         assertEquals(plan.generation,projected)
         for ((source,target) in listOf(request.q07PartialInstalledPredecessor to projected.q07PartialInstalledPredecessor,

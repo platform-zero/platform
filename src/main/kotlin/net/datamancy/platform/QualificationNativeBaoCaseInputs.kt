@@ -49,6 +49,8 @@ internal object QualificationNativeBaoCaseInputs {
     fun selectParity(definition: JsonObject, mode: QualificationExecutionMode): Boolean {
         if (definition["serviceId"] != JsonPrimitive("human-agent-authorization")) return false
         val files = definition["runnerFiles"]?.jsonArray.orEmpty()
+        // Withdrawn inventory rows may retain runner files for historical receipts, but no endpoint.
+        if (definition["url"] == null && definition["implementedPhases"]?.jsonArray?.isEmpty() == true) return false
         val closure = listOf("runners/human_agent_bao.py", "runners/keykeeper_bao.py", "runners/d05_identity_common.py")
         if (definition["url"] != JsonPrimitive(cli.url) && JsonPrimitive(closure.first()) !in files) return false
         require(mode == QualificationExecutionMode.HOST_NATIVE && definition["url"] == JsonPrimitive(cli.url) &&

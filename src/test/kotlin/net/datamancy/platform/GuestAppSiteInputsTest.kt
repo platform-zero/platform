@@ -89,7 +89,7 @@ class GuestAppSiteInputsTest {
             assertContains(env, "JUPYTERHUB_API_TOKEN=$token\n")
             assertContains(env, "JUPYTERHUB_API_URL=https://hub:8443/hub/api\n")
             assertContains(env, "JUPYTERHUB_SERVICE_URL=https://$worker:8888\n")
-            assertContains(env, "https://notebooks.p0.home.arpa/user/$worker/oauth_callback\n")
+            assertContains(env, "JUPYTERHUB_OAUTH_CALLBACK_URL=/user/$worker/oauth_callback\n")
         }
         val config = inputs.getValue("jupyterhub-hub-config.py")
         assertContains(config, "c.Authenticator.allow_all = False")

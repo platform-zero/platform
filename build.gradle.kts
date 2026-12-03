@@ -47,6 +47,8 @@ tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEac
 tasks.processResources {
     exclude("**/__pycache__/**", "**/*.pyc")
     from("runtime/compat/resources") { into("runtime") }
+    // Bind retained-controller provenance to the source used for this build, not a host path.
+    from("src/main/kotlin/net/datamancy/platform/SiteOwnership.kt") { into("provenance") }
     from("release/fragment-provenance.json") {
         into("fragments/v2")
         rename { "provenance.json" }

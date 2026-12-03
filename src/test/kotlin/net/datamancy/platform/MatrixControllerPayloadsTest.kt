@@ -33,8 +33,12 @@ class MatrixControllerPayloadsTest {
         assertFails { MatrixControllerPayloads.validateNames(names("sessions/owner/000001.intent.json")) }
         assertFails { MatrixControllerPayloads.validateNames(names("sessions/owner/000002.result.json")) }
         assertFails { MatrixControllerPayloads.validateNames((fixed + entries("owner", 129)).map { prefix + it }.toSet()) }
+        // A result filename is valid, but cannot be captured without the other journal entries.
+        val partial = "sessions/reader/000001.result.json"
+        assertTrue(MatrixControllerPayloads.allowed(prefix + partial))
+        assertFails { MatrixControllerPayloads.validateNames(names(partial)) }
         for (unknown in listOf("sessions/owner/000001/access.token", "sessions/owner/head.lock",
-            "sessions/owner/000000.intent.json", "sessions/reader/000001.result.json",
+            "sessions/owner/000000.intent.json", "sessions/reader/000129.result.json",
             "original-case/matrix-original-observation.json", "original-case/../result.json",
             "schedule/enabled.json", "original-owner/foreign.token")) {
             assertFalse(MatrixControllerPayloads.allowed(prefix + unknown))

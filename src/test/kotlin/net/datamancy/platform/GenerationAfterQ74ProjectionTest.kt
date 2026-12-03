@@ -27,7 +27,10 @@ class GenerationAfterQ74ProjectionTest {
             assertNotNull(request.qc3PreparedNoStartPredecessor),
             assertNotNull(request.uncertainNativeImportPredecessor),
             assertNotNull(request.isolatedRootlessProbePredecessor))
-        val plan=GenerationAssembly().plan(request,GenerationAssembly.readInventory(root.resolve("inventory.json")))
+        // This projects a fresh candidate from the historical request; leave the original receipt intact.
+        val candidate = request.copy(abandonedPreparation = assertNotNull(request.abandonedPreparation).copy(
+            correctedOwnershipSourceSha256 = AbandonedPreparationLineages.ownershipSourceSha256))
+        val plan=GenerationAssembly().plan(candidate,GenerationAssembly.readInventory(root.resolve("inventory.json")))
         val projected=SiteOwnerships.project(plan.summary.request)
         assertEquals(plan.generation,projected)
         for((source,target) in listOf(request.q74ImportedInstalledPredecessor to projected.q74ImportedInstalledPredecessor,
@@ -42,7 +45,12 @@ class GenerationAfterQ74ProjectionTest {
             request.failedPreUnitStagePredecessor to projected.failedPreUnitStagePredecessor,
             request.preparedNoStartPredecessor to projected.preparedNoStartPredecessor)) assertEquals(source,target)
         assertEquals(projected,json.decodeFromString<GenerationRequest>(json.encodeToString(projected)))
-        GenerationWorkingEnvelopeIssuer.verify(projected,listOf(plan.specs.single()))
+        // The old budget envelope authenticates the original projection, not this new source digest.
+        val original = projected.copy(abandonedPreparation = request.abandonedPreparation)
+        GenerationWorkingEnvelopeIssuer.verify(original, listOf(plan.specs.single()))
+        if (original != projected) kotlin.test.assertFailsWith<IllegalArgumentException> {
+            GenerationWorkingEnvelopeIssuer.verify(projected, listOf(plan.specs.single()))
+        }
         val envelope=json.decodeFromString<GenerationFirstStartEnvelope>(ReleasePrivateFiles.read(Path.of(
             "/mnt/media/p0-v3/release-bootstrap-anchors/workload/${request.id}/envelope.json"),4194304)
             .decodeToString(throwOnInvalidSequence=true))

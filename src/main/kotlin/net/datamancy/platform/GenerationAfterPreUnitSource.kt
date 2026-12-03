@@ -64,8 +64,7 @@ internal object GenerationAfterPreUnitSource {
                 .getValue("controllerSha256").jsonPrimitive.content==controller)
         val lineage=buildJsonObject {
             old.getValue("abandonedPreparation").jsonObject.forEach { (k,v)->put(k,v) }
-            val source=Path.of("/home/gerald/p0_v3/platform/src/main/kotlin/net/datamancy/platform/SiteOwnership.kt")
-            put("correctedOwnershipSourceSha256",ReleaseLocks.sha256(Files.readAllBytes(source)))
+            put("correctedOwnershipSourceSha256",AbandonedPreparationLineages.ownershipSourceSha256)
         }
         val routes=json.parseToJsonElement(bytes(root.resolve("graph-portal-routes.r10-v2.json"))
             .decodeToString(throwOnInvalidSequence=true)).jsonArray
