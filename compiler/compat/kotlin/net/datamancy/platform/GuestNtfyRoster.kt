@@ -14,7 +14,7 @@ internal object GuestNtfyRoster {
         }
         val config = CanonicalFreshNtfySource.guestInputs("p0.home.arpa").getValue("ntfy-config.yml")
         require(files.getValue("ntfy-config.yml") == config)
-        return guestRosterTemplates(delivery, "p0v3-edge", people, "ntfyweb") + mapOf(
+        return withConsoleVerification(guestRosterTemplates(delivery, "p0v3-edge", people, "ntfyweb")) + mapOf(
             "ntfy-config.yml" to config + "cache-duration: 168h\n",
             "caddy.json" to GuestIngressInputs.ntfyRoster(files.getValue("caddy.json")))
     }

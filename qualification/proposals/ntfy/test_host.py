@@ -23,14 +23,23 @@ SID,POL,*_=json.loads((Path(os.environ['CONTROL_STAGED'])/'seal').read_bytes())[
 class ExternalModel(h.External):
     # Replace physical relay, Chromium, TLS/issuer/mail observations. Retain
     # real host grant loop, first-use JS witness, nativeSubmit and page journey.
-    def __init__(self): self.calls=[]
+    def __init__(self):
+        self.calls=[]; self.claim={'email_verified':True}; self.trust=object()
+        self.id=SimpleNamespace(**runpy.run_path(str(HERE/'guest_keycloak_browser.py')))
+        def get(trust,url,bearer=None):
+            assert trust is self.trust and url==self.id.USERINFO
+            if bearer is None:return 401,b'{}'
+            role=next(r for r in h.ROLES if bearer=='control-principal-'+r)
+            actors=json.loads((Path(os.environ['CONTROL_STAGED'])/'seal').read_bytes())['actors']
+            actor=actors[h.NATIVE[h.ROLES.index(role)]]
+            return 200,h.raw({'sub':actor['subject'],'preferred_username':actor['login'],'email':actor['email'],**self.claim})
+        self.id.native_get=get
     def admitted(self,p):return nullcontext()
     def mailbox(self,p,role):self.calls.append('mailbox');return nullcontext(role)
     def link(self,role,actor):
         assert role in h.ROLES and actor['login']==h.LOGINS[h.ROLES.index(role)]
         return 'https://auth.p0.home.arpa/realms/p0v3/login-actions/action-token?client_id=p0v3-edge&key=a.b.c&tab_id=tab&client_data=fixture'
     def otp(self,seed,new=False):return '000000'
-    def userinfo(self,a,bearer):unittest.TestCase().assertEqual(bearer,'control-principal-'+h.ROLES[h.LOGINS.index(a['login'])])
     @contextmanager
     def driver(self,mode):
         self.calls.append(mode);identity=runpy.run_path(str(HERE/'guest_keycloak_browser.py'))
@@ -71,6 +80,15 @@ class Test(unittest.TestCase):
             self.assertEqual(h.read(sidecar),b'ntfy-subscriber-poll\n')
             with self.assertRaises(FileExistsError):deliver({'failureStage':'ntfy-original-publish'})
             self.assertEqual(h.read(sidecar),b'ntfy-subscriber-poll\n')
+
+    def test_missing_or_false_console_verification_is_not_an_issuer_receipt(self):
+        for claim in ({},{'email_verified':False},{'email_verified':'true'}):
+            with self.subTest(claim=claim),tempfile.TemporaryDirectory() as wd:
+                root=Path(wd)/'ntfy';ext=ExternalModel();ext.claim=claim
+                with self.assertRaisesRegex(ValueError,'ntfy-host-refused'):
+                    h.worker(ext,'install',root,POL,route,h.sha(b'install'),None,zlib.compress(h.raw(packet('install',root))))
+                self.assertFalse((root/'install-subscriber.issuer').exists());self.assertFalse((root/'install.result').exists())
+                self.assertNotIn('journey',ext.calls)
 
     def test_phases(self):
         with tempfile.TemporaryDirectory(dir='/tmp') as wd:
