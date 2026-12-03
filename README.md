@@ -1,5 +1,7 @@
 # Platform Zero
 
+[Start here for current development](AGENTS.md). Historical handoffs are not assignments.
+
 The product graph is in `graph/resources/fragments/`. The Debian VM is a deployment target of the canonical graph compiler, not a separate catalog of service implementations.
 
 - [Build and boot the canonical VM pair](image/README.md) — off-guest selection and rendering, UEFI QCOW2 root and separate `P0SITE` disk.

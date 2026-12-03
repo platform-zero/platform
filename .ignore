@@ -1,0 +1,4 @@
+# Default search only. Preserve these records; open explicitly for a historical investigation.
+/docs/history/
+/qualification/docs/history/
+/qualification/coordination/handoff-*.md
