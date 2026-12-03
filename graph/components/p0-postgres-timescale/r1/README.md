@@ -26,7 +26,14 @@ python3 "$R/acquire-worker-media.py" NEW_MEDIA_DIRECTORY
 python3 "$R/run-worker.py" worker-a NEW_MEDIA_DIRECTORY/base.qcow2 NEW_MEDIA_DIRECTORY/debs NEW_INPUT_DIRECTORY NEW_WORK_DIRECTORY
 ```
 
-The worker verifies the locked media, packages and public build inputs; no private site or old application media is attached. `run-worker.py` boots a fresh QEMU overlay with fresh firmware variables, read-only inputs and no NIC. Buildah exports the image and re-imports the exact archive into a separate store for `smoke.sh`. The guest writes the candidate tar only after that test passes. After poweroff the host retrieves the archive and the worker log from the output disk. The existing manual worker build takes `build-on-worker.sh WORKER_LABEL INPUT_DIRECTORY NEW_OUTPUT_DIRECTORY`.
+The worker verifies the locked media, packages and public build inputs; no private site or old application media is attached. `run-worker.py` boots a fresh QEMU overlay with fresh firmware variables, read-only inputs and no NIC. Buildah exports the image and re-imports the exact archive into a separate store for `smoke.sh`. The guest writes the candidate tar only after that test passes. After poweroff the host retrieves the archive and the worker log from the output disk. On an already provisioned disposable Debian builder, the direct path needs neither the QEMU wrapper nor a prior worker approval:
+
+```sh
+python3 "$R/acquire.py" --verify "$inputs"
+bash "$R/build-on-worker.sh" local "$inputs" "$new_output_directory"
+```
+
+This uses private Buildah stores and the same Containerfile and SQL smoke test as the VM worker. `local` is a log label, not a release identity. The resulting `postgres-timescale.oci` does not depend on comparing two workers. Do not run the recipe against a shared deployment's container store.
 
 `smoke.sh` starts PostgreSQL twice as UID 999 over private peer-authenticated Unix sockets, with TCP disabled. It checks the Apache build and its absent continuous aggregate/retention functions, writes and reads a hypertable as a scoped role, checks authorization failures, and uses `pg_dump`/`pg_restore` plus the Timescale restore helpers to restore into a freshly initialized cluster. It compares the rows and checks access and writes again. This is a synthetic logical-restore witness, not TLS, encrypted P0SITE cold recovery or historical-cluster adoption.
 

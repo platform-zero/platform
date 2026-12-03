@@ -1,6 +1,6 @@
 """Run on committed source in the isolated source check. No VM, network or real identity."""
 import base64
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
 import io
 import json
 import os
@@ -156,10 +156,14 @@ class Host(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as short:
             p=Path(short);elf=p/'elf';elf.write_bytes(b'\x7fELFoffline');elf.chmod(0o700);module=p/'pw';module.mkdir();image=p/'image';image.write_bytes(b'offline image');image.chmod(0o400);target=p/'c'
             argv=['--check-appliance-browser',host.KEY,host.sha(manifest),closure,str(image),host.sha(image.read_bytes()),str(target),str(elf),host.sha(elf.read_bytes()),str(module),str(self.notice),'--no-effects']
-            with patch.object(runpy,'run_path',with_external_doubles),patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=2**40)),redirect_stdout(io.StringIO()) as out:
+            with patch.object(runpy,'run_path',with_external_doubles),patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=0)) as capacity,redirect_stdout(io.StringIO()) as out:
                 runner['appliance_browser'](argv)
+                capacity.assert_not_called()
                 self.assertIn('no site or VM',out.getvalue());self.assertFalse(target.exists())
                 live=['--execute-appliance-browser',*argv[1:-1],'--use-original-alertmanager1-policy']
+                with redirect_stderr(io.StringIO()) as reason, self.assertRaises(ValueError): runner['appliance_browser'](live)
+                self.assertIn('cold recovery capacity', reason.getvalue()); capacity.assert_called_once_with(target.parent)
+                self.assertFalse(target.exists()); capacity.return_value=SimpleNamespace(free=2**40)
                 with self.assertRaisesRegex(ValueError,'missing disposable policy choice'):
                     runner['appliance_browser']([*live[:-1],'--accept-disposable-qbt-notice'])
                 self.assertFalse(target.exists())

@@ -430,9 +430,10 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
         cold = runpy.run_path(str(image_dir / 'cold-site.py'))
     finally:
         sys.path.pop(0)
-    # Reserve headroom for three *whole* images before reading media or creating a site.
     site_gib = tr['scoped_site_gib'](binding['case'], binding['imageSha256'])
-    admission(shutil.disk_usage(root.parent).free >= (3 * site_gib + 1) * 1024**3, 'cold recovery capacity')
+    # Read-only review does not allocate the three lifecycle disks. Check capacity only for execution.
+    if not check_only:
+        admission(shutil.disk_usage(root.parent).free >= (3 * site_gib + 1) * 1024**3, 'cold recovery capacity')
     admission(file_sha(image) == binding['imageSha256'], 'release image digest')
 
     def readback(helper, *args, **kwargs):

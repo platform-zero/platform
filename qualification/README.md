@@ -24,6 +24,10 @@ The JSON inventory includes the exact install and restore assertion lists per va
 
 **Historical 42-entry selection: 2/26 appliance browser cases qualified:** [Keycloak](docs/appliance-playwright.md#qualified-appliance-result) and [SearXNG](docs/appliance-searxng.md#qualified-appliance-result). Each passed its own INSTALL, no-policy reboot and independent encrypted RESTORE through the declared v2 adapter. The SearXNG receipts bind genuine private owner verification, stock search results and both authenticated and anonymous denials. Use each report's image and receipt hashes. Neither result qualifies the new 40-entry image; Android was **0/22**. The [Wiki.js member and nonmember workflow](docs/appliance-wikijs.md) has a dedicated appliance dispatch, including one approved, journaled neutral home-page write. Check its separate lifecycle receipts rather than inferring a pass from this inventory.
 
+### Read-only browser checks versus live runs
+
+`--check-appliance-browser` checks the selected runner, media and policy without allocating lifecycle disks. The shared v2 entry for SOGo, Prometheus, Grafana, qBittorrent, ERPNext, MAS and Element stops after source and media review; it does not dispatch a complete live lifecycle for those cases. Removing the refusal alone would not run their install and restore assertions. These limits belong to the optional runner, not to VM build or first boot. For supported live entries, free space, explicit policy, original-state recovery and phase evidence are still required.
+
 ## Test categories
 
 Java 21 `test`/`check` are
