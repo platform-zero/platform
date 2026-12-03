@@ -1,0 +1,55 @@
+diff --git a/image/test-private-browser-transport.py b/image/test-private-browser-transport.py
+index 9085f5e..98cf2d9 100644
+--- a/image/test-private-browser-transport.py
++++ b/image/test-private-browser-transport.py
+@@ -1304,11 +1304,12 @@ def cycle(args, image, browser, work, source, uuid, commission, *, case=None):
+             with fence as restored:
+                 if qb and phase=='restore':
+                     disk,source_id,source_hash=restored
+-                if (ntfy or forgejo) and phase=='restore':
++                if (ntfy or forgejo or sogo) and phase=='restore':
+                     # cold_copy validated these bytes before releasing its own
+                     # leases. Refuse a changed source before boot, under the
+                     # live restore fence, rather than after releasing grants.
+-                    require(file_identity(source)==source_id, ('Forgejo' if forgejo else 'ntfy') + ' stopped source changed before restore boot')
++                    service = 'SOGo' if sogo else 'Forgejo' if forgejo else 'ntfy'
++                    require(file_identity(source)==source_id, service + ' stopped source changed before restore boot')
+                 if scoped_recovery:
+                     check_service_originals(index)  # cold copy may have taken time; no credentials released yet
+                 if metrics:
+diff --git a/qualification/tests/test_sogo_v2_transport.py b/qualification/tests/test_sogo_v2_transport.py
+index f1e8051..a42d229 100644
+--- a/qualification/tests/test_sogo_v2_transport.py
++++ b/qualification/tests/test_sogo_v2_transport.py
+@@ -68,7 +68,9 @@ class Transport(unittest.TestCase):
+             case.completed=complete; case.begin=lambda phase: None
+             def copy(directory, src, seconds):
+                 dest=directory/'restored'; dest.write_bytes(src.read_bytes()); allocations.append(dest)
+-                return dest,tr.file_identity(src),tr.digest(src)
++                identity=tr.file_identity(src)
++                if fault=='stale-cut': identity=(*identity[:-1],identity[-1]-1)
++                return dest,identity,tr.digest(src)
+             @contextlib.contextmanager
+             def fence(src):
+                 self.assertEqual(src,source); fences.append(src)
+@@ -88,7 +90,10 @@ class Transport(unittest.TestCase):
+                 save(name+'.intent',intent)
+                 save(name+'.witness',dict(phase=name,site=SITE,originalSha256=original_pin,intentSha256=tr.sha(S['wire'](intent))))
+             with patch.object(tr,'runner_command',return_value=['worker']), patch.object(tr,'run_phase',side_effect=boot), patch.object(tr,'cold_copy',side_effect=copy):
+-                if fault:
++                if fault=='stale-cut':
++                    with self.assertRaisesRegex(tr.TransportError,'SOGo stopped source changed before restore boot'):
++                        tr.cycle(args,image,browser,root,source,UUID,POLICY,case=case)
++                elif fault:
+                     with self.assertRaises(tr.TransportError): tr.cycle(args,image,browser,root,source,UUID,POLICY,case=case)
+                 else: tr.cycle(args,image,browser,root,source,UUID,POLICY,case=case)
+             self.assertEqual(boots,list(tr.PHASES[:2] if fault else tr.PHASES))
+@@ -96,7 +101,7 @@ class Transport(unittest.TestCase):
+             self.assertEqual((len(allocations),len(fences)),(0,0) if fault=='before-copy' else (1,1))
+ 
+     def test_verify_original_before_allocation_and_again_under_fence(self):
+-        for fault in (None,'before-copy','under-fence'):
++        for fault in (None,'before-copy','under-fence','stale-cut'):
+             with self.subTest(fault=fault): self.simulate(fault)
+ 
+ 

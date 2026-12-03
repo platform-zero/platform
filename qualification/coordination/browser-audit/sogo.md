@@ -20,6 +20,10 @@ The current observer uses Caddy on `sogo-web`, exact `groupware.p0.home.arpa` SN
 
 Run `python3 -IB -m unittest discover -s qualification/tests -p test_sogo_v2_transport.py -v` for the guest codec and host lifecycle controls. These model boot, disk copy and lease boundaries. They reject the old cross-service opcode, a recovery frame with secrets, changed leaf, replayed INSTALL, and changed originals both before allocation and under the fence. No live relay, site, or held image was opened. Live remains refused by the selectors, adapter and launcher; separate exact-image and phase-closure approval is required before any fresh attempt.
 
+### Candidate: stop on a stale source cut before restore boot
+
+With a modeled cold copy returning a stale source fingerprint, the existing SOGo cycle refused only **after** calling the restore phase. [04-stopped-source-cut.patch](sogo-proposals/04-stopped-source-cut.patch) extends the existing pre-boot comparison to SOGo under the stopped-source lease; it retains the post-shutdown hash check. The model now stops after two boots and two phase results. In a disposable archive of `034433f`, apply just this patch and run `python3 -IB -m unittest discover -s qualification/tests -p test_sogo_v2_transport.py -v` in a private network namespace. Both transport tests pass. The shared transport is independently pinned by `HOST_CODE`; this is a tested patch **for review**, not a change to the selected bytes or their approval. No guest or original data involved.
+
 ## Proposed entry to original-state readback (historical baseline)
 
 1. `acceptance/Main.kt` → `QualifiedCaseExecutor.applianceBrowserCommand` → `Coverage.applianceBrowser` selects the existing manifest row and hashes its executable closure. `scripts/qualified-runner.py:appliance_browser` rechecks the definition, closure and invocation → `sogo-browser.py:execute_appliance_browser` → `appliance_keycloak_case.py:execute`. The proposed `SOGO_REVIEWED_IMAGE = None` refuses before guest I/O. No alternate execution switch.
