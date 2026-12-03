@@ -124,7 +124,7 @@ def execute_appliance_browser(binding, row, paths, verify, save, check_only):
     if binding['case'] != 'alertmanager--workflow--web--browser' or row['serviceId'] != 'alertmanager':
         raise ValueError('foreign appliance case')
     return runpy.run_path(str(Path(__file__).with_name('appliance_keycloak_case.py')))['execute'](
-        binding, row, paths, verify, save, check_only)
+        binding, row, paths, verify, save, check_only, alerts_host=Path(__file__).with_name('guest_alertmanager_host.py'))
 
 
 def main():

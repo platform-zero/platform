@@ -355,7 +355,7 @@ def scoped_review_policy(path, case, grafana_actors=None):
     return hashlib.sha256(raw).hexdigest()
 
 
-def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actors=None):
+def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actors=None, alerts_host=None):
     image, root, browser, module, notice = paths
     need(binding['case'] in ORIGINS and binding['case'] == row['serviceId'] + '--workflow--web--browser')
     forgejo = binding['case'] == FORGEJO
@@ -509,7 +509,7 @@ def execute(binding, row, paths, verify_case, save, check_only, *, grafana_actor
     if alerts:
         for phase, name in zip(PHASES, ('install', 'reboot', 'restore')):
             need(tr['runner_command'](args, browser, phase) == ['/usr/bin/python3', '-IB',
-                 str(Path(__file__).with_name('guest_alertmanager_host.py')), name, str(args.run/'alertmanager'),
+                 str(alerts_host), name, str(args.run/'alertmanager'),
                  policy_pin, str(module), str(browser), args.chromium_sha256])
     if seafile:
         cmd=tr['runner_command'](args,browser,'first-use'); need(cmd[3]=='install' and cmd[5]==policy_pin)
