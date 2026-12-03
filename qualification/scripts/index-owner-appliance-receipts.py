@@ -132,7 +132,12 @@ def index(root, image_pin):
     ntfy = service=='ntfy'
     require(site['policy' if ntfy else 'policySha256']==case['policySha256'], 'original site policy differs')
     if ntfy:
-        require(site['site']==original['siteUuid'] and HEX.fullmatch(site['route']), 'ntfy recovery site or route differs')
+        # The guest issues its own site-id. The recovery recipient is bound to the
+        # filesystem UUID instead. The source oracle and phase intents pin the two
+        # chains independently; comparing the UUID strings would reject real sites.
+        require(re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}', site['site']) and
+                re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', original['siteUuid']) and
+                HEX.fullmatch(site['route']), 'invalid ntfy site, filesystem UUID or route')
         oracle, source_pin, publish_pin = ntfy_source(root,site)
     search = service=='searxng'
     if search:
