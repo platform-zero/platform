@@ -50,7 +50,7 @@ class Host(unittest.TestCase):
         prefix=('\n'.join([SUB[0],self.pol,'b'*64,'c'*64,'d'*64])+'\n').encode(); people=('\n'.join(SUB[1:3])+'\n').encode()
         return prefix+native+people+CERT*2+((b'1'*64+b'\n'+b'2'*64+b'\n'+b'3'*64+b'\n'+b'4'*64+b'\n'+b'5'*64+b'\n'+CERT) if first else b'')
     @contextmanager
-    def boundaries(self,world):
+    def boundaries(self,world,override=None):
         identity=host.sibling('guest_keycloak_browser.py');relay=host.sibling('guest_https_relay.py');mail=host.sibling('guest_owner_mail.py')
         actors={r:{'subject':SUB[i+1],'login':u,'email':u+('@p0.invalid' if i==0 else '@p0.home.arpa')} for i,(r,u) in enumerate(zip(host.ROLES,host.PEOPLE))}
         @contextmanager
@@ -60,7 +60,9 @@ class Host(unittest.TestCase):
         def userinfo(trust,url,bearer=None):
             self.assertEqual(url,identity.USERINFO)
             if bearer is None:return 401,b'{}'
-            a=next(a for a in actors.values() if bearer=='offline-userinfo-'+a['login']);return 200,host.record({'sub':a['subject'],'preferred_username':a['login'],'email':a['email'],'email_verified':True})
+            role,a=next((r,a) for r,a in actors.items() if bearer=='offline-userinfo-'+a['login'])
+            flag=override[1] if override and role==override[0] else {'email_verified':True}
+            return 200,host.record({'sub':a['subject'],'preferred_username':a['login'],'email':a['email'],**flag})
         identity.native_get=userinfo
         @contextmanager
         def transport(_effects,b,cas):
@@ -90,6 +92,19 @@ class Host(unittest.TestCase):
                 else:original=pin
                 self.assertEqual(len((self.site/'attempts').read_bytes().splitlines()),1)
             with self.assertRaises(FileExistsError):self.worker('restore',self.frame(native,False))
+    def refused_verification(self,role,flag):
+        native=self.producer('first-use');world=self.tmp/'world'
+        world.write_bytes(host.record({'row':json.loads(base64.b64decode(native.splitlines()[3])), 'subjects':dict(zip(host.PEOPLE,SUB[1:3]))}))
+        with self.boundaries(world,(role,flag)),self.assertRaisesRegex(ValueError,'Alertmanager host contract refused'):
+            self.worker('install',self.frame(native,True))
+        self.assertTrue((self.root/(role+'.redeem.intent')).exists())
+        self.assertFalse((self.root/(role+'.identity')).exists());self.assertFalse((self.root/'install.result.json').exists())
+
+    def test_operator_false(self): self.refused_verification('operator',{'email_verified':False})
+    def test_operator_missing(self): self.refused_verification('operator',{})
+    def test_excluded_false(self): self.refused_verification('excluded',{'email_verified':False})
+    def test_excluded_missing(self): self.refused_verification('excluded',{})
+
     def test_signed_in_but_wrong_excluded_membership_fails_without_reseeding(self):
         native=self.producer('first-use');world=self.tmp/'world';state={'row':json.loads(base64.b64decode(native.splitlines()[3])), 'subjects':dict(zip(host.PEOPLE,SUB[1:3]))}
         world.write_bytes(host.record(state))

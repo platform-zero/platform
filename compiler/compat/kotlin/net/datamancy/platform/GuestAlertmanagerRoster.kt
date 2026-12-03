@@ -7,7 +7,7 @@ internal object GuestAlertmanagerRoster {
         fs.any { it.id == "private-caddy" && it.revision == 3 } &&
         fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
 
-    fun templates(delivery: Map<String,String>) = guestRosterTemplates(delivery, "p0v3-edge", listOf(
+    fun templates(delivery: Map<String,String>) = withConsoleVerification(guestRosterTemplates(delivery, "p0v3-edge", listOf(
         GuestRosterPrincipal("alertmanager-excluded", "alertsvisitor", "alertmanager-excluded-issuer",
-            "alertmanager-excluded-mailbox", null)))
+            "alertmanager-excluded-mailbox", null))))
 }
