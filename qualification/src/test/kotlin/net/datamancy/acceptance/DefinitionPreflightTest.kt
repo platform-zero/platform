@@ -65,7 +65,7 @@ class DefinitionPreflightTest {
         assertTrue(entry.toFile().setExecutable(true) && adapter.toFile().setExecutable(true))
         val old=Coverage.manifest(manifest)
         val incomplete=old.cases.first().copy(runner="scripts/qualified-runner.py",adapter="scripts/adapter.py",
-            journey="workflow",variant=CaseVariant.BROWSER,assertions=setOf("browser-workflow"),
+            journey="workflow",variant=CaseVariant.NATIVE,assertions=setOf("readback"),
             restoreAssertions=setOf("source-oracle-readback"),implementedPhases=emptySet())
         Files.writeString(manifest,Json.encodeToString(old.copy(schemaVersion=2,
             cases=listOf(incomplete)+old.cases.drop(1))))

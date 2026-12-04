@@ -110,7 +110,13 @@ class GuestIngressWiringTest {
         assertEquals(setOf(RuntimeNetworkAlias("identity-web", "auth.p0.home.arpa"),
             RuntimeNetworkAlias("seafile-web", "office.p0.home.arpa"),
             RuntimeNetworkAlias("onlyoffice-web", "files.p0.home.arpa"),
-            RuntimeNetworkAlias("firefly-importer-web", "firefly.p0.home.arpa")), names)
+            RuntimeNetworkAlias("firefly-importer-web", "firefly.p0.home.arpa"),
+            RuntimeNetworkAlias("synapse-web", "matrix.p0.home.arpa"),
+            RuntimeNetworkAlias("synapse-web", "matrix-rtc.p0.home.arpa")), names)
+        // Selecting Synapse alone must not add the MatrixRTC authorizer's private aliases.
+        val withoutRtc = GuestIngressWiring.project(source.filterNot { it.product == "livekit" })
+        val remainingNames = withoutRtc.single { it.product == "caddy" }.processes.single().networkAliases
+        assertEquals(names.filterNot { it.network == "synapse-web" }.toSet(), remainingNames.toSet())
         assertTrue(full.single { it.product == "seafile" }.processes.single { it.id == "seafile-backend" }
             .networks.contains("seafile-web"))
     }

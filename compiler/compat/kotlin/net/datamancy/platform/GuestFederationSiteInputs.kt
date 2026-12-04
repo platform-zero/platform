@@ -39,11 +39,11 @@ internal object GuestFederationSiteInputs {
             val outputs = when (fragment.product) {
                 "element" -> mapOf("element.json" to MatrixRuntime.elementConfig(matrix, mas, rtcOrigin, chat))
                 "livekit" -> mapOf(
-                    "livekit.yaml" to LiveKitRuntime.serverConfig(rtc, apiKey, apiSecret),
+                    "livekit.yaml" to LiveKitRuntime.serverConfig(rtc, apiKey, apiSecret, guestMedia = true),
                     // The fragment starts only livekit.yaml. No site template activates TURN or publishes a port.
-                    "livekit-turn-template.yaml" to LiveKitRuntime.serverConfig(rtc, apiKey, apiSecret, turnEnabled = true),
+                    "livekit-turn-template.yaml" to LiveKitRuntime.serverConfig(rtc, apiKey, apiSecret, turnEnabled = true, guestMedia = true),
                     "rtc-authorizer.env" to LiveKitRuntime.authorizerEnvironment(matrix, "wss://$rtc/livekit/sfu", apiKey, apiSecret) +
-                        "SSL_CERT_FILE=/run/secrets/identity-ca.pem\n")
+                        "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n")
                 "mailserver" -> mapOf(
                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
@@ -71,7 +71,7 @@ internal object GuestFederationSiteInputs {
                     }
                     if ("livekit" in owners) {
                         this["synapse-homeserver.yaml"] = getValue("synapse-homeserver.yaml") +
-                            MatrixRtcRuntime.rtcTransport(rtcOrigin)
+                            MatrixRtcRuntime.rtcTransport(rtcOrigin) + "serve_server_wellknown: true\n"
                     }
                     this["rtc-registration.yaml"] = MatrixRtcRuntime.registrationConfig(matrix,
                         hex("rtc-as-token"), hex("rtc-hs-token"))

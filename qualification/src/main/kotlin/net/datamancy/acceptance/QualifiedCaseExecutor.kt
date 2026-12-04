@@ -973,9 +973,7 @@ object QualifiedCaseExecutor {
         directory(artifactRoot) // Fresh only; neither completed nor uncertain attempts can be overwritten.
         val results = mutableListOf<QualifiedCaseResult>()
         val suiteDeadline = System.nanoTime() + TimeUnit.HOURS.toNanos(4)
-        // The verified typed predecessor relation is invariant across production and
-        // bounded synthetic executions. Bypassing it for a unit runner could execute
-        // a native consumer before its browser-produced original oracle exists.
+        // Order consumers after the cases that produce their original evidence.
         val ordered = if (syntheticUnitRunner(inventory,manifest)) syntheticFixtureOrder(manifest.cases)
             else QualificationExecutionPolicy.order(manifest.cases)
         for (case in ordered) {

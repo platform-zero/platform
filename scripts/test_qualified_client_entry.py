@@ -1,6 +1,8 @@
 """Source-only bounded client-policy tests. Never execute in implementation run."""
 import importlib.util
 import json
+import ssl
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -32,6 +34,33 @@ class QualifiedClientEntrypointSourceTests(unittest.TestCase):
             {'serviceId': 'loki', 'surface': 'HEADLESS', 'variant': 'NATIVE'}, 'NORMAL'))
         self.assertTrue(client.allowed_qualified_client(
             {'serviceId': 'loki', 'surface': 'HEADLESS', 'variant': 'NATIVE'}, 'NATIVE_NETWORK_DENIAL'))
+
+    def test_unknown_surfaces_and_variants_refused_in_both_modes(self):
+        for mode in ('NORMAL', 'NATIVE_NETWORK_DENIAL'):
+            for service in ('alloy', 'seafile'):
+                for surface, variant in [('OTHER', 'NATIVE'), ('HEADLESS', 'OTHER')]:
+                    self.assertFalse(client.allowed_qualified_client(
+                        dict(serviceId=service, surface=surface, variant=variant), mode))
+
+    def test_scoped_ca_adoption_reads_back_the_selected_roots_only(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(client, 'CASE', Path(temporary)):
+            certs = []
+            for name in ('one', 'two'):
+                certs.append(subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec',
+                    '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', '/dev/null',
+                    '-days', '1', '-subj', '/CN=' + name, '-addext', 'basicConstraints=critical,CA:TRUE'],
+                    check=True, capture_output=True).stdout)
+            bundle = b''.join(certs)
+            expected = sorted(client.digest(ssl.PEM_cert_to_DER_cert(cert.decode())) for cert in certs)
+            env = {'P0V3_CLIENT_CERTIFICATE_SHA256': client.digest(bundle),
+                   'P0V3_CLIENT_LEAF_SHA256': 'a' * 64}
+            intent = {'invocationId': 'unit-native'}
+            with patch.object(client, 'private', return_value=certs[0]), self.assertRaises(ValueError):
+                client.ca_adoption(intent, env)
+            self.assertFalse((client.CASE / 'client-ca-adoption.json').exists())
+            with patch.object(client, 'private', return_value=bundle):
+                self.assertEqual(client.ca_adoption(intent, env)['SSL_CERT_FILE'], '/run/secrets/source-ca.pem')
+            self.assertEqual(client.load(client.CASE / 'client-ca-adoption.json')['trustedDerSha256'], expected)
 
     def test_selected_native_gate_requires_exact_owner_proof_before_runner(self):
         with tempfile.TemporaryDirectory() as temporary, \

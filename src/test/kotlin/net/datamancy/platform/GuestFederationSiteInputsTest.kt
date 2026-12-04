@@ -72,6 +72,8 @@ class GuestFederationSiteInputsTest {
         val livekit = f.getValue("livekit.yaml")
         assertContains(livekit, "auto_create: false")
         assertContains(livekit, "use_external_ip: false")
+        assertContains(livekit, "includes: [rtcice0]")
+        assertContains(synapse, "serve_server_wellknown: true")
         assertContains(livekit, "turn:\n  enabled: false")
         assertEquals(livekit.replace("turn:\n  enabled: false", "turn:\n  enabled: true"),
             f.getValue("livekit-turn-template.yaml"))
@@ -80,7 +82,8 @@ class GuestFederationSiteInputsTest {
             assertContains(livekit, "{{p0:hex:$slot}}")
             assertContains(authorizer, "{{p0:hex:$slot}}")
         }
-        assertContains(authorizer, "LIVEKIT_FULL_ACCESS_HOMESERVERS=matrix.p0.home.arpa")
+        assertContains(authorizer, "LIVEKIT_FULL_ACCESS_HOMESERVERS=matrix.p0.home.arpa\n")
+        assertContains(authorizer, "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n")
         assertContains(f.getValue("rtc-registration.yaml"), "urn:matrix:client:io.element.msc4502:rooms:is_joined")
     }
 

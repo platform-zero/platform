@@ -73,12 +73,10 @@ def inventory(workspace):
     paths = {
         "products": "platform/src/main/resources/products.json",
         "manifest": "acceptance/cases/manifest.json",
-        "clients": "acceptance/cases/official-clients.json",
-        "android": "acceptance/cases/android-apps.json",
         "scope": "platform/release/implementation-scope.json",
     }
     inputs = {name: document(root, path) for name, path in paths.items()}
-    products, manifest, clients, android, scope = (inputs[key][0] for key in paths)
+    products, manifest, scope = (inputs[key][0] for key in paths)
     policy = current_policy(scope)  # Reject stale/overbroad policy; never confer execution authority.
     if any(item[0].get("schemaVersion") != (2 if key == "manifest" else 1) for key, item in inputs.items()):
         raise ValueError("Unsupported inventory schema")
@@ -86,8 +84,8 @@ def inventory(workspace):
     targets = {row["serviceId"] for row in manifest["targets"]}
     if len(targets) != len(manifest["targets"]) or len(selected) != 39 or len(selected) != len(products["products"]) or not selected <= targets:
         raise ValueError("Selected catalog and manifest disagree")
-    if len(clients["targets"]) != len(targets) or {row["target"] for row in clients["targets"]} != targets:
-        raise ValueError("Official-client classification is incomplete")
+    if manifest.get('applianceCases'):
+        raise ValueError("Unexpected additional case declarations")
     domains = scope["domains"]
     owners = {}
     for domain in domains:
@@ -117,6 +115,8 @@ def inventory(workspace):
     cases, keys = [], set()
     for case in manifest["cases"]:
         key = "--".join(case[field] for field in ("serviceId", "journey", "surface", "variant"))
+        if (case['surface'], case['variant']) != ('HEADLESS', 'NATIVE'):
+            raise ValueError('Not a native case')
         if key in keys or case["serviceId"] not in targets:
             raise ValueError("Duplicate or foreign acceptance case")
         keys.add(key)
@@ -135,13 +135,6 @@ def inventory(workspace):
                       "relatedSourceBasis": "explicit-scope-references-not-verified-replacements",
                       "assertions": {"INSTALL": case["assertions"], "RESTORE": case["restoreAssertions"]},
                       "semanticVerification": "not-established-by-census"})
-    required_android = {row["target"] for row in clients["targets"] if row.get("androidRequired") is True}
-    pinned_android = set()
-    for app in android["apps"]:
-        if all(isinstance(app.get(key), str) and len(app[key]) == 64 and set(app[key]) <= set("0123456789abcdef")
-               for key in ("sha256", "signerSha256")) and app.get("packageName"):
-            pinned_android.update(app["serviceIds"])
-    missing_android = sorted(required_android - pinned_android)
     missing_files = sorted({name for row in cases for name in row["missingFiles"]})
     for domain in domains:
         domain["declaredStatus"] = domain.pop("status")
@@ -153,7 +146,6 @@ def inventory(workspace):
                 "missingFiles": "Exact manifest-declared paths absent; related code may exist elsewhere.",
                 "phaseDeclarations": "Undeclared phases are metadata gaps, not counts of unimplemented workflows.",
                 "relatedSources": "Explicit source references only; not wired adapters or semantic verification.",
-                "androidPins": "Catalog metadata only; neither installed artifact custody nor upstream availability checked.",
                 "verification": "This census does not execute code or read qualification/test evidence."},
             "reportedQualification": {**policy["currentLimits"]["qualification"],
                                       "basis": "implementation-scope-policy-not-verified-trial-evidence"},
@@ -169,8 +161,6 @@ def inventory(workspace):
                            "restoreOnly": sum(row["phaseDeclarations"]["declared"] == ["RESTORE"] for row in cases),
                            "bothDeclared": sum(not row["phaseDeclarations"]["undeclared"] for row in cases)}},
             "missingDeclaredFiles": missing_files,
-            "artifactCatalog": android,
-            "artifactPrerequisites": {"missingOfficialAndroidPins": missing_android, "availabilityVerified": False},
             "domains": domains, "cases": cases,
             "complete": False}
 

@@ -26,10 +26,10 @@ class QualificationClientRuntimeTest {
             RuntimeProcess("caddy", "caddy:example", "a".repeat(64), 1000, networks = listOf("qualification-web")),
             RuntimeProcess("livekit", "livekit:example", "d".repeat(64), 1000, networks = listOf("qualification-web"))),
         networks = listOf("qualification-web"))
-    private val request = QualificationClientRequest("qc-123456789abc", generation, fp, "case-rtc-browser",
-        "/mnt/media/p0-v3/evidence/case-rtc-browser", "d".repeat(64),
+    private val request = QualificationClientRequest("qc-123456789abc", generation, fp, "case-grafana-native",
+        "/mnt/media/p0-v3/evidence/case-grafana-native", "d".repeat(64),
         "/opt/p0v3/acceptance", "e".repeat(64), "f".repeat(64),
-        "matrix-rtc", "WEB", "BROWSER", "INSTALL",
+        "grafana", "HEADLESS", "NATIVE", "INSTALL",
         ActivationInput("/mnt/media/p0-v3/original-source-ca.pem", "b".repeat(64)), "c".repeat(64),
         image.imageId, image.pinnedImage, image.selectedManifestDigest, 4096, 2048, 512)
     private val runtime = QualificationClientRuntime(Path.of("/mnt/media/p0-v3/release-generations/$generation/qualification-client"),
@@ -44,7 +44,7 @@ class QualificationClientRuntimeTest {
         assertFalse("publicCertificateRevisions" in original || "nativeCaseClaimSha256" in original ||
             "clientMode" in original)
         assertEquals(original, json.encodeToString(json.decodeFromString<QualificationClientRequest>(original)))
-        val policy = QualificationTurnPolicy("qc-0123456789ab", "case-rtc-browser", generation,
+        val policy = QualificationTurnPolicy("qc-0123456789ab", request.invocationId, generation,
             caddyClientIp = "10.42.0.2", livekitClientIp = "10.42.0.3", containerId = fp,
             containerPid = 42, containerNetnsInode = 321, nftTable = "p0v3_qc_0123456789ab",
             rulesSha256 = fp, nativeRulesReadbackSha256 = fp)
@@ -96,7 +96,7 @@ class QualificationClientRuntimeTest {
         assertTrue(args.none { it in setOf("--privileged", "--network=host", "--publish", "--publish-all", "--volume=/", "--dns=8.8.8.8") })
         assertEquals(1, args.count { it == "--network" })
         assertEquals(0, args.count { it == "--device" })
-        for ((surface, variant) in listOf("WEB" to "BROWSER", "ANDROID" to "API34", "ANDROID" to "API36")) {
+        for ((surface, variant) in listOf("OTHER" to "NATIVE", "HEADLESS" to "OTHER")) {
             assertFailsWith<IllegalArgumentException> { runtime.arguments(request.copy(surface = surface, variant = variant),
                 "p0v3-qc-$generation-${request.invocationId}", Path.of(request.caseDirectory), "10.42.0.2") }
         }
@@ -139,7 +139,7 @@ class QualificationClientRuntimeTest {
         assertFalse(admittedSeafileTools(native, setOf("files.datamancy.net"), null))
         assertFalse(admittedSeafileTools(native, setOf("foreign.datamancy.net"), "a".repeat(64)))
         assertTrue(admittedSeafileTools(native, setOf("files.datamancy.net"), "a".repeat(64)))
-        assertFalse(admittedSeafileTools(native.copy(surface = "ANDROID", variant = "API34"),
+        assertFalse(admittedSeafileTools(native.copy(surface = "OTHER"),
             setOf("files.datamancy.net"), "a".repeat(64)))
     }
 
@@ -160,7 +160,7 @@ class QualificationClientRuntimeTest {
             val context = "{\"fixture\":\"private-unit\"}".encodeToByteArray()
             ReleasePrivateFiles.save(case.resolve("context.json"), context)
             val intent = buildJsonObject {
-                put("invocationId", "case-rtc-browser"); put("serviceId", "alloy")
+                put("invocationId", request.invocationId); put("serviceId", "alloy")
                 put("surface", "HEADLESS"); put("variant", "NATIVE"); put("runnerSha256", sha)
                 put("contextSha256", ReleaseLocks.sha256(context))
                 put("binding", buildJsonObject { put("generationId", generation); put("phase", "INSTALL") })

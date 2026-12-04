@@ -94,7 +94,7 @@ class RestoredCaseClosureEvidenceTest {
         val bindingPin = pin(Path.of("/tmp/synthetic-binding.json"), binding)
         val inventory = pin(Path.of("/tmp/synthetic-products.json"), buildJsonObject { put("schemaVersion", 1) })
         val definitions = listOf(Triple("opensearch", "HEADLESS", "NATIVE"),
-            Triple("seafile", "WEB", "BROWSER"), Triple("alloy", "HEADLESS", "NATIVE"),
+            Triple("seafile", "HEADLESS", "NATIVE"), Triple("alloy", "HEADLESS", "NATIVE"),
             Triple("rss-jobs", "HEADLESS", "NATIVE"))
         val manifest = buildJsonObject {
             put("schemaVersion", 2)

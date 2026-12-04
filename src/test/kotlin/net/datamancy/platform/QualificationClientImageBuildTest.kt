@@ -28,7 +28,7 @@ class QualificationClientImageBuildTest {
     private val inventory = AcquiredInventory(1, "acquired", listOf(base))
     private val pins = QualificationClientImageBuild.toolArgs.associateWith { "c".repeat(64) }
 
-    private val runtimeFields = """"WorkingDir":"/opt/p0v3/acceptance","Env":["ANDROID_HOME=/opt/android-sdk","ANDROID_SDK_ROOT=/opt/android-sdk","ANDROID_AVD_HOME=/opt/android-avd","JAVA_HOME=/opt/qualified-tools","HOME=/tmp","XDG_RUNTIME_DIR=/tmp","TMPDIR=/tmp","PATH=/opt/qualified-tools/seafile-v9.0.15/bin:/opt/qualified-tools/bin:/opt/android-sdk/platform-tools:/usr/bin:/bin","LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu:/opt/android-sdk/emulator/lib64:/opt/android-sdk/emulator/lib64/qt/lib","PYTHONPATH=/opt/qualified-tools/seafile-v9.0.15/python"]"""
+    private val runtimeFields = """"WorkingDir":"/opt/p0v3/acceptance","Env":["HOME=/tmp","XDG_RUNTIME_DIR=/tmp","TMPDIR=/tmp","PATH=/opt/qualified-tools/seafile-v9.0.15/bin:/usr/bin:/bin","LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu","PYTHONPATH=/opt/qualified-tools/seafile-v9.0.15/python"]"""
 
     private fun inspected(id: String, digest: String, pinned: String, tagName: String = tag,
         user: String = "1000:1000", entry: String = QualificationClientImageBuild.INSTALLED_ENTRY): String {
@@ -54,8 +54,9 @@ class QualificationClientImageBuildTest {
             val plan = QualificationClientImageBuild.plan(context, inventory,
                 inspected(hash, baseDigest, basePin), pins, buildId)
             assertEquals(tag, plan.tag)
-            assertEquals("21e7d0d35cfcad69c7be65962962ffa317245a90a754ad57698bb9c2f5f51710",
-                QualificationClientImageBuild.ENTRY_SHA256)
+            val recipeArgs = Files.readAllLines(context.resolve("qualified-client.Containerfile"))
+                .filter { it.startsWith("ARG ") }.map { it.removePrefix("ARG ") }.toSet()
+            assertEquals(recipeArgs, pins.keys + setOf("ENTRY_SHA256", "TOOLCHAIN_BASE"))
             assertEquals(ReleaseLocks.sha256(Files.readAllBytes(context.resolve("qualified-client-entry.py"))),
                 plan.entrySha256)
             assertEquals(QualificationClientImageBuild.CONTAINERFILE_SHA256, plan.containerfileSha256)
@@ -63,10 +64,9 @@ class QualificationClientImageBuildTest {
             assertTrue(listOf("--pull=never", "--network=none", "--no-cache", "--format=oci")
                 .all { it in plan.argv })
             assertEquals(tag, plan.argv[plan.argv.indexOf("--tag") + 1])
-            assertEquals(20, plan.argv.count { it == "--build-arg" })
+            assertEquals(pins.size + 2, plan.argv.count { it == "--build-arg" })
             assertTrue("TOOLCHAIN_BASE=$basePin" in plan.argv)
             assertTrue("ENTRY_SHA256=${QualificationClientImageBuild.ENTRY_SHA256}" in plan.argv)
-            assertFalse("ENTRY_SHA256=50c7ec56189ab412f938525d1c74c688be9fd6da545c2709c60eed7f8f55187b" in plan.argv)
             assertFalse(plan.argv.any { it in listOf("pull", "/bin/sh", "sh", "bash", "--privileged") })
             assertEquals(context.toString(), plan.argv.last())
             QualificationClientImageBuild.validate(plan)
@@ -75,7 +75,7 @@ class QualificationClientImageBuildTest {
                 plan.copy(buildId = "qcb-foreign")))
                 assertFailsWith<IllegalArgumentException> { QualificationClientImageBuild.validate(changed) }
             for (bad in listOf(pins - "SEAF_CLOSURE_SHA256", pins + ("unreviewed" to hash),
-                pins + ("JAVA_SHA256" to "0".repeat(63))))
+                pins + ("PYTHON_SHA256" to "0".repeat(63))))
                 assertFailsWith<IllegalArgumentException> {
                     QualificationClientImageBuild.plan(context, inventory,
                         inspected(hash, baseDigest, basePin), bad, buildId)
@@ -185,8 +185,8 @@ class QualificationClientImageBuildTest {
             runProbe(probe,8,false)
             runProbe(probe.replace(manifestSha,"0".repeat(64)),0,false)
             runProbe(probe.replace(plan.entrySha256,"0".repeat(64)),0,false)
-            runProbe(probe.replace(actualPins.getValue("JAVA_SHA256"),"0".repeat(64)),0,false)
-            runProbe(probe.replace("\"rowsVerified\":18", "\"rowsVerified\":17"),0,false)
+            runProbe(probe.replace(actualPins.getValue("PYTHON_SHA256"),"0".repeat(64)),0,false)
+            runProbe(probe.replace("\"rowsVerified\":${actualPins.size}", "\"rowsVerified\":0"),0,false)
             for (changed in listOf(observation(digest, "localhost/p0v3-qualified-client@sha256:${"f".repeat(64)}"),
                 observation(nativeEntry = "/usr/local/bin/qualified-client-entry.py")))
                 assertFailsWith<IllegalArgumentException> { QualificationClientImageBuild.verify(plan, changed) }
@@ -196,8 +196,8 @@ class QualificationClientImageBuildTest {
             Files.writeString(entryPath, "old image entry")
             assertFailsWith<IllegalArgumentException> { QualificationClientImageBuild.verify(plan, observation()) }
             Files.write(entryPath, Files.readAllBytes(context.resolve("qualified-client-entry.py")))
-            val java = imageRoot.resolve(QualificationClientImageBuild.toolPaths.getValue("JAVA_SHA256").removePrefix("/"))
-            Files.writeString(java, "altered Java")
+            val python = imageRoot.resolve(QualificationClientImageBuild.toolPaths.getValue("PYTHON_SHA256").removePrefix("/"))
+            Files.writeString(python, "altered interpreter")
             assertFailsWith<IllegalArgumentException> { QualificationClientImageBuild.verify(plan, observation()) }
             Files.delete(entryPath)
             placed(imageRoot, "/usr/local/bin/qualified-client-entry.py",

@@ -56,21 +56,21 @@ class QualificationCandidateIdentityTest {
     }
 
     @Test fun `definition closure includes exact declared case metadata and refuses foreign or unsafe names`() {
-        val manifest = """{"schemaVersion":2,"cases":[{"runner":"scripts/qualified-runner.py","adapter":"runners/adapter.py","runnerFiles":["cases/official-clients.json","cases/android-apps.json"]}]}"""
-        val selected = sortedMapOf("cases/android-apps.json" to a, "cases/official-clients.json" to b,
+        val manifest = """{"schemaVersion":2,"cases":[{"runner":"scripts/qualified-runner.py","adapter":"runners/adapter.py","runnerFiles":["cases/policy.json","cases/inputs.json"]}]}"""
+        val selected = sortedMapOf("cases/inputs.json" to a, "cases/policy.json" to b,
             "runners/adapter.py" to c, "scripts/qualified-runner.py" to d)
         fun verify(text: String, hashes: Map<String, String>) = QualificationCandidateIdentity
             .selectedDefinitionSources(text.encodeToByteArray(), JsonObject(hashes.mapValues { JsonPrimitive(it.value) }))
         assertEquals(selected, verify(manifest, selected))
-        for (foreign in listOf(selected - "cases/android-apps.json", selected + ("cases/extra.json" to e),
-                selected + ("cases/android-apps.json" to "bad"), selected.toList().reversed().toMap())) {
+        for (foreign in listOf(selected - "cases/inputs.json", selected + ("cases/extra.json" to e),
+                selected + ("cases/inputs.json" to "bad"), selected.toList().reversed().toMap())) {
             assertFailsWith<IllegalArgumentException> { verify(manifest, foreign) }
         }
-        for (unsafe in listOf("cases/../android-apps.json", "cases/./android-apps.json", "/cases/android-apps.json",
-                "foreign/android-apps.json", "cases/a/b/c/d/e/f/g/android-apps.json")) {
+        for (unsafe in listOf("cases/../inputs.json", "cases/./inputs.json", "/cases/inputs.json",
+                "foreign/inputs.json", "cases/a/b/c/d/e/f/g/inputs.json")) {
             assertFailsWith<IllegalArgumentException> {
-                verify(manifest.replace("cases/android-apps.json", unsafe),
-                    ((selected - "cases/android-apps.json") + (unsafe to a)).toSortedMap())
+                verify(manifest.replace("cases/inputs.json", unsafe),
+                    ((selected - "cases/inputs.json") + (unsafe to a)).toSortedMap())
             }
         }
     }

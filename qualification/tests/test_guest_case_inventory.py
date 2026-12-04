@@ -23,7 +23,7 @@ class GuestCaseInventory(unittest.TestCase):
         self.assertTrue(variants)
         self.assertTrue(all(v['key'].endswith('--HEADLESS--NATIVE') and 'passed' not in v for v in variants))
 
-    def test_retired_surfaces_and_their_dependent_phases_are_not_advertised(self):
+    def test_native_manifest_does_not_advertise_unimplemented_phases(self):
         manifest = json.loads(inv.MANIFEST.read_bytes())
         self.assertEqual([], manifest['applianceCases'])
         self.assertTrue(all(t['surfaces'] == ['HEADLESS'] for t in manifest['targets']))
@@ -47,7 +47,7 @@ class GuestCaseInventory(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp); selection, manifest = d/'selection', d/'manifest'
             selection.write_text(json.dumps({'schemaVersion': 1, 'fragments': ['v3/example/r1','v3/other/r1']}))
-            base = dict(serviceId='example', journey='workflow', surface='WEB', variant='BROWSER',
+            base = dict(serviceId='example', journey='workflow', surface='HEADLESS', variant='NATIVE',
                         runner='runner', adapter='adapter', runnerFiles=['asset'], implementedPhases=['INSTALL','RESTORE'],
                         assertions=['made-original'], restoreAssertions=['read-original'])
             (d/'runner').touch(); (d/'adapter').touch()
@@ -64,6 +64,11 @@ class GuestCaseInventory(unittest.TestCase):
             (d/'asset').touch(); self.assertEqual(check(dict(base, implementedPhases=[]))['bothPhasesWithFiles'], 0)
             self.assertEqual(check(base)['bothPhasesWithFiles'], 1)
             with self.assertRaises(ValueError): check(dict(base, runner='../elsewhere'))
-            manifest.write_text(json.dumps(dict(schemaVersion=2, targets=[{'serviceId':'example'}], cases=[base], applianceCases=[base,base])))
-            with self.assertRaisesRegex(ValueError,'duplicate'):
-                inv.report(selection,manifest,d)
+            with self.assertRaisesRegex(ValueError, 'expected a native case'):
+                check(dict(base, variant='unknown'))
+            manifest.write_text(json.dumps(dict(schemaVersion=2, targets=[{'serviceId':'example'}], cases=[base, base])))
+            with self.assertRaisesRegex(ValueError, 'duplicate'):
+                inv.report(selection, manifest, d)
+            manifest.write_text(json.dumps(dict(schemaVersion=2, targets=[{'serviceId':'example'}], cases=[], applianceCases=[base])))
+            with self.assertRaisesRegex(ValueError, 'unexpected additional cases'):
+                inv.report(selection, manifest, d)

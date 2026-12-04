@@ -73,7 +73,8 @@ class QualificationClientBaseMaterializationTest {
             listOf(34, 36).flatMap { api -> listOf("", "-reader").flatMap { role ->
                 listOf("/opt/android-avd/p0v3-api$api$role.ini",
                     "/opt/android-avd/p0v3-api$api$role.avd/config.ini") } } +
-            listOf(34,36).map { "/opt/android-sdk/system-images/android-$it/google_apis/x86_64/source.properties" }
+            listOf(34,36).flatMap { api -> listOf("source.properties", "system.img").map { name ->
+                "/opt/android-sdk/system-images/android-$api/google_apis/x86_64/$name" } }
         val rows = mandatory.toSet().sorted().mapIndexed { index, path ->
             val source = sourcePath(path)
             val contents = when {

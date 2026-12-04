@@ -236,22 +236,6 @@ internal fun runCommand(args: Array<String>, out: (String) -> Unit, err: (String
                     return 1
                 }
             }
-            args.size == 3 && args[0] == "qualification" && args[1] == "publish-official-phase-review" -> {
-                try {
-                    require(com.sun.security.auth.module.UnixSystem().uid==0L)
-                    val jar=Path.of(PinnedBackupController::class.java.protectionDomain.codeSource.location.toURI())
-                    PinnedBackupController.verify(jar.parent.parent.fileName.toString())
-                    val request=releaseOutputJson.decodeFromString<QualificationOfficialPhaseReviewRequest>(
-                        ReleasePrivateFiles.read(Path.of(args[2]),65536)
-                            .decodeToString(throwOnInvalidSequence=true))
-                    out(releaseOutputJson.encodeToString(
-                        QualificationPrerequisites.publishOfficialPhaseReview(request)))
-                    out("Immutable phase-specific root review published; no image build or qualification inferred")
-                } catch(failure:Exception) {
-                    err("Phase-specific official review refused (${failure.javaClass.simpleName}); retain original evidence, no overwrite")
-                    return 1
-                }
-            }
             args.size == 4 && args[0] == "qualification" && args[1] == "prepare-inputs" -> {
                 try {
                     require(com.sun.security.auth.module.UnixSystem().uid==0L)
@@ -1380,25 +1364,6 @@ internal fun runCommand(args: Array<String>, out: (String) -> Unit, err: (String
                     return 1
                 }
             }
-            args.size == 3 && args[0] == "release" && args[1] == "qualification-client-official-acquire" -> {
-                try {
-                    val request=Json.decodeFromString<QualificationOfficialAcquisitionRequest>(
-                        GenerationRuntime.privateInput(Path.of(args[2])).decodeToString(throwOnInvalidSequence=true))
-                    val result=GenerationRuntime.real().acquireQualificationClientOfficialAssets(request)
-                    out(releaseOutputJson.encodeToString(result))
-                    out(when {
-                        result.metadataObservationOnly ->
-                            "Metadata GET observed only; no archive, SDK licence or build context inferred"
-                        result.materializedContextReady ->
-                            "Reviewed originals staged; build still requires fresh root review and source readback"
-                        else ->
-                            "Original bytes retained without a complete build context; no image inferred"
-                    })
-                } catch(failure:Exception) {
-                    err("Official acquisition refused (${failure.javaClass.simpleName}); retain original attempts and ACKs")
-                    return 1
-                }
-            }
             args.size == 3 && args[0] == "release" && args[1] == "qualification-client-seafile-sign-owned" -> {
                 try {
                     require(com.sun.security.auth.module.UnixSystem().uid==0L)
@@ -1456,29 +1421,6 @@ internal fun runCommand(args: Array<String>, out: (String) -> Unit, err: (String
                     return 1
                 }
             }
-            args.size == 3 && args[0] == "release" && args[1] in setOf(
-                "qualification-client-distribution-parent-owned", "qualification-client-jdk-parent-owned") -> {
-                try {
-                    val request=Json.decodeFromString<QualificationClientJdkParentRequest>(
-                        GenerationRuntime.privateInput(Path.of(args[2])).decodeToString(throwOnInvalidSequence=true))
-                    val result=GenerationRuntime.real().acquireQualificationClientJdkParent(request)
-                    out(releaseOutputJson.encodeToString(result))
-                    out("Reviewed Debian trixie OCI distribution-parent native identity observed; separate full JDK21 archive, independent inventory review and BASE build remain required")
-                } catch(failure:Exception) {
-                    err("Debian distribution-parent acquisition refused (${failure.javaClass.simpleName}); retain pull/inspect intents and ACKs; no replay")
-                    return 1
-                }
-            }
-            args.size == 3 && args[0] == "release" && args[1] == "qualification-client-image-review-inputs" -> {
-                try {
-                    val inputs=GenerationRuntime.real().prepareQualificationClientImageReviewInputs(args[2])
-                    out(releaseOutputJson.encodeToString(inputs))
-                    out("One-use native BASE identity observed for independent IMAGE-phase review; no final build or image invented")
-                } catch(failure:Exception) {
-                    err("IMAGE review-input preparation refused (${failure.javaClass.simpleName}); retain native intent/ACK; no replay")
-                    return 1
-                }
-            }
             args.size == 3 && args[0] == "release" && args[1] == "qualification-client-final-inventory" -> {
                 try {
                     val result=GenerationRuntime.real().qualificationClientFinalInventory(args[2])
@@ -1486,25 +1428,6 @@ internal fun runCommand(args: Array<String>, out: (String) -> Unit, err: (String
                     out("Retained final-image native/OCI source inventory pinned; signed qualification input and independent candidate review remain separate")
                 } catch(failure:Exception) {
                     err("Final client inventory refused (${failure.javaClass.simpleName}); no native build replay")
-                    return 1
-                }
-            }
-            args.size == 3 && args[0] == "release" && args[1] == "qualification-client-build-owned" -> {
-                try {
-                    val request=Json.decodeFromString<QualificationClientBuildRequest>(
-                        GenerationRuntime.privateInput(Path.of(args[2])).decodeToString(throwOnInvalidSequence=true))
-                    val result=GenerationRuntime.real().buildQualificationClient(request)
-                    require(result.phase==request.phase && result.buildId==request.buildId &&
-                        result.localImage=="sha256:${result.imageId}" &&
-                        result.manifestDigest.matches(Regex("sha256:[a-f0-9]{64}")))
-                    out(releaseOutputJson.encodeToString(result))
-                    if(request.phase=="BASE") {
-                        out("Verified BASE native ID and OCI manifest; separate native IMAGE review, root phase authorization and final build remain")
-                    } else {
-                        out("Verified final local native ID and OCI manifest; exact final inventory retained. Signed provenance, candidate review and qualification remain separate")
-                    }
-                } catch (failure:Exception) {
-                    err("Owned client build refused (${failure.javaClass.simpleName}); retain command intents/ACKs; no replay")
                     return 1
                 }
             }

@@ -167,7 +167,16 @@ internal object GuestIngressWiring {
                 }
             }
         }
-        val aliases = (issuerAliases + callerAliases).map { it.copy(host = guestHost(it.host)) }.distinct()
+        // The MatrixRTC authorizer uses the homeserver's federation OpenID API and the
+        // SFU's RoomService API on their advertised HTTPS names. It already shares
+        // synapse-web with this edge; do not join Caddy to rtc-data or add wildcard DNS.
+        val rtcAliases = products["livekit"]?.let { f ->
+            require(f.id == "private-livekit-matrix-rtc" && f.revision == 1 &&
+                "synapse-web" in f.processes.single { it.id == "rtc-authorizer" }.networks &&
+                "synapse-web" in routeNetworks && setOf("matrix.datamancy.net", "matrix-rtc.datamancy.net").all { it in routeHosts })
+            listOf("matrix.datamancy.net", "matrix-rtc.datamancy.net").map { RuntimeNetworkAlias("synapse-web", it) }
+        }.orEmpty()
+        val aliases = (issuerAliases + callerAliases + rtcAliases).map { it.copy(host = guestHost(it.host)) }.distinct()
         val readiness = if (issuerAliases.isEmpty()) reader.readiness else {
             require(issuerAliases == listOf(RuntimeNetworkAlias(issuerAlias.network, "auth.datamancy.net")) &&
                 issuerCa in mounts.values && reader.readinessHttpPort == null &&

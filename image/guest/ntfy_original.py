@@ -42,11 +42,11 @@ def sync(p):
     finally: os.close(fd)
 
 
-def read(p, *, uid=0, mode=0o400, limit=65536):
+def read(p, *, uid=0, gid=None, mode=0o400, limit=65536):
     need(p.parent.resolve(strict=True)==p.parent)
     with os.fdopen(os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
-        s=os.fstat(f.fileno()); need(stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==uid and s.st_gid==uid and
-            (mode is None or stat.S_IMODE(s.st_mode)==mode) and 0<s.st_size<=limit)
+        s=os.fstat(f.fileno()); need(stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==uid and s.st_gid==(uid if gid is None else gid) and
+            stat.S_IMODE(s.st_mode)==mode and 0<s.st_size<=limit)
         b=f.read(limit+1);need(len(b)==s.st_size);return b
 
 
@@ -114,8 +114,8 @@ class Original:
         # any initializer, never recreate/reopen it to authorize recovery.
         policy=read(self.site/'commission.policy').decode().splitlines();realm=None;people={}
         if initial:
-            p=self.site/'inputs/identity-realm.json';s=p.lstat();need(stat.S_ISREG(s.st_mode) and not s.st_mode&0o222)
-            realm=json.loads(read(p,uid=s.st_uid,mode=None,limit=4*1024*1024));need(realm['verifyEmail'] is True)
+            # The Keycloak bootstrap input is rendered 1000:0, mode 0400, not 1000:1000.
+            realm=json.loads(read(self.site/'inputs/identity-realm.json',uid=1000,gid=0,limit=4*1024*1024));need(realm['verifyEmail'] is True)
         slots=self.site/'site-render/slots';directory(slots)
         for field in PEOPLE:
             login,=[s[len(field)+1:] for s in policy if s.startswith(field+'=')];need(re.fullmatch('[a-z][a-z0-9]{2,23}',login))
@@ -160,6 +160,11 @@ class Original:
         directory(self.run);need(read(self.home/'authorized')==read(self.run/'fresh')==bind[1].encode())
         people=self.roster(initial=True);save(self.home/'started',raw(bind));(self.run/'fresh').unlink();sync(self.run)
         stage=self.home/'staging';stage.mkdir(mode=0o700);os.chown(stage,65532,65532)
+        # The native CLI initializes a zero-length database, but refuses a missing
+        # --auth-file. Create it exclusively in this install's new private staging dir.
+        fd=os.open(stage/'auth.db',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        try: os.fchown(fd,65532,65532)
+        finally: os.close(fd)
         for name in (*PEOPLE,PUB):
             secret=secrets.token_hex(32).encode();self.cli(stage,'user','add','--role=user',name,password=secret)
             if name==PUB:save(self.run/'publisher',secret)
@@ -211,4 +216,11 @@ def main(argv):
 
 if __name__=='__main__':
     try:main(sys.argv[1:])
-    except Exception:sys.exit('ntfy-original: refused (no retry)')
+    except Exception as exc:
+        # Identify the failed constructor/check without printing private arguments,
+        # exception messages, SQL rows or command output. Do not retry issuance.
+        trace=exc.__traceback__; sites=[]
+        while trace:
+            if trace.tb_frame.f_code.co_filename==__file__: sites.append(str(trace.tb_lineno))
+            trace=trace.tb_next
+        sys.exit('ntfy-original: refused at '+'.'.join(sites)+' (no retry)')

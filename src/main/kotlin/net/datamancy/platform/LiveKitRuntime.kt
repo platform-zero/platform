@@ -93,13 +93,14 @@ internal object LiveKitRuntime {
     }
 
     /** The guest boots only the disabled config; the paired file is not an activation path. */
-    internal fun serverConfig(rtc: String, apiKey: String, apiSecret: String, turnEnabled: Boolean = false): String = """
+    internal fun serverConfig(rtc: String, apiKey: String, apiSecret: String, turnEnabled: Boolean = false,
+        guestMedia: Boolean = false): String = """
                 port: 7880
                 bind_addresses: [0.0.0.0]
                 development: false
                 keys:
                   "$apiKey": "$apiSecret"
-                rtc:
+                rtc:${if (guestMedia) "\n                  interfaces:\n                    includes: [rtcice0]" else ""}
                   tcp_port: 7881
                   port_range_start: 50000
                   port_range_end: 50020

@@ -38,26 +38,13 @@ internal object QualificationClientImageBuild {
     private val buildIdPattern = Regex("qcb-[a-f0-9]{12}")
     private const val REPOSITORY = "localhost/p0v3-qualified-client"
     // Source revisions frozen by the owner; changes require a distinct reviewed plan.
-    internal const val ENTRY_SHA256 = "21e7d0d35cfcad69c7be65962962ffa317245a90a754ad57698bb9c2f5f51710"
-    internal const val CONTAINERFILE_SHA256 = "d90a1a7f0263241fb0acdd67e5d5de6069cfea3205de037e2303746d52744133"
+    internal const val ENTRY_SHA256 = "a69770b36f849beb11c256ab75360d49d2abdd6439f772e252af790f23b465c3"
+    internal const val CONTAINERFILE_SHA256 = "0fc83d21c264e2cca03761dd9b47b43f9d02029e569536b9fa0492da81291684"
     internal const val INSTALLED_ENTRY = "/opt/p0v3/qualified-client-entry.py"
-    internal val toolArgs = listOf("CHROMIUM_SHA256", "CERTUTIL_SHA256", "JAVA_SHA256",
-        "KEYTOOL_SHA256", "ADB_SHA256", "APKSIGNER_SHA256", "EMULATOR_SHA256",
-        "API34_SYSTEM_SHA256", "API36_SYSTEM_SHA256", "SEAF_CLI_SHA256",
-        "SEAF_DAEMON_SHA256", "SEAFILE_INIT_SHA256", "SEAFILE_RPC_SHA256",
-        "PYSEARPC_INIT_SHA256", "SEAF_CLOSURE_SHA256", "SEAF_PRODUCER_KEY_SHA256",
-        "SEAF_PRODUCER_SIGNATURE_SHA256", "OPENSSL_SHA256")
+    internal val toolArgs get() = toolPaths.keys
     private val json = Json { ignoreUnknownKeys = false }
     internal val toolPaths = mapOf(
-        "CHROMIUM_SHA256" to "/mnt/media/p0-v3/cache/ms-playwright/chromium-1187/chrome-linux/chrome",
-        "CERTUTIL_SHA256" to "/opt/qualified-tools/bin/certutil",
-        "JAVA_SHA256" to "/opt/qualified-tools/bin/java",
-        "KEYTOOL_SHA256" to "/opt/qualified-tools/bin/keytool",
-        "ADB_SHA256" to "/opt/android-sdk/platform-tools/adb",
-        "APKSIGNER_SHA256" to "/opt/android-sdk/build-tools/36.0.0/apksigner",
-        "EMULATOR_SHA256" to "/opt/android-sdk/emulator/emulator",
-        "API34_SYSTEM_SHA256" to "/opt/android-sdk/system-images/android-34/google_apis/x86_64/system.img",
-        "API36_SYSTEM_SHA256" to "/opt/android-sdk/system-images/android-36/google_apis/x86_64/system.img",
+        "PYTHON_SHA256" to "/usr/bin/python3",
         "SEAF_CLI_SHA256" to "/opt/qualified-tools/seafile-v9.0.15/app/seaf-cli",
         "SEAF_DAEMON_SHA256" to "/opt/qualified-tools/seafile-v9.0.15/bin/seaf-daemon",
         "SEAFILE_INIT_SHA256" to "/opt/qualified-tools/seafile-v9.0.15/python/seafile/__init__.py",
@@ -228,11 +215,9 @@ internal object QualificationClientImageBuild {
         val env = list("Env").map { it.split('=', limit = 2) }
         require(env.all { it.size == 2 } && env.map { it[0] }.distinct().size == env.size)
         val expected = mapOf(
-            "ANDROID_HOME" to "/opt/android-sdk", "ANDROID_SDK_ROOT" to "/opt/android-sdk",
-            "ANDROID_AVD_HOME" to "/opt/android-avd", "JAVA_HOME" to "/opt/qualified-tools",
             "HOME" to "/tmp", "XDG_RUNTIME_DIR" to "/tmp", "TMPDIR" to "/tmp",
-            "PATH" to "/opt/qualified-tools/seafile-v9.0.15/bin:/opt/qualified-tools/bin:/opt/android-sdk/platform-tools:/usr/bin:/bin",
-            "LD_LIBRARY_PATH" to "/usr/lib/x86_64-linux-gnu:/opt/android-sdk/emulator/lib64:/opt/android-sdk/emulator/lib64/qt/lib",
+            "PATH" to "/opt/qualified-tools/seafile-v9.0.15/bin:/usr/bin:/bin",
+            "LD_LIBRARY_PATH" to "/usr/lib/x86_64-linux-gnu",
             "PYTHONPATH" to "/opt/qualified-tools/seafile-v9.0.15/python")
         val cmd = list("Cmd")
         require(config.getValue("User").jsonPrimitive.content == "1000:1000" &&

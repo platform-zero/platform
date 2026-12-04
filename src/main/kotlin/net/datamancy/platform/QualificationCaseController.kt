@@ -811,12 +811,8 @@ internal class QualificationCaseController(private val scope: QualificationContr
         val variant = definition.getValue("variant").jsonPrimitive.content
         val journey = definition.getValue("journey").jsonPrimitive.content
         val mode = QualificationExecutionPolicy.select(pinned(scope.manifest, 4194304), service, surface, variant, journey)
-        val parity = QualificationNativeBaoCaseInputs.selectParity(definition, mode)
-        val keykeeper = QualificationNativeBaoCaseInputs.select(definition, mode)
-        if (bundle.members.single().spec.fragmentBinding?.recipe == NativeBaoPrincipalCandidate.RECIPE) {
-            require(mode == QualificationExecutionMode.HOST_NATIVE && (parity || keykeeper?.web == false)) {
-                "Private principal Bao owner scope only admits exact host-native Bao case selectors"
-            }
+        require(bundle.members.single().spec.fragmentBinding?.recipe != NativeBaoPrincipalCandidate.RECIPE) {
+            "No independent application adapter for the principal Bao case; use the separate infrastructure diagnostic"
         }
         val savedManaged = QualificationManagedSavedCaseInputs.selected(definition, phase(), mode)
         if (savedManaged) require(proposed.keys.intersect(crossCase).isEmpty())
@@ -839,79 +835,13 @@ internal class QualificationCaseController(private val scope: QualificationContr
                 observed
             }
         } else original to emptyList()
-        val sealed = QualificationCanonicalTopology.require(bundle, phase() == "RESTORE",
-            principalHost = parity || keykeeper?.web == false)
+        val sealed = QualificationCanonicalTopology.require(bundle, phase() == "RESTORE")
         require((phase() == "RESTORE") == (restored != null) &&
             (restored == null || restored.target.id == scope.generationId &&
                 restored.target.bundleSha256 == scope.bundleSha256 && restored.targetPin == sealed))
         val inputs = QualificationPrerequisites.read(scope)
         require(inputs.closure.controllers.getValue("acceptance") == scope.controllerSha256 &&
             sealed.spec.name == "${scope.generationId}-v2")
-        // Native Bao's adapter takes an exact context, not the generic public-ingress
-        // fields. The manifest, original phase map and current/restored owner have
-        // already been authenticated above; do not pass through proposed authority.
-        if (parity || keykeeper != null) {
-            require(keykeeper?.web != true) {
-                "Native Bao WEB requires the admitted QClient private Bao/Keycloak transport and scoped credential mounts"
-            }
-            val ownerInput = QualificationNativeBaoCaseInputs.ownerInput(scope.generationId,
-                scope.bundleSha256, phase(), sealed, PrivateDeployment.BASE.resolve(sealed.spec.name))
-            require(bundle.recoverySourceArchiveSha256 == null)
-            val ownerScope = restored
-            val snapshot = bundle.recoverySourceKopia
-            require((ownerScope == null) == (snapshot == null))
-            val sourceId = ownerScope?.source?.id ?: scope.generationId
-            val sourceSha = ownerScope?.source?.bundleSha256 ?: scope.bundleSha256
-            val sourceRoot = GenerationRuntime.BASE.resolve(sourceId)
-            val sourceBundle = if (ownerScope == null) bundle else {
-                require(snapshot?.generation == sourceId && snapshot.bundleSha256 == sourceSha &&
-                    ownerScope.heldCapture != null && bundle.request.baoBootstrapOperation == null &&
-                    ownerScope.sourcePin.spec.fragmentBinding?.recipe == NativeBaoPrincipalCandidate.RECIPE &&
-                    sealed.spec.processes.none { it.oneShot }) { "Native Bao RESTORE requires the held original V2 cohort" }
-                pinned(ownerScope.heldCapture, 1048576)
-                val stopped = json.decodeFromString<ListenerBridgeQuiesceResult>(pinned(ownerScope.quiescence, 65536)
-                    .decodeToString(throwOnInvalidSequence = true))
-                require(stopped == ownerScope.listener && stopped.sourceGeneration == sourceId &&
-                    stopped.targetGeneration == scope.generationId && stopped.captureId == snapshot.id &&
-                    stopped.heldCaptureSha256 == ownerScope.heldCapture.sha256 && stopped.sourceStoppedProofSha256.matches(hash))
-                pinned(ownerScope.readiness, 1048576)
-                val raw = pinned(ActivationInput(sourceRoot.resolve("bundle.json").toString(), sourceSha), 4194304)
-                json.decodeFromString<GenerationBundle>(raw.decodeToString(throwOnInvalidSequence = true)).also {
-                    SiteOwnerships.checkSealed(it)
-                    require(it.members.single() == ownerScope.sourcePin)
-                }
-            }
-            require(sourceBundle.request.id == sourceId && sourceBundle.request.baoBootstrapOperation?.principalInfrastructure == true) {
-                "Native Bao application cases require the typed V2 principal setup operation"
-            }
-            val setup = if (ownerScope == null) GenerationFreshBaoStage.verifyPrincipalSetup(sourceBundle, sourceSha)
-                else GenerationBaoColdRestore.verifyRestoredPrincipalSetup(bundle, scope.bundleSha256)
-            require(setup.target.generation == sourceId && setup.target.bundleSha256 == sourceSha &&
-                setup.target.runtimeFingerprint == (ownerScope?.sourcePin ?: sealed).runtimeFingerprint)
-            val recovery = snapshot?.let {
-                val issuer = requireNotNull(bundle.request.recoveredBaoOriginal)
-                require(issuer.path == sourceRoot.resolve("bao-custody/$sourceId-original-issuer.result.json").toString())
-                pinned(issuer, 8192) // metadata only; no root or infrastructure reader is case authority
-                val originalDir = Path.of(proposed.getValue("sourceInvocation").jsonPrimitive.content).parent
-                val originalResult = json.parseToJsonElement(ReleasePrivateFiles.read(originalDir.resolve("result.json"), 1048576)
-                    .decodeToString(throwOnInvalidSequence = true)).jsonObject
-                val oracle = pinned(ActivationInput(originalDir.resolve("oracle.json").toString(),
-                    originalResult.getValue("artifactHashes").jsonObject.getValue("oracle.json").jsonPrimitive.content), 1048576)
-                QualificationNativeBaoCaseInputs.Recovery(it, issuer.sha256,
-                    json.parseToJsonElement(oracle.decodeToString(throwOnInvalidSequence = true)).jsonObject, sealed.spec.name)
-            }
-            val browser = Path.of(QualificationClientImageBuild.toolPaths.getValue("CHROMIUM_SHA256"))
-            val start = generation.resolve("quadlet-member-${sealed.spec.name}-bao.result.json")
-            val startSha = pin(start, 8192).sha256
-            val prepared = QualificationNativeBaoCustodyProducer.prepareCase(ownerInput, generation, dir, id, keykeeper,
-                original, proposed, scope.binding.sha256, startSha, setup, recovery, browser) { requests ->
-                QualificationNativeBaoAuditCollector.collect(ownerInput, sealed, start, startSha, requests)
-            }
-            val ca = pin(dir.resolve("native-bao-inputs/ca.pem"), 65536)
-            active[dir] = Active(payload.invocationId, id, mode, service, surface, variant, journey,
-                original, prepared, ca)
-            return OwnerCasePrepared(payload.invocationId, mode.name, prepared)
-        }
         if (savedManaged) {
             val ownerScope = requireNotNull(restored)
             val plan = requireNotNull(ownerScope.managedSavedRestore) { "Saved restore requires the retained managed owner plan" }
@@ -974,17 +904,10 @@ internal class QualificationCaseController(private val scope: QualificationContr
         val hosts = selectedHost?.takeIf { it in originalOwnership().approvedHosts }?.let { host ->
             setOf(host) + (if (service == "seafile")
                 setOf("files.datamancy.net","files-native.datamancy.net") else emptySet()) +
-                (if (service == "ntfy" && surface == "WEB")
-                setOf("ntfy.datamancy.net","ntfy-native.datamancy.net",
-                    "auth.datamancy.net","keycloak-auth.datamancy.net") else emptySet()) +
                 (if (service == "onlyoffice") setOf("office.datamancy.net",
                 "files.datamancy.net","files-native.datamancy.net") else emptySet()) +
-                (if (surface == "ANDROID" && service in setOf(
-                    "element", "synapse", "matrix-authentication-service", "livekit"))
-                setOf("chat.datamancy.net", "matrix.datamancy.net", "matrix-auth.datamancy.net",
-                    "matrix-rtc.datamancy.net", "auth.datamancy.net") else emptySet()) +
                 (if (service in setOf("bookstack", "erpnext", "firefly-iii",
-                    "forgejo", "donetick") && surface in setOf("HEADLESS", "WEB", "ANDROID"))
+                    "forgejo", "donetick") && surface == "HEADLESS")
                 setOf("auth.datamancy.net") else emptySet()) +
                 (if (service in setOf("erpnext", "donetick"))
                     setOf("keycloak-auth.datamancy.net") else emptySet()) +
@@ -1236,7 +1159,6 @@ internal class QualificationCaseController(private val scope: QualificationContr
             qualificationMatrixInstallKeyProjection(generation, proposed["originalClientMediaKeyFile"], key)
         } else emptyMap()
         val matrixVerified: VerifiedMatrixOriginal? = if (
-            surface == "ANDROID" && service in setOf("element", "synapse", "matrix-authentication-service", "livekit") ||
             service == "livekit" && (surface == "HEADLESS" && variant == "NATIVE" ||
                 surface == "WEB" && variant == "BROWSER") ||
             surface == "HEADLESS" && variant == "NATIVE" && service == "element" && phase() == "RESTORE") {
@@ -1331,109 +1253,6 @@ internal class QualificationCaseController(private val scope: QualificationContr
             val copied = copyOriginal(dir, originalFile, "original-matrix-oracle.json", null)
             mapOf("originalMatrixOracleFile" to JsonPrimitive(copied.path),
                 "originalMatrixOracleSha256" to JsonPrimitive(copied.sha256))
-        } else emptyMap()
-        val matrixSource: Map<String,JsonElement> = if (surface == "ANDROID" &&
-            service in setOf("element", "synapse", "matrix-authentication-service", "livekit")) {
-            require("freshOriginalSessionFile" !in proposed &&
-                "freshOriginalSessionReceiptFile" !in proposed) {
-                "Only the completed Element native PKCE owner may supply Android session bytes"
-            }
-            // The typed predecessor is the completed same-phase Element HOST_NATIVE
-            // case. On RESTORE never reopen the source-host original session/oracle.
-            val nativeCase = active.entries.single { (_, previous) ->
-                previous.service == "element" && previous.surface == "HEADLESS" &&
-                    previous.variant == "NATIVE" && previous.fenced && previous.evidenceKey in closed }.key
-            require(nativeCase.parent == dir.parent && nativeCase != dir)
-            val nativeContext = json.parseToJsonElement(ReleasePrivateFiles.read(nativeCase.resolve("context.json"), 4194304)
-                .decodeToString(throwOnInvalidSequence = true)).jsonObject
-            val nativeIntent = json.parseToJsonElement(ReleasePrivateFiles.read(nativeCase.resolve("intent.json"), 65536)
-                .decodeToString(throwOnInvalidSequence = true)).jsonObject
-            require(nativeIntent.getValue("serviceId").jsonPrimitive.content == "element" &&
-                nativeIntent.getValue("surface").jsonPrimitive.content == "HEADLESS" &&
-                nativeIntent.getValue("variant").jsonPrimitive.content == "NATIVE" &&
-                nativeIntent.getValue("binding").jsonObject.getValue("phase").jsonPrimitive.content == phase() &&
-                nativeIntent.getValue("binding").jsonObject.getValue("generationId").jsonPrimitive.content == scope.generationId &&
-                nativeIntent.getValue("contextSha256").jsonPrimitive.content == pin(nativeCase.resolve("context.json")).sha256)
-            val nativeOracle = json.parseToJsonElement(ReleasePrivateFiles.read(nativeCase.resolve("oracle.json"), 1048576)
-                .decodeToString(throwOnInvalidSequence = true)).jsonObject
-            val originalFile = Path.of(nativeContext.getValue("originalMatrixOracleFile").jsonPrimitive.content)
-            val bytes = ReleasePrivateFiles.read(originalFile, 1048576)
-            val source = json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
-            val feature = nativeOracle.getValue("feature").jsonObject
-            require(originalFile.isAbsolute && originalFile.normalize() == originalFile &&
-                originalFile.parent != nativeCase &&
-                source.getValue("sourceContainers") == nativeOracle.getValue("sourceContainers") &&
-                source.getValue("sourceGenerationId") == nativeOracle.getValue("sourceGenerationId") &&
-                source.getValue("sourceRecipeSha256") == nativeOracle.getValue("sourceRecipeSha256") &&
-                source.getValue("roomId") == feature.getValue("room") &&
-                source.getValue("matrixUserId") == feature.getValue("sender") &&
-                source.getValue("eventId") == feature.getValue("event")) {
-                "Original Matrix native feature and protected browser-produced source differ"
-            }
-            val copy = copyOriginal(dir, originalFile, "original-matrix-oracle.json", null)
-            require(copy.sha256 == ReleaseLocks.sha256(bytes))
-            val observationPath = dir.resolve("owner-proofs/matrix-native-observation.json")
-            val issuer = CanonicalCaddyServedLeafReadback(generation,bundle,scope.bundleSha256,
-                QualificationPrivateTls.selectedManifest(requireNotNull(sealed.spec.fragmentBinding)))
-            val matrixHost = "matrix.datamancy.net"
-            val matrixLeaf = json.decodeFromString<CaddyServedLeafReadback>(ReleasePrivateFiles.read(
-                Path.of(issuer.verify(matrixHost).path), 8192).decodeToString(throwOnInvalidSequence = true))
-            val matrixCa = CanonicalCaddyCaseTlsBundle(generation,bundle,scope.bundleSha256,
-                QualificationPrivateTls.selectedManifest(requireNotNull(sealed.spec.fragmentBinding)))
-                .verify(setOf(matrixHost))
-            require(matrixLeaf.caSha256 == matrixCa.sha256 &&
-                ReleasePrivateFiles.read(Path.of(roots.path),65536).decodeToString(
-                    throwOnInvalidSequence = true).contains(ReleasePrivateFiles.read(
-                    Path.of(matrixCa.path),65536).decodeToString(throwOnInvalidSequence = true).trim()))
-            val matrixCaddy = QualificationMatrixActor.selectedProcess(sealed.spec,
-                sealed.runtimeFingerprint,"caddy")
-            val matrixAddress = QualificationRssIngressSource.address(issuer.verifiedPrivateEndpoint(matrixHost),
-                matrixCaddy.getValue("networks").jsonObject.getValue(
-                    "p0v3-live-${sealed.spec.name}-ingress-control").jsonPrimitive.content,
-                matrixLeaf.privateNetwork,matrixLeaf.caSha256,matrixCa.sha256,
-                matrixLeaf.servedLeafDerSha256,matrixLeaf.servedLeafDerSha256)
-            val bridge = buildJsonObject {
-                put("originalHost",matrixHost); put("port",443); put("address",matrixAddress)
-                put("caFile",caseCa); put("leafSha256",matrixLeaf.servedLeafDerSha256)
-            }
-            val turnPolicy = dir.resolve("owner-proofs/matrix-turn-policy.json").toString()
-            require((proposed["nativeMatrixBridge"] == null || proposed["nativeMatrixBridge"] == bridge) &&
-                (proposed["qualificationTurnPolicyFile"] == null ||
-                    proposed["qualificationTurnPolicyFile"] == JsonPrimitive(turnPolicy)))
-            require(proposed["nativeObservationFile"] == null ||
-                proposed["nativeObservationFile"] == JsonPrimitive(observationPath.toString()))
-            val isolation: Map<String,JsonElement> = if (phase() == "RESTORE") {
-                val held = requireNotNull(restored)
-                val stopped = QualificationMatrixActor.stoppedSource(buildJsonObject {
-                    put("originalMatrixOracleFile", copy.path)
-                }, held)
-                val receipt = JsonObject(stopped + mapOf("targetGenerationId" to JsonPrimitive(scope.generationId)))
-                val path = dir.resolve("owner-proofs/matrix-source-isolation.json")
-                ReleasePrivateFiles.save(path, json.encodeToString(receipt).encodeToByteArray())
-                mapOf("sourceIsolationReceiptFile" to JsonPrimitive(path.toString()),
-                    "sourceStoppedProofSha256" to stopped.getValue("sourceStoppedProofSha256"))
-            } else emptyMap()
-            val session = QualificationMatrixSessionProducer.produce(dir, nativeCase,
-                source, requireNotNull(matrixVerified), phase(), scope.generationId, payload.invocationId,
-                QualificationCanonicalTopology.require(bundle, phase() == "RESTORE"), roots,
-                bundle, scope.bundleSha256,
-                JsonObject(proposed + mapOf("originalMatrixOracleFile" to JsonPrimitive(copy.path))))
-            val qclient = mapOf(
-                "originalMatrixOracleFile" to JsonPrimitive("/case/owner-proofs/${Path.of(copy.path).fileName}"),
-                "nativeObservationFile" to JsonPrimitive("/case/owner-proofs/${observationPath.fileName}"),
-                "qualificationTurnPolicyFile" to JsonPrimitive("/case/owner-proofs/${Path.of(turnPolicy).fileName}"))
-            mapOf("originalMatrixOracleFile" to qclient.getValue("originalMatrixOracleFile"),
-                "originalMatrixOracleSha256" to JsonPrimitive(copy.sha256),
-                "nativeObservationFile" to qclient.getValue("nativeObservationFile"),
-                "nativeMatrixBridge" to bridge,
-                "qualificationTurnPolicyFile" to qclient.getValue("qualificationTurnPolicyFile"),
-                "targetPhase" to JsonPrimitive(phase()),
-                "targetGeneration" to JsonPrimitive(scope.generationId)) +
-                isolation.mapValues { (field, value) -> if (field == "sourceIsolationReceiptFile")
-                    JsonPrimitive("/case/owner-proofs/${Path.of(value.jsonPrimitive.content).fileName}")
-                    else value } +
-                session.mapValues { (_, value) -> JsonPrimitive(
-                    "/case/owner-proofs/${Path.of(value.jsonPrimitive.content).fileName}") }
         } else emptyMap()
         val piOriginal = if (service == "pi" && surface == "HEADLESS" && variant == "NATIVE" &&
             phase() == "INSTALL") {
@@ -1544,7 +1363,7 @@ internal class QualificationCaseController(private val scope: QualificationContr
                 "ciJobOriginalInvocationId" to JsonPrimitive(originalInvocation))
         } else emptyMap()
         val officeRestoreBridges: Map<String,JsonElement> = if (service == "onlyoffice" &&
-            phase() == "RESTORE" && surface in setOf("HEADLESS","WEB","ANDROID")) {
+            phase() == "RESTORE" && surface == "HEADLESS") {
             val isolation = startup.getValue("targetIsolationProofSha256").jsonPrimitive.content
             val produced = QualificationOfficeCaseInputs.restoreBridges(bundle,scope.bundleSha256,
                 roots,isolation,proposed)
@@ -1554,7 +1373,7 @@ internal class QualificationCaseController(private val scope: QualificationContr
             emptyMap()
         }
         val seafileRestoreBridge: Map<String,JsonElement> = if (service == "seafile" &&
-            phase() == "RESTORE" && surface in setOf("WEB","HEADLESS","ANDROID")) {
+            phase() == "RESTORE" && surface == "HEADLESS") {
             require("bridge" !in proposed && "bridges" !in proposed)
             val host = "files.datamancy.net"
             val native = CanonicalCaddyServedLeafReadback(generation,bundle,
@@ -1723,29 +1542,10 @@ internal class QualificationCaseController(private val scope: QualificationContr
                 put("isolationProofSha256",startup.getValue("targetIsolationProofSha256"))
             }) else emptyMap()
         } else emptyMap()
-        val officeFixture: Map<String,JsonElement> = if (service == "onlyoffice" && surface == "ANDROID") {
-            val peer = originalMap.getValue("seafile--workflow--android--${variant.lowercase()}")
-                .jsonObject.getValue("android").jsonObject
-            val sha = peer.getValue("apkSha256").jsonPrimitive.content
-            val path = peer.getValue("apk").jsonPrimitive.content
-            require(sha.matches(hash) && sha in inputs.closure.assets.values &&
-                path != original.getValue("android").jsonObject.getValue("apk").jsonPrimitive.content)
-            val values = mapOf("seafileFixtureApkFile" to JsonPrimitive(path),
-                "seafileFixtureApkSha256" to JsonPrimitive(sha),
-                "seafileInstalledClientReceiptFile" to JsonPrimitive(dir.resolve(
-                    "owner-proofs/seafile-installed-client.json").toString()))
-            values.forEach { (key, value) -> require(proposed[key] == null || proposed[key] == value) }
-            values
-        } else emptyMap()
-        val seafileInputs: Map<String,JsonElement> = if (service == "seafile" &&
-            surface in setOf("HEADLESS","WEB","ANDROID")) {
+        val seafileInputs: Map<String,JsonElement> = if (service == "seafile" && surface == "HEADLESS") {
             val sourcePin = if (phase() == "RESTORE") requireNotNull(restored).sourcePin else sealed
             val projection = QualificationOfficeCaseInputs.prepareSeafile(dir,phase(),surface,sourcePin,proposed)
-            require(projection.context.keys == when (surface) {
-                "HEADLESS" -> setOf("credentialsFile")
-                "WEB" -> setOf("scopedAccountFile")
-                else -> setOf("credentialsFile","nativeCredentialsFile")
-            })
+            require(projection.context.keys == setOf("credentialsFile"))
             projection.privateFiles.forEach { file -> require(pin(Path.of(file.path),65536) == file) }
             projection.context.mapValues { (_, value) ->
                 val path = Path.of(value.jsonPrimitive.content)
@@ -2109,7 +1909,7 @@ internal class QualificationCaseController(private val scope: QualificationContr
         val backupFault: Map<String,JsonElement> = if (service == "backup-restore" &&
             surface == "HEADLESS" && variant == "NATIVE") issueBackupFault(payload.invocationId,original,proposed)
             else emptyMap()
-        val prepared = JsonObject(QualificationNativeContexts.merge(proposed, nativeContext) + graphContext + graphClientPaths + postStartPaths + rssCaseInputs + matrixTls + matrixInstallKey + matrixNativeOriginal + matrixLiveKit + matrixLiveKitRoom + matrixOriginalNative + matrixSource + piOriginal + startup + managedSource + forgejoJob + officeRestoreBridges + seafileRestoreBridge + filesNativeApi + ntfySource + officeFixture + officeInputs + seafileInputs + plankaOriginal + hubInputs + identityOwner + identityNative + sogoClientUsers + mailSogoInputs + matrixClientFiles + alertConfig + backupFault +
+        val prepared = JsonObject(QualificationNativeContexts.merge(proposed, nativeContext) + graphContext + graphClientPaths + postStartPaths + rssCaseInputs + matrixTls + matrixInstallKey + matrixNativeOriginal + matrixLiveKit + matrixLiveKitRoom + matrixOriginalNative + piOriginal + startup + managedSource + forgejoJob + officeRestoreBridges + seafileRestoreBridge + filesNativeApi + ntfySource + officeInputs + seafileInputs + plankaOriginal + hubInputs + identityOwner + identityNative + sogoClientUsers + mailSogoInputs + matrixClientFiles + alertConfig + backupFault +
             actors.first.filterKeys { it in setOf("ownerCredentialFile", "outsiderCredentialFile",
                 "bookstackApiGrantFile", "outsiderBookstackApiGrantFile") ||
                 service == "donetick" && it in DonetickTripleActorContext.credentialFields } + wikiHosts + importer +
@@ -2136,9 +1936,8 @@ internal class QualificationCaseController(private val scope: QualificationContr
             it.getValue("surface").jsonPrimitive.content == state.surface &&
             it.getValue("variant").jsonPrimitive.content == state.variant &&
             it.getValue("journey").jsonPrimitive.content == state.journey }
-        require(QualificationNativeBaoCaseInputs.select(definition, state.mode) == null) {
-            "Native Bao browser requires a separately admitted private Bao/Keycloak client transport and scoped credential mounts"
-        }
+        require(QualificationExecutionPolicy.clientAllowed(state.service, if (state.mode ==
+            QualificationExecutionMode.HOST_NATIVE_WITH_DENIAL_PROBE) "NATIVE_NETWORK_DENIAL" else "NORMAL"))
         val host = if (state.surface == "HEADLESS") mapOf(
             "grafana" to "grafana.datamancy.net", "prometheus" to "metrics.datamancy.net",
             "alertmanager" to "alerts.datamancy.net", "mastodon" to "social.datamancy.net",
@@ -2215,13 +2014,6 @@ internal class QualificationCaseController(private val scope: QualificationContr
         val image = inputs.inventory.images.single()
         val claim = if (state.surface == "HEADLESS" && state.service in setOf("alloy", "loki", "qbittorrent"))
             pin(generation.resolve("native-qualification-claims/${state.invocationId}.json"), 8192).sha256 else null
-        val apk = if (state.surface == "ANDROID") {
-            val original = state.originalContext.getValue("android").jsonObject
-            val path = original.getValue("apk").jsonPrimitive.content
-            val sha = original.getValue("apkSha256").jsonPrimitive.content
-            require(sha.matches(hash) && sha in inputs.closure.assets.values)
-            ActivationInput(path, sha)
-        } else null
         // Only the signed QClient inventory and separately reviewed candidate signer
         // authorize the exact image-contained producer closure; never a case-context pin.
         val seafilePins = if (state.service == "seafile" && state.surface == "HEADLESS") {
@@ -2232,34 +2024,8 @@ internal class QualificationCaseController(private val scope: QualificationContr
             pins
         } else null
         val (suite, suiteClosure) = QualificationClientSuites.stage(scope, state.invocationId, inputs.suite, definition)
-        val secondaryApk: ActivationInput? = if (state.service == "onlyoffice" && state.surface == "ANDROID") {
-            // The second app is selected from the SAME candidate's sealed Seafile Android
-            // context and catalog, not an Office-case path or arbitrary install request.
-            val contexts = json.parseToJsonElement(pinned(requireNotNull(scope.contexts), 4194304)
-                .decodeToString(throwOnInvalidSequence = true)).jsonObject
-            val peer = contexts.getValue("seafile--workflow--android--${state.variant.lowercase()}")
-                .jsonObject.getValue("android").jsonObject
-            val catalog = json.parseToJsonElement(ReleasePrivateFiles.read(suite.resolve("cases/android-apps.json"), 1048576)
-                .decodeToString(throwOnInvalidSequence = true)).jsonObject
-            val seafile = catalog.getValue("apps").jsonArray.map { it.jsonObject }.single { app ->
-                "seafile" in app.getValue("serviceIds").jsonArray.map { it.jsonPrimitive.content }
-            }
-            val pin = ActivationInput(peer.getValue("apk").jsonPrimitive.content,
-                peer.getValue("apkSha256").jsonPrimitive.content)
-            require(seafile.getValue("packageName").jsonPrimitive.content == "com.seafile.seadroid2" &&
-                pin.sha256 == seafile.getValue("sha256").jsonPrimitive.content &&
-                pin.sha256 in inputs.closure.assets.values && pin.path != apk?.path && pin.sha256 != apk?.sha256)
-            pin
-        } else null
-        val seafilePrivate = if (state.service == "seafile" &&
-            state.surface in setOf("HEADLESS","WEB","ANDROID")) {
-            val fields = when (state.surface) {
-                "HEADLESS" -> listOf("credentialsFile")
-                "WEB" -> listOf("scopedAccountFile")
-                else -> listOf("credentialsFile","nativeCredentialsFile")
-            }
-            fields.map { field -> pin(dir.resolve("owner-proofs/seafile-$field.json"),65536) }
-        } else emptyList()
+        val seafilePrivate = if (state.service == "seafile")
+            listOf(pin(dir.resolve("owner-proofs/seafile-credentialsFile.json"),65536)) else emptyList()
         val filesNativeCa = if (state.service in setOf("seafile","onlyoffice"))
             pin(dir.resolve("owner-proofs/files-native-api-ca.pem"),65536) else null
         val ntfyPrivate = if (state.service == "ntfy") {
@@ -2299,11 +2065,7 @@ internal class QualificationCaseController(private val scope: QualificationContr
             state.surface == "WEB" && state.variant == "BROWSER")
             listOf(pin(dir.resolve("owner-proofs/identity-original-owner.json"),65536)) else emptyList()
         val officePrivate = if (state.service == "onlyoffice") {
-            val fields = when (state.surface) {
-                "WEB" -> listOf("seafileAccountsFile")
-                "ANDROID" -> listOf("scopedAccountFile", "nativeCredentialsFile")
-                else -> listOf("seafileCredentialsFile", "officeJwtSecretFile")
-            }
+            val fields = listOf("seafileCredentialsFile", "officeJwtSecretFile")
             fields.map { field -> pin(dir.resolve("owner-proofs/office-$field.json"), 65536) }
         } else emptyList()
         return QualificationClientRequest("qc-${ReleaseLocks.sha256((scope.suiteId + state.invocationId)
@@ -2313,7 +2075,7 @@ internal class QualificationCaseController(private val scope: QualificationContr
             adapterSha, state.service, state.surface, state.variant,
             phase(), state.roots, leaf, image.imageId, image.pinnedImage,
             image.selectedManifestDigest, 4096, 2048, 512,
-            officialApk = apk, secondaryOfficialApk = secondaryApk, sourceObservationSha256 = source,
+            sourceObservationSha256 = source,
             seafileToolPins = seafilePins,
             clientMode = if (state.mode == QualificationExecutionMode.HOST_NATIVE_WITH_DENIAL_PROBE)
                 "NATIVE_NETWORK_DENIAL" else "NORMAL",
@@ -2862,10 +2624,9 @@ internal class QualificationCaseController(private val scope: QualificationContr
             }
         }.getOrDefault(false) // Malformed evidence never prevents the first legitimate teardown.
         val pendingRoom = if (state.service == "livekit" &&
-            (state.surface == "ANDROID" || state.surface == "WEB" && state.variant == "BROWSER" ||
-                state.surface == "HEADLESS" && state.variant == "NATIVE")) {
+            state.surface == "HEADLESS" && state.variant == "NATIVE") {
             val uncertain = QualificationMatrixRoomActor.pending(dir)
-            val proofChanged = if (state.surface == "ANDROID") false else runCatching {
+            val proofChanged = runCatching {
                 val path = dir.resolve("owner-proofs/livekit-room.result.json")
                 val expected = state.context.getValue("originalRtcRoomProofSha256").jsonPrimitive.content
                 pin(path,8192).sha256 != expected

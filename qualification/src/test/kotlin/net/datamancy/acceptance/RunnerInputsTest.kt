@@ -63,13 +63,9 @@ class RunnerInputsTest {
         assertTrue(manifest.applianceCases.isEmpty())
         assertTrue(manifest.cases.all { it.surface == Surface.HEADLESS && it.variant == CaseVariant.NATIVE })
         assertEquals(emptyList(), Coverage.installedSourceGaps(inventory, manifest, Path.of(".")))
-        assertTrue(CompletionRequirements.gaps(inventory, manifest).any { it.startsWith("missing required journey:") })
-        val temporary = Files.createTempDirectory("client-review-unit-")
-        try {
-            Files.createDirectory(temporary.resolve("cases"))
-            Files.writeString(temporary.resolve("cases/official-clients.json"), "{}")
-            assertTrue("official-client classification or APK metadata invalid" in Coverage.gaps(inventory, manifest, temporary))
-        } finally { Files.walk(temporary).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) } }
+        assertTrue(CompletionRequirements.gaps(inventory, manifest).isEmpty())
+        assertTrue(!CompletionRequirements.current().wholeReleaseScope)
+        assertTrue(Coverage.gaps(inventory, manifest, Path.of(".")).any { it.startsWith("adapter phase implementation incomplete:") })
         val case = manifest.cases.first()
         val missing = case.copy(adapter = "runners/definitely-missing-unit-fixture.py")
         assertTrue(Coverage.gaps(inventory, manifest.copy(cases = listOf(missing) + manifest.cases.drop(1)), Path.of("."))
@@ -77,6 +73,6 @@ class RunnerInputsTest {
         val unpinned = case.copy(adapter = null, runnerFiles = emptySet())
         val gaps = Coverage.gaps(inventory, manifest.copy(cases = listOf(unpinned) + manifest.cases.drop(1)), Path.of("."))
         assertTrue(gaps.any { it.startsWith("qualified adapter required:") })
-        assertTrue(gaps.any { it.startsWith("unpinned runner metadata:") })
+        assertTrue(manifest.cases.none { c -> c.runnerFiles.any { it.startsWith("cases/") } })
     }
 }

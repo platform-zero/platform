@@ -109,6 +109,27 @@ if [[ -d $bundle/site-ntfy-templates && -x $root/usr/bin/python3 ]] && compgen -
     mkdir -p "$root/etc/systemd/system/p0v3-vm-ntfy.service.d"
     printf '[Service]\nExecStartPre=/usr/libexec/p0/ntfy-original prestart /var/lib/p0\n' > "$root/etc/systemd/system/p0v3-vm-ntfy.service.d/20-ntfy-original.conf"
 fi
+if [[ -f $bundle/units/p0v3-vm-rtc-authorizer.container ]]; then
+    install -D -m0755 "$here/guest/rtc-edge-ca.py" "$root/usr/libexec/p0/rtc-edge-ca"
+    drop="$root/etc/containers/systemd/p0v3-vm-rtc-authorizer.container.d"
+    mkdir -p "$drop"
+    printf '%s\n' '[Unit]' 'Requires=p0v3-vm-caddy.service' 'After=p0v3-vm-caddy.service' \
+        '[Container]' 'Volume=/run/p0-rtc-edge/root.pem:/etc/ssl/certs/ca-certificates.crt:ro' \
+        '[Service]' 'ExecStartPre=/usr/libexec/p0/rtc-edge-ca' > "$drop/20-private-edge.conf"
+    install -D -m0755 "$here/guest/rtc-private-media.py" "$root/usr/libexec/p0/rtc-private-media"
+    svc="$root/etc/systemd/system"
+    install -d "$svc/p0-appliance.service.d" "$root/etc/containers/systemd/p0v3-vm-livekit.container.d"
+    printf '%s\n' '[Unit]' 'Description=Prepare optional private RTC link' 'After=systemd-udev-trigger.service' \
+        '[Service]' 'Type=oneshot' 'RemainAfterExit=yes' 'ImportCredential=p0-rtc-lan-v1' \
+        'ExecStart=/usr/libexec/p0/rtc-private-media prepare' > "$svc/p0-rtc-media-prepare.service"
+    printf '%s\n' '[Unit]' 'Requires=p0-rtc-media-prepare.service' 'After=p0-rtc-media-prepare.service' \
+        '[Container]' 'EnvironmentFile=/run/p0-rtc-media/sfu.env' > "$root/etc/containers/systemd/p0v3-vm-livekit.container.d/30-private-media.conf"
+    printf '%s\n' '[Unit]' 'Description=Opt-in private RTC media listener' 'After=p0v3-vm-livekit.service' \
+        'Requires=p0v3-vm-livekit.service' 'ConditionFileNotEmpty=/run/p0-rtc-media/policy' \
+        '[Service]' 'ExecStart=/usr/libexec/p0/rtc-private-media listen' 'NoNewPrivileges=yes' \
+        > "$svc/p0-rtc-media.service"
+    printf '%s\n' '[Unit]' 'Requires=p0-rtc-media.service' 'After=p0-rtc-media.service' > "$svc/p0-appliance.service.d/30-rtc-media.conf"
+fi
 if [[ -e $bundle/tasks ]]; then
     install -D -m 0644 "$bundle/tasks/kopia.json" "$root/usr/share/p0/tasks/kopia.json"
     install -D -m 0755 "$bundle/tasks/kopia-task" "$root/usr/libexec/p0/kopia-task"

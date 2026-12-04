@@ -157,7 +157,7 @@ class WholeTrialEvaluatorTest {
     @Test fun `whole trial evaluation verifies retained evidence and selects second not third installation`() = fixture { f ->
         val first = prepare(f, 1)
         assertFails { WholeTrialEvaluator(false).finish(f.inventory, f.manifest, f.journal, first.first, first.second) }
-        if (!CompletionRequirements.current().androidClassificationComplete) {
+        run {
             val request = f.root.resolve("completion-request.json")
             put(request, json.encodeToString(first.second))
             assertEquals(1, runWholeTrialGate("finish-qualified", listOf(f.inventory.toString(), f.manifest.toString(),
@@ -306,7 +306,7 @@ class WholeTrialEvaluatorTest {
         assertEquals(2, runActivationGate("unknown", args, {}, {}))
         assertEquals(2, runActivationGate("activation-verify", emptyList(), {}, {}))
         assertEquals(2, runActivationGate("activation-consume", args, {}, {}))
-        if (!CompletionRequirements.current().androidClassificationComplete) {
+        run {
             assertEquals(1, runActivationGate("activation-verify", args, {}, { fail("Production classification incomplete") }))
             assertEquals(1, runActivationGate("activation-consume", args + listOf(permitHash, claim.path, claim.sha256, consumptionRoot.toString()), {}, { fail("Production classification incomplete") }))
         }

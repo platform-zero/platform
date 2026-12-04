@@ -451,7 +451,9 @@ internal object QualificationPrerequisites {
         result: QualificationClientBuildResult): FinalImageLineage {
         require(result.phase=="IMAGE" && result.buildId==request.buildId)
         val lineage=finalImageLineage(request)
-        if(lineage.review.schemaVersion==2) {
+        // All local images must bind the current native launcher and tool closure.
+        // An older phase review is never an exemption from checking installed bytes.
+        run {
             val build=Path.of(request.context).parent
             val phase="image-contained-byte-readback"
             val manifest=Path.of(request.assetContext).resolve("assets/source-manifest.json")
@@ -461,7 +463,7 @@ internal object QualificationPrerequisites {
                 .getValue("assets").jsonArray.map { it.jsonObject }
             val byPath=assets.associate { it.getValue("imagePath").jsonPrimitive.content to
                 it.getValue("sha256").jsonPrimitive.content }
-            require(assets.size==3074 && byPath.size==assets.size && request.toolPins==
+            require(assets.size in QualificationClientImageBuild.toolPaths.size..200000 && byPath.size==assets.size && request.toolPins==
                 QualificationClientImageBuild.toolPaths.mapValues { byPath.getValue(it.value) })
             val intent=actorRecord(build.resolve("$phase.intent.json"),65536)
             val stdout=actorRecord(build.resolve("$phase.stdout"),4096)

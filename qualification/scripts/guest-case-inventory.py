@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Join a VM selection and the existing Acceptance manifest by product ID. No runner is executed.
 
-A direct match is not a ported runner or a passing case. In particular this does
-not promote a legacy alias, an Android client pin, or a passing native unit into
-application evidence. No VM credentials, site paths, or old media are needed.
+Report native case declarations, not test results. No VM credentials or media are needed.
 """
 import argparse
 import hashlib
@@ -31,18 +29,17 @@ def report(selection, manifest, suite):
     targets = [row['serviceId'] for row in cases['targets']]
     if len(set(targets)) != len(targets):
         raise ValueError('duplicate manifest target')
-    scoped = cases.get('applianceCases', [])
-    if any((r['journey'], r['surface'], r['variant']) != ('workflow','WEB','BROWSER') or
-           not re.fullmatch(r'[a-z][a-z0-9-]{0,39}',r['serviceId']) for r in scoped):
-        raise ValueError('unsupported appliance-only case')
+    if cases.get('applianceCases'):
+        raise ValueError('unexpected additional cases in native manifest')
     seen = set()
-    for lane, row in ([('legacy',r) for r in cases['cases']] + [('appliance',r) for r in scoped]):
+    for row in cases['cases']:
         name = row['serviceId']
         key = (name, row['journey'], row['surface'], row['variant'])
-        identity = (lane,*key)
-        if identity in seen or (lane=='legacy' and name not in targets):
+        if key[2:] != ('HEADLESS', 'NATIVE'):
+            raise ValueError('expected a native case')
+        if key in seen or name not in targets:
             raise ValueError('duplicate or undeclared case')
-        seen.add(identity)
+        seen.add(key)
         if name not in products:
             continue
         phases = row['implementedPhases']
@@ -57,7 +54,7 @@ def report(selection, manifest, suite):
                 raise ValueError('runner file outside suite')
             if not (suite / path).is_file():
                 missing.append(path)
-        products[name]['cases'].append({'key': '--'.join(key), 'lane': lane, 'adapter': row.get('adapter'), 'declaredPhases': phases,
+        products[name]['cases'].append({'key': '--'.join(key), 'lane': 'legacy', 'adapter': row.get('adapter'), 'declaredPhases': phases,
                                        'installAssertions': row['assertions'], 'restoreAssertions': row['restoreAssertions'],
                                        'missingFiles': sorted(set(missing))})
     rows = [row for p in products.values() for row in p['cases']]

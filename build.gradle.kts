@@ -46,12 +46,24 @@ tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEac
 // Unit imports may create local Python caches; these are not runtime source artifacts.
 tasks.processResources {
     exclude("**/__pycache__/**", "**/*.pyc")
-    from("runtime/compat/resources") { into("runtime") }
+    from("runtime/compat/resources") {
+        into("runtime")
+        exclude("qualified-client-base*.Containerfile")
+    }
     // Bind retained-controller provenance to the source used for this build, not a host path.
     from("src/main/kotlin/net/datamancy/platform/SiteOwnership.kt") { into("provenance") }
     from("release/fragment-provenance.json") {
         into("fragments/v2")
         rename { "provenance.json" }
+    }
+}
+
+// Historical readback tests compare the original bytes. These are not build inputs
+// or executable recipes in the distributed controller.
+tasks.processTestResources {
+    from("runtime/compat/resources") {
+        include("qualified-client-base*.Containerfile")
+        into("runtime")
     }
 }
 
@@ -63,12 +75,28 @@ val retainedRigTests = listOf(
     // verifyLive attests the retired host's real Podman/Worklane store, not a VM fixture.
     "**/WorklaneFullPrepareReturnProbeTest*",
 )
+// Byte- and path-sensitive readbacks for a discontinued local image producer.
+// They can inspect its original inputs, but must not specify a current client matrix.
+val archivedClientInputTests = listOf(
+    "**/QualificationClientBaseMaterializationTest*", "**/QualificationClientExecutablePathsTest*",
+    "**/QualificationImageOnlyRecipeSourceTest*", "**/QualificationClientOfficialAssetAcquisitionTest*",
+)
 tasks.test {
+    exclude(archivedClientInputTests)
     exclude("**/*RealIntegrationTest*")
     exclude(retainedRigTests)
     useJUnitPlatform {
         excludeTags("native", "integration", "native-read-only", "native-effects")
     }
+}
+
+tasks.register<Test>("archivedClientInputsTest") {
+    description = "Optional offline readback of archived controller input fixtures"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    include(archivedClientInputTests)
+    useJUnitPlatform()
 }
 
 tasks.register<Test>("nativeReadOnlyTest") {

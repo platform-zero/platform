@@ -23,7 +23,7 @@ class NativeCLI:
         assert 'sha256:'+n.IMAGE in argv and '--read-only' in argv and '--user=65532:65532' in argv
         stage=Path(argv[argv.index('-v')+1].split(':')[0]);kind,config,*args=argv[argv.index('ntfy-stage')+1:];assert config=='--config=/run/secrets/ntfy.yml'
         assert not data or data.strip().decode() not in repr(argv); self.calls.append((kind,*args))
-        path=stage/'auth.db';fresh=not path.exists()
+        path=stage/'auth.db';st=path.stat();assert (st.st_uid,st.st_gid,st.st_mode & 0o777)==(65532,65532,0o600);fresh=st.st_size==0
         with closing(sqlite3.connect(path)) as db:
             if fresh:n.ddl(self.sql,'auth',db)
             if kind=='user':
@@ -43,7 +43,7 @@ def realm(site):
     slot=site/'site-render/slots';slot.mkdir(mode=0o700,exist_ok=True);users=[]
     for i,(field,login) in enumerate(zip(n.PEOPLE,('ntfyreader','ntfyvisitor'))):
         b=n.uuid.UUID(f'00000000-0000-4000-8000-{1+i:012d}').bytes+bytes([31+i])*16;n.save(slot/(field+'-sub'),b);v=bytes([i+1])*32;n.save(slot/(field+'-issuer'),v);n.save(slot/(field+'-mailbox'),bytes([5+i])*32);users.append(dict(id=str(n.uuid.UUID(bytes=b[:16],version=4)),username=login,email=login+'@p0.home.arpa',enabled=True,emailVerified=False,groups=['/ntfyweb'],requiredActions=['UPDATE_PASSWORD','CONFIGURE_TOTP'],credentials=[dict(type='password',temporary=True,value=v.hex())]))
-    n.save(site/'inputs/identity-realm.json',n.raw(dict(verifyEmail=True,users=users)))
+    path=site/'inputs/identity-realm.json';n.save(path,n.raw(dict(verifyEmail=True,users=users)));os.chown(path,1000,0)
 
 
 class Control(unittest.TestCase):
@@ -86,6 +86,13 @@ class Control(unittest.TestCase):
         (self.o.volume/'cache.db').unlink()
         with self.assertRaises(ValueError):self.o.verify()
         self.assertFalse((self.o.volume/'cache.db').exists());self.assertEqual(len(self.cli.calls),7)
+
+    def test_realm_requires_actual_render_identity_before_issuance(self):
+        path=self.site/'inputs/identity-realm.json'
+        for uid,gid,mode in ((0,0,0o400),(1000,1000,0o400),(1000,0,0o440)):
+            os.chown(path,uid,gid);path.chmod(mode)
+            with self.assertRaises(ValueError):self.o.install()
+            self.assertEqual(self.cli.calls,[]);self.assertFalse((self.o.home/'started').exists())
 
     def test_uncertain_issue_is_not_reentered(self):
         def lose(*args,**kw):

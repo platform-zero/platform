@@ -25,7 +25,7 @@ No off-host durability, independent offsite key custody or Internet mail deliver
 ## Qualification before the final cycles
 
 1. Resolve every selected family's process, state, credential, route and acceptance contract. Keep the 39-family inventory; include OpenBao/Keykeeper, Worklane/TUIOS/Pi, identity/onboarding, human/agent authorization, all nine RSS packs and helper/job outcomes.
-2. Supply meaningful real-domain browser workflows and native protocol/helper checks. Run applicable Android workflows on APIs 34 and 36; package installation/launch alone is not a journey.
+2. Use the complete assertion set bound to the candidate's controller definition. Installation and process readiness alone are not functional outcomes.
 3. Run relevant regressions during development; keep unit results separate from real workflow evidence. Coverage reports are optional diagnostics, not an additional release gate. Production local qualification requires schema 3 with a source/target-bound native local-age-decrypt result. It permits empty `unitReports` and validates any supplied reports without a percentage quota; historical schema 1/2 are unit/legacy evidence, not a new local 2/2 pass.
 4. Verify daily automated local encrypted backup and weekly isolated functional restore, including the necessary databases, mutable state, identities/permissions, configuration and key material. Archive listings do not establish recovery.
 5. Exercise update, migration, interrupted operation, certificate lifecycle and pre-write rollback. After possible external writes, isolate/reconcile rather than overwriting state with an older snapshot.
@@ -35,7 +35,7 @@ No off-host durability, independent offsite key custody or Internet mail deliver
 
 1. Record fresh install/restore identifiers, exact disposable resource scope, versions/digests, test inputs, candidate binding and protected backup destination. Verify empty initial state and no shared mutable application volumes with fixtures or another cycle.
 2. Install the complete stack through the actual release CLI. Every selected family and required helper must be accounted for; no silent skips.
-3. Run all required real-domain browser, Android, protocol/helper, identity and authorization checks with exact invocation-bound evidence. Keep redacted logs, traces, native observations and artifacts bound to invocation/generation/runner hashes.
+3. Verify every check in the frozen definition against its exact invocation-bound evidence. Keep redacted logs, traces, native observations and artifacts bound to invocation/generation/runner hashes.
 4. Exercise that installation's local encrypted backup schedule; prove actual local age-key decrypt/readback of the original Bao init without printing plaintext, and restore its resulting snapshot into a distinct isolated target. Keep restored outbound jobs fenced. No offsite recipient or handoff ACK is required or claimed.
 5. Rerun all functional cases against the restored target and its policy-listed test routes. Verify actual persisted data, cryptographic identity, permissions/revocations, lane access and RSS deduplication; prove source/target isolation.
 6. Retain evidence and the AI evaluation. A failure remains failed while the implementation is corrected. An unfinished/uncertain trial requires reconciliation; it cannot be blindly replayed.
@@ -46,4 +46,4 @@ Cycle two must use fresh installation, snapshot and restoration identities. It c
 
 Only a complete pair of consecutive, candidate-bound cycles supports **2/2 automated qualification**. The AI may approve evidence that passes every requirement; it cannot turn failures into passes by assertion. Select the second installation and its functionally verified restored snapshot. Retain previous-good artifacts and recovery points, and stop at activation readiness. Under the historical controller policy, later public activation used a separate authorized release transaction. None of these results authorizes or verifies public activation of the P0 VM.
 
-`ReleaseGate` and `QualificationPolicy` validate supplied invariants; neither proves execution. The [qualified runner/journal contract](docs/automated-qualification.md) defines the interface. An Android catalog pin is source metadata, not signer corroboration or a native journey. Existing unit fixtures do not count toward either cycle.
+`ReleaseGate` and `QualificationPolicy` validate supplied invariants; neither proves execution. The [qualified runner/journal contract](docs/automated-qualification.md) defines the interface. Existing unit fixtures do not count toward either cycle.

@@ -357,7 +357,6 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/observability_native.py",
         "runners/native_control.py",
         "runners/native_projection.py"
@@ -393,7 +392,6 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/observability_native.py",
         "runners/native_control.py",
         "runners/native_projection.py"
@@ -424,9 +422,7 @@
         "INSTALL",
         "RESTORE"
       ],
-      "runnerFiles": [
-        "cases/official-clients.json"
-      ],
+      "runnerFiles": [],
       "journey": "workflow",
       "variant": "NATIVE",
       "assertions": [
@@ -460,7 +456,6 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/a09_business.py",
         "runners/provider_native.py"
       ],
@@ -492,9 +487,7 @@
         "INSTALL",
         "RESTORE"
       ],
-      "runnerFiles": [
-        "cases/official-clients.json"
-      ],
+      "runnerFiles": [],
       "journey": "workflow",
       "variant": "NATIVE",
       "assertions": [
@@ -527,8 +520,7 @@
       ],
       "runnerFiles": [
         "runners/portable_site.py",
-        "runners/a12_private.py",
-        "cases/official-clients.json"
+        "runners/a12_private.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -556,7 +548,6 @@
       "adapter": "runners/donetick-native.py",
       "implementedPhases": [],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/a09_business.py",
         "runners/provider_native.py"
       ],
@@ -585,8 +576,7 @@
       "url": "https://chat.datamancy.net/",
       "implementedPhases": [],
       "runnerFiles": [
-        "runners/matrix_qualified.py",
-        "cases/official-clients.json"
+        "runners/matrix_qualified.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -614,7 +604,6 @@
       "adapter": "runners/erpnext-native.py",
       "implementedPhases": [],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/a09_business.py",
         "runners/provider_native.py"
       ],
@@ -646,7 +635,6 @@
       "adapter": "runners/firefly-iii-native.py",
       "implementedPhases": [],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/a09_business.py",
         "runners/provider_native.py"
       ],
@@ -679,7 +667,6 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/a09_business.py",
         "runners/provider_native.py"
       ],
@@ -712,7 +699,6 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/observability_native.py",
         "runners/native_control.py",
         "runners/native_projection.py"
@@ -745,8 +731,7 @@
       ],
       "runnerFiles": [
         "runners/portable_site.py",
-        "runners/a12_private.py",
-        "cases/official-clients.json"
+        "runners/a12_private.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -773,8 +758,7 @@
       "implementedPhases": [],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/huly_source.py",
-        "cases/official-clients.json"
+        "runners/huly_source.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -805,8 +789,7 @@
         "runners/human_agent_bao.py",
         "runners/keykeeper_bao.py",
         "runners/portable_site.py",
-        "runners/d05_identity_common.py",
-        "cases/official-clients.json"
+        "runners/d05_identity_common.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -835,8 +818,7 @@
       "implementedPhases": [],
       "runnerFiles": [
         "runners/keycloak-native.py",
-        "runners/d05_identity_common.py",
-        "cases/official-clients.json"
+        "runners/d05_identity_common.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -868,8 +850,7 @@
       ],
       "runnerFiles": [
         "runners/portable_site.py",
-        "runners/a12_private.py",
-        "cases/official-clients.json"
+        "runners/a12_private.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -897,8 +878,7 @@
       "runnerFiles": [
         "runners/a08_collaboration.py",
         "runners/jupyterhub_source.py",
-        "runners/jupyterhub-native.py",
-        "cases/official-clients.json"
+        "runners/jupyterhub-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -925,8 +905,7 @@
       "implementedPhases": [],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/jupyterhub_source.py",
-        "cases/official-clients.json"
+        "runners/jupyterhub_source.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -956,8 +935,7 @@
       "adapter": "runners/keycloak-native.py",
       "implementedPhases": [],
       "runnerFiles": [
-        "runners/d05_identity_common.py",
-        "cases/official-clients.json"
+        "runners/d05_identity_common.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -987,8 +965,7 @@
       "runnerFiles": [
         "runners/keykeeper_bao.py",
         "runners/d05_identity_common.py",
-        "runners/portable_site.py",
-        "cases/official-clients.json"
+        "runners/portable_site.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1024,9 +1001,7 @@
         "INSTALL",
         "RESTORE"
       ],
-      "runnerFiles": [
-        "cases/official-clients.json"
-      ],
+      "runnerFiles": [],
       "journey": "workflow",
       "variant": "NATIVE",
       "assertions": [
@@ -1053,8 +1028,7 @@
       "adapter": "runners/livekit-native.py",
       "implementedPhases": [],
       "runnerFiles": [
-        "runners/matrix_qualified.py",
-        "cases/official-clients.json"
+        "runners/matrix_qualified.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1087,7 +1061,6 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/observability_native.py",
         "runners/native_control.py",
         "runners/native_projection.py"
@@ -1118,9 +1091,7 @@
         "INSTALL",
         "RESTORE"
       ],
-      "runnerFiles": [
-        "cases/official-clients.json"
-      ],
+      "runnerFiles": [],
       "journey": "workflow",
       "variant": "NATIVE",
       "assertions": [
@@ -1150,8 +1121,7 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "runners/provider_native.py",
-        "cases/official-clients.json"
+        "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1184,8 +1154,7 @@
       "runnerFiles": [
         "runners/social_phase_client.py",
         "runners/a08_collaboration.py",
-        "runners/mail_social_qualified.py",
-        "cases/official-clients.json"
+        "runners/mail_social_qualified.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1217,8 +1186,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1251,8 +1219,7 @@
       "url": "https://matrix-auth.datamancy.net/",
       "implementedPhases": [],
       "runnerFiles": [
-        "runners/matrix_qualified.py",
-        "cases/official-clients.json"
+        "runners/matrix_qualified.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1283,8 +1250,7 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "runners/provider_native.py",
-        "cases/official-clients.json"
+        "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1313,7 +1279,6 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/observability_native.py",
         "runners/native_control.py",
         "runners/native_projection.py"
@@ -1348,8 +1313,7 @@
       ],
       "url": "https://ntfy-native.datamancy.net/",
       "runnerFiles": [
-        "runners/a08_collaboration.py",
-        "cases/official-clients.json"
+        "runners/a08_collaboration.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1377,7 +1341,6 @@
       "adapter": "runners/onlyoffice-native.py",
       "implementedPhases": [],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/a08_collaboration.py",
         "runners/onlyoffice_source.py",
         "runners/seafile-native.py",
@@ -1411,8 +1374,7 @@
       "runnerFiles": [
         "runners/openbao_infra.py",
         "runners/portable_site.py",
-        "runners/d05_identity_common.py",
-        "cases/official-clients.json"
+        "runners/d05_identity_common.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1448,7 +1410,6 @@
       ],
       "runnerFiles": [
         "runners/portable_site.py",
-        "cases/official-clients.json",
         "runners/a12_private.py",
         "runners/native_control.py",
         "runners/native_projection.py"
@@ -1482,8 +1443,7 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "runners/worklane-native.py",
-        "cases/official-clients.json"
+        "runners/worklane-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1515,9 +1475,7 @@
         "INSTALL",
         "RESTORE"
       ],
-      "runnerFiles": [
-        "cases/official-clients.json"
-      ],
+      "runnerFiles": [],
       "journey": "workflow",
       "variant": "NATIVE",
       "assertions": [
@@ -1547,8 +1505,7 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "runners/provider_native.py",
-        "cases/official-clients.json"
+        "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1579,7 +1536,6 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "cases/official-clients.json",
         "runners/observability_native.py",
         "runners/native_control.py",
         "runners/native_projection.py"
@@ -1612,8 +1568,7 @@
       ],
       "runnerFiles": [
         "runners/portable_site.py",
-        "runners/a12_private.py",
-        "cases/official-clients.json"
+        "runners/a12_private.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1645,8 +1600,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1680,8 +1634,7 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "runners/a08_collaboration.py",
-        "cases/official-clients.json"
+        "runners/a08_collaboration.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1718,8 +1671,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1756,8 +1708,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1794,8 +1745,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1832,8 +1782,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1870,8 +1819,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1908,8 +1856,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1946,8 +1893,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -1984,8 +1930,7 @@
       ],
       "runnerFiles": [
         "runners/a08_collaboration.py",
-        "runners/rss-pack-analysis-native.py",
-        "cases/official-clients.json"
+        "runners/rss-pack-analysis-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2020,8 +1965,7 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "runners/a08_collaboration.py",
-        "cases/official-clients.json"
+        "runners/a08_collaboration.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2053,8 +1997,7 @@
       ],
       "runnerFiles": [
         "runners/portable_site.py",
-        "runners/a12_private.py",
-        "cases/official-clients.json"
+        "runners/a12_private.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2080,8 +2023,7 @@
       "adapter": "runners/sogo-native.py",
       "implementedPhases": [],
       "runnerFiles": [
-        "runners/mail_social_qualified.py",
-        "cases/official-clients.json"
+        "runners/mail_social_qualified.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2112,8 +2054,7 @@
       "url": "https://matrix.datamancy.net/",
       "implementedPhases": [],
       "runnerFiles": [
-        "runners/matrix_qualified.py",
-        "cases/official-clients.json"
+        "runners/matrix_qualified.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2143,8 +2084,7 @@
         "INSTALL"
       ],
       "runnerFiles": [
-        "runners/worklane-native.py",
-        "cases/official-clients.json"
+        "runners/worklane-native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2177,8 +2117,7 @@
         "RESTORE"
       ],
       "runnerFiles": [
-        "runners/provider_native.py",
-        "cases/official-clients.json"
+        "runners/provider_native.py"
       ],
       "journey": "workflow",
       "variant": "NATIVE",
@@ -2207,9 +2146,7 @@
       "implementedPhases": [
         "INSTALL"
       ],
-      "runnerFiles": [
-        "cases/official-clients.json"
-      ],
+      "runnerFiles": [],
       "journey": "workflow",
       "variant": "NATIVE",
       "assertions": [

@@ -30,12 +30,11 @@ class CompletionRequirementsTest {
         assertEquals(57, policy.targets.size)
         assertEquals(policy.products + ReleaseGate.requiredInfrastructure, policy.targets)
         assertTrue(policy.targets.containsAll(setOf("worklane", "tuios", "pi")))
-        assertEquals(107, policy.journeys.size)
-        assertEquals(107, policy.journeys.map { it.key.id }.toSet().size)
+        assertEquals(57, policy.journeys.size)
+        assertEquals(57, policy.journeys.map { it.key.id }.toSet().size)
         assertEquals(57, policy.journeys.count { it.key.variant == CaseVariant.NATIVE })
-        assertEquals(28, policy.journeys.count { it.key.variant == CaseVariant.BROWSER })
-        assertEquals(22, policy.journeys.count { it.key.surface == Surface.ANDROID })
-        assertTrue(policy.androidClassificationComplete)
+        assertTrue(policy.journeys.all { it.key.surface == Surface.HEADLESS })
+        assertFalse(policy.wholeReleaseScope)
         assertTrue(policy.journeys.all { it.key.id.matches(Regex("[a-z][a-z0-9-]{0,95}")) })
         assertEquals(CompletionRequirements.encoded(), json.encodeToString(policy))
         assertTrue(CompletionRequirements.sha256().matches(Regex("[a-f0-9]{64}")))
@@ -46,13 +45,13 @@ class CompletionRequirementsTest {
 
     @Test fun `complete minimum declarations pass structure but missing client variants and semantics do not`() = fixture { root, full ->
         assertEquals(emptyList(), Coverage.gaps(inventory, full, root))
-        val api36 = full.cases.first { it.variant == CaseVariant.API36 }
-        assertTrue(Coverage.gaps(inventory, full.copy(cases = full.cases - api36), root)
-            .contains("missing required journey: ${api36.evidenceKey()}"))
+        val missing = full.cases.last()
+        assertTrue(Coverage.gaps(inventory, full.copy(cases = full.cases - missing), root)
+            .contains("missing required journey: ${missing.evidenceKey()}"))
         val first = full.cases.first()
         for (bad in listOf(first.copy(assertions = setOf("fake-green")), first.copy(restoreAssertions = setOf("fake-green")),
             first.copy(journey = null), first.copy(variant = null), first.copy(journey = "../../escape"),
-            first.copy(journey = "workflow--native"), first.copy(variant = CaseVariant.API34),
+            first.copy(journey = "workflow--native"), first.copy(surface = Surface.WEB),
             first.copy(assertions = emptySet()), first.copy(restoreAssertions = emptySet()), first.copy(assertions = setOf("Bad")))) {
             assertTrue(Coverage.gaps(inventory, full.copy(cases = listOf(bad) + full.cases.drop(1)), root).isNotEmpty(), bad.toString())
         }
@@ -66,19 +65,18 @@ class CompletionRequirementsTest {
             .contains("v2 inventory differs from the selected products"))
         assertTrue(Coverage.gaps(inventory, full.copy(schemaVersion = 1), root).contains("v2 fields require schema version 2"))
         for (surface in listOf(Surface.WEB, Surface.ANDROID)) {
-            val index = full.cases.indexOfFirst { it.surface == surface }
+            val index = 0
             val cases = full.cases.toMutableList()
-            cases[index] = cases[index].copy(variant = CaseVariant.NATIVE, url = "https://datamancy.net/")
+            cases[index] = cases[index].copy(surface = surface, variant = CaseVariant.NATIVE, url = "https://datamancy.net/")
             val errors = Coverage.gaps(inventory, full.copy(cases = cases), root)
             assertTrue(errors.any { it.startsWith("incompatible surface variant:") })
             assertTrue(errors.any { it.startsWith("not a real datamancy.net HTTPS route:") })
         }
     }
 
-    @Test fun `case identity and assertion sets distinguish installation restore and each Android API`() {
-        val cases = manifest().cases.filter { it.serviceId == "ntfy" && it.surface == Surface.ANDROID }
-        assertEquals(2, cases.size)
-        assertNotEquals(cases[0].evidenceKey(), cases[1].evidenceKey())
+    @Test fun `native assertion sets distinguish installation and restore`() {
+        val cases = manifest().cases.filter { it.serviceId == "ntfy" }
+        assertEquals(1, cases.size)
         for (case in cases) {
             assertEquals(case.assertions, case.requiredAssertions(ExecutionPhase.INSTALL))
             assertEquals(case.restoreAssertions, case.requiredAssertions(ExecutionPhase.RESTORE))

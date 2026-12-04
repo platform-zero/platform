@@ -38,12 +38,12 @@ class CoverageTest {
         }
     }
 
-    @Test fun `known official Android clients cannot be misclassified as headless`() {
+    @Test fun `native declarations cannot substitute for implemented cases`() {
         val selected = Coverage.inventory(Path.of("../graph/resources/products.json"))
         val targets = selected.ids.map { Target(it, setOf(Surface.HEADLESS)) }
         val problems = Coverage.gaps(selected, CoverageManifest(1, targets, emptyList()), root)
         for (id in setOf("ntfy", "mastodon", "jellyfin", "homeassistant", "seafile", "element", "synapse")) {
-            assertTrue("Android app journey required: $id" in problems)
+            assertTrue("missing real HEADLESS case: $id" in problems)
         }
     }
 

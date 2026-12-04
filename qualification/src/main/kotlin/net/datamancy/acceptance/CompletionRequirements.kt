@@ -5,15 +5,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-@Serializable enum class CaseVariant { NATIVE, BROWSER, API34, API36 }
+@Serializable enum class CaseVariant { NATIVE }
 @Serializable data class JourneyKey(val target: String, val journey: String, val surface: Surface, val variant: CaseVariant) {
     val id: String get() = "$target--$journey--${surface.name.lowercase()}--${variant.name.lowercase()}"
 }
 @Serializable data class JourneyRequirement(val key: JourneyKey, val installAssertions: Set<String>, val restoreAssertions: Set<String>)
 @Serializable data class CompletionRequirementSet(val schemaVersion: Int = 2, val products: Set<String>,
-    val targets: Set<String>, val journeys: List<JourneyRequirement>, val androidClassificationComplete: Boolean = false)
+    val targets: Set<String>, val journeys: List<JourneyRequirement>, val wholeReleaseScope: Boolean = false)
 
-/** Semantic requirements, not passing evidence. Client review is recorded in cases/official-clients.json. */
+/** Native diagnostics only. This definition cannot certify a whole release. */
 object CompletionRequirements {
     private val json = Json { encodeDefaults = true }
     private val productOutcomes = mapOf(
@@ -69,48 +69,27 @@ object CompletionRequirements {
         "backup-restore" to "scheduled-capture scheduled-functional-restore retention-protection failure-alert source-resume"
     )
     val products: Set<String> get() = productOutcomes.keys.toSet()
-    val androidTargets: Set<String> get() = setOf("ntfy", "mastodon", "jellyfin", "homeassistant", "seafile", "element", "synapse",
-        "donetick", "onlyoffice", "livekit", "matrix-authentication-service")
-    private val browserTargets = setOf("bookstack", "donetick", "element", "forgejo", "grafana", "homeassistant", "jellyfin",
-        "jupyter-notebook", "jupyterhub", "onlyoffice", "planka", "seafile", "searxng", "sogo", "erpnext", "firefly-iii",
-        "huly", "keycloak", "livekit", "mastodon", "matrix-authentication-service", "keykeeper", "identity-onboarding",
-        "alertmanager", "ntfy", "prometheus", "qbittorrent", "kopia")
+
 
     /** Return fresh collections: callers cannot mutate the process-wide required policy. */
     fun current(): CompletionRequirementSet {
         val outcomes = productOutcomes + infrastructureOutcomes + ReleaseGate.rssPacks.associateWith {
             "pack-membership account-binding attribution checkpoint-preservation first-poll-silence"
         }
-        val journeys = outcomes.toSortedMap().flatMap { (target, text) ->
-            val native = text.split(' ').toSet() + "authorization-denial"
-            val variants = listOf(Surface.HEADLESS to CaseVariant.NATIVE) +
-                (if (target in browserTargets) listOf(Surface.WEB to CaseVariant.BROWSER) else emptyList()) +
-                (if (target in androidTargets) listOf(Surface.ANDROID to CaseVariant.API34, Surface.ANDROID to CaseVariant.API36) else emptyList())
-            variants.map { (surface, variant) ->
-                val assertions = when (surface) {
-                    Surface.HEADLESS -> native
-                    Surface.WEB -> setOf("browser-workflow", "browser-authorization-denial")
-                    Surface.ANDROID -> setOf("client-login", "client-workflow", "client-authorization-denial")
-                }
-                val commonRestore = setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed")
-                if (target == "keykeeper") {
-                    val readOnly = (assertions - setOf("cas-conflict", "kv-create-update")) +
-                        setOf("native-oidc-mfa", "distinct-callers", "scoped-kv-read")
-                    JourneyRequirement(JourneyKey(target, "workflow", surface, variant),
-                        readOnly + setOf("cas-conflict", "kv-create-update"),
-                        readOnly + commonRestore + "original-grant-readback")
-                } else JourneyRequirement(JourneyKey(target, "workflow", surface, variant), assertions,
-                    assertions + commonRestore)
-            }
+        val journeys = outcomes.toSortedMap().map { (target, text) ->
+            val key = JourneyKey(target, "workflow", Surface.HEADLESS, CaseVariant.NATIVE)
+            val install = text.split(' ').toSet() + "authorization-denial"
+            val restore = install + setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed")
+            JourneyRequirement(key, install, if (target == "keykeeper")
+                restore - setOf("cas-conflict", "kv-create-update") + "original-grant-readback" else restore)
         }
-        return CompletionRequirementSet(products = products, targets = outcomes.keys.toSet(), journeys = journeys,
-            androidClassificationComplete = true)
+        return CompletionRequirementSet(products = products, targets = outcomes.keys.toSet(), journeys = journeys)
     }
     fun encoded(): String = json.encodeToString(current())
     fun sha256(): String = MessageDigest.getInstance("SHA-256").digest(encoded().toByteArray())
         .joinToString("") { "%02x".format(it) }
 
-    fun gaps(inventory: Inventory, manifest: CoverageManifest, nativeSourcesOnly: Boolean = false): List<String> {
+    fun gaps(inventory: Inventory, manifest: CoverageManifest): List<String> {
         val requirements = current()
         val problems = mutableListOf<String>()
         if (inventory.ids != requirements.products) problems += "v2 inventory differs from the selected products"
@@ -120,18 +99,14 @@ object CompletionRequirements {
         val slug = Regex("[a-z][a-z0-9-]{0,23}")
         manifest.cases.forEach { case ->
             if (case.journey?.matches(slug) != true || case.journey?.contains("--") == true) problems += "invalid journey: ${case.serviceId}"
-            val compatible = when (case.surface) {
-                Surface.HEADLESS -> case.variant == CaseVariant.NATIVE
-                Surface.WEB -> case.variant == CaseVariant.BROWSER
-                Surface.ANDROID -> case.variant in setOf(CaseVariant.API34, CaseVariant.API36)
-            }
+            val compatible = case.surface == Surface.HEADLESS && case.variant == CaseVariant.NATIVE
             if (!compatible) problems += "incompatible surface variant: ${case.serviceId}"
             if (case.assertions.isEmpty() || case.restoreAssertions.isEmpty() ||
                 (case.assertions + case.restoreAssertions).any { !it.matches(Regex("[a-z][a-z0-9-]{0,95}")) })
                 problems += "phase-specific semantic assertions required: ${case.serviceId}"
         }
         val byKey = keyed.groupBy({ it.first }, { it.second })
-        val journeys = requirements.journeys.filter { !nativeSourcesOnly || it.key.surface == Surface.HEADLESS }
+        val journeys = requirements.journeys
         val requiredKeys = journeys.map { it.key }.toSet()
         problems += (byKey.keys - requiredKeys).sortedBy { it.id }.map { "unexpected journey: ${it.id}" }
         if (manifest.targets.map { it.serviceId }.toSet() != requirements.targets) problems += "v2 targets differ from required scope"

@@ -419,13 +419,13 @@ def admitted_native_client(request):
         with candidate.open('rb') as reader:
             for block in iter(lambda: reader.read(65536), b''): digest.update(block)
         require(digest.hexdigest() == expected, 'Signed native client dependency changed')
-    require(set(adoption) == {'invocationId', 'certificateSha256', 'nssReadbackSha256',
-        'javaReadbackSha256', 'leafSha256'} and
+    require(set(adoption) == {'invocationId', 'certificateSha256', 'trustedDerSha256', 'leafSha256'} and
         adoption['invocationId'] == gate['invocationId'] and
         adoption['certificateSha256'] == gate['originalCaSha256'] and
         adoption['leafSha256'] == gate['originalLeafSha256'] and
-        all(re.fullmatch('[a-f0-9]{64}', adoption[key]) for key in
-            ('nssReadbackSha256', 'javaReadbackSha256')),
+        adoption['trustedDerSha256'] == sorted(hashlib.sha256(cert).hexdigest() for cert in
+            ssl.create_default_context(cafile=context['caFile']).get_ca_certs(binary_form=True)) and
+        adoption['trustedDerSha256'],
         'Original source trust was not actually adopted by the sealed QClient')
     return gate
 

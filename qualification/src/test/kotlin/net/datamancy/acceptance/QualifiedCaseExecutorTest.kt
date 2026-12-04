@@ -124,7 +124,7 @@ if mode == 'wrong-invocation': result['invocationId'] = 'other'
 if mode == 'wrong-generation': result['generationId'] = 'other'
 if mode == 'wrong-phase': result['phase'] = 'RESTORE'
 if mode == 'false-assertion': result['assertions'][next(iter(result['assertions']))] = False
-if mode == 'wrong-variant': result['variant'] = 'API36'
+if mode == 'wrong-variant': result['variant'] = 'UNKNOWN'
 if mode == 'wrong-journey': result['journey'] = 'other'
 if mode == 'legacy-observation': result['schemaVersion'] = 1
 if mode == 'extra-assertion': result['assertions']['extra'] = True
@@ -158,21 +158,6 @@ if mode == 'change-inventory': (pathlib.Path(__file__).parent.parent / 'inventor
                 val native = scripts.resolve("qualified-runner.py")
                 Files.writeString(native, Files.readString(runner))
                 native.toFile().setExecutable(true)
-                val source = listOf(Path.of("cases"), Path.of("acceptance/cases"))
-                    .first { Files.isRegularFile(it.resolve("official-clients.json")) }
-                // Synthetic metadata for unit runners only: never official APK acquisition evidence.
-                val classification = json.parseToJsonElement(Files.readString(source.resolve("official-clients.json"))).jsonObject
-                Files.writeString(cases.resolve("official-clients.json"), JsonObject(classification +
-                    ("classificationComplete" to JsonPrimitive(true))).toString())
-                Files.writeString(cases.resolve("android-apps.json"), kotlinx.serialization.json.buildJsonObject {
-                    put("apps", kotlinx.serialization.json.JsonArray(CompletionRequirements.androidTargets.sorted().map { target ->
-                        kotlinx.serialization.json.buildJsonObject {
-                            put("serviceIds", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(target))))
-                            put("packageName", "unit.synthetic." + target.replace('-', '_'))
-                            put("sha256", "a".repeat(64)); put("signerSha256", "b".repeat(64))
-                        }
-                    }))
-                }.toString())
             }
             val inventory = Inventory(1, "unit-fixtures-not-a-release", CompletionRequirements.products.sorted())
             val requirements = CompletionRequirements.current()
@@ -187,9 +172,6 @@ if mode == 'change-inventory': (pathlib.Path(__file__).parent.parent / 'inventor
                     it.key.journey, it.key.variant, it.restoreAssertions,
                     adapter = if (withAdapter || it.key.target in QualifiedCaseExecutor.rssExclusionProducts)
                         "cases/runner.py" else null,
-                    runnerFiles = if (ownerCaseMode || nativeCaseMode && it.key.target in QualifiedCaseExecutor.nativeQualificationProducts &&
-                        it.key.surface == Surface.HEADLESS && it.key.variant == CaseVariant.NATIVE)
-                        setOf("cases/official-clients.json", "cases/android-apps.json") else emptySet(),
                     implementedPhases = if (ownerCaseMode || nativeCaseMode && it.key.target in QualifiedCaseExecutor.nativeQualificationProducts &&
                         it.key.surface == Surface.HEADLESS && it.key.variant == CaseVariant.NATIVE)
                         ExecutionPhase.entries.toSet() else emptySet())
@@ -556,7 +538,7 @@ if mode == 'change-inventory': (pathlib.Path(__file__).parent.parent / 'inventor
         } finally { Files.walk(root).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) } }
     }
 
-    @Test fun `closed current-phase WEB and NATIVE predecessors reopen exact raw evidence before use`() {
+    @Test fun `closed native predecessors reopen exact raw evidence before use`() {
         // Synthetic case-only source fixtures, not service receipts or qualification evidence.
         val root = Files.createTempDirectory("predecessor-raw-unit-")
         try {
@@ -610,9 +592,7 @@ if mode == 'change-inventory': (pathlib.Path(__file__).parent.parent / 'inventor
                     fence, removal)))
                 return selected to result
             }
-            val sources = listOf(synthetic("onlyoffice", Surface.WEB, CaseVariant.BROWSER),
-                synthetic("huly", Surface.WEB, CaseVariant.BROWSER),
-                synthetic("jupyterhub", Surface.WEB, CaseVariant.BROWSER),
+            val sources = listOf(synthetic("opensearch", Surface.HEADLESS, CaseVariant.NATIVE),
                 synthetic("seafile", Surface.HEADLESS, CaseVariant.NATIVE))
             val results = sources.map { it.second }
             for ((case, result) in sources) {
@@ -1042,7 +1022,7 @@ if mode == 'change-inventory': (pathlib.Path(__file__).parent.parent / 'inventor
             val original = Coverage.manifest(f.manifest)
             for ((index, bad) in listOf(
                 original.copy(schemaVersion = 1),
-                original.copy(cases = original.cases.filterNot { it.variant == CaseVariant.API36 }),
+                original.copy(cases = original.cases.drop(1)),
                 original.copy(cases = original.cases.map { it.copy(assertions = setOf("fake-green")) }),
                 original.copy(cases = original.cases.map { it.copy(restoreAssertions = it.assertions) })
             ).withIndex()) {

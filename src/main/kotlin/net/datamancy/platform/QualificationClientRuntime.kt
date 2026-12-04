@@ -86,7 +86,7 @@ internal object QualificationClientUidMapping {
     }
 }
 
-/** One native, image-pinned browser or Android client, not a Caddy namespace HTTP surrogate.
+/** One image-pinned native client, not a Caddy namespace HTTP surrogate.
  * The caller retains its qualification/generation/source isolation locks until fenced(). A
  * lost run, nft, gate or stop acknowledgement is UNCERTAIN; no second client is started.
  */
@@ -104,8 +104,6 @@ internal object QualificationClientUidMapping {
     val certificate: ActivationInput, val certificateLeafSha256: String,
     val imageId: String, val pinnedImage: String, val imageManifestSha256: String,
     val maximumMemoryMiB: Int, val maximumDiskMiB: Int, val maximumPids: Int,
-    val officialApk: ActivationInput? = null,
-    @EncodeDefault(EncodeDefault.Mode.NEVER) val secondaryOfficialApk: ActivationInput? = null,
     val sourceObservationSha256: String? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val seafileToolPins: NativeSeafileToolPins? = null,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val clientMode: String = "NORMAL",
@@ -206,7 +204,6 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
     private val ownerGid: Long get() = host?.ownerGid ?: UnixSystem().gid
     private val clientUid: Long get() = if (host == null) ownerUid else QualificationClientUidMapping.IMAGE_ID
     private val clientGid: Long get() = if (host == null) ownerGid else QualificationClientUidMapping.IMAGE_ID
-    private val artifactRoot: Path get() = host?.qualifiedClientRoot ?: Path.of("/mnt/media/p0-v3/qualified-clients")
     private fun observeOwner(pid: Int) = QualificationClientUidMapping.observe(pid, clientUid, clientGid, ownerUid, ownerGid)
     companion object {
         private val json = Json { encodeDefaults = true; ignoreUnknownKeys = false }
@@ -373,15 +370,8 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
         }
         val related = (if (request.serviceId == "seafile")
             setOf("files.datamancy.net","files-native.datamancy.net") else emptySet()) +
-            (if (request.serviceId == "ntfy" && request.surface == "WEB")
-            setOf("ntfy.datamancy.net","ntfy-native.datamancy.net",
-                "auth.datamancy.net","keycloak-auth.datamancy.net") else emptySet()) +
             (if (request.serviceId == "onlyoffice")
             setOf("office.datamancy.net","files.datamancy.net","files-native.datamancy.net") else emptySet()) +
-            (if (request.surface == "ANDROID" && request.serviceId in
-                setOf("element","synapse","matrix-authentication-service","livekit"))
-            setOf("chat.datamancy.net","matrix.datamancy.net","matrix-auth.datamancy.net",
-                "matrix-rtc.datamancy.net","auth.datamancy.net") else emptySet()) +
             (if (request.serviceId in setOf("bookstack", "erpnext",
                 "firefly-iii", "forgejo", "donetick")) setOf("auth.datamancy.net")
             else emptySet()) + (if (request.serviceId in setOf("erpnext", "donetick"))
@@ -442,15 +432,7 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
             request.operation.matches(Regex("qc-[a-f0-9]{12}")) && id.matches(request.invocationId) &&
             request.phase in setOf("INSTALL", "RESTORE") &&
             request.clientMode in setOf("NORMAL", "NATIVE_NETWORK_DENIAL") &&
-            (request.clientMode == "NATIVE_NETWORK_DENIAL" &&
-                request.serviceId in setOf("alloy", "loki") && request.surface == "HEADLESS" &&
-                request.variant == "NATIVE" || request.clientMode == "NORMAL" &&
-            (request.surface == "WEB" && request.variant == "BROWSER" ||
-                request.surface == "ANDROID" && request.variant in setOf("API34", "API36") ||
-                request.surface == "HEADLESS" && request.variant == "NATIVE" &&
-                    request.serviceId in setOf("grafana", "prometheus", "alertmanager",
-                        "mastodon", "sogo", "seafile", "homeassistant", "jellyfin", "qbittorrent", "searxng",
-                        "bookstack", "erpnext", "firefly-iii", "forgejo", "donetick"))) &&
+            nativeClientAllowed(request) &&
             admittedSeafileTools(request, approvedHosts, reviewedSeafileProducerPublicKeySha256,
                 hostsByRole["files"] ?: "files.datamancy.net") &&
             request.serviceId.matches(id) && request.caseIntentSha256.matches(hash) &&
@@ -755,12 +737,7 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
                 ReleasePrivateFiles.read(case.resolve("owner-proofs/identity-operator-password.txt"),8192).isNotEmpty() &&
                 ReleasePrivateFiles.read(case.resolve("owner-proofs/identity-browser-totp.json"),8192).isNotEmpty())
         }
-        val officeFields = if (request.serviceId == "onlyoffice") when (request.surface) {
-            "WEB" -> listOf("seafileAccountsFile")
-            "HEADLESS" -> listOf("seafileCredentialsFile", "officeJwtSecretFile")
-            "ANDROID" -> listOf("scopedAccountFile", "nativeCredentialsFile")
-            else -> error("Unknown Office client surface")
-        } else emptyList()
+        val officeFields = if (request.serviceId == "onlyoffice") listOf("seafileCredentialsFile", "officeJwtSecretFile") else emptyList()
         require(request.officePrivateFiles.size == officeFields.size &&
             request.officePrivateFiles.map { it.path }.toSet() == officeFields.map { field ->
                 case.resolve("owner-proofs/office-$field.json").toString()
@@ -774,12 +751,7 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
                 }).jsonPrimitive.content == "/case/owner-proofs/${Path.of(file.path).fileName}" &&
                 ReleaseLocks.sha256(ReleasePrivateFiles.read(Path.of(file.path), 65536)) == file.sha256)
         }
-        val seafileFields = if (request.serviceId == "seafile") when (request.surface) {
-            "HEADLESS" -> listOf("credentialsFile")
-            "WEB" -> listOf("scopedAccountFile")
-            "ANDROID" -> listOf("credentialsFile","nativeCredentialsFile")
-            else -> emptyList()
-        } else emptyList()
+        val seafileFields = if (request.serviceId == "seafile") listOf("credentialsFile") else emptyList()
         require(request.seafilePrivateFiles.size == seafileFields.size &&
             request.seafilePrivateFiles.map { it.path }.toSet() == seafileFields.map {
                 case.resolve("owner-proofs/seafile-$it.json").toString()
@@ -825,58 +797,18 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
         val bytes = Files.readAllBytes(runner)
         require(bytes.size in 1..16777216 &&
             ReleaseLocks.sha256(bytes) == request.runnerSha256) { "Qualified-runner source bytes changed" }
-        if (request.surface == "ANDROID") {
-            val apk = requireNotNull(request.officialApk)
-            val path = Path.of(apk.path)
-            require(path.isAbsolute && path.normalize() == path &&
-                path.startsWith(artifactRoot) &&
-                path.toRealPath() == path && Files.isRegularFile(path, NOFOLLOW_LINKS) &&
-                Files.size(path) in 1L..536870912L && apk.sha256.matches(hash))
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-            Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
-                val bytes = ByteArray(65536)
-                while (true) { val read = input.read(bytes); if (read < 0) break; digest.update(bytes, 0, read) }
-            }
-            require(digest.digest().joinToString("") { "%02x".format(it) } == apk.sha256 &&
-                record(case.resolve("context.json")).getValue("android").jsonObject
-                    .getValue("apk").jsonPrimitive.content == apk.path) {
-                "Only the externally acquired, case-bound official APK may enter the client image"
-            }
-        } else require(request.officialApk == null)
-        val secondary = request.secondaryOfficialApk
-        if (request.serviceId == "onlyoffice" && request.surface == "ANDROID") {
-            val pin = requireNotNull(secondary) { "Original Seadroid fixture APK authority required" }
-            val catalog = record(suite.resolve("cases/android-apps.json"))
-            val apps = catalog.getValue("apps").jsonArray.map { it.jsonObject }
-            val seafile = apps.single { "seafile" in it.getValue("serviceIds").jsonArray.map { id -> id.jsonPrimitive.content } }
-            require(context.getValue("seafileFixtureApkFile").jsonPrimitive.content == pin.path &&
-                context.getValue("seafileFixtureApkSha256").jsonPrimitive.content == pin.sha256 &&
-                context.getValue("seafileInstalledClientReceiptFile").jsonPrimitive.content ==
-                    case.resolve("owner-proofs/seafile-installed-client.json").toString() &&
-                seafile.getValue("packageName").jsonPrimitive.content == "com.seafile.seadroid2" &&
-                seafile.getValue("sha256").jsonPrimitive.content == pin.sha256 &&
-                seafile.getValue("signerSha256").jsonPrimitive.content.matches(hash) &&
-                pin.path != request.officialApk?.path && pin.sha256 != request.officialApk?.sha256)
-            val path = Path.of(pin.path)
-            require(path.isAbsolute && path.normalize() == path && path.toRealPath() == path &&
-                path.startsWith(artifactRoot) &&
-                Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.size(path) in 1L..536870912L)
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-            Files.newInputStream(path, NOFOLLOW_LINKS).use { stream ->
-                val buffer = ByteArray(65536)
-                while (true) { val n = stream.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
-            }
-            require(digest.digest().joinToString("") { "%02x".format(it) } == pin.sha256)
-        } else require(secondary == null) { "No unsolicited secondary APK mount" }
         val ca = ReleasePrivateFiles.read(Path.of(request.certificate.path), 1048576)
         require(ReleaseLocks.sha256(ca) == request.certificate.sha256 &&
             ca.decodeToString(throwOnInvalidSequence = true).contains("-----BEGIN CERTIFICATE-----"))
         return Triple(case, address("caddy"), address("livekit"))
     }
     /** Enforce before any capacity probe, journal, container start or device grant. */
+    private fun nativeClientAllowed(request: QualificationClientRequest) =
+        request.surface == "HEADLESS" && request.variant == "NATIVE" &&
+            QualificationExecutionPolicy.clientAllowed(request.serviceId, request.clientMode)
+
     private fun requireNativeClient(request: QualificationClientRequest) {
-        require(request.surface == "HEADLESS" && request.variant == "NATIVE" &&
-            request.officialApk == null && request.secondaryOfficialApk == null) { "Only native clients remain" }
+        require(nativeClientAllowed(request)) { "Unknown native client or execution mode" }
     }
     /** One durable intent precedes Podman; no retry on an uncertain detached start. */
     fun start(request: QualificationClientRequest): QualificationClientNative {
@@ -1349,8 +1281,10 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
             require(receipt.getValue("invocationId").jsonPrimitive.content == request.invocationId &&
                 receipt.getValue("certificateSha256").jsonPrimitive.content == request.certificate.sha256 &&
                 receipt.getValue("leafSha256").jsonPrimitive.content == request.certificateLeafSha256 &&
-                receipt.getValue("nssReadbackSha256").jsonPrimitive.content.matches(hash) &&
-                receipt.getValue("javaReadbackSha256").jsonPrimitive.content.matches(hash))
+                receipt.getValue("trustedDerSha256").jsonArray.map { it.jsonPrimitive.content } ==
+                    java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(
+                        ReleasePrivateFiles.read(Path.of(request.certificate.path), 1048576).inputStream())
+                        .map { ReleaseLocks.sha256(it.encoded) }.distinct().sorted().also { require(it.isNotEmpty()) })
             ReleaseLocks.sha256(bytes)
         } else null
         val fence = QualificationClientFence(request.invocationId, request.generationId, native.containerId,

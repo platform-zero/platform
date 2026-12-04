@@ -104,7 +104,11 @@ internal object RuntimeQuadlets {
                     networkName = { "${network(it)}.network" }, envPath = ::inputPath,
                     fileMount = { "Volume=${inputPath(it.file)}:${it.target}:ro,rprivate" },
                     volumeMount = { "Volume=/var/lib/p0/volumes/${it.volume}:${it.target}:rw,rprivate" },
-                    args = processArgs(p), scopedAliases = guestNetworkAliases(p))
+                    args = processArgs(p), scopedAliases = guestNetworkAliases(p),
+                    interfaceNames = if (p.id == "livekit" && p.entrypoint == "/livekit-server") {
+                        require("qualification-web" in p.networks)
+                        mapOf("qualification-web" to "rtcice0")
+                    } else emptyMap())
                 service(if (p.id == rssEnrollment) "ExecStartPre=/usr/libexec/p0/rss-token-handoff\n"
                     else if (p.oneShot) "" else buildString {
                     val check = p.readinessHttpPort?.let { listOf("http", "$it", p.readinessHttpPath) }
@@ -164,12 +168,14 @@ internal object RuntimeQuadlets {
     private fun StringBuilder.container(spec: PrivateDeploymentSpec, p: RuntimeProcess, containerName: String,
         image: String, globals: List<String>, networkName: (String) -> String, envPath: (String) -> String,
         fileMount: (RuntimeFile) -> String, volumeMount: (RuntimeMount) -> String,
-        args: List<String>, labels: String = "", scopedAliases: Map<String,List<String>>? = null) {
+        args: List<String>, labels: String = "", scopedAliases: Map<String,List<String>>? = null,
+        interfaceNames: Map<String,String> = emptyMap()) {
         append("[Container]\nImage=$image\nContainerName=$containerName\n")
         if (globals.isNotEmpty()) append("GlobalArgs=${globals.joinToString(" ")}\n")
         for (network in p.networks) {
             val aliases = (scopedAliases?.getValue(network) ?: p.networkAliases.filter { it.network == network }.map { it.host }).map { "alias=$it" }
-            append("Network=${networkName(network)}${if (aliases.isEmpty()) "" else ":" + aliases.joinToString(",")}\n")
+            val options = aliases + listOfNotNull(interfaceNames[network]?.let { "interface_name=$it" })
+            append("Network=${networkName(network)}${if (options.isEmpty()) "" else ":" + options.joinToString(",")}\n")
         }
         if (scopedAliases == null) append("NetworkAlias=${p.id}\n")
         append("Pull=never\nReadOnly=true\nNoNewPrivileges=true\nDropCapability=all\n")

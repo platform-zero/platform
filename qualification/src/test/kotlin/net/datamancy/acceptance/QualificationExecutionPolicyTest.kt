@@ -16,21 +16,18 @@ class QualificationExecutionPolicyTest {
         assertEquals(QualificationMode.HOST_NATIVE, QualificationExecutionPolicy.mode(selected("node-exporter")))
         for (probe in listOf("alloy", "loki"))
             assertEquals(QualificationMode.HOST_NATIVE_WITH_DENIAL_PROBE, QualificationExecutionPolicy.mode(selected(probe)))
-        assertEquals(QualificationMode.HOST_NATIVE, QualificationExecutionPolicy.mode(selected("onlyoffice")))
         for (public in listOf("mastodon", "sogo", "seafile", "homeassistant", "jellyfin",
             "qbittorrent", "searxng", "grafana", "prometheus", "alertmanager"))
             assertEquals(QualificationMode.QCLIENT_RUNNER, QualificationExecutionPolicy.mode(selected(public)), public)
-        for ((surface, variant) in listOf(Surface.WEB to CaseVariant.BROWSER, Surface.ANDROID to CaseVariant.API34,
-            Surface.ANDROID to CaseVariant.API36)) assertFailsWith<IllegalArgumentException> {
-            QualificationExecutionPolicy.mode(selected("seafile", surface, variant))
+        for (surface in listOf(Surface.WEB, Surface.ANDROID)) assertFailsWith<IllegalArgumentException> {
+            QualificationExecutionPolicy.recordedMode(selected("seafile", surface))
         }
         assertFailsWith<Exception> { QualificationExecutionPolicy.mode(selected("unknown")) }
-        assertFailsWith<Exception> { QualificationExecutionPolicy.mode(selected("opensearch", Surface.HEADLESS, CaseVariant.API34)) }
     }
-    @Test fun `native consumers cannot run without their original browser predecessor`() {
-        for (service in listOf("keycloak", "identity-onboarding", "onlyoffice", "huly", "jupyterhub", "jupyter-notebook")) {
+    @Test fun `consumers without independent native evidence cannot run`() {
+        for (service in listOf("keykeeper", "human-agent-authorization", "keycloak", "identity-onboarding", "onlyoffice", "huly", "jupyterhub", "jupyter-notebook")) {
             val native = selected(service)
-            assertEquals(Surface.WEB, requireNotNull(QualificationExecutionPolicy.predecessor(native)).surface)
+            assertFailsWith<IllegalArgumentException> { QualificationExecutionPolicy.mode(native) }
             assertFailsWith<IllegalArgumentException> { QualificationExecutionPolicy.order(listOf(native)) }
         }
     }

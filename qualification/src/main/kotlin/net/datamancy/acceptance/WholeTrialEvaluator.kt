@@ -37,7 +37,7 @@ import kotlinx.serialization.json.*
 class WholeTrialEvaluator internal constructor(private val classificationComplete: Boolean,
     private val requireLocalScopeEvidence: Boolean = true) {
     companion object {
-        fun production() = WholeTrialEvaluator(CompletionRequirements.current().androidClassificationComplete,
+        fun production() = WholeTrialEvaluator(CompletionRequirements.current().wholeReleaseScope,
             requireLocalScopeEvidence = true)
         /** Stable complete candidate identity used by the release generation binding. */
         fun candidateSha256(candidate: CandidateIdentity): String {
@@ -91,7 +91,7 @@ class WholeTrialEvaluator internal constructor(private val classificationComplet
     }
 
     private fun definitions(inventory: Path, manifest: Path, candidate: CandidateIdentity): CoverageManifest {
-        require(classificationComplete) { "Official client classification is incomplete; whole-trial qualification refused" }
+        require(classificationComplete) { "Native-only coverage cannot establish whole-release qualification" }
         require(QualifiedCaseExecutor.definitionSha256(inventory, manifest) == candidate.acceptanceSha256) { "Candidate acceptance definition changed" }
         val definition = Coverage.manifest(manifest)
         require(definition.schemaVersion == 2 && Coverage.gaps(Coverage.inventory(inventory), definition,
