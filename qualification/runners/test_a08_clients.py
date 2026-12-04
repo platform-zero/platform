@@ -16,10 +16,9 @@ def sibling(name):
 
 
 _native = sibling('seafile-native.py')
-_browser = sibling('huly-browser.py')
+_browser = sibling('huly_source.py')
 _huly_native = sibling('huly-native.py')
-_office = sibling('onlyoffice-android.py')
-_office_browser = sibling('onlyoffice-browser.py')
+_office_browser = sibling('onlyoffice_source.py')
 _office_native = sibling('onlyoffice-native.py')
 _guard_path = Path(__file__).resolve().parents[2] / 'runtime/compat/resources/office-callback-guard.py'
 _guard_spec = importlib.util.spec_from_file_location('a08_office_native_guard', _guard_path)
@@ -199,12 +198,6 @@ class RealClientEntryDenialTest(unittest.TestCase):
                 _guard.CallbackLedger(str(foreign)).observe_readonly('office-callback-v2:' + 'a' * 64)
             with self.assertRaises(ValueError):
                 _guard.CallbackLedger().observe_readonly('office-callback-v2:foreign')
-
-    def test_onlyoffice_unverified_official_android_apk_blocks_before_device_effect(self):
-        # The adapter reads only the candidate catalog, never a caller-selected catalog path.
-        with self.assertRaises(_office._device._native.Refusal):
-            _office.provenance({'android': {'packageName': 'unverified.foreign.app',
-                                            'apkSha256': '0' * 64}}, 34)
 
 
 if __name__ == '__main__':

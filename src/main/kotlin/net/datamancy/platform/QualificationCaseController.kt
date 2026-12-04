@@ -455,8 +455,7 @@ internal class QualificationCaseController(private val scope: QualificationContr
         var awaited: Boolean = false, var fenceAttempted: Boolean = false, var fenced: Boolean = false,
         var safety: ActivationInput? = null, val safetyDriver: QualificationCaseSafetyDriver = QualificationCaseSafetyDriver(),
         var spool: QualificationCaseSpool? = null, var closure: ActivationInput? = null,
-        var backupFaultResult: ActivationInput? = null,
-        var matrixCapture: QualificationMatrixCaptureActor? = null)
+        var backupFaultResult: ActivationInput? = null)
     private val active = mutableMapOf<Path, Active>()
     private val closed = mutableSetOf<String>()
     private fun owned() = check(Thread.currentThread() === owner) { "Qualification left retained lock owner" }
@@ -2562,11 +2561,7 @@ internal class QualificationCaseController(private val scope: QualificationContr
         require(state.intentSha256 == pin(dir.resolve("intent.json"), 65536).sha256 &&
             state.contextSha256 == pin(dir.resolve("context.json")).sha256 &&
             !state.awaited && !state.fenced)
-        val matrix = request.family == "MATRIX"
-        require(if (matrix) state.mode == QualificationExecutionMode.QCLIENT_RUNNER &&
-            state.surface == "ANDROID" && state.variant in setOf("API34", "API36") &&
-            state.service in setOf("element", "synapse", "matrix-authentication-service", "livekit")
-        else state.mode in setOf(QualificationExecutionMode.HOST_NATIVE,
+        require(state.mode in setOf(QualificationExecutionMode.HOST_NATIVE,
             QualificationExecutionMode.HOST_NATIVE_WITH_DENIAL_PROBE) &&
             (request.family == "OFFICE_CALLBACK" && state.service == "onlyoffice" ||
                 request.family == "OPENSEARCH" && state.service == "opensearch" ||
@@ -2574,28 +2569,6 @@ internal class QualificationCaseController(private val scope: QualificationContr
             "Typed native family ${request.family} actor is not registered"
         }
         val sealed = QualificationCanonicalTopology.require(bundle, phase() == "RESTORE")
-        if (matrix) {
-            val clientRequest = requireNotNull(state.request)
-            val native = requireNotNull(state.native)
-            val gate = json.decodeFromString<OwnerCaseGate>(ReleasePrivateFiles.read(
-                dir.resolve("qualification-case-gate.json"), 65536).decodeToString(throwOnInvalidSequence = true))
-            require(gate.invocationId == state.invocationId && gate.mode == "QCLIENT_RUNNER" &&
-                gate.client == native && gate.caseIntentSha256 == state.intentSha256 &&
-                gate.contextSha256 == state.contextSha256 && clientRequest.caseDirectory == dir.toString() &&
-                clientRequest.caseIntentSha256 == state.intentSha256 &&
-                clientRequest.serviceId == state.service && clientRequest.phase == phase() &&
-                clientRequest.fingerprint == sealed.runtimeFingerprint)
-            val principal = requireNotNull(state.matrixOriginal).owner
-            require(principal.principal == MatrixOriginalPrincipal.ORIGINAL_OWNER &&
-                principal.generationId == scope.generationId &&
-                principal.roomId == requireNotNull(state.matrixOriginal).reader.roomId)
-            return OwnerCaseNativeReply(state.invocationId, request.family, requestSha256,
-                QualificationMatrixActor.execute(request.request, scope.generationId, phase(),
-                    state.invocationId, sealed.spec, sealed.manifestSha256, sealed.runtimeFingerprint,
-                    clientRequest, requireNotNull(state.runtime), native, state.context, restored, sealed,
-                    state.matrixCapture ?: QualificationMatrixCaptureActor().also { state.matrixCapture = it },
-                    state.roots, bundle, scope.bundleSha256, principal))
-        }
         val claim = pin(generation.resolve("native-qualification-claims/${state.invocationId}.json"), 8192)
         val nativeBinding = NativeQualificationCaseBinding(scope.generationId, state.invocationId,
             dir.toString(), requireNotNull(state.intentSha256), claim.sha256, state.service, phase(),
@@ -2649,99 +2622,6 @@ internal class QualificationCaseController(private val scope: QualificationContr
         while (true) {
             tick()
             require(System.nanoTime() < deadline && RecoveryDeadline.remainingMillis() > 0)
-            if (state.surface == "ANDROID") {
-                val ready = dir.resolve("android-boot-ready.json")
-                val boot = dir.resolve("android-boot.json")
-                val guestGate = dir.resolve("qualification-guest-gate.json")
-                if (!Files.exists(guestGate, NOFOLLOW_LINKS) &&
-                    (Files.exists(ready, NOFOLLOW_LINKS) || Files.exists(boot, NOFOLLOW_LINKS))) {
-                    val guest = runtime.auditGuest(request)
-                    if (Files.exists(ready, NOFOLLOW_LINKS)) {
-                        val marker = json.parseToJsonElement(ReleasePrivateFiles.read(ready, 8192)
-                            .decodeToString(throwOnInvalidSequence = true)).jsonObject
-                        require(marker.getValue("invocationId").jsonPrimitive.content == state.invocationId &&
-                            marker.getValue("generationId").jsonPrimitive.content == scope.generationId &&
-                            marker.getValue("api").jsonPrimitive.int == state.variant.removePrefix("API").toInt() &&
-                            marker.getValue("serial").jsonPrimitive.content == guest.serial &&
-                            marker.getValue("hostEmulatorPid").jsonPrimitive.int == guest.emulatorHostPid &&
-                            marker.getValue("avd").jsonPrimitive.content == guest.avd)
-                    }
-                    if (state.service == "livekit") runtime.auditGuest(request, "reader")
-                    if (state.service in setOf("element", "synapse", "matrix-authentication-service", "livekit")) {
-                        val native = requireNotNull(state.native)
-                        val policyBytes = ReleasePrivateFiles.read(generation.resolve(
-                            "qualification-client/${state.invocationId}/turn-policy.json"), 65536)
-                        val policy = json.decodeFromString<QualificationTurnPolicy>(policyBytes.decodeToString(
-                            throwOnInvalidSequence = true))
-                        require(policy.containerId == native.containerId &&
-                            policy.containerNetnsInode == native.netnsInode &&
-                            policy.rtcHost == "matrix-rtc.datamancy.net" &&
-                            guest.containerId == native.containerId && guest.containerPid == native.pid)
-                        val path = dir.resolve("owner-proofs/matrix-turn-policy.json")
-                        require(!Files.exists(path, NOFOLLOW_LINKS))
-                        ReleasePrivateFiles.save(path,policyBytes)
-                    }
-                }
-                if (state.service in setOf("onlyoffice", "seafile", "element", "synapse",
-                        "matrix-authentication-service", "livekit", "donetick",
-                        "homeassistant", "jellyfin", "mastodon", "ntfy")) {
-                    val adopted = dir.resolve("owner-proofs/guest-ca-adoption.json")
-                    val reader = dir.resolve("owner-proofs/guest-ca-adoption-reader.json")
-                    val trustGate = dir.resolve("qualification-guest-trust-gate.json")
-                    if (Files.exists(adopted, NOFOLLOW_LINKS) &&
-                        (state.service != "livekit" || Files.exists(reader, NOFOLLOW_LINKS)) &&
-                        !Files.exists(trustGate, NOFOLLOW_LINKS)) {
-                        val ownerSha = runtime.auditGuestTrust(request)
-                        val readerSha = if (state.service == "livekit")
-                            runtime.auditGuestTrust(request, "reader") else null
-                        val bridgeBytes = ReleasePrivateFiles.read(generation.resolve(
-                            "qualification-client/${state.invocationId}/guest-bridge.json"), 65536)
-                        val officeSha = if (state.service == "onlyoffice") {
-                            val issued = CanonicalCaddyServedLeafReadback(generation, bundle,
-                                scope.bundleSha256, QualificationPrivateTls.selectedManifest(
-                                    requireNotNull(QualificationCanonicalTopology.require(bundle,
-                                        phase() == "RESTORE").spec.fragmentBinding)))
-                            val filesLeaf = json.decodeFromString<CaddyServedLeafReadback>(
-                                ReleasePrivateFiles.read(Path.of(issued.verify("files.datamancy.net").path), 8192)
-                                    .decodeToString(throwOnInvalidSequence = true))
-                            val selectedFileCa = ReleasePrivateFiles.read(PrivateDeployment.BASE.resolve(
-                                "${scope.generationId}-v2").resolve("seafile-ca.pem"),65536)
-                            val selectedFileCaSha = ReleaseLocks.sha256(selectedFileCa)
-                            require(selectedFileCaSha == QualificationCanonicalTopology.require(bundle,
-                                phase() == "RESTORE").inputHashes.getValue("seafile-ca.pem") &&
-                                filesLeaf.caSha256 == selectedFileCaSha &&
-                                filesLeaf.privateNetwork == "ingress-control") {
-                                "Seadroid native guest uses a different original Files issuer"
-                            }
-                            val observed = runtime.auditOfficeFixture(request)
-                            val android = state.context.getValue("android").jsonObject
-                            val receipt = buildJsonObject {
-                                put("schemaVersion", 1); put("invocationId", state.invocationId)
-                                put("generationId", scope.generationId)
-                                put("api", android.getValue("api")); put("serial", android.getValue("serial"))
-                                put("packageName", observed.getValue("packageName"))
-                                put("apkSha256", observed.getValue("apkSha256"))
-                                put("signerSha256", observed.getValue("signerSha256"))
-                                put("guestCaAdoptionSha256", ownerSha)
-                            }
-                            val path = dir.resolve("owner-proofs/seafile-installed-client.json")
-                            ReleasePrivateFiles.save(path, json.encodeToString(receipt).encodeToByteArray())
-                            pin(path, 65536).sha256
-                        } else null
-                        ReleasePrivateFiles.save(trustGate, buildJsonObject {
-                            put("invocationId", state.invocationId); put("generationId", scope.generationId)
-                            put("caSha256", state.roots.sha256)
-                            put("ownerBridgeSha256", ReleaseLocks.sha256(bridgeBytes))
-                            put("ownerAdoptionSha256", ownerSha)
-                            if (readerSha != null) put("readerAdoptionSha256", readerSha)
-                            if (officeSha != null) put("seafileInstalledClientReceiptSha256", officeSha)
-                        }.toString().encodeToByteArray())
-                        if (state.service == "onlyoffice") require(
-                            QualificationOfficeCaseInputs.bindPostStart(dir,state.context,
-                                state.invocationId,scope.generationId) == officeSha)
-                    }
-                }
-            }
             val exit = runtime.observeExit(request, native)
             if (exit != null) {
                 channel.requireDrained() // No post-exit dispatch, including a late ready marker.
@@ -2981,7 +2861,6 @@ internal class QualificationCaseController(private val scope: QualificationContr
                     result.getValue("invocation").jsonObject.getValue("binding") == binding()
             }
         }.getOrDefault(false) // Malformed evidence never prevents the first legitimate teardown.
-        val pendingCapture = state.matrixCapture?.abandon(dir) == true
         val pendingRoom = if (state.service == "livekit" &&
             (state.surface == "ANDROID" || state.surface == "WEB" && state.variant == "BROWSER" ||
                 state.surface == "HEADLESS" && state.variant == "NATIVE")) {
@@ -3000,7 +2879,7 @@ internal class QualificationCaseController(private val scope: QualificationContr
                 pin(Path.of(it.path),4096) == it
             }.getOrDefault(false) } == true
         } else true
-        state.fenced = passed && !pendingCapture && !pendingRoom && backupFaultComplete &&
+        state.fenced = passed && !pendingRoom && backupFaultComplete &&
             (state.mode != QualificationExecutionMode.QCLIENT_RUNNER || state.awaited) &&
             (state.ingress == null) == (removalPin == null) &&
             (state.native == null) == (fencePin == null)

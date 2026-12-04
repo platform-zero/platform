@@ -73,12 +73,11 @@ class QualifiedRunnerTest(unittest.TestCase):
             self.assertEqual(1, process.call_count)
         return runner.load(self.artifact / "native-result.json")
 
-    def test_native_and_browser_dispatch_bind_exact_case(self):
-        self.invocation.update(surface="WEB", variant="BROWSER")
+    def test_native_dispatch_binds_exact_case(self):
         self.context = {"credentialFile": "/unit/scoped/file"}
         self.refresh()
         result = self.execute()
-        self.assertEqual("BROWSER", result["variant"])
+        self.assertEqual("NATIVE", result["variant"])
         self.assertEqual({"readback": True, "denial": True}, result["assertions"])
         self.assertIn("oracle.json", result["artifacts"])
         self.assertNotIn("context.json", result["artifacts"])
@@ -254,77 +253,6 @@ class QualifiedRunnerTest(unittest.TestCase):
         duplicate.write_text('{"x":1,"x":2}'); duplicate.chmod(0o600)
         with self.assertRaises(ValueError): runner.load(duplicate)
 
-    def test_android_api_signer_apk_and_package_are_pinned_to_catalog(self):
-        catalog = json.loads((Path(__file__).parent.parent / "cases/android-apps.json").read_text())
-        app = next(a for a in catalog["apps"] if "ntfy" in a["serviceIds"])
-        self.invocation.update(surface="ANDROID", variant="API34")
-        android = {"adb": str(self.adapter), "apksigner": str(self.adapter), "apk": str(self.adapter),
-                   "serial": "emulator-5554", "packageName": app["packageName"]}
-        self.context = {"android": android}
-        def command(argv):
-            if "verify" in argv: return "Signer #1 certificate SHA-256 digest: " + app["signerSha256"]
-            if argv[-1] == "ro.build.version.sdk": return "34"
-            if argv[-1] == "ro.boot.qemu.avd_name": return "p0v3-api34"
-            return "1"
-        with patch.object(runner, "file_digest", return_value=app["sha256"]), patch.object(runner, "command", side_effect=command):
-            value = runner.android_provenance(self.invocation, self.context)
-            self.assertEqual(34, value["api"])
-            self.invocation["variant"] = "API36"
-            with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
-            self.invocation["variant"] = "API34"
-            android["serial"] = "physical-device"
-            with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
-            android["serial"] = "emulator-5554"
-            self.invocation["serviceId"] = "donetick"
-            with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
-            self.invocation["serviceId"] = "ntfy"
-        with patch.object(runner, "file_digest", return_value=app["sha256"]), patch.object(runner, "command", side_effect=lambda argv: "other-avd" if argv[-1] == "ro.boot.qemu.avd_name" else command(argv)):
-            with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
-        with patch.object(runner, "file_digest", return_value="f" * 64):
-            with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
-        with patch.object(runner, "file_digest", return_value=app["sha256"]), patch.object(runner, "command", return_value="bad signer"):
-            with self.assertRaises(ValueError): runner.android_provenance(self.invocation, self.context)
-        self.refresh()
-        with patch.object(runner, "android_provenance", return_value=value), \
-             patch.object(runner, "installed_android", return_value={}):
-            result = self.execute()
-        self.assertIn("client-provenance.json", result["artifacts"])
-
-    def test_android_device_switch_after_ui_workflow_fails_before_observation(self):
-        self.invocation.update(surface="ANDROID", variant="API34")
-        self.context = {"android": {"adb": str(self.adapter), "apksigner": str(self.adapter),
-                                    "apk": str(self.adapter), "serial": "emulator-5554", "packageName": "unit.client"}}
-        self.refresh()
-        original = {"api": 34, "serial": "emulator-5554", "packageName": "unit.client",
-                    "apkSha256": "a" * 64, "signerSha256": "b" * 64}
-        switched = dict(original, serial="emulator-5560")
-        with patch.object(runner, "android_provenance", side_effect=[original, switched]), \
-             patch.object(runner, "installed_android") as installed, \
-             patch.object(runner.subprocess, "run", side_effect=self.adapter_result):
-            with self.assertRaises(ValueError): runner.run(self.env)
-            installed.assert_not_called()
-        self.assertFalse((self.artifact / "native-result.json").exists())
-
-    def test_installed_android_reads_actual_device_package_bytes(self):
-        data = b"unit APK, not an Android client"
-        provenance = {"serial": "emulator-5554", "packageName": "unit.client", "apkSha256": runner.digest(data)}
-        context = {"android": {"adb": "/unit/adb"}}
-        def command(argv, **kwargs):
-            if "pull" in argv:
-                Path(argv[-1]).write_bytes(data)
-                return ""
-            return "package:/data/app/unit-123/base.apk"
-        with patch.object(runner, "command", side_effect=command):
-            hashes = runner.installed_android(self.artifact, context, provenance)
-            runner.artifacts(self.artifact, hashes, reserved=set())
-            self.assertFalse((self.artifact / "tmp/installed-client.apk").exists())
-        with patch.object(runner, "command", return_value="package:/data/app/split.apk\npackage:/data/app/base.apk"):
-            with self.assertRaises(ValueError): runner.installed_android(self.artifact, context, provenance)
-        (self.artifact / "installed-client.json").unlink()
-        provenance["apkSha256"] = "f" * 64
-        with patch.object(runner, "command", side_effect=command):
-            with self.assertRaises(ValueError): runner.installed_android(self.artifact, context, provenance)
-
     def test_caller_cannot_spoof_executor_authority_and_python_optimized_mode_is_blocked(self):
         for field in ("sourceOracle", "invocation", "artifactDirectory", "requiredAssertions", "adapter", "result", "url"):
             with self.subTest(field=field), patch.object(runner.subprocess, "run") as process:
@@ -350,15 +278,6 @@ class QualifiedRunnerTest(unittest.TestCase):
         self.transform = lambda result: self.adapter.write_text("changed fixture")
         with patch.object(runner.subprocess, "run", side_effect=self.adapter_result):
             with self.assertRaises(ValueError): runner.run(self.env)
-
-    def test_command_is_bounded_and_nonzero_does_not_become_success(self):
-        with patch.object(runner.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "value\n", "")) as process:
-            self.assertEqual("value", runner.command(["/unit/tool"]))
-            self.assertEqual(30, process.call_args.kwargs["timeout"])
-            self.assertTrue(process.call_args.kwargs["check"])
-        with patch.object(runner.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "x" * (1024 * 1024 + 1), "")):
-            with self.assertRaises(ValueError): runner.command(["/unit/tool"])
-
 
 if __name__ == "__main__":
     unittest.main()

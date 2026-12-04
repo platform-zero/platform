@@ -16,9 +16,7 @@ import tempfile
 import urllib.parse
 import uuid
 
-_s=importlib.util.spec_from_file_location('file_probe',Path(__file__).with_name('test-private-seafile.py'))
-F=importlib.util.module_from_spec(_s);_s.loader.exec_module(F)
-BASE,CLI,P,ENV,ROOT=F.BASE,F.CLI,F.P,F.ENV,F.H.ROOT
+from legacy_probe_support import BASE, CLI, P, ENV, ROOT
 
 
 class Client:
@@ -89,13 +87,3 @@ class Client:
         body=('--'+boundary+'\r\nContent-Disposition: form-data; name="parent_dir"\r\n\r\n/\r\n--'+boundary+'\r\nContent-Disposition: form-data; name="file"; filename="'+filename+'"\r\nContent-Type: application/octet-stream\r\n\r\n').encode()+payload+('\r\n--'+boundary+'--\r\n').encode()
         status,data=self.request(link+('?ret-json=1' if '?' not in link else '&ret-json=1'),'owner','POST',body=body,content_type='multipart/form-data; boundary='+boundary)
         assert status==200 and json.loads(data)[0]['name']==filename
-
-    def browser(self,fixture,directory,label):
-        cache=Path('/mnt/media/p0-v3/cache/gradle-user/caches/modules-2/files-2.1')
-        jars=[j for a in ('driver','driver-bundle','playwright') for j in (cache/('com.microsoft.playwright/'+a+'/1.55.0')).glob('*/*.jar')]+list((cache/'com.google.code.gson/gson/2.12.1').glob('*/*.jar'));assert len(jars)==4
-        pub=subprocess.check_output(['openssl','x509','-in',str(self.inputs/'web.pem'),'-pubkey','-noout']);der=subprocess.run(['openssl','pkey','-pubin','-outform','der'],input=pub,capture_output=True,check=True).stdout
-        values={'address':self.address(),'pin':base64.b64encode(hashlib.sha256(der).digest()).decode(),'directory':str(directory),'password':self.passwords['owner'],'label':fixture['label'],'upload':False,'phase':label}
-        with tempfile.TemporaryDirectory(prefix='sf-',dir='/mnt/media/p0-v3/cache') as scratch:
-            r=subprocess.run(['sudo','-n','nsenter','--target='+str(self.inspect()['State']['Pid']),'--net','--setuid='+str(os.getuid()),'--setgid='+str(os.getgid()),'/usr/bin/env','HOME='+scratch,'TMPDIR='+scratch,'/usr/lib/jvm/java-21-openjdk-amd64/bin/java','-Djava.io.tmpdir='+scratch,'--class-path',':'.join(map(str,jars)),str(ROOT/'acceptance/scripts/SeafileBrowserProbe.java')],input=json.dumps(values),capture_output=True,text=True,timeout=300)
-            F.H.write(directory/(label+'-browser.log'),r.stderr);assert r.returncode==0,'Recovered browser failed; diagnostics retained'
-            assert json.loads(r.stdout)['passed']

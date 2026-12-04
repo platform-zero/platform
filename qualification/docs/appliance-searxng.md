@@ -1,5 +1,7 @@
 # SearXNG appliance browser case
 
+> **Historical record (through `c4326ad`).** The UI cases and commands below are retired. For current checks, see [the qualification README](../README.md).
+
 ## Scoped eight-fragment result
 
 **PASS — fresh INSTALL, no-policy reboot and independent encrypted RESTORE**, read-only QCOW2 SHA-256 `980330fc11ff37103d033da971fbf98c553bf5c8f9e307279d72c2130863f57e`, built and executed at `8c74d12`. `release/p0-qual-searxng.json` selects SearXNG and private mail in addition to the six Keycloak dependencies (17 services, eight initializers). No unrelated product notice was accepted.

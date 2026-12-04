@@ -1,5 +1,7 @@
 # Why the Full-7 UI pass count is stalled
 
+> **Historical record (through `c4326ad`).** The UI cases and commands below are retired. For current checks, see [the qualification README](../README.md).
+
 **Finding:** the 48 selected rows are a specification, not a queue of 48 runnable Debian tests. There are two independent problems: no standard UI dispatch for this appliance, and expensive fresh boots that are not reliably getting to a usable graph. Fixing either alone would leave genuine application-policy and test-data blockers. No private site/disk contents or new enrollment were used in this analysis.
 
 Follow-up: [Valkey's fresh full-graph startup test](valkey-full7-startup.md) verified cache readiness and its ACL under revised ordering, not recovery of the entire graph.

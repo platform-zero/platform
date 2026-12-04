@@ -38,64 +38,6 @@ class CanonicalMatrixAdmissionTest(unittest.TestCase):
                 NATIVE.inspect('q-abcdef123456-canonical-release-v2', 'synapse', canonical=True)
             self.assertEqual(native.call_args.args[0][:len(NATIVE.CANONICAL_PODMAN)], NATIVE.CANONICAL_PODMAN)
 
-    def test_canonical_case_rejects_foreign_urls_and_assertions_before_effects(self):
-        generation = 'q-abcdef123456'
-        key = ('synapse', 'HEADLESS', 'NATIVE')
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            root.chmod(0o700)
-            original_generation = 'q-fedcba654321'
-            volumes = [{'id': volume} for volume in ('synapse', 'postgres', 'caddy-data', 'caddy-config')]
-            manifest = root / 'manifest.json'
-            NATIVE.save(manifest, {'name': generation + '-v2', 'volumes': volumes})
-            original = root / 'original-manifest.json'
-            source_name = original_generation + '-v2'
-            graph = {'indexSha256': 'a' * 64, 'manifestSha256': 'b' * 64}
-            resources = {f'fragments/v3/canonical/r9/{kind}.yaml': graph[kind + 'Sha256']
-                         for kind in ('index', 'manifest')}
-            resources.update({f'fragments/v3/{fragment}/fragment.yaml': 'c' * 64 for fragment in
-                              ('matrix-authentication-service/r3', 'livekit/r1')})
-            NATIVE.save(original, {'name': source_name, 'volumes': volumes, 'store': 'CANONICAL_V2',
-                                  'fragmentBinding': dict(recipe='canonical-shared-core-v3', phase='INSTALL',
-                                                          resources=resources)})
-            request = {'schemaVersion': 1, 'artifactDirectory': directory,
-                       'invocation': {'serviceId': key[0], 'surface': key[1], 'variant': key[2],
-                                      'journey': 'workflow', 'binding': {'phase': 'RESTORE', 'generationId': generation},
-                                      'invocationId': 'case-' + 'a' * 36,
-                                      'requiredAssertions': sorted(NATIVE.ASSERTIONS[key] | NATIVE.RESTORE)},
-                       'context': {'canonicalRecipe': 'canonical-shared-core-v3', 'selectedR9Graph': graph,
-                                   'originalSourceManifestFile': str(original),
-                                   'manifest': {'path': str(manifest), 'sha256': NATIVE.digest(manifest)}},
-                       'url': 'https://matrix.datamancy.net/', 'sourceOracle': {
-                           'sourceDeployment': source_name, 'sourceGenerationId': original_generation,
-                           'sourceRecipeSha256': NATIVE.digest(original), 'sourceStore': 'CANONICAL_V2'}}
-            result = root / 'result.json'
-            with patch.object(NATIVE, 'canonical_topology', side_effect=RuntimeError('reached native boundary')) as topology, \
-                 patch.object(NATIVE, 'private_file', wraps=NATIVE.private_file) as read:
-                with self.assertRaisesRegex(RuntimeError, 'reached native boundary'):
-                    NATIVE.execute(request, result)
-                topology.assert_called_once()
-                self.assertEqual([call.args for call in read.call_args_list], [(str(manifest),), (str(original),)])
-                topology.reset_mock(); read.reset_mock()
-                with self.assertRaises(ValueError):
-                    NATIVE.execute(dict(request, url='https://matrix.private.invalid/'), result)
-                request['invocation']['requiredAssertions'] = ['client-workflow']
-                with self.assertRaises(ValueError):
-                    NATIVE.execute(request, result)
-                topology.assert_not_called()
-                read.assert_not_called()
-                self.assertFalse(result.exists())
-
-    def test_legacy_cannot_be_relabelled_canonical_without_source_context(self):
-        request = {'schemaVersion': 1, 'context': {}, 'url': 'https://matrix.datamancy.net/',
-                   'sourceOracle': None,
-                   'invocation': {'serviceId': 'synapse', 'surface': 'HEADLESS',
-                                  'variant': 'NATIVE', 'journey': 'workflow',
-                                  'binding': {'phase': 'INSTALL', 'generationId': 'q-abcdef123456'},
-                                  'invocationId': 'case-' + 'a' * 36,
-                                  'requiredAssertions': sorted(NATIVE.ASSERTIONS[('synapse', 'HEADLESS', 'NATIVE')])}}
-        with self.assertRaises(ValueError):
-            NATIVE.execute(request, Path('/nonexistent/result.json'))
 
     def test_missing_original_source_container_is_not_retirement_authority(self):
         generation, old_generation = 'q-abcdef123456', 'q-fedcba654321'

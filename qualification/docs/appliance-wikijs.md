@@ -1,5 +1,7 @@
 # Wiki.js handbook browser case — implementation and limits
 
+> **Historical record (through `c4326ad`).** The UI cases and commands below are retired. For current checks, see [the qualification README](../README.md).
+
 **Qualification requires an uninterrupted appliance invocation and independent receipt review.** The case is declared in the v2 manifest's `applianceCases` section and dispatched by the existing scoped browser gate. It does not enter the historical whole-trial activation suite. The checked-in Playwright phase body is `runners/guest_wikijs_phase.cjs`. Separate modules handle stock login forms, durable one-use intents, and wiki content. They do not start a VM, accept a site URL or take operator credentials.
 
 - On INSTALL only, A first creates a neutral home page using the stock visual editor under its own `home` intent. No search hint, procedure link, title or excerpt is on that page. On all boots A checks the original home text and absence of links; later phases cannot create it.

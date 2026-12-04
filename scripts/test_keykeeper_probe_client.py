@@ -23,7 +23,7 @@ class KeykeeperClientTest(unittest.TestCase):
 
     def test_optimized_entrypoint_and_library_refuse_before_effects(self):
         scripts = Path(__file__).parent
-        for command in ([sys.executable, '-O', str(scripts / 'test-private-keykeeper.py'), '--help'], [sys.executable, '-O', '-c', 'import keykeeper_probe_client']):
+        for command in ([sys.executable, '-O', '-c', 'import keykeeper_probe_client'],):
             result = subprocess.run(command, capture_output=True, text=True, env={**os.environ, 'PYTHONPATH': str(scripts)})
             self.assertNotEqual(0, result.returncode)
             self.assertIn('Optimized Python', result.stderr)

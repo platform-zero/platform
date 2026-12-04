@@ -1,6 +1,6 @@
 # NTFY1: source candidate for the shipped private reader
 
-**Integrated as source, not live-qualified.** The compiler, guest helper packaging, roster, mail bootstrap, manifest-selected adapter, Kotlin gate and private lifecycle now use the implementation directly. No eligible image is pinned. Owner disposition `684dc8c`, integration base `9933c23ed702bfff19770dc1cfa15dae3a105f93`. No stock SPA claim. No changes to existing sites, runtime seeds, upstream graph, shared live dispatch or default owner notice choices.
+**Historical implementation record (`c4326ad`), not live qualification.** The browser adapter and its tests described below have since been removed. The reproduction script now checks only the native guest sources and fixtures. The compiler, guest helper packaging, roster, mail bootstrap, manifest-selected adapter, Kotlin gate and private lifecycle now use the implementation directly. No eligible image is pinned. Owner disposition `684dc8c`, integration base `9933c23ed702bfff19770dc1cfa15dae3a105f93`. No stock SPA claim. No changes to existing sites, runtime seeds, upstream graph, shared live dispatch or default owner notice choices.
 
 ## Reproduce the review
 
@@ -10,7 +10,7 @@ From the consolidated checkout, as the unprivileged local owner:
 bash qualification/proposals/ntfy/check-candidate.sh
 ```
 
-The script exports **committed HEAD** to a new private directory outside git and tests the actual implementation in `image/guest/` and `qualification/runners/`. No production source is patched or substituted. The original guest and host diffs remain available in history at `5682361`. `browser.diff` against `38801f0` is historical and already included in the current lane files; **do not apply it again**. Test helpers are copied into the temporary tree only, never packaged. Requirements: Linux user/mount/network namespaces, subordinate UID/GID mapping, bash, Python stdlib (including SQLite), Node, git and patch. Scratch and the control-only credential files are discarded. No service, image builder, compiler build, browser or VM is executed.
+The script exports **committed HEAD** to a new private directory outside git and tests the native guest implementation. No production source is patched or substituted. The original guest and host diffs remain available in history at `5682361`. `browser.diff` against `38801f0` is historical; the native checks neither apply nor test it. Test helpers are copied into the temporary tree only, never packaged. Requirements: Linux user/mount/network namespaces, subordinate UID/GID mapping, bash, Python stdlib (including SQLite) and Git. Scratch and the control-only credential files are discarded. No service, image builder, compiler build, browser or VM is executed.
 
 ## Source path and authorities
 

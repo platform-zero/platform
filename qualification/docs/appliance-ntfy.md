@@ -1,5 +1,7 @@
 # ntfy appliance browser candidate: Private notifications
 
+> **Historical record (through `c4326ad`).** The UI cases and commands below are retired. For current checks, see [the qualification README](../README.md).
+
 `ntfy--workflow--web--browser` targets the shipped GROUP-protected **Private notifications → Read cached messages** interface (`CanonicalFreshNtfySource.browserPage/browserScript`, served by `GuestIngressInputs.ntfy`). It is not the upstream Subscribe SPA. The separate stock compatibility finding at `8305081` is unchanged; see the [handoff](../coordination/handoff-ntfy.md). This is lane code and offline control evidence, **not** admitted appliance results.
 
 ## What the witness would require

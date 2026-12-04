@@ -1,5 +1,7 @@
 # Running the first appliance-backed Playwright case
 
+> **Historical record (through `c4326ad`).** The UI cases and commands below are retired. For current checks, see [the qualification README](../README.md).
+
 `keycloak--workflow--web--browser` is selectable in the v2 executor for the **local Debian appliance**. This is a scoped two-phase invocation, not a C1 generation, historical QClient, or a whole-trial/activation receipt. The existing `execute-qualified` and portable OpenBao gates are unchanged. The same command also admits the [SearXNG browser case](appliance-searxng.md) with a separate search oracle. The other 24 browser cases are not admitted.
 
 The selector reads the actual `cases/manifest.json` row, checks its two assertion sets against `CompletionRequirements`, and invokes its declared `scripts/qualified-runner.py` and `runners/keycloak-browser.py`. The shared runner rechecks the manifest and selected executable/helper hashes. The adapter uses the pinned host VM transport and strictly selects the stock Personal Info DOM plus separate anonymous-context denial. A redirect, token, UserInfo response or basic Keycloak lifecycle record cannot satisfy the case. It does not capture the screen. `auth.datamancy.net` is the manifest selector, **not** a destination: only `https://auth.p0.home.arpa/` with the commissioned `labowner` is used. Other case keys, weaker phases, alternate issuer/owner inputs and arbitrary runner commands are not accepted.

@@ -1,5 +1,7 @@
 # Persistent application integration and encrypted Forgejo restore
 
+> Historical host results. The browser launchers below are retired; for current VM checks see [qualification](../qualification/README.md).
+
 This extends [the private Kotlin runtime](private-runtime.md). It is actual execution against downloaded, pinned images, **not a full-stack release or independent acceptance approval**. Public ports, external mail, federation and outward posting remain disabled.
 
 ## Applications now running

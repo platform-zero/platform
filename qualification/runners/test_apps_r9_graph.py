@@ -22,7 +22,6 @@ def adapter(name):
 class SelectedR9GraphTest(unittest.TestCase):
     def setUp(self):
         self.matrix = adapter('matrix_qualified.py')
-        self.android = adapter('matrix_android_qualified.py')
         self.generation = 'q-abcdef012345'
         self.graph = {'indexSha256': 'a' * 64, 'manifestSha256': 'b' * 64}
         self.manifest = {'name': self.generation + '-v2', 'store': 'CANONICAL_V2',
@@ -69,20 +68,6 @@ class SelectedR9GraphTest(unittest.TestCase):
         self.assertIn("receipt_file.parent == Path(context['artifactDirectory'])", source)
         self.assertNotIn("proof_file.parent == Path(context['manifest']['path']).parent", source)
         self.assertNotIn("receipt_file.parent == Path(context['manifest']['path']).parent", source)
-
-    def test_android_checks_same_pinned_target_not_historical_alias(self):
-        raw = json.dumps(self.manifest).encode()
-        context = dict(self.context, manifest={'path': '/protected/manifest.json',
-            'sha256': self.android.sha(raw)})
-        with patch.object(self.android, 'private', return_value=raw):
-            self.assertEqual(self.android.selected_r9_member(context, self.generation, 'INSTALL'),
-                             self.generation + '-v2')
-            with self.assertRaises(ValueError):
-                self.android.selected_r9_member(context, self.generation, 'RESTORE')
-            wrong = dict(context, selectedR9Graph={'indexSha256': 'e' * 64,
-                                                    'manifestSha256': 'b' * 64})
-            with self.assertRaises(ValueError):
-                self.android.selected_r9_member(wrong, self.generation, 'INSTALL')
 
 
 if __name__ == '__main__':

@@ -2005,49 +2005,6 @@ internal class GenerationRuntime(private val base: Path, private val runtimeBase
             qualifiedClientFinalInventory(buildId)
         }
     }
-    /** Separately authorized, fixed-image engineering only. No qualification input, candidate,
-     * service or case controller is created/reopened by this operation. */
-    fun qualificationClientOfflineDiagnostic(id: String, mode: String): JsonObject = mutating {
-        val owner = UnixSystem()
-        require(base == BASE && runtimeBase == PrivateDeployment.BASE && owner.uid == 1000L && owner.gid == 1000L)
-        val diagnostic = QualificationClientOfflineDiagnostic.Companion
-        diagnostic.admit(id, mode, java.time.Instant.now())
-        val (q07, specs) = load(Q07PartialInstalledUnitTerminal.generation,
-            GenerationFreshRetainedSuccessorSource.q07BundleSha256, checkLiveInputs = false)
-        require(specs.size == 1 && q07.ownership != null)
-        PrivateDeployment.withOrderedNativeLocks(listOf(specs.single().name), runtimeBase) {
-            require(load(q07.request.id, GenerationFreshRetainedSuccessorSource.q07BundleSha256,
-                checkLiveInputs = false).first == q07)
-            Q07AfterQ74ReloadReadback.verifyLive(q07, GenerationFreshRetainedSuccessorSource.currentPin)
-            fun floors(): GenerationCapacity {
-                diagnostic.admit(id, mode, java.time.Instant.now())
-                val measured = capacity(RuntimeStore.CANONICAL_V2)
-                require(measured.availableMemoryMiB >= 16384 + diagnostic.RAM_MIB &&
-                    measured.usableDiskMiB >= 10240 + diagnostic.DISK_MIB) { "Offline diagnostic headroom unavailable" }
-                RuntimeLockBudget.requireAvailable(measured.availableRuntimeLocks, workers = 2)
-                return measured
-            }
-            floors()
-            val operation = base.resolve("qualification-client-builds").resolve(diagnostic.BUILD)
-            val inventoryPath = operation.resolve("final-inventory.json")
-            val raw = ReleasePrivateFiles.read(inventoryPath, 65536)
-            require(ReleaseLocks.sha256(raw) == diagnostic.INVENTORY)
-            val result = qualifiedClientFinalInventory(diagnostic.BUILD)
-            require(result.inventory == ActivationInput(inventoryPath.toString(), diagnostic.INVENTORY) &&
-                result.buildResult.sha256 == diagnostic.BUILD_RESULT)
-            val image = json.decodeFromString<AcquiredInventory>(raw.decodeToString(throwOnInvalidSequence = true)).images.single()
-            val request = json.decodeFromString<QualificationClientBuildRequest>(
-                ReleasePrivateFiles.read(operation.resolve("request.json"), 65536).decodeToString(throwOnInvalidSequence = true))
-            val group = diagnostic.deviceGroup()
-            require(owner.groups.contains(group.toLong())) { "Original owner lacks the scoped KVM device group" }
-            val network = Files.readSymbolicLink(Path.of("/proc/self/ns/net")).toString()
-            val root = base.resolve("qualification-client-offline-diagnostics")
-            if (!Files.exists(root, NOFOLLOW_LINKS)) diagnostic.folder(base, root.fileName.toString())
-            val transport = PrivateRootfulCommands(575, RuntimeStore.CANONICAL_V2)
-            QualificationClientOfflineDiagnostic(transport::runWithRetainedStderr, ::floors, network, group)
-                .run(root, id, mode, image, request.toolPins)
-        }
-    }
     /** Effectful image build is ONE use only. RSS/generation/q07 native cohort stays held
      * from fresh persisted CURRENT verification through the final native command and
      * semantic readback. No old disposition is a build ACK; no missing source is invented. */

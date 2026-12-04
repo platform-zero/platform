@@ -1,9 +1,0 @@
-[Unit]
-Description=Reconcile the private four-suite qualification board
-[Timer]
-OnActiveSec=2min
-OnUnitInactiveSec=2min
-AccuracySec=10s
-Unit=p0-pw-watch.service
-[Install]
-WantedBy=timers.target

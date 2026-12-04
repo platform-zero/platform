@@ -79,6 +79,12 @@ internal object QualificationExecutionPolicy {
         else -> null
     }
     fun mode(case: FunctionalCase): QualificationMode {
+        require(case.surface == Surface.HEADLESS && case.variant == CaseVariant.NATIVE) { "Only native cases remain" }
+        return recordedMode(case)
+    }
+
+    /** Decode an original receipt, including retired client modes, without authorizing execution. */
+    fun recordedMode(case: FunctionalCase): QualificationMode {
         require(case.runner == "scripts/qualified-runner.py" && case.adapter != null && case.serviceId in known &&
             case.journeyKey() in CompletionRequirements.current().journeys.map { it.key }.toSet()) {
             "Unknown qualified service or journey"

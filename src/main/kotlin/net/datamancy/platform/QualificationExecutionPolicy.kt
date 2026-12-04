@@ -153,6 +153,13 @@ internal object QualificationExecutionPolicy {
     }
     fun select(manifestBytes: ByteArray, service: String, surface: String, variant: String,
         journey: String): QualificationExecutionMode {
+        require(surface == "HEADLESS" && variant == "NATIVE") { "Only native cases remain" }
+        return recordedMode(manifestBytes, service, surface, variant, journey)
+    }
+
+    /** Historical receipts bind the mode and exact original declaration. Not launch authority. */
+    fun recordedMode(manifestBytes: ByteArray, service: String, surface: String, variant: String,
+        journey: String): QualificationExecutionMode {
         require(manifestBytes.size in 1..4194304 && service in native && journey.matches(Regex("[a-z][a-z0-9-]{0,95}")))
         val manifest = Json { ignoreUnknownKeys = false }.parseToJsonElement(
             manifestBytes.decodeToString(throwOnInvalidSequence = true)).jsonObject

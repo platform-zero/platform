@@ -190,47 +190,6 @@ object QualifiedCaseExecutor {
     private fun definitionHash(inventoryBytes: ByteArray, manifestBytes: ByteArray, runners: Map<String, String>, schema: Int) =
         hash(definitionBytes(inventoryBytes, manifestBytes, runners, schema))
 
-    /** Select the existing v2 runner/adapter and bind its exact files. This scoped local appliance case
-     * neither consumes a historical generation nor writes an activation/whole-phase result. */
-    internal fun applianceBrowserCommand(manifestPath: Path, key: String, checkOnly: Boolean, args: List<String>): List<String> {
-        require(args.size == 8)
-        val ownerOnly = args[6] == "-"
-        val filesV4 = key == "seafile--workflow--web--browser"
-        require(key !in setOf("sogo--workflow--web--browser",
-            "prometheus--workflow--web--browser", "grafana--workflow--web--browser", "qbittorrent--workflow--web--browser", "erpnext--workflow--web--browser", "matrix-authentication-service--workflow--web--browser", "element--workflow--web--browser") || checkOnly) {
-            "Scoped browser live admission held"
-        }
-        require((!filesV4 || ownerOnly) && (!ownerOnly || filesV4 || key in
-            setOf("keycloak--workflow--web--browser", "searxng--workflow--web--browser", "wikijs--workflow--web--browser")))
-        val policyFlag = when {
-            checkOnly -> "--no-effects"
-            filesV4 -> "--fresh-seafile-v4-no-notices"
-            ownerOnly -> "--no-product-notices"
-            key == "alertmanager--workflow--web--browser" -> "--use-original-alertmanager1-policy"
-            key == "ntfy--workflow--web--browser" -> "--use-original-ntfy1-policy"
-            key == "forgejo--workflow--web--browser" -> "--use-original-forgejo1-policy"
-            else -> "--accept-disposable-qbt-notice"
-        }
-        require(args.last() == policyFlag)
-        val manifest = manifestPath.toAbsolutePath().normalize()
-        val root = manifest.parent.parent
-        require(manifest == root.resolve("cases/manifest.json") && manifest.toRealPath() == manifest &&
-            Files.size(manifest) in 1..4194304)
-        val bytes = Files.readAllBytes(manifest)
-        val case = Coverage.applianceBrowser(json.decodeFromString<CoverageManifest>(bytes.decodeToString(throwOnInvalidSequence = true)), key)
-        require(Coverage.helperGaps(case, root).isEmpty())
-        val pins = case.executableFiles().sorted().joinToString("") { name ->
-            require(name.matches(Regex("(?:cases|scripts|runners)/[a-zA-Z0-9._-]+")))
-            val path = root.resolve(name)
-            require(path.toRealPath() == path && Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.size(path) in 1..16777216 &&
-                (name !in listOf(case.runner, case.adapter) || Files.isExecutable(path)))
-            "$name\t${fileHash(path)}\n"
-        }
-        return listOf("/usr/bin/python3", "-IB", root.resolve(case.runner).toString(),
-            if (checkOnly) "--check-appliance-browser" else "--execute-appliance-browser", key,
-            hash(bytes), hash(pins.toByteArray())) + args
-    }
-
     /** Raw existing definition-hash preimage, never a second policy or authority token. */
     internal fun definitionSidecarBytes(inventoryBytes: ByteArray, manifestBytes: ByteArray,
         runners: Map<String, String>, schema: Int): ByteArray =
@@ -637,7 +596,7 @@ object QualifiedCaseExecutor {
             val gate = json.decodeFromString<ControlCaseGate>(Files.readString(gateFile))
             val closure = json.decodeFromString<ControlCaseFenced>(Files.readString(closureFile))
             require(gate.schemaVersion == 2 && gate.invocationId == prior.invocation.invocationId &&
-                gate.mode == QualificationExecutionPolicy.mode(predecessor).name &&
+                gate.mode == QualificationExecutionPolicy.recordedMode(predecessor).name &&
                 (gate.client == null) == (gate.mode == QualificationMode.HOST_NATIVE.name) &&
                 (gate.mode != QualificationMode.QCLIENT_RUNNER.name || gate.ingress != null) &&
                 gate.caseIntentSha256 == fileHash(intent) && gate.contextSha256 == fileHash(context) &&
@@ -1140,8 +1099,7 @@ object QualifiedCaseExecutor {
                 val builder = ProcessBuilder(runner.toString()).directory(suiteRoot.toFile())
                     .redirectErrorStream(true)
                 builder.environment().clear()
-                builder.environment().putAll(ambientEnvironment.filterKeys { it in setOf("JAVA_HOME",
-                    "PLAYWRIGHT_BROWSERS_PATH", "ANDROID_HOME", "ANDROID_AVD_HOME") })
+                ambientEnvironment["JAVA_HOME"]?.let { builder.environment()["JAVA_HOME"] = it }
                 builder.environment().putAll(mapOf("PATH" to "/usr/bin:/bin", "HOME" to dir.resolve("home").toString(),
                     "TMPDIR" to dir.resolve("tmp").toString(), "XDG_RUNTIME_DIR" to dir.resolve("runtime").toString(),
                     "XDG_CONFIG_HOME" to dir.resolve("home/.config").toString(),

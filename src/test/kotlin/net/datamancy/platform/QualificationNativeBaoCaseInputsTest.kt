@@ -245,9 +245,7 @@ class QualificationNativeBaoCaseInputsTest {
     }
 
     @Test fun cliInstall() { Fixture(web = false, restore = false).apply { pythonReader(project()) } }
-    @Test fun uiInstall() { Fixture(web = true, restore = false).apply { pythonReader(project()) } }
     @Test fun cliRestore() { Fixture(web = false, restore = true).apply { newRestoreEvidence(); pythonReader(project()) } }
-    @Test fun uiRestore() { Fixture(web = true, restore = true).apply { newRestoreEvidence(); pythonReader(project()) } }
 
     @Test fun parityInstallUsesOnlyFixedScopedInputs() {
         Fixture(false, false).apply {
@@ -295,7 +293,7 @@ class QualificationNativeBaoCaseInputsTest {
     @Test fun wrongRuntimeRejected() = refused { emit(receipt.copy(runtimeFingerprint = "f".repeat(64))) }
     @Test fun wrongPhaseRejected() = refused { emit(receipt.copy(phase = "RESTORE")) }
     @Test fun wrongRoleRejected() = refused { emit(receipt.copy(role = "wrong-role")) }
-    @Test fun wrongSurfaceRejected() = refused { emit(receipt.copy(evidenceKey = selection(true).key)) }
+    @Test fun wrongSurfaceRejected() = refused { emit(receipt.copy(evidenceKey = "keykeeper--workflow--web--browser")) }
     @Test fun equalSubjectsRejected() = refused { emit(receipt.copy(outsider = receipt.outsider.copy(subject = receipt.member.subject))) }
     @Test fun mergedEntitiesRejected() = refused { emit(receipt.copy(outsider = receipt.outsider.copy(entityId = receipt.member.entityId))) }
     @Test fun wrongApplicationGroupRejected() = refused { emit(receipt.copy(applicationGroup = "foreign-role")) }

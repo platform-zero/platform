@@ -55,22 +55,15 @@ class RunnerInputsTest {
         } finally { Files.walk(root).use { it.sorted(Comparator.reverseOrder()).forEach(Files::delete) } }
     }
 
-    @Test fun `registered manifest matches compiled requirements but absent official pins remain real gaps`() {
+    @Test fun `native manifest retains its requirements without passing retired full qualification`() {
         val manifest = Coverage.manifest(Path.of("cases/manifest.json"))
         val inventory = Coverage.inventory(Path.of("../graph/resources/products.json"))
         assertEquals(57, manifest.targets.size)
-        assertEquals(107, manifest.cases.size)
-        assertTrue(CompletionRequirements.gaps(inventory, manifest).isEmpty())
-        assertTrue(manifest.cases.all { it.adapter != null && "cases/official-clients.json" in it.runnerFiles })
-        assertTrue(manifest.cases.filter { it.surface == Surface.ANDROID }.all { "cases/android-apps.json" in it.runnerFiles })
-        // No count or declared path is a native pass. Other owners supply actual executable adapters.
-        val realGaps = Coverage.gaps(inventory, manifest, Path.of("."))
-        // Exact official-release APK/certificate is catalog-pinned; this still grants
-        // no API34/API36 INSTALL/RESTORE execution or qualified phase credit.
-        assertFalse("official Android APK pin missing or ambiguous: donetick" in realGaps)
-        // Publisher-HTTPS APK/signature/package bytes are now candidate-pinned; this
-        // inventory check is not evidence that either emulator or journey passed.
-        assertFalse("official Android APK pin missing or ambiguous: onlyoffice" in realGaps)
+        assertEquals(57, manifest.cases.size)
+        assertTrue(manifest.applianceCases.isEmpty())
+        assertTrue(manifest.cases.all { it.surface == Surface.HEADLESS && it.variant == CaseVariant.NATIVE })
+        assertEquals(emptyList(), Coverage.installedSourceGaps(inventory, manifest, Path.of(".")))
+        assertTrue(CompletionRequirements.gaps(inventory, manifest).any { it.startsWith("missing required journey:") })
         val temporary = Files.createTempDirectory("client-review-unit-")
         try {
             Files.createDirectory(temporary.resolve("cases"))

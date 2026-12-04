@@ -20,8 +20,12 @@ class ReceiptIndex(unittest.TestCase):
             file.write_bytes(data);file.chmod(0o600)
             return R['sha'](data)
         service='searxng' if search else 'keycloak';key=service+'--workflow--web--browser'
-        manifest=(R['SUITE']/'cases/manifest.json').read_bytes()
-        row,=[r for r in json.loads(manifest)['cases'] if r['serviceId']==service and r['variant']=='BROWSER']
+        row = dict(serviceId=service, journey='workflow', surface='WEB', variant='BROWSER',
+                  assertions=['original'], restoreAssertions=['restored-original'])
+        manifest = json.dumps({'cases': [row]}).encode()
+        manifest_file = root/'synthetic-manifest.json'
+        manifest_file.write_bytes(manifest)
+        self.index = lambda case, image: R['index'](case, image, manifest_file)
         case=put('case-intent.json',dict(case=key,mode='scoped-appliance-browser',imageSha256=IMAGE,
             recoveryKeyProvisioning='first-start-v1',manifestSha256=R['sha'](manifest),sourceClosureSha256='2'*64,
             invocationId=SITE,policySha256='3'*64))
@@ -57,29 +61,29 @@ class ReceiptIndex(unittest.TestCase):
     def test_both_browser_scopes_produce_only_an_index(self):
         for search in (False,True):
             root,_=self.fixture(search)
-            out=R['index'](root,IMAGE)
+            out=self.index(root,IMAGE)
             self.assertEqual(out['kind'],'receipt-index-only')
             self.assertTrue(out['independentDiskAndImageReviewRequired'])
             self.assertEqual(set(out['phases']),{'install','reboot','restore'})
             self.assertNotIn('age1',json.dumps(out))
-            with self.assertRaises(ValueError):R['index'](root,'9'*64)
+            with self.assertRaises(ValueError):self.index(root,'9'*64)
 
     def test_wrong_recovery_notes_and_stopped_case_are_refused(self):
         root,put=self.fixture()
         file='vm/restore/verified.json'; note=json.loads((root/file).read_bytes())
         put(file,dict(note,policyInjected=True))
-        with self.assertRaisesRegex(ValueError,'missing phase checks'):R['index'](root,IMAGE)
+        with self.assertRaisesRegex(ValueError,'missing phase checks'):self.index(root,IMAGE)
         put(file,note);put('stopped.json',{'stop':'model'})
-        with self.assertRaisesRegex(ValueError,'owner-only case'):R['index'](root,IMAGE)
+        with self.assertRaisesRegex(ValueError,'owner-only case'):self.index(root,IMAGE)
 
     def test_changed_witness_or_symlink_cannot_count(self):
         root,put=self.fixture(True)
         witness='vm/searxng/reboot.result.json'
         put(witness,{'replacement':'model'})
-        with self.assertRaisesRegex(ValueError,'differs'):R['index'](root,IMAGE)
+        with self.assertRaisesRegex(ValueError,'differs'):self.index(root,IMAGE)
         (root/witness).unlink()
         (root/witness).symlink_to(root/'vm/searxng/install.result.json')
-        with self.assertRaisesRegex(ValueError,'noncanonical'):R['index'](root,IMAGE)
+        with self.assertRaisesRegex(ValueError,'noncanonical'):self.index(root,IMAGE)
 
 
 if __name__ == '__main__':

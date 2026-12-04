@@ -484,32 +484,6 @@ def child_env(home):
             'XDG_CONFIG_HOME': str(home), 'XDG_CACHE_HOME': str(home)}
 
 
-class Browser:
-    def __init__(self, driver, cfg, env, issuer=ISSUER):
-        self.issuer = issuer
-        self.browser = driver.chromium.launch(executable_path=tool(cfg), headless=True, env=env,
-                                             args=['--no-proxy-server'])
-
-    @contextmanager
-    def page(self, callback=UI_CALLBACK):
-        context = self.browser.new_context(ignore_https_errors=False, service_workers='block', accept_downloads=False)
-        try:
-            def route(request_route):
-                url = urlsplit(request_route.request.url)
-                if ((url.scheme, url.netloc) in {('https', 'bao:8200'), tuple_url(self.issuer)[:2]} or
-                        callback == CLI_CALLBACK and tuple_url(url.geturl()) == tuple_url(CLI_CALLBACK)):
-                    request_route.continue_()
-                else:
-                    request_route.abort()
-            context.route('**/*', route)
-            yield context.new_page()
-        finally:
-            context.close()
-
-    def close(self):
-        self.browser.close()
-
-
 def idp_signin(page, actor, callback, issuer=ISSUER):
     state = check_authorization(page.url, callback, issuer)
     username, passwd, otp = actor
@@ -824,49 +798,3 @@ def workflow(request, surface, api, browser, cli, restore, record):
             'sourceBundleSha256': cfg['bundle']['sha256'], 'clusterId': cluster_id, 'path': record,
             'version': version, 'valueSha256': digest, 'grantSha256': grant_hash, 'callersSha256': callers,
             'identitySha256': identity}
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--request', required=True, type=Path)
-    parser.add_argument('--result', required=True, type=Path)
-    args = parser.parse_args()
-    try:
-        need(__debug__)
-        os.umask(0o077)
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        raw = read(args.request)
-        request = json.loads(raw)
-        root = Path(request['artifactDirectory'])
-        need(root.is_absolute() and root.resolve() == root and root.stat().st_uid == os.getuid() and
-             stat.S_IMODE(root.stat().st_mode) == 0o700 and args.result.parent == root and not args.result.exists())
-        invocation = request['invocation']['invocationId']
-        surface = request['invocation']['surface']
-        need(surface in {'HEADLESS', 'WEB'})
-        attempt = root / 'native-bao-attempt.json'
-        save(attempt, {'invocationId': invocation, 'requestSha256': sha(raw)})
-        cfg = request['context']
-        with quiet():
-            restore, record = admission(request, surface)
-            api = Bao(cfg['endpoint'])
-            # Disposable in-memory browser profile and CLI home. Browser state is never an artifact.
-            with tempfile.TemporaryDirectory(prefix='acceptance-bao-', dir='/dev/shm') as home:
-                # Strip debug/tracing/proxy/keylog and ambient credentials before driver launch.
-                os.environ.clear()
-                os.environ.update(child_env(home))
-                from playwright.sync_api import sync_playwright
-                with sync_playwright() as driver:
-                    browser = Browser(driver, cfg['browserTool'], child_env(home), selected_issuer(request, ISSUER))
-                    try:
-                        cli = Cli(cfg['baoTool'], Path(home), api) if surface == 'HEADLESS' else None
-                        oracle = workflow(request, surface, api, browser, cli, restore, record)
-                    finally:
-                        browser.close()
-        proof = root / 'native-bao-observations.json'
-        save(proof, {'invocationId': invocation, 'surface': surface, 'baoApi': api.calls})
-        save(args.result, {'schemaVersion': 1, 'invocationId': invocation,
-                           'assertions': dict.fromkeys(sorted(assertions(surface, restore)), True), 'oracle': oracle,
-                           'artifacts': {path.name: sha(read(path)) for path in (attempt, proof)}})
-    except (Exception, KeyboardInterrupt):
-        print('Native Bao journey refused or uncertain; retain intent and do not replay writes.', file=sys.stderr)
-        raise SystemExit(1) from None

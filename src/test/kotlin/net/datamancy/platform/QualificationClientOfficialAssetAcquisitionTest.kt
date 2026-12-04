@@ -99,58 +99,6 @@ class QualificationClientOfficialAssetAcquisitionTest {
         assertFalse(QualificationOfficialAcquisitionRequest(id=id,selectionSha256=full)
             .copyFromNamedSuccessfulPredecessors)
     }
-    @Test fun `actual AVD generated userdata is bounded transient not selected or arbitrary copy`() {
-        val actor=QualificationClientOfficialAssetAcquisition(QualificationOfficialTransport {
-            error("AVD output tree test must not GET") },{})
-        val avd=root()
-        val names=listOf("p0v3-api34","p0v3-api34-reader","p0v3-api36","p0v3-api36-reader")
-        for(name in names) {
-            val directory=avd.resolve("$name.avd")
-            Files.createDirectory(directory)
-            Files.setPosixFilePermissions(directory,PosixFilePermissions.fromString("rwx------"))
-            for(path in listOf(avd.resolve("$name.ini"),directory.resolve("config.ini"))) {
-                Files.write(path,"genuine-test-only\n".encodeToByteArray())
-                Files.setPosixFilePermissions(path,PosixFilePermissions.fromString("rw-------"))
-            }
-            if(name.startsWith("p0v3-api34")) {
-                val userdata=directory.resolve("userdata.img")
-                Files.write(userdata,ByteArray(1048576))
-                Files.setPosixFilePermissions(userdata,PosixFilePermissions.fromString("rw-r--r--"))
-            }
-        }
-        val transient=actor.measuredUnselectedAvdOutputs(avd,names)
-        assertEquals(2,transient.size)
-        assertTrue(transient.all { it.toString().contains("AVDMANAGER_TRANSIENT_UNSELECTED_NOT_IMAGE_COPY") })
-        val foreign=avd.resolve("p0v3-api36.avd/userdata.img")
-        Files.write(foreign,byteArrayOf(1))
-        assertFails { actor.measuredUnselectedAvdOutputs(avd,names) }
-    }
-    @Test fun `networkless avd child has only staged Android JVM and XDG homes`() {
-        val actor=QualificationClientOfficialAssetAcquisition(QualificationOfficialTransport {
-            error("Pure child-environment test must never GET") },{})
-        val staging=Path.of("/tmp/qca-source-test/avd-generation")
-        val context=Path.of("/tmp/qca-source-test/context")
-        val homes=actor.isolatedAvdEnvironment(context,staging.resolve("sdk"),
-            staging.resolve("avd"),staging.resolve("home"),staging.resolve("tmp"))
-        assertEquals(15,homes.size)
-        for(key in listOf("HOME","ANDROID_USER_HOME","ANDROID_EMULATOR_HOME",
-                "XDG_CONFIG_HOME",
-                "XDG_CACHE_HOME","XDG_DATA_HOME"))
-            assertEquals(staging.resolve("home").toString(),homes.getValue(key))
-        assertEquals(staging.resolve("avd").toString(),homes.getValue("ANDROID_AVD_HOME"))
-        for(key in listOf("TMP","TEMP","TMPDIR"))
-            assertEquals(staging.resolve("tmp").toString(),homes.getValue(key))
-        assertEquals("-Duser.home=${staging.resolve("home")} -Djava.io.tmpdir=${staging.resolve("tmp")}",
-            homes.getValue("JAVA_TOOL_OPTIONS"))
-        assertEquals(staging.resolve("sdk").toString(),homes.getValue("ANDROID_SDK_ROOT"))
-        assertEquals(homes.getValue("ANDROID_SDK_ROOT"),homes.getValue("ANDROID_HOME"))
-        assertEquals(context.resolve("assets/qualified-tools").toString(),homes.getValue("JAVA_HOME"))
-        assertFalse(homes.values.any { it.contains("/root") } ||
-            homes.keys.any { it.contains("PROXY") || it.contains("CREDENTIAL") } ||
-            listOf("ANDROID_PREFS_ROOT","ANDROID_SDK_HOME").any { it in homes })
-        assertFails { actor.isolatedAvdEnvironment(context,Path.of("/root/sdk"),
-            staging.resolve("avd"),staging.resolve("home"),staging.resolve("tmp")) }
-    }
     @Test fun `approved Chromium CDN redirect is only exact reviewed HTTPS host path without query`() {
         val original=URI.create("https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1187/chromium-linux.zip")
         val approved=URI.create("https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/chromium/1187/chromium-linux.zip")

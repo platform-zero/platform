@@ -28,7 +28,7 @@ def sibling(name):
 
 
 _a08 = sibling('a08_collaboration.py')
-_web = sibling('onlyoffice-browser.py')
+_web = sibling('onlyoffice_source.py')
 _seafile = sibling('seafile-native.py')
 _native_control = sibling('native_control.py')
 

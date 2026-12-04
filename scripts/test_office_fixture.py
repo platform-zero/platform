@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 import zipfile
 
-spec=importlib.util.spec_from_file_location('office_probe',Path(__file__).with_name('test-private-office.py'))
+spec=importlib.util.spec_from_file_location('office_probe',Path(__file__).with_name('office_document_fixture.py'))
 probe=importlib.util.module_from_spec(spec);spec.loader.exec_module(probe)
 
 class OfficeFixtureTest(unittest.TestCase):

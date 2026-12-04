@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 IMAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(IMAGE))
-spec = importlib.util.spec_from_file_location('site_recovery_transport', IMAGE/'test-private-browser-transport.py')
+spec = importlib.util.spec_from_file_location('site_recovery_transport', IMAGE/'site_recovery_test_support.py')
 tr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tr)
 

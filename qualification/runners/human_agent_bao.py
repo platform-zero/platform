@@ -17,7 +17,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 from keykeeper_bao import (APP_RULES, AUTH, CALLBACK_API, CLIENT, GEN, GROUP, HASH, ISSUER, LIMIT, MOUNT,
                            ORIGIN, POLICY, RECIPE, ROLE, SESSION, SESSION_RULES, SESSION_TTL, UI_CALLBACK,
-                           CLI_CALLBACK, Bao, Browser, child_env, cluster, encoded, exact_policy, forbidden_paths,
+                           CLI_CALLBACK, Bao, child_env, cluster, encoded, exact_policy, forbidden_paths,
                            inspection_token, need, observed_actor, observed_auth, observed_group, observed_mount, owner_gate, pin,
                            principal_access, quiet, read, recovery_admission, save, sha, ui_login, uuid, verify_value)
 
@@ -378,47 +378,3 @@ def workflow(request, fixture, record, api, browser, issue=machine_jwt, login=ui
             'sourceBundleSha256': cfg['bundle']['sha256'], 'clusterId': cluster_id, 'record': record,
             'valueSha256': hashes[0], 'actorPolicySha256': binding, 'groupId': group_id,
             'oidcEntityId': oidc_cfg['entityId'], 'jwtEntityId': jwt_cfg['entityId']}
-
-
-def main(argv=None):
-    need(__debug__)
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--request', required=True, type=Path)
-    parser.add_argument('--result', required=True, type=Path)
-    args = parser.parse_args(argv)
-    os.umask(0o077)
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    raw = read(args.request)
-    request = strict_json(raw)
-    root = Path(request['artifactDirectory'])
-    need(root.is_absolute() and root.resolve() == root and root.stat().st_uid == os.getuid() and
-         stat.S_IMODE(root.stat().st_mode) == 0o700 and args.result.parent == root and not args.result.exists())
-    fixture, record = admission(request)
-    invocation = request['invocation']['invocationId']
-    intent = root / 'native-human-agent-intent.json'
-    save(intent, {'invocationId': invocation, 'requestSha256': sha(raw)})
-    fd = os.open(root, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    cfg = request['context']
-    with quiet(), tempfile.TemporaryDirectory(prefix='bao-auth-fixture-', dir='/dev/shm') as home:
-        os.environ.clear()
-        os.environ.update(child_env(home))
-        api = Bao(cfg['endpoint'])
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as driver:
-            from portable_site import selected_issuer
-            browser = Browser(driver, cfg['browserTool'], child_env(home), selected_issuer(request, ISSUER))
-            try:
-                oracle = workflow(request, fixture, record, api, browser)
-            finally:
-                browser.close()
-    calls = [{**row, 'path': re.sub(r'/identity/entity/id/[^/]+$', '/identity/entity/id/<actor>', row['path'])}
-             for row in api.calls]
-    proof = root / 'native-human-agent-observations.json'
-    save(proof, {'invocationId': invocation, 'profile': PROFILE, 'baoApi': calls})
-    save(args.result, {'schemaVersion': 1, 'invocationId': invocation,
-                       'assertions': dict.fromkeys(sorted(authorization_set(request['sourceOracle'] is not None)), True),
-                       'oracle': oracle, 'artifacts': {path.name: sha(read(path)) for path in (intent, proof)}})

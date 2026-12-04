@@ -24,46 +24,6 @@ The full selection has first-boot producers for every input except the post-enro
 
 An optional `--prometheus-history` check on a new `--reboot --cold-restore` run projects one [Prometheus historical-samples assertion](tests/qualify-observability.md): compare a naturally scraped sample's value and raw timestamp at the original time across all three boots. This is a read-only partial check, not a Prometheus workflow pass. It does not apply retrospectively to a run that did not capture the sample.
 
-### Test first login without involving the operator
-
-Use `image/test-private-browser-transport.py` with the existing qualification runner on a **separate blank disposable site**. A real first login consumes Keycloak's required actions, so it must not mutate the fresh-state oracles on the commission/restore disk. There is no VM NIC or host network listener. Supply a local Chromium ELF and its trusted SHA-256, and a locally available Node Playwright module; the browser must run sandboxed and validate the disposable site's CA. With the release and tool paths chosen, the test itself provisions the disposable policy and protected credentials—no operator password, QR scan, profile or MFA device is used.
-
-```sh
-python3 image/test-private-browser-transport.py "$root_image" "$new_run" \
-  --planka-notice "$disposable_notice" --accept-disposable-qbt-notice --browser "$chromium_elf" -- \
-  /usr/bin/python3 -IB "$PWD/qualification/runners/guest_keycloak_browser.py" \
-    --fixture /tmp/p0-keycloak --phase first-use --chromium "$chromium_elf" \
-    --chromium-sha256 "$chromium_sha256" --playwright-module "$playwright_module"
-```
-
-Expect the native password change, TOTP enrollment and authorized original-subject readback, anonymous denial, a `keycloak/first-use.result.json` under the private run directory, and a clean guest shutdown. An intent without a result is not a pass and must not be replayed. The run directory contains **disposable credentials**; do not publish or copy it into the repository. This command covers first use; it is not proof of browser sign-in after independent restore or of any other application's workflow. See [the guest case inventory](../qualification/README.md#which-cases-apply-to-the-guest) for the rest of the suite.
-
-For the **three-phase Keycloak journey**, start with another new directory. The launcher selects the pinned qualification runner itself; it accepts neither a command override nor an existing disk. It verifies the original CA, served certificate, subject and policy, and requires the recorded semantic assertions for each phase. Reboot and restore have no policy injection or initial-password handoff. Budget space for the original site, an encrypted full-size archive and an independent full-size restore; cold backup needs filesystem write leases and `O_TMPFILE`.
-
-```sh
-python3 image/test-private-browser-transport.py "$root_image" "$new_cycle_run" \
-  --planka-notice "$disposable_notice" --accept-disposable-qbt-notice --browser "$chromium_elf" \
-  --lifecycle --site-gib 64 --chromium-sha256 "$chromium_sha256" --playwright-module "$playwright_module" \
-  --recovery-store "$private_recovery_store"
-```
-
-If the source volume cannot also hold a full encrypted disk and independent restore, `--new-recovery-dir /absolute/private-parent/new-name` keeps only those recovery artifacts on a separate filesystem. The existing parent must be owned and mode `0700`, and the destination must not already exist. Treat it as sensitive: it includes the restored site. The recovery key is held only in the separate [`--recovery-store`](cold-recovery.md#planned-recovery-key-at-first-site-start).
-
-For a **new full guest** only, add `--searxng --runner-seconds 420` to the lifecycle command above. This does not replace the named Keycloak witness or introduce a command override. It adds an independent browser budget per boot and runs the SearXNG journey over the same relay, only after checking that phase's Keycloak witness. Omitting the flag keeps the original `H`/`I`/`V` handoffs and lifecycle behavior. Use an immutable, reviewed checkout and trusted local Chromium and Playwright installations; the opt-in path pins the first-party Python and Node runner closure and preserves the standalone Keycloak pin.
-
-- The compiler's `CanonicalGraphCaddyfile.guestPolicyTemplate()` selects the pinned `canonical/r10/generated-caddy.json`. `GuestIngressInputs` rebases the hosts and retains the `internal` issuer policy for `keycloak-auth` and `websearch`; `auth` is in the mounted-leaf set (`identity-web.pem`) and excluded from automatic issuance. The opt-in observer sends one bounded public frame after `I`/`V`: exact leaf DER hashes for those three served TLS names and the Caddy local public CA for the first two. It does not substitute that CA for the original identity CA. The browser runner preflights the fixed SNI names using the assigned CA, exact DNS SAN and DER pin before browser admission, then uses isolated NSS trust without a TLS bypass. Direct issuer requests recheck the pinned leaf before sending HTTP. Pins and CA bytes must match the first boot on reboot and restore.
-- The browser enters the real `websearch` GROUP route (not the `search` OpenSearch host), uses the enrolled owner's password and native TOTP via the stock gateway, and verifies the original identity with issuer UserInfo. It submits the native `otter` search and checks both visible title/link pairs, CSV refusal via GET and POST, and anonymous search redirection to a clean Keycloak login. It does not follow result links or test a signed-in non-group user. The original-results record stores a digest, not URLs or query traffic. Preserve all run material privately; a failed intent is not replayable.
-- Checked SearXNG records do not substitute for initializer settlement, clean shutdown, filesystem checks or independent cold restore. Historical QClient binding remains `not-established`; this is not an A12 or full-stack qualification result.
-
-Offline regression and synthetic browser tests (no VM):
-
-```sh
-bash image/tests/private-browser-searxng/run-local.sh "$short_private_scratch" \
-  "$chromium_elf" "$playwright_module" "$chromium_sha256"
-```
-
-Run this as the unprivileged owner. The harness uses a private loopback-only namespace and hides host `/tmp` and `/run`. The synthetic install/reboot/restore labels exercise TLS, a SQLite FTS fixture, sandboxed Chromium and evidence admission; they are **not** guest boots, real Keycloak/Caddy/SearXNG service checks or disk restores.
-
 ## Run and verify
 
 Boot the UEFI QCOW2 read-only with OVMF and a separate writable, partitionless ext4 raw disk labelled `P0SITE`. Use a **fresh** disposable disk for this pair, not a previous ABI slice or a production site's disk. No migration from old ABI storage is claimed. Keep the OCI cache, graph-declared volumes and site inputs on the site disk. On first boot the guest provisions private service inputs, including distinct random Valkey health and application credentials. No secrets are part of the root release or compiled bundle. This pair has no published port, credential in QEMU arguments, or public ingress. The HTTP request in the smoke test is made inside Caddy's container.

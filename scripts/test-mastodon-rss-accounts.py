@@ -19,8 +19,7 @@ from probe_receipt import private_receipt
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--name',default='mastodon-r4');args=parser.parse_args();name=args.name
     assert re.fullmatch(r'[a-z][a-z0-9-]{0,39}',name)
-    module_spec=importlib.util.spec_from_file_location('social',Path(__file__).with_name('test-private-mastodon.py'))
-    m=importlib.util.module_from_spec(module_spec);module_spec.loader.exec_module(m)
+    import legacy_probe_support as m
     directory=Path('/mnt/media/p0-v3/image-acquisition-receipts')/('p0v3-social-rss-'+uuid.uuid4().hex[:12]);directory.mkdir(mode=0o700)
     receipt={'id':directory.name,'deployment':name,'passed':False,'fullStackAcceptance':False,'publicationEnabled':False}
     token_dir=directory/'tokens';token_dir.mkdir(mode=0o700)

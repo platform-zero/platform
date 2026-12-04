@@ -1,5 +1,7 @@
 # Private BookStack integration
 
+> Historical host results. The browser launcher below is retired; for current VM checks see [qualification](../qualification/README.md).
+
 **Actual component evidence; not public activation or independent full-stack acceptance. Verified full-stack count remains 0/2.**
 
 `bookstack-r3` runs immutable BookStack v26.09.2 (LinuxServer `ls294`) with separate MariaDB 10.11.19, PHP-FPM 8.5 and nginx. All processes are non-root, capability-free, read-only-root, resource-bounded and confined by the dedicated AppArmor profile/internal network. There are no host port bindings or unrelated host changes.

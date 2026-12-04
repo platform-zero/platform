@@ -32,8 +32,7 @@ class QualificationExecutionPolicyTest {
             QualificationExecutionPolicy.select(bytes, "mastodon", "HEADLESS", "NATIVE", "workflow"))
         assertEquals(QualificationExecutionMode.HOST_NATIVE_WITH_DENIAL_PROBE,
             QualificationExecutionPolicy.select(bytes, "alloy", "HEADLESS", "NATIVE", "workflow"))
-        assertEquals(QualificationExecutionMode.QCLIENT_RUNNER,
-            QualificationExecutionPolicy.select(bytes, "grafana", "WEB", "BROWSER", "workflow"))
+        assertFails { QualificationExecutionPolicy.select(bytes, "grafana", "WEB", "BROWSER", "workflow") }
         for (service in listOf("grafana", "prometheus", "alertmanager")) assertEquals(
             QualificationExecutionMode.QCLIENT_RUNNER,
             QualificationExecutionPolicy.select(bytes, service, "HEADLESS", "NATIVE", "workflow"))

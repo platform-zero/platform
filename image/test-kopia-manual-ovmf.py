@@ -65,7 +65,7 @@ def execute(image, pin, run, recovery_store):
          run.parent.stat().st_uid==os.getuid() and stat.S_IMODE(run.parent.stat().st_mode)==0o700 and not os.path.lexists(run) and
          all(c not in str(p) for p in (run,image) for c in ',\n\r') and len(os.fsencode(run/'restore.sock'))<108,
          'invalid isolated appliance input')
-    tr = runpy.run_path(str(HERE/'test-private-browser-transport.py'))
+    tr = runpy.run_path(str(HERE/'site_recovery_test_support.py'))
     cold = runpy.run_path(str(HERE/'cold-site.py'))
     store = tr['recovery_store'](recovery_store,run)
     tr['standalone_image'](image)

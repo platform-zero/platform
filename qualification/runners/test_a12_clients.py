@@ -113,17 +113,16 @@ class PrivateA12ContractTest(unittest.TestCase):
         with self.assertRaises(qb.a.Refused): qb.parse_torrent(original.replace(b'4:info',b'8:announce31:http://public.example/announce4:info'))
         with self.assertRaises(qb.a.Refused): qb.parse_torrent(original.replace(b'7:privatei1e',b'7:privatei0e'))
 
-    def test_fabricated_qclient_and_android_guest_gate_refuse_before_credentials(self):
+    def test_fabricated_qclient_gate_refuses_before_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); root.chmod(0o700)
             request = {'artifactDirectory':'/case','invocation':{'invocationId':'case-1',
-                'binding':{'generationId':'q-111111111111'},'surface':'ANDROID'},
+                'binding':{'generationId':'q-111111111111'},'surface':'HEADLESS'},
                 'context':{'caFile':str(root / 'ca.pem')}}
             with patch.dict(os.environ, {'P0V3_QCLIENT_INVOCATION_ID':'case-1',
-                'P0V3_QCLIENT_GATE_SHA256':'a'*64,'P0V3_QCLIENT_CONTAINER_ID':'b'*64,
-                'P0V3_QGUEST_GATE_SHA256':'c'*64}):
+                'P0V3_QCLIENT_GATE_SHA256':'a'*64,'P0V3_QCLIENT_CONTAINER_ID':'b'*64}):
                 with self.assertRaises((a.Refused, FileNotFoundError)):
-                    a.android_gate(request,'home.datamancy.net')
+                    a.qclient_gate(request,'home.datamancy.net')
             self.assertEqual(list(root.iterdir()), [])
 
     def test_native_admission_refuses_generic_health_claim_and_unapproved_assertions(self):

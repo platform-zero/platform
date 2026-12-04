@@ -19,10 +19,19 @@ class GuestCaseInventory(unittest.TestCase):
         self.assertEqual(sorted(p['ref'] for p in r['products'].values()), sorted(selected))
         self.assertIn('keykeeper', r['otherManifestTargets'])
         self.assertTrue(all(v['key'].startswith('openbao--') for v in r['products']['openbao']['cases']))
-        variants = [v for v in r['products']['element']['cases'] if v['key']=='element--workflow--WEB--BROWSER']
-        self.assertEqual({v['lane'] for v in variants},{'legacy','appliance'})
-        self.assertEqual(len(variants),2)
-        self.assertTrue(all('passed' not in v for v in variants))
+        variants = [v for p in r['products'].values() for v in p['cases']]
+        self.assertTrue(variants)
+        self.assertTrue(all(v['key'].endswith('--HEADLESS--NATIVE') and 'passed' not in v for v in variants))
+
+    def test_retired_surfaces_and_their_dependent_phases_are_not_advertised(self):
+        manifest = json.loads(inv.MANIFEST.read_bytes())
+        self.assertEqual([], manifest['applianceCases'])
+        self.assertTrue(all(t['surfaces'] == ['HEADLESS'] for t in manifest['targets']))
+        self.assertEqual({('HEADLESS', 'NATIVE')}, {(c['surface'], c['variant']) for c in manifest['cases']})
+        phases = {c['serviceId']: c['implementedPhases'] for c in manifest['cases']}
+        for service in ('huly', 'identity-onboarding', 'jupyter-notebook', 'jupyterhub', 'keycloak', 'onlyoffice'):
+            with self.subTest(service=service):
+                self.assertEqual([], phases[service])
 
     def test_selected_phase_entrypoints_are_directly_executable(self):
         selected = inv.report(inv.SELECTION, inv.MANIFEST, inv.SUITE)['products']

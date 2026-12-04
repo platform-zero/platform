@@ -1,5 +1,7 @@
 # Full-6 browser and Android qualification
 
+> Historical Full-6 observations. The counts, commands and outcomes below apply to that run, not the [current native suite](../README.md).
+
 **No complete INSTALL + RESTORE UI case has been verified on this candidate.** The canonical selection joins to 26 BROWSER rows and 11 Android services on each of API 34 and API 36. Manifest declarations, direct executable bits and passing unit tests are not journey results.
 
 ## Appliance and Playwright

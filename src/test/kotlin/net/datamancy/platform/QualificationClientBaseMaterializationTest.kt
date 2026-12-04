@@ -240,23 +240,6 @@ class QualificationClientBaseMaterializationTest {
         } finally { discard(root) }
     }
 
-    @Test fun `all four native AVD indexes must be pinned and cannot escape their paired templates`() {
-        val root = source()
-        try {
-            val plan = QualificationClientBaseMaterialization.plan(root, inventory, inspect, id)
-            QualificationClientBaseMaterialization.validate(plan)
-            val index = root.resolve("assets/android-avd/p0v3-api34-reader.ini")
-            Files.setPosixFilePermissions(index, PosixFilePermissions.fromString("rw-------"))
-            assertFailsWith<IllegalArgumentException> { QualificationClientBaseMaterialization.validate(plan) }
-            Files.setPosixFilePermissions(index, PosixFilePermissions.fromString("rw-r--r--"))
-            Files.writeString(index, "avd.ini.encoding=UTF-8\npath=/opt/android-avd/p0v3-api36-reader.avd\n" +
-                "target=android-34\n")
-            assertFailsWith<IllegalArgumentException> { QualificationClientBaseMaterialization.validate(plan) }
-            Files.delete(index)
-            assertFailsWith<Exception> { QualificationClientBaseMaterialization.validate(plan) }
-        } finally { discard(root) }
-    }
-
     @Test fun `local signer URI groups reviewed closure but each signer source SHA is its own bytes`() {
         val root=source()
         try {
@@ -281,7 +264,7 @@ class QualificationClientBaseMaterializationTest {
                 QualificationClientBaseMaterialization.validateStagedContext(root) }
         } finally { discard(root) }
     }
-    @Test fun `empty input and forged AVD configuration refuse before any build`() {
+    @Test fun `empty input refuses before any build`() {
         val root = source()
         try {
             Files.writeString(root.resolve("assets/source-manifest.json"), "{}")
@@ -289,14 +272,5 @@ class QualificationClientBaseMaterializationTest {
                 QualificationClientBaseMaterialization.plan(root, inventory, inspect, id)
             }
         } finally { discard(root) }
-        val another = source()
-        try {
-            Files.writeString(another.resolve("assets/android-avd/p0v3-api34.avd/config.ini"),
-                "avd.id=<build>\navd.name=<build>\ndisk.dataPartition.path=<temp>\nabi.type=x86_64\ntag.id=google_apis\n" +
-                    "image.sysdir.1=system-images/android-36/google_apis/x86_64/\n")
-            assertFailsWith<IllegalArgumentException> {
-                QualificationClientBaseMaterialization.plan(another, inventory, inspect, id)
-            }
-        } finally { discard(another) }
     }
 }

@@ -87,27 +87,6 @@ class OriginalReaderCustodyTest(unittest.TestCase):
         with self.assertRaises(OSError):
             matrix.original_reader_session(self.custody, self.invocation, self.observed, self.state)
 
-    def test_java_issues_reader_once_after_original_readback_and_never_on_restore(self):
-        source = (RUNNERS.parent / 'scripts' / 'MatrixIdentityBrowserProbe.java').read_text()
-        reader = source[source.index('static JsonObject originalReaderSession('):
-                        source.index('static void qualified(JsonObject input)')]
-        self.assertLess(reader.index('writePrivateNew(tokenFile.resolveSibling'),
-                        reader.index('authorize(page,"reader",nonce)'))
-        self.assertIn('(!input.has("sourceOracle")||input.get("sourceOracle").isJsonNull())', reader)
-        self.assertIn('writePrivateNew(refreshFile,renewal)', reader)
-        self.assertIn('writePrivateNew(tokenFile,raw)', reader)
-        self.assertIn('get("device_id")', reader)
-        self.assertIn('getAsJsonObject("reader").get("subject")', reader)
-        self.assertIn('readerSessionRoomId', reader)
-        self.assertNotRegex(reader, re.compile(r'(?m)^\s*System\.out\.println\('))
-        self.assertIn('readerSession=ownerSession==null?null:originalReaderSession(browser,input,oracle)', source)
-        self.assertIn('if(readerSession!=null)for(var entry:readerSession.entrySet())out.add', source)
-        python = (RUNNERS / 'matrix_qualified.py').read_text()
-        self.assertIn("field.startswith(('ownerSession', 'readerSession'))", python)
-        self.assertIn("observed['readerSessionMasSubject'] == native_subjects['reader']", python)
-        self.assertIn("'readerSessionRefreshSha256': reader_session['privateRefreshSha256']", python)
-        self.assertIn("client_key = private_file(context['originalClientMediaKeyFile'])", python)
-
 
 if __name__ == '__main__':
     unittest.main()

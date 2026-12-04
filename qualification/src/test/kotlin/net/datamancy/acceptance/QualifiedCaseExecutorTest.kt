@@ -125,7 +125,6 @@ if mode == 'wrong-generation': result['generationId'] = 'other'
 if mode == 'wrong-phase': result['phase'] = 'RESTORE'
 if mode == 'false-assertion': result['assertions'][next(iter(result['assertions']))] = False
 if mode == 'wrong-variant': result['variant'] = 'API36'
-if mode == 'wrong-android-api' and result['variant'] == 'API34': result['variant'] = 'API36'
 if mode == 'wrong-journey': result['journey'] = 'other'
 if mode == 'legacy-observation': result['schemaVersion'] = 1
 if mode == 'extra-assertion': result['assertions']['extra'] = True
@@ -587,7 +586,7 @@ if mode == 'change-inventory': (pathlib.Path(__file__).parent.parent / 'inventor
                 val result = QualifiedCaseResult(invocation, true, true, 0, digest, hash(observation),
                     original.artifacts, null)
                 put(dir.resolve("result.json"), json.encodeToString(result))
-                val client = if (QualificationExecutionPolicy.mode(selected) != QualificationMode.HOST_NATIVE)
+                val client = if (QualificationExecutionPolicy.recordedMode(selected) != QualificationMode.HOST_NATIVE)
                     ControlClientNative("synthetic-cid", 123, 123L, "10.0.0.2", "synthetic-image") else null
                 val ingress = if (client != null) {
                     val proofs = Files.createDirectory(dir.resolve("owner-proofs"))
@@ -1116,30 +1115,6 @@ if mode == 'change-inventory': (pathlib.Path(__file__).parent.parent / 'inventor
         val scoped = kotlinx.serialization.json.buildJsonObject { put("endpoint", "https://owned.datamancy.net/") }
         QualifiedCaseExecutor.requireQualifiedContexts(cases, cases.associate { it.evidenceKey() to scoped })
         assertFalse(Files.exists(f.root.resolve("unscoped-artifacts")))
-    }
-
-    @Test fun `API34 observations cannot be relabelled as API36 and each variant has its own evidence`() {
-        fixture("wrong-android-api") { f ->
-            val failed = execute(f)
-            assertFalse(failed.passed)
-            // Pure synthetic fixtures retain declared order; production uses typed predecessors.
-            val cases = Coverage.manifest(f.manifest).cases
-            val firstAndroid = cases.first { it.variant == CaseVariant.API34 }
-            assertEquals(cases.indexOf(firstAndroid) + 1, failed.cases)
-            val result = json.decodeFromString<QualifiedCaseResult>(Files.readString(
-                f.root.resolve("artifacts/${firstAndroid.evidenceKey()}/result.json")))
-            assertEquals(CaseVariant.API34, result.invocation.variant)
-            assertFalse(result.passed)
-            assertFalse(Files.exists(f.root.resolve("artifacts/${firstAndroid.copy(variant = CaseVariant.API36).evidenceKey()}")))
-        }
-        fixture { f ->
-            assertTrue(execute(f).passed)
-            val cases = Coverage.manifest(f.manifest).cases.filter { it.serviceId == "ntfy" && it.surface == Surface.ANDROID }
-            val invocations = cases.map { case -> json.decodeFromString<CaseInvocation>(Files.readString(
-                f.root.resolve("artifacts/${case.evidenceKey()}/intent.json"))) }
-            assertEquals(setOf(CaseVariant.API34, CaseVariant.API36), invocations.map { it.variant }.toSet())
-            assertEquals(2, invocations.map { it.invocationId }.toSet().size)
-        }
     }
 
     @Test fun `v2 definition digests include the compiled semantic policy`() = fixture { f ->

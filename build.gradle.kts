@@ -67,7 +67,7 @@ tasks.test {
     exclude("**/*RealIntegrationTest*")
     exclude(retainedRigTests)
     useJUnitPlatform {
-        excludeTags("native", "integration", "real-domain", "sandbox-web", "native-read-only", "native-effects")
+        excludeTags("native", "integration", "native-read-only", "native-effects")
     }
 }
 

@@ -1,5 +1,7 @@
 # Private Matrix integration — not full-stack acceptance
 
+> Historical host results. The browser launcher below is retired; for current VM checks see [qualification](../qualification/README.md).
+
 `SynapseRuntime.kt` and `MatrixRuntime.kt` now provision actual pinned PostgreSQL/Synapse and Element/Caddy deployments. The retained active deployment is **`matrix-r2`**, with four daemons on its own internal network and **no published ports**. The earlier standalone `synapse` deployment and failed `matrix` candidate are stopped; their data and diagnostics are retained.
 
 This adds three running logical families (Synapse, Element and Caddy), not four: PostgreSQL was already represented. The complete private runtime now also includes [OpenSearch](private-search-integration.md), bringing the current total to **25 daemons across 22 of 39 selected families**. Full-stack clean-install/functional-restore acceptance remains **0/2**.

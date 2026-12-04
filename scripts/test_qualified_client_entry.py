@@ -1,7 +1,6 @@
 """Source-only bounded client-policy tests. Never execute in implementation run."""
 import importlib.util
 import json
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,13 +10,6 @@ SPEC = importlib.util.spec_from_file_location('qualified_client_entry',
     Path(__file__).resolve().parents[1] / 'src/main/resources/runtime/qualified-client-entry.py')
 client = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(client)
-
-
-def generated_config(api):
-    # Same role-neutral fields as the reviewed avdmanager output; role is in the index.
-    return (f'avd.id=<build>\navd.name=<build>\ndisk.dataPartition.path=<temp>\n'
-            f'abi.type=x86_64\ntag.id=google_apis\nimage.sysdir.1='
-            f'system-images/android-{api}/google_apis/x86_64/\n').encode()
 
 
 class QualifiedClientEntrypointSourceTests(unittest.TestCase):
@@ -40,8 +32,6 @@ class QualifiedClientEntrypointSourceTests(unittest.TestCase):
             {'serviceId': 'loki', 'surface': 'HEADLESS', 'variant': 'NATIVE'}, 'NORMAL'))
         self.assertTrue(client.allowed_qualified_client(
             {'serviceId': 'loki', 'surface': 'HEADLESS', 'variant': 'NATIVE'}, 'NATIVE_NETWORK_DENIAL'))
-        self.assertTrue(client.allowed_qualified_client(
-            {'serviceId': 'element', 'surface': 'ANDROID', 'variant': 'API34'}, 'NORMAL'))
 
     def test_selected_native_gate_requires_exact_owner_proof_before_runner(self):
         with tempfile.TemporaryDirectory() as temporary, \
@@ -71,11 +61,7 @@ class QualifiedClientEntrypointSourceTests(unittest.TestCase):
                          'policySha256': policy_sha}
             for service, surface, variant, phase in (
                     ('sogo', 'HEADLESS', 'NATIVE', 'INSTALL'),
-                    ('sogo', 'WEB', 'BROWSER', 'RESTORE'),
-                    ('element', 'WEB', 'BROWSER', 'INSTALL'),
-                    ('synapse', 'WEB', 'BROWSER', 'RESTORE'),
-                    ('matrix-authentication-service', 'WEB', 'BROWSER', 'INSTALL'),
-                    ('livekit', 'WEB', 'BROWSER', 'INSTALL')):
+                    ('sogo', 'HEADLESS', 'NATIVE', 'RESTORE')):
                 with self.subTest(service=service, surface=surface, phase=phase):
                     intent = {'serviceId': service, 'surface': surface, 'variant': variant,
                               'invocationId': policy['invocationId'],
@@ -86,8 +72,7 @@ class QualifiedClientEntrypointSourceTests(unittest.TestCase):
                                         'Name': '/p0v3-qc-q-0123456789ab-qc-0123456789ab',
                                         'State': {'Running': True}, 'netnsInode': 734},
                              'caddyClientIp': '10.42.0.2'}
-                    if service == 'sogo':
-                        proof['clientNetworkInternal'] = True
+                    proof['clientNetworkInternal'] = True
                     if phase == 'RESTORE':
                         proof['sourceStoppedProofSha256'] = 'd' * 64
 
@@ -117,8 +102,7 @@ class QualifiedClientEntrypointSourceTests(unittest.TestCase):
                                     {'client': dict(proof['client'], netnsInode=735)},
                                     {'client': dict(proof['client'], Id='e' * 64)},
                                     {'client': dict(proof['client'], Name='/foreign')},
-                                    {'clientNetworkInternal': False} if service == 'sogo' else
-                                    {'unexpectedField': True}):
+                                    {'clientNetworkInternal': False}, {'unexpectedField': True}):
                         with self.assertRaises(ValueError):
                             offer(dict(proof, **changed))
                     sealed('qualification-client-gate.json', dict(base_gate,
@@ -126,135 +110,12 @@ class QualifiedClientEntrypointSourceTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         client.wait_gate(intent, env)
 
-            # Do not widen the base-only gate of ordinary, Android or Seafile WEB cases.
-            for service, surface, variant in (('mailserver', 'HEADLESS', 'NATIVE'),
-                                              ('sogo', 'ANDROID', 'API34'),
-                                              ('element', 'ANDROID', 'API34'),
-                                              ('seafile', 'WEB', 'BROWSER')):
-                intent = {'serviceId': service, 'surface': surface, 'variant': variant,
-                          'invocationId': policy['invocationId'],
-                          'binding': {'generationId': policy['generationId'], 'phase': 'INSTALL'}}
-                sealed('qualification-client-gate.json', dict(base_gate,
-                    selectedNativeObservationSha256='e' * 64))
-                with self.subTest(base_only=service, surface=surface), self.assertRaises(ValueError):
-                    client.wait_gate(intent, env)
-
-    def test_android_avds_copy_only_pinned_clean_roles_to_new_private_case(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            case = root / 'case'; case.mkdir(mode=0o700)
-            image = root / 'image'; image.mkdir(mode=0o700)
-            record = root / 'record'; record.mkdir(mode=0o700)
-            manifest = record / 'base-source-manifest.json'
-            rows = []
-            for api in ('34', '36'):
-                for role in ('', '-reader'):
-                    avd = f'p0v3-api{api}{role}'
-                    files = {
-                        f'{avd}.ini': ('avd.ini.encoding=UTF-8\n'
-                            f'path=/opt/android-avd/{avd}.avd\n'
-                            f'path.rel=avd/{avd}.avd\ntarget=android-{api}\n').encode(),
-                        f'{avd}.avd/config.ini': generated_config(api),
-                    }
-                    for name, contents in files.items():
-                        source = image / name
-                        source.parent.mkdir(mode=0o700, exist_ok=True)
-                        source.write_bytes(contents)
-                        source.chmod(0o644)
-                        rows.append({'imagePath': '/opt/android-avd/' + name,
-                            'sourcePath': 'assets/android-avd/' + name,
-                            'sha256': client.digest(contents), 'size': len(contents),
-                            'sourceUri': 'https://dl.google.com/android/repository/source.zip',
-                            'sourceSha256': 'a' * 64, 'origin': 'first-party-derived'})
-            manifest.write_text(json.dumps({'schemaVersion': 1, 'assets': rows}))
-            manifest.chmod(0o644)
-            owner = os.getuid()
-            with patch.object(client, 'CASE', case):
-                selected = ('p0v3-api34', 'p0v3-api34-reader')
-                staged = client.stage_official_avds('34', selected, image, manifest, owner)
-                self.assertEqual(staged, case / 'android-avd')
-                self.assertEqual(staged.stat().st_mode & 0o777, 0o700)
-                self.assertFalse((staged / 'p0v3-api36.ini').exists())
-                for avd in selected:
-                    self.assertEqual((staged / (avd + '.ini')).stat().st_mode & 0o777, 0o600)
-                    self.assertIn('path=' + str(staged / (avd + '.avd')),
-                                  (staged / (avd + '.ini')).read_text())
-                    self.assertNotIn('path.rel=', (staged / (avd + '.ini')).read_text())
-                    self.assertEqual((staged / (avd + '.avd/config.ini')).read_bytes(),
-                                     generated_config('34'))
-                self.assertIn('path=/opt/android-avd/', (image / 'p0v3-api34.ini').read_text())
-                with self.assertRaises((ValueError, FileExistsError)):
-                    client.stage_official_avds('34', selected, image, manifest, owner)
-
-    def test_android_avd_refuses_wrong_index_or_symlink_before_creating_case_copy(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            case = root / 'case'; case.mkdir(mode=0o700)
-            image = root / 'image'; image.mkdir(mode=0o700)
-            record = root / 'record'; record.mkdir(mode=0o700)
-            manifest = record / 'base-source-manifest.json'
-            rows = []
-            for api in ('34', '36'):
-                for role in ('', '-reader'):
-                    avd = f'p0v3-api{api}{role}'
-                    for name, contents in (
-                            (f'{avd}.ini', (f'avd.ini.encoding=UTF-8\n'
-                                f'path=/opt/android-avd/{avd}.avd\ntarget=android-{api}\n').encode()),
-                            (f'{avd}.avd/config.ini', generated_config(api))):
-                        source = image / name
-                        source.parent.mkdir(mode=0o700, exist_ok=True)
-                        source.write_bytes(contents)
-                        source.chmod(0o644)
-                        rows.append({'imagePath': '/opt/android-avd/' + name,
-                            'sourcePath': 'assets/android-avd/' + name,
-                            'sha256': client.digest(contents), 'size': len(contents),
-                            'sourceUri': 'https://example.invalid/source',
-                            'sourceSha256': 'a' * 64, 'origin': 'first-party-derived'})
-            manifest.write_text(json.dumps({'schemaVersion': 1, 'assets': rows}))
-            manifest.chmod(0o644)
-            with patch.object(client, 'CASE', case):
-                selected = ('p0v3-api34',)
-                def replace_pinned(relative, data):
-                    source = image / relative
-                    source.write_bytes(data)
-                    source.chmod(0o644)
-                    image_path = '/opt/android-avd/' + relative
-                    row = next((row for row in rows if row['imagePath'] == image_path), None)
-                    if row is None:
-                        row = dict(rows[0], imagePath=image_path,
-                                   sourcePath='assets/android-avd/' + relative)
-                        rows.append(row)
-                    row.update(sha256=client.digest(data), size=len(data))
-                    manifest.write_text(json.dumps({'schemaVersion': 1, 'assets': rows}))
-
-                config = 'p0v3-api34.avd/config.ini'
-                for changed in (generated_config('34').replace(b'avd.id=<build>', b'avd.id=p0v3-api36'),
-                                generated_config('34') + b'AvdId=p0v3-api34\n',
-                                generated_config('36')):
-                    replace_pinned(config, changed)
-                    with self.assertRaisesRegex(ValueError, 'foreign AVD system image selection'):
-                        client.stage_official_avds('34', selected, image, manifest, os.getuid())
-                    self.assertFalse((case / 'android-avd').exists())
-                replace_pinned(config, generated_config('34'))
-                extra = 'p0v3-api34.avd/hardware-qemu.ini'
-                replace_pinned(extra, b'hw.ramSize=1024\n')
-                with self.assertRaisesRegex(ValueError, 'AVD template contains runtime data'):
-                    client.stage_official_avds('34', selected, image, manifest, os.getuid())
-                self.assertFalse((case / 'android-avd').exists())
-                (image / extra).unlink()
-                rows.pop()
-                manifest.write_text(json.dumps({'schemaVersion': 1, 'assets': rows}))
-
-                index = image / 'p0v3-api34.ini'
-                index.write_text(index.read_text().replace('p0v3-api34.avd', 'p0v3-api36.avd'))
-                with self.assertRaises(ValueError):
-                    client.stage_official_avds('34', selected, image, manifest, os.getuid())
-                self.assertFalse((case / 'android-avd').exists())
-                index.unlink()
-                index.symlink_to(image / 'p0v3-api36.ini')
-                with self.assertRaises(ValueError):
-                    client.stage_official_avds('34', selected, image, manifest, os.getuid())
-                self.assertFalse((case / 'android-avd').exists())
+            intent = {'serviceId': 'mailserver', 'surface': 'HEADLESS', 'variant': 'NATIVE',
+                      'invocationId': policy['invocationId'],
+                      'binding': {'generationId': policy['generationId'], 'phase': 'INSTALL'}}
+            sealed('qualification-client-gate.json', dict(base_gate, selectedNativeObservationSha256='e' * 64))
+            with self.assertRaises(ValueError):
+                client.wait_gate(intent, env)
 
     def test_seafile_tool_requires_reviewed_root_owned_immutable_bounded_digest(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -273,12 +134,6 @@ class QualifiedClientEntrypointSourceTests(unittest.TestCase):
             shadow.symlink_to(source)
             with self.assertRaises(ValueError):
                 client._producer_file(shadow, digest, 1024)
-
-    def test_seafile_browser_and_android_do_not_require_seaf_cli_tool_closure(self):
-        for surface, variant in (('WEB', 'BROWSER'), ('ANDROID', 'API34'), ('ANDROID', 'API36')):
-            with self.subTest(surface=surface, variant=variant):
-                client.seafile_official_tools({'serviceId': 'seafile', 'surface': surface,
-                    'variant': variant}, {}, {}, '10.42.0.2')
 
     def test_seafile_unreviewed_gate_cannot_mint_fake_native_receipt(self):
         invocation = {'serviceId': 'seafile', 'surface': 'HEADLESS', 'variant': 'NATIVE',

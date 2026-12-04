@@ -1,4 +1,4 @@
-"""Offline only. Patch renders go to stdout in a disposable source copy, not the checkout."""
+"""Offline native proposal checks. Read historical policies without changing the checkout."""
 import copy
 from contextlib import nullcontext
 from hashlib import sha256
@@ -23,18 +23,6 @@ def source(base, path):
     return sp.check_output(['git', 'show', base + ':' + path], cwd=HERE)
 
 
-def preview(name, base):
-    out = {}
-    for part in re.split(rb'(?m)^--- a/', (HERE / name).read_bytes())[1:]:
-        path = part.splitlines()[0].decode()
-        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
-            src = Path(tmp) / 'source'
-            src.write_bytes(source(base, path))
-            out[path] = sp.run(['patch', '--batch', '--fuzz=0', '-s', '-o', '-', src], cwd=tmp,
-                               input=b'--- a/' + part, stdout=sp.PIPE, stderr=sp.DEVNULL, check=True).stdout
-    return out
-
-
 class Proposals(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -46,11 +34,6 @@ class Proposals(unittest.TestCase):
             if path.endswith('.sh'):
                 sp.run(['bash', '-n'], input=data, check=True)
         self.assertFalse(any(p.startswith(('graph/', 'src/main/', 'qualification/')) for p in self.files))
-        browser = preview('browser.diff', BROWSER)
-        self.assertEqual(set(browser), {'qualification/runners/' + p for p in ('guest_ntfy_edge.cjs', 'test_guest_ntfy_fixture.cjs')})
-        for data in browser.values():
-            sp.run(['node', '--check'], input=data, check=True)
-        self.assertNotIn(b'labowner', browser['qualification/runners/guest_ntfy_edge.cjs'])
 
     def policy(self, code, opts):
         with tempfile.TemporaryDirectory(dir='/tmp') as tmp:

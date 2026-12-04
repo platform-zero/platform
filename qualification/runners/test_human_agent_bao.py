@@ -361,33 +361,6 @@ class AuthorizationTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             auth.admission(request)
 
-    def test_browser_writes_limited_to_auth_and_launcher_refuses_legacy_before_intent(self):
-        for verb, url, allowed in (
-            ('POST', auth.ISSUER + '/login-actions/authenticate?session_code=fixture', True),
-            ('POST', auth.ORIGIN + '/v1/auth/keykeeper-oidc/oidc/auth_url', True),
-            ('GET', auth.ORIGIN + auth.CALLBACK_API + '?code=fixture', True),
-            ('POST', auth.ORIGIN + '/v1/' + auth.data(RECORD), False),
-            ('POST', auth.ORIGIN + '/v1/' + GROUP_PATH, False),
-            ('POST', 'https://wrong.invalid/v1/auth/keykeeper-oidc/oidc/auth_url', False),
-        ):
-            route = Mock()
-            route.request.method, route.request.url = verb, url
-            auth.login_only(route)
-            self.assertEqual(route.fallback.call_count, int(allowed))
-            self.assertEqual(route.abort.call_count, int(not allowed))
-        request = self.request()
-        request['invocation']['requiredAssertions'] = ['authorization-denial', 'capability-parity',
-                                                       'distinct-principals', 'sharing-revocation']
-        result = self.root / 'result.json'
-        adapter = Path(__file__).with_name('human-agent-authorization-native.py')
-        argv = [sys.executable, '-B', str(adapter)]
-        self.assertEqual(subprocess.run(argv + ['--help'], capture_output=True).returncode, 0)
-        refused = subprocess.run(argv + ['--request', self.file(request)['path'], '--result', str(result)], capture_output=True)
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn(b'fixture refused or uncertain', refused.stderr)
-        self.assertFalse(result.exists())
-        self.assertFalse((self.root / 'native-human-agent-intent.json').exists())
-
 
 if __name__ == '__main__':
     unittest.main()

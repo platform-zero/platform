@@ -73,23 +73,3 @@ class MailSocialSourceTest(TestCase):
             binary.write_bytes(b'foreign tool')
             with self.assertRaises(ValueError):
                 helper.tool(record)
-
-    def test_browser_rejects_caller_boolean_before_native_launch(self):
-        with patch.object(helper, 'tool', side_effect=ValueError('foreign probe')) as pinned, \
-             patch.object(helper.subprocess, 'run', side_effect=AssertionError('process launched')) as launched:
-            with self.assertRaises(ValueError):
-                helper.browser({'tools': {'java': {'path': '/x', 'sha256': 'a' * 64}}},
-                               42, {'mode': 'canonical', 'passed': True}, 'a' * 64,
-                               Path('/protected/original'))
-            pinned.assert_called_once()
-            launched.assert_not_called()
-
-    def test_android_secret_can_only_enter_adb_stdin_not_argv_or_artifact(self):
-        android = {'adb': '/usr/bin/adb', 'serial': 'emulator-5554', 'adbSha256': 'a' * 64}
-        with patch.object(helper, 'device', return_value=b'') as device:
-            helper.type_secret(android, 'OriginalOwner123')
-        argv = device.call_args.args
-        self.assertNotIn('OriginalOwner123', str(argv))
-        self.assertEqual(device.call_args.kwargs['input_data'], b'OriginalOwner123\n')
-        with self.assertRaises(ValueError):
-            helper.type_secret(android, 'owner password with spaces')

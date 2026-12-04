@@ -15,20 +15,10 @@ class SogoMailSafetyTest(unittest.TestCase):
         self.assertEqual(redact_diagnostics(b'bounded error\xff', ['', 'missing']), 'bounded error\ufffd')
 
     def test_effectful_probes_refuse_optimized_python(self):
-        for name in ('test-private-sogo-mail.py', 'inspect-private-sogo-mail.py', 'sogo_native_tls_probe.py', 'inspect-private-fleet.py'):
+        for name in ('sogo_native_tls_probe.py', 'inspect-private-fleet.py'):
             result = subprocess.run([sys.executable, '-O', str(Path(__file__).parent / name)], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b'Optimized Python refused', result.stderr)
-
-    def test_native_actions_are_guarded_and_tls_never_disabled(self):
-        source = (Path(__file__).resolve().parents[2] / 'acceptance/scripts/SogoMailBrowserProbe.java').read_text()
-        self.assertLess(source.index('.send.intent'), source.index("method:'POST'"))
-        self.assertLess(source.index('.compose.intent'), source.index('Response composed'))
-        self.assertIn('StandardOpenOption.CREATE_NEW', source)
-        self.assertIn('channel.force(true)', source)
-        self.assertNotIn('context.request()', source)
-        self.assertNotIn('setIgnoreHTTPSErrors', source)
-        self.assertNotIn('ignore-certificate-errors"', source)
 
 
 if __name__ == '__main__':

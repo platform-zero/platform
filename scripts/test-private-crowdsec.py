@@ -18,8 +18,7 @@ import time
 import uuid
 from probe_receipt import private_receipt
 
-_spec=importlib.util.spec_from_file_location('search_helpers',Path(__file__).with_name('test-private-searxng.py'))
-H=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(H)
+import legacy_probe_support as H
 BASE,CLI,P,ENV=H.BASE,H.CLI,H.P,H.ENV
 
 

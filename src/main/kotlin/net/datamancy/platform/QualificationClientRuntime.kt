@@ -143,12 +143,6 @@ internal object QualificationClientUidMapping {
     val containerId: String, val clientNetnsInode: Long, val stoppedContainerStateSha256: String,
     val nativeClientReceiptSha256: String,
     val caAdoptionSha256: String? = null)
-/** Host-side QEMU parentage only. Never substitutes for Android-guest kernel/iptables proof. */
-@Serializable internal data class QualificationGuestBridge(val invocationId: String, val generationId: String,
-    val containerId: String, val containerPid: Int, val containerNetnsInode: Long,
-    val emulatorHostPid: Int, val emulatorHostNetnsInode: Long, val role: String,
-    val serial: String, val avd: String, val guestPolicyFile: String)
-
 /** Durable fence PLUS live Podman identity and vanished namespace; never a caller Boolean. */
 internal fun nativeQualificationClientFence(generationId: String, spec: PrivateDeploymentSpec,
     fence: QualificationClientFence): QualificationClientFence {
@@ -879,20 +873,14 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
             ca.decodeToString(throwOnInvalidSequence = true).contains("-----BEGIN CERTIFICATE-----"))
         return Triple(case, address("caddy"), address("livekit"))
     }
-    /** Only selected, signed Android cases use the newer user test-VM exception;
-     * all other platform and deployment runtimes remain VM-free. */
-    private fun requireAndroidTestScope(request: QualificationClientRequest) {
-        if (request.surface == "ANDROID") require(request.variant in setOf("API34","API36") &&
-            request.clientMode == "NORMAL" && request.officialApk != null &&
-            request.serviceId in setOf("donetick","element","homeassistant","jellyfin",
-                "livekit","mastodon","matrix-authentication-service","ntfy","onlyoffice",
-                "seafile","synapse")) {
-            "Only the pinned Android API34/API36 QClient test guest is VM-exempt"
-        }
+    /** Enforce before any capacity probe, journal, container start or device grant. */
+    private fun requireNativeClient(request: QualificationClientRequest) {
+        require(request.surface == "HEADLESS" && request.variant == "NATIVE" &&
+            request.officialApk == null && request.secondaryOfficialApk == null) { "Only native clients remain" }
     }
     /** One durable intent precedes Podman; no retry on an uncertain detached start. */
     fun start(request: QualificationClientRequest): QualificationClientNative {
-        requireAndroidTestScope(request)
+        requireNativeClient(request)
         PrivateDeployment.validate(spec) // Pure composition before any private journal directory.
         require(request.maximumMemoryMiB in 1024..8192 && request.maximumDiskMiB in 512..8192 &&
             request.maximumPids in 128..1024)
@@ -900,7 +888,7 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
         val free = capacity()
         require(free.availableMemoryMiB - request.maximumMemoryMiB >= 16384L &&
             free.usableDiskMiB - request.maximumDiskMiB >= 10240L) {
-            "Bounded browser/Android client memory+disk with platform headroom required before effects"
+            "Bounded native client memory+disk with platform headroom required before effects"
         }
         dir()
         return ReleasePrivateFiles.locked(root) {
@@ -927,7 +915,7 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
     /** Pure bounded Podman invocation: no arbitrary entrypoint, shell, host network, port or
      * host home/workspace mount. Guest reads only frozen suite+case+exact approved CA. */
     internal fun arguments(request: QualificationClientRequest, name: String, case: Path, caddy: String): List<String> {
-        requireAndroidTestScope(request)
+        requireNativeClient(request)
         require(caddy.matches(ip) && name.matches(Regex("p0v3-qc-[a-z0-9-]{1,112}")))
         // This is the pinned ROOTFUL canonical store (sudo Podman), not a rootless store.
         // keep-id maps the Podman caller (root) and is not valid custody for our native user.
@@ -957,9 +945,6 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
             "--user", "$clientUid:$clientGid", "--volume", "${request.suiteDirectory}:/opt/p0v3/acceptance:ro",
             "--volume", "${case}:/case:rw", "--volume", "${request.certificate.path}:/run/secrets/source-ca.pem:ro",
             "--dns=127.0.0.1") + hosts.sorted().flatMap { listOf("--add-host", "$it:$caddy") } +
-            (if (request.surface == "ANDROID") listOf("--device", "/dev/kvm:/dev/kvm",
-                "--volume", "${requireNotNull(request.officialApk).path}:${requireNotNull(request.officialApk).path}:ro") else emptyList()) +
-            (request.secondaryOfficialApk?.let { listOf("--volume", "${it.path}:${it.path}:ro") } ?: emptyList()) +
             (request.predecessorFiles + request.credentialFiles + request.hubPrivateFiles).flatMap { pin ->
                 listOf("--volume", "${pin.path}:${pin.path}:ro") } +
             request.hubHomeReadOnlyPaths.flatMap { path -> listOf("--volume", "$path:$path:ro") } +
@@ -1198,7 +1183,7 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
      * before releasing the container's short one-use gate. A07 must independently prove packet
      * round trip, browser/Android guest policy and direct-SFU drop counters; a policy is not PASS. */
     fun admitAndOpen(request: QualificationClientRequest): QualificationTurnPolicy = ReleasePrivateFiles.locked(root) {
-        requireAndroidTestScope(request)
+        requireNativeClient(request)
         val journal = caseRoot(request)
         val intent = json.decodeFromString<QualificationClientIntent>(
             ReleasePrivateFiles.read(journal.resolve("intent.json")).decodeToString())
@@ -1286,210 +1271,6 @@ internal class QualificationClientRuntime(private val root: Path, private val sp
             }
         }.toString().encodeToByteArray())
         policy
-    }
-    /** Android TEST VM exception only: prove the official emulator is a CHILD of this one pinned, still-running QClient and
-     * shares its OUTER namespace. Guest namespace firewall/return evidence is owned by A07. */
-    fun auditGuest(request: QualificationClientRequest, role: String = "owner"): QualificationGuestBridge = ReleasePrivateFiles.locked(root) {
-        requireAndroidTestScope(request)
-        require(request.surface == "ANDROID" && request.variant in setOf("API34", "API36") &&
-            role in setOf("owner", "reader") &&
-            (role != "reader" || request.serviceId == "livekit"))
-        val journal = caseRoot(request)
-        val native = json.decodeFromString<QualificationClientNative>(
-            ReleasePrivateFiles.read(journal.resolve("native.json")).decodeToString())
-        val policy = json.decodeFromString<QualificationTurnPolicy>(
-            ReleasePrivateFiles.read(journal.resolve("turn-policy.json")).decodeToString())
-        require(policy.containerId == native.containerId && policy.containerPid == native.pid &&
-            policy.containerNetnsInode == native.netnsInode &&
-            observed(request, native.containerId, journal) == native)
-        val case = Path.of(request.caseDirectory)
-        val context = record(case.resolve("context.json"))
-        val serial = context.getValue(if (role == "owner") "android" else "peerAndroid")
-            .jsonObject.getValue("serial").jsonPrimitive.content
-        val avd = "p0v3-api${request.variant.removePrefix("API")}${if (role == "reader") "-reader" else ""}".also {
-            require(it in setOf("p0v3-api34", "p0v3-api36", "p0v3-api34-reader", "p0v3-api36-reader"))
-        }
-        if (role == "reader") require(serial != context.getValue("android").jsonObject
-            .getValue("serial").jsonPrimitive.content) { "Reader must use another emulator serial" }
-        require(serial.matches(Regex("emulator-[0-9]{4,5}")))
-        val rootHandle = ProcessHandle.of(native.pid.toLong()).orElseThrow {
-            IllegalStateException("Native QClient disappeared before emulator parentage readback")
-        }
-        val candidates = rootHandle.descendants().use { descendants -> descendants.toList() }.mapNotNull { handle ->
-            val pid = handle.pid().toInt()
-            val cmdline = try { Files.readAllBytes(Path.of("/proc/$pid/cmdline")) } catch (_: java.io.IOException) { return@mapNotNull null }
-            if (cmdline.size !in 1..32768) return@mapNotNull null
-            val argv = cmdline.decodeToString(throwOnInvalidSequence = true).split('\u0000').filter { it.isNotEmpty() }
-            if (argv.firstOrNull()?.endsWith("/emulator") == true &&
-                argv.windowed(2).any { it == listOf("-avd", avd) } &&
-                argv.windowed(2).any { it == listOf("-dns-server", "127.0.0.1") }) pid else null
-        }
-        require(candidates.size == 1) { "Exactly one owned AVD process must belong to the client image" }
-        val qemuPid = candidates.single()
-        val qemuNs = Files.readSymbolicLink(Path.of("/proc/$qemuPid/ns/net")).toString()
-        require(qemuNs == "net:[${native.netnsInode}]" &&
-            Files.readSymbolicLink(Path.of("/proc/$qemuPid/ns/user")) == Files.readSymbolicLink(Path.of("/proc/${native.pid}/ns/user"))) {
-            "Emulator host process/namespace is not the audited private client"
-        }
-        observeOwner(qemuPid)
-        val guestFile = case.resolve(if (role == "owner") "android-turn-policy.json" else "android-turn-policy-reader.json")
-        val receipt = QualificationGuestBridge(request.invocationId, request.generationId, native.containerId,
-            native.pid, native.netnsInode, qemuPid, native.netnsInode, role, serial, avd, guestFile.toString())
-        val receiptPath = journal.resolve(if (role == "owner") "guest-bridge.json" else "guest-bridge-reader.json")
-        if (Files.exists(receiptPath, NOFOLLOW_LINKS))
-            require(ReleasePrivateFiles.read(receiptPath).contentEquals(json.encodeToString(receipt).encodeToByteArray()))
-        else ReleasePrivateFiles.save(receiptPath, json.encodeToString(receipt).encodeToByteArray())
-        if (role == "reader" || request.serviceId != "livekit") {
-            val ownerBytes = ReleasePrivateFiles.read(journal.resolve("guest-bridge.json"))
-            val owner = json.decodeFromString<QualificationGuestBridge>(ownerBytes.decodeToString())
-            require(owner.role == "owner" && owner.containerId == native.containerId &&
-                owner.emulatorHostPid != receipt.emulatorHostPid && owner.serial != receipt.serial ||
-                role == "owner" && request.serviceId != "livekit" && owner == receipt) {
-                "Distinct official owner and reader emulator parentage required"
-            }
-            val gate = buildJsonObject {
-                put("invocationId", request.invocationId)
-                put("containerId", native.containerId)
-                put("ownerBridgeSha256", ReleaseLocks.sha256(ownerBytes))
-                if (role == "reader") put("readerBridgeSha256", ReleaseLocks.sha256(
-                    ReleasePrivateFiles.read(journal.resolve("guest-bridge-reader.json"))))
-                val original = mapOf("homeassistant" to "home.datamancy.net",
-                    "jellyfin" to "media.datamancy.net", "qbittorrent" to "torrents.datamancy.net",
-                    "searxng" to "search.datamancy.net", "donetick" to "donetick.datamancy.net",
-                    "mastodon" to "social.datamancy.net", "ntfy" to "ntfy-native.datamancy.net")[request.serviceId]?.let(::route)
-                if (original != null) {
-                    val policyBytes = ReleasePrivateFiles.read(journal.resolve("turn-policy.json"), 16384)
-                    val policy = json.decodeFromString<QualificationTurnPolicy>(policyBytes.decodeToString())
-                    require(original in approvedHosts && policy.containerId == native.containerId &&
-                        policy.containerPid == native.pid && policy.containerNetnsInode == native.netnsInode)
-                    put("generationId", request.generationId)
-                    put("nativeContainerPid", native.pid); put("nativeContainerNetnsInode", native.netnsInode)
-                    put("ownerEmulatorHostPid", owner.emulatorHostPid)
-                    put("ownerEmulatorHostNetnsInode", owner.emulatorHostNetnsInode)
-                    if (role == "reader") put("readerEmulatorHostPid", receipt.emulatorHostPid)
-                    put("originalHost", original)
-                    put("originalCaSha256", request.certificate.sha256)
-                    put("originalLeafSha256", request.certificateLeafSha256)
-                    put("nftPolicySha256", ReleaseLocks.sha256(policyBytes))
-                    put("nativeNftReadbackSha256", policy.nativeRulesReadbackSha256)
-                }
-            }
-            val path = case.resolve("qualification-guest-gate.json")
-            if (Files.exists(path, NOFOLLOW_LINKS))
-                require(ReleasePrivateFiles.read(path).contentEquals(gate.toString().encodeToByteArray()))
-            else ReleasePrivateFiles.save(path, gate.toString().encodeToByteArray())
-        }
-        receipt
-    }
-    /** Owner reopens the actual selected Android system AND Conscrypt stores via the
-     * still-running, CID-bound QClient, never merely accepts an entrypoint claim. */
-    fun auditGuestTrust(request: QualificationClientRequest, role: String = "owner"): String {
-        val bridge = auditGuest(request, role)
-        val native = json.decodeFromString<QualificationClientNative>(ReleasePrivateFiles.read(
-            caseRoot(request).resolve("native.json"), 65536).decodeToString(throwOnInvalidSequence = true))
-        require(bridge.containerId == native.containerId && bridge.containerPid == native.pid &&
-            bridge.containerNetnsInode == native.netnsInode &&
-            observed(request, native.containerId, caseRoot(request)) == native)
-        val case = Path.of(request.caseDirectory)
-        val file = case.resolve("owner-proofs/guest-ca-adoption${if (role == "owner") "" else "-reader"}.json")
-        val bytes = ReleasePrivateFiles.read(file, 8192)
-        val receipt = json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
-        val selected = ReleasePrivateFiles.read(Path.of(request.certificate.path), 65536)
-        val pemText = selected.decodeToString(throwOnInvalidSequence = true)
-        val pieces = Regex("-----BEGIN CERTIFICATE-----[\\s\\S]*?-----END CERTIFICATE-----")
-            .findAll(pemText).map { it.value.trimEnd() + "\n" }.toList()
-        val matrix = request.serviceId in setOf("element", "synapse", "matrix-authentication-service", "livekit")
-        require(pieces.isNotEmpty() && pieces.size <= (if (matrix) 5 else if (request.serviceId == "onlyoffice") 3 else if (request.serviceId == "seafile") 2 else 1) &&
-            pemText.replace(Regex("-----BEGIN CERTIFICATE-----[\\s\\S]*?-----END CERTIFICATE-----"), "")
-                .isBlank() && pieces.map { ReleaseLocks.sha256(it.encodeToByteArray()) }.toSet().size == pieces.size)
-        val expected = if (pieces.size == 1) {
-            mapOf(receipt.getValue("guestFilename").jsonPrimitive.content to pieces.single().encodeToByteArray())
-        } else {
-            val issuers = receipt.getValue("guestIssuers").jsonArray
-            require(issuers.size == pieces.size)
-            issuers.mapIndexed { index, item ->
-                val entry = item.jsonObject
-                require(entry.keys == setOf("guestFilename", "sha256") &&
-                    entry.getValue("sha256").jsonPrimitive.content ==
-                        ReleaseLocks.sha256(pieces[index].encodeToByteArray()))
-                entry.getValue("guestFilename").jsonPrimitive.content to pieces[index].encodeToByteArray()
-            }.toMap().also { require(it.size == pieces.size) }
-        }
-        require(ReleaseLocks.sha256(selected) == request.certificate.sha256 &&
-            expected.keys.all { it.matches(Regex("[a-f0-9]{8}\\.0")) } &&
-            receipt.getValue("invocationId").jsonPrimitive.content == request.invocationId &&
-            receipt.getValue("generationId").jsonPrimitive.content == request.generationId &&
-            receipt.getValue("role").jsonPrimitive.content == role &&
-            receipt.getValue("serial").jsonPrimitive.content == bridge.serial &&
-            receipt.getValue("avd").jsonPrimitive.content == bridge.avd &&
-            receipt.getValue("caSha256").jsonPrimitive.content == request.certificate.sha256 &&
-            receipt.getValue("systemCaSha256").jsonPrimitive.content == request.certificate.sha256 &&
-            receipt.getValue("conscryptCaSha256").jsonPrimitive.content == request.certificate.sha256)
-        val owner = ReleasePrivateFiles.read(caseRoot(request).resolve("guest-bridge.json"), 65536)
-        require(receipt.getValue("ownerBridgeSha256").jsonPrimitive.content == ReleaseLocks.sha256(owner))
-        val name = "p0v3-qc-${request.generationId}-${request.invocationId}"
-        for (store in listOf("/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts")) {
-            for ((filename, pem) in expected) {
-                val actual = podman.run(listOf("exec", "--user", "1000", name,
-                    "/opt/android-sdk/platform-tools/adb", "-s", bridge.serial, "exec-out", "cat",
-                    "$store/$filename"))
-                require(actual.exitCode == 0 && actual.output.encodeToByteArray().contentEquals(pem)) {
-                    "Selected CA is absent from actual original Android app-visible trust store"
-                }
-            }
-        }
-        return ReleaseLocks.sha256(bytes)
-    }
-    /** One owner-selected Seadroid package, independently reread from the same native
-     * guest. Only bounded digest/signature metadata exits the QClient; base APK stays there. */
-    fun auditOfficeFixture(request: QualificationClientRequest): JsonObject {
-        require(request.serviceId == "onlyoffice" && request.surface == "ANDROID" &&
-            request.secondaryOfficialApk != null)
-        val bridge = auditGuest(request)
-        val journal = caseRoot(request)
-        val native = json.decodeFromString<QualificationClientNative>(ReleasePrivateFiles.read(
-            journal.resolve("native.json"), 65536).decodeToString(throwOnInvalidSequence = true))
-        require(bridge.containerId == native.containerId && observed(request, native.containerId, journal) == native)
-        val original = json.parseToJsonElement(ReleasePrivateFiles.read(Path.of(request.caseDirectory).resolve(
-            "owner-proofs/seafile-fixture.install-observed.json"), 8192)
-            .decodeToString(throwOnInvalidSequence = true)).jsonObject
-        val peer = requireNotNull(request.secondaryOfficialApk)
-        require(original.getValue("invocationId").jsonPrimitive.content == request.invocationId &&
-            original.getValue("generationId").jsonPrimitive.content == request.generationId &&
-            original.getValue("serial").jsonPrimitive.content == bridge.serial &&
-            original.getValue("packageName").jsonPrimitive.content == "com.seafile.seadroid2" &&
-            original.getValue("apkSha256").jsonPrimitive.content == peer.sha256)
-        val script = """import hashlib,json,re,subprocess,tempfile,pathlib,sys
-adb='/opt/android-sdk/platform-tools/adb'; signer='/opt/android-sdk/build-tools/36.0.0/apksigner'; serial=sys.argv[1]
-package='com.seafile.seadroid2'
-path=subprocess.check_output([adb,'-s',serial,'shell','pm','path',package],timeout=15).decode().strip()
-assert re.fullmatch(r'package:/data/app/[A-Za-z0-9_./=+~-]+/base\.apk',path)
-with tempfile.TemporaryDirectory(prefix='p0v3-office-base-') as tmp:
- file=pathlib.Path(tmp)/'base.apk'
- subprocess.run([adb,'-s',serial,'pull',path[8:],str(file)],timeout=120,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
- assert file.stat().st_size in range(1,536870913)
- with file.open('rb') as stream: sha=hashlib.file_digest(stream,'sha256').hexdigest()
- certs=re.findall(r'Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]+)',subprocess.check_output([signer,'verify','--print-certs',str(file)],timeout=30).decode())
- assert len(certs)==1
- print(json.dumps({'packageName':package,'guestApkPath':path[8:],'apkSha256':sha,'signerSha256':certs[0].lower()},sort_keys=True))
-"""
-        val result = podman.run(listOf("exec", "--user", "1000",
-            "p0v3-qc-${request.generationId}-${request.invocationId}", "/usr/bin/python3", "-c", script,
-            bridge.serial))
-        require(result.exitCode == 0 && result.output.length in 20..8192)
-        val readback = json.parseToJsonElement(result.output).jsonObject
-        val catalog = json.parseToJsonElement(ReleasePrivateFiles.read(Path.of(request.suiteDirectory)
-            .resolve("cases/android-apps.json"), 1048576)
-            .decodeToString(throwOnInvalidSequence = true)).jsonObject.getValue("apps").jsonArray
-            .map { it.jsonObject }.single { "seafile" in it.getValue("serviceIds").jsonArray.map { tag -> tag.jsonPrimitive.content } }
-        require(readback.keys == setOf("packageName", "guestApkPath", "apkSha256", "signerSha256") &&
-            readback.getValue("packageName").jsonPrimitive.content == "com.seafile.seadroid2" &&
-            readback.getValue("guestApkPath") == original.getValue("guestApkPath") &&
-            readback.getValue("apkSha256").jsonPrimitive.content == peer.sha256 &&
-            readback.getValue("apkSha256") == catalog.getValue("sha256") &&
-            readback.getValue("signerSha256") == catalog.getValue("signerSha256") &&
-            readback.getValue("signerSha256") == original.getValue("signerSha256"))
-        return readback
     }
     /** Stop-only durable fence; no delete/re-run. COORD must hold this through bridge removal
      * and source resume. Native process exit plus netns disappearance are mandatory readback. */

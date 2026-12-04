@@ -285,7 +285,7 @@ def managed_run(request, result_path, browser_factory=None):
         return module
     a08 = sibling('a08_collaboration.py')
     hub = sibling('jupyterhub-native.py')
-    browser = sibling('jupyterhub-browser.py')
+    browser = sibling('jupyterhub_source.py')
     require(request.get('schemaVersion') == 1 and request['invocation']['serviceId'] == 'jupyter-notebook' and
         request['invocation']['surface'] == 'HEADLESS' and request['invocation']['variant'] == 'NATIVE',
         'Foreign managed native Notebook journey')

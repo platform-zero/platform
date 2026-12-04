@@ -141,18 +141,6 @@ class LiveKitOwnerControlTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.checked(context, directory, call, source)
 
-    def test_no_client_admin_transport_and_browser_pin(self):
-        source = NATIVE.read_text()
-        for forbidden in ('/twirp/livekit.RoomService/', 'local-livekit',
-                          'p0v3-scoped-room-admin', 'rtcRoomIntentLedgerDirectory',
-                          'persist_room_intent(', 'def svc(', 'def jwt('):
-            self.assertNotIn(forbidden, source)
-        self.assertIn("'/livekit/jwt/sfu/get?room='", source)
-        self.assertIn('ownerMatrixBearerFile', source)
-        self.assertIn('readerMatrixBearerFile', source)
-        browser = (ROOT / 'livekit-browser.py').read_text()
-        self.assertIn(hashlib.sha256(NATIVE.read_bytes()).hexdigest(), browser)
-
 
 if __name__ == '__main__':
     unittest.main()

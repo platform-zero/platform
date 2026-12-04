@@ -26,7 +26,7 @@ def sibling(name):
 
 
 _a08 = sibling('a08_collaboration.py')
-_browser = sibling('huly-browser.py')
+_browser = sibling('huly_source.py')
 
 
 def account(transport, role, identity, original):

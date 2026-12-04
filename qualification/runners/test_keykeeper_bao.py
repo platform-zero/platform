@@ -335,43 +335,11 @@ class BaoTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             bao.check_authorization(good, bao.UI_CALLBACK)
 
-    def test_ui_record_never_opens_create_or_edit_in_restore_and_requires_native_reveal(self):
-        @contextmanager
-        def expecting(predicate):
-            self.assertTrue(predicate(reply))
-            yield Mock(value=reply)
-
-        record = RECORD.replace('-cli-', '-ui-')
-        reply = Mock(url=bao.ORIGIN + '/v1/' + bao.data_path(record), status=200)
-        reply.request.method, reply.request.redirected_from = 'GET', None
-        reply.json.return_value = {'data': self.api.doc}
-        page = Mock(expect_response=expecting)
-        session = bao.WebSession(page, bao.ISSUER, record)
-        session.token, page.url = TOKEN, session.details
-        reply.request.frame = page.main_frame
-        reply.request.header_value.return_value = TOKEN
-        self.assertEqual(ORIGINAL, bao.ui_record(session, None, 2, bao.sha(ORIGINAL.encode())))
-        page.goto.assert_called_once_with(bao.UI + 'vault/secrets/' + bao.MOUNT + '/kv/' +
-                                          record.replace('/', '%2F') + '/details')
-        page.get_by_role.return_value.click.assert_called_once()
-        page.get_by_text.assert_called_once_with(ORIGINAL, exact=True)
-        page.get_by_text.return_value.wait_for.assert_called_once_with(state='visible')
-        guard = page.context.route.call_args.args[1]
-        route = Mock()
-        route.request.url, route.request.method = bao.ORIGIN + '/v1/sys/capabilities-self', 'POST'
-        guard(route)
-        route.fallback.assert_called_once()
-        for path in ('/v1/' + bao.data_path(record), '/v1/sys/policies/acl/example'):
-            route = Mock()
-            route.request.url, route.request.method = bao.ORIGIN + path, 'POST'
-            guard(route)
-            route.abort.assert_called_once()
-            route.fallback.assert_not_called()
 
     def test_manifest_separates_restore_assertions_and_does_not_claim_legacy_phases(self):
         manifest = json.loads((ROOT / 'cases/manifest.json').read_text())
         cases = [case for case in manifest['cases'] if case['serviceId'] == 'keykeeper']
-        self.assertEqual({case['surface'] for case in cases}, {'HEADLESS', 'WEB'})
+        self.assertEqual({case['surface'] for case in cases}, {'HEADLESS'})
         for case in cases:
             surface = case['surface']
             self.assertEqual(case['url'], bao.ORIGIN if surface == 'HEADLESS' else bao.UI)

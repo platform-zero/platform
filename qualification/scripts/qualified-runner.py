@@ -149,68 +149,6 @@ def source_oracle(invocation, context, root=None):
     return load(source_path.parent / "oracle.json")
 
 
-def command(argv, timeout=30):
-    result = subprocess.run(argv, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=timeout, env=dict(os.environ), text=True)
-    require(len(result.stdout) <= 1024 * 1024, "oversized client output")
-    return result.stdout.strip()
-
-
-def android_provenance(invocation, context):
-    config = context["android"]
-    api = {"API34": "34", "API36": "36"}[invocation["variant"]]
-    for key in ("adb", "apksigner", "apk"):
-        path = Path(config[key])
-        require(path.is_absolute() and path == path.resolve() and path.is_file(), "unsafe Android tool/artifact")
-    # Trust is anchored in the candidate-pinned APK catalog, never in caller-supplied digests.
-    catalog_path = Path(__file__).resolve().parent.parent / "cases/android-apps.json"
-    catalog = json.loads(catalog_path.read_text())
-    require(catalog["schemaVersion"] == 1 and isinstance(catalog["apps"], list), "invalid pinned APK catalog")
-    matches = [app for app in catalog["apps"] if invocation["serviceId"] in app["serviceIds"]]
-    require(len(matches) == 1 and matches[0]["packageName"] == config["packageName"],
-            "official client not pinned for target")
-    app = matches[0]
-    require(re.fullmatch(r"[a-f0-9]{64}", app["sha256"]) and
-            re.fullmatch(r"[a-f0-9]{64}", app["signerSha256"]) and
-            re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+", app["packageName"]),
-            "missing or malformed official client pin")
-    require(file_digest(config["apk"]) == app["sha256"], "APK digest mismatch")
-    signer = command([config["apksigner"], "verify", "--print-certs", config["apk"]])
-    certs = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]+)", signer)
-    require(len(certs) == 1 and certs[0].lower() == app["signerSha256"], "APK signer mismatch")
-    serial = config["serial"]
-    require(re.fullmatch(r"emulator-[0-9]+", serial or ""), "explicit emulator serial required")
-    prefix = [config["adb"], "-s", serial]
-    require(command(prefix + ["shell", "getprop", "ro.build.version.sdk"]) == api, "Android API mismatch")
-    require(command(prefix + ["shell", "getprop", "ro.kernel.qemu"]) == "1" and
-            command(prefix + ["shell", "getprop", "ro.boot.qemu.avd_name"]) == "p0v3-api" + api,
-            "exact owned API-level emulator required")
-    return {"api": int(api), "serial": serial, "packageName": app["packageName"],
-            "apkSha256": app["sha256"], "signerSha256": app["signerSha256"]}
-
-
-def installed_android(root, context, provenance):
-    config = context["android"]
-    prefix = [config["adb"], "-s", provenance["serial"]]
-    paths = command(prefix + ["shell", "pm", "path", provenance["packageName"]]).splitlines()
-    require(len(paths) == 1 and re.fullmatch(r"package:/data/app/[A-Za-z0-9_./=+~-]+/base\.apk", paths[0]),
-            "single installed pinned APK required")
-    temporary = root / "tmp"
-    temporary.mkdir(mode=0o700, exist_ok=True)
-    require(temporary == temporary.resolve(), "unsafe client temporary directory")
-    destination = temporary / "installed-client.apk"
-    require(not destination.exists(), "installed client evidence already exists")
-    command(prefix + ["pull", paths[0][len("package:"):], str(destination)], timeout=60)
-    metadata = destination.lstat()
-    require(destination == destination.resolve() and stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1
-            and metadata.st_uid == os.getuid() and metadata.st_size <= 512 * 1024 * 1024, "unsafe installed APK copy")
-    destination.chmod(0o600)
-    require(file_digest(destination) == provenance["apkSha256"], "installed APK differs from pinned official client")
-    destination.unlink()  # Our temporary APK copy only; never remove a device package or external fixture.
-    record = dict(provenance, deviceApkPath=paths[0][len("package:"):])
-    return {"installed-client.json": save(root / "installed-client.json", record)}
-
-
 def selected_case_url(_root, invocation, context, env):
     """Dispatch only the owner-bound internal endpoint implemented by the portable adapter.
 
@@ -272,6 +210,7 @@ def run(env):
     require(root.is_absolute() and root == root.resolve() and stat.S_IMODE(root.stat().st_mode) == 0o700
             and root.stat().st_uid == os.getuid(), "unsafe artifact directory")
     invocation = load(root / "intent.json")
+    require((invocation["surface"], invocation["variant"]) == ("HEADLESS", "NATIVE"), "Only native cases remain")
     for key, variable in (("invocationId", "P0V3_CASE_INVOCATION_ID"), ("serviceId", "P0V3_CASE_ID"),
                           ("surface", "P0V3_CASE_SURFACE"), ("journey", "P0V3_CASE_JOURNEY"),
                           ("variant", "P0V3_CASE_VARIANT")):
@@ -324,7 +263,6 @@ def run(env):
         require(adapter.parent == Path(__file__).resolve().parent.parent / 'runners' and
                 adapter.name == 'openbao-native.py',
                 'Portable case must use the exact installed OpenBao adapter')
-    client = android_provenance(invocation, context) if invocation["surface"] == "ANDROID" else None
     request = {"schemaVersion": 1, "invocation": invocation, "context": context,
                "url": selected_case_url(root, invocation, context, env), "artifactDirectory": str(root), "sourceOracle": original}
     save(root / "adapter-request.json", request)
@@ -347,12 +285,6 @@ def run(env):
             "adapter cannot forge executor-owned evidence")
     hashes = dict(result["artifacts"])
     hashes["oracle.json"] = save(root / "oracle.json", result["oracle"])
-    if client is not None:
-        # The adapter must exercise this exact installed official UI. Recheck the device after
-        # the journey, not only before it, and reject a switched APK, emulator or signer.
-        require(android_provenance(invocation, context) == client, "Android client changed during journey")
-        hashes.update(installed_android(root, context, client))
-        hashes["client-provenance.json"] = save(root / "client-provenance.json", client)
     observation = {"schemaVersion": 2, "invocationId": invocation["invocationId"],
                    "serviceId": invocation["serviceId"], "surface": invocation["surface"],
                    "journey": invocation["journey"], "variant": invocation["variant"],
@@ -361,143 +293,11 @@ def run(env):
     save(root / "native-result.json", observation)
 
 
-def appliance_browser(args):
-    """Scoped guest execution, not a legacy C1 invocation or a whole-phase acceptance result."""
-    import runpy
-    import resource
-    require(len(args) == 12, 'Expected one fixed appliance browser invocation')
-    mode, key, manifest_pin, closure_pin, image, image_pin, new_dir, chromium, chromium_pin, pw, notice, consent = args
-    selected = {'alertmanager--workflow--web--browser': ('alertmanager', 'alerts'), 'ntfy--workflow--web--browser': ('ntfy','ntfy'), 'keycloak--workflow--web--browser': ('keycloak', 'auth'),
-                'searxng--workflow--web--browser': ('searxng', 'search'),
-                'seafile--workflow--web--browser': ('seafile', 'files'),
-                'forgejo--workflow--web--browser': ('forgejo', 'forgejo'),
-                'sogo--workflow--web--browser': ('sogo', 'groupware'),
-                'prometheus--workflow--web--browser': ('prometheus', 'prometheus'),
-                'grafana--workflow--web--browser': ('grafana', 'grafana'),
-                'qbittorrent--workflow--web--browser': ('qbittorrent', 'qbittorrent'),
-                'erpnext--workflow--web--browser': ('erpnext', 'erp'),
-                'matrix-authentication-service--workflow--web--browser': ('matrix-authentication-service', 'matrix-auth'),
-                'element--workflow--web--browser': ('element', 'chat'),
-                'wikijs--workflow--web--browser': ('wikijs', 'wiki')}
-    native_review = key in ('forgejo--workflow--web--browser', 'sogo--workflow--web--browser')
-    prometheus = key == 'prometheus--workflow--web--browser'
-    grafana = key == 'grafana--workflow--web--browser'
-    qbt = key == 'qbittorrent--workflow--web--browser'
-    erp = key == 'erpnext--workflow--web--browser'
-    mas = key == 'matrix-authentication-service--workflow--web--browser'
-    element = key == 'element--workflow--web--browser'
-    dedicated = prometheus or grafana or qbt or erp or mas or element
-    require(not (key == 'sogo--workflow--web--browser' or dedicated) or mode == '--check-appliance-browser', 'Scoped browser live admission held')
-    owner_only = notice == '-'
-    files_v4 = key == 'seafile--workflow--web--browser'
-    require(key in selected and (not files_v4 or owner_only) and mode in ('--check-appliance-browser', '--execute-appliance-browser') and
-            (not owner_only or files_v4 or key in ('keycloak--workflow--web--browser', 'searxng--workflow--web--browser', 'wikijs--workflow--web--browser')) and
-            consent == ('--no-effects' if mode.startswith('--check') else '--fresh-seafile-v4-no-notices' if files_v4 else
-                        '--no-product-notices' if owner_only else
-                        '--use-original-alertmanager1-policy' if key=='alertmanager--workflow--web--browser' else
-                        '--use-original-ntfy1-policy' if key=='ntfy--workflow--web--browser' else
-                        '--use-original-forgejo1-policy' if key=='forgejo--workflow--web--browser' else '--accept-disposable-qbt-notice'),
-            'Unsupported case or missing disposable policy choice')
-    service, selector = selected[key]
-    require(not any(k.startswith(('P0V3_CASE_', 'P0V3_QCLIENT_', 'P0_BROWSER_')) for k in os.environ),
-            'Mixed case authorities')
-    suite = Path(__file__).resolve().parents[1]
-    manifest = suite / 'cases/manifest.json'
-    raw = manifest.read_bytes()
-    require(digest(raw) == manifest_pin, 'Manifest changed')
-    doc = json.loads(raw)
-    pool = doc.get('applianceCases', []) if dedicated else doc['cases'] + doc.get('applianceCases', [])
-    rows = [r for r in pool if (r['serviceId'], r['journey'], r['surface'], r['variant']) ==
-            (service, 'workflow', 'WEB', 'BROWSER')]
-    require(doc['schemaVersion'] == 2 and len(rows) == 1, 'Missing or ambiguous browser case')
-    row = rows[0]
-    base = {'browser-workflow', 'browser-authorization-denial'}
-    adapter = 'guest_mas_case.py' if mas else f'guest_{service}_case.py' if dedicated else service + '-browser.py'
-    origin = f'https://{selector}.p0.home.arpa/' if dedicated else (
-        'https://wiki.p0.home.arpa/' if service == 'wikijs' else f'https://{selector}.datamancy.net/')
-    require(row['runner'] == 'scripts/qualified-runner.py' and row['adapter'] == 'runners/' + adapter and
-            row['url'] == origin and set(row['implementedPhases']) == {'INSTALL', 'RESTORE'} and
-            set(row['assertions']) == base and set(row['restoreAssertions']) == base |
-            {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}, 'Case contract changed')
-    files = sorted({row['runner'], row['adapter'], *row['runnerFiles']})
-    helpers = ['guest_keycloak_browser.py', 'appliance_keycloak_case.py', 'keykeeper-browser.py']
-    if service=='ntfy':
-        helpers+=['guest_ntfy_'+s+'.cjs' for s in ('context','driver','edge','identity','oracle','phase','publish','records','routes')]+['guest_ntfy_host.py','guest_https_relay.py','guest_multi_origin.cjs','guest_owner_mail.py','guest_searxng.cjs']
-    if native_review:
-        helpers += ['guest_owner_mail.py', 'guest_https_relay.py', 'guest_multi_origin.cjs']
-        helpers += (['guest_forgejo_worker.py', 'guest_forgejo_ui.cjs'] if service == 'forgejo' else ['guest_sogo.py'])
-        helpers += [f'guest_{service}_{name}.cjs' for name in ('driver', 'contract', 'phase')]
-    if service == 'alertmanager':
-        helpers += ['guest_alertmanager_native.sh','guest_alertmanager_host.py','guest_alertmanager_driver.cjs','guest_alertmanager_phase.cjs','guest_alertmanager_contract.cjs','guest_multi_origin.cjs','guest_searxng.cjs','guest_owner_mail.py','guest_https_relay.py']
-    if service == 'wikijs':
-        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_wikijs_phase.cjs',
-                    'guest_wikijs_driver.cjs','guest_wikijs_content.cjs','guest_wikijs_login.cjs','guest_wikijs_journal.cjs']
-    if prometheus:
-        helpers += ['guest_owner_mail.py', 'guest_https_relay.py', 'guest_multi_origin.cjs', 'guest_searxng.py', 'guest_searxng.cjs',
-                    'guest_prometheus_broker.py', 'guest_prometheus_transport.py'] + [
-            'guest_seafile_' + n + '.cjs' for n in ('ui','contract','identity','phase')] + [
-            'guest_prometheus_' + n + '.cjs' for n in ('driver','contract','phase','history')]
-    if grafana:
-        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
-                    'guest_grafana_supervisor.py','guest_grafana_policy.py','guest_grafana_host.py'] + [
-            'guest_seafile_' + n + '.cjs' for n in ('ui','contract','identity','phase')] + [
-            'guest_grafana_' + n + '.cjs' for n in ('driver','contract','phase','gate')]
-    if element:
-        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_mas_fixture.py',
-                    'guest_mas_links.sh','guest_mas_account.cjs','guest_mas_enrollment.cjs','guest_element_host.py'] + [
-                        'guest_element_' + n + '.cjs' for n in ('driver','login','phase','ui','contract','writes')]
-    if mas:
-        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_mas_host.py',
-                    'guest_mas_fixture.py','guest_mas_links.sh'] + [
-                        'guest_mas_' + n + '.cjs' for n in ('driver','phase','account','enrollment')]
-    if erp:
-        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
-                    'guest_erpnext_host.py','guest_erpnext_worker.py'] + [
-                        'guest_erpnext_' + n + '.cjs' for n in ('driver','phase','contract','signin')]
-    if qbt:
-        helpers += ['qbittorrent_host.py','qbittorrent_fixture.py','qbittorrent-native.py','a12_private.py',
-                    'qbittorrent_guest_ui.py','qbittorrent_driver.cjs','guest_qbittorrent.cjs','guest_owner_mail.py',
-                    'guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.py','guest_searxng.cjs']
-    if files_v4:
-        helpers += ['guest_owner_mail.py','guest_https_relay.py','guest_multi_origin.cjs','guest_searxng.cjs',
-                    'guest_seafile_host.py','guest_seafile_identity.py'] + ['guest_seafile_'+name+'.cjs' for name in
-                    ('identity','contract','driver','journal','phase','ui')]
-    if service == 'searxng':
-        helpers += ['guest_owner_mail.py', 'guest_searxng.py', 'guest_searxng.cjs', 'guest_multi_origin.cjs', 'guest_https_relay.py']
-    require(all('runners/' + name in files for name in helpers), 'Incomplete browser adapter closure')
-
-    def verify():
-        for name in files:
-            path = suite / name
-            require(re.fullmatch(r'(?:cases|scripts|runners)/[a-zA-Z0-9._-]+', name) and path == path.resolve() and
-                    path.is_file() and path.stat().st_size <= 16777216, 'Foreign source closure')
-        pins = ''.join(f'{name}\t{file_digest(suite / name)}\n' for name in files)
-        require(file_digest(manifest) == manifest_pin and digest(pins.encode()) == closure_pin, 'Case closure changed')
-
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    verify()
-    binding = {'case': key, 'manifestSha256': manifest_pin, 'sourceClosureSha256': closure_pin,
-               'imageSha256': image_pin, 'chromiumSha256': chromium_pin}
-    # ntfy's historical adapter also imports its pinned sibling helpers. Isolated
-    # Python does not put the manifest-selected adapter's directory on sys.path.
-    if service == 'ntfy':
-        sys.path.insert(0, str((suite / row['adapter']).parent))
-    try:
-        entry = runpy.run_path(str(suite / row['adapter']))['execute_appliance_browser']
-    finally:
-        if service == 'ntfy': sys.path.pop(0)
-    entry(
-        binding, row, tuple(map(Path, (image, new_dir, chromium, pw, notice))), verify, save,
-        mode == '--check-appliance-browser')
-
-
 if __name__ == "__main__":
     try:
         os.umask(0o077)
-        if sys.argv[1:]:
-            appliance_browser(sys.argv[1:])
-        else:
-            run(dict(os.environ))
+        require(not sys.argv[1:], "No command-line modes")
+        run(dict(os.environ))
     except Exception as error:
         # Never leak scoped credential material or endpoint responses into broad logs.
         print("Qualified runner refused: " + type(error).__name__, file=sys.stderr)

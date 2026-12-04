@@ -16,7 +16,7 @@ class RecoveryClientTest(unittest.TestCase):
         self.client.tokens={'owner':'a'*40}
 
     def test_optimized_entrypoints_refuse_before_imports_or_argument_processing(self):
-        for name in ('seafile_recovery_client.py','test-seafile-encrypted-restore.py'):
+        for name in ('seafile_recovery_client.py',):
             result=subprocess.run([sys.executable,'-O','-B',str(Path(__file__).with_name(name))],capture_output=True,text=True)
             self.assertNotEqual(result.returncode,0);self.assertIn('Optimized Python',result.stderr);self.assertEqual(result.stdout,'')
 

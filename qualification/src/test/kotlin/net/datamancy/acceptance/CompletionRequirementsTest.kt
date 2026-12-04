@@ -90,7 +90,7 @@ class CompletionRequirementsTest {
     @Test fun `native Bao keeps grant readback on restore and write or CAS assertions on install only`() {
         val cases = Coverage.manifest(Path.of("cases/manifest.json")).cases.filter { it.serviceId == "keykeeper" }
         val policy = CompletionRequirements.current().journeys.filter { it.key.target == "keykeeper" }
-        assertEquals(2, cases.size)
+        assertEquals(1, cases.size)
         for (case in cases) {
             val row = policy.single { it.key == case.journeyKey() }
             assertEquals(row.installAssertions, case.assertions)

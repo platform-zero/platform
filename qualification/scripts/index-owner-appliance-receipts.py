@@ -9,7 +9,6 @@ import re
 import stat
 import sys
 
-SUITE = Path(__file__).resolve().parents[1]
 HEX = re.compile(r'[a-f0-9]{64}')
 NTFY_ROLES = ('subscriber', 'nonsubscriber')
 PHASES = (('first-use', 'install', 'install-result.json'),
@@ -103,7 +102,7 @@ def ntfy_observation(root, short, intent_pin, site, site_pin, oracle, source_pin
     return lane_pin, t, credential_pins
 
 
-def index(root, image_pin):
+def index(root, image_pin, manifest_path):
     require(root.is_absolute() and root.resolve(strict=True) == root and HEX.fullmatch(image_pin),
             'noncanonical case or invalid expected image digest')
     st = root.stat()
@@ -114,11 +113,11 @@ def index(root, image_pin):
     require(service in ('keycloak', 'searxng', 'ntfy') and key == service + '--workflow--web--browser' and
             case['mode'] == 'scoped-appliance-browser' and case['imageSha256'] == image_pin and
             case['recoveryKeyProvisioning'] == 'first-start-v1', 'foreign case or recovery version')
-    manifest = (SUITE / 'cases/manifest.json').read_bytes()
+    manifest = manifest_path.read_bytes()
+    require(case['manifestSha256']==sha(manifest), 'manifest differs from the case')
     doc = json.loads(manifest)
     row, = (r for r in doc['cases'] if (r['serviceId'],r['journey'],r['surface'],r['variant']) ==
             (service,'workflow','WEB','BROWSER'))
-    require(case['manifestSha256']==sha(manifest), 'manifest differs from the case')
     # The receipt includes the exact source closure pin. A later checkout is not
     # a substitute for the reviewer's matching historical source.
     require(HEX.fullmatch(case['sourceClosureSha256']), 'missing source closure pin')
@@ -205,9 +204,10 @@ def index(root, image_pin):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('case',type=Path); parser.add_argument('expected_image_sha256')
+    parser.add_argument('--manifest', required=True, type=Path, help='exact historical manifest named by the case receipt')
     args = parser.parse_args()
     try:
-        out = index(args.case,args.expected_image_sha256)
+        out = index(args.case,args.expected_image_sha256,args.manifest)
     except (OSError,TypeError,KeyError,ValueError):
         sys.exit('Receipt index refused; missing, changed or unlinked evidence.')
     print(json.dumps(out,sort_keys=True,indent=2))

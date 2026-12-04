@@ -11,12 +11,6 @@ class HubCoverageGate(unittest.TestCase):
         self.assertIn('hub-agent.py:', result.stdout)
         self.assertIn('hub-config.py:', result.stdout)
 
-    def test_effectful_probes_refuse_optimized_python(self):
-        for name in ('inspect-private-hub.py', 'test-private-hub.py'):
-            result = subprocess.run([sys.executable, '-O', str(Path(__file__).with_name(name)), '--help'], capture_output=True, text=True, timeout=10)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('Optimized Python refused before imports or effects', result.stderr)
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -53,7 +53,7 @@ class QualificationClientRuntimeTest {
         assertEquals(policyBytes, json.encodeToString(json.decodeFromString<QualificationTurnPolicy>(policyBytes)))
     }
 
-    @Test fun `guest browser and Android TURN use one exact QClient namespace table and default-drop SFU policy`(): Unit {
+    @Test fun `native TURN policy uses one exact client namespace table and default-drop SFU policy`(): Unit {
         val policy = QualificationClientRuntime.nftRules("p0v3_qc_123456789abc", "10.42.0.2", "10.42.0.3")
             .decodeToString()
         assertContains(policy, "ip daddr 10.42.0.2 udp dport 3478 counter dnat ip to 10.42.0.3:3478")
@@ -75,7 +75,7 @@ class QualificationClientRuntimeTest {
     }
 
     @Test fun `fixed image runner starts detached with only one internal network no public port or host-trust mutation`(): Unit {
-        val args = runtime.arguments(request, "p0v3-qc-$generation-${request.invocationId}",
+        val args = runtime.arguments(request.copy(serviceId = "grafana", surface = "HEADLESS", variant = "NATIVE"), "p0v3-qc-$generation-${request.invocationId}",
             Path.of(request.caseDirectory), "10.42.0.2")
         assertContains(args, "--pull=never")
         val native = com.sun.security.auth.module.UnixSystem()
@@ -96,27 +96,13 @@ class QualificationClientRuntimeTest {
         assertTrue(args.none { it in setOf("--privileged", "--network=host", "--publish", "--publish-all", "--volume=/", "--dns=8.8.8.8") })
         assertEquals(1, args.count { it == "--network" })
         assertEquals(0, args.count { it == "--device" })
-        // New explicit user exception is Android TEST guests only; admission still
-        // pins the private QClient net, exact APK mount and a single KVM device.
-        for (api in listOf("API34", "API36")) {
-            val apk = ActivationInput("/mnt/media/p0-v3/qualified-clients/real.apk", "f".repeat(64))
-            val android = runtime.arguments(request.copy(serviceId = "element", surface = "ANDROID",
-                variant = api, officialApk = apk), "p0v3-qc-$generation-${request.invocationId}",
-                Path.of(request.caseDirectory), "10.42.0.2")
-            assertContains(android, "/dev/kvm:/dev/kvm")
-            assertEquals(1, android.count { it == "--device" })
-            assertContains(android, "${apk.path}:${apk.path}:ro")
-            assertFalse(android.any { it in setOf("--network=host", "--privileged", "--publish", "--publish-all") })
-            assertFailsWith<IllegalArgumentException> { runtime.arguments(request.copy(
-                surface = "ANDROID", variant = api, officialApk = apk),
-                "p0v3-qc-$generation-${request.invocationId}", Path.of(request.caseDirectory), "10.42.0.2") }
-            assertFailsWith<IllegalArgumentException> { runtime.arguments(request.copy(
-                serviceId = "element", surface = "ANDROID", variant = api, officialApk = null),
+        for ((surface, variant) in listOf("WEB" to "BROWSER", "ANDROID" to "API34", "ANDROID" to "API36")) {
+            assertFailsWith<IllegalArgumentException> { runtime.arguments(request.copy(surface = surface, variant = variant),
                 "p0v3-qc-$generation-${request.invocationId}", Path.of(request.caseDirectory), "10.42.0.2") }
         }
         val original = Path.of(request.caseDirectory).parent.resolve("grafana-original-native")
-        val grafana = runtime.arguments(request.copy(serviceId = "grafana", surface = "WEB",
-            variant = "BROWSER", phase = "INSTALL",
+        val grafana = runtime.arguments(request.copy(serviceId = "grafana", surface = "HEADLESS",
+            variant = "NATIVE", phase = "INSTALL",
             grafanaNativeOracle = ActivationInput(original.resolve("oracle.json").toString(), "a".repeat(64)),
             grafanaNativeObservation = ActivationInput(original.resolve("native-result.json").toString(), "b".repeat(64)),
             predecessorFiles = listOf(ActivationInput(original.resolve("oracle.json").toString(), "a".repeat(64)),
@@ -145,11 +131,7 @@ class QualificationClientRuntimeTest {
             "Uid:\t1234\t1234\t1234\t1234\nGid:\t3456\t3456\t3456\t3456\nGid:\t3456\t3456\t3456\t3456\n", 1234, 3456) }
     }
 
-    @Test fun `Seafile browser and official Android preserve standard gate while native requires reviewed signer`(): Unit {
-        for ((surface, variant) in listOf("WEB" to "BROWSER", "ANDROID" to "API34", "ANDROID" to "API36")) {
-            assertTrue(admittedSeafileTools(request.copy(serviceId = "seafile", surface = surface,
-                variant = variant), setOf("files.datamancy.net"), null))
-        }
+    @Test fun `native Seafile client requires reviewed signer`(): Unit {
         val h = "a".repeat(64)
         val pins = NativeSeafileToolPins(h, h, h, h, h, h, h, h, h)
         val native = request.copy(serviceId = "seafile", surface = "HEADLESS", variant = "NATIVE",

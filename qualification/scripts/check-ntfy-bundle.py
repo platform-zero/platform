@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 
-SUITE = Path(__file__).resolve().parents[1]
 ROUTE_PIN = '32cd51e69a020ad0698feb5fa3b14a85eca462154122d15789130f711313a838'
 HOSTS = ('ntfy.p0.home.arpa', 'ntfy-native.p0.home.arpa')
 PINS = {
@@ -53,7 +52,7 @@ def check(bundle):
     projected = pair(json.loads(data['site-ntfy-templates/caddy.json']))
     need(hashlib.sha256(projected).hexdigest() == ROUTE_PIN, 'changed ntfy route pair')
     script = "const fs=require('node:fs');require(process.argv[1]).routes(fs.readFileSync(0,'utf8'),process.argv[2]);"
-    subprocess.run(['node','-e',script,SUITE/'runners/guest_ntfy_routes.cjs',ROUTE_PIN], input=projected,
+    subprocess.run(['node','-e',script,Path(__file__).with_name('ntfy-route-contract.cjs'),ROUTE_PIN], input=projected,
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     return hashlib.sha256(''.join(f'{PINS[n]}  {n}\n' for n in sorted(PINS)).encode()).hexdigest()
 

@@ -61,38 +61,6 @@ class ErpNextNative:
         self.sessions = {}
         self.context = context
 
-    def gateway_session(self, account):
-        # Obtain the exact live group-gateway cookie through the same official
-        # TLS-verified client network. ERP writes remain native HTTP requests.
-        from playwright.sync_api import sync_playwright
-        executable, args = browser_args(self.context, 'erp.datamancy.net', self.phase)
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(executable_path=executable, headless=True, args=args)
-            try:
-                context = browser.new_context(ignore_https_errors=False, service_workers='block')
-                page = context.new_page()
-                def restrict(route):
-                    uri = urlsplit(route.request.url)
-                    allowed = uri.scheme == 'https' and uri.port is None and uri.hostname in {
-                        'erp.datamancy.net', 'auth.datamancy.net', 'keycloak-auth.datamancy.net'}
-                    if self.phase == 'RESTORE' and route.request.method not in ('GET', 'HEAD'):
-                        allowed = allowed and route.request.method == 'POST' and uri.hostname in {
-                            'auth.datamancy.net', 'keycloak-auth.datamancy.net'}
-                    if allowed: route.continue_()
-                    else: route.abort()
-                page.route('**/*', restrict)
-                page.goto('https://keycloak-auth.datamancy.net/oauth2/start?rd=' +
-                          quote(ORIGIN + 'login', safe=''), wait_until='domcontentloaded', timeout=30000)
-                page.wait_for_url(lambda url: urlsplit(url).hostname == 'auth.datamancy.net', timeout=30000)
-                page.locator('input[name=username]').fill(account['username'])
-                page.locator('input[name=password]').fill(account['password'])
-                page.locator('input[type=submit]').click(timeout=15000)
-                page.wait_for_url(lambda url: urlsplit(url).hostname == 'erp.datamancy.net', timeout=30000)
-                found = [c for c in context.cookies(ORIGIN) if c['name'] == '_p0v3_edge' and c['secure']]
-                require(len(found) == 1 and re.fullmatch(r'[A-Za-z0-9._~-]{24,512}', found[0]['value']),
-                        'native ERP original SSO cookie not issued on selected APP host')
-                return '_p0v3_edge=' + found[0]['value']
-            finally: browser.close()
 
     def login(self, principal):
         require(principal in ('owner', 'outsider'), 'unknown ERP principal')
@@ -238,14 +206,5 @@ def execute(request, backend_factory=ErpNextNative):
             'artifacts': {'erp-native-proof.json': receipt}}
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--request', required=True); parser.add_argument('--result', required=True)
-    args = parser.parse_args()
-    try: save(args.result, execute(decode(private(args.request))))
-    except Exception:
-        raise SystemExit('Original ERP native effect uncertain; retain intents; no replay') from None
-
-
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    raise SystemExit("Browser-dependent qualification adapter retired; no phase executed")

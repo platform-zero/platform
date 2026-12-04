@@ -93,7 +93,7 @@ internal object RestoredCaseClosureEvidence {
         val names = declared.map { row ->
             val service = value(row, "serviceId"); val surface = value(row, "surface")
             val variant = value(row, "variant"); val journey = value(row, "journey")
-            val mode = QualificationExecutionPolicy.select(manifestBytes, service, surface, variant, journey)
+            val mode = QualificationExecutionPolicy.recordedMode(manifestBytes, service, surface, variant, journey)
             val key = "$service--$journey--${surface.lowercase()}--${variant.lowercase()}"
             Triple(key, mode, row)
         }

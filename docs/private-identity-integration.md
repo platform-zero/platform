@@ -1,5 +1,7 @@
 # Private identity integration: executed, not full-stack acceptance
 
+> Historical host results. The Chromium invocation below is retired; for current VM checks see [qualification](../qualification/README.md).
+
 Run `python3 platform/scripts/test-private-identity.py` from the workspace root. This creates and removes uniquely named containers in the dedicated rootful v3 store. It never binds a host port, touches production realms or modifies another Podman store. Database volumes, encrypted repositories and private diagnosis/recovery files remain under the v3 namespace. Plaintext logical-dump staging files are retained mode 0600 in mode-0700 receipt directories; these are not off-host backups.
 
 ## Actual software and startup fixes

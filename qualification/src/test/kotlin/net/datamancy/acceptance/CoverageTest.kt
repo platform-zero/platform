@@ -38,20 +38,6 @@ class CoverageTest {
         }
     }
 
-    @Test fun `only the v2 native Bao browser adapter can select the exact private Bao URL`() {
-        val selected = Coverage.inventory(Path.of("../graph/resources/products.json"))
-        val current = Coverage.manifest(root.resolve("cases/manifest.json"))
-        val bao = current.cases.single { it.serviceId == "keykeeper" && it.surface == Surface.WEB }
-        fun gaps(case: FunctionalCase) = Coverage.gaps(selected, current.copy(cases = listOf(case)), root)
-        assertTrue(gaps(bao).none { "HTTPS route: keykeeper" in it || "private Bao UI route" in it })
-        for (url in listOf("https://keykeeper.datamancy.net/", "https://bao:8200/", "https://bao:8200/ui/?x=1",
-            "https://other:8200/ui/", "http://bao:8200/ui/")) {
-            assertTrue("not the exact private Bao UI route: keykeeper" in gaps(bao.copy(url = url)), url)
-        }
-        assertTrue("not a real datamancy.net HTTPS route: keycloak" in gaps(bao.copy(serviceId = "keycloak")))
-        assertTrue("not a real datamancy.net HTTPS route: keykeeper" in gaps(bao.copy(adapter = "runners/keykeeper-browser.py")))
-    }
-
     @Test fun `known official Android clients cannot be misclassified as headless`() {
         val selected = Coverage.inventory(Path.of("../graph/resources/products.json"))
         val targets = selected.ids.map { Target(it, setOf(Surface.HEADLESS)) }

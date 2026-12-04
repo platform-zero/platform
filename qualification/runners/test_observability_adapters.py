@@ -100,39 +100,6 @@ class ObservabilityAdapterSourceTest(unittest.TestCase):
                            'synthetic-metrics', 'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed']}}
         with self.assertRaises((KeyError, ValueError)): node.workflow(request, NoSocket())
 
-    def test_public_browser_cannot_smuggle_post_intent_gate_sha_into_immutable_context(self):
-        browser = load('prometheus-browser.py')
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder); root.chmod(0o700)
-            binary = root / 'chromium-unit-only'; binary.write_bytes(b'unit-only-not-an-official-browser')
-            import hashlib
-            request = {'schemaVersion': 1, 'url': 'https://metrics.datamancy.net/',
-                       'artifactDirectory': str(root), 'sourceOracle': None,
-                       'invocation': {'serviceId': 'prometheus', 'surface': 'WEB',
-                           'variant': 'BROWSER', 'journey': 'workflow', 'invocationId': 'browser-case',
-                           'binding': {'phase': 'INSTALL', 'generationId': 'q-' + 'a' * 12},
-                           'requiredAssertions': ['browser-workflow', 'browser-authorization-denial']},
-                       'context': {'originalOrigin': 'https://metrics.datamancy.net/',
-                           'browserExecutable': str(binary), 'browserSha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
-                           'qualifiedClientGateSha256': 'a' * 64}}
-            with self.assertRaises(ValueError):
-                browser.prepare(request, 'prometheus', 'metrics.datamancy.net')
-
-    def test_grafana_browser_foreign_host_and_native_client_fake_claim_fail_closed(self):
-        browser = load('grafana-browser.py')
-        native = load('observability_native.py')
-        with self.assertRaises((ValueError, KeyError)):
-            browser.execute({'schemaVersion': 1, 'invocation': {'serviceId': 'grafana',
-                'surface': 'WEB', 'variant': 'BROWSER', 'binding': {'phase': 'INSTALL'}},
-                'context': {'origin': 'https://foreign.invalid/'}, 'url': 'https://foreign.invalid/'},
-                browser_factory=lambda: (_ for _ in ()).throw(AssertionError('No browser for foreign origin')))
-        # A missing foreign case directory is refused before reading context or any socket.
-        with self.assertRaises(FileNotFoundError):
-            native.NativeQualificationTransport({'schemaVersion': 1, 'artifactDirectory': '/abs/foreign',
-                'context': {}, 'invocation': {'serviceId': 'grafana', 'surface': 'HEADLESS',
-                    'variant': 'NATIVE', 'binding': {'phase': 'RESTORE', 'generationId': 'q-' + 'a' * 12},
-                    'invocationId': 'grafana-original'}})
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -35,8 +35,7 @@ object CaseExecutor {
                 .redirectErrorStream(true).redirectOutput(log.toFile())
             // Never pass ambient credentials (including P0V3_* tokens) to every runner. A future
             // per-case secret-path contract must explicitly scope any credential to its one case.
-            val permitted = ambientEnvironment.filterKeys { it in setOf("PATH", "HOME", "JAVA_HOME",
-                "PLAYWRIGHT_BROWSERS_PATH", "ANDROID_HOME", "ANDROID_AVD_HOME", "XDG_RUNTIME_DIR") }
+            val permitted = ambientEnvironment.filterKeys { it in setOf("PATH", "HOME", "JAVA_HOME", "XDG_RUNTIME_DIR") }
             process.environment().clear()
             process.environment().putAll(permitted)
             process.environment()["P0V3_CASE_ID"] = case.serviceId
@@ -45,7 +44,7 @@ object CaseExecutor {
             val child = process.start()
             val finished = child.waitFor(timeoutSeconds, TimeUnit.SECONDS)
             if (!finished) {
-                // A runner may leave child browsers/emulators behind. Terminate its current process
+                // A runner may leave children behind. Terminate its current process
                 // tree, never an unrelated process or an external protected service.
                 child.toHandle().descendants().use { descendants ->
                     descendants.toList().asReversed().forEach { it.destroyForcibly() }

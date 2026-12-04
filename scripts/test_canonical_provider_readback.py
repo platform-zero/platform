@@ -57,18 +57,10 @@ class CanonicalProviderAdapterSourceTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        path = Path(__file__).resolve().parents[2] / 'acceptance/runners/provider_native.py'
+        path = Path(__file__).resolve().parents[1] / 'qualification/runners/provider_native.py'
         loader = importlib.util.spec_from_file_location('provider_native_source_unit', path)
         cls.adapter = importlib.util.module_from_spec(loader)
         loader.loader.exec_module(cls.adapter)
-        sys.modules['provider_native'] = cls.adapter
-        cls.surface_adapters = {}
-        for surface in ('browser', 'android'):
-            source = path.with_name('ntfy-' + surface + '.py')
-            extension = importlib.util.spec_from_file_location('ntfy_' + surface + '_source_unit', source)
-            module = importlib.util.module_from_spec(extension)
-            extension.loader.exec_module(module)
-            cls.surface_adapters[surface] = module
 
     def test_exact_native_assertions_and_source_oracle_denials(self):
         adapter = self.adapter
@@ -141,128 +133,6 @@ class CanonicalProviderAdapterSourceTest(unittest.TestCase):
         self.assertEqual(1, len(count))
         self.assertIn('CREATE TABLE', count[0])
 
-    def test_ntfy_web_and_official_android_reject_improper_phases_and_assertions_before_effects(self):
-        root = {'schemaVersion': 1, 'context': {}, 'url': 'https://notify.datamancy.net/',
-                'artifactDirectory': '/unreachable', 'sourceOracle': None}
-        for surface, variant, adapter in (
-            ('WEB', 'BROWSER', self.surface_adapters['browser']),
-            ('ANDROID', 'API34', self.surface_adapters['android']),
-            ('ANDROID', 'API36', self.surface_adapters['android'])):
-            correct = {'serviceId': 'ntfy', 'surface': surface, 'variant': variant,
-                       'binding': {'phase': 'INSTALL'}, 'requiredAssertions': sorted(adapter.ASSERTIONS)}
-            wrong = [dict(correct, surface='HEADLESS'), dict(correct, serviceId='foreign'),
-                     dict(correct, requiredAssertions=['browser-workflow']),
-                     dict(correct, binding={'phase': 'UPDATE'})]
-            for invocation in wrong:
-                with self.subTest(surface=surface, variant=variant, invocation=invocation):
-                    with self.assertRaises(ValueError):
-                        adapter.execute(dict(root, invocation=invocation),
-                                        backend_factory=lambda *_: self.fail('backend called on invalid request'))
-
-    def test_browser_install_and_restore_use_original_ntfy_message_identity(self):
-        import tempfile
-        import time
-        browser = self.surface_adapters['browser']
-        messages = {}
-        class Backend:
-            def __init__(self, context, invocation):
-                self.context = context
-            def observe(self):
-                return None
-            def notification(self, topic, payload=None, anonymous=False, subscriber=False):
-                if anonymous or subscriber:
-                    return 403, ''
-                if payload is not None:
-                    message = {'topic': topic, 'message': payload, 'id': 'originalmessage',
-                               'expires': int(time.time()) + 86400}
-                    messages[topic] = message
-                    return 200, json.dumps(message)
-                return 200, json.dumps(messages[topic]) + '\n'
-        class Location:
-            def __init__(self, page):
-                self.page = page
-                self.first = self.last = self
-            def click(self, **kwargs):
-                return None
-            def fill(self, text):
-                self.page.topic = text
-            def wait_for(self, **kwargs):
-                self.page.value = messages[self.page.topic]['message']
-            def inner_text(self):
-                return (self.page.topic + ' ' + getattr(self.page, 'value', '')) if self.page.authorized else ''
-        class Page:
-            url = 'https://notify.datamancy.net/'
-            def __init__(self, authorized):
-                self.authorized = authorized
-                self.topic = ''
-            def goto(self, *args, **kwargs):
-                return None
-            def get_by_role(self, *args, **kwargs):
-                return Location(self)
-            def get_by_text(self, *args, **kwargs):
-                return Location(self)
-            def locator(self, *args, **kwargs):
-                return Location(self)
-            def screenshot(self, **kwargs):
-                return b'\x89PNG\r\n\x1a\n' + b'original UI fixture'
-            def route(self, *args, **kwargs):
-                return None
-        class Browser:
-            def new_context(self, http_credentials=None, **kwargs):
-                authorized = http_credentials is not None
-                class Context:
-                    def new_page(self):
-                        return Page(authorized)
-                return Context()
-            def close(self):
-                return None
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            root.chmod(0o700)
-            binary = root / 'chromium'
-            binary.write_bytes(b'owned browser binary')
-            subscriber = root / 'subscriber'
-            subscriber.write_text('a' * 64)
-            subscriber.chmod(0o600)
-            context = {'origin': 'https://notify.datamancy.net/', 'browserExecutable': str(binary),
-                       'browserSha256': browser.digest(binary.read_bytes()),
-                       'subscriberUsername': 'subscriber', 'subscriberCredentialFile': str(subscriber)}
-            intent = {'serviceId': 'ntfy', 'surface': 'WEB', 'variant': 'BROWSER',
-                      'invocationId': 'original-browser', 'binding': {'phase': 'INSTALL'},
-                      'requiredAssertions': sorted(browser.ASSERTIONS)}
-            request = {'schemaVersion': 1, 'invocation': intent, 'context': context, 'url': context['origin'],
-                       'artifactDirectory': str(root), 'sourceOracle': None}
-            installed = browser.execute(request, backend_factory=Backend, browser_factory=Browser)
-            original = installed['oracle']
-            self.assertEqual('originalmessage', original['messageId'])
-            self.assertEqual(original['expires'], messages[original['fixture']]['expires'])
-            (root / 'ntfy-browser.png').unlink()
-            (root / 'ntfy-browser-proof.json').unlink()
-            restored_intent = dict(intent, invocationId='restored-browser', binding={'phase': 'RESTORE'},
-                                   requiredAssertions=sorted(browser.ASSERTIONS | browser.RESTORE_ASSERTIONS))
-            context['caFile'] = '/private/approved-ca'
-            context['bridge'] = {'originalHost': 'notify.datamancy.net', 'address': '10.203.4.10',
-                                 'port': 443, 'caFile': context['caFile']}
-            request = dict(request, invocation=restored_intent, sourceOracle=original)
-            self.assertEqual(original, browser.execute(request, backend_factory=Backend,
-                                                       browser_factory=Browser)['oracle'])
-            with self.assertRaises(ValueError):
-                browser.execute(dict(request, sourceOracle=dict(original, messageId='forged')),
-                                backend_factory=Backend, browser_factory=Browser)
-
-    def test_android_official_client_secret_uses_stdin_only_not_shell_argv(self):
-        android = self.surface_adapters['android']
-        context = {'subscriberCredentialFile': '/private/subscriber',
-                   'android': {'adb': '/owned/adb', 'serial': 'emulator-5554'}}
-        password = 'abcdef0123456789' * 4
-        completed = subprocess.CompletedProcess([], 0, '', '')
-        with patch.object(android, 'private', return_value=password.encode()), \
-                patch.object(android.subprocess, 'run', return_value=completed) as run:
-            android.type_subscriber_secret(context)
-        self.assertEqual(password + '\n', run.call_args.kwargs['input'])
-        self.assertNotIn(password, ' '.join(run.call_args.args[0]))
-        self.assertEqual(['shell', 'sh', '-c'], run.call_args.args[0][3:6])
-
     def test_restored_notification_requires_scoped_original_sni_bridge_before_network(self):
         adapter = self.adapter
         backend = object.__new__(adapter.ProviderBackend)
@@ -283,15 +153,16 @@ class CanonicalProviderAdapterSourceTest(unittest.TestCase):
             opener.assert_not_called()
 
     def test_optimized_provider_and_client_entrypoints_refuse_before_effects(self):
-        runners = Path(__file__).resolve().parents[2] / 'acceptance/runners'
+        runners = Path(__file__).resolve().parents[1] / 'qualification/runners'
         for name in ('provider_native.py', 'postgres-native.py', 'mariadb-native.py',
-                     'valkey-native.py', 'memcached-native.py', 'ntfy-native.py',
-                     'ntfy-browser.py', 'ntfy-android.py'):
+                     'valkey-native.py', 'memcached-native.py', 'ntfy-native.py'):
             with self.subTest(name=name):
                 result = subprocess.run([sys.executable, '-O', str(runners / name)],
                                         capture_output=True, text=True, timeout=10)
                 self.assertNotEqual(0, result.returncode)
-                self.assertIn('Optimized Python refused before imports or effects', result.stderr)
+                expected = ('Optimized Python refused before effects' if name == 'ntfy-native.py'
+                            else 'Optimized Python refused before imports or effects')
+                self.assertEqual(expected, result.stderr.strip())
 
     def test_private_inputs_reject_symlink_mode_or_truncated_data(self):
         import tempfile

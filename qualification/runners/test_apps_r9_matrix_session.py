@@ -56,26 +56,6 @@ class OriginalMatrixSessionTest(unittest.TestCase):
         with self.assertRaises((OSError, ValueError)):
             module.original_owner_session(self.custody, self.invocation, self.observed, self.state)
 
-    def test_restore_reuses_imported_original_owner_scope_without_second_session_enrollment(self):
-        adapter = (RUNNERS / 'matrix_qualified.py').read_text()
-        java = (RUNNERS.parent / 'scripts' / 'MatrixIdentityBrowserProbe.java').read_text()
-        self.assertIn("'issueOwnerSession': key == ('element', 'HEADLESS', 'NATIVE') and not restoring", adapter)
-        self.assertIn("if key == ('element', 'HEADLESS', 'NATIVE') and not restoring:", adapter)
-        self.assertIn('native_subjects[\'owner\'] == original_matrix[\'masSubject\']', adapter)
-        self.assertIn('(!input.has("sourceOracle")||input.get("sourceOracle").isJsonNull())', java)
-        self.assertIn('qualifiedLogin(browser,"owner")', java)
-        self.assertIn('qualified-encrypted-source-readback', java)
-
-    def test_source_driver_issues_only_after_original_browser_state_and_no_stdout_bearer(self):
-        source = (RUNNERS.parent / 'scripts' / 'MatrixIdentityBrowserProbe.java').read_text()
-        self.assertLess(source.index('phase="qualified-encrypted-source-readback"'),
-                        source.index('originalOwnerSession(browser,input)'))
-        self.assertIn('writePrivateNew(refreshFile,renewal)', source)
-        self.assertIn('writePrivateNew(tokenFile,raw)', source)
-        self.assertIn('String refresh=tokens.get("refresh_token").getAsString()', source)
-        self.assertIn('JsonObject receipt=new JsonObject();receipt.addProperty("ownerSessionSha256",hex(raw))', source)
-        self.assertNotRegex(source, re.compile(r'out\.add\([^\n]*access_token'))
-
 
 if __name__ == '__main__':
     unittest.main()

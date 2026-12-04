@@ -1,4 +1,6 @@
-# Automated qualification and repair
+# Historical controller qualification and repair
+
+This document describes the full-stack controller before the Playwright and Android suites were removed. Its commands and case counts are historical. See [the current native suite](../README.md).
 
 ## Policy, not independent approval
 

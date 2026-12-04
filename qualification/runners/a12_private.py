@@ -23,7 +23,6 @@ import ssl
 import stat
 import time
 import subprocess
-import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 
 HOSTS = {'homeassistant': 'home.datamancy.net', 'jellyfin': 'media.datamancy.net',
@@ -178,36 +177,6 @@ def qclient_gate(request, host):
         ipaddress.ip_address(gate['scopedCaddyIp']).is_private and
         not ipaddress.ip_address(gate['scopedCaddyIp']).is_loopback,
         'A12 actual client image, original SNI/CA/leaf, nft and native namespace mismatch')
-    return gate
-
-def android_gate(request, host):
-    parent = qclient_gate(request, host)
-    require(request['invocation']['surface'] == 'ANDROID' and
-        DIGEST.fullmatch(os.environ.get('P0V3_QGUEST_GATE_SHA256', '')),
-        'Android emulator was not independently adopted by host gate')
-    gate_bytes = protected(Path(request['artifactDirectory']) / 'qualification-guest-gate.json', 65536)
-    require(sha(gate_bytes) == os.environ['P0V3_QGUEST_GATE_SHA256'],
-        'Actual adopted Android guest changed before credential input')
-    gate = json.loads(gate_bytes, object_pairs_hook=unique)
-    require(set(gate) == {'invocationId','containerId','ownerBridgeSha256','generationId',
-        'nativeContainerPid','nativeContainerNetnsInode','ownerEmulatorHostPid',
-        'ownerEmulatorHostNetnsInode','originalHost','originalCaSha256',
-        'originalLeafSha256','nftPolicySha256','nativeNftReadbackSha256'} and
-        gate['invocationId'] == request['invocation']['invocationId'] and
-        gate['generationId'] == parent['generationId'] and
-        gate['containerId'] == parent['nativeContainerId'] and
-        gate['nativeContainerPid'] == parent['nativePid'] and
-        gate['nativeContainerNetnsInode'] == parent['nativeNetnsInode'] and
-        gate['ownerEmulatorHostPid'] > 1 and
-        gate['ownerEmulatorHostNetnsInode'] == parent['nativeNetnsInode'] and
-        gate['ownerEmulatorHostNetnsInode'] == os.stat('/proc/self/ns/net').st_ino and
-        gate['originalHost'] == host and
-        gate['originalCaSha256'] == parent['originalCaSha256'] and
-        gate['originalLeafSha256'] == parent['originalLeafSha256'] and
-        gate['nativeNftReadbackSha256'] == parent['nativeNftReadbackSha256'] and
-        DIGEST.fullmatch(gate['ownerBridgeSha256']) and
-        DIGEST.fullmatch(gate['nftPolicySha256']),
-        'Adopted real Android PID/netns/bridge/CA/leaf/nft differs from native parent')
     return gate
 
 def host_native_gate(request, service):
@@ -507,35 +476,3 @@ def limit_browser(page, host, *, request=None):
             route.continue_()
         else: route.abort()
     page.route('**/*', rule)
-
-def android_device(context, *argv, input_bytes=None):
-    android = context['android']
-    program = Path(android['adb'])
-    require(program.is_absolute() and program.resolve() == program and program.is_file() and
-        DIGEST.fullmatch(android['adbSha256']) and
-        sha(program.read_bytes()) == android['adbSha256'] and
-        re.fullmatch(r'emulator-\d{4}', android['serial']) and
-        all(isinstance(arg, str) and len(arg) <= 4096 for arg in argv),
-        'Official QClient emulator or pinned ADB tool changed')
-    done = subprocess.run([str(program), '-s', android['serial'], *argv], input=input_bytes,
-        capture_output=True, timeout=40, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
-    require(done.returncode == 0 and len(done.stdout) <= 1048576 and len(done.stderr) <= 4096,
-        'Official Android UI acknowledgement uncertain; never replay')
-    return done.stdout.decode('utf-8', 'strict')
-
-def android_nodes(context):
-    destination = '/sdcard/Download/p0v3-a12-ui-' + context['invocationId'] + '.xml'
-    require(re.fullmatch(r'/sdcard/Download/p0v3-a12-ui-[a-z][a-z0-9-]{0,95}\.xml', destination),
-        'Unsafe original device UI snapshot')
-    android_device(context, 'shell', 'uiautomator', 'dump', destination)
-    return list(ET.fromstring(android_device(context, 'shell', 'cat', destination)).iter('node'))
-
-def android_tap(context, expression):
-    matched = [n for n in android_nodes(context) if re.search(expression,
-        ' '.join(filter(None, (n.get('text', ''), n.get('content-desc', '')))), re.I)]
-    require(len(matched) == 1, 'Missing or ambiguous official Android control')
-    point = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', matched[0].get('bounds', ''))
-    require(point is not None, 'Native Android control has no coordinate')
-    left, top, right, bottom = map(int, point.groups())
-    require(0 <= left < right <= 1600 and 0 <= top < bottom <= 3400, 'Foreign Android display')
-    android_device(context, 'shell', 'input', 'tap', str((left + right) // 2), str((top + bottom) // 2))

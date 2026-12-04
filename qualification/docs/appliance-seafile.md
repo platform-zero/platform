@@ -1,5 +1,7 @@
 # Scoped Seafile V4 appliance result
 
+> **Historical record (through `c4326ad`).** The UI cases and commands below are retired. For current checks, see [the qualification README](../README.md).
+
 **PASS — fresh INSTALL, no-policy reboot and independent encrypted RESTORE** on the ten-fragment Files image `2da2bb45d359b1d21cb6e746ea0b06ffb17140a287b65bf5750da14fd438210c` with runner `7a29b83`. Each phase checked the original three actors, owner and read-only reader access to the same file, signed-in outsider denial and anonymous gateway denial. INSTALL additionally checked private mail settlement. This qualifies the Files workflow only, not the editor or another image.
 
 | Receipt | SHA-256 |

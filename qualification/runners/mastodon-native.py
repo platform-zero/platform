@@ -27,7 +27,7 @@ HOST = 'social.datamancy.net'
 NATIVE = {'authorization-denial', 'media-readback', 'oauth-streaming', 'scoped-access'}
 RESTORE = {'source-oracle-readback', 'restore-isolation', 'bootstrap-not-replayed'}
 HEX = re.compile(r'[0-9a-f]{64}\Z')
-COMMON_SHA256 = '1cd9ab4c56c178dbed68f7d50540f860e774c59651f28cc1e376d414f0354561'
+COMMON_SHA256 = '8c56683162702cc2f6f2a67e314fd9f4fa3d6f4f7b54df5643c53d09d1ca6d23'
 COMMON_SOURCE = Path(__file__).with_name('mail_social_qualified.py')
 if COMMON_SOURCE.is_symlink() or hashlib.sha256(COMMON_SOURCE.read_bytes()).hexdigest() != COMMON_SHA256:
     raise SystemExit('Original social restricted-client source changed')

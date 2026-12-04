@@ -1,5 +1,7 @@
 # Private Firefly III integration
 
+> Historical host results. The browser launcher below is retired; for current VM checks see [qualification](../qualification/README.md).
+
 **Actual component evidence, not a complete financial-service release. Full-stack acceptance remains 0/2.**
 
 `firefly-r2` now runs immutable Firefly III 6.7.9 with separate PostgreSQL 17.11, PHP-FPM and nginx. There are no published ports, real bank connections, bank imports, public routes or outbound mail. All financial records are synthetic.

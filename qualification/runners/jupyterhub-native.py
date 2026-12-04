@@ -29,7 +29,7 @@ def sibling(name):
 
 
 _a08 = sibling('a08_collaboration.py')
-_browser = sibling('jupyterhub-browser.py')
+_browser = sibling('jupyterhub_source.py')
 
 
 class _Xsrf(HTMLParser):

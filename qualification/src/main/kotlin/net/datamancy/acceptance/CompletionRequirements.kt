@@ -110,7 +110,7 @@ object CompletionRequirements {
     fun sha256(): String = MessageDigest.getInstance("SHA-256").digest(encoded().toByteArray())
         .joinToString("") { "%02x".format(it) }
 
-    fun gaps(inventory: Inventory, manifest: CoverageManifest): List<String> {
+    fun gaps(inventory: Inventory, manifest: CoverageManifest, nativeSourcesOnly: Boolean = false): List<String> {
         val requirements = current()
         val problems = mutableListOf<String>()
         if (inventory.ids != requirements.products) problems += "v2 inventory differs from the selected products"
@@ -131,10 +131,11 @@ object CompletionRequirements {
                 problems += "phase-specific semantic assertions required: ${case.serviceId}"
         }
         val byKey = keyed.groupBy({ it.first }, { it.second })
-        val requiredKeys = requirements.journeys.map { it.key }.toSet()
+        val journeys = requirements.journeys.filter { !nativeSourcesOnly || it.key.surface == Surface.HEADLESS }
+        val requiredKeys = journeys.map { it.key }.toSet()
         problems += (byKey.keys - requiredKeys).sortedBy { it.id }.map { "unexpected journey: ${it.id}" }
         if (manifest.targets.map { it.serviceId }.toSet() != requirements.targets) problems += "v2 targets differ from required scope"
-        requirements.journeys.forEach { required ->
+        journeys.forEach { required ->
             val case = byKey[required.key]?.singleOrNull()
             if (case == null) problems += "missing required journey: ${required.key.id}"
             else {

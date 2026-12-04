@@ -1,8 +1,0 @@
-[Unit]
-Description=Check qualification queue; wake the original coordinator only for pending events
-[Service]
-Type=oneshot
-UMask=0077
-Environment=PYTHONNOUSERSITE=1
-ExecStart=/usr/bin/python3 -B %h/.local/state/p0-pw-supervisor/bin/coord.py tick
-TimeoutStartSec=100

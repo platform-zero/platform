@@ -1489,16 +1489,6 @@ internal fun runCommand(args: Array<String>, out: (String) -> Unit, err: (String
                     return 1
                 }
             }
-            args.size == 4 && args[0] == "release" && args[1] == "qualification-client-android-offline-diagnostic" -> {
-                try {
-                    val result = GenerationRuntime.real().qualificationClientOfflineDiagnostic(args[2], args[3])
-                    out(result.toString())
-                    out("Offline engineering diagnostic only; production controller launch and qualification remain unverified")
-                } catch (failure: Exception) {
-                    err("Offline Android diagnostic stopped (${failure.javaClass.simpleName}): ${failure.message}; retain one-use evidence; no replay")
-                    return 1
-                }
-            }
             args.size == 3 && args[0] == "release" && args[1] == "qualification-client-build-owned" -> {
                 try {
                     val request=Json.decodeFromString<QualificationClientBuildRequest>(
