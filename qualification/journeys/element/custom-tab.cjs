@@ -8,7 +8,37 @@ const issuer='https://auth.p0.home.arpa',mas='https://matrix-auth.p0.home.arpa';
 async function run(){
   const port=Number(process.argv[2]);assert.ok(Number.isInteger(port)&&port>0&&port<65536);
   const b=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:12000});
-  const tabs=b.contexts().flatMap(c=>c.pages()).filter(p=>new URL(p.url()).origin===issuer);assert.equal(tabs.length,1);
+  const direct=process.argv.includes('--direct');
+  let tabs=[];
+  for(let i=0;i<40;i++){
+    tabs=b.contexts().flatMap(c=>c.pages()).filter(p=>new URL(p.url()).origin===(direct?mas:issuer));
+    if(tabs.length)break;await new Promise(r=>setTimeout(r,250));
+  }
+  assert.equal(tabs.length,1);assert(await tabs[0].evaluate(()=>isSecureContext));
+  if(direct){
+    const p=tabs[0],id=require('../seafile/browser.cjs').credential('member-b','native');assert.equal(id.user,'chatbob');
+    p.setDefaultTimeout(12000);let submitted=false,consentPost=false;
+    p.on('request',r=>{const u=new URL(r.url());if(submitted&&u.origin===mas&&/^\/consent(?:\/|$)/.test(u.pathname)&&r.method()==='POST')consentPost=true;});
+    const deadline=Date.now()+115000;
+    while(Date.now()<deadline&&!p.isClosed()){
+      if(consentPost)break;
+      const u=new URL(p.url());if(u.origin!==mas){assert.notEqual(u.origin,issuer);break;}
+      const password=p.locator('input[name=password]'),user=p.locator('input[name=username]');
+      if(!submitted&&await user.isVisible()&&await password.isVisible()){
+        await user.fill(id.user);await password.fill(id.password);assert.equal(new URL(p.url()).origin,mas);
+        submitted=true;await password.press('Enter');
+      }else if(!await password.isVisible()){
+        const next=p.getByRole('button',{name:/^(Skip|Continue|Allow)$/}).first();
+        if(await next.isVisible()&&await next.isEnabled()){
+          try {await next.click({noWaitAfter:true,timeout:10000});}
+          catch(e){if(!consentPost && e.name!=='TimeoutError')throw e;}
+        }
+      }
+      await new Promise(r=>setTimeout(r,220));
+    }
+    assert(submitted && consentPost,'native login and real MAS consent required');
+    return; // The caller also requires native Chats and an encrypted reply.
+  }
   const p=tabs[0],id=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'phone-issuer')));
   assert.equal(id.user,'chatbob');const state={secret:id.secret,lastCode:id.last,password:id.password};p.setDefaultTimeout(12000);
   let approved=false,submitted=false;const end=Date.now()+90000;

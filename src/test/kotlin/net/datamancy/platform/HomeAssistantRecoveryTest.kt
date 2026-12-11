@@ -38,6 +38,17 @@ class HomeAssistantRecoveryTest {
             if (it.oneShot) it else it.copy(command = listOf("-m", "foreign"))
         })) }
     }
+    @Test fun `guest commissioning adds only the exclusive empty automation file to the original initializer`() {
+        val fragment = GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/v3/homeassistant/r1/fragment.yaml")))
+        val original = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec.processes.single { it.oneShot }
+        val guest = HomeAssistantRuntime.guestInitializer(original)
+        assertEquals(original, guest.copy(command = original.command))
+        assertEquals(listOf("-c", original.command.last() + "; a=Path('/config/automations.yaml').open('xb'); a.write(b'[]\\n'); a.close()"), guest.command)
+        assertFailsWith<IllegalArgumentException> { HomeAssistantRuntime.guestInitializer(original.copy(oneShot = false)) }
+        assertFailsWith<IllegalArgumentException> { HomeAssistantRuntime.guestInitializer(original.copy(command = listOf("-c", "pass"))) }
+        assertFalse("trusted_proxies:" in HomeAssistantRuntime.canonicalInputs().getValue("homeassistant-configuration.yaml"))
+    }
+
     @Test fun `canonical Home Assistant cold projects exact original owner guard without rerunning config bootstrap`(): Unit {
         val graph = HomeAssistantRuntime.canonicalFragment(inventory, "q-111111111111-homeassistant")
         val inputs = HomeAssistantRuntime.canonicalInputs()

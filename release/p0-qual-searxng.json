@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "disposableSearchRoster": true,
   "fragments": [
     "v2/postgres/r1",
     "v3/caddy/r3",

@@ -51,7 +51,24 @@ internal object HomeAssistantRuntime {
     fun canonicalInputs(): Map<String, String> = canonicalize(inputs())
 
     // Onboarding belongs to the native UI. Do not seed test entities, location or a fixture credential.
-    fun guestSiteInputs(): Map<String, String> = canonicalize(configurationInputs(virtualDeviceFixture = false))
+    fun guestSiteInputs(): Map<String, String> = canonicalize(configurationInputs(virtualDeviceFixture = false)).mapValues { (key, value) ->
+        if (key != "homeassistant-configuration.yaml") value else value + """
+            http:
+              use_x_forwarded_for: true
+              trusted_proxies:
+                - ${RuntimeQuadlets.homeProxyIp}
+            input_boolean:
+            automation: !include automations.yaml
+            mobile_app:
+        """.trimIndent() + "\n"
+    }
+
+    /** An existing configuration.yaml skips HA's default writer. Supply its empty editor file once. */
+    fun guestInitializer(p: RuntimeProcess): RuntimeProcess {
+        require(p.id == "homeassistant-config-init" && p.oneShot && p.entrypoint == "/usr/local/bin/python3" &&
+            p.command == listOf("-c", "from pathlib import Path; p=Path('/config/configuration.yaml'); f=p.open('xb'); f.write(Path('/run/secrets/configuration.yaml').read_bytes()); f.close()"))
+        return p.copy(command = listOf("-c", p.command.last() + "; a=Path('/config/automations.yaml').open('xb'); a.write(b'[]\\n'); a.close()"))
+    }
 
     private fun canonicalize(source: Map<String, String>): Map<String, String> =
         source.mapKeys { (key, _) -> "homeassistant-$key" }.mapValues { (key, value) ->

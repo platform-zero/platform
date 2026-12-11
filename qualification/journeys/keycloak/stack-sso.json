@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 2,
+  "authMode": "sso",
+  "fragments": ["v3/keycloak/r3", "v3/prometheus/r3"]
+}

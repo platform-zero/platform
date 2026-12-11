@@ -31,7 +31,7 @@ internal object FreshFinanceSsoSource {
     fun guestEnvironment(id: String): String {
         val role = id.removeSuffix("-sso")
         return environment(id, siteOrigin(role), financeSecret(id), "{{p0:b64url:oidc-$role-cookie}}",
-            "http://$role:8080/", GuestIdentitySiteInputs.ISSUER)
+            "http://$role:8080/", GuestIdentitySiteInputs.ISSUER, scope = "openid groups")
     }
 
     fun inputs(id: String, origin: String, clientSecret: String, cookieKey: String, upstream: String,
@@ -45,7 +45,7 @@ internal object FreshFinanceSsoSource {
     }
 
     private fun environment(id: String, origin: String, clientSecret: String, cookie: String,
-        upstream: String, issuer: String): String = """
+        upstream: String, issuer: String, scope: String = "openid profile email groups"): String = """
             OAUTH2_PROXY_PROVIDER=keycloak-oidc
             OAUTH2_PROXY_OIDC_ISSUER_URL=$issuer
             OAUTH2_PROXY_PROVIDER_CA_FILE=/run/secrets/identity-ca.pem
@@ -74,7 +74,7 @@ internal object FreshFinanceSsoSource {
             OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS=false
             OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true
             OAUTH2_PROXY_CODE_CHALLENGE_METHOD=S256
-            OAUTH2_PROXY_SCOPE=openid profile email groups
+            OAUTH2_PROXY_SCOPE=$scope
             OAUTH2_PROXY_REQUEST_LOGGING=false
             OAUTH2_PROXY_AUTH_LOGGING=false
         """.trimIndent() + "\n"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Scoped Kopia repository verification operator socket
+Requires=p0-site-prepare.service
+After=p0-site-prepare.service
+ConditionPathIsMountPoint=/var/lib/p0
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/p0/kopia-verify
+RuntimeDirectory=p0-kopia-op
+RuntimeDirectoryMode=0711
+UMask=0077
+TimeoutStopSec=30s

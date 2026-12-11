@@ -201,9 +201,9 @@ internal object ErpNextRuntime {
 
     // Keep the expected source pins available to the separate selected-OCI verifier.
     // They must NOT be published by the site renderer as an attestation.
-    internal fun guestInputs(origin: String, migration: String, bridgeClient: String, bridgeProvider: String): Map<String, String> =
+    internal fun guestInputs(origin: String, migration: String, bridgeClient: String, bridgeProvider: String, subjectSso: Boolean = false): Map<String, String> =
         nativeSiteFiles(migration, bridgeClient, origin) + mapOf(
-            "erp-native-site-install.py" to nativeSiteSource(siteOwner = true),
+            "erp-native-site-install.py" to nativeSiteSource(siteOwner = true, subjectSso = subjectSso),
             "erp-bridge.env" to bridgeEnv(bridgeClient, bridgeProvider),
             "erp-maria-cutover.py" to guestMariaCutoverSource(),
             "erp-nginx.conf" to nginxConf(java.net.URI(origin).host, origin))
@@ -247,7 +247,25 @@ internal object ErpNextRuntime {
 
     fun releaseNativeSiteSource(): String = nativeSiteSource(siteOwner = false)
 
-    private fun nativeSiteSource(siteOwner: Boolean): String {
+    private fun nativeSiteSource(siteOwner: Boolean, subjectSso: Boolean = false): String {
+        require(!subjectSso || siteOwner)
+        val bindSubjects = if (!subjectSso) "" else """
+            people = [(os.environ['ERP_OWNER_SUB'], owner_email)]
+            if visitor:
+                people.append((os.environ['ERP_VISITOR_SUB'], visitor_email))
+            links = {}
+            for subject, local_name in people:
+                require(re.fullmatch(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}', subject) and subject not in links,
+                    'Invalid commissioned Desk subject')
+                u = frappe.get_doc('User', local_name)
+                require(u.enabled and u.user_type == 'System User' and u.name not in ('Administrator', 'Guest') and
+                    'System Manager' not in frappe.get_roles(u.name), 'Invalid original Desk user')
+                links[subject] = {'name': u.name, 'creation': str(u.creation)}
+            exclusive(Path('/home/frappe/frappe-bench/config/p0-desk-links.json'), canonical({
+                'issuer': '${GuestIdentitySiteInputs.ISSUER}', 'users': links}))
+            frappe.db.set_single_value('System Settings', 'disable_user_pass_login', 1)
+            frappe.db.set_single_value('Website Settings', 'disable_signup', 1)
+        """.trimIndent().prependIndent("            ") + "\n"
         val ownerBinding = if (siteOwner) """
             owner_email = os.environ['ERP_OWNER_EMAIL']
             assert_owner = os.environ['ERP_OWNER_LOGIN']
@@ -274,6 +292,23 @@ internal object ErpNextRuntime {
         """.trimIndent()
         val visitorEnroll = if (!siteOwner) "" else """
             if visitor:
+                # ERP1 only: complete the stock setup before Desk users arrive. Do
+                # not ask the wizard to create a user, reset a password or seed demo data.
+                from contextlib import redirect_stdout, redirect_stderr
+                from datetime import date
+                from frappe.desk.page.setup_wizard.setup_wizard import setup_complete
+                company = 'Private Workshop'
+                require(not frappe.is_setup_complete() and not frappe.db.count('Company'), 'Unexpected prior ERP setup')
+                year = date.today().year
+                # Frappe can print a traceback with locals on wizard failure.
+                with open(os.devnull, 'w') as quiet, redirect_stdout(quiet), redirect_stderr(quiet):
+                    outcome = setup_complete(dict(company_name=company, company_abbr='PW', language='English',
+                        country='United States', currency='USD', timezone='America/New_York',
+                        chart_of_accounts='Standard', fy_start_date=f'{year}-01-01', fy_end_date=f'{year}-12-31',
+                        enable_telemetry=0, setup_demo=0))
+                require(outcome == {'status':'ok'} and frappe.is_setup_complete() and frappe.db.count('Company') == 1 and
+                    frappe.db.get_single_value('Global Defaults','default_company') == company and
+                    frappe.db.get_value('Company', company, 'abbr') == 'PW', 'Workshop setup not acknowledged')
                 email = visitor_email
                 limited = 'P0v3 Desk Visitor'
                 require(not frappe.db.exists('Role', limited) and not frappe.db.exists('User', email) and
@@ -518,7 +553,7 @@ ${visitorInput.prependIndent("            ")}
                 user.insert(ignore_permissions=True)
                 update_password(email, password)
 ${visitorEnroll.prependIndent("            ")}
-            frappe.db.commit()  # Native role, hashes and user rows before receipt.
+${bindSubjects}            frappe.db.commit()  # Native role, hashes and user rows before receipt.
             frappe.clear_cache()
             native_jobs = frappe.get_all('Scheduled Job Type', filters={'stopped': 0},
                 fields=['method'], limit_page_length=1000)

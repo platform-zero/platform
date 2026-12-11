@@ -6,6 +6,40 @@ internal object GuestFireflyImporterWiring {
     private const val config = "finance-importer-nginx.conf"
     private const val importer = "firefly-importer"
 
+    private val proxies = setOf("firefly-sso", "firefly-importer-sso")
+    fun native(f: GraphFragment) = f.product == "firefly-iii" && f.revision == 5 && f.processes.none { it.id in proxies }
+
+    private fun withoutIssuer(f: GraphFragment): GraphFragment {
+        require(f.providers.toSet() == setOf("caddy", "postgres", "keycloak") &&
+            f.processes.filter { it.entrypoint == "/bin/oauth2-proxy" }.map { it.id }.toSet() == proxies)
+        val retired = proxies + "keycloak"
+        fun phase(p: FragmentPhaseGraph) = p.copy(processes = p.processes - proxies,
+            dependencies = (p.dependencies - proxies).mapValues { (_, deps) -> deps - retired })
+        return f.copy(providers = f.providers - "keycloak", providerNetworks = f.providerNetworks - "keycloak",
+            providerProcesses = f.providerProcesses - "keycloak", networks = f.networks - "identity-web",
+            artifacts = f.artifacts - "firefly-sso", processes = f.processes.filterNot { it.id in proxies },
+            inputs = f.inputs.mapNotNull { i -> (i.consumers - proxies).takeIf { it.isNotEmpty() }?.let { i.copy(consumers = it) } },
+            install = phase(f.install), restore = phase(f.restore)).validate()
+    }
+
+    /** The remote-user guard is not a Laravel StatefulGuard. Only the generated
+     * issuer stack needs a read-only bridge at Passport's consent controller. */
+    fun auth(raw: GraphFragment, mode: GuestAuthGraph.Mode): GraphFragment {
+        require(raw.id == "private-firefly-iii" && raw.revision == 5)
+        val sso = mode == GuestAuthGraph.Mode.sso
+        val f = if (sso) raw else withoutIssuer(raw)
+        val provider = f.templates.single { it.output == "finance-core-authserviceprovider.php" }
+        require(provider.resource == "authserviceprovider.php" && provider.format == FragmentTemplateFormat.LITERAL)
+        val target = "/var/www/html/app/Http/Controllers/TokenController.php"
+        val input = "finance-guest-token-controller.php"
+        val daemon = f.processes.single { it.id == importer && it.artifact == "firefly-importer" }
+        require(daemon.files.none { it.target == target })
+        return f.copy(inputs = f.inputs + FragmentInput(input, f.product, FragmentInputPurpose.RUNTIME, listOf(importer)),
+            templates = f.templates.map { if (it == provider) it.copy(resource = if (sso) "guest-consent-provider.php" else "guest-native-provider.php") else it } +
+                FragmentTemplateSpec(input, "guest-token-controller.php", FragmentTemplateFormat.LITERAL, emptyMap()),
+            processes = f.processes.map { if (it != daemon) it else it.copy(files = it.files + RuntimeFile(input, target)) }).validate()
+    }
+
     fun project(f: GraphFragment): GraphFragment {
         if (f.id != "private-firefly-iii" || f.revision != 5) return f
         val daemon = f.processes.single { it.id == importer }

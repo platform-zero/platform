@@ -24,7 +24,7 @@ async function main () {
   try {
     const fresh = await db.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'")
     if (fresh.rows[0].n !== 0) throw new Error('existing database')
-    const childEnv = { ...process.env }; delete childEnv.WIKI_ADMIN
+    const childEnv = { ...process.env }; for(const key of ['WIKI_ADMIN','WIKI_ALICE','WIKI_BOB','WIKI_VISITOR']) delete childEnv[key]
     child = spawn(process.execPath, ['server'], { cwd: '/wiki', env: childEnv, stdio: 'ignore' })
     const get = path => fetch(loopback + path, { redirect: 'error', signal: AbortSignal.timeout(3000) })
     await waitFor(child, async () => (await get('/')).ok)
@@ -50,8 +50,29 @@ async function main () {
       ({ id: 'handbook-' + i, roles, match, path, deny: false, locales: [] }))
     const group = await db.query(`INSERT INTO groups (name, permissions, "pageRules", "createdAt", "updatedAt") VALUES ($1,$2,$3,$4,$4) RETURNING id`,
       ['Handbook editors', JSON.stringify(roles), JSON.stringify(rules), new Date().toISOString()])
-    await db.query(`INSERT INTO authentication (key,"strategyKey","displayName","order","isEnabled",config,"selfRegistration","domainWhitelist","autoEnrollGroups")
-      VALUES ('keycloak','keycloak','Member sign-in',1,true,'{}',true,'{"v":[]}', $1)`, [JSON.stringify({ v: [group.rows[0].id] })])
+    if (process.env.WIKI_NATIVE==='true') {
+      const bcrypt=require('/wiki/node_modules/bcryptjs-then');
+      const people=[['handbookalice',process.env.WIKI_ALICE,true],['handbookbob',process.env.WIKI_BOB,true],['handbookvisitor',process.env.WIKI_VISITOR,false]];
+      if(people.some(([,p])=>!/^[a-f0-9]{64}$/.test(p||''))||new Set(people.map(([,p])=>p)).size!==3) throw Error('invalid private members');
+      for(const [name,password,member] of people){
+        const row=await db.query(`INSERT INTO users (email,name,"providerKey",password,"localeCode","defaultEditor","isActive","isVerified","createdAt","updatedAt")
+          VALUES($1,$2,'local',$3,'en','markdown',true,true,$4,$4) RETURNING id`,[name+'@p0.invalid',name,await bcrypt.hash(password,12),new Date().toISOString()]);
+        if(member)await db.query(`INSERT INTO "userGroups" ("userId","groupId") VALUES($1,$2)`,[row.rows[0].id,group.rows[0].id]);
+      }
+    } else {
+      const bound = fs.existsSync('/run/secrets/wikijs-members.json');
+      await db.query(`INSERT INTO authentication (key,"strategyKey","displayName","order","isEnabled",config,"selfRegistration","domainWhitelist","autoEnrollGroups")
+        VALUES ('keycloak','keycloak','Member sign-in',1,true,'{}',$1,'{"v":[]}', $2)`, [!bound, JSON.stringify({ v: [group.rows[0].id] })]);
+      if(bound){
+        const entries=Object.entries(JSON.parse(fs.readFileSync('/run/secrets/wikijs-members.json','ascii')));
+        if(entries.length!==2||new Set(entries.map(([,id])=>id)).size!==2||entries.some(([name,id])=>!['handbookalice','handbookbob'].includes(name)||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)))throw Error('invalid handbook bindings');
+        for(const [name,id] of entries){
+          const row=await db.query(`INSERT INTO users(email,name,"providerKey","providerId","localeCode","defaultEditor","isActive","isVerified","createdAt","updatedAt")
+            VALUES($1,$2,'keycloak',$3,'en','markdown',true,true,$4,$4) RETURNING id`,[name+'@p0.home.arpa',name,id,new Date().toISOString()]);
+          await db.query(`INSERT INTO "userGroups" ("userId","groupId") VALUES($1,$2)`,[row.rows[0].id,group.rows[0].id]);
+        }
+      }
+    }
     await db.query('COMMIT')
   } finally {
     if (child && child.exitCode === null) child.kill('SIGTERM')

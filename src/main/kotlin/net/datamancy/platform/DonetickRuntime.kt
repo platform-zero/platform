@@ -200,7 +200,7 @@ internal object DonetickRuntime {
         return servingInputs(origin, signingKey)
     }
 
-    fun guestSiteInputs(origin: String): Map<String, String> {
+    fun guestSiteInputs(origin: String, androidClient: Boolean = false): Map<String, String> {
         val serving = servingInputs(origin, "{{p0:hex:donetick-jwt}}")
         val config = serving.getValue("selfhosted.yaml")
         val environment = serving.getValue("donetick-runtime.env")
@@ -212,7 +212,10 @@ internal object DonetickRuntime {
         }
         return mapOf(
             "donetick-runtime.env" to environment,
-            "donetick-selfhosted.yaml" to config,
+            // Only the serving app on the opt-in CHORE1 image needs Capacitor's Android origin.
+            // Leave the signup initializer, realtime origins and ordinary guests unchanged.
+            "donetick-selfhosted.yaml" to if (androidClient) servingInputs(origin, "{{p0:hex:donetick-jwt}}",
+                androidClient = true).getValue("selfhosted.yaml") else config,
             "donetick-actor-enroll.env" to environment + "P0V3_GENERATION=q-{{p0:hex12:site-generation}}\n",
             "donetick-actor-enroll.yaml" to config.replace("is_user_creation_disabled: true\n", "is_user_creation_disabled: false\n"),
             "donetick-owner-signup.json" to "$signup\n",
@@ -228,7 +231,8 @@ internal object DonetickRuntime {
         #!/bin/sh
         set -eu
         umask 077
-        fail() { echo 'Donetick site-owner enrollment did not complete; inspect original state before recovery' >&2; exit 1; }
+        stage=guard
+        fail() { printf 'Donetick site-owner enrollment stopped at stage %s; inspect original state before recovery\n' "${'$'}stage" >&2; exit 1; }
         case "${'$'}{P0V3_GENERATION:-}" in
             q-????????????) case "${'$'}{P0V3_GENERATION#q-}" in *[!a-f0-9]*) fail;; esac ;;
             *) fail;;
@@ -236,8 +240,13 @@ internal object DonetickRuntime {
         root=/donetick-data
         owner=/run/secrets/donetick-owner-signup.json
         test -d "${'$'}root" && test ! -L "${'$'}root" && test -s "${'$'}owner" || fail
-        for disabled in /run/secrets/donetick-outsider-signup.json /run/secrets/donetick-app-nonmember-signup.json; do
-            test "${'$'}(busybox cat "${'$'}disabled")" = '[]' || fail
+        set -- "${'$'}owner"
+        for peer in /run/secrets/donetick-outsider-signup.json /run/secrets/donetick-app-nonmember-signup.json; do
+            case ${'$'}{P0_CHORE_ROSTER:-off} in
+                off) test "${'$'}(busybox cat "${'$'}peer")" = '[]' || fail;;
+                three-private-circles-v1) test -s "${'$'}peer" && test "${'$'}(busybox head -c 1 "${'$'}peer")" = '{' || fail; set -- "${'$'}@" "${'$'}peer";;
+                *) fail;;
+            esac
         done
         for db in "${'$'}root"/donetick.db "${'$'}root"/donetick.db-wal "${'$'}root"/donetick.db-shm "${'$'}root"/donetick.db-journal; do
             test ! -e "${'$'}db" && test ! -L "${'$'}db" || fail
@@ -245,12 +254,15 @@ internal object DonetickRuntime {
         # An attempted-effect fence, never a completion receipt. No retry across generations.
         mkdir "${'$'}root/.site-owner-enrollment-attempted" || fail
         sync
+        stage=ready
         /donetick >/dev/null 2>&1 & server=${'$'}!
         trap 'kill "${'$'}server" 2>/dev/null || :; wait "${'$'}server" 2>/dev/null || :' EXIT
         trap 'exit 1' HUP INT TERM
         api=http://127.0.0.1:2021/api/v1
+        # Allow first-use schema migrations to finish on a fresh writable site. Only
+        # poll readiness; never repeat signup or restart a partially initialized DB.
         ready=0
-        for n in ${'$'}(busybox seq 60); do
+        for n in ${'$'}(busybox seq 300); do
             kill -0 "${'$'}server" 2>/dev/null || fail
             if busybox wget -q -Y off -T 2 -O /dev/null "${'$'}api/health"; then ready=1; break; fi
             sleep 1
@@ -260,22 +272,25 @@ internal object DonetickRuntime {
             # The native binder ignores signup-only fields at login. Neither the
             # password nor the returned JWT goes through argv, env or the journal.
             busybox wget -q -Y off -T 15 --header='Content-Type: application/json' \
-                --post-file="${'$'}owner" -O "${'$'}1" "${'$'}api/${'$'}2"
+                --post-file="${'$'}actor" -O "${'$'}1" "${'$'}api/${'$'}2"
         }
-        post /dev/null auth/ || fail
-        reply=${'$'}(post - auth/login) || fail
-        printf '%s' "${'$'}reply" | busybox grep -Eq '"(token|access_token)":[[:space:]]*"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"' || fail
-        unset reply
-        kill "${'$'}server" || fail
+        for actor do
+            stage=signup; post /dev/null auth/ || fail
+            stage=login; reply=${'$'}(post - auth/login) || fail
+            stage=reply
+            printf '%s' "${'$'}reply" | busybox grep -Eq '"(token|access_token)":[[:space:]]*"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"' || fail
+            unset reply
+        done
+        stage=stop; kill "${'$'}server" || fail
         status=0
         wait "${'$'}server" || status=${'$'}?
         trap - EXIT HUP INT TERM
         case ${'$'}status in 0|143) ;; *) fail;; esac
-        test -s "${'$'}root/donetick.db" || fail
+        stage=persist; test -s "${'$'}root/donetick.db" || fail
         sync
     """.trimIndent() + "\n"
 
-    private fun servingInputs(origin: String, signingKey: String): Map<String, String> =
+    private fun servingInputs(origin: String, signingKey: String, androidClient: Boolean = false): Map<String, String> =
         mapOf("donetick-runtime.env" to "DT_ENV=selfhosted\nDT_SQLITE_PATH=/donetick-data/donetick.db\n",
             "selfhosted.yaml" to """
                 name: selfhosted
@@ -294,7 +309,7 @@ internal object DonetickRuntime {
                   write_timeout: 10s
                   rate_period: 60s
                   rate_limit: 300
-                  cors_allow_origins: ['$origin']
+                  cors_allow_origins: ['$origin'${if (androidClient) ", 'https://localhost'" else ""}]
                   serve_frontend: true
                   serve_swagger: false
                   public_host: $origin

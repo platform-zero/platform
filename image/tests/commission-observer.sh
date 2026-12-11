@@ -551,7 +551,7 @@ observe_history() {
 finish_ready() {
     if [[ $auth_ok != yes ]]; then final rejected native-check-failed
     elif [[ -n $history ]] &&
-        ! { [[ $history == prometheus-history && ( $expected == 115 || $expected == 135 ) && $require_policy == yes &&
+        ! { [[ $history == prometheus-history && ( $expected == 111 || $expected == 115 || $expected == 135 ) && $require_policy == yes &&
                $native_complete == yes && $initializers_ok == yes && $rss_ok == yes ]] && observe_history; }; then
         final rejected prometheus-history-failed
     else final ready native-systemd; fi
@@ -616,7 +616,7 @@ main() {
     report_files
     if commission_ok; then policy=yes; check commissioning ok; else check commissioning invalid; fi
     if file_is "$site/site-id" 0:0:400; then identity=yes; check site-id ok; else check site-id invalid; fi
-    if [[ $expected == 115 || $expected == 135 ]] || has "$bundle/tasks/kopia.json"; then
+    if [[ $expected == 111 || $expected == 115 || $expected == 135 ]] || has "$bundle/tasks/kopia.json"; then
         if manual_kopia_ok; then kopia=yes; check kopia manual; else check kopia invalid; fi
     else kopia=yes; check kopia not-selected; fi
 

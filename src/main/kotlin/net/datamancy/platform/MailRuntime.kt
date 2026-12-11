@@ -40,9 +40,15 @@ internal object MailRuntime {
         seafileRosterCapable: Boolean = false, ntfyRosterCapable: Boolean = false, alertmanagerRosterCapable: Boolean = false,
         sogoRosterCapable: Boolean = false, prometheusRosterCapable: Boolean = false,
         masRosterCapable: Boolean = false, hubRosterCapable: Boolean = false, grafanaRosterCapable: Boolean = false,
-        erpRosterCapable: Boolean = false): String {
+        erpRosterCapable: Boolean = false, searchRosterCapable: Boolean = false, financeRosterCapable: Boolean = false,
+        choreRosterCapable: Boolean = false, localMailCapable: Boolean = false, financeSsoRoster: Boolean = false, forgeSsoRoster: Boolean = false,
+        homeSsoRoster: Boolean = false, mediaSsoRoster: Boolean = false, socialSsoRoster: Boolean = false,
+        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false): String {
+        require(!(forgeSsoRoster || homeSsoRoster || mediaSsoRoster || socialSsoRoster || boardSsoRoster || sogoSsoRoster) || ownerMailCapable)
+        require(!financeSsoRoster || financeRosterCapable)
+        require(!localMailCapable || sogoRosterCapable)
         require(ownerMailCapable || !(wikiRosterCapable || seafileRosterCapable || ntfyRosterCapable ||
-            alertmanagerRosterCapable || sogoRosterCapable || prometheusRosterCapable || masRosterCapable || hubRosterCapable || grafanaRosterCapable || erpRosterCapable))
+            alertmanagerRosterCapable || prometheusRosterCapable || masRosterCapable || hubRosterCapable || grafanaRosterCapable || erpRosterCapable || searchRosterCapable || financeRosterCapable || choreRosterCapable))
         // Keep native provisioning, response checks and durable fences verbatim.
         // Narrow the compatibility script's fixture import to the empty directory.
         val script = bootstrapScript()
@@ -50,23 +56,33 @@ internal object MailRuntime {
         val end = "    credential = os.environ['STALWART_RECOVERY_ADMIN']\n"
         val (before, usersAndAfter) = script.split(start).also { require(it.size == 2) }
         val (hashing, after) = usersAndAfter.split(end).also { require(it.size == 2) }
-        if (ownerMailCapable) {
+        if (ownerMailCapable || sogoRosterCapable) {
             val historical = "user not in ('alice', 'bob', 'outsider') or "
             require(historical in hashing)
-            val allowed = listOfNotNull("{'mailbox', 'sender'}",
+            val allowed = listOfNotNull("{'mailbox', 'sender'}".takeIf { ownerMailCapable },
+                "{'mailbox', 'sender', 'sogovisitor', 'sogoexcluded', 'groupwriter', 'groupvisitor'}".takeIf { sogoSsoRoster && !localMailCapable },
+                "{'mailbox', 'sender', 'sogovisitor', 'sogoexcluded', 'sogoreader', 'alice', 'bob', 'outsider'}".takeIf { sogoSsoRoster && localMailCapable },
+                "{'mailbox', 'sender', 'fjowner', 'fjcollab', 'fjvisitor', 'fjexcluded'}".takeIf { forgeSsoRoster },
+                "{'mailbox', 'sender', 'homeresident', 'homeexcluded'}".takeIf { homeSsoRoster },
+                "{'mailbox', 'sender', 'mediaviewer', 'mediavisitor', 'mediaexcluded'}".takeIf { mediaSsoRoster },
+                "{'mailbox', 'sender', 'socialreader', 'socialvisitor', 'socialexcluded'}".takeIf { socialSsoRoster },
+                "{'mailbox', 'sender', 'boardeditor', 'boardviewer', 'boardoutsider', 'boardexcluded'}".takeIf { boardSsoRoster },
                 "{'mailbox', 'sender', 'alertsvisitor'}".takeIf { alertmanagerRosterCapable },
                 "{'mailbox', 'sender', 'membera', 'memberb', 'nonmember'}".takeIf { wikiRosterCapable },
                 "{'mailbox', 'sender', 'filereader', 'fileoutsider'}".takeIf { seafileRosterCapable },
                 "{'mailbox', 'sender', 'notifysubscriber', 'notifyvisitor'}".takeIf { ntfyRosterCapable },
                 "{'groupwriter', 'groupvisitor'}".takeIf { sogoRosterCapable },
+                "{'alice', 'bob', 'outsider'}".takeIf { localMailCapable },
                 "{'mailbox', 'sender', 'metricsvisitor'}".takeIf { prometheusRosterCapable },
                 "{'mailbox', 'sender', 'masmembera', 'masmemberb', 'masnonmember'}".takeIf { masRosterCapable },
                 "{'mailbox', 'sender', 'elementmembera', 'elementmemberb', 'elementnonmember'}".takeIf { masRosterCapable },
                 "{'mailbox', 'sender', 'hubalice', 'hubbob', 'huboutsider'}".takeIf { hubRosterCapable },
                 "{'mailbox', 'sender', 'grafanamaintainer', 'grafanaviewer'}".takeIf { grafanaRosterCapable },
-                "{'mailbox', 'sender', 'erpvisitor'}".takeIf { erpRosterCapable })
-            val refused = if (allowed.size > 1) "set(users) not in (${allowed.joinToString(", ")}) or len(set(users.values())) != len(users)"
-                else "set(users) != {'mailbox', 'sender'} or users['mailbox'] == users['sender']"
+                "{'mailbox', 'sender', 'erpvisitor'}".takeIf { erpRosterCapable },
+                "{'mailbox', 'sender', 'searchreader', 'searchexcluded'}".takeIf { searchRosterCapable },
+                (if (financeSsoRoster) "{'mailbox', 'sender', 'financemember', 'financepeer', 'financeexcluded'}" else "{'mailbox', 'sender', 'financepeer'}").takeIf { financeRosterCapable },
+                "{'mailbox', 'sender', 'choreassignee', 'chorevisitor'}".takeIf { choreRosterCapable })
+            val refused = "set(users) not in [${allowed.joinToString(", ")}] or len(set(users.values())) != len(users)"
             return before + start + "    if users != {} and ($refused):\n" +
                 "        raise RuntimeError('Unexpected private mail principals')\n" + hashing.replace(historical, "") + end + after
         }

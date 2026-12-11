@@ -9,20 +9,23 @@ internal object GuestSeafileRoster {
         fs.any { it.id == "private-caddy" && it.revision == 3 } &&
         fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
 
-    fun templates(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
-        val roles = listOf("reader", "outsider")
-        val people = roles.map { role -> val field = "seafile-$role"
-            GuestRosterPrincipal(field, "file$role", "$field-issuer", "$field-mailbox", "/files-web") }
+    fun native(files: Map<String,String>): Map<String,String> {
         val original = Json.parseToJsonElement(files.getValue("seafile-users.json")).jsonObject
         require(original == buildJsonObject {
             put("email", "{{p0:policy:owner-email}}"); put("password", "{{p0:hex:seafile-owner-password}}")
         })
         val accounts = buildJsonObject {
             put("schema", "p0-seafile-roster-v1"); put("owner", original)
-            for (r in roles) putJsonObject(r) {
+            for (r in listOf("reader","outsider")) putJsonObject(r) {
                 put("email", "{{p0:policy:seafile-$r}}@p0.home.arpa"); put("password", "{{p0:hex:seafile-$r-native}}")
             }
         }
+        return mapOf("seafile-users.json" to "$accounts\n")
+    }
+
+    fun templates(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
+        val people = listOf("reader", "outsider").map { role -> val field = "seafile-$role"
+            GuestRosterPrincipal(field, "file$role", "$field-issuer", "$field-mailbox", "/files-web") }
         val roster = guestRosterTemplates(delivery, "p0v3-edge", people, "files-web")
         // The Files issuer witness reads the real verified flag through UserInfo.
         // Do not mark any account verified or put this claim in a bearer or ID token.
@@ -43,6 +46,6 @@ internal object GuestSeafileRoster {
         val next = JsonObject(console + ("protocolMappers" to JsonArray(mappers + verified)))
         return roster + mapOf(
             "identity-realm.json" to JsonObject(realm + ("clients" to JsonArray(clients.map { if (it == console) next else it }))).toString(),
-            "seafile-users.json" to "$accounts\n", "caddy.json" to GuestIngressInputs.filesRoster(files.getValue("caddy.json")))
+            "caddy.json" to GuestIngressInputs.filesRoster(files.getValue("caddy.json"))) + native(files)
     }
 }

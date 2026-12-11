@@ -74,10 +74,14 @@ class GuestBusinessSiteInputsTest {
             assertContains(app, "AUTHENTICATION_GUARD_HEADER=HTTP_X_FORWARDED_USER\n")
             assertFalse("postgres-admin" in app)
         }
+        val nginx = GuestStaticApps.inputs("firefly-iii", 5).getValue("firefly-nginx.conf")
+        assertEquals(1, nginx.lines().count { it.trim() == "fastcgi_param HTTPS on;" })
+        assertContains(nginx.substringAfter("location = /index.php {"), "fastcgi_param HTTPS on;")
         for ((service, browser) in listOf("firefly" to origin, "firefly-importer" to importer)) {
             val sso = site.getValue("$service-sso.env")
             assertContains(sso, "OAUTH2_PROXY_OIDC_ISSUER_URL=$issuer\n")
             assertContains(sso, "OAUTH2_PROXY_REDIRECT_URL=$browser/oauth2/callback\n")
+            assertContains(sso, "OAUTH2_PROXY_SCOPE=openid groups\n")
             assertContains(sso, "OAUTH2_PROXY_CLIENT_SECRET={{p0:hex:oidc-$service}}\n")
             assertContains(sso, "OAUTH2_PROXY_COOKIE_SECRET={{p0:b64url:oidc-$service-cookie}}\n")
             assertContains(sso, "OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS=false\n")
@@ -226,6 +230,22 @@ class GuestBusinessSiteInputsTest {
         val cutoverSource = site.getValue("erp-maria-cutover.py")
         assertContains(cutoverSource, "ALTER USER 'p0_erp'@'%%' IDENTIFIED BY %s\", (runtime,)")
         assertContains(cutoverSource, "'oldMigrationDenied': True")
+    }
+
+    @Test fun `only the disposable ERP workshop commissions an empty company before Desk admission`() {
+        val site = outputs()
+        assertFalse("ERP_DESK_FIXTURE" in site.getValue("erp-site-bootstrap.env"))
+        assertFalse("Private Workshop" in ErpNextRuntime.releaseNativeSiteSource())
+        val source = site.getValue("erp-native-site-install.py")
+        val branch = source.substringAfter("\n    if visitor:\n").substringBefore("        email = visitor_email")
+        assertContains(branch, "not frappe.is_setup_complete() and not frappe.db.count('Company')")
+        assertContains(branch, "outcome = setup_complete(dict(company_name=company")
+        assertContains(branch, "enable_telemetry=0, setup_demo=0")
+        assertFalse("email=" in branch || "password=" in branch)
+        assertContains(branch, "outcome == {'status':'ok'} and frappe.is_setup_complete()")
+        assertContains(branch, "get_single_value('Global Defaults','default_company') == company")
+        assertContains(source, "'Customer': ('read', 'create')")
+        assertTrue(source.indexOf("exclusive(INTENT,") in 0 until source.indexOf("outcome = setup_complete("))
     }
 
     @Test fun `erp guest bootstrap scopes native assets eviction and uses the public permission ABI`() {

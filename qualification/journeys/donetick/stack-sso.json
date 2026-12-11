@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 2,
+  "authMode": "sso",
+  "disposableChoreRoster": true,
+  "fragments": ["v3/donetick/r3"]
+}

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import qbt_notice
 
 from ovmf_test import boot, boot_observer, call, diagnostics, digest, filtered_console, need
 
@@ -155,17 +156,17 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
              and len(units) == args.expect_units + 2 and {'p0-site-prepare.service', 'p0-appliance.service'} <= units.keys(),
              f'{phase}: incomplete or mismatched evidence; see {output}')
         if outcome == 'ready':
-            if args.expect_units in (115, 135) or 'p0v3-vm-valkey.service' in units:
+            if args.expect_units in (111, 115, 135) or 'p0v3-vm-valkey.service' in units:
                 need([row for row in rows if row.startswith(MARK + 'native valkey-acl ')] ==
                      [MARK + 'native valkey-acl verified'], f'{phase}: missing or inconsistent Valkey ACL evidence')
             need(MARK + 'check units ready' in rows and set(units.values()) <= {'ready', 'completed', 'prior-completion'}
                  and initializer_continuity(units, int(plans[0][1]), phase)
                  and set(files.values()) <= {'ok', 'retired'}
-                 and (args.expect_units not in (115, 135) or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
+                 and (args.expect_units not in (111, 115, 135) or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
                       MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
                       MARK + 'native qbittorrent-session verified', MARK + 'native erp-serving-cutover verified'} <= set(rows))
                  and (args.expect_units != 135 or {MARK + 'native bookstack-grant verified', MARK + 'native portal-login-redirect verified'} <= set(rows))
-                 and (args.expect_units != 115 or (MARK + 'native wiki-serving verified' in rows and 'p0v3-vm-wikijs.service' in units)),
+                 and (args.expect_units not in (111, 115) or (MARK + 'native wiki-serving verified' in rows and 'p0v3-vm-wikijs.service' in units)),
                  f'{phase}: inconsistent readiness evidence; see {output}')
         else:
             need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
@@ -258,7 +259,7 @@ def main():
                         help='require the partial Prometheus history check on a new full commissioning, reboot and cold restore')
     parser.add_argument('--report-only', action='store_true',
                         help='boot an existing run disk with a read-only observer, without policy injection (normal services still run)')
-    parser.add_argument('--expect-units', type=int, default=115, help='exact selected service count (current full: 115; historical full: 135)')
+    parser.add_argument('--expect-units', type=int, default=111, help='exact selected service count (current full: 111; historical full: 115 or 135)')
     parser.add_argument('--without-commission', action='store_true', help='only for smaller profiles that do not select a commissioning policy')
     parser.add_argument('--seconds', type=int, default=1800, help='guest observation budget per boot; unclaimed capped at 120s')
     parser.add_argument('--shutdown-seconds', type=int, default=180, help='ACPI shutdown budget per boot')
@@ -268,18 +269,18 @@ def main():
     if not (1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 32768 and 1 <= args.seconds <= 86400
             and 1 <= args.shutdown_seconds <= 3600 and 1 <= args.expect_units <= 135):
         parser.error('out-of-range CPU, memory, time or unit count')
-    if args.prometheus_history and (args.expect_units not in (115, 135) or not args.reboot or not args.cold_restore
+    if args.prometheus_history and (args.expect_units not in (111, 115, 135) or not args.reboot or not args.cold_restore
                                     or args.report_only or args.without_commission):
         parser.error('--prometheus-history requires a new full commissioning with --reboot and --cold-restore')
-    if args.without_commission and args.expect_units in (115, 135):
+    if args.without_commission and args.expect_units in (111, 115, 135):
         parser.error('full profile requires commissioning')
     if args.report_only and args.reboot:
         parser.error('--report-only already selects a single credential-free reboot')
     if args.report_only or args.without_commission:
         if args.planka_notice is not None or args.accept_disposable_qbt_notice:
             parser.error('cannot supply policy in a credential-free run')
-    elif args.planka_notice is None or not args.accept_disposable_qbt_notice:
-        parser.error('initial commissioning requires --planka-notice and --accept-disposable-qbt-notice')
+    elif args.planka_notice is None or not (args.accept_disposable_qbt_notice or qbt_notice.saved()):
+        parser.error('initial commissioning requires --planka-notice and a saved or explicit qBittorrent acknowledgement')
     try:
         os.umask(0o077)
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))

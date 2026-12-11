@@ -31,14 +31,16 @@ class GuestReleaseInputsTest {
                 "finance-importersubjects.php", "finance-initialize-policy.php", "finance-native-api.caddyfile")) {
             assertFalse(file in assets, "site-owned $file shipped")
         }
-        assertEquals(Files.readString(Path.of("graph/resources/fragments/v3/alertmanager/r2/alertmanager.yml")), assets["alertmanager.yml"])
+        assertTrue(setOf("alertmanager.yml", "loki.yml", "config.alloy", "ntfy-config.yml").none { it in assets })
+        assertEquals(Files.readString(Path.of("graph/resources/fragments/v3/prometheus/r3/prometheus.yml")), assets["prometheus.yml"])
+        assertContains(assets.getValue("grafana-vm.json"), "p0_container_cpu_seconds_total")
         assertEquals(Files.readString(Path.of("graph/resources/fragments/v3/firefly-iii/r5/manualfilepolicy.php")), assets["finance-manualfilepolicy.php"])
         for (file in listOf("seafile-process-init.py", "erp-process-init.py", "onlyoffice-process-init.py"))
             assertEquals(Files.readString(Path.of("runtime/compat/resources/process-init.py")), assets[file])
     }
 
     @Test fun `fresh-env uses the existing Grafana config and carries no site values`() {
-        val f = GuestReleaseInputs.privateEnvironmentTemplates("v3/grafana/r2").getValue("grafana-runtime.env")
+        val f = GuestReleaseInputs.privateEnvironmentTemplates("v3/grafana/r3").getValue("grafana-runtime.env")
         val marker = "{{P0_NEW_HEX32}}"
         assertEquals(3, f.split(marker).size)
         assertEquals(CanonicalLocalServiceInputs.grafanaEnvironment("password-A", "key-B"),

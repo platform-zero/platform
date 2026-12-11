@@ -1,0 +1,7 @@
+# Alertmanager: manage a private silence
+
+Run `PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/alertmanager/run.py IMAGE SCRATCH` with the [historical Alertmanager selection](legacy-selection.json) (retired from new images) and the [shared browser prerequisites](../seafile/README.md). Each invocation commissions a new writable site with `--private-owner-mail --alertmanager-excluded alertsvisitor`, verifies the private TLS routes, and discards both the site and the two independent browser sessions.
+
+The operator enters one unique equality matcher, creator, comment, start and one-hour duration in Alertmanager's silence form. A fresh detail page reads the ID, matcher, creator, comment, active state and exact requested UTC expiry. Alertmanager may advance the effective start to admission time if the requested start is already past. The separate ungrouped user completes first-use issuer enrollment and gets a gateway 403 at entry and on that exact silence resource. The operator expires the silence, confirms the dialog, reloads and sees the same ID as *expired*. This does not test alert firing, notification delivery or recovery.
+
+Two fresh runs exited 0: `b6833981-a8ae-4380-8d43-81813da288a0` (VM ready 140 s) and `1d2a7522-623f-4c79-8988-f2b5c600ad57` (135 s). Both observed `labowner`, the run-specific matcher, the requested expiry, excluded 403 and the persisted expired state. QCOW2 SHA-256 `e157655742e1bee1e8d0ff0f62c5fdbb84aaa84c78554b46ab376d092ce481d1`.

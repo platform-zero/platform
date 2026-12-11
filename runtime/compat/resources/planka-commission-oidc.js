@@ -1,0 +1,43 @@
+'use strict';
+// Private PLANKA Community 2.2.1 extension. Bind provisioned native IDs
+// transactionally after the stock migration and seed; never consult token mail.
+const fs = require('node:fs');
+const {execFileSync} = require('node:child_process');
+const {randomBytes} = require('node:crypto');
+const bcrypt = require('/app/node_modules/bcrypt');
+const knex = require('/app/node_modules/knex');
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const issuer = 'https://auth.p0.home.arpa/realms/p0v3';
+async function main(){
+ const bindings=JSON.parse(fs.readFileSync('/run/secrets/planka-oidc-subjects.json','utf8'));
+ const {owner,people}=bindings;
+ if(!owner || !uuid.test(owner.subject) || !/^[a-z0-9][a-z0-9._+-]*@p0\.invalid$/.test(owner.email) ||
+    !Array.isArray(people) || ![0,3].includes(people.length) ||
+    people.some(p=>!uuid.test(p.subject)||!/^board(?:editor|viewer|outsider)$/.test(p.username)) ||
+    new Set([owner.subject,...people.map(p=>p.subject)]).size!==people.length+1 ||
+    new Set(people.map(p=>p.username)).size!==people.length) throw Error('commissioned board roster invalid');
+ execFileSync('/usr/local/bin/node',['db/init.js'],{cwd:'/app',stdio:'inherit'});
+ const config=require('/app/db/knexfile');
+ if(!config.connection.connectionString.endsWith('?sslmode=verify-full') || config.connection.ssl) throw Error('Invalid board database TLS configuration');
+ const db=knex({client:config.client,connection:config.connection});
+ try{await db.transaction(async t=>{
+   const accounts=t('user_account');
+   const admin=await accounts.clone().where({email:owner.email,role:'admin',is_deactivated:false}).first('id');
+   if(!admin) throw Error('missing board administrator');
+   await t.schema.createTable('p0_board_subject',tbl=>{
+     tbl.text('issuer').notNullable();tbl.uuid('subject').notNullable();
+     tbl.bigInteger('user_id').notNullable().unique().references('id').inTable('user_account').onDelete('CASCADE');
+     tbl.text('role').notNullable();tbl.primary(['issuer','subject']);
+   });
+   await t('p0_board_subject').insert({issuer,subject:owner.subject,user_id:admin.id,role:'admin'});
+   for(const {subject,username} of people){
+     const password=await bcrypt.hash(randomBytes(32).toString('hex'),10);
+     const [{id,role}]=await accounts.clone().insert({email:username+'@p0.invalid',username,name:username,
+       password,role:'boardUser',is_deactivated:false,created_at:new Date(),
+       subscribe_to_own_cards:false,subscribe_to_card_when_commenting:true,turn_off_recent_card_highlighting:false,
+       enable_favorites_by_default:true,default_editor_mode:'wysiwyg',default_home_view:'groupedProjects',default_projects_order:'byDefault'}).returning(['id','role']);
+     await t('p0_board_subject').insert({issuer,subject,user_id:id,role});
+   }
+ });}finally{await db.destroy();}
+}
+main().catch(()=>{console.error('Commissioned board roster setup failed');process.exitCode=1;});

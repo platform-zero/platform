@@ -4,12 +4,13 @@ import kotlinx.serialization.json.*
 
 /** Opt-in BOOTSTRAP inputs plus a plain-text, no-auto-mark profile. Default site stays empty. */
 internal object GuestSogoRoster {
-    fun templates(base: Map<String,String>): Map<String,String> {
+    fun templates(base: Map<String,String>, localDelivery: Boolean = false): Map<String,String> {
         val sql = base.getValue("sogo-setup.sql")
         val seed = Json.parseToJsonElement(base.getValue("mail-seed.json")).jsonArray
         require(sql.endsWith("GRANT SELECT ON users TO sogo;\n") && "INSERT INTO" !in sql &&
             base.getValue("mail-users.json") == "{}" && seed.none { it.jsonObject["method"] == JsonPrimitive("x:Account/set") })
-        val people = mapOf("groupwriter" to "sogo-owner", "groupvisitor" to "sogo-outsider")
+        val people = if (localDelivery) mapOf("alice" to "localmail-alice", "bob" to "localmail-bob", "outsider" to "localmail-outsider")
+            else mapOf("groupwriter" to "sogo-owner", "groupvisitor" to "sogo-outsider")
         val rights = listOf("authenticate", "imapAuthenticate", "imapCapability", "imapId", "imapList", "imapLsub",
             "imapNamespace", "imapSelect", "imapExamine", "imapStatus", "imapSearch", "imapSort", "imapFetch",
             "imapCreate", "imapAppend", "imapStore", "imapSubscribe", "imapThread", "imapEnable", "imapMyRights")
@@ -23,7 +24,9 @@ internal object GuestSogoRoster {
                     put("@type", "User"); put("name", user); put("domainId", "#domain")
                     putJsonObject("credentials") { putJsonObject("0") { put("@type", "Password"); put("secret", "@password:$user") } }
                     putJsonObject("roles") { put("@type", "User") }
-                    putJsonObject("permissions") { put("@type", "Replace"); putJsonObject("enabledPermissions") { rights.forEach { put(it,true) } } }
+                    putJsonObject("permissions") { put("@type", "Replace"); putJsonObject("enabledPermissions") { rights.forEach { put(it,true) }
+                        if (localDelivery && user == "alice") { put("emailSend",true); put("imapExpunge",true) }
+                        if (localDelivery && user == "bob") put("emailReceive",true) } }
                     putJsonObject("quotas") { put("maxDiskQuota",4194304); put("maxEmails",16) }
                 }
             } }

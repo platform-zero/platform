@@ -96,12 +96,33 @@ if present "$site/commission.policy"; then
         source_dir[$name]=$alternate
     fi
     mail=$("$policy_helper" value "$site" owner-mail)
-    if [[ $("$policy_helper" value "$site" sogo-roster) == enrolled ]]; then
+    localmail=$("$policy_helper" value "$site" localmail-roster)
+    if [[ $localmail == enrolled || $("$policy_helper" value "$site" sogo-roster) == enrolled ]]; then
         alternate=$bundle/site-sogo-templates
+        if [[ $localmail == enrolled ]]; then alternate=$bundle/site-localmail-templates; fi
         [[ $mail == off && -d $alternate && ! -L $alternate ]] || die 'missing exclusive SOGo selection'
         for name in mail-seed.json mail-users.json sogo-setup.sql sogo.conf; do
             purpose=BOOTSTRAP; [[ $name != sogo.conf ]] || purpose=RUNTIME
             [[ ${source_dir[$name]+present} && ${purposes[$name]} == "$purpose" ]] || die 'incomplete SOGo selection'
+            source_dir[$name]=$alternate
+        done
+    elif [[ $mail == off && $("$policy_helper" value "$site" seafile-roster) == enrolled ]]; then
+        alternate=$bundle/site-seafile-native-templates
+        [[ -d $alternate && ! -L $alternate && ${purposes[seafile-users.json]-} == BOOTSTRAP ]] || die 'missing native Files roster'
+        source_dir[seafile-users.json]=$alternate
+    elif [[ $mail == off && $("$policy_helper" value "$site" finance-roster) == enrolled ]]; then
+        alternate=$bundle/site-finance-native-templates
+        [[ -d $alternate && ! -L $alternate && ${purposes[firefly-onboarding.env]-} == BOOTSTRAP ]] || die 'missing native finance roster'
+        source_dir[firefly-onboarding.env]=$alternate
+    elif [[ $mail == off && $("$policy_helper" value "$site" erp-roster) == enrolled ]]; then
+        alternate=$bundle/site-erp-native-templates
+        [[ -d $alternate && ! -L $alternate && ${purposes[erp-site-bootstrap.env]-} == BOOTSTRAP ]] || die 'missing native Desk roster'
+        source_dir[erp-site-bootstrap.env]=$alternate
+    elif [[ $mail == off && $("$policy_helper" value "$site" chore-roster) == enrolled ]]; then
+        alternate=$bundle/site-chore-native-templates
+        [[ -d $alternate && ! -L $alternate ]] || die 'missing native chore roster'
+        for name in donetick-actor-enroll.env donetick-outsider-signup.json donetick-app-nonmember-signup.json; do
+            [[ ${purposes[$name]-} == BOOTSTRAP ]] || die 'missing native signup binding'
             source_dir[$name]=$alternate
         done
     elif [[ $mail == private-delivery ]]; then
@@ -118,15 +139,39 @@ if present "$site/commission.policy"; then
         case $erp_choice:$wiki_choice:$files_choice:$ntfy_choice:$alerts_choice:$metrics_choice:$chat_choice:$element_choice:$hub_choice:$grafana_choice in
             enrolled:off:off:off:off:off:off:off:off:off) alternate=$bundle/site-erp-templates; alternate_names+=(caddy.json erp-site-bootstrap.env);;
             off:off:off:enrolled:off:off:off:off:off:off) alternate=$bundle/site-ntfy-templates; alternate_names+=(caddy.json ntfy-config.yml);;
-            off:off:off:off:off:off:off:off:off:off) alternate=$bundle/site-mail-templates;;
+            off:off:off:off:off:off:off:off:off:off)
+                case $("$policy_helper" value "$site" search-roster):$("$policy_helper" value "$site" finance-roster):$("$policy_helper" value "$site" chore-roster) in
+                    enrolled:off:off) alternate=$bundle/site-search-templates;;
+                    off:enrolled:off) alternate=$bundle/site-finance-templates;;
+                    off:off:enrolled) alternate=$bundle/site-chore-templates; alternate_names+=(donetick-actor-enroll.env donetick-outsider-signup.json donetick-app-nonmember-signup.json);;
+                    off:off:off)
+                        if [[ $("$policy_helper" value "$site" sogo-sso-roster) =~ ^(enrolled|delivery)$ ]]; then
+                            alternate=$bundle/site-sogo-sso-templates; alternate_names+=(sogo.conf sogo-setup.sql)
+                        elif [[ $("$policy_helper" value "$site" board-sso-roster) == enrolled ]]; then
+                            alternate=$bundle/site-board-sso-templates; alternate_names+=(planka-oidc-subjects.json)
+                        elif [[ $("$policy_helper" value "$site" social-sso-roster) == enrolled ]]; then
+                            alternate=$bundle/site-social-sso-templates; alternate_names+=(mastodon-oidc-subjects.json)
+                        elif [[ $("$policy_helper" value "$site" media-sso-roster) == enrolled ]]; then
+                            alternate=$bundle/site-media-sso-templates; alternate_names+=(jellyfin-oidc-subjects.json)
+                        elif [[ $("$policy_helper" value "$site" home-sso-roster) == enrolled ]]; then
+                            alternate=$bundle/site-home-sso-templates; alternate_names+=(homeassistant-oidc-subjects.json)
+                        elif [[ $("$policy_helper" value "$site" forgejo-sso-roster) == enrolled ]]; then alternate=$bundle/site-forgejo-sso-templates
+                        else alternate=$bundle/site-mail-templates; fi;;
+                    *) die 'invalid search/finance/chore roster';;
+                esac;;
             off:enrolled:off:off:off:off:off:off:off:off) alternate=$bundle/site-wiki-templates;;
-            off:off:enrolled:off:off:off:off:off:off:off) alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json);;
+            off:off:enrolled:off:off:off:off:off:off:off)
+                if [[ -d $bundle/site-seafile-oidc-templates && ! -L $bundle/site-seafile-oidc-templates ]]; then
+                    alternate=$bundle/site-seafile-oidc-templates; alternate_names+=(seafile-users.json seafile-oidc.json)
+                else alternate=$bundle/site-seafile-templates; alternate_names+=(caddy.json seafile-users.json); fi;;
             off:off:off:off:enrolled:off:off:off:off:off) alternate=$bundle/site-alertmanager-templates;;
             off:off:off:off:off:enrolled:off:off:off:off) alternate=$bundle/site-prometheus-templates;;
             off:off:off:off:off:off:enrolled:off:off:off) alternate=$bundle/site-mas-templates; alternate_names+=(mas.yaml);;
             off:off:off:off:off:off:off:enrolled:off:off) alternate=$bundle/site-element-templates; alternate_names+=(mas.yaml);;
             off:off:off:off:off:off:off:off:enrolled:off) alternate=$bundle/site-hub-templates; alternate_names+=(caddy.json jupyterhub-hub-settings.json);;
-            off:off:off:off:off:off:off:off:off:enrolled) alternate=$bundle/site-grafana-templates; alternate_names+=(caddy.json);;
+            off:off:off:off:off:off:off:off:off:enrolled)
+                if grep -Fxq grafana-sso-roster "$bundle/site-policy.list"; then alternate=$bundle/site-grafana-sso-templates
+                else alternate=$bundle/site-grafana-templates; alternate_names+=(caddy.json); fi;;
             *) die 'invalid roster selection';;
         esac
         [[ -d $alternate && ! -L $alternate ]] || die 'missing selected owner mail templates'
@@ -154,15 +199,24 @@ walk_template() {
                     owner-login|owner-email) ;;
                     wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
                     ntfy-subscriber|ntfy-visitor) [[ ${source_dir[$name]} == "$bundle/site-ntfy-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign ntfy roster binding';;
-                    seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) ]] || die 'foreign Seafile roster binding';;
+                    seafile-reader|seafile-outsider) [[ ${source_dir[$name]} == "$bundle/site-seafile-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json ) || ( ${source_dir[$name]} == "$bundle/site-seafile-native-templates" && $name == seafile-users.json ) || ( ${source_dir[$name]} == "$bundle/site-seafile-oidc-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == seafile-users.json || $name == seafile-oidc.json ) ) ]] || die 'foreign Seafile roster binding';;
                     mas-member-a|mas-member-b|mas-nonmember)
                         [[ ${source_dir[$name]} == "$bundle/site-mas-templates" && ( $name == identity-realm.json || $name == mail-seed.json || ( $name == mas.yaml && $slot != mas-nonmember ) ) ]] || die 'foreign MAS roster binding';;
                     element-member-a|element-member-b|element-nonmember)
                         [[ ${source_dir[$name]} == "$bundle/site-element-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == mas.yaml ) ]] || die 'foreign Element roster binding';;
-                    erp-restricted) [[ ${source_dir[$name]} == "$bundle/site-erp-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == erp-site-bootstrap.env ) ]] || die 'foreign ERP roster binding';;
-                    grafana-maintainer|grafana-viewer) [[ ${source_dir[$name]} == "$bundle/site-grafana-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign Grafana roster binding';;
+                    chore-assignee|chore-visitor) [[ ( ${source_dir[$name]} == "$bundle/site-chore-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ) || ( ( ${source_dir[$name]} == "$bundle/site-chore-templates" || ${source_dir[$name]} == "$bundle/site-chore-native-templates" ) && ( $slot:$name == chore-assignee:donetick-outsider-signup.json || $slot:$name == chore-visitor:donetick-app-nonmember-signup.json ) ) ]] || die 'foreign chore roster binding';;
+                    sogo-oidc-visitor|sogo-oidc-excluded|sogo-oidc-reader) [[ ${source_dir[$name]} == "$bundle/site-sogo-sso-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign SOGo SSO binding';;
+                    board-editor|board-viewer|board-outsider|board-excluded) [[ ${source_dir[$name]} == "$bundle/site-board-sso-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign board SSO binding';;
+                    social-reader|social-visitor|social-excluded) [[ ${source_dir[$name]} == "$bundle/site-social-sso-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign social SSO binding';;
+                    media-viewer|media-visitor|media-excluded) [[ ${source_dir[$name]} == "$bundle/site-media-sso-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign media SSO binding';;
+                    home-resident|home-excluded) [[ ${source_dir[$name]} == "$bundle/site-home-sso-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign HA SSO binding';;
+                    forgejo-fjowner|forgejo-fjcollab|forgejo-fjvisitor|forgejo-fjexcluded) [[ ${source_dir[$name]} == "$bundle/site-forgejo-sso-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign Forgejo SSO binding';;
+                    finance-member|finance-peer|finance-excluded) [[ ( ${source_dir[$name]} == "$bundle/site-finance-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ) || ( $slot != finance-excluded && ${source_dir[$name]} == "$bundle/site-finance-native-templates" && $name == firefly-onboarding.env ) ]] || die 'foreign finance roster binding';;
+                    erp-restricted) [[ ( ${source_dir[$name]} == "$bundle/site-erp-templates" && ( $name == identity-realm.json || $name == mail-seed.json || $name == erp-site-bootstrap.env ) ) || ( ${source_dir[$name]} == "$bundle/site-erp-native-templates" && $name == erp-site-bootstrap.env ) ]] || die 'foreign ERP roster binding';;
+                    grafana-maintainer|grafana-viewer) [[ ( ${source_dir[$name]} == "$bundle/site-grafana-templates" || ${source_dir[$name]} == "$bundle/site-grafana-sso-templates" ) && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign Grafana roster binding';;
                     hub-alice|hub-bob|hub-outsider) [[ ${source_dir[$name]} == "$bundle/site-hub-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign Hub roster binding';;
                     prometheus-excluded) [[ ${source_dir[$name]} == "$bundle/site-prometheus-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign Prometheus roster binding';;
+                    search-reader|search-excluded) [[ ${source_dir[$name]} == "$bundle/site-search-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign search roster binding';;
                     alertmanager-excluded) [[ ${source_dir[$name]} == "$bundle/site-alertmanager-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign alertmanager roster binding';;
                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
@@ -171,8 +225,10 @@ walk_template() {
                 if [[ $phase == collect ]]; then policy_refs[$slot]=1; else "$policy_helper" value "$site" "$slot"; fi
             elif [[ $format == qbt-pbkdf || $format == bcrypt ]]; then
                 [[ $slot == qbt-native && ( $format:$name == qbt-pbkdf:qbittorrent-qbittorrent.conf || $format:$name == bcrypt:caddy.json ) ]] ||
-                    [[ $format:$name == bcrypt:sogo-setup.sql && ${source_dir[$name]} == "$bundle/site-sogo-templates" &&
-                        ( $slot == sogo-owner || $slot == sogo-outsider ) ]] || die 'foreign native verifier binding'
+                    [[ $format:$name == bcrypt:sogo-setup.sql && ( ${source_dir[$name]} == "$bundle/site-sogo-templates" || ${source_dir[$name]} == "$bundle/site-sogo-sso-templates" ) &&
+                        ( $slot == sogo-owner || $slot == sogo-outsider ) ]] ||
+                    [[ $format:$name == bcrypt:sogo-setup.sql && ( ${source_dir[$name]} == "$bundle/site-localmail-templates" || ( ${source_dir[$name]} == "$bundle/site-sogo-sso-templates" && $("$policy_helper" value "$site" sogo-sso-roster) == delivery ) ) &&
+                        ( $slot == localmail-alice || $slot == localmail-bob || $slot == localmail-outsider ) ]] || die 'foreign native verifier binding'
                 if [[ $phase == collect ]]; then register_slot "$slot"; register_slot "$slot-$format-salt"; else
                     { head -c 32 -- "$custody/slots/$slot"; head -c 16 -- "$custody/slots/$slot-$format-salt"; } | "$password_helper" "$format" || die 'native password derivation failed'
                 fi

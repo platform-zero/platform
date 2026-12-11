@@ -1,0 +1,25 @@
+schemaVersion: 2
+id: private-node-exporter
+revision: 2
+product: node-exporter
+artifacts: [node-exporter]
+networks: [metrics-private]
+volumes: []
+inputs: []
+processes:
+  - id: node-exporter
+    artifact: node-exporter
+    userId: 65534
+    memoryMiB: 128
+    networks: [metrics-private]
+    # Kernel-wide procfs counters. Namespace-specific disk space and net devices
+    # come from the guest sampler instead of the exporter's mount/network namespace.
+    command: [--web.listen-address=0.0.0.0:9100, --collector.disable-defaults, --collector.cpu, --collector.stat, --collector.loadavg, --collector.meminfo, --collector.vmstat, --collector.diskstats, --collector.pressure, --collector.filefd, --collector.time, --collector.textfile, --collector.textfile.directory=/run/p0-metrics]
+    readinessHttpPort: 9100
+    readinessHttpPath: /metrics
+install:
+  processes: [node-exporter]
+  dependencies: {node-exporter: []}
+restore:
+  processes: [node-exporter]
+  dependencies: {node-exporter: []}

@@ -10,21 +10,33 @@ fail() { printf 'p0-owner-access: %s\n' "$*" >&2; exit 1; }
 site=/var/lib/p0
 mountpoint -q "$site" || fail 'P0SITE is not mounted'
 case $1 in
+    wiki-native-alice|wiki-native-bob|wiki-native-visitor)
+          [[ $(/usr/libexec/p0/site-commission value "$site" wiki-native-roster) == enrolled ]] || fail 'no native wiki roster'
+          slot=$1; login=handbook${1#wiki-native-}@p0.invalid;;
     wiki-member-a-password|wiki-member-b-password|wiki-nonmember-password|wiki-member-a-reader|wiki-member-b-reader|wiki-nonmember-reader)
           slot=$1; field=${slot%-*};;
     seafile-reader-issuer|seafile-outsider-issuer|seafile-reader-mailbox|seafile-outsider-mailbox|seafile-reader-native|seafile-outsider-native)
           slot=$1; field=${slot%-*};;
     ntfy-subscriber-issuer|ntfy-visitor-issuer|ntfy-subscriber-mailbox|ntfy-visitor-mailbox|ntfy-subscriber-token|ntfy-visitor-token)
           slot=$1; field=${slot%-*};;
+    search-reader-issuer|search-reader-mailbox|search-excluded-issuer|search-excluded-mailbox) slot=$1; field=${slot%-*};;
+    chore-assignee-issuer|chore-assignee-mailbox|chore-assignee-native|chore-visitor-issuer|chore-visitor-mailbox|chore-visitor-native) slot=$1; field=${slot%-*};;
+    finance-member-native|finance-peer-native) slot=$1; field=${1%-native};;
+    finance-owner-native) slot=$1; field=owner-email;;
+    finance-member-issuer|finance-member-mailbox|finance-peer-issuer|finance-peer-mailbox|finance-excluded-issuer|finance-excluded-mailbox) slot=$1; field=${1%-*};;
     alertmanager-excluded-issuer|alertmanager-excluded-mailbox) slot=$1; field=alertmanager-excluded;;
     mas-member-a-issuer|mas-member-b-issuer|mas-nonmember-issuer|mas-member-a-mailbox|mas-member-b-mailbox|mas-nonmember-mailbox)
           slot=$1; field=${slot%-*};;
     element-member-a-issuer|element-member-b-issuer|element-nonmember-issuer|element-member-a-mailbox|element-member-b-mailbox|element-nonmember-mailbox)
           slot=$1; field=${slot%-*};;
+    board-editor-issuer|board-viewer-issuer|board-outsider-issuer|board-excluded-issuer|board-editor-mailbox|board-viewer-mailbox|board-outsider-mailbox|board-excluded-mailbox) slot=$1; field=${1%-*};;
+    social-reader-issuer|social-visitor-issuer|social-excluded-issuer|social-reader-mailbox|social-visitor-mailbox|social-excluded-mailbox) slot=$1; field=${1%-*};;
     hub-alice-issuer|hub-bob-issuer|hub-outsider-issuer|hub-alice-mailbox|hub-bob-mailbox|hub-outsider-mailbox|hub-alice-native|hub-bob-native|hub-outsider-native)
           slot=$1; field=${slot%-*};;
     prometheus-excluded-issuer|prometheus-excluded-mailbox) slot=$1; field=prometheus-excluded;;
-    sogo-owner|sogo-outsider) slot=$1; field=$1;;
+    sogo-oidc-visitor-issuer|sogo-oidc-visitor-mailbox|sogo-oidc-excluded-issuer|sogo-oidc-excluded-mailbox|sogo-oidc-reader-issuer|sogo-oidc-reader-mailbox) slot=$1; field=${1%-*};;
+    sogo-owner|sogo-outsider|localmail-alice|localmail-bob|localmail-outsider) slot=$1; field=$1;;
+    forgejo-fjowner-issuer|forgejo-fjcollab-issuer|forgejo-fjvisitor-issuer|forgejo-fjexcluded-issuer|forgejo-fjowner-mailbox|forgejo-fjcollab-mailbox|forgejo-fjvisitor-mailbox|forgejo-fjexcluded-mailbox) slot=$1; field=${1%-*};;
     forgejo-owner-initial) login=fjowner;;
     forgejo-collaborator-initial) login=fjcollab;;
     forgejo-nonmember-initial) login=fjvisitor;;
@@ -36,14 +48,16 @@ case $1 in
     erpnext) slot=erp-owner-password; field=owner-email;;
     seafile) slot=seafile-owner-password; field=owner-email;;
     mastodon) slot=mastodon-owner-password; field=owner-email;;
-    qbittorrent) slot=qbt-native; field=owner-login;;
+    qbittorrent) if grep -Fqs '"v3/qbittorrent/r1":"application_sso"' /usr/share/p0/auth-plan.json; then fail 'no native handoff on the generated SSO stack'; fi
+          slot=qbt-native; field=owner-login;;
     *) fail 'unknown local owner login (BookStack and Firefly use the commissioned OIDC identity)';;
 esac
 if [[ $1 != forgejo-*-initial ]]; then
-login=$(/usr/libexec/p0/site-commission value "$site" "$field")
+if [[ $1 != wiki-native-* ]]; then login=$(/usr/libexec/p0/site-commission value "$site" "$field"); fi
+if [[ $1 == finance-member-native || $1 == finance-peer-native ]]; then login+=@p0.invalid; fi
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
-if [[ $1 == mail || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox || $1 == element-*-mailbox || $1 == hub-*-mailbox ]]; then login+=@p0.home.arpa; fi
+if [[ $1 == mail || $1 == chore-*-mailbox || $1 == finance-*-mailbox || $1 == forgejo-*-mailbox || $1 == search-*-mailbox || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox || $1 == element-*-mailbox || $1 == hub-*-mailbox || $1 == social-*-mailbox || $1 == board-*-mailbox || $1 == sogo-oidc-*-mailbox ]]; then login+=@p0.home.arpa; fi
 for dir in "$site/site-render" "$site/site-render/slots"; do
     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
 done

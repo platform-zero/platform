@@ -25,14 +25,14 @@ def sources(site):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('image',type=Path);p.add_argument('scratch',type=Path);p.add_argument('--apk',type=Path,help='run the stock Element X pair on its own fresh site instead of the two-browser run');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('image',type=Path);p.add_argument('scratch',type=Path);p.add_argument('--direct',action='store_true');p.add_argument('--apk',type=Path,help='run the stock Element X pair on its own fresh site instead of the two-browser run');a=p.parse_args()
     if sp.check_output(['ip','-o','link','show','dev','rtcpeer'],text=True).split(':')[1].strip() != 'rtcpeer':raise SystemExit('need isolated client LAN')
     if a.apk:
         from phone import run as phone_run
         from android import preflight
         apk=a.apk.resolve(strict=True);preflight(apk)
     scratch=a.scratch.resolve(strict=True)
-    with fixture(a.image.resolve(strict=True),scratch,'livekit') as env:
+    with fixture(a.image.resolve(strict=True),scratch,'livekit-direct' if a.direct else 'livekit') as env:
         sources(Path(env['PW_SITE']))
         if a.apk: phone_run(env,scratch,apk)
         else: sp.run(['node',HERE/'web.cjs'],env=env,check=True,timeout=440)

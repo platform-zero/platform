@@ -50,6 +50,18 @@ internal object GuestIdentitySiteInputs {
                 val clients = buildList {
                     if (gateway != null) add("p0v3-edge")
                     if (mas != null) add("matrix-mas")
+                    if (GuestForgejoAuth.wired(byProduct["forgejo"])) add(GuestForgejoAuth.clientId)
+                    if (GuestHomeAuth.wired(byProduct["homeassistant"])) add(GuestHomeAuth.clientId)
+                    if (GuestMediaAuth.wired(byProduct["jellyfin"])) add(GuestMediaAuth.clientId)
+                    if (GuestSocialAuth.wired(byProduct["mastodon"])) add(GuestSocialAuth.clientId)
+                    if (GuestFilesAuth.wired(byProduct["seafile"])) add(GuestFilesAuth.clientId)
+                    if (GuestBoardAuth.wired(byProduct["planka"])) add(GuestBoardAuth.clientId)
+                    if (GuestTransferAuth.wired(byProduct["qbittorrent"])) add(GuestTransferAuth.clientId)
+                    if (GuestGroupwareAuth.wired(byProduct["sogo"])) add(GuestGroupwareAuth.clientId)
+                    if (GuestHubRoster.oidc(byProduct["jupyterhub"])) add(GuestHubRoster.clientId)
+                    if (GuestGrafanaAuth.wired(byProduct["grafana"])) add(GuestGrafanaAuth.clientId)
+                    if (GuestDeskAuth.wired(byProduct["erpnext"])) add(GuestDeskAuth.clientId)
+                    if (GuestChoreAuth.wired(byProduct["donetick"])) add("donetick")
                     if (bookstack != null) add("bookstack")
                     if (byProduct["wikijs"]?.let(GuestWiki::selected) == true) add("wikijs")
                     if (finance != null) {
@@ -57,7 +69,7 @@ internal object GuestIdentitySiteInputs {
                         add("firefly-importer-sso")
                     }
                 }
-                own(identity, IdentityRuntime.guestInputs(clients))
+                own(identity, IdentityRuntime.guestInputs(clients, financeLogout = finance?.templates?.any { it.resource == "guest-consent-provider.php" } == true))
                 // Business owns both proxy environment files; only their realm clients belong here.
             }
             if (portal != null) own(portal, CanonicalPortalSource.guestInputs(fragments))

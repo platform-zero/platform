@@ -1,0 +1,5 @@
+# Planka: first-use notice is not a board pass
+
+**Historical notice-only probe; not counted.** See the [subsequent board journey](README.md). On one fresh Debian site from the [scoped Planka selection](../../../release/p0-qual-planka.json), the native login UI submitted the commissioned owner's credentials. The response was HTTP 403 with `step: accept-terms`, not a session. Chromium displayed **Disposable browser test site.** and a **Continue** button. The driver did not press it and blocks the acceptance endpoint. The displayed text is the custom notice for this disposable site only. The qBittorrent decision does not apply.
+
+QCOW2 SHA-256 `351f3b1401288a97d87c1bd860d0ce6b0a6a43226ea2a6479a9bc7e2a0206c20`; VM ready in 67 s. To reproduce the read-only notice check, use `PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/planka/notice.py "$image" "$private_scratch"`. This is not two fresh passes of card creation, comment, move, member readback and outsider denial. No production notice, membership or site was changed.

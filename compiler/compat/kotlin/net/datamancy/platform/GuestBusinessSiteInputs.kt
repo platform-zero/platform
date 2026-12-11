@@ -30,10 +30,13 @@ internal object GuestBusinessSiteInputs {
                         OWNER_LOGIN, OWNER_EMAIL, OWNER_SUB, GENERATION,
                         "p0v3-{{p0:hex32:bookstack-api-id}}", hex("bookstack-api-secret"))
                     Triple("erpnext", "private-erpnext", 1) -> ErpNextRuntime.guestInputs(
-                        "https://erp.$DOMAIN", hex("mariadb-erp-migration"), hex("erp-bridge-client"), hex("valkey-erp"))
+                        "https://erp.$DOMAIN", hex("mariadb-erp-migration"), hex("erp-bridge-client"), hex("valkey-erp"), subjectSso = GuestDeskAuth.wired(fragment))
                         .minus("erp-source-attestation.json") + ErpNextRuntime.guestBootstrapInputs(
                         hex("mariadb-erp-migration"), hex("mariadb-erp"), hex("mariadb-erp-cutover"),
-                        hex("erp-administrator"), hex("erp-owner-password"), OWNER_LOGIN, OWNER_EMAIL, GENERATION)
+                        hex("erp-administrator"), hex("erp-owner-password"), OWNER_LOGIN, OWNER_EMAIL, GENERATION).let { bootstrap ->
+                            if (!GuestDeskAuth.wired(fragment)) bootstrap else bootstrap + mapOf(
+                                "erp-oidc.json" to GuestDeskAuth.config(), "erp-site-bootstrap.env" to
+                                    (bootstrap.getValue("erp-site-bootstrap.env") + "ERP_OWNER_SUB=$OWNER_SUB\n")) }
                     else -> emptyMap()
                 }
                 for ((name, bytes) in files) {
@@ -53,23 +56,30 @@ internal object GuestBusinessSiteInputs {
     fun erpRoster(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
         val field = "erp-restricted"
         val visitor = GuestRosterPrincipal(field, "erpvisitor", "$field-issuer", "$field-mailbox", "/erp-web")
-        val bootstrap = files.getValue("erp-site-bootstrap.env")
-        require("ERP_OWNER_EMAIL=" in bootstrap && "ERP_DESK_FIXTURE" !in bootstrap && bootstrap.endsWith("\n"))
-        return guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor), "erp-web") + mapOf(
-            "caddy.json" to GuestIngressInputs.erpRoster(files.getValue("caddy.json")),
-            "erp-site-bootstrap.env" to bootstrap + "ERP_DESK_FIXTURE=workshop-v1\n" +
-                "ERP_VISITOR_LOGIN={{p0:policy:erp-restricted}}\nERP_VISITOR_PASSWORD={{p0:hex:erp-restricted-native}}\n")
+        return guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor), "erp-web") +
+            ("caddy.json" to GuestIngressInputs.erpRoster(files.getValue("caddy.json"))) + erpWorkshop(files)
     }
 
-    private fun financeInputs(fragment: GraphFragment): Map<String, String> =
-        FireflyCanonical.guestDatabaseInputs(FINANCE_ORIGIN, IMPORTER_ORIGIN, "base64:${base64("firefly-app-key")}",
+    fun erpWorkshop(files: Map<String,String>): Map<String,String> {
+        val bootstrap = files.getValue("erp-site-bootstrap.env")
+        require("ERP_OWNER_EMAIL=" in bootstrap && "ERP_DESK_FIXTURE" !in bootstrap && bootstrap.endsWith("\n"))
+        return mapOf(
+            "erp-site-bootstrap.env" to bootstrap + "ERP_DESK_FIXTURE=workshop-v1\n" +
+                "ERP_VISITOR_LOGIN={{p0:policy:erp-restricted}}\nERP_VISITOR_PASSWORD={{p0:hex:erp-restricted-native}}\n" +
+                (if ("erp-oidc.json" in files) "ERP_VISITOR_SUB={{p0:uuid:erp-restricted-sub}}\n" else ""))
+    }
+
+    private fun financeInputs(fragment: GraphFragment): Map<String, String> {
+        val native = GuestFireflyImporterWiring.native(fragment)
+        val importer = FreshFinanceImporterSource.guestInputs(IMPORTER_CLIENT, base64("firefly-importer-app-key"),
+            IMPORTER_ORIGIN, FINANCE_ORIGIN, ISSUER, hex("firefly-importer-generation"))
+        return FireflyCanonical.guestDatabaseInputs(FINANCE_ORIGIN, IMPORTER_ORIGIN, "base64:${base64("firefly-app-key")}",
             hex("postgres-admin"), hex("firefly-runtime"), hex("firefly-migration"),
-            OWNER_EMAIL, OWNER_SUB, ISSUER, GENERATION, IMPORTER_CLIENT) + mapOf(
+            OWNER_EMAIL, OWNER_SUB, ISSUER, GENERATION, IMPORTER_CLIENT, native) + (if (native) emptyMap() else mapOf(
             "firefly-sso.env" to GuestIdentitySiteInputs.oauth2ProxyEnvironment(FreshFinanceSsoSource.guestEnvironment("firefly-sso")),
-            "firefly-importer-sso.env" to GuestIdentitySiteInputs.oauth2ProxyEnvironment(FreshFinanceSsoSource.guestEnvironment("firefly-importer-sso")),
-            "firefly-importer.env" to FreshFinanceImporterSource.guestInputs(IMPORTER_CLIENT,
-                base64("firefly-importer-app-key"), IMPORTER_ORIGIN, FINANCE_ORIGIN, ISSUER,
-                hex("firefly-importer-generation"))) + financePolicies(fragment)
+            "firefly-importer-sso.env" to GuestIdentitySiteInputs.oauth2ProxyEnvironment(FreshFinanceSsoSource.guestEnvironment("firefly-importer-sso")))) +
+            mapOf("firefly-importer.env" to if (!native) importer else importer.replaceOne("FIREFLY_OIDC_ISSUER=$ISSUER\n", "")) + financePolicies(fragment)
+    }
 
     private fun financePolicies(fragment: GraphFragment): Map<String, String> {
         val base = "/fragments/v3/firefly-iii/r5/"
@@ -94,10 +104,19 @@ internal object GuestBusinessSiteInputs {
             "finance-initialize-policy.php" to literal("finance-initialize-policy.php")
                 .replaceOne("'https://firefly.datamancy.net'", "'$FINANCE_ORIGIN'")
                 .replaceOne("    umask(0077);\n", "    umask(0077);\n" + importerGenerationAdapter()))
+        val directFiles = if (!GuestFireflyImporterWiring.native(fragment)) files else files + mapOf(
+            "finance-subjectboundary.php" to requireNotNull(javaClass.getResourceAsStream(base + "guest-native-boundary.php")).use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) },
+            "finance-importersubjects.php" to files.getValue("finance-importersubjects.php")
+                .replaceOne("getenv('FIREFLY_OIDC_ISSUER') ?: ''", "(string) config('importer.url')")
+                .replaceOne("${d}issuer !== '$ISSUER'", "${d}issuer !== '$FINANCE_ORIGIN'")
+                .replaceOne("'issuer' => ${d}issuer", "'nativeLedger' => ${d}issuer")
+                .replaceOne("request()->server('HTTP_X_FORWARDED_USER')", "request()->attributes->get('p0_native_finance_id')")
+                .replaceOne("!self::uuid(${d}subject)", "!preg_match('/^[1-9][0-9]{0,18}${d}/D', ${d}subject)")
+                .replaceOne("getenv('FIREFLY_OIDC_ISSUER').", "(string) config('importer.url')."))
         val deferred = requireNotNull(javaClass.getResourceAsStream(base + "guest-site-templates.json"))
             .use { Json.decodeFromString<Set<String>>(it.readAllBytes().decodeToString(throwOnInvalidSequence = true)) }
         require(files.keys == deferred) { "Firefly site policy inventory changed" }
-        return files
+        return directFiles
     }
 
     // Keep RestoreAccessReset's compact generation ABI. The persisted, independent slot gives

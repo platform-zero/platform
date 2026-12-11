@@ -1,0 +1,238 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {randomBytes} = require('node:crypto');
+const {launch, launchDoneTickStock, credential} = require('../seafile/browser.cjs');
+const {login} = require('../prometheus/gateway.cjs');
+const direct = process.argv.slice(2).includes('--direct');
+const sso = process.argv.slice(2).includes('--sso') ? require('./sso.cjs') : null;
+assert(!(sso && direct));
+const stockHost=process.argv.includes('--stock') ? process.argv[process.argv.indexOf('--stock')+1] : null;
+if(process.argv.includes('--stock')) assert(direct && stockHost && process.argv.includes('--android'));
+const site = stockHost ? 'https://'+stockHost : direct ? 'https://donetick-native.p0.home.arpa' : 'https://donetick.p0.home.arpa';
+const api = '/api/v1';
+const btn = (p,name) => p.getByRole('button',{name,exact:true});
+let stage = 'launch';
+const reply = (p,method,path) => p.waitForResponse(r=>{const u=new URL(r.url());return u.origin===site && [].concat(path).some(v=>u.pathname===api+v) && r.request().method()===method;});
+async function observe(p,method,path,action) {
+  const [r]=await Promise.all([reply(p,method,path),action()]);
+  if(!r.ok()) throw new Error(`response-${r.status()}`);
+  return r;
+}
+async function actor(browser,role){
+  stage=`${role} entrance`;
+  if (sso) return sso.actor(browser,role);
+  let p;
+  if (direct) {
+    const ctx=await browser.newContext({serviceWorkers:'block'});
+    await ctx.route('**/*', r=>new URL(r.request().url()).origin===site ? r.continue() : r.abort());
+    p=await ctx.newPage(); await p.goto(site+'/login');
+    assert.equal(new URL(p.url()).origin,site);
+  } else p=await login(browser,site+'/login',role);
+  stage=`${role} application login`; const id=credential(role,'native');
+  await p.locator('input[name=username]').fill(id.user);
+  await p.locator('input[type=password]').fill(id.password);
+  await observe(p,'POST','/auth/login',()=>p.locator('form button[type=submit]').click());
+  await p.waitForURL(u=>u.origin===site && !u.pathname.startsWith('/login'));
+  return p;
+}
+async function setupCircle(owner,reader){
+  stage='owner circle invite'; await owner.goto(site+'/settings/circle');
+  await owner.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:site});
+  await btn(owner,/copy code/i).click();
+  const code=await owner.evaluate(()=>navigator.clipboard.readText());
+  if(!/^[A-Za-z0-9_-]{16}$/.test(code))throw Error('invalid invite');
+  const loadErrors=new Set(),responses=new Set();
+  const failedPage=e=>loadErrors.add(e.name);
+  const failedResponse=r=>{const u=new URL(r.url());if(u.origin===site&&r.status()>=400){
+    const surface=u.pathname.startsWith(api+'/')?'api':u.pathname.startsWith('/assets/')?'asset':u.pathname.startsWith('/locales/')?'locale':'page';
+    responses.add(surface+'-'+r.status());
+  }};
+  reader.on('pageerror',failedPage);reader.on('response',failedResponse);
+  stage='assignee opens invitation'; const invitePage=await reader.goto(site+'/circle/join?code='+encodeURIComponent(code));
+  stage='assignee waits for join control';
+  const join=btn(reader,/send join request/i);
+  try {
+    const later=timezoneLater(reader);
+    await join.or(later).first().waitFor({timeout:25000});
+    await dismissTimezone(reader);
+    await join.waitFor({timeout:25000});
+  } catch(e) {
+    const u=new URL(reader.url());
+    console.error('DoneTick invite controls',JSON.stringify({joinRoute:u.origin===site&&u.pathname==='/circle/join',
+      signIn:await btn(reader,/^sign in$/i).isVisible(),cancel:await btn(reader,/^cancel$/i).isVisible(),
+      request:await join.isVisible(),missingInvite:await reader.getByText(/incomplete invite/i).isVisible(),
+      pageStatus:invitePage?.status(),html:(invitePage?.headers()['content-type']||'').startsWith('text/html'),
+      busy:await reader.getByRole('progressbar').first().isVisible(),
+      asking:await reader.getByText(/sending your request/i).first().isVisible(),
+      invited:await reader.getByText(/you're invited to join a circle/i).first().isVisible(),
+      applicationRoot:await reader.locator('#root').count(),
+      bodyCharacters:(await reader.locator('body').innerText()).length,
+      joinText:await reader.getByText('Send join request',{exact:true}).isVisible(),
+      visibleDialogs:await reader.getByRole('dialog').count(),
+      dialogControls:await reader.getByRole('dialog').getByRole('button').evaluateAll(es=>es.map(e=>{
+        const text=e.textContent.trim();
+        return /^(close|cancel|skip|ok|got it|continue|dismiss|join|join a circle|save|not now|maybe later|enable|allow|update|remind me later|accept|agree)$/i.test(text)?text:'other';
+      })),
+      notice:(await reader.locator('body').innerText()).match(/What's New|Privacy Policy|Terms of Service|Donetick is updated|Welcome to Donetick|Your workspace is ready|You're all set|Join a circle|Bring your squad in|Your request has been sent|Enable notifications|Join an existing circle|Set your timezone|Got it|Continue|Skip|Close dialog/gi)||[],
+      loadErrors:[...loadErrors],failedResponses:[...responses]}));
+    throw e;
+  } finally { reader.off('pageerror',failedPage);reader.off('response',failedResponse); }
+  stage='assignee sends join request';
+  await observe(reader,'POST','/circles/join',async()=>{await dismissTimezone(reader);await join.click();});
+  stage='open membership approval';await owner.reload();
+  await owner.getByText(/taskdoer/).first().waitFor();await dismissTimezone(owner);
+  await btn(owner,/^accept$/i).click();
+  const accept=btn(owner.getByRole('dialog'),/^accept$/i);
+  stage='confirm membership approval';await accept.waitFor();
+  await observe(owner,'PUT','/circles/members/requests/accept',()=>accept.click());
+}
+function timezoneLater(p){return btn(p.getByRole('dialog').filter({hasText:/A new timezone\?|Let[’']s get your time right/}),'Not now');}
+async function dismissTimezone(p){
+  const later=timezoneLater(p);if(!await later.isVisible())return false;
+  try {await later.click({timeout:5000});}
+  catch(e){if(e.name!=='TimeoutError'||await later.isVisible())throw e;}
+  return true;
+}
+async function next(p){
+  const b=btn(p,/^next$/i);await dismissTimezone(p);
+  if(await b.isVisible())await b.click();
+}
+async function readerProfile(reader){
+  // Let the stock client attach its own app credentials, rather than issuing
+  // an unauthenticated fetch or reading its token store.
+  const response=await observe(reader,'GET','/users/profile',()=>reader.goto(site+'/settings/circle'));
+  const {id,username,displayName}=(await response.json()).res;
+  assert(Number.isSafeInteger(id)&&id>0&&username==='taskdoer');
+  assert(typeof displayName==='string'&&displayName.length>0&&displayName.length<=100);
+  return {id,displayName};
+}
+async function assign(owner,reader){
+  stage='task name'; const title='Water basil '+randomBytes(5).toString('hex');
+  await owner.goto(site+'/chores/create');
+  await owner.getByPlaceholder('What needs to be done?').fill(title); await next(owner);
+  stage='daily schedule';
+  const scheduleType=owner.getByRole('combobox',{name:/^(Schedule type|One-time task)$/i})
+    .or(owner.locator('button[role=combobox][aria-label="Schedule type"]:visible'))
+    .or(owner.locator('button[role=combobox]:visible').filter({hasText:/One-time task|Schedule type/i})).first();
+  // The current editor uses a toggle group, rather than the old schedule select.
+  const repeating=owner.locator('[aria-label="Schedule type"] button[value="repeat"]').or(owner.getByText(/^Repeating task$/i));
+  const later=timezoneLater(owner), picker=btn(owner,'Repeat');
+  try {
+    await scheduleType.or(repeating).or(picker).or(later).first().waitFor();
+    if(await dismissTimezone(owner))await next(owner);
+    await scheduleType.or(repeating).or(picker).first().waitFor();
+  } catch(e) {
+    const controls=await owner.locator('button,[role=button],input[type=radio],[role=radio],[role=combobox]').evaluateAll(es=>es.filter(e=>e.getClientRects().length).map(e=>{
+      const label=(e.getAttribute('aria-label')||e.textContent||'').trim();
+      const text=/^(schedule type|one.time task|repeating(?: task)?|repeat|daily|every day|next|assign to|review task|expand|more options|advanced|not now|schedule|recurring)$/i.test(label)?label:'other';
+      const val=e.getAttribute('value');
+      return [e.tagName,e.getAttribute('role'),text,/^(once|repeat|one_time|recurring|daily|no_repeat)$/.test(val)?val:null,e.getAttribute('aria-expanded')];
+    }));
+    const scheduleControls=await owner.locator('button[role=combobox]').evaluateAll(es=>es.map(e=>{
+      const r=e.getBoundingClientRect(), css=getComputedStyle(e);
+      return {label:e.getAttribute('aria-label')==='Schedule type',text:/Schedule type|One-time task/i.test(e.textContent),
+        labelled:!!e.getAttribute('aria-labelledby'),hidden:!!e.closest('[aria-hidden=true]'),width:r.width,height:r.height,display:css.display,visibility:css.visibility};
+    }));
+    console.error('DoneTick editor controls',JSON.stringify({controls:controls.slice(0,35),scheduleControls,dialogs:await owner.getByRole('dialog').count(),timezone:await later.isVisible()}));
+    throw e;
+  }
+  if(await repeating.first().isVisible()) await repeating.first().click();
+  else if(await picker.isVisible()) {
+    await picker.click();
+    const daily=owner.getByText(/^(Daily|Every day)$/i).first();await daily.click();
+    await btn(owner,'Apply').click();
+  } else {await scheduleType.click();await owner.getByRole('option',{name:/repeating task/i}).click();}
+  const date=await owner.evaluate(()=>new Date().toLocaleDateString('sv-SE'));
+  await owner.locator('input[type=date]').first().fill(date); await next(owner);
+  stage='choose assignee';
+  const assignee=owner.getByRole('checkbox',{name:/^taskdoer$/i}), single=owner.getByRole('radio',{name:'One person',exact:true});
+  const select=owner.getByPlaceholder('Select who is assigned');
+  await dismissTimezone(owner);
+  await assignee.or(single).or(select).first().waitFor();
+  if(await select.isVisible() || await single.isVisible()) {
+    if(!await select.isVisible()) {await single.focus();await single.press('Space');}
+    stage='assignee picker'; await select.click();
+    // Joy's option also contains an avatar initial in its accessible name.
+    const escaped=reader.displayName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const target=owner.getByRole('option',{name:new RegExp(escaped+'$')});
+    if(!await target.isVisible()) await select.fill(reader.displayName);
+    try {await target.click();}
+    catch(e) {
+      console.error('DoneTick assignee controls',JSON.stringify({picker:await select.isVisible(),
+        options:await owner.getByRole('option').count(),target:await target.count(),
+        listbox:await owner.getByRole('listbox').count(),timezone:await timezoneLater(owner).isVisible()}));
+      throw e;
+    }
+  } else {
+    await assignee.check();
+    const own=owner.getByRole('checkbox',{name:/labowner/i}); if(await own.isChecked())await own.uncheck();
+  }
+  await next(owner);
+  stage='create recurring chore'; const r=await observe(owner,'POST','/chores/',()=>btn(owner,/^(create|save)( task)?$/i).click());
+  const id=(await r.json()).res; assert(Number.isSafeInteger(id)&&id>0);
+  return {id,title,date};
+}
+async function detail(p,task){
+  const path='/chores/'+task.id;
+  const r=await observe(p,'GET',[path+'/details',path],()=>p.goto(site+path));
+  const row=(await r.json()).res; assert.equal(row.name,task.title);
+  await p.getByText(task.title,{exact:true}).first().waitFor();
+  return row;
+}
+async function web(phone=false){
+  const b=await (stockHost ? launchDoneTickStock(stockHost) : launch(site));
+  try{
+    const owner=await actor(b,'owner'), reader=await actor(b,'reader');
+    await setupCircle(owner,reader);
+    stage='verify commissioned assignee profile';const member=await readerProfile(reader);
+    const task=await assign(owner,member); stage='assignee reads assignment';
+    const before=await detail(reader,task); assert.equal(before.frequencyType,'daily');assert.equal(before.assignedTo,member.id);
+    if (phone) {
+      // Reader's web session has finished its setup. No browser completes the task in this branch.
+      await reader.context().close(); stage='owner checks empty history';
+      const h=await observe(owner,'GET','/chores/'+task.id+'/history',()=>owner.goto(site+'/chores/'+task.id+'/history'));
+      assert.deepEqual((await h.json()).res, []);
+      stage='await phone action';
+      const input=require('node:readline').createInterface({input:process.stdin});
+      try {
+        console.log(JSON.stringify({assigned:task.title}));
+        const {value}=await input[Symbol.asyncIterator]().next(); assert.equal(value,'phone-tapped-done');
+      } finally { input.close(); }
+    } else {
+      stage='assignee completion'; await observe(reader,'POST','/chores/'+task.id+'/do',()=>btn(reader,/mark as done/i).click());
+    }
+    stage='owner reads next date'; let after=await detail(owner,task);
+    // A phone tap can return before its write reaches the guest. Retry only the read.
+    if(phone) for(let i=0;i<12 && after.nextDueDate===before.nextDueDate;i++) {
+      await owner.waitForTimeout(1000); after=await detail(owner,task);
+    }
+    assert.equal(Date.parse(after.nextDueDate)-Date.parse(before.nextDueDate),86400000);
+    if(phone){
+      stage='owner sees the new due date'; const date=await owner.evaluate(value=>new Date(value).toLocaleDateString('en-US',
+        {year:'numeric',month:'2-digit',day:'2-digit'}),after.nextDueDate);
+      await owner.getByText(new RegExp('^Due '+date+'\\b')).first().waitFor();
+    }
+    stage='owner opens the actual edit form'; await btn(owner,/^edit$/i).click();
+    const editURL=new URL(owner.url()), path='/chores/'+task.id;
+    assert.equal(editURL.origin,site); assert.equal(editURL.pathname,path+'/edit');
+    const nameField=owner.getByPlaceholder('What needs to be done?'); await nameField.waitFor();
+    assert.equal(await nameField.inputValue(),task.title);
+    stage='attributed history'; const h=await observe(owner,'GET','/chores/'+task.id+'/history',()=>owner.goto(site+'/chores/'+task.id+'/history'));
+    const rows=(await h.json()).res; assert.equal(rows.length,1);assert.equal(rows[0].completedBy,before.assignedTo);
+    await owner.getByText(/taskdoer/i).first().waitFor();
+    const visitor=await actor(b,'outsider'); stage='visitor authenticated circle control';
+    await visitor.goto(site+'/settings/circle'); await btn(visitor,/copy code/i).waitFor();
+    stage='visitor refused at exact chore';const [denial]=await Promise.all([reply(visitor,'GET',[path+'/details',path]),visitor.goto(site+path)]);
+    assert([403,404].includes(denial.status()));assert.equal(await visitor.getByText(task.title,{exact:true}).count(),0);
+    stage='visitor refused at the same edit form'; const [editDenial]=await Promise.all([
+      reply(visitor,'GET',path),visitor.goto(editURL.href)]);
+    assert([403,404].includes(editDenial.status()));
+    await visitor.getByText('Task not available',{exact:true}).first().waitFor();
+    assert.equal(await visitor.getByPlaceholder('What needs to be done?').count(),0);
+    stage='owner reopens unchanged task'; const unchanged=await detail(owner,task);
+    assert.equal(unchanged.nextDueDate,after.nextDueDate); assert.equal(unchanged.assignedTo,before.assignedTo);
+    stage='session boundaries'; const session=sso ? await sso.finish(owner) : {};
+    console.log(JSON.stringify({...session,journey:phone?'donetick-phone-to-web':direct?'donetick-direct-web':sso?'donetick-sso-web':'donetick-web',role:'taskdoer',task:task.title,previousDue:before.nextDueDate,nextDue:after.nextDueDate,denied:denial.status(),editFormDenied:editDenial.status()}));
+  }finally{await b.close();}
+}
+web(process.argv[2]==='--android').catch(e=>{const category=/^response-\d{3}$/.test(e.message)?e.message:e.name;console.error('DoneTick failed:',stage,category,String(e.stack).match(/(?:sso|gateway|browser|web)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

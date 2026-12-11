@@ -1,0 +1,13 @@
+[Unit]
+Description=Sample the Debian VM and all running local Podman containers
+Requires=p0-site-prepare.service
+# First snapshot should not contend with the appliance's image imports or
+# one-shot initializers. The timer remains independent of application health.
+After=p0-site-prepare.service p0-appliance.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/p0/vm-metrics
+TimeoutStartSec=35s
+UMask=0022
+NoNewPrivileges=yes

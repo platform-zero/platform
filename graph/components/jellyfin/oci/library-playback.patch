@@ -1,0 +1,86 @@
+diff --git a/Jellyfin.Api/Helpers/StreamingHelpers.cs b/Jellyfin.Api/Helpers/StreamingHelpers.cs
+index 60c5bb2..3e7c422 100644
+--- a/Jellyfin.Api/Helpers/StreamingHelpers.cs
++++ b/Jellyfin.Api/Helpers/StreamingHelpers.cs
+@@ -82,11 +82,16 @@ public static class StreamingHelpers
+         };
+ 
+         var userId = httpContext.User.GetUserId();
+-        if (!userId.IsEmpty())
++        // Media delivery requires an actual, current Jellyfin user. A missing user
++        // must never be passed to a lookup that interprets null as unscoped access.
++        var user = userId.IsEmpty() ? null : userManager.GetUserById(userId);
++        if (user is null)
+         {
+-            state.User = userManager.GetUserById(userId);
++            throw new ResourceNotFoundException();
+         }
+ 
++        state.User = user;
++
+         if (state.IsVideoRequest && !string.IsNullOrWhiteSpace(state.Request.VideoCodec))
+         {
+             state.SupportedVideoCodecs = state.Request.VideoCodec.Split(',', StringSplitOptions.RemoveEmptyEntries);
+@@ -107,8 +112,24 @@ public static class StreamingHelpers
+                                           ?? state.SupportedSubtitleCodecs.FirstOrDefault();
+         }
+ 
+-        var item = libraryManager.GetItemById<BaseItem>(streamingRequest.Id)
++        var item = libraryManager.GetItemById<BaseItem>(streamingRequest.Id, user)
+             ?? throw new ResourceNotFoundException();
++        if (item.GetPlayAccess(user) != MediaBrowser.Model.Library.PlayAccess.Full)
++        {
++            throw new ResourceNotFoundException();
++        }
++
++        if (item.IsFileProtocol)
++        {
++            // Require a positive match to a visible library, even for media with
++            // incomplete ancestry. Use the same root visibility rules as the catalog.
++            var visibleFolders = libraryManager.GetUserRootFolder().GetChildren(user, true).OfType<CollectionFolder>();
++            if (libraryManager.GetCollectionFolders(item, visibleFolders).Count == 0
++                || !string.IsNullOrWhiteSpace(streamingRequest.LiveStreamId))
++            {
++                throw new ResourceNotFoundException();
++            }
++        }
+ 
+         state.IsInputVideo = item.MediaType == MediaType.Video;
+ 
+@@ -119,23 +140,33 @@ public static class StreamingHelpers
+                 ? transcodeManager.GetTranscodingJob(streamingRequest.PlaySessionId)
+                 : null;
+ 
+-            if (currentJob is not null)
++            // A cached job is not authorization for a local library source.
++            if (!item.IsFileProtocol && currentJob is not null)
+             {
+                 mediaSource = currentJob.MediaSource;
+             }
+ 
+             if (mediaSource is null)
+             {
+-                var mediaSources = await mediaSourceManager.GetPlaybackMediaSources(libraryManager.GetItemById<BaseItem>(streamingRequest.Id), null, false, false, cancellationToken).ConfigureAwait(false);
++                var mediaSources = await mediaSourceManager.GetPlaybackMediaSources(item, user, false, false, cancellationToken).ConfigureAwait(false);
++                if (mediaSources.Count == 0)
++                {
++                    throw new ResourceNotFoundException();
++                }
+ 
+                 mediaSource = string.IsNullOrEmpty(streamingRequest.MediaSourceId)
+                     ? mediaSources[0]
+                     : mediaSources.FirstOrDefault(i => string.Equals(i.Id, streamingRequest.MediaSourceId, StringComparison.Ordinal));
+ 
+-                if (mediaSource is null && Guid.Parse(streamingRequest.MediaSourceId).Equals(streamingRequest.Id))
++                if (mediaSource is null && Guid.TryParse(streamingRequest.MediaSourceId, out var requestedSource) && requestedSource == item.Id)
+                 {
+                     mediaSource = mediaSources[0];
+                 }
++
++                if (mediaSource is null)
++                {
++                    throw new ResourceNotFoundException();
++                }
+             }
+         }
+         else

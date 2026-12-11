@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 2,
+  "authMode": "direct",
+  "fragments": ["v2/forgejo/r5"],
+  "disposableForgejoRoster": true
+}

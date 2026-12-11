@@ -1,0 +1,7 @@
+# Prometheus: revisit a real scrape in the query UI
+
+Run `PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/prometheus/run.py IMAGE SCRATCH` with the image built from [the Prometheus selection](../../../release/p0-qual-prometheus.json) and a private scratch directory. The fresh `--prometheus-roster` commissions the operator and a separate ungrouped visitor with private verification mail. Both sign in with original credentials, set their new password and TOTP, and complete the gateway callback. No metric or rule is injected.
+
+The operator enters a one-minute raw range selector for `process_cpu_seconds_total{instance="prometheus:9090",job="prometheus"}` with a fixed `@` time in the shipped Table editor. The driver compares every displayed value **and raw scrape timestamp** against that UI request's matrix. It opens a new query page, enters the same expression and checks all pairs again. The verified visitor gets 403 at the query page and for the exact query at the private API. Neither `up=1` nor a fresh evaluation interval counts.
+
+QCOW2 SHA-256 `e5735aff296b334df3c135d5a71beffa02a3051c14764e018d55e131f96d2182`, Prometheus 3.15.1, Chromium 153.0.8010.52. Two consecutive fresh sites, exits **0 / 0**, VM ready **246 / 199 s**. Both tables contained two samples. Last reproduced `(timestamp, value)` pairs: `(1796413556.344, 0.18)` and `(1796413771.099, 0.19)`. This is not rule evaluation, alert delivery, cold recovery or whole-release qualification.

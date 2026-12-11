@@ -35,7 +35,10 @@ internal object GuestStaticApps {
         "firefly-iii" to 5 -> mapOf(
             "firefly-fpm.conf" to FireflyRuntime.fpmConf(),
             "firefly-health.php" to FireflyRuntime.healthPhp(),
-            "firefly-nginx.conf" to FireflyCanonical.nginxConf(),
+            // Both guest application transports terminate public HTTPS before FPM. Laravel
+            // must generate HTTPS redirects without trusting caller-supplied proxy headers.
+            "firefly-nginx.conf" to FireflyCanonical.nginxConf().replace(
+                "fastcgi_param HTTP_AUTHORIZATION", "fastcgi_param HTTPS on;\n            fastcgi_param HTTP_AUTHORIZATION"),
         )
         "erpnext" to 1 -> mapOf(
             "erp.env" to ErpNextRuntime.serviceEnv(),

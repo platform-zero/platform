@@ -8,6 +8,7 @@ import re
 import socket
 import subprocess as sp
 import sys
+import time
 
 RUN = Path('/run/p0-rtc-media')
 NETWORKS = tuple(map(ipaddress.IPv4Network, ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')))
@@ -70,7 +71,6 @@ def serve(listener, peer, backend):
     # Preserve DTLS/SRTP datagrams and per-peer source ports. The destination is
     # fixed at startup; clients cannot use this as a TURN server or UDP forwarder.
     import selectors
-    import time
     routes = {}; peer = str(peer); listener.setblocking(False)
     with selectors.DefaultSelector() as sel:
         sel.register(listener, selectors.EVENT_READ, None)
@@ -96,16 +96,31 @@ def serve(listener, peer, backend):
                 except (BlockingIOError, ConnectionRefusedError): continue
 
 
+def sfu_address(network):
+    # Only the selected SFU on its existing client-facing internal network; never its control plane.
+    probe=['podman','inspect','--type','container','--format',
+        '{{with index .NetworkSettings.Networks "p0v3-vm-net-qualification-web"}}{{.IPAddress}}{{end}}',
+        'p0v3-vm-livekit']
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        try:
+            raw=sp.check_output(probe,text=True,timeout=5,stderr=sp.DEVNULL).strip()
+        except (sp.TimeoutExpired,sp.CalledProcessError):
+            raw=''
+        if raw:
+            backend=ipaddress.IPv4Address(raw)
+            if not any(backend in n for n in NETWORKS) or backend in network:
+                raise ValueError('invalid private SFU address')
+            return backend
+        time.sleep(1)
+    raise RuntimeError('private SFU address did not become ready')
+
+
 def listen():
     text = (RUN/'policy').read_text()
     if not text:return
     mac, addr, peer = policy(text); nic = interface(mac)
-    # Only the selected SFU on its existing client-facing internal network; never its control plane.
-    raw = sp.check_output(['podman','inspect','--type','container','--format',
-        '{{with index .NetworkSettings.Networks "p0v3-vm-net-qualification-web"}}{{.IPAddress}}{{end}}',
-        'p0v3-vm-livekit'],text=True,timeout=10)
-    backend = ipaddress.IPv4Address(raw.strip())
-    if not any(backend in n for n in NETWORKS) or backend in addr.network:raise ValueError('invalid private SFU address')
+    backend = sfu_address(addr.network)
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as listener:
         listener.setsockopt(socket.SOL_SOCKET,socket.SO_BINDTODEVICE,nic.encode()+b'\0')
         listener.bind((str(addr.ip),7882))

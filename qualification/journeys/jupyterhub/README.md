@@ -1,0 +1,9 @@
+# JupyterHub: durable, separate workspaces
+
+Run `PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/jupyterhub/run.py IMAGE SCRATCH` against [the scoped Hub image](../../../release/p0-qual-jupyterhub.json). `--hub-roster` opts a fresh site into two allocated worker homes and an authenticated but unallocated third person. Three independent browser contexts complete issuer enrollment, private mail verification and personal Hub login; the normal gateway, Hub and single-user authorization paths stay in place.
+
+Alice starts her assigned server, uploads a uniquely named text file in JupyterLab and opens it in the editor. She stops the server at Hub Home (observed DELETE acknowledgement and Start button), starts it again and reads the original contents. Bob starts his own workspace: Alice's file is absent. Bob uploads a **different** file at the **same relative path** and reads his bytes; Alice reloads and sees her original bytes, not Bob's. The third user signs in, submits the stock spawn form and receives **403, No allocated notebook for this principal**. Both allocated servers are cleanly stopped.
+
+The initial image reached spawn-pending but `/user/alice/` returned 503: CHP logged `ERR_TLS_CERT_ALTNAME_INVALID` on the private worker hop. Only in the commissioned Hub roster, CHP's stock `--change-origin` option uses the assigned target name for that hop. Worker certificates, their site trust chain, the external private origin, subject binding and OAuth stay intact. No insecure proxy mode, peer certificate change or direct worker browser connection.
+
+QCOW2 SHA-256 `a3b9f9ba8b65baa62fb0dfd996f4323438c1ec278bbaa3a2c3fd9631ae471b3a`, Hub 6.1.1. Two clean passes, VM ready **175 / 178 s**, exits **0 / 0**: `field-cd3a7effb7da.txt`, `field-451c20f19828.txt`. This is user-server stop/start, not guest restore, arbitrary code execution, a standalone notebook claim or whole-release approval.

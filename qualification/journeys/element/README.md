@@ -19,6 +19,10 @@ python3 -B qualification/journeys/element/run.py \
 
 Omit `--apk` for the browser-only journey. With it, the runner checks the APK digest and signer before boot, runs Playwright, disposes that site, then boots a **separate blank site** and a new AVD for Element X. Repeat only the Python command for another independent run. Use the process exit status: a successful message exchange alone does not establish that both legs and their teardown completed.
 
+## Generated stacks (row 3)
+
+See [generated qualification and receipts](GENERATED-STACKS.md) for the two distinct images. Build with [stack-direct.json](stack-direct.json) and use `run.py --direct` for native MAS members without Keycloak, or build with [stack-sso.json](stack-sso.json) and use `run.py --sso`. The generated plan selects Element as an application journey with MAS and Synapse; the build and binding checks alone do not prove sign-in. The SSO browser check starts at Element, warms the issuer separately via the account console in a clean context, and requires the same Matrix user on return through `matrix-mas` without submitting another password. It also checks the enrolled subject's non-admin MAS link. For the generated phone tests, Bob sets up a device verification key using Element’s normal Web settings, then signs in independently on stock Element X; no Matrix session is shared. A nonmember's Web client must be denied that same phone room. The measured runs below are for the older image, not receipts for this selection or for a direct login.
+
 ## What a pass proves
 
 - **Playwright:** Alice creates a private room with Megolm encryption enabled and invites Bob. In independent browser sessions they exchange unique messages. The driver checks the sending client's actual `m.room.encrypted` acknowledgement and finds the exact plaintext on the receiving client's timeline at the matching event ID. A third signed-in Matrix user follows the known room link, cannot see either message, and gets a Synapse `403 M_FORBIDDEN` on attempting to join.

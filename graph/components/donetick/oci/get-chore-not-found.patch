@@ -1,6 +1,6 @@
 --- a/internal/chore/handler.go
 +++ b/internal/chore/handler.go
-@@ -1,5 +1,9 @@
+@@ -228,5 +228,9 @@
  	chore, err := h.choreRepo.GetChore(c, id, currentUser.ID, currentUser.CircleID)
  	if err != nil {
 +		if errors.Is(err, gorm.ErrRecordNotFound) {

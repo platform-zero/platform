@@ -44,6 +44,7 @@ class QualificationAcquiredImagesTest {
         val file = dir.resolve("inventory.json")
         try {
             val bytes = Json.encodeToString(selected).encodeToByteArray()
+            Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
             Files.write(file, bytes)
             val pin = ActivationInput(file.toString(), ReleaseLocks.sha256(bytes))
             val images = QualificationAcquiredImages.validate(selected, client)

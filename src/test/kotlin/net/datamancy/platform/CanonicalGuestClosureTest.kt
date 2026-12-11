@@ -84,6 +84,24 @@ class CanonicalGuestClosureTest {
         }
     }
 
+    @Test fun `HA proxy trust belongs only to Caddy on the two-process guest link`() {
+        val ha = RuntimeProcess("homeassistant", "localhost/fixture@sha256:" + "1".repeat(64), "2".repeat(64),
+            1000, networks = listOf("home-web"), readiness = listOf("/bin/true"))
+        val edge = ha.copy(id = "caddy", networks = listOf("edge", "home-web"))
+        fun render(vararg processes: RuntimeProcess) = RuntimeQuadlets.renderGuest(PrivateDeploymentSpec(name = "vm",
+            volumes = emptyList(), processes = processes.toList(), networks = listOf("edge", "home-web"), store = RuntimeStore.CANONICAL_V2)).files
+        val units = render(ha, edge)
+        assertEquals("[Network]\nNetworkName=p0v3-vm-net-home-web\nInternal=true\nSubnet=172.30.250.0/29\n", units["p0v3-vm-net-home-web.network"])
+        val ipBinding = units.values.flatMap { it.lines() }.filter { ":ip=" in it }
+        assertEquals(listOf("Network=p0v3-vm-net-home-web.network:ip=172.30.250.6"), ipBinding)
+        assertContains(units.getValue("p0v3-vm-caddy.container"), ipBinding.single())
+        assertFailsWith<IllegalArgumentException> { render(ha, edge, ha.copy(id = "unrelated")) }
+        assertFailsWith<IllegalArgumentException> { render(ha, edge.copy(networks = listOf("edge"))) }
+        val home = HomeAssistantRuntime.guestSiteInputs().getValue("homeassistant-configuration.yaml")
+        assertEquals("    - 172.30.250.6", home.substringAfter("  trusted_proxies:\n").lineSequence().takeWhile { it.startsWith(" ") }.single())
+        assertContains(home, "  use_x_forwarded_for: true\n"); assertContains(home, "automation: !include automations.yaml\n")
+    }
+
     @Test fun `shared Valkey orders only foreign network jobs after its unchanged native probe`() {
         val image = "localhost/fixture@sha256:" + "1".repeat(64)
         val cache = RuntimeProcess("valkey", image, "2".repeat(64), 999, networks = listOf("cache", "shared"),

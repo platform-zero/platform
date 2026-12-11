@@ -22,7 +22,7 @@ class GuestAppSiteInputsTest {
 
     @Test fun `templates cover both purposes in the current selection without replacing sourced inputs`() {
         val full = selection()
-        assertEquals(40, full.size)
+        assertEquals(36, full.size)
         val fragments = full.values.toList()
         val result = GuestAppSiteInputs.forSelection(fragments)
         assertEquals(result, GuestAppSiteInputs.forSelection(fragments.reversed()))
@@ -96,6 +96,15 @@ class GuestAppSiteInputsTest {
         assertContains(config, "c.Authenticator.allow_existing_users = False")
         assertContains(config, "class ClosedAuthenticator(Authenticator):\n    async def authenticate(self, handler, data):\n        return None")
         assertFalse("FixtureAuthenticator" in config || "notebookGeneration" in config)
+        assertContains(config, "if 'hubPeople' not in settings and 'edgeProof' not in settings:\n        return")
+        assertContains(config, "c.ConfigurableHTTPProxy.command = ['configurable-http-proxy', '--change-origin']")
+        assertFalse("--insecure" in config)
+        val kernel = GuestStaticFederation.inputs("jupyterhub", 1).getValue("jupyterhub-notebook.py")
+        assertEquals(JupyterHubRuntime.workerNotebookConfig() +
+            "c.ServerApp.allow_origin = \"https://notebooks.p0.home.arpa\"\n", kernel)
+        assertContains(kernel, "c.ServerApp.disable_check_xsrf = False")
+        assertContains(kernel, "c.ServerApp.allow_unauthenticated_access = False")
+        assertContains(config, "return 'https://' + self.user.name + ':8888'")
         assertContains(config, "':8444/' + action")
         val agent = inputs.getValue("jupyterhub-hub-agent.py")
         assertContains(agent, "socket.gethostbyname('hub-controller')")

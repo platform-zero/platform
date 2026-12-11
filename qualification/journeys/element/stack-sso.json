@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 2,
+  "authMode": "sso",
+  "disposableElementChat": true,
+  "fragments": ["v3/element/r2"]
+}

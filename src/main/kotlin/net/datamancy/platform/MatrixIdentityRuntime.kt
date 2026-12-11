@@ -144,7 +144,7 @@ internal object MatrixIdentityRuntime {
     /** No signing material or enrollment is produced by this renderer. */
     internal fun serverInputs(postgresAdminPassword: String, masPassword: String, upstreamClientSecret: String,
         encryptionSecret: String, matrixSharedSecret: String, origin: String, issuer: String, matrix: String,
-        chat: String, allowedUsernames: String, providerName: String): Map<String, String> = mapOf(
+        chat: String, allowedUsernames: String, providerName: String, localPasswords: Boolean = false): Map<String, String> = mapOf(
             "mas-db-admin.env" to "PGHOST=postgres\nPGUSER=postgres\nPGDATABASE=postgres\nPOSTGRES_PASSWORD=$postgresAdminPassword\nPGSSLMODE=verify-full\nPGSSLROOTCERT=/run/secrets/postgres-ca.pem\nMAS_PASSWORD=$masPassword\n",
             "mas.yaml" to """
                 http:
@@ -176,7 +176,7 @@ internal object MatrixIdentityRuntime {
                     - kid: original-mas-rsa
                       key_file: /run/secrets/mas-signing.pem
                 passwords:
-                  enabled: false
+                  enabled: $localPasswords
                 clients:
                   - client_id: $ELEMENT_CLIENT
                     client_auth_method: none
@@ -209,7 +209,10 @@ internal object MatrixIdentityRuntime {
                     registration:
                       allowed_usernames:
                         literals: [$allowedUsernames]
-            """.trimIndent() + "\n")
+            """.trimIndent().let { yaml -> if (!localPasswords) yaml else {
+                require(allowedUsernames.isEmpty() && yaml.split("upstream_oauth2:\n").size == 2)
+                yaml.substringBefore("upstream_oauth2:\n") + "account:\n  password_login_enabled: true\n  password_registration_enabled: false\n  account_recovery_allowed: false"
+            } } + "\n")
 
     fun prepare(inventory: AcquiredInventory, base: Path = PrivateDeployment.BASE, name: String = "matrix-identity", store: RuntimeStore = RuntimeStore.LEGACY): Path =
         RuntimePreparation.prepare(spec(inventory, name).copy(store = store), base) { inputs() }

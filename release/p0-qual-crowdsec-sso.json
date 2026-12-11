@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 2,
+  "authMode": "sso",
+  "fragments": ["v3/crowdsec/r1"]
+}

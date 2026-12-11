@@ -36,12 +36,12 @@ def install_ca(d, site, pin, name):
     d.shell('rm','/sdcard/Download/'+filename)
 
 
-def login(d, site, role):
+def login(d, site, role, server=SERVER):
     if role not in ('owner','reader','outsider'): raise ValueError('unexpected role')
     user,password = (s.split('=',1)[1] for s in (site/(role+'-native')).read_text().splitlines())
     d.shell('pm','clear',PKG); d.shell('am','start','-n',PKG+'/.ui.SplashActivity')
     for key in ('Add Account','Other Seafile Server','https_checkbox','server_url'): d.tap(key)
-    d.shell('input','keyevent','KEYCODE_MOVE_END'); d.type(SERVER)
+    d.shell('input','keyevent','KEYCODE_MOVE_END'); d.type(server)
     d.tap('email_address'); d.type(user);d.tap('password');d.type(password)
     d.shell('input','keyevent',4);d.tap('login_button')
     # Do not accept SeaDroid's certificate-exception dialog.

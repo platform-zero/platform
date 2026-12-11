@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh guest and container metrics
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=10s
+AccuracySec=1s

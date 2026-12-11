@@ -41,6 +41,9 @@ def configure_people(c, settings):
     RosterAuthenticator.people = people
     c.JupyterHub.authenticator_class = RosterAuthenticator
     c.Authenticator.allowed_users = set(people)
+    # CHP otherwise uses the browser's public Host as Node's TLS server name
+    # on the private worker hop. Verify alice/bob against their own site leaves.
+    c.ConfigurableHTTPProxy.command = ['configurable-http-proxy', '--change-origin']
     c.JupyterHub.redirect_to_server = False
     c.JupyterHub.default_url = '/hub/home'
     # Display the stock spawn form rather than launching a stopped slot on GET.

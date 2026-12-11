@@ -1,6 +1,6 @@
 # LiveKit: private Element Call on Web and Android
 
-**The scoped call journey passed twice with two browsers and twice with stock Element X paired with a browser.** The Web runs also measured separate room and active-call admission denials. This is not whole-release qualification.
+**The scoped call journey passed twice with two browsers and twice with stock Element X paired with a browser.** The Web runs also measured separate room and active-call admission denials. This is not whole-release qualification. See [generated stacks](GENERATED-STACKS.md) for the separate direct and SSO images and their eight fresh-site receipts.
 
 ## Reproduce
 

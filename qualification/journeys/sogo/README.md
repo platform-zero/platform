@@ -1,0 +1,9 @@
+# SOGo: reopen an unsent private draft
+
+Run `PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/sogo/run.py IMAGE SCRATCH` with the [SOGo selection](../../../release/p0-qual-sogo.json). The fresh `--sogo-private-drafts` site has two separate native SOGo accounts, no private-owner delivery profile, no send grant and no forwarded IMAP port. The browser trusts the site's original groupware CA. The groupware application authenticates both users itself.
+
+The writer composes and saves an unsent message with one binary attachment. The driver closes that browser context, signs in again, finds the subject in Drafts, opens it and uses **More mail options → Download message**. The resulting MIME message must have the exact subject, To address and plain body; its only decoded attachment must have the original filename and SHA-256. The addressed recipient separately signs in: fetching the writer's exact draft view returns 403, not a login redirect. [Local send/receive](../mailserver/README.md) has separate evidence on a different commissioning profile; calendar/DAV, Android sync and restore are distinct cases.
+
+On the original selection Apache returned **421 Misdirected Request** before login. The rebuilt guest ingress sets only the upstream HTTP Host to the declared public groupware name, still using private SNI `groupware` and `sogo-ca.pem`; the Apache Host, Origin and local readiness checks are unchanged.
+
+Two fresh runs on QCOW2 `35b6c80aeb2c5e6667c1b9c79ab6ecc9a25fad1f04bd265001f228ab705594f8` exited 0. VM ready **149 / 144 s**. Reopened `Field note a0812a4a97df` / `Field note be8e50a6bac5`; decoded 149-byte attachment hashes `8398a6531f0f34d5e4f3b0eda8d0ca70db446ec0d4866b2c6acd9c93788fe022` / `21f49900eb9e69dbe9484478349443a78f4dbf2bafbb7ba0e3ebfee343266f20`; other mailbox 403 both times.

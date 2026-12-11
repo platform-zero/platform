@@ -1,0 +1,63 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {launch,credential,issuerStep}=require('../seafile/browser.cjs');
+const {login,deniedNavigation}=require('../prometheus/gateway.cjs');
+const auth='https://auth.p0.home.arpa', app='https://prometheus.p0.home.arpa', gateway='https://keycloak-auth.p0.home.arpa';
+const account=auth+'/realms/p0v3/account/', entry=app+'/query';let stage='start';
+async function context(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1450,height:950}});await c.route('**/*',r=>[auth,gateway,app].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c;}
+async function accountPage(c,id,state,first,{role='owner',email='labowner@p0.invalid'}={}){const p=await c.newPage();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(45000);
+ let profile,emailLink=false,passwordForm=false,otpForm=false;
+ p.on('request',r=>{const u=new URL(r.url());
+   if(u.origin!==auth||!u.pathname.endsWith('/login-actions/authenticate')||r.method()!=='POST')return;
+   const fields=new URLSearchParams(r.postData()||'');
+   passwordForm ||= fields.has('password'); otpForm ||= fields.has('otp');
+ });
+ p.on('response',async r=>{const u=new URL(r.url());if(u.origin!==auth)return;
+    if(u.pathname.endsWith('/login-actions/action-token')&&[200,302,303].includes(r.status()))emailLink=true;
+    if(u.pathname.replace(/\/$/,'')==='/realms/p0v3/account'&&r.ok()&&(r.headers()['content-type']||'').includes('application/json')){
+       try{const v=await r.json();if(v.username===id.user)profile={id:v.id,email:v.email,verified:v.emailVerified};}catch{} }
+ });await p.goto(account);
+ for(let i=0;i<170;i++){
+   const u=new URL(p.url());assert.equal(u.origin,auth);
+   if(u.pathname.startsWith('/realms/p0v3/account')){
+     if(profile&&await p.getByRole('heading',{name:/personal info/i}).first().isVisible())break;
+     const sign=p.getByRole('button',{name:'Sign in',exact:true});if(await sign.isVisible())await sign.click();
+   }else{
+     await issuerStep(p,role,id,state,app);
+   }
+   await p.waitForTimeout(250);
+ }
+ console.log('console controls',first?'enroll':'return',JSON.stringify({profile:!!profile,id:!!profile?.id,verified:profile?.verified===true,emailLink,passwordForm,otpForm,rotated:!!state.password,configured:!!state.secret}));
+ assert(profile&&profile.verified===true&&profile.email===email);assert.match(profile.id,/^[a-f0-9-]{36}$/);
+ assert(state.password&&state.secret&&passwordForm&&(first?emailLink:otpForm));assert(await p.getByRole('heading',{name:/personal info/i}).first().isVisible());
+ return {page:p,subject:profile.id};}
+async function logout(p){stage='native account sign out';assert((await p.context().cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION'));await p.getByTestId('options-toggle').click();const logout=p.getByText('Sign out',{exact:true});
+ await Promise.all([p.waitForRequest(r=>{const u=new URL(r.url());return u.origin===auth&&u.pathname.endsWith('/protocol/openid-connect/logout');}),logout.click()]);
+ for(let i=0;i<60;i++){if(!(await p.context().cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION'))return;
+   const confirm=p.getByRole('button',{name:/^(log|sign) out$/i});if(await confirm.isVisible())await confirm.click();await p.waitForTimeout(200);}
+ throw Error('issuer session remained');}
+async function run(){const b=await launch(app);try{
+ const id=credential('owner','issuer'),state={};stage='first-use console';const c=await context(b),first=await accountPage(c,id,state,true);
+ await logout(first.page);await c.close();stage='fresh password + TOTP';const d=await context(b),second=await accountPage(d,id,state,false);assert.equal(first.subject,second.subject);
+ stage='protected app via SSO';const q=await d.newPage();let gatewayCallback=0,issuerPasswordPosts=0;
+ q.on('response',r=>{const u=new URL(r.url());if(u.origin===gateway&&u.pathname==='/oauth2/callback'&&u.searchParams.has('code'))gatewayCallback=r.status();});
+ q.on('request',r=>{const u=new URL(r.url());if(u.origin===auth&&r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password'))issuerPasswordPosts++;});
+ assert(!(await d.cookies(app)).some(c=>c.name==='_p0v3_edge'));
+ await q.goto(entry);await q.getByRole('button',{name:'Execute',exact:true}).waitFor();
+ assert((await d.cookies(app)).some(c=>c.name==='_p0v3_edge'));assert([302,303].includes(gatewayCallback)&&issuerPasswordPosts===0);
+ let generated={};if(process.env.PW_ISSUER_GENERATED==='1'){
+   stage='real consumer query';const expression='process_cpu_seconds_total{job="prometheus",instance="prometheus:9090"}';
+   const url=app+'/api/v1/query?'+new URLSearchParams({query:expression});
+   const r=await q.goto(url);assert.equal(r.status(),200);const {status,data}=await r.json(), [series]=data.result;
+   assert.equal(status,'success');assert.equal(data.resultType,'vector');assert.equal(data.result.length,1);
+   assert.deepEqual(series.metric,{__name__:'process_cpu_seconds_total',job:'prometheus',instance:'prometheus:9090'});assert(Number.isFinite(+series.value[1]));
+   stage='independent relying-party denial';const excluded=await login(b,entry,'outsider',true);await deniedNavigation(excluded,url);await excluded.context().close();
+   generated={gatewayCallback,issuerPasswordPosts,consumerSelfScrape:true,ungroupedQuery:403};
+ }
+ await logout(second.page);
+ stage='end protected app gateway session';await q.goto(gateway+'/oauth2/sign_out');assert(!(await d.cookies(app)).some(c=>c.name==='_p0v3_edge'));
+ stage='protected app prompts again';await q.goto(entry);await q.locator('#username').waitFor();assert.equal(new URL(q.url()).origin,auth);assert(!(await q.getByRole('button',{name:'Execute',exact:true}).isVisible()));
+ console.log(JSON.stringify({journey:'keycloak-account',subject:first.subject,verifiedMail:true,returningTotp:true,gatewayReprompt:true,...generated}));
+ }finally{await b.close();}}
+module.exports={accountPage,logout};
+if(require.main===module)run().catch(e=>{console.error('Keycloak failed:',stage,e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

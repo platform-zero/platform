@@ -7,17 +7,19 @@ internal object GuestLocalSiteInputs {
     private const val privateDomain = "p0.home.arpa"
     private fun origin(role: String) = "https://$role.$privateDomain"
 
-    fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
+    fun forSelection(fragments: List<GraphFragment>, choreRoster: Boolean = false, direct: Boolean = false): Map<String, String> {
         require(fragments.distinctBy { it.product }.size == fragments.size) { "Select one revision per product" }
         return buildMap {
             for (fragment in fragments) {
                 val outputs = when (Triple(fragment.product, fragment.id, fragment.revision)) {
-                    Triple("homeassistant", "private-homeassistant", 1) -> HomeAssistantRuntime.guestSiteInputs()
-                    Triple("jellyfin", "private-jellyfin", 1) -> JellyfinRuntime.guestSiteInputs()
-                    Triple("donetick", "private-donetick", 3) -> DonetickRuntime.guestSiteInputs(origin("donetick"))
+                    Triple("homeassistant", "private-homeassistant", 1) -> HomeAssistantRuntime.guestSiteInputs().let { if (GuestHomeAuth.wired(fragment)) GuestHomeAuth.inputs(it) else it }
+                    Triple("jellyfin", "private-jellyfin", 1) -> JellyfinRuntime.guestSiteInputs().let { if (GuestMediaAuth.wired(fragment)) GuestMediaAuth.inputs(it) else it }
+                    Triple("donetick", "private-donetick", 3) -> DonetickRuntime.guestSiteInputs(origin(if (direct) "donetick-native" else "donetick"), androidClient = choreRoster && !GuestChoreAuth.wired(fragment)).let { if (GuestChoreAuth.wired(fragment)) GuestChoreAuth.ssoInputs(it) else it }
                     Triple("opensearch", "private-opensearch", 2) -> OpenSearchRuntime.guestSiteInputs()
                     Triple("planka", "planka-postgres", 2) -> planka(fragment)
-                    Triple("qbittorrent", "private-qbittorrent", 1) -> QbittorrentRuntime.guestSiteInputs(privateDomain)
+                    Triple("qbittorrent", "private-qbittorrent", 1) -> QbittorrentRuntime.guestSiteInputs(privateDomain).let {
+                        if (GuestTransferAuth.wired(fragment)) GuestTransferAuth.inputs(it) else it
+                    }
                     else -> emptyMap()
                 }
                 val owned = fragment.inputs.filter { it.owner == fragment.product }.map { it.name }.toSet()
@@ -39,6 +41,7 @@ internal object GuestLocalSiteInputs {
         require(fragment.install.databaseAccess.size == 2 &&
             fragment.install.databaseAccess.toSet() == setOf(runtime, migration) &&
             fragment.restore.databaseAccess == listOf(runtime)) { "Unexpected Planka database access scope" }
-        return PlankaRuntime.guestSiteInputs(origin("planka"))
+        val base = PlankaRuntime.guestSiteInputs(origin("planka"))
+        return if (GuestBoardAuth.wired(fragment)) GuestBoardAuth.inputs(base) else base
     }
 }

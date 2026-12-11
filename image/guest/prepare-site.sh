@@ -131,7 +131,8 @@ valkey_acl() {
 # Full-profile edge and cache bindings require their real providers. Do not
 # substitute standalone ingress/ACL defaults for unprovisioned shared grants.
 if [[ -f /etc/containers/systemd/p0v3-vm-caddy.container ]] &&
-    ! grep -q '^identity-web-key\.pem[[:space:]]' "$bundle/inputs.tsv"; then prepare_caddy; fi
+    ! grep -q '^identity-web-key\.pem[[:space:]]' "$bundle/inputs.tsv" &&
+    ! grep -q '^caddy\.json[[:space:]].*site-render$' "$bundle/inputs.tsv"; then prepare_caddy; fi
 if [[ -f /etc/containers/systemd/p0v3-vm-valkey.container && ! -s $bundle/initializers.tsv ]]; then prepare_valkey; fi
 # Only an explicit local choice may start actor/consent-bound provisioning. The optional
 # firmware credential carries nonsecret site policy, never a password or private key.

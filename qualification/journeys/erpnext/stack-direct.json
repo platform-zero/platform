@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 2,
+  "authMode": "direct",
+  "fragments": ["v3/erpnext/r1"],
+  "disposableErpRoster": true
+}

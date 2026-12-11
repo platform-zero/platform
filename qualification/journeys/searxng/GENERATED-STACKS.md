@@ -1,0 +1,5 @@
+# Generated SearXNG gate
+
+[Selection](stack-sso.json), Debian SHA-256 `88a853191aa6acda4975155d353c2cb39f02d8f39e228e1b5c3598910d6c56d5`. Two fresh sites (`search-auth.igMxoq2z/site1`, `site2`) commissioned in 85 and 89 s, both exited 0 and removed disposable state. With verified TLS, an ordinary `/agents` reader used the stock search form and read both exact private-corpus hits and a run-unique no-results response. CSV returned 403. An independently authenticated ungrouped user was refused both the entrance and the exact search with 403. Neither result link was followed; no public engine or OpenSearch user route was exposed.
+
+The schema-2 compiler refused direct selection with an empty OCI directory (`v3/searxng/r1 has no direct user entry (gate)`), creating no bundle. This is complete for the supported gate-only scope, not a pair. Bundle bindings passed. Receipts: `/mnt/media/p0-qualification-scratch/search-auth.igMxoq2z/`. See the [historical driver](README.md#run) for prerequisites; use the generated selection above.

@@ -12,7 +12,7 @@ internal object GuestIngressInputs {
     private const val groups = "Remote-Groups"
     private const val internalToken = "{{p0:hex:bookstack-internal}}"
 
-    fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
+    fun forSelection(fragments: List<GraphFragment>, auth: GuestAuthGraph.Plan? = null): Map<String, String> {
         val caddy = fragments.singleOrNull { it.product == "caddy" }
         if (caddy == null) {
             require(fragments.none { it.product == "caddy" }) { "Duplicate Caddy fragments" }
@@ -36,7 +36,7 @@ internal object GuestIngressInputs {
         fun requirePeer(owner: String, id: String, network: String, port: Int, tls: Boolean) {
             val fragment = selected[owner]
             val peer = fragment?.processes?.singleOrNull { it.id == id }
-            require(fragment != null && CanonicalSharedFragmentRef(fragment.id, fragment.revision) in refs &&
+            require(fragment != null && GuestIngressWiring.ingressRef(fragment) in refs &&
                 peer != null && !peer.oneShot && network.endsWith("-web") && network in fragment.webNetworks &&
                 network in peer.networks && (peer.readinessHttpPort == port || tls && port == 8443 ||
                     id == "opensearch" && port == 9200 || id == "ntfy" && port == 8080 &&
@@ -47,10 +47,12 @@ internal object GuestIngressInputs {
         }
 
         val reference = requireNotNull(manifest.integratedReference)
-        val declarations = reference.modules.flatMap { module -> module.privateRoutes.map { module.id to it } }
+        val declarations = reference.modules.flatMap { module -> module.privateRoutes.map { module.id to (auth?.endpoint(it) ?: it) } }
         val labels = declarations.map { it.second.label }
         require(labels.distinct().size == labels.size && labels.containsAll(reference.routes.map { it.label }))
+        auth?.verifyLabels(declarations)
         val active = declarations.filter { (owner, route) -> when {
+            auth != null -> owner in selected && auth.permits(route)
             route.policy == "REDIRECT" -> owner in selected && "portal" in selected
             route.policy in setOf("CONTROL", "FOLDED") -> true // retained explicit denial, no upstream
             else -> owner in selected
@@ -64,7 +66,7 @@ internal object GuestIngressInputs {
                 requireNotNull(first.port), first.tlsName != null)
             first
         }
-        if (byHost.values.any { it.special == "finance" }) {
+        if (byHost.values.any { it.special in setOf("finance", "finance-direct") }) {
             requirePeer("firefly-iii", "firefly-native-api", "firefly-web", 8081, false)
         }
 
@@ -81,18 +83,127 @@ internal object GuestIngressInputs {
             val declaration = byHost[name] ?: return@mapNotNull null
             val route = GuestIngressWiring.guestEndpoint(declaration)
             val dial = route.process?.let { "$it:${route.port}" }
-            val issuerHost = host(name).takeIf { dial == "keycloak:8443" }
-            val base = rebase(shape, issuerHost).jsonObject
+            val authority = dial?.takeIf { it in setOf("keycloak:8443", "groupware:8443", "onlyoffice-front:8443", "social:8443") }?.let { it to host(name) }
+            val base = rebase(shape, authority).jsonObject
             val guestShape = if (route != declaration) {
                 requirePeer("searxng", requireNotNull(route.process), requireNotNull(route.network), requireNotNull(route.port), true)
                 searchServingRoute(base, declaration, route)
-            } else base
+            } else when {
+                route.special in setOf("finance", "finance-importer") -> {
+                    val generated = auth?.mode == GuestAuthGraph.Mode.sso
+                    val ledger = route.special == "finance"
+                    val serving = if (ledger) financeBrowserRequests(base, generated) else base
+                    if (generated) financeLogout(serving, ledger) else serving
+                }
+                host(name) == "donetick.p0.home.arpa" -> {
+                    require(route.policy == "GROUP" && dial == "donetick:2021")
+                    choreBrowserSession(base)
+                }
+                else -> base
+            }
             val replacement = when (route.special) {
                 // There is no host controller, broker socket, or operator callback.
                 // Do not deny the auth gateway or any selected application.
                 "controller", "agent-api", "onboarding" -> {
                     require(dial == null && route.policy == "CONTROL")
                     listOf(respond(503))
+                }
+                "finance-direct", "finance-importer-direct" -> {
+                    require(auth?.mode == GuestAuthGraph.Mode.direct && route.policy == "APP" && dial == "${route.label}:8080")
+                    val ledger = route.special == "finance-direct"
+                    val deny = if (ledger) listOf("/register", "/register/*", "/password/*", "/forgot-password", "/reset-password*",
+                        "/oauth/clients*", "/oauth/personal-access-tokens*", "/api/v1/cron*") else emptyList()
+                    buildList {
+                        add(rule(obj("path" to strings(*(deny + listOf("/sso/*", "/oauth2/*")).toTypedArray())), response(403)))
+                        if (ledger) add(rule(financeNativeMatch(orderedPreferences = true), strip("Cookie"), proxy(financeDial)))
+                        add(rule(null, strip("Authorization"), proxy(requireNotNull(dial))))
+                    }
+                }
+                "media-oidc" -> {
+                    require(auth?.mode == GuestAuthGraph.Mode.sso && route.policy == "APP" && dial == "jellyfin:8096")
+                    // Quick Connect's own initiate/poll/redeem endpoints remain native. The
+                    // startup wizard and the two password sign-in APIs do not exist at this edge.
+                    listOf(rule(obj("path_regexp" to regexp("media_native", "(?i)^/(?:startup(?:/|$)|users/(?:authenticatebyname|[^/]+/authenticate|forgotpassword)(?:/|$))")), response(403)),
+                        rule(null, strip(), proxy(requireNotNull(dial))))
+                }
+                "social-oidc" -> {
+                    require(auth?.mode == GuestAuthGraph.Mode.sso && route.policy == "APP" && dial == "social:8443")
+                    val serving = descendants(base).single { it["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive(dial)))) }
+                    require(serving.obj("transport").obj("tls").getValue("server_name") == JsonPrimitive("social"))
+                    listOf(rule(obj("method" to strings("POST"), "path_regexp" to regexp("nativeSocial", "(?i)^/auth/sign_in/?$")), response(403)),
+                        rule(obj("path" to strings("/auth/password*", "/auth/sign_up*")), response(403)), rule(null, strip(), serving))
+                }
+                "home-oidc" -> {
+                    require(auth?.mode == GuestAuthGraph.Mode.sso && route.policy == "APP" && dial == "homeassistant:8123")
+                    // Owner creation is offline only. Stock Companion uses the provider's
+                    // device confirmation flow before Core issues the app's own session.
+                    listOf(rule(obj("path" to strings("/api/onboarding/users", "/api/onboarding/users/")), response(403)),
+                        rule(null, strip(), proxy(requireNotNull(dial))))
+                }
+                "grafana-oidc" -> {
+                    require(auth?.mode == GuestAuthGraph.Mode.sso && route.policy == "APP" && dial == "grafana:3000")
+                    listOf(rule(obj("method" to strings("POST"), "path" to strings("/login", "/login/")), response(403)),
+                        rule(null, strip("Authorization"), proxy(requireNotNull(dial))))
+                }
+                "grafana-direct" -> {
+                    require(auth?.mode == GuestAuthGraph.Mode.direct && route.policy == "APP" && dial == "grafana:3000")
+                    listOf(rule(null, strip("Authorization"), proxy(requireNotNull(dial))))
+                }
+                "hub-direct", "hub-oidc" -> {
+                    require(auth?.mode == (if (route.special == "hub-oidc") GuestAuthGraph.Mode.sso else GuestAuthGraph.Mode.direct) && route.policy == "APP" && dial == "hub:8443")
+                    val serving = descendants(base).filter { it["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive(dial)))) }.distinct().single()
+                    require(serving.obj("transport").obj("tls").getValue("server_name") == JsonPrimitive("hub"))
+                    buildList {
+                        if (route.special == "hub-oidc") add(rule(obj("method" to strings("POST"), "path" to strings("/hub/login", "/hub/login/")), response(403)))
+                        add(rule(null, strip(), serving))
+                    }
+                }
+                "seafile-direct", "seafile-oidc" -> {
+                    require(route.policy == "APP" && dial == "seafile-files:8443" && auth?.mode == (if (route.special == "seafile-oidc") GuestAuthGraph.Mode.sso else GuestAuthGraph.Mode.direct))
+                    val serving = descendants(base).filter { it["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive(dial)))) }.distinct().single()
+                    require(serving.obj("transport").obj("tls").getValue("server_name") == JsonPrimitive("seafile-files"))
+                    buildList {
+                        if (route.special == "seafile-oidc") {
+                            add(rule(obj("method" to strings("POST"),"path" to strings("/accounts/login", "/accounts/login/", "/api2/auth-token", "/api2/auth-token/")),response(403)))
+                        }
+                        add(rule(null, strip(), serving))
+                    }
+                }
+                "erpnext-direct" -> {
+                    require(route.policy == "APP" && dial == "erp:8443" && auth?.mode == GuestAuthGraph.Mode.direct)
+                    // Keep the reviewed ERP frontend and its verified private TLS transport.
+                    val serving = descendants(base).single { it["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive(dial)))) }
+                    require(serving.obj("transport").obj("tls").getValue("server_name") == JsonPrimitive("erp"))
+                    listOf(rule(null, strip(), serving))
+                }
+                "sogo-oidc" -> {
+                    require(auth?.mode == GuestAuthGraph.Mode.sso && route.policy == "APP" && dial == "groupware:8443")
+                    requirePeer("sogo", GuestGroupwareAuth.adapter, GuestGroupwareAuth.front, 4182, false)
+                    val serving = descendants(base).filter { it["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive(dial)))) }.distinct().single()
+                    require(serving.obj("transport").obj("tls").getValue("server_name") == JsonPrimitive("groupware"))
+                    val entry = obj("method" to strings("GET"), "path" to strings("/", "/SOGo", "/SOGo/"))
+                    val page = "<!doctype html><html lang=en><meta charset=utf-8><title>Private groupware</title>" +
+                        "<h1>Private groupware</h1><a href=\"${GuestGroupwareAuth.start}\">Sign in with Keycloak</a></html>"
+                    listOf(rule(obj("path" to strings(GuestGroupwareAuth.start, GuestGroupwareAuth.callback)), strip("Authorization"), proxy(GuestGroupwareAuth.dial)),
+                        rule(obj("path" to strings("/SOGo/connect*", "/p0/groupware/*")),response(403)),
+                        rule(entry,handler("static_response","status_code" to JsonPrimitive(200),"body" to JsonPrimitive(page),
+                            "headers" to obj("Content-Type" to strings("text/html; charset=utf-8"),"Cache-Control" to strings("no-store"),
+                                "Content-Security-Policy" to strings("default-src 'none'; frame-ancestors 'none'; base-uri 'none'")))),
+                        rule(null,strip("Authorization"),serving))
+                }
+                "qbittorrent-oidc" -> {
+                    require(auth?.mode == GuestAuthGraph.Mode.sso && route.policy == "APP" && dial == "qbittorrent:8080")
+                    requirePeer("qbittorrent", GuestTransferAuth.adapter, GuestTransferAuth.frontNetwork, 4182, false)
+                    val entry = obj("method" to strings("GET"), "path" to strings("/"), "not" to JsonArray(listOf(
+                        obj("header_regexp" to obj("Cookie" to regexp("qbt_sid", "(?:^|;[ ]*)QBT_SID[^=;]*="))))))
+                    val page = "<!doctype html><html lang=en><meta charset=utf-8><title>Private transfer</title>" +
+                        "<h1>Private transfer</h1><a href=\"${GuestTransferAuth.start}\">Sign in with Keycloak</a></html>"
+                    listOf(rule(obj("path" to strings(GuestTransferAuth.start, GuestTransferAuth.callback)), strip("Authorization"), proxy(GuestTransferAuth.dial)),
+                        rule(obj("path" to strings("/api/v2/auth/login*", "/p0/qbt/*")), response(403)),
+                        rule(entry, handler("static_response", "status_code" to JsonPrimitive(200), "body" to JsonPrimitive(page),
+                            "headers" to obj("Content-Type" to strings("text/html; charset=utf-8"), "Cache-Control" to strings("no-store"),
+                                "Content-Security-Policy" to strings("default-src 'none'; frame-ancestors 'none'; base-uri 'none'")))),
+                        rule(null, strip("Authorization"), proxy(requireNotNull(dial))))
                 }
                 "qbittorrent-native" -> {
                     require(route.policy == "NATIVE")
@@ -119,7 +230,9 @@ internal object GuestIngressInputs {
                 .flatMap { it.getValue("upstreams").jsonArray.asSequence() }
                 .map { it.jsonObject.getValue("dial").jsonPrimitive.content }.toSet()
             val permitted = listOfNotNull(dial, authDial.takeIf { route.policy in setOf("AUTH", "GROUP") },
-                financeDial.takeIf { route.special == "finance" }).toSet()
+                financeDial.takeIf { route.special in setOf("finance", "finance-direct") },
+                GuestTransferAuth.dial.takeIf { route.special == "qbittorrent-oidc" },
+                GuestGroupwareAuth.dial.takeIf { route.special == "sogo-oidc" }).toSet()
             require(upstreams == permitted) { "Adapted upstreams differ from the selected peer policy for $name" }
             result
         }
@@ -153,14 +266,27 @@ internal object GuestIngressInputs {
         val tags = policies.flatMap { it.jsonObject["certificate_selection"]?.jsonObject?.getValue("any_tag")?.jsonArray.orEmpty() }.toSet()
         val certs = tls.obj("certificates")
         val leaves = certs.getValue("load_files").jsonArray.filter { it.jsonObject.getValue("tags").jsonArray.single() in tags }
-        val localHosts = internalHosts + listOfNotNull(wiki?.let { JsonPrimitive(GuestWiki.host) })
+        val decisions = if (GuestCrowdsecAuth.enabled(fragments)) {
+            require("keycloak" in selected && "keycloak-auth-gateway" in selected && "guard-data" !in ingress.networks)
+            val template = server.getValue("routes").jsonArray.single { it.jsonObject["match"] ==
+                JsonArray(listOf(obj("host" to strings("prometheus.datamancy.net")))) }
+            operatorConsole(rebase(template).jsonObject, GuestCrowdsecAuth.host, GuestCrowdsecAuth.socket, "CrowdSec")
+        } else null
+        val kopia = if (auth?.report?.journeys?.get("v3/kopia/r1") == "scoped_operator_sso") {
+            require(auth.mode == GuestAuthGraph.Mode.sso && "keycloak" in selected && "keycloak-auth-gateway" in selected)
+            val template = server.getValue("routes").jsonArray.single { it.jsonObject["match"] ==
+                JsonArray(listOf(obj("host" to strings("prometheus.datamancy.net")))) }
+            operatorConsole(rebase(template).jsonObject, "kopia.p0.home.arpa", "/run/p0-kopia-op/operator.sock", "Kopia")
+        } else null
+        val localHosts = internalHosts + listOfNotNull(wiki?.let { JsonPrimitive(GuestWiki.host) },
+            decisions?.let { JsonPrimitive(GuestCrowdsecAuth.host) }, kopia?.let { JsonPrimitive("kopia.p0.home.arpa") })
         val guestTls = tls.with("certificates", certs.with("load_files", JsonArray(leaves))).with("automation",
             automation.with("policies", JsonArray(listOf(local.with("subjects", JsonArray(localHosts))))))
         // The mounted leaves must match their SANs: never fall back to issuance for them.
         val autoHttps = server.obj("automatic_https").with("skip_certificates", mountedHosts)
         val guestServer = rebase(JsonObject(server - "routes")).jsonObject
             .with("tls_connection_policies", JsonArray(policies))
-            .with("routes", JsonArray(routes + listOfNotNull(wiki) + respond(404))).with("automatic_https", autoHttps)
+            .with("routes", JsonArray(routes + listOfNotNull(wiki, decisions, kopia) + respond(404))).with("automatic_https", autoHttps)
         // Namespace-only 443 and loopback admin. Publication is not part of this input.
         val guestHttp = http.with("servers", obj("srv0" to guestServer))
         val pki = obj("certificate_authorities" to obj("local" to obj("install_trust" to JsonPrimitive(false))))
@@ -168,6 +294,28 @@ internal object GuestIngressInputs {
         val text = guest.toString() + "\n"
         require("datamancy.net" !in text && "/run/p0-control" !in text && "android-test-runner" !in text)
         return mapOf(config to text)
+    }
+
+    // Reuse the pinned r10 gateway header strip, OIDC challenge and subject check. Only
+    // the final, authorized proxy gets the socket; no route reaches a backend management API.
+    private fun operatorConsole(template: JsonObject, host: String, socket: String, product: String): JsonObject {
+        val oldGroups = regexp("permitted", CanonicalGraphCaddyfile.groupPattern("admins|operators"))
+        val old = proxy("prometheus:9090")
+        require(descendants(template).count { it == old } == 1 &&
+            descendants(template).count { it[groups] == oldGroups && it[subject] == regexp("permitted", CanonicalGraphCaddyfile.subjectPattern) } == 1)
+        fun replace(x: JsonElement): JsonElement = when (x) {
+            old -> proxy("unix/$socket", obj("delete" to strings("Cookie", "Authorization"),
+                "set" to obj("Host" to strings(host))))
+            oldGroups -> regexp("permitted", CanonicalGraphCaddyfile.groupPattern("operators"))
+            // A real denial document (not Chromium's opaque network error page).
+            handler("static_response", "status_code" to JsonPrimitive(403)) -> response(403,
+                obj("Content-Type" to strings("text/plain; charset=utf-8"), "Cache-Control" to strings("no-store")),
+                "$product operator membership required.\n")
+            is JsonObject -> JsonObject(x.mapValues { replace(it.value) })
+            is JsonArray -> JsonArray(x.map(::replace))
+            else -> x
+        }
+        return replace(template).jsonObject.with("match", JsonArray(listOf(obj("host" to strings(host)))))
     }
 
     /** Explicit roster alternatives: keep every TLS/proxy/subject guard and every other host intact. */
@@ -232,6 +380,96 @@ internal object GuestIngressInputs {
             else -> value
         }
         return replace(base).jsonObject
+    }
+
+    /** DoneTick's web client uses two independent sessions. Both gateway hops see the
+     * gateway cookie, never the application's JWT. Only after the original subject/group
+     * decision may a stock API request deliver its own bearer to DoneTick for validation. */
+    private fun choreBrowserSession(base: JsonObject): JsonObject {
+        val stripAuth = requestHeaders(obj("delete" to strings("Authorization")))
+        val gateway = proxy(authDial).getValue("upstreams")
+        val api = obj("path" to strings("/api/v1/*"), "header_regexp" to obj("Authorization" to
+            regexp("chore_session", "^Bearer [A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$")))
+        require(descendants(base).count { it == stripAuth } == 1 &&
+            descendants(base).count { it["upstreams"] == gateway } == 2 &&
+            descendants(base).count { it == proxy("donetick:2021") } == 1)
+        fun adjust(v: JsonElement): JsonElement = when {
+            v == stripAuth -> subroute(listOf(rule(obj("not" to JsonArray(listOf(api))), stripAuth)))
+            v is JsonObject && v["upstreams"] == gateway -> {
+                val headers = v.obj("headers"); val request = headers.obj("request")
+                require("delete" !in request && "Authorization" !in request.obj("set"))
+                // The gateway's login redirect proxy is nested in handle_response on its auth check.
+                // Scrub each outbound hop, including that nested proxy, not just the first one.
+                JsonObject(v.mapValues { adjust(it.value) }).with("headers",
+                    headers.with("request", request.with("delete", strings("Authorization"))))
+            }
+            v is JsonObject -> JsonObject(v.mapValues { adjust(it.value) })
+            v is JsonArray -> JsonArray(v.map(::adjust))
+            else -> v
+        }
+        return adjust(base).jsonObject
+    }
+
+    // Firefly 6.7.9 uses its Passport session + CSRF header from the stock JS UI.
+    // Classify transport only: fall through to the *existing* browser SSO proxy (which
+    // binds the subject); Firefly's own ApiSubjectBoundary, CSRF and resource ACLs apply.
+    // The token endpoint, explicit Authorization, and unlisted operations stay native.
+    private fun financeBrowserRequests(base: JsonObject, orderedPreferences: Boolean): JsonObject {
+        val native = obj("path" to strings("/oauth/token", "/api/v1/*"))
+        val match = JsonArray(listOf(native))
+        val branch = descendants(base).single { it["match"] == match }
+        require(descendants(branch).filter { "dial" in it }.single()["dial"] == JsonPrimitive(financeDial))
+        fun change(v: JsonElement): JsonElement = when {
+            v === branch -> branch.with("match", JsonArray(listOf(financeNativeMatch(orderedPreferences))))
+            v is JsonObject -> JsonObject(v.mapValues { change(it.value) })
+            v is JsonArray -> JsonArray(v.map(::change))
+            else -> v
+        }
+        return change(base).jsonObject
+    }
+
+    // The proxy clears its own cookies, but its default redirect policy accepts only
+    // same-host returns. Keep that policy: fix Location on the two pinned sign-out
+    // responses only, never from a request/header and never on an ordinary callback.
+    private fun financeLogout(base: JsonObject, ledger: Boolean): JsonObject {
+        val site = "https://firefly.${GuestIdentitySiteInputs.ZONE}"
+        val next = if (ledger) "https://firefly-importer.${GuestIdentitySiteInputs.ZONE}/sso/finish-logout" else
+            "${GuestIdentitySiteInputs.ISSUER}/protocol/openid-connect/logout?client_id=firefly-sso&post_logout_redirect_uri=" +
+                java.net.URLEncoder.encode("$site/sso/logged-out", Charsets.UTF_8)
+        val paths = if (ledger) strings("/sso/logout", "/oauth2/sign_out") else strings("/sso/finish-logout")
+        val logout = descendants(base).single { it["match"] == JsonArray(listOf(obj("path" to paths))) }
+        val proxy = descendants(logout).single { it["handler"] == JsonPrimitive("reverse_proxy") }
+        require(proxy.obj("headers").obj("request").obj("set")["X-Auth-Request-Redirect"] == strings(next) &&
+            "response" !in proxy.obj("headers") && descendants(logout).any { it["uri"] == JsonPrimitive("/oauth2/sign_out") })
+        val location = obj("replace" to obj("Location" to JsonArray(listOf(obj("search_regexp" to JsonPrimitive("^.+$"),
+            "replace" to JsonPrimitive(next))))))
+        fun adjust(v: JsonElement): JsonElement = when {
+            v === proxy -> proxy.with("headers", proxy.obj("headers").with("response", location))
+            v is JsonObject -> JsonObject(v.mapValues { adjust(it.value) })
+            v is JsonArray -> JsonArray(v.map(::adjust))
+            else -> v
+        }
+        return adjust(base).jsonObject
+    }
+
+    private fun financeNativeMatch(orderedPreferences: Boolean): JsonObject {
+        // The pinned UI requests the ordered subset missing from its per-page cache.
+        // Preserve the schema-1 policy; neither generated mode permits a wildcard preference or bearer pass-through.
+        val prefs = listOf("viewRange", "anonymous", "darkMode", "locale", "language", "convert_to_primary")
+        val preferenceReads = if (!orderedPreferences) listOf(prefs.joinToString(",")) else
+            (1 until (1 shl prefs.size)).map { mask -> prefs.filterIndexed { i, _ -> mask and (1 shl i) != 0 }.joinToString(",") }
+        val reads = listOf("accounts", "transactions", "currencies", "budgets", "piggy-banks", "subscriptions",
+            "link-types", "autocomplete/accounts", "autocomplete/transactions", "preferences/lastActivity",
+            "preferences/listPageSize", "preferences/transaction_journal_optional_fields") + preferenceReads.map { "preferences-list/$it" }
+        fun browser(method: String, paths: List<String>, csrf: String): JsonObject {
+            val headers = obj("Authorization" to JsonNull, "X-HTTP-Method-Override" to JsonNull,
+                csrf to strings("*"))
+            return obj("method" to strings(method), "path" to strings(*paths.map { "/api/v1/$it" }.toTypedArray()),
+                "header" to if (method == "POST") headers.with("Origin", strings("https://firefly.${GuestIdentitySiteInputs.ZONE}")) else headers)
+        }
+        val except = listOf(browser("GET", reads, "X-XSRF-TOKEN"), browser("GET", listOf("autocomplete/accounts", "autocomplete/transactions"), "X-CSRF-TOKEN"),
+            browser("POST", listOf("transactions"), "X-XSRF-TOKEN"))
+        return obj("path" to strings("/oauth/token", "/api/v1/*"), "not" to JsonArray(except))
     }
 
     private fun qbittorrent(dial: String): List<JsonObject> {
@@ -300,18 +538,19 @@ internal object GuestIngressInputs {
 
     private fun host(name: String) = CanonicalGraphCaddyfile.guestHost(name)
     // Only rebase the byte-verified adapter tree; never rewrite arbitrary site values.
-    private fun rebase(value: JsonElement, issuerHost: String? = null): JsonElement = when (value) {
+    private fun rebase(value: JsonElement, authority: Pair<String, String>? = null): JsonElement = when (value) {
         is JsonObject -> {
-            val fields = value.mapValues { rebase(it.value, issuerHost) }.toMutableMap()
-            if (issuerHost != null && fields["handler"] == JsonPrimitive("reverse_proxy")) {
-                require(fields["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive("keycloak:8443")))))
-                // Preserve the issuer's HTTP authority for Keycloak's origin check. The
-                // separate HTTPS transport still verifies the private upstream as keycloak.
+            val fields = value.mapValues { rebase(it.value, authority) }.toMutableMap()
+            if (authority != null && fields["handler"] == JsonPrimitive("reverse_proxy")) {
+                val (dial, httpHost) = authority
+                require(fields["upstreams"] == JsonArray(listOf(obj("dial" to JsonPrimitive(dial)))))
+                // Preserve the public HTTP authority for the application's Host/origin check.
+                // TLS still authenticates the selected private peer by its own name and CA.
                 val headers = fields["headers"]?.jsonObject ?: obj()
                 val request = headers["request"]?.jsonObject ?: obj()
                 val set = request["set"]?.jsonObject ?: obj()
                 require(set.keys.none { it.equals("Host", ignoreCase = true) })
-                fields["headers"] = headers.with("request", request.with("set", set.with("Host", strings(issuerHost))))
+                fields["headers"] = headers.with("request", request.with("set", set.with("Host", strings(httpHost))))
             }
             val trustedFiles = fields["root_ca_pem_files"]
             if (trustedFiles == null) JsonObject(fields) else {
@@ -320,7 +559,7 @@ internal object GuestIngressInputs {
                     "pem_files" to trustedFiles)))
             }
         }
-        is JsonArray -> JsonArray(value.map { rebase(it, issuerHost) })
+        is JsonArray -> JsonArray(value.map { rebase(it, authority) })
         is JsonPrimitive -> if (value.isString) JsonPrimitive(value.content.replace("datamancy.net", GuestIdentitySiteInputs.ZONE)) else value
     }
     private fun descendants(value: JsonElement): Sequence<JsonObject> = when (value) {

@@ -31,7 +31,9 @@ class GuestIngressWiringTest {
         }
         val attached = CanonicalGuestCompiler.validateClosure(graph.filterNot { it.product == "kopia" })
         val native = routes.filter { it.second.process != null }
-        assertTrue(native.size >= 35)
+        assertTrue(native.size >= 32)
+        assertTrue(native.none { it.first in setOf("alertmanager", "ntfy", "alloy", "loki") })
+        assertEquals(setOf("grafana", "prometheus"), native.map { it.first }.intersect(setOf("grafana", "prometheus")))
         assertTrue("wikijs-web" in attached.getValue("caddy"))
         assertEquals(source.single { it.product == "caddy" }.networks.toSet() + native.map { it.second.network!! },
             caddy.networks.toSet())

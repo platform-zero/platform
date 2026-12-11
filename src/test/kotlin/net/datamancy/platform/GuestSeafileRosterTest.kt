@@ -11,7 +11,9 @@ class GuestSeafileRosterTest {
             requireNotNull(javaClass.getResourceAsStream("/fragments/${ref.jsonPrimitive.content}/fragment.yaml")).use { GraphFragment.lint(it.readAllBytes()) }
         }
     @Test fun `NTFY1 rendering and the native mail initializer agree without extending the Files roster`() {
-        val fs = full()
+        assertFalse(GuestNtfyRoster.available(full()))
+        val archive = GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/v3/ntfy/r3/fragment.yaml")))
+        val fs = full() + archive
         assertTrue(GuestNtfyRoster.available(fs))
         for (product in listOf("keycloak", "mailserver", "ntfy", "caddy", "keycloak-auth-gateway"))
             assertFalse(GuestNtfyRoster.available(fs.filterNot { it.product == product }))

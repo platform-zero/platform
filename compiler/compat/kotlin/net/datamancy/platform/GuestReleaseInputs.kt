@@ -8,7 +8,7 @@ internal object GuestReleaseInputs {
     // These are secret-free env *templates*, not concrete environment files. Each
     // marker is a fresh independent value; never use this for shared provider grants.
     fun privateEnvironmentTemplates(ref: String): Map<String, String> = when (ref) {
-        "v3/grafana/r2" -> mapOf("grafana-runtime.env" to CanonicalLocalServiceInputs.grafanaEnvironment(
+        "v3/grafana/r2", "v3/grafana/r3" -> mapOf("grafana-runtime.env" to CanonicalLocalServiceInputs.grafanaEnvironment(
             "{{P0_NEW_HEX32}}", "{{P0_NEW_HEX32}}"))
         else -> emptyMap()
     }
@@ -45,12 +45,13 @@ internal object GuestReleaseInputs {
             }
             if (ref == "v3/planka/r2") {
                 addOutput("planka-database.js", CanonicalLocalServiceInputs.plankaDatabase)
-                addOutput("planka-enroll.js", PlankaRuntime.guestEnrollmentSource())
+                if (!GuestBoardAuth.wired(fragment)) addOutput("planka-enroll.js", PlankaRuntime.guestEnrollmentSource())
             }
             if (ref == "v3/donetick/r3") addOutput("donetick-actor-enroll.sh", DonetickRuntime.guestActorEnrollmentSource())
             for ((name, bytes) in GuestPortalWiring.releaseInputs(fragment)) addOutput(name, bytes)
             for (provider in listOf(GuestStaticCore::inputs, GuestStaticApps::inputs, GuestStaticFederation::inputs)) {
-                for ((name, bytes) in provider(fragment.product, fragment.revision)) addOutput(name, bytes)
+                for ((name, bytes) in provider(fragment.product, fragment.revision)) addOutput(name,
+                    if (name == "mas-runtime.env" && GuestElementAuth.native(fragment)) "RUST_LOG=mas=warn\n" else bytes)
             }
         }
     }

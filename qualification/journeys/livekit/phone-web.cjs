@@ -8,7 +8,7 @@ async function run(){
   const wait=async value=>{const r=await lines.next();assert.equal(r.done,false);assert.equal(r.value,value)};
   const emit=x=>console.log('PAIR '+JSON.stringify(x));
   try{
-    const p=await C.login(browser,'member-a'),name=C.fresh('Private call'),room=await C.create(p,name);
+    const p=await C.login(browser,'member-a',{direct:process.env.PW_LIVEKIT_MODE==='direct'}),name=C.fresh('Private call'),room=await C.create(p,name);
     await C.invite(p,room,'member-b');emit({phase:'invited',name,room});await wait('joined');
     await observe(p);await join(p);emit({phase:'calling',room});await wait('answered');
     const received=await media(p,'alice');emit({phase:'decoded',received});await wait('hung-up');

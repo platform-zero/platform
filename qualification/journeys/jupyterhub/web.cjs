@@ -1,0 +1,76 @@
+'use strict';
+const assert=require('node:assert/strict'),{randomBytes}=require('node:crypto');
+const {launch,credential,issuerStep}=require('../seafile/browser.cjs'),{login}=require('../prometheus/gateway.cjs');
+const {readFileSync}=require('node:fs'), {join}=require('node:path');
+const {accountPage,logout}=require('../keycloak/web.cjs');
+const origin='https://notebooks.p0.home.arpa', issuer='https://auth.p0.home.arpa';let stage='start';
+const roles={'member-a':'alice','member-b':'bob',outsider:'outsider'};
+const states={'member-a':{},'member-b':{},outsider:{}};
+async function ssoHome(b,role,c=null,{warm=false}={}){
+ if(!c){c=await b.newContext({serviceWorkers:'block'});await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());}
+ const p=await c.newPage(),id=credential(role,'issuer');p.setDefaultTimeout(20000);let pkce=false,callback=0,posts=0;const nav=[];
+ p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;if(u.origin===issuer&&u.pathname.endsWith('/openid-connect/auth'))pkce||=q.get('client_id')==='notebooks-hub'&&q.get('redirect_uri')===origin+'/hub/p0-oidc/callback'&&q.get('code_challenge_method')==='S256'&&q.get('response_type')==='code'&&!!q.get('nonce')&&!!q.get('state');if(u.origin===issuer&&u.pathname.includes('/login-actions/')&&r.method()==='POST'&&new URLSearchParams(r.postData()||'').has('password'))posts++;});
+ p.on('response',r=>{const u=new URL(r.url());if(u.origin===origin&&r.request().isNavigationRequest())nav.push([['/hub/home','/hub/login','/hub/p0-oidc/login','/hub/p0-oidc/callback'].includes(u.pathname)?u.pathname:'other',r.status()]);if(u.origin===origin&&u.pathname==='/hub/p0-oidc/callback'&&u.searchParams.has('code'))callback=r.status();});
+ await p.goto(origin+'/hub/home');
+ for(let i=0;i<300;i++){const u=new URL(p.url());
+   if(u.origin===origin&&(u.pathname==='/hub/home'||callback>=400||nav.at(-1)?.[1]>=400))break;
+   if(u.origin===issuer){if(warm)assert(!(await p.locator('#password').isVisible()));else await issuerStep(p,role,id,states[role],origin);}
+   await p.waitForTimeout(250);
+ }
+ console.error('Hub OIDC',role,JSON.stringify({pkce,callback,posts,warm,nav:nav.slice(-8)}));
+ assert(pkce&&[302,303].includes(callback)&&(warm?posts===0:posts>0));
+ await p.waitForURL(u=>u.origin===origin&&u.pathname==='/hub/home');await p.getByText(roles[role],{exact:true}).first().waitFor();return p;
+}
+async function home(b,role){if(process.env.PW_HUB_MODE==='sso')return ssoHome(b,role);const id=credential(role,'native');let p;
+ if(process.env.PW_HUB_MODE==='direct'){
+   const c=await b.newContext({serviceWorkers:'block'});await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+   p=await c.newPage();p.setDefaultTimeout(20000);await p.goto(origin+'/hub/login');
+ } else p=await login(b,origin+'/hub/login',role);
+ await p.locator('input[name=username]').fill(id.user);await p.locator('input[name=password]').fill(id.password);await p.locator('form button[type=submit],form input[type=submit]').click();
+ await p.waitForURL(u=>u.origin===origin&&u.pathname==='/hub/home');await p.getByText(id.user,{exact:true}).first().waitFor();return p;}
+async function submitSpawn(p){await p.getByRole('button',{name:/start my server/i}).click();await p.getByText('Start your assigned notebook server.').waitFor();await p.locator('form#spawn_form [type=submit],form#spawn_form button').first().click();}
+async function start(p,user){const nav=[];p.on('response',r=>{const u=new URL(r.url());if(r.request().isNavigationRequest()&&u.origin===origin&&/^\/(hub|user)\/[a-zA-Z0-9_/-]+$/.test(u.pathname))nav.push([u.pathname,r.status()]);});
+ await submitSpawn(p);try{for(let i=0;i<120;i++){
+   if(new URL(p.url()).pathname.startsWith('/user/'+user+'/lab'))break;
+   if(new URL(p.url()).pathname==='/hub/api/oauth2/authorize'){
+     const consent=p.getByRole('button',{name:/authorize/i});if(await consent.isVisible())await consent.click();
+   }
+   await p.waitForTimeout(750);
+ }assert(new URL(p.url()).pathname.startsWith('/user/'+user+'/lab'));await p.locator('.jp-DirListing-content').waitFor({timeout:65000});
+ }catch(e){console.error('Workspace navigation',JSON.stringify(nav.slice(-8)));throw e;}}
+async function stop(p){await p.goto(origin+'/hub/home');const ack=p.waitForResponse(r=>new URL(r.url()).origin===origin&&r.request().method()==='DELETE');await p.getByRole('button',{name:/stop my server/i}).or(p.getByRole('link',{name:/stop my server/i})).click();assert([202,204].includes((await ack).status()));await p.getByRole('button',{name:/start my server/i}).waitFor({timeout:60000});}
+async function upload(p,name,body){const picker=p.waitForEvent('filechooser');await p.getByRole('button',{name:/upload files/i}).click();await(await picker).setFiles({name,mimeType:'text/plain',buffer:Buffer.from(body)});await p.locator('.jp-DirListing-itemText').getByText(name,{exact:true}).or(p.locator('.jp-DirListing-itemText').filter({hasText:name})).first().waitFor();}
+async function open(p,name,body){await p.locator('.jp-DirListing-itemText').filter({hasText:name}).dblclick();await p.locator('.jp-FileEditor .cm-content').getByText(body,{exact:true}).waitFor();}
+async function ssoControls(b, verify){
+ const c=await b.newContext({serviceWorkers:'block',viewport:{width:1450,height:950}});
+ await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
+ try{
+   const role='member-a', id=credential(role,'issuer'), hubSession=async()=> (await c.cookies(origin+'/hub/home')).some(x=>x.name==='__Host-jupyterhub-hub-login');
+   const a=await accountPage(c,id,states[role],false,{role,email:id.user+'@p0.home.arpa'});
+   assert.equal(a.subject,readFileSync(join(process.env.PW_SITE,'hub-subject'),'utf8').trim());assert(!(await hubSession()));
+   const p=await ssoHome(b,role,c,{warm:true});assert(await hubSession());await verify(p);
+   stage='issuer sign-out';await logout(a.page);
+   await p.goto(origin+'/hub/home');await p.getByText('alice',{exact:true}).first().waitFor();assert(await hubSession());
+   const noPassword=await p.evaluate(async()=> (await fetch('/hub/login',{method:'POST',body:new URLSearchParams()})).status);assert.equal(noPassword,403);
+   stage='Hub sign-out and re-challenge';await p.goto(origin+'/hub/logout');assert(!(await hubSession()));
+   await p.goto(origin+'/hub/home');await p.locator('#username').waitFor();assert.equal(new URL(p.url()).origin,issuer);
+   return {subject:a.subject,returnedAllocation:'alice',nativePasswordStatus:noPassword,separateSignOuts:true};
+ }finally{await c.close();}
+}
+async function run(){const b=await launch(origin),n=randomBytes(6).toString('hex'),name='field-'+n+'.txt',body='Field notes '+n,other='second-'+n+'.txt';try{
+ stage='Alice login';const a=await home(b,'member-a');stage='start Alice';await start(a,'alice');stage='Alice saves';await upload(a,name,body);await open(a,name,body);
+ stage='stop Alice';await stop(a);stage='restart Alice';await start(a,'alice');stage='fresh editor';await open(a,name,body);
+ stage='Bob login';const bob=await home(b,'member-b');stage='start Bob';await start(bob,'bob');stage='separate homes';await upload(bob,other,'Bob notes '+n);
+ assert.equal(await bob.locator('.jp-DirListing-itemText').filter({hasText:name}).count(),0);
+ // Same relative path, different bytes. Read both through their own fresh file editors.
+ await upload(bob,name,'Separate Bob copy '+n);await open(bob,name,'Separate Bob copy '+n);
+ await a.goto(origin+'/user/alice/lab');await open(a,name,body);assert.equal(await a.locator('.jp-DirListing-itemText').filter({hasText:other}).count(),0);
+ stage='unallocated login';const outsider=await home(b,'outsider');stage='unallocated start';const denied=outsider.waitForResponse(r=>new URL(r.url()).origin===origin&&new URL(r.url()).pathname.startsWith('/hub/spawn')&&r.status()===403);await submitSpawn(outsider);await denied;await outsider.getByText(/no allocated notebook for this principal/i).first().waitFor();
+ stage='clean stops';await stop(bob);await stop(a);
+ let returnProof={};if(process.env.PW_HUB_MODE==='sso'){
+   stage='warm return and separate sign-outs';returnProof=await ssoControls(b,async p=>{await start(p,'alice');await open(p,name,body);await stop(p);});
+ }
+ console.log(JSON.stringify({journey:'jupyterhub-private-workspace',mode:process.env.PW_HUB_MODE,file:name,originalReopened:true,distinctSameNameFiles:true,unallocated:403,...returnProof}));
+}finally{await b.close();}}
+module.exports={origin,home,start,stop,submitSpawn,ssoHome,states};
+if(require.main===module)run().catch(e=>{console.error('Hub failed:',stage,e.name,String(e.stack).match(/(?:web|gateway|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

@@ -66,6 +66,16 @@ class GuestLocalSiteInputsTest {
         assertContains(outputs.getValue("opensearch-roles-mapping.yml"), "users: ['p0v3-caddy-reader']")
     }
 
+    @Test fun `CHORE1 adds only the exact Android WebView origin on the serving app`() {
+        val fragments = listOf(selected().getValue("v3/donetick/r3"))
+        val base = GuestLocalSiteInputs.forSelection(fragments)
+        val chore = GuestLocalSiteInputs.forSelection(fragments, choreRoster = true)
+        val name = "donetick-selfhosted.yaml"
+        val origins = "cors_allow_origins: ['https://donetick.p0.home.arpa'"
+        assertContains(base.getValue(name), "$origins]")
+        assertEquals(base + (name to base.getValue(name).replace("$origins]", "$origins, 'https://localhost']")), chore)
+    }
+
     @Test fun `DoneTick commissions exactly one owner and does not replay the isolated signup`() {
         val graph = selected().getValue("v3/donetick/r3")
         val outputs = GuestLocalSiteInputs.forSelection(listOf(graph))
@@ -80,7 +90,9 @@ class GuestLocalSiteInputsTest {
         assertEquals(listOf("donetick-enroll"), graph.processes.single { it.id == "donetick-actors-init" }.networks)
         val script = DonetickRuntime.guestActorEnrollmentSource()
         assertTrue(script.indexOf(".site-owner-enrollment-attempted") in 0 until script.indexOf("/donetick >/dev/null"))
-        assertContains(script, "--post-file=\"\$owner\"")
+        assertContains(script, "set -- \"\$owner\""); assertContains(script, "--post-file=\"\$actor\"")
+        assertContains(script, "off) test \"\$(busybox cat \"\$peer\")\" = '[]' || fail")
+        assertContains(script, "stage=ready"); assertContains(script, "busybox seq 300")
         assertContains(script, "post /dev/null auth/")
         assertContains(script, "post - auth/login")
         assertFalse("--post-data" in script || "completed" in script || "{{p0:" in script)

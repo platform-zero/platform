@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 2,
+  "authMode": "sso",
+  "fragments": ["v3/mailserver/r1"],
+  "disposableLocalMail": true
+}

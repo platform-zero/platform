@@ -4,10 +4,90 @@ import kotlinx.serialization.json.*
 
 /** Only the immutable fresh-site HUB policy selects these alternate templates. */
 internal object GuestHubRoster {
+    const val clientId = "notebooks-hub"
+    private const val ca = "identity-ca.pem"
+    const val issuerNetwork = "hub-issuer"
+    private const val secret = "{{p0:hex:oidc-notebooks-hub}}"
+    fun oidc(f: GraphFragment?) = f?.product == "jupyterhub" && f.inputs.any { it.name == ca }
+    fun client() = JsonObject(IdentityRuntime.browserClient(clientId, "https://notebooks.p0.home.arpa", secret, "/hub/p0-oidc/callback") +
+        mapOf("defaultClientScopes" to JsonArray(emptyList()), "optionalClientScopes" to JsonArray(emptyList())))
+    fun project(f: GraphFragment, mode: GuestAuthGraph.Mode): GraphFragment {
+        require(f.id == "private-jupyterhub" && f.revision == 1 && f.providers == listOf("caddy"))
+        if (mode == GuestAuthGraph.Mode.direct) return f
+        return f.copy(providers = f.providers + "keycloak", networks = f.networks + issuerNetwork,
+            providerNetworks = f.providerNetworks + ("caddy" to (f.providerNetworks.getValue("caddy") + issuerNetwork)), inputs = f.inputs +
+            FragmentInput(ca, "keycloak", FragmentInputPurpose.RUNTIME, listOf("hub-controller")),
+            processes = f.processes.map { p -> if (p.id != "hub-controller") p else p.copy(
+                networks = p.networks + issuerNetwork, files = p.files + RuntimeFile(ca,"/run/secrets/$ca")) }).validate()
+    }
+    fun oidcInputs(files: Map<String,String>): Map<String,String> {
+        val cfg = "jupyterhub-hub-config.py"
+        val config = files.getValue(cfg)
+        val append = requireNotNull(javaClass.getResourceAsStream("/runtime/hub-oidc.py")).bufferedReader().use { it.readText() }
+        val configure = "    configure_people(c, settings)"
+        require(config.split(configure).size == 2)
+        return files + (cfg to config.replace("def configure(c, settings):", "$append\n\ndef configure(c, settings):").replace(configure,"    configure_oidc(c, settings)"))
+    }
+    fun oidcTemplates(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
+        val roles = listOf("alice","bob","outsider")
+        val roster = roles.map { GuestRosterPrincipal("hub-$it", "hub$it", "hub-$it-issuer", "hub-$it-mailbox", null) }
+        val cfg = "jupyterhub-hub-settings.json"
+        val base = Json.parseToJsonElement(files.getValue(cfg)).jsonObject
+        require(base.getValue("passwords").jsonObject.isEmpty() && base.getValue("servers").jsonObject.keys == setOf("alice","bob"))
+        val settings = buildJsonObject {
+            put("secret",secret)
+            putJsonObject("subjects") { for (r in roles) put(r,"{{p0:uuid:hub-$r-sub}}") }
+        }
+        val alt = withConsoleVerification(guestRosterTemplates(delivery, clientId, roster))
+        val realmKey = "identity-realm.json"
+        val realm = Json.parseToJsonElement(alt.getValue(realmKey)).jsonObject
+        val users = realm.getValue("users").jsonArray
+        val alice = users.single { it.jsonObject["username"] == JsonPrimitive("{{p0:policy:hub-alice}}") }.jsonObject
+        val self = buildJsonObject { putJsonArray("account") { add("view-profile") } }
+        require("clientRoles" !in alice)
+        val consoleUsers = JsonArray(users.map { if (it == alice) JsonObject(alice + ("clientRoles" to self)) else it })
+        return alt + mapOf(cfg to JsonObject(base + ("hubOidc" to settings)).toString(),
+            realmKey to JsonObject(realm + ("users" to consoleUsers)).toString(), "caddy.json" to files.getValue("caddy.json"))
+    }
+
     fun available(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
         fs.any { it.id == "private-jupyterhub" && it.revision == 1 } &&
         fs.any { it.id == "private-caddy" && it.revision == 3 } &&
         fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
+
+    fun directInputs(files: Map<String,String>): Map<String,String> {
+        val settings = "jupyterhub-hub-settings.json"
+        val cfg = "jupyterhub-hub-config.py"
+        val base = Json.parseToJsonElement(files.getValue(settings)).jsonObject
+        require(base.getValue("passwords").jsonObject.isEmpty() && base.getValue("servers").jsonObject.keys == setOf("alice","bob"))
+        val people = buildJsonObject { for (r in listOf("alice","bob","outsider")) put(r, "{{p0:hex:hub-$r-native}}") }
+        val configure = "    configure_people(c, settings)"
+        val config = files.getValue(cfg); require(config.split(configure).size == 2)
+        val native = """
+            class NativeRosterAuthenticator(Authenticator):
+                async def authenticate(self, handler, data):
+                    user, password = data.get('username'), data.get('password')
+                    if isinstance(user, str) and isinstance(password, str) and re.fullmatch('[a-f0-9]{64}', password):
+                        expected = self.people.get(user)
+                        if expected and hmac.compare_digest(password, expected):
+                            return user
+                    return None
+
+            def configure_native(c, settings):
+                people = settings['passwords']
+                if set(people) != {'alice','bob','outsider'} or set(settings['servers']) != {'alice','bob'} or not all(re.fullmatch('[a-f0-9]{64}', p) for p in people.values()) or len(set(people.values())) != 3:
+                    raise ValueError('Invalid commissioned Hub native roster')
+                NativeRosterAuthenticator.people = people
+                c.JupyterHub.authenticator_class = NativeRosterAuthenticator
+                c.Authenticator.allowed_users = set(people)
+                c.ConfigurableHTTPProxy.command = ['configurable-http-proxy', '--change-origin']
+                c.JupyterHub.redirect_to_server = False
+                c.JupyterHub.default_url = '/hub/home'
+                c.Spawner.options_form = '<p>Start your assigned notebook server.</p>'
+        """.trimIndent()
+        return files + mapOf(settings to JsonObject(base + ("passwords" to people)).toString(),
+            cfg to config.replace("def configure(c, settings):", "$native\n\ndef configure(c, settings):").replace(configure, "    configure_native(c, settings)"))
+    }
 
     fun templates(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
         val roles = listOf("alice", "bob", "outsider")

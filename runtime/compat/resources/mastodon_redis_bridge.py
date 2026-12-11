@@ -63,6 +63,20 @@ SIGN_IN_OVERRIDE = re.compile(rb'user\.[1-9][0-9]{0,18}\.sign_in_token_disabled\
 ANTISPAM_TEXTS = frozenset((b'antispam:all_time_spammy_texts', b'antispam:spammy_texts'))
 SECOND_FACTOR_ATTEMPTS = re.compile(rb'2fa_auth_attempts:[1-9][0-9]{0,18}:(?:[0-9]|1[0-9]|2[0-3])\Z')
 STATUS_RATE_LIMIT = re.compile(rb'rate_limit:[1-9][0-9]{0,18}:statuses:(?:0|[1-9][0-9]{0,14})\Z')
+# Native web composer UUIDs. Only these generation-namespaced keys are used by
+# PostStatusService; a lock token is a separate UUID from the idempotency key.
+UUID4 = rb'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+POST_KEY_SUFFIX = rb'[1-9][0-9]{0,18}:' + UUID4
+# DistributionWorker takes the same owned, expiring lease, but binds it to the
+# persisted numeric status ID instead of the web composer's idempotency UUID.
+POST_LOCK = re.compile(rb'lock:(?:idempotency:lock:status:' + POST_KEY_SUFFIX + rb'|distribute:[1-9][0-9]{0,18})')
+POST_RESULT = re.compile(rb'idempotency:status:' + POST_KEY_SUFFIX)
+# AcceptNotificationRequestService, UnfilterNotificationsWorker and the native
+# merged? readback use a per-recipient progress counter, not a permission key.
+UNFILTER_COUNT = re.compile(rb'notification_unfilter_jobs:[1-9][0-9]{0,18}')
+# Wire spelling from the selected image's mario-redis-lock 1.2.1. Recognize
+# this one operation, never pass EVAL or the client-supplied body to Valkey.
+POST_RELEASE = b'if redis.call("get",KEYS[1]) == ARGV[1] then return redis.call("del",KEYS[1]) else return nil end'
 JOB_CLASS = rb'[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*'
 JOB_STATS = re.compile(rb'j\|[0-9]{6}\|(?:[0-9]|1[0-9]|2[0-3]):[0-5][0-9]?\Z')
 JOB_HISTOGRAM = re.compile(rb'h\|' + JOB_CLASS + rb'-(?:[1-9]|[12][0-9]|3[01])-(?:[0-9]|1[0-9]|2[0-3]):(?:[0-9]|[1-5][0-9])\Z')
@@ -154,12 +168,21 @@ class Profile:
                 (cmd in ('HINCRBY', 'EXPIRE') and JOB_STATS.fullmatch(key)) or
                 (cmd in ('BITFIELD', 'EXPIRE') and JOB_HISTOGRAM.fullmatch(key)))
 
+    def post_key(self, key):
+        if not self.sidekiq_pop or not (POST_RESULT.fullmatch(key) or POST_LOCK.fullmatch(key)):
+            raise ValueError('Unreviewed post key')
+        return b'p0v3-mastodon-' + self.generation + b':native:' + key
+
     def checked_key(self, cmd, key):
         if not self.scoped_native_key(cmd, key):
             self.key(key)
 
     def backend_args(self, cmd, argv):
         # Called only after check(). Rewrite key positions, never data or Lua.
+        if cmd == 'UNFILTER_COUNT':
+            return [argv[0], b'p0v3-mastodon-' + self.generation + b':native:' + argv[1], *argv[2:]]
+        if cmd == 'POST_KEY':
+            return [argv[0], self.post_key(argv[1]), *argv[2:]]
         if cmd in SINGLE or cmd in ('PFADD', 'BITFIELD'):
             positions = (1,)
         elif cmd in ('PFCOUNT', 'MGET', 'DEL', 'EXISTS'):
@@ -179,6 +202,22 @@ class Profile:
             cmd = argv[0].decode('ascii').upper()
         except UnicodeDecodeError as error:
             raise ValueError('Non-ASCII Redis command') from error
+        if self.sidekiq_pop and len(argv) >= 2 and UNFILTER_COUNT.fullmatch(argv[1]):
+            if (cmd in ('GET', 'INCR', 'DECR') and len(argv) == 2) or (cmd == 'EXPIRE' and argv[2:] == [b'1800']):
+                return 'UNFILTER_COUNT'
+            raise ValueError('Unreviewed notification merge counter operation')
+        if self.sidekiq_pop and len(argv) >= 2 and cmd == 'SET' and POST_LOCK.fullmatch(argv[1]):
+            if len(argv) != 6 or not re.fullmatch(UUID4, argv[2]) or argv[3:] not in (
+                    [b'PX', b'900000', b'NX'], [b'NX', b'PX', b'900000']):
+                raise ValueError('Unreviewed post lease')
+            return 'POST_KEY'
+        if self.sidekiq_pop and len(argv) >= 2 and cmd in ('GET', 'SETEX') and POST_RESULT.fullmatch(argv[1]):
+            if not ((cmd == 'GET' and len(argv) == 2) or (cmd == 'SETEX' and len(argv) == 4 and
+                    argv[2] == b'3600' and re.fullmatch(rb'[1-9][0-9]{0,18}', argv[3]))):
+                raise ValueError('Unreviewed post result')
+            return 'POST_KEY'
+        if self.sidekiq_pop and cmd == 'EVAL' and len(argv) == 5 and argv[1:3] == [POST_RELEASE, b'1'] and POST_LOCK.fullmatch(argv[3]) and re.fullmatch(UUID4, argv[4]):
+            return 'POST_RELEASE'
         if cmd in ('PFADD', 'PFCOUNT'):
             keys = argv[1:2] if cmd == 'PFADD' else argv[1:]
             if not keys or (cmd == 'PFADD' and len(argv) != 3) or any(not LOGIN_ACTIVITY.fullmatch(k) for k in keys):
@@ -545,6 +584,26 @@ class Bridge:
         finally:
             os.close(parent)
 
+    def release_post(self, key, owner, protocol):
+        # Compare and delete atomically on a private connection. Expiry or a new
+        # owner invalidates WATCH. Do not retry an uncertain EXEC.
+        nil = b'_\r\n' if protocol == b'3' else b'$-1\r\n'
+        with self.backend() as upstream:
+            def request(*args):
+                upstream.sendall(frame(args))
+                return read_frame(upstream)[2]
+            if request(b'WATCH', key) != b'+OK\r\n': raise ValueError('Post lease watch refused')
+            current = request(b'GET', key)
+            if current == b'$-1\r\n': return nil
+            if not re.fullmatch(rb'\$36\r\n' + UUID4 + rb'\r\n', current): raise ValueError('Invalid lease')
+            if not hmac.compare_digest(current[5:-2], owner): return nil
+            if request(b'MULTI') != b'+OK\r\n' or request(b'DEL', key) != b'+QUEUED\r\n':
+                raise ValueError('Post lease release refused')
+            result = request(b'EXEC')
+            if result in (b'*-1\r\n', b'*1\r\n:0\r\n'): return nil
+            if result == b'*1\r\n:1\r\n': return b':1\r\n'
+            raise ValueError('Post lease release uncertain')
+
     def backend(self):
         upstream = socket.create_connection(self.address, timeout=5)
         try:
@@ -565,7 +624,7 @@ class Bridge:
         upstream = None
         authenticated = False
         protocol = b'2'
-        subscribed = False
+        subscribed = transaction = watched = False
         try:
             client.settimeout(15)
             while True:
@@ -598,6 +657,9 @@ class Bridge:
                     # Local virtual DB0; NEVER forward SELECT to the backend DB1.
                     client.sendall(b'+OK\r\n'); continue
                 action = self.profile.check(argv)
+                if action == 'POST_RELEASE':
+                    if subscribed or transaction or watched: raise ValueError('Post release must be standalone')
+                    client.sendall(self.release_post(self.profile.post_key(argv[3]), argv[4], protocol)); continue
                 if action == 'SCRIPT':
                     client.sendall(self.script_load(upstream, argv, protocol)); continue
                 if action == 'INFO':
@@ -605,6 +667,10 @@ class Bridge:
                 upstream.sendall(frame(self.profile.backend_args(action, argv)))
                 _, _, native = read_frame(upstream)
                 client.sendall(native)
+                if action == 'MULTI' and native == b'+OK\r\n': transaction = True
+                if action == 'WATCH' and native == b'+OK\r\n': watched = True
+                if action == 'UNWATCH' and native == b'+OK\r\n': watched = False
+                if action in ('EXEC','DISCARD'): watched = transaction = False
                 if action == 'SUBSCRIBE': subscribed = True
                 if action == 'UNSUBSCRIBE' and len(argv) == 1: subscribed = False
                 if action == 'QUIT': break

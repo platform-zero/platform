@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const {randomBytes, randomUUID, createHash} = require('node:crypto');
 const fs = require('node:fs/promises');
-const {launch, session, files, credential} = require('./browser.cjs');
+const {launch, session, files, fileAddress} = require('./browser.cjs');
 const hash = b=>createHash('sha256').update(b).digest('hex');
 const text = (p,name)=>p.getByText(name,{exact:true});
 const link = (p,name)=>p.getByRole('link',{name,exact:true});
@@ -34,7 +34,7 @@ async function run() {
   const browser = await launch(), accounts = {owner:{},reader:{},outsider:{}};
   try {
     step('Writer signs in and creates a private library');
-    const {page:writer} = await session(browser,'owner',accounts.owner);
+    const {page:writer,context:ownerContext} = await session(browser,'owner',accounts.owner);
     await writer.getByRole('heading',{name:'My Libraries'}).getByLabel('Operations').click();
     await text(writer,'New Library').click();
     const dialog = writer.getByRole('dialog');
@@ -53,7 +53,7 @@ async function run() {
     await text(writer,'Share to user').click();
     const panel = writer.locator('#share-to-user-panel');
     await text(panel,'Search users...').click();
-    const readerEmail = credential('reader','native').user;
+    const readerEmail = fileAddress('reader');
     await writer.getByPlaceholder('Search users',{exact:true}).fill(readerEmail);
     await writer.getByRole('option').filter({hasText:readerEmail.split('@')[0]}).click();
     await panel.locator('.permission-editor__control').click();
@@ -94,7 +94,25 @@ async function run() {
     const revokedStatus = await denied(fresh,resource,dl.href);
     await writer.goto(libraryUrl); assert.equal(await download(writer,filename),hash(payload),'owner copy changed');
     assert.equal(await link(writer,folder).count(),0,'denied write persisted');
-    console.log(JSON.stringify({journey:'seafile-private-browser-share',result:'pass',chromium:browser.version(),
+    let controls;
+    if (process.env.PW_FILES_MODE==='sso') {
+      step('Files native login is refused; issuer and app sign out independently');
+      const password=await writer.evaluate(async()=> (await fetch('/accounts/login/',{method:'POST'})).status);
+      assert.equal(password,403);
+      const account='https://auth.p0.home.arpa/realms/p0v3/account/';
+      await writer.goto(files+'/accounts/logout/');
+      assert((await ownerContext.cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION'));
+      const warm=await session(browser,'owner',accounts.owner,files,false,ownerContext);
+      assert.equal(warm.oidc.passwordPosts,0);
+      await warm.page.goto(libraryUrl);assert.equal(await download(warm.page,filename),hash(payload));
+      const issuerPage=await ownerContext.newPage();await issuerPage.goto(account);
+      await require('../keycloak/web.cjs').logout(issuerPage);
+      await warm.page.goto(libraryUrl);assert.equal(await download(warm.page,filename),hash(payload));
+      await warm.page.goto(files+'/accounts/logout/');await warm.page.goto(files+'/oauth/login/');
+      await warm.page.locator('#password').waitFor();assert.equal(new URL(warm.page.url()).origin,'https://auth.p0.home.arpa');
+      controls={password,warmCallback:warm.oidc.callback,warmPasswordPosts:0,separateLogout:true};
+    }
+    console.log(JSON.stringify({journey:'seafile-private-browser-share',result:'pass',chromium:browser.version(), controls,
       playwright:require('playwright-core/package.json').version,sha256:hash(payload),writeStatus:write.status(),outsiderStatus,revokedStatus,seconds:Math.round((performance.now()-start)/100)/10}));
   } finally { await browser.close(); }
 }

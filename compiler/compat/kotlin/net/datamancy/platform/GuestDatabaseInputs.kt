@@ -25,7 +25,7 @@ internal object GuestDatabaseInputs {
                     Triple("mariadb", "shared-mariadb", 3) -> CanonicalMariaOfficeSource.databaseInputs(
                         hex("mariadb-root"), hex("mariadb-health"), mariaPair("mariadb-seafile"),
                         null, mariaPair("mariadb-erp"), hex("mariadb-erp-cutover"))
-                    Triple("wikijs", "private-wikijs", 1) -> GuestWiki.inputs()
+                    Triple("wikijs", "private-wikijs", 1) -> GuestWiki.inputs(GuestWiki.native(fragment),GuestWiki.bound(fragment))
                     else -> emptyMap()
                 }
                 val owned = fragment.inputs.filter { it.owner == fragment.product }.map { it.name }.toSet()
@@ -68,8 +68,9 @@ internal object GuestDatabaseInputs {
 
     private fun forgejo(fragment: GraphFragment, admin: String): Map<String, String> {
         val base = "/fragments/v2/forgejo/r${fragment.revision}/"
-        require(fragment == requireNotNull(javaClass.getResourceAsStream(base + "fragment.yaml")).use {
-            GraphFragment.lint(it.readAllBytes()) }) { "Forgejo selection differs from its packaged source" }
+        val raw = requireNotNull(javaClass.getResourceAsStream(base + "fragment.yaml")).use { GraphFragment.lint(it.readAllBytes()) }
+        val sso = GuestForgejoAuth.wired(fragment)
+        require(fragment == (if (sso) GuestForgejoAuth.project(raw, GuestAuthGraph.Mode.sso) else raw)) { "Forgejo selection differs from its packaged source or reviewed projection" }
         return FragmentRecipes.forgejoDatabaseInputs(admin, hex("forgejo-migration"), hex("forgejo-runtime"), mapOf(
             "SECRET_KEY" to hex("forgejo-secret-key"),
             "INTERNAL_TOKEN" to hex("forgejo-internal-token"),
@@ -95,7 +96,8 @@ internal object GuestDatabaseInputs {
             }
             val old = "ROOT_URL = https://git.datamancy.net/"
             require(rendered.split(old).size == 2)
-            rendered.replace(old, "ROOT_URL = $forgejoOrigin")
-        }
+            rendered.replace(old, "ROOT_URL = $forgejoOrigin").let { if (sso) GuestForgejoAuth.settings(it) else it }
+        }.let { files -> if (!sso) files else files + listOf("forgejo-migration.env", "forgejo-runtime.env").associateWith {
+            files.getValue(it) + "SSL_CERT_FILE=/run/secrets/identity-ca.pem\n" } + (GuestForgejoAuth.secretFile to (GuestForgejoAuth.secret + "\n")) }
     }
 }

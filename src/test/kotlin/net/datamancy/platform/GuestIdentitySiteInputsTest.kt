@@ -19,7 +19,7 @@ class GuestIdentitySiteInputsTest {
 
     @Test fun `canonical selection emits only selected private identity inputs`() {
         val selected = selection()
-        assertEquals(40, selected.size)
+        assertEquals(36, selected.size)
         val fragments = selected.values.toList()
         val templates = GuestIdentitySiteInputs.forSelection(fragments)
         assertEquals(templates, GuestIdentitySiteInputs.forSelection(fragments.reversed()))

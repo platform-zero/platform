@@ -45,6 +45,19 @@ class GuestSocialSiteInputsTest {
         assertTrue(catalog.all { it.jsonObject.keys == setOf("account", "feedId", "pack", "displayName", "source", "url") })
     }
 
+    @Test fun `no publisher means no issuer job ledger or dangling dependency`() {
+        val m = fragment("v3/mastodon/r5")
+        val publisher = fragment("v3/mastodon-rss-publisher/r1")
+        val original = listOf(m, publisher)
+        assertSame(original, GuestSocialSiteInputs.wire(original))
+        val wired = GuestSocialSiteInputs.wire(listOf(m)).single()
+        assertEquals(m.restore, wired.restore)
+        assertEquals(m.install.processes - "mastodon-rss-feature", wired.install.processes)
+        assertEquals(listOf("mastodon-fresh-users"), wired.install.dependencies.getValue("mastodon-db-finalize"))
+        assertTrue(wired.inputs.none { it.name.startsWith("rss-") })
+        assertTrue(GuestSiteRender.plan(listOf(wired)).none { it.name.startsWith("rss-") })
+    }
+
     @Test fun `streaming uses the scoped DB role and authenticates to the front of the bridge`() {
         val files = GuestSocialSiteInputs.forSelection(listOf(fragment("v3/mastodon/r5")))
         val admin = env(files.getValue("mastodon-db-admin.env"))

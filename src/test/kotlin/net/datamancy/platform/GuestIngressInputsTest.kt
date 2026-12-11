@@ -30,11 +30,12 @@ class GuestIngressInputsTest {
     @Test fun completeGraphKeepsModulePoliciesAndPrivateTls() {
         val (manifest, _) = CanonicalGraphCaddyfile.guestPolicyTemplate()
         val declared = requireNotNull(manifest.integratedReference).modules
-            .filterNot { it.id in setOf("huly", "portal", "bookstack") }.flatMap { it.privateRoutes }
+            .filterNot { it.id in setOf("huly", "portal", "bookstack", "alertmanager", "ntfy", "alloy", "loki") }.flatMap { it.privateRoutes }
             .filterNot { it.special == "apex-redirect" }
         assertEquals(setOf("caddy.json"), inputs.keys)
         assertEquals(declared.map { CanonicalGraphCaddyfile.guestHost(it.host) }.toSet() + GuestWiki.host, siteRoutes.keys)
-        assertEquals(39, siteRoutes.size)
+        assertEquals(36, siteRoutes.size)
+        for (name in listOf("alerts", "ntfy", "ntfy-native")) assertFalse("$name.${GuestIdentitySiteInputs.ZONE}" in siteRoutes)
         assertEquals(setOf(":443"), server.getValue("listen").jsonArray.map { it.jsonPrimitive.content }.toSet())
         assertTrue(server.obj("automatic_https").getValue("disable_redirects").jsonPrimitive.boolean)
         assertEquals("127.0.0.1:2019", tree.obj("admin").getValue("listen").jsonPrimitive.content)
@@ -123,6 +124,73 @@ class GuestIngressInputsTest {
         assertFalse("insecure_skip_verify" in tls)
     }
 
+    @Test fun groupwareAndDocumentEditorReceivePublicHostOverAuthenticatedPrivateTransport() {
+        for ((label, peer, ca) in listOf(Triple("groupware", "groupware", "sogo-ca.pem"),
+                Triple("office", "onlyoffice-front", "onlyoffice-ca.pem"), Triple("social", "social", "mastodon-ca.pem"))) {
+            val proxy = nodes(site(label)).single { it["handler"] == JsonPrimitive("reverse_proxy") }
+            assertEquals(setOf("$peer:8443"), dialed(proxy))
+            assertEquals(JsonArray(listOf(JsonPrimitive("$label.${GuestIdentitySiteInputs.ZONE}"))),
+                proxy.obj("headers").obj("request").obj("set")["Host"])
+            val tls = proxy.obj("transport").obj("tls")
+            assertEquals(JsonPrimitive(peer), tls["server_name"])
+            assertEquals(JsonArray(listOf(JsonPrimitive("/run/secrets/$ca"))), tls.obj("ca")["pem_files"])
+            assertFalse("insecure_skip_verify" in tls)
+        }
+    }
+
+    @Test fun choreApiKeepsItsOwnSessionOnlyBehindTheGroupGate() {
+        val route = site("donetick")
+        val proxies = nodes(route).filter { it["handler"] == JsonPrimitive("reverse_proxy") }.toList()
+        val gateways = proxies.filter { dialed(it) == setOf("auth-gateway:4180") }
+        assertEquals(2, gateways.size)
+        gateways.forEach { assertEquals(JsonArray(listOf(JsonPrimitive("Authorization"))),
+            it.obj("headers").obj("request")["delete"]) }
+        val app = proxies.single { dialed(it) == setOf("donetick:2021") }
+        val allowed = nodes(route).single { node -> (node["match"] as? JsonArray)?.singleOrNull()
+            ?.jsonObject?.get("header_regexp")?.jsonObject?.containsKey("Remote-Groups") == true }
+        assertContains(allowed.toString(), "X-Webservices-SSO-Subject")
+        assertContains(allowed.toString(), "users|operators|admins")
+        assertTrue(app in nodes(allowed)); assertTrue(403 in statuses(route))
+        val api = nodes(route).single { it["header_regexp"]?.jsonObject?.containsKey("Authorization") == true }
+        assertEquals(JsonArray(listOf(JsonPrimitive("/api/v1/*"))), api["path"])
+        val guard = nodes(route).single { it["not"] == JsonArray(listOf(api)) }
+        val strip = nodes(route).single { it["match"] == JsonArray(listOf(guard)) }
+        assertEquals(JsonArray(listOf(JsonPrimitive("Authorization"))),
+            strip.getValue("handle").jsonArray.single().jsonObject.obj("request")["delete"])
+        assertEquals(setOf("donetick:2021"), dialed(site("donetick-native")))
+        assertFalse("chore_session" in site("donetick-native").toString())
+    }
+
+    @Test fun financeUiUsesSubjectBoundProxyWithoutChangingNativeOrTokenHandlers() {
+        val domain = "firefly.${GuestIdentitySiteInputs.ZONE}"
+        val base = CanonicalGraphCaddyfile.guestPolicyTemplate().second
+        val path = Json.parseToJsonElement("[\"/oauth/token\",\"/api/v1/*\"]")
+        fun branch(tree: JsonElement) = nodes(tree).single { node ->
+            (node["match"] as? JsonArray)?.singleOrNull()?.jsonObject?.get("path") == path
+        }
+        val original = branch(base); val route = site("firefly"); val actual = branch(route)
+        assertEquals(original.getValue("handle"), actual.getValue("handle")) // same identity strip and native relay
+        val matcher = actual.getValue("match").jsonArray.single().jsonObject
+        assertEquals(setOf("path", "not"), matcher.keys)
+        val except = matcher.getValue("not").jsonArray.map { it.jsonObject }
+        fun paths(m: JsonObject) = m.getValue("path").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(3, except.size)
+        for (m in except) {
+            assertEquals(JsonNull, m.obj("header")["Authorization"])
+            assertEquals(JsonNull, m.obj("header")["X-HTTP-Method-Override"])
+            assertTrue(paths(m).all { it.startsWith("/api/v1/") && '*' !in it && "cron" !in it })
+        }
+        val write = except.single { it.getValue("method").jsonArray.single().jsonPrimitive.content == "POST" }
+        assertEquals(listOf("/api/v1/transactions"), paths(write))
+        assertEquals("https://$domain", write.obj("header").getValue("Origin").jsonArray.single().jsonPrimitive.content)
+        assertContains(write.obj("header"), "X-XSRF-TOKEN")
+        val reads = except.filter { it.getValue("method").jsonArray.single().jsonPrimitive.content == "GET" }
+        assertContains(paths(reads.single { "X-XSRF-TOKEN" in it.obj("header") }), "/api/v1/preferences/lastActivity")
+        assertEquals(setOf("/api/v1/autocomplete/accounts", "/api/v1/autocomplete/transactions"),
+            paths(reads.single { "X-CSRF-TOKEN" in it.obj("header") }).toSet())
+        assertEquals(setOf("firefly-native-api:8081", "firefly-sso:4180"), dialed(route))
+    }
+
     @Test fun nativeGrantsAreNarrowTemplatesAndNotActorFixtures() {
         val qbit = nodes(site("qbittorrent-native")).single { it["handler"] == JsonPrimitive("authentication") }
             .obj("providers").obj("http_basic")
@@ -155,7 +223,11 @@ class GuestIngressInputsTest {
     }
 
     @Test fun ntfySeparatesPrincipalGateFromNativeAuthorization() {
-        val browser = site("ntfy")
+        val legacy = GraphFragment.lint(Files.readAllBytes(Path.of("graph/resources/fragments/v3/ntfy/r3/fragment.yaml")))
+        val cfg = GuestIngressInputs.forSelection(full() + legacy).getValue("caddy.json")
+        val legacyRoutes = Json.parseToJsonElement(cfg).jsonObject.obj("apps").obj("http").obj("servers").values.single().jsonObject.getValue("routes").jsonArray
+        fun legacySite(host: String) = legacyRoutes.map { it.jsonObject }.single { it["match"]?.jsonArray?.single()?.jsonObject?.get("host") == JsonArray(listOf(JsonPrimitive("$host.${GuestIdentitySiteInputs.ZONE}"))) }
+        val browser = legacySite("ntfy")
         val gate = nodes(browser).single { it["rewrite"]?.jsonObject?.get("uri") == JsonPrimitive("/oauth2/auth") }
         assertContains(gate.obj("headers").obj("request").getValue("delete").jsonArray, JsonPrimitive("Authorization"))
         assertContains(gate.toString(), "X-Auth-Request-User")
@@ -171,8 +243,8 @@ class GuestIngressInputsTest {
         assertTrue(nodes(browser).any { it["body"] == JsonPrimitive(CanonicalFreshNtfySource.browserScript) })
         val nativePoll = nodes(browser).single { it["handler"] == JsonPrimitive("reverse_proxy") && dialed(it) == setOf("ntfy:8080") }
         assertEquals("{\"X-Poll\":[\"1\"]}", nativePoll.obj("headers").obj("request").obj("set").toString())
-        assertEquals(setOf("ntfy:8080"), dialed(site("ntfy-native")))
-        assertEquals(setOf(401), statuses(site("ntfy-native")))
+        assertEquals(setOf("ntfy:8080"), dialed(legacySite("ntfy-native")))
+        assertEquals(setOf(401), statuses(legacySite("ntfy-native")))
     }
 
     @Test fun absentIngressIsEmptyButIncompatibleOrIncompleteIngressIsRefused() {

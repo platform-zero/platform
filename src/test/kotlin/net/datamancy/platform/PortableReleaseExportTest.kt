@@ -13,8 +13,9 @@ class PortableReleaseExportTest {
     @Test fun `export selects and reopens both launchers from the pinned suite`() {
         val suite = Files.createTempDirectory("portable-suite-modes-")
         try {
-            Files.createDirectory(suite.resolve("cases"))
-            Files.createDirectory(suite.resolve("runners"))
+            val directory = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+            Files.createDirectory(suite.resolve("cases"), directory)
+            Files.createDirectory(suite.resolve("runners"), directory)
             fun put(name: String, bytes: ByteArray, mode: String): String {
                 val path = Files.write(suite.resolve(name), bytes)
                 Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode))

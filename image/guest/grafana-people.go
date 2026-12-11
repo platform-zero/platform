@@ -85,9 +85,27 @@ func nativeAddress() string {
 	const format = `{{.State.Running}} {{.Image}} {{.State.Pid}} {{with index .NetworkSettings.Networks "p0v3-vm-net-grafana-web"}}{{.IPAddress}}{{end}}`
 	out, e := exec.CommandContext(ctx, "/usr/bin/podman", "--remote=false", "inspect", "--type", "container", "--format", format, "p0v3-vm-grafana").Output()
 	checked(e)
-	m := regexp.MustCompile(`^true (?:sha256:)?6afa1ab7f6e662c739a45a1d458598d7eb6ab70fc7c0ab45af64864e1503d4b6 [1-9][0-9]* (10\.[0-9.]+)\n$`).FindSubmatch(out)
-	need(m != nil)
-	return string(m[1])
+	ip, ok := nativeEndpoint(out)
+	need(ok)
+	return ip
+}
+
+var inspectedGrafana = regexp.MustCompile(`^true (?:sha256:)?([0-9a-f]{64}) [1-9][0-9]* (10\.[0-9.]+)\n$`)
+
+func nativeEndpoint(out []byte) (string, bool) {
+	m := inspectedGrafana.FindSubmatch(out)
+	if m == nil {
+		return "", false
+	}
+	switch string(m[1]) {
+	case "6afa1ab7f6e662c739a45a1d458598d7eb6ab70fc7c0ab45af64864e1503d4b6", // original 13.3
+		"3b3c2137b369800528bd8085ff938dc16c7f7e1966c005bdc67e6cfa09a1ba2f": // 13.4.0
+		ip := string(m[2])
+		addr, err := netip.ParseAddr(ip)
+		return ip, err == nil && addr.Is4() && addr.As4()[0] == 10 && addr.String() == ip
+	default:
+		return "", false
+	}
 }
 func transport(ip string) request {
 	addr, e := netip.ParseAddr(ip)
@@ -161,7 +179,7 @@ func run() {
 	first := phase == "first-use"
 	need((first || phase == "restore" || phase == "reboot") && token.MatchString(pol))
 	policy := read(site + "/commission.policy")
-	need(hash(policy) == pol && bytes.HasPrefix(policy, []byte("P0-COMMISSION-GRAFANA1\n")))
+	need(hash(policy) == pol && (bytes.HasPrefix(policy, []byte("P0-COMMISSION-GRAFANA1\n")) || bytes.HasPrefix(policy, []byte("P0-COMMISSION-GRAFANANATIVE1\n"))))
 	sid := strings.TrimSpace(string(read(site + "/site-id")))
 	need(uuid.MatchString(sid))
 	names := [2]string{}

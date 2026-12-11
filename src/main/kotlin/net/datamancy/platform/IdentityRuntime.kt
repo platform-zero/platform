@@ -456,7 +456,8 @@ internal object IdentityRuntime {
 
     /** Fresh private realm and its one locally commissioned owner. Built-in account
      * management handles the human password/TOTP actions; no fixture/controller grants. */
-    fun guestInputs(clientIds: List<String>): Map<String, String> {
+    fun guestInputs(clientIds: List<String>, financeLogout: Boolean = false): Map<String, String> {
+        require(!financeLogout || "firefly-sso" in clientIds)
         require(clientIds.distinct().size == clientIds.size)
         val zone = GuestIdentitySiteInputs.ZONE
         val clients = JsonArray(clientIds.map { id ->
@@ -465,15 +466,34 @@ internal object IdentityRuntime {
                 "matrix-mas" -> browserClient(id, "https://matrix-auth.$zone", "{{p0:hex:oidc-mas}}",
                     "/upstream/callback/${MatrixIdentityRuntime.PROVIDER}", explicitNarrowScope = false)
                 "wikijs" -> GuestWiki.client()
+                "donetick" -> GuestChoreAuth.client()
+                GuestForgejoAuth.clientId -> GuestForgejoAuth.client()
+                GuestGrafanaAuth.clientId -> GuestGrafanaAuth.client()
+                GuestHomeAuth.clientId -> GuestHomeAuth.client()
+                GuestMediaAuth.clientId -> GuestMediaAuth.client()
+                GuestSocialAuth.clientId -> GuestSocialAuth.client()
+                GuestFilesAuth.clientId -> GuestFilesAuth.client()
+                GuestBoardAuth.clientId -> GuestBoardAuth.client()
+                GuestTransferAuth.clientId -> GuestTransferAuth.client()
+                GuestGroupwareAuth.clientId -> GuestGroupwareAuth.client()
+                GuestHubRoster.clientId -> GuestHubRoster.client()
+                GuestDeskAuth.clientId -> GuestDeskAuth.client()
                 "bookstack" -> browserClient(id, "https://bookstack.$zone", "{{p0:hex:oidc-bookstack}}",
                     "/oidc/callback", pkce = false)
-                "firefly-sso", "firefly-importer-sso" -> FreshFinanceSsoSource.guestClient(id)
+                "firefly-sso", "firefly-importer-sso" -> FreshFinanceSsoSource.guestClient(id).let { client ->
+                    if (id != "firefly-sso" || !financeLogout) client else {
+                        val attributes = client.getValue("attributes").jsonObject
+                        require("post.logout.redirect.uris" !in attributes)
+                        JsonObject(client + ("attributes" to JsonObject(attributes + ("post.logout.redirect.uris" to
+                            JsonPrimitive("https://firefly.$zone/sso/logged-out")))))
+                    }
+                }
                 else -> error("Unsupported guest realm client: $id")
             }
         })
         // These are product-access memberships, not realm-management client roles.
         val ownerGroups = setOf("operators", "users")
-        val groupClients = setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso", "wikijs")
+        val groupClients = setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso", "wikijs", GuestForgejoAuth.clientId, GuestGrafanaAuth.clientId)
         val scopedConsole = clientIds.any { it in groupClients }
         val realm = canonicalRealm(clients, groupClients, ownerGroups) {
             add(buildJsonObject {

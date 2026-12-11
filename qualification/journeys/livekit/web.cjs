@@ -1,7 +1,8 @@
 'use strict';
 const {createRequire}=require('node:module'),path=require('node:path'),assert=require('node:assert/strict');
 const {chromium}=createRequire(require.resolve('../seafile/package.json'))('playwright-core');
-const {login,create,invite,accept,denied,fresh}=require('../element/client.cjs');
+const {login:elementLogin,create,invite,accept,denied,fresh}=require('../element/client.cjs');
+const login=(b,role)=>elementLogin(b,role,{direct:process.env.PW_LIVEKIT_MODE==='direct'});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function launch(actor){const port=Number(process.env.PW_WEB_PORT);assert(port>0 && port<65536);
   const rules=['auth','keycloak-auth','matrix','matrix-auth','chat','matrix-rtc'].map(n=>`MAP ${n}.p0.home.arpa 127.0.0.1:${port}`).concat('MAP * ~NOTFOUND');
@@ -9,13 +10,42 @@ async function launch(actor){const port=Number(process.env.PW_WEB_PORT);assert(p
 async function observe(p){await p.context().addInitScript(()=>{const peers=[];Object.defineProperty(window,'rtcEvidence',{value:peers});window.RTCPeerConnection=new Proxy(window.RTCPeerConnection,{construct(target,args,newTarget){const pc=Reflect.construct(target,args,newTarget);peers.push(pc);return pc;}})});}
 const widget=p=>p.frames().find(f=>{const u=new URL(f.url());return u.origin==='https://chat.p0.home.arpa'&&u.pathname.startsWith('/widgets/element-call/')});
 const btn=(f,n)=>f.getByRole('button',{name:n,exact:true});
-async function join(p){const end=Date.now()+50000;
-  while(Date.now()<end){let w=widget(p);
+async function join(p){const end=Date.now()+50000;let opened=false;
+  const loads=new Set(),errors=new Set();
+  const classify=(url)=>{const u=new URL(url);
+    if(u.origin==='https://chat.p0.home.arpa'&&u.pathname.startsWith('/widgets/element-call/'))
+      return /\.m?js$/.test(u.pathname)?'widget-script':/\.css$/.test(u.pathname)?'widget-style':'widget-document';
+    if(u.origin==='https://matrix-rtc.p0.home.arpa')return 'rtc';
+    return null;
+  };
+  const response=r=>{const kind=classify(r.url());if(!kind)return;
+    const type=(r.headers()['content-type']||'').split(';')[0];
+    const known=['text/html','application/json','application/javascript','text/javascript','text/css','audio/ogg','application/wasm'];
+    loads.add(`${kind}:${r.status()}:${known.includes(type)?type:'other'}`);};
+  const failed=r=>{const kind=classify(r.url());if(kind)loads.add(`${kind}:failed`);};
+  const error=e=>errors.add(['TypeError','ReferenceError','SyntaxError','AbortError','SecurityError'].includes(e.name)?e.name:'other');
+  p.on('response',response);p.on('requestfailed',failed);p.on('pageerror',error);
+  try {
+  while(Date.now()<end){let w=widget(p);opened||=!!w;
     if(w && await btn(w,'Join call').isVisible()){const [r]=await Promise.all([p.waitForResponse(r=>r.request().method()==='POST'&&r.url()==='https://matrix-rtc.p0.home.arpa/livekit/jwt/sfu/get'),btn(w,'Join call').click()]);console.log('SFU admission',r.status());assert.equal(r.status(),200);return;}
     if(!w){let direct=btn(p,'Join video call'); if(!await direct.isVisible())direct=p.getByRole('button',{name:/^(Join( call)?|Answer( call)?)$/i}).first();
       if(await direct.isVisible())await direct.click();else if(await p.getByText('Element Call',{exact:true}).last().isVisible())await p.getByText('Element Call',{exact:true}).last().click();else if(await btn(p,'Video call').isVisible())await btn(p,'Video call').click();}
     await delay(300);
-  }throw Error('no join control');}
+  }
+  const buttons=['Join call','Join video call','Video call','Start call','Start a call','Start video call','Continue','Allow','Open call'];
+  const names=[];
+  for(const name of buttons)if(await btn(p,name).first().isVisible())names.push(name);
+  const w=widget(p);
+  const frames=p.frames().map(f=>{const u=new URL(f.url());return u.origin==='https://chat.p0.home.arpa'?'chat':u.origin==='null'?'opaque':'other';});
+  const widgetButtons=[];
+  if(w) for(const name of [...buttons,'Join','Join now','Enter call','Continue in browser','Set up devices','Use browser','Close'])
+      if(await btn(w,name).first().isVisible())widgetButtons.push(name);
+  const widgetText=w?await w.locator('body').innerText().catch(()=>''):'';
+  const cues=['microphone','camera','Something went wrong','Unable to connect','Sign in','Setting up','Join call','Waiting','Secure context','permissions'];
+  console.error('LiveKit entry controls',JSON.stringify({opened,widget:!!w,frameOrigins:frames,pageButtons:names,widgetButtons,widgetCues:cues.filter(c=>widgetText.toLowerCase().includes(c.toLowerCase())),loads:[...loads].slice(0,16),errors:[...errors]}));
+  throw Error('no join control');
+  } finally {p.off('response',response);p.off('requestfailed',failed);p.off('pageerror',error);}
+}
 async function measure(p){const f=widget(p);if(!f)return {};
   return f.evaluate(async()=>{const pcs=window.rtcEvidence||[];let audio=0,video=0,frames=0,rgb=null,hz=0,rms=0,ice=false;
     for(const pc of pcs){if(pc.connectionState!=='connected')continue;const stats=await pc.getStats(),audioTracks=new Set();for(const s of stats.values()){

@@ -226,8 +226,12 @@ class Local:
 
     def absence(self,cid):
         def exists(k): return pod('container','exists',k,ok=(0,1),binary=True)[0]
-        units=subprocess.check_output(['systemctl','list-unit-files','--no-legend',TX+'*'],timeout=5)
-        return dict(name=exists(TX),cid=exists(cid),units=units.decode().splitlines(),scratch=['present'] if os.path.lexists(SCRATCH) else [])
+        # A successful unfiltered listing distinguishes an empty match from a failed
+        # query. systemctl can exit nonzero for an unmatched positional pattern.
+        listing=subprocess.check_output(['systemctl','list-unit-files','--no-legend','--no-pager'],timeout=10,text=True)
+        need(any(row.startswith('p0-appliance.service ') for row in listing.splitlines()))
+        units=[row for row in listing.splitlines() if row.split() and row.split()[0].startswith(TX)]
+        return dict(name=exists(TX),cid=exists(cid),units=units,scratch=['present'] if os.path.lexists(SCRATCH) else [])
 
 
 def rows(ops,who,h): return ops.get(who,'torrents/info?hashes='+h)

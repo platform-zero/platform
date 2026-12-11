@@ -1,0 +1,125 @@
+'use strict';
+// Drive the native HA authorization flow and the issuer's visible first-use
+// screens. Only the public identity witness and bounded outcomes leave the site.
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const {launch,home,credential,issuerStep}=require('../seafile/browser.cjs');
+const {accountPage,logout}=require('../keycloak/web.cjs');
+const {historyReadback}=require('./history.cjs');
+const auth='https://auth.p0.home.arpa',callback='/auth/oidc/callback',dash='/house-controls/hall';
+const roles={owner:'labowner',reader:'homeresident',outsider:'homeexcluded'};
+const record=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'home-ids'),'utf8'));
+const states={owner:{},reader:{},outsider:{}};
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function check(ok,msg){if(!ok)throw Error(msg);}
+async function context(browser){const c=await browser.newContext({serviceWorkers:'block'});
+  await c.route('**/*',r=>[home,auth].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c;}
+async function member(p){return p.evaluate(()=>{const u=document.querySelector('home-assistant')?.hass?.user;return u?{id:u.id,owner:u.is_owner,admin:u.is_admin,name:u.name}:null;});}
+// The first owner lands in the shipped onboarding wizard after OIDC. A callback
+// alone is not a usable session. Never enter a real address or enable data sharing.
+async function ownerWizard(p){
+  const done=()=>p.evaluate(async()=>{const r=await fetch('/api/onboarding',{cache:'no-store'});if(!r.ok)throw Error('onboarding status unavailable');return Object.fromEntries((await r.json()).map(s=>[s.step,s.done]));});
+  const start=await done();assert.equal(start.user,true);
+  assert.deepEqual(start,{user:true,core_config:false,analytics:false,integration:false});
+  await p.waitForFunction(()=>document.querySelector('ha-onboarding')?.hass?.user?.is_owner===true);
+  // Operator fixture setup only: use the signed-in wizard's Core client, not a
+  // bearer handoff. Keep the private site's configured location and do not enroll
+  // in analytics. The shipped final button handles Core's client handoff itself.
+  await p.evaluate(async owner=>{const h=document.querySelector('ha-onboarding').hass;
+    if(h.user.id!==owner||!h.user.is_owner)throw Error('wrong wizard owner');
+    await h.callApi('POST','onboarding/core_config',{});
+    await h.callApi('POST','onboarding/analytics',{});
+  },record.owner.id);
+  const configured=await done();assert.deepEqual(configured,{user:true,core_config:true,analytics:true,integration:false});
+  await p.reload({waitUntil:'domcontentloaded'});
+  const finish=p.locator('ha-onboarding onboarding-integrations .footer ha-button');
+  await finish.waitFor();assert.equal(await finish.count(),1);assert.equal(new URL(p.url()).origin,home);
+  await finish.click();
+}
+function observe(p){
+  let oidc=false,callbackStatus=0,passwordPosts=0,nativePassword=false;
+  p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;
+    if(r.isNavigationRequest()&&u.origin===auth&&u.pathname==='/realms/p0v3/protocol/openid-connect/auth')oidc||=
+      q.get('client_id')==='homeassistant-web'&&q.get('response_type')==='code'&&q.get('redirect_uri')===home+callback&&q.get('code_challenge_method')==='S256'&&/^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge')||'')&&!!q.get('nonce')&&!!q.get('state');
+    if(u.origin===auth&&u.pathname.includes('/login-actions/')&&r.method()==='POST'&&new URLSearchParams(r.postData()||'').has('password'))passwordPosts++;
+    if(u.origin===home&&u.pathname.startsWith('/auth/login_flow')&&r.method()==='POST'){try{const b=r.postDataJSON();if(b?.password||b?.handler?.[0]==='homeassistant')nativePassword=true;}catch{}}
+  });
+  p.on('response',r=>{const u=new URL(r.url());if(r.request().isNavigationRequest()&&u.origin===home&&u.pathname===callback&&u.searchParams.has('code')&&u.searchParams.has('state'))callbackStatus=r.status();});
+  return ()=>({s256:oidc,callbackStatus,passwordPosts,nativePassword});
+}
+async function enter(c,role,{warm=false}={}){
+  const p=await c.newPage(),id=credential(role,'issuer');assert.equal(id.user,roles[role]);p.setDefaultTimeout(16000);
+  const witness=observe(p);let onboarded=false;
+  await p.goto(home+(role==='owner'?'/':dash),{waitUntil:'domcontentloaded'});
+  for(let i=0;i<320;i++){
+    const u=new URL(p.url());
+    if(u.origin===auth){if(warm&&await p.locator('#password').isVisible())throw Error('warm destination prompted for a password');if(!warm)await issuerStep(p,role,id,states[role],home);}
+    else if(u.origin===home){
+      const {callbackStatus}=witness();
+      if(role==='outsider'&&callbackStatus===403)break;
+      if(await p.locator('input[type=password]:visible').count())throw Error('native password form at SSO destination');
+      if(role==='owner'&&callbackStatus===302&&u.pathname==='/onboarding.html'&&!onboarded){await ownerWizard(p);onboarded=true;}
+      if(callbackStatus&&await member(p))break;
+      if(u.pathname==='/auth/authorize'){
+        const option=p.getByText('Site account',{exact:true}).first();if(await option.isVisible())await option.click();
+      }
+    }else throw Error('unexpected authorization origin');
+    await delay(250);
+  }
+  const {s256,callbackStatus,passwordPosts,nativePassword}=witness();
+  console.log('HA OIDC',role,JSON.stringify({...witness(),warm}));
+  check(s256&&!nativePassword&&(warm?passwordPosts===0:passwordPosts>0),'authorization witness');
+  if(role==='outsider') {assert.equal(callbackStatus,403);assert.equal(await member(p),null);return p;}
+  assert([302,303,307].includes(callbackStatus));const u=await member(p);
+  if(!u){
+    const location=new URL(p.url());const routes=['/','/auth/authorize','/auth/callback','/onboarding.html','/lovelace/0',dash];
+    const labels=['Start over','Log in','Next','Continue','Create my smart home','Finish','Site account','Login aborted'];
+    const visible=[];for(const l of labels)if(await p.getByText(l,{exact:true}).first().isVisible())visible.push(l);
+    console.log('HA post-callback screen',JSON.stringify({route:routes.includes(location.pathname)?location.pathname:'other',app:location.origin===home,visible,
+      elements:await p.evaluate(()=>['home-assistant','ha-onboarding','ha-authorize','ha-auth-flow','ha-auth-form'].filter(t=>document.querySelector(t)))}));
+    throw Error('no signed-in Home Assistant page');
+  }
+  assert.deepEqual(u,{id:record[role].id,owner:role==='owner',admin:role==='owner',name:role==='owner'?'House owner':'House resident'});
+  return p;
+}
+async function provision(browser){
+  const c=await context(browser);try{const p=await enter(c,'owner');
+    await p.evaluate(async residentId=>{
+      const h=document.querySelector('home-assistant').hass;if(!h.user.is_owner)throw Error('setup requires the commissioned owner');
+      const steps=await fetch('/api/onboarding').then(r=>r.json());if(steps.find(v=>v.step==='user')?.done!==true)throw Error('prebound owner missing');
+      if(!['core_config','integration','analytics'].every(s=>steps.some(v=>v.step===s&&v.done===true)))throw Error('unfinished owner onboarding');
+      const users=await h.callWS({type:'config/auth/list'});
+      if(!users.some(u=>u.id===residentId&&!u.is_owner&&u.is_active&&u.group_ids.length===1&&u.group_ids[0]==='system-users'))throw Error('resident not in owner list');
+      await h.callWS({type:'input_boolean/create',name:'Hall switch'});await h.callWS({type:'input_boolean/create',name:'Porch lamp'});
+      await h.callApi('POST','config/automation/config/porch_rule',{alias:'Turn on the porch lamp',triggers:[{trigger:'state',entity_id:'input_boolean.hall_switch',from:'off',to:'on'}],actions:[{action:'input_boolean.turn_on',target:{entity_id:'input_boolean.porch_lamp'}}],mode:'single'});
+      await h.callWS({type:'lovelace/dashboards/create',url_path:'house-controls',title:'House controls',show_in_sidebar:true,require_admin:false});
+      await h.callWS({type:'lovelace/config/save',url_path:'house-controls',config:{views:[{title:'Hall',path:'hall',cards:[{type:'entities',title:'House controls',show_header_toggle:false,entities:['input_boolean.hall_switch','input_boolean.porch_lamp']}]}]}});
+    },record.reader.id);
+  }finally{await c.close();}
+}
+async function lamp(p){return p.evaluate(()=>{const s=document.querySelector('home-assistant').hass.states;return {hall:s['input_boolean.hall_switch']?.state,lamp:s['input_boolean.porch_lamp']?.state,at:s['input_boolean.porch_lamp']?.last_changed};});}
+async function evidence(p,before){await p.waitForFunction(()=>['input_boolean.hall_switch','input_boolean.porch_lamp'].every(id=>document.querySelector('home-assistant')?.hass?.states[id]?.state==='on'));const after=await lamp(p);assert(Date.parse(after.at)>Date.parse(before.at));
+  await historyReadback(await p.context().newPage())(home,after.at);
+  const code=await p.evaluate(async()=>{const h=document.querySelector('home-assistant').hass;try{await h.callWS({type:'config/auth/list'});return 'allowed';}catch(e){return e.code;}});assert.equal(code,'unauthorized');return {at:after.at,userList:code};}
+async function controls(browser,at){
+  const c=await context(browser);try{
+    const a=await accountPage(c,credential('reader','issuer'),states.reader,false,{role:'reader',email:'homeresident@p0.home.arpa'});assert.equal(a.subject,record.reader.sub);
+    const p=await enter(c,'reader',{warm:true});await p.getByText('Hall switch',{exact:true}).first().waitFor();assert.equal((await lamp(p)).at,at);
+    const ex=await context(browser);try{const outsider=await accountPage(ex,credential('outsider','issuer'),states.outsider,true,{role:'outsider',email:'homeexcluded@p0.home.arpa'});assert.equal(outsider.subject,record.outsider.sub);const refused=await enter(ex,'outsider',{warm:true});
+      assert.equal(await refused.evaluate(async()=>(await fetch('/api/')).status),401);
+      const providers=await refused.evaluate(async()=>{const r=await fetch('/auth/providers');const v=await r.json();return [r.status,v.providers.map(p=>p.type)];});assert.deepEqual(providers,[200,[]]);
+    }finally{await ex.close();}
+    await logout(a.page);await p.reload();await p.getByText('Hall switch',{exact:true}).first().waitFor();assert.equal((await member(p)).id,record.reader.id);
+    await p.goto(home+'/profile');const sign=p.locator('ha-panel-profile').getByText('Log out',{exact:true});await sign.click();
+    const confirm=p.locator('dialog-box ha-button[slot="primaryAction"]').filter({hasText:/^\s*log out\s*$/i});await confirm.click();
+    await p.waitForFunction(()=>!document.querySelector('home-assistant')?.hass?.user);await p.goto(home+dash);await p.locator('#username').waitFor();assert.equal(new URL(p.url()).origin,auth);
+    return {residentSubject:a.subject,nativeId:record.reader.id,excludedCallback:403,excludedApi:401,nativeProvider:false,separateSignouts:true};
+  }finally{await c.close();}
+}
+async function run(){let stage='setup';const browser=await launch(home);
+  try{await provision(browser);stage='resident';const c=await context(browser);const p=await enter(c,'reader');await p.getByText('Hall switch',{exact:true}).first().waitFor();const before=await lamp(p);assert.equal(before.hall,'off');assert.equal(before.lamp,'off');
+    stage='trigger';await p.locator('hui-toggle-entity-row').filter({hasText:'Hall switch'}).locator('ha-switch').click();stage='recorder and denial';const e=await evidence(p,before);await c.close();stage='return and sign-outs';const checks=await controls(browser,e.at);
+    console.log(JSON.stringify({journey:'homeassistant-web',mode:'sso',trigger:'input_boolean.hall_switch',result:'input_boolean.porch_lamp',...e,...checks}));
+  }catch(e){console.error('HA SSO failed:',stage,e.name,(e.stack||'').match(/(?:sso|browser|web|history)\.cjs:\d+/)?.[0]||'');process.exitCode=1;}finally{await browser.close();}}
+module.exports={context,enter,provision,lamp,evidence,record,states,member,observe};
+if(require.main===module)run().catch(e=>{console.error('HA SSO launch failed:',e.name);process.exitCode=1;});

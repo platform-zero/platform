@@ -23,10 +23,12 @@ internal object GuestFederationSiteInputs {
         "sogo" to ("private-sogo-mail-groupware" to 2),
         "synapse" to ("private-synapse" to 1))
 
-    fun sogoDraftsCapable(fs: List<GraphFragment>) = GuestOwnerMail.available(fs) &&
+    fun sogoDraftsCapable(fs: List<GraphFragment>) = fs.any { it.product == "mailserver" && it.id == "private-native-mailserver" && it.revision == 1 } &&
         fs.any { it.product == "sogo" && it.id == "private-sogo-mail-groupware" && it.revision == 2 }
 
-    fun forSelection(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false): Map<String, String> {
+    fun forSelection(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false,
+        searchRoster: Boolean = false, financeRoster: Boolean = false, choreRoster: Boolean = false, localMail: Boolean = false, homeRoster: Boolean = false, mediaRoster: Boolean = false,
+        kopiaOperator: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
         val selected = fragments.filter { audited[it.product] == (it.id to it.revision) }
         val owners = selected.map { it.product }.toSet()
@@ -51,19 +53,32 @@ internal object GuestFederationSiteInputs {
                         ntfyRosterCapable = GuestNtfyRoster.available(fragments),
                         alertmanagerRosterCapable = GuestAlertmanagerRoster.available(fragments),
                         sogoRosterCapable = sogoDraftsCapable(fragments),
-                        prometheusRosterCapable = GuestOwnerMail.prometheusRoster(fragments),
+                        localMailCapable = localMail && sogoDraftsCapable(fragments),
+                        prometheusRosterCapable = GuestOwnerMail.prometheusRoster(fragments) || GuestCrowdsecAuth.enabled(fragments) || kopiaOperator || fragments.any(GuestTransferAuth::wired),
                         masRosterCapable = GuestMasRoster.capable(fragments),
                         hubRosterCapable = GuestHubRoster.available(fragments),
                         grafanaRosterCapable = grafanaRoster && GuestGrafanaRoster.available(fragments),
-                        erpRosterCapable = erpRoster && GuestBusinessSiteInputs.erpRosterAvailable(fragments)),
+                        erpRosterCapable = erpRoster && GuestBusinessSiteInputs.erpRosterAvailable(fragments),
+                        searchRosterCapable = searchRoster && fragments.any { it.id == "private-searxng" && it.revision == 1 },
+                        forgeSsoRoster = fragments.any(GuestForgejoAuth::wired),
+                        homeSsoRoster = homeRoster && fragments.any(GuestHomeAuth::wired),
+                        mediaSsoRoster = mediaRoster && fragments.any(GuestMediaAuth::wired),
+                        socialSsoRoster = socialRoster && fragments.any(GuestSocialAuth::wired),
+                        boardSsoRoster = boardRoster && fragments.any(GuestBoardAuth::wired),
+                        sogoSsoRoster = fragments.any(GuestGroupwareAuth::wired),
+                        financeSsoRoster = financeRoster && fragments.any { f -> f.product == "firefly-iii" && f.templates.any { it.resource == "guest-consent-provider.php" } },
+                        financeRosterCapable = financeRoster && fragments.any { it.id == "private-firefly-iii" && it.revision == 5 },
+                        choreRosterCapable = choreRoster && fragments.any { it.id == "private-donetick" && it.revision == 3 }),
                     "mail-generation" to hex("mail-generation") + "\n",
                     "mail-seed.json" to MailRuntime.siteSeed(zone, "{{p0:json-pem:mail-cert}}", "{{p0:json-pem:mail-key}}"),
                     // Stalwart can serve its native listeners with no accounts.
                     "mail-users.json" to "{}")
                 "matrix-authentication-service" -> MatrixIdentityRuntime.serverInputs(admin, hex("postgres-mas"),
                     hex("oidc-mas"), hex("mas-encryption"), matrixShared, mas, issuer, matrix, "https://$chat",
-                    allowedUsernames = "", providerName = "Private Keycloak")
-                "sogo" -> SogoRuntime.siteInputs(admin, hex("postgres-sogo"), zone, "groupware.$zone")
+                    allowedUsernames = "", providerName = "Private Keycloak", localPasswords = GuestElementAuth.native(fragment))
+                "sogo" -> SogoRuntime.siteInputs(admin, hex("postgres-sogo"), zone, "groupware.$zone").let {
+                    if (GuestGroupwareAuth.wired(fragment)) it + GuestGroupwareAuth.inputs(localMail) else it
+                }
                 "synapse" -> SynapseRuntime.serverInputs(admin, hex("postgres-synapse"), matrix).toMutableMap().apply {
                     if ("matrix-authentication-service" in owners) {
                         this["synapse-homeserver.yaml"] = getValue("synapse-homeserver.yaml") +

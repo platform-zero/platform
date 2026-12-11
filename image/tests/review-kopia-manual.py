@@ -91,8 +91,20 @@ def review(run, image, image_pin):
         need(fsread(p,intent_path+'snapshot.intent')==sha(BODY).encode()+b'\n')
         need(fsread(p,intent_path+'original')==original.encode()+b'\n')
         need(fsread(p,'/commission.policy')==b'')
+    # An empty result from debugfs cat is not proof of absence. Positively list
+    # the staging directories on the two stopped disks; neither may retain the export.
+    for disk, children in ((source,set()),(copy,{b'proven'})):
+        listing=subprocess.run(['/usr/sbin/debugfs','-R','ls -p /kopia-staging',disk],stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=30,check=True).stdout
+        need(0<len(listing)<=4096)
+        names=set()
+        for line in listing.splitlines():
+            if not line: continue
+            fields=line.split(b'/'); need(len(fields)>=7 and fields[1].isdigit())
+            if int(fields[1]): names.add(fields[5])
+        need(names=={b'.',b'..'}|children)
     recovered='/kopia-staging/proven/recovered/source'
-    need(fsread(source,recovered)==b'' and fsread(copy,recovered)==BODY)
+    need(fsread(copy,recovered)==BODY)
     need(digest(source)==sp and digest(image)==image_pin)
     return out
 

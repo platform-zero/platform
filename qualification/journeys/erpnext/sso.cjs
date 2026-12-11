@@ -1,0 +1,40 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {credential}=require('../seafile/browser.cjs');
+const {login}=require('../prometheus/gateway.cjs');
+const {accountPage,logout}=require('../keycloak/web.cjs');
+const desk='https://erp.p0.home.arpa',issuer='https://auth.p0.home.arpa',gate='https://keycloak-auth.p0.home.arpa';
+const callback='/api/method/frappe.integrations.p0_desk.finish';
+const localUser=role=>role==='owner'?'labowner@p0.invalid':'deskvisitor@p0.home.arpa';
+let account;
+async function enter(page,role){
+ const called=r=>{const u=new URL(r.url());return u.origin===issuer&&u.pathname.endsWith('/protocol/openid-connect/auth')&&u.searchParams.get('client_id')==='erp-desk';};
+ const returned=r=>{const u=new URL(r.url());return u.origin===desk&&u.pathname===callback&&u.searchParams.has('code');};
+ const [authorization,reply]=await Promise.all([page.waitForRequest(called),page.waitForResponse(returned),page.getByRole('link',{name:'Sign in with site account'}).click()]);
+ const params=new URL(authorization.url()).searchParams;
+ assert.equal(params.get('code_challenge_method'),'S256');assert(params.has('code_challenge')&&params.has('state')&&params.has('nonce'));assert.equal(params.get('redirect_uri'),desk+callback);
+ if(![302,303].includes(reply.status()))throw Error('Desk callback refused: '+reply.status());
+ await page.waitForFunction(user=>window.frappe?.session?.user===user,localUser(role),{timeout:35000});
+ return page.evaluate(async()=>{const r=await fetch('/api/method/frappe.auth.get_logged_user',{cache:'no-store'});return r.ok?(await r.json()).message:null;});
+}
+async function actor(b,role){
+ const state={};const cold=await login(b,desk+'/login',role,false,state);
+ assert.equal(await enter(cold,role),localUser(role));if(role!=='owner')return cold;
+ await cold.context().close();const c=await b.newContext({serviceWorkers:'block',viewport:{width:1500,height:960}});
+ await c.route('**/*',r=>[desk,issuer,gate].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
+ account=await accountPage(c,credential(role,'issuer'),state,false);assert(!(await c.cookies(desk)).some(v=>['sid','_p0v3_edge'].includes(v.name)));
+ const p=await c.newPage();p.setDefaultTimeout(25000);let passwords=0;const watch=r=>{if(new URL(r.url()).origin===issuer&&r.method()==='POST'&&new URLSearchParams(r.postData()||'').has('password'))passwords++;};p.on('request',watch);
+ const [edge]=await Promise.all([p.waitForResponse(r=>{const u=new URL(r.url());return u.origin===gate&&u.pathname==='/oauth2/callback';}),p.goto(desk+'/login')]);assert([302,303].includes(edge.status()));assert.equal(await enter(p,role),localUser(role));p.off('request',watch);assert.equal(passwords,0);
+ return p;
+}
+async function finish(p){
+ // Use Desk's logout method and verify the consequence on the exact protected app, not just loss of a cookie.
+ await p.evaluate(async()=>{await new Promise((resolve,reject)=>frappe.call({method:'logout',callback:resolve,error:()=>reject(new Error('Desk logout refused'))}));});
+ const c=p.context();await p.goto(desk+'/login');await p.getByRole('link',{name:'Sign in with site account'}).waitFor();
+ const state=await p.evaluate(async()=>{const r=await fetch('/api/method/frappe.auth.get_logged_user',{cache:'no-store'});return r.ok?(await r.json()).message:r.status;});assert(['Guest',403].includes(state));
+ const refused=await p.evaluate(async()=>{const r=await fetch('/api/method/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'usr=labowner&pwd=disabled-local-login'});return {status:r.status,disabled:(await r.text()).includes('Login with username and password is not allowed')};});assert(refused.disabled&&[401,403].includes(refused.status));
+ await logout(account.page);await p.goto(gate+'/oauth2/sign_out');assert(!(await c.cookies(desk)).some(v=>v.name==='_p0v3_edge'));
+ await p.goto(desk+'/login');await p.locator('#username').waitFor();assert.equal(new URL(p.url()).origin,issuer);
+ return {subject:account.subject,member:localUser('owner'),warmCallback:true,nativeLoginRefused:refused.status,reprompt:true};
+}
+module.exports={actor,finish,localUser};

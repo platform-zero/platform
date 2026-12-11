@@ -1,0 +1,540 @@
+{
+  "schemaVersion": 1,
+  "status": "upstream-candidates-not-qualified",
+  "observedAt": "2026-12-11",
+  "images": [
+    {
+      "product": "caddy",
+      "reference": "docker.io/library/caddy:2.11.9",
+      "source": "https://github.com/caddyserver/caddy/releases/tag/v2.11.9",
+      "pinnedImage": "docker.io/library/caddy@sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424",
+      "imageId": "5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c",
+      "repoDigests": [
+        "docker.io/library/caddy@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7",
+        "docker.io/library/caddy@sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424"
+      ],
+      "selectedManifestDigest": "sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "crowdsec",
+      "reference": "docker.io/crowdsecurity/crowdsec:v1.8.3",
+      "source": "https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3",
+      "pinnedImage": "docker.io/crowdsecurity/crowdsec@sha256:e89986940647f740f7ffd617e2d46d1a4032538bd1a9b3c24c94efb750093bda",
+      "imageId": "e5b8cd70e21dba1e241caeeed83ad57041995e60501f996e83fd6af44ea5a1e9",
+      "repoDigests": [
+        "docker.io/crowdsecurity/crowdsec@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42",
+        "docker.io/crowdsecurity/crowdsec@sha256:e89986940647f740f7ffd617e2d46d1a4032538bd1a9b3c24c94efb750093bda"
+      ],
+      "selectedManifestDigest": "sha256:e89986940647f740f7ffd617e2d46d1a4032538bd1a9b3c24c94efb750093bda",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "donetick",
+      "reference": "docker.io/donetick/donetick:v0.1.91",
+      "source": "https://github.com/donetick/donetick/releases/tag/v0.1.91",
+      "pinnedImage": "docker.io/donetick/donetick@sha256:e1a14fc91c25b218c68e28d553895f55f24b2ac7e35dc08329e95f39c77a7534",
+      "imageId": "a5112e53184069375063dfd6ff6dabf063114c329a6f80e855501007a42603d7",
+      "repoDigests": [
+        "docker.io/donetick/donetick@sha256:2a9bc9ef5e874d74351b8711d2950bb4cd7df83ab24cf6cbab5f97b1450a5673",
+        "docker.io/donetick/donetick@sha256:e1a14fc91c25b218c68e28d553895f55f24b2ac7e35dc08329e95f39c77a7534"
+      ],
+      "selectedManifestDigest": "sha256:e1a14fc91c25b218c68e28d553895f55f24b2ac7e35dc08329e95f39c77a7534",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "element",
+      "reference": "docker.io/vectorim/element-web:v1.12.36",
+      "source": "https://github.com/element-hq/element-web/releases/tag/v1.12.36",
+      "pinnedImage": "docker.io/vectorim/element-web@sha256:7973415f60498159b0d8ff5cd6ee6d5cf758b18d97eb6562d410f5eb6aab8ba2",
+      "imageId": "db2bc5911addcb8a23575e7f6a4556423abde1aaec347346a952185a4d5edd3a",
+      "repoDigests": [
+        "docker.io/vectorim/element-web@sha256:7973415f60498159b0d8ff5cd6ee6d5cf758b18d97eb6562d410f5eb6aab8ba2",
+        "docker.io/vectorim/element-web@sha256:8812792403c7b9f94c0cd433bd2eb8dd9f1eb8a7908261aece71c1d5e2540561"
+      ],
+      "selectedManifestDigest": "sha256:7973415f60498159b0d8ff5cd6ee6d5cf758b18d97eb6562d410f5eb6aab8ba2",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "erpnext",
+      "reference": "docker.io/frappe/erpnext:v16.63.0",
+      "source": "https://github.com/frappe/erpnext/releases/tag/v16.63.0",
+      "pinnedImage": "docker.io/frappe/erpnext@sha256:b44e7281ad29d608199923f7bfdb3667e361ee741641d0d4f55193462164b329",
+      "imageId": "f86b255a903e6936dca15b7c87e5442a36556f366a66c322a177ae28b1cc87bc",
+      "repoDigests": [
+        "docker.io/frappe/erpnext@sha256:6de1c47a36f474f626911c0a96cc0a55dbf45eeef2900f41f587bae073025452",
+        "docker.io/frappe/erpnext@sha256:b44e7281ad29d608199923f7bfdb3667e361ee741641d0d4f55193462164b329"
+      ],
+      "selectedManifestDigest": "sha256:b44e7281ad29d608199923f7bfdb3667e361ee741641d0d4f55193462164b329",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "firefly-iii",
+      "reference": "docker.io/fireflyiii/core:version-6.7.17",
+      "source": "https://github.com/firefly-iii/firefly-iii/releases/tag/v6.7.17",
+      "pinnedImage": "docker.io/fireflyiii/core@sha256:784b7dadc1fb04cfb29f130c5590dfe6dd38274b0f819efc9d8e2512b9fe79ae",
+      "imageId": "8cdf5e2978288ffba64ad076d76c805eb37bd269ff07304e5702c38112ff8976",
+      "repoDigests": [
+        "docker.io/fireflyiii/core@sha256:784b7dadc1fb04cfb29f130c5590dfe6dd38274b0f819efc9d8e2512b9fe79ae",
+        "docker.io/fireflyiii/core@sha256:a779d12146e5fdbaa86e6a29aa1cec07b441252fc957c2dd18bb7be3c4b4e75d"
+      ],
+      "selectedManifestDigest": "sha256:784b7dadc1fb04cfb29f130c5590dfe6dd38274b0f819efc9d8e2512b9fe79ae",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "firefly-importer",
+      "reference": "docker.io/fireflyiii/data-importer:version-2.3.12",
+      "source": "https://github.com/firefly-iii/data-importer/releases/tag/v2.3.12",
+      "pinnedImage": "docker.io/fireflyiii/data-importer@sha256:ac7e3a7c7f904bde3d4af6f88c3d30a8a23c27febcdba1321dece2b282c1003f",
+      "imageId": "a9538afea13019071d16a4ad0f1f12c22f0870410fecee201e3b474f1ad6db2e",
+      "repoDigests": [
+        "docker.io/fireflyiii/data-importer@sha256:a63769142257d4a49b6f94e8bd283e836dbc91c5b5d7847b67b1166d7f815da7",
+        "docker.io/fireflyiii/data-importer@sha256:ac7e3a7c7f904bde3d4af6f88c3d30a8a23c27febcdba1321dece2b282c1003f"
+      ],
+      "selectedManifestDigest": "sha256:ac7e3a7c7f904bde3d4af6f88c3d30a8a23c27febcdba1321dece2b282c1003f",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "forgejo",
+      "reference": "codeberg.org/forgejo/forgejo:17.0.3",
+      "source": "https://codeberg.org/forgejo/forgejo",
+      "pinnedImage": "codeberg.org/forgejo/forgejo@sha256:806c95baf6082cf828c64ac62798da5711b2d386eae7f363d5f8702efb246e97",
+      "imageId": "7a92ec7e8cb87d0320374f03f3f451660882be70568d2996e80f7e79607e3958",
+      "repoDigests": [
+        "codeberg.org/forgejo/forgejo@sha256:7bf5cf75fd7041545a81f44581a2cc4683d8ecd71e9600c95cdc9294185306b8",
+        "codeberg.org/forgejo/forgejo@sha256:806c95baf6082cf828c64ac62798da5711b2d386eae7f363d5f8702efb246e97"
+      ],
+      "selectedManifestDigest": "sha256:806c95baf6082cf828c64ac62798da5711b2d386eae7f363d5f8702efb246e97",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "grafana",
+      "reference": "docker.io/grafana/grafana:13.4.0",
+      "source": "https://github.com/grafana/grafana/releases/tag/v13.4.0",
+      "pinnedImage": "docker.io/grafana/grafana@sha256:39ea0b320e028714b493a24fe8b3fc6223bbced72c3af22016fa485e74c0d2f5",
+      "imageId": "3b3c2137b369800528bd8085ff938dc16c7f7e1966c005bdc67e6cfa09a1ba2f",
+      "repoDigests": [
+        "docker.io/grafana/grafana@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2",
+        "docker.io/grafana/grafana@sha256:39ea0b320e028714b493a24fe8b3fc6223bbced72c3af22016fa485e74c0d2f5"
+      ],
+      "selectedManifestDigest": "sha256:39ea0b320e028714b493a24fe8b3fc6223bbced72c3af22016fa485e74c0d2f5",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "homeassistant",
+      "reference": "ghcr.io/home-assistant/home-assistant:2026.12.2",
+      "source": "https://github.com/home-assistant/core/releases/tag/2026.12.2",
+      "pinnedImage": "ghcr.io/home-assistant/home-assistant@sha256:43ce996bc9aa97a742da4b48b864875d2c8254cf2ff5836abbcb091ed9e629ac",
+      "imageId": "ea981d825de73513d5494fdd4e898ccfdea90532c4d0dff6963b3d095c9d76d4",
+      "repoDigests": [
+        "ghcr.io/home-assistant/home-assistant@sha256:03c0f60f78b6957be16883a996aca11ba3b8bb9cdde4110e6f926a85cdcb2c6d",
+        "ghcr.io/home-assistant/home-assistant@sha256:43ce996bc9aa97a742da4b48b864875d2c8254cf2ff5836abbcb091ed9e629ac"
+      ],
+      "selectedManifestDigest": "sha256:43ce996bc9aa97a742da4b48b864875d2c8254cf2ff5836abbcb091ed9e629ac",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "jellyfin",
+      "reference": "docker.io/jellyfin/jellyfin:12.4",
+      "source": "https://docker.io/jellyfin/jellyfin",
+      "pinnedImage": "docker.io/jellyfin/jellyfin@sha256:7da5184caa38c553f219f6772476540081f392a68049e2b68c923f6daf877f8e",
+      "imageId": "995797bf87597b4247190e0034827f7887b34e75a4f603374591eab4f44172cb",
+      "repoDigests": [
+        "docker.io/jellyfin/jellyfin@sha256:7da5184caa38c553f219f6772476540081f392a68049e2b68c923f6daf877f8e",
+        "docker.io/jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
+      ],
+      "selectedManifestDigest": "sha256:7da5184caa38c553f219f6772476540081f392a68049e2b68c923f6daf877f8e",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "jupyter-notebook",
+      "reference": "quay.io/jupyter/base-notebook:hub-6.2.0",
+      "source": "https://quay.io/jupyter/base-notebook",
+      "pinnedImage": "quay.io/jupyter/base-notebook@sha256:2390fdd5429b1c83f8bbe9de59e4625233fee2d26a761acd5905f11711888359",
+      "imageId": "b36d40a040d89359a41ab5f7dc4a4a910c1b3bbf16c52310d762949a1cbcf919",
+      "repoDigests": [
+        "quay.io/jupyter/base-notebook@sha256:2390fdd5429b1c83f8bbe9de59e4625233fee2d26a761acd5905f11711888359",
+        "quay.io/jupyter/base-notebook@sha256:c7aa1ec2d1bef2f04bbd421a2e0430aeda5ba53763a4a63e9cd225ea94e37a9f"
+      ],
+      "selectedManifestDigest": "sha256:2390fdd5429b1c83f8bbe9de59e4625233fee2d26a761acd5905f11711888359",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "jupyterhub",
+      "reference": "quay.io/jupyterhub/jupyterhub:6.2.0",
+      "source": "https://quay.io/jupyterhub/jupyterhub",
+      "pinnedImage": "quay.io/jupyterhub/jupyterhub@sha256:fc57a3ce31f9473073091b0cc36420e346b2753d7b88915667d51cced117f001",
+      "imageId": "335da53d10009135728eea5eb3ca8be803fd64a8f9f3599f8f98cd88e268b48a",
+      "repoDigests": [
+        "quay.io/jupyterhub/jupyterhub@sha256:8f00b5a6ad4b6ab07c071ef361157e628944d171fc009ea822288b9fbd8ef687",
+        "quay.io/jupyterhub/jupyterhub@sha256:fc57a3ce31f9473073091b0cc36420e346b2753d7b88915667d51cced117f001"
+      ],
+      "selectedManifestDigest": "sha256:fc57a3ce31f9473073091b0cc36420e346b2753d7b88915667d51cced117f001",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "keycloak-upstream",
+      "reference": "quay.io/keycloak/keycloak:26.8.2",
+      "source": "https://github.com/keycloak/keycloak/releases/tag/26.8.2",
+      "pinnedImage": "quay.io/keycloak/keycloak@sha256:410dba713cf9941eb26caf66ab3e382d7a5600b478906f476345503432cfaa51",
+      "imageId": "606f606a94c0183c056f491c1c29c14295d5d852fc83160d5f86df39c8594971",
+      "repoDigests": [
+        "quay.io/keycloak/keycloak@sha256:410dba713cf9941eb26caf66ab3e382d7a5600b478906f476345503432cfaa51",
+        "quay.io/keycloak/keycloak@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43"
+      ],
+      "selectedManifestDigest": "sha256:410dba713cf9941eb26caf66ab3e382d7a5600b478906f476345503432cfaa51",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "kopia",
+      "reference": "docker.io/kopia/kopia:0.23.1",
+      "source": "https://github.com/kopia/kopia/releases/tag/v0.23.1",
+      "pinnedImage": "docker.io/kopia/kopia@sha256:83d8bc7bce313dd8b2c17771b5f3f804e18e79ad7d7cc6bc994ff5872374794d",
+      "imageId": "3033ab0726ec64ff091d7f584f52987390e59eb7d30ca16bd36fcdc34c58ad96",
+      "repoDigests": [
+        "docker.io/kopia/kopia@sha256:83d8bc7bce313dd8b2c17771b5f3f804e18e79ad7d7cc6bc994ff5872374794d",
+        "docker.io/kopia/kopia@sha256:89fd95ee2942880ca00eae964266958a394421ddbdf69bca62e38afc55f5900e"
+      ],
+      "selectedManifestDigest": "sha256:83d8bc7bce313dd8b2c17771b5f3f804e18e79ad7d7cc6bc994ff5872374794d",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "livekit",
+      "reference": "docker.io/livekit/livekit-server:v1.14.0",
+      "source": "https://github.com/livekit/livekit/releases/tag/v1.14.0",
+      "pinnedImage": "docker.io/livekit/livekit-server@sha256:a16dd01fd0545684959441ffb55a53f8ab47e38fce8bf24736e2a9465e72d52c",
+      "imageId": "c172614f81839a5edd5e9aa94d7c826fa0a9f46e301f931c98a0c6f557ea32c1",
+      "repoDigests": [
+        "docker.io/livekit/livekit-server@sha256:a16dd01fd0545684959441ffb55a53f8ab47e38fce8bf24736e2a9465e72d52c",
+        "docker.io/livekit/livekit-server@sha256:b0d5e14b41154c43a4b0128f58f82be2aa2ed1eaddbc4bb9aec2913b4fc23df2"
+      ],
+      "selectedManifestDigest": "sha256:a16dd01fd0545684959441ffb55a53f8ab47e38fce8bf24736e2a9465e72d52c",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "mariadb",
+      "reference": "docker.io/library/mariadb:12.3.4-noble",
+      "source": "https://docker.io/library/mariadb",
+      "pinnedImage": "docker.io/library/mariadb@sha256:c4186ae3f2e420e9e378fdea6b641a17f353174bfc2f13317bb8c2adcc3164e5",
+      "imageId": "95efc8020f1112d18d3bc32367d7c49b137d565932d9016edf8082d7d860de0a",
+      "repoDigests": [
+        "docker.io/library/mariadb@sha256:627879448e584e4483ca080e2278c504e222324a745185b4e313a4e9a5ae3bba",
+        "docker.io/library/mariadb@sha256:c4186ae3f2e420e9e378fdea6b641a17f353174bfc2f13317bb8c2adcc3164e5"
+      ],
+      "selectedManifestDigest": "sha256:c4186ae3f2e420e9e378fdea6b641a17f353174bfc2f13317bb8c2adcc3164e5",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "mastodon",
+      "reference": "ghcr.io/mastodon/mastodon:v5.0.1",
+      "source": "https://github.com/mastodon/mastodon/releases/tag/v5.0.1",
+      "pinnedImage": "ghcr.io/mastodon/mastodon@sha256:645998ff36f073dae35ac876816897bb3e0c2b4af5341a0e94a91a67be31dae0",
+      "imageId": "d19245006a8797489a87d2b8f6170d2eab751876da765499a751cbfe1a2f0755",
+      "repoDigests": [
+        "ghcr.io/mastodon/mastodon@sha256:2e0ed71321396391fe80e64d82aac38e83ab731a5c2408d8465c1bde5f2f0119",
+        "ghcr.io/mastodon/mastodon@sha256:645998ff36f073dae35ac876816897bb3e0c2b4af5341a0e94a91a67be31dae0"
+      ],
+      "selectedManifestDigest": "sha256:645998ff36f073dae35ac876816897bb3e0c2b4af5341a0e94a91a67be31dae0",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "mastodon-streaming",
+      "reference": "ghcr.io/mastodon/mastodon-streaming:v5.0.1",
+      "source": "https://github.com/mastodon/mastodon/releases/tag/v5.0.1",
+      "pinnedImage": "ghcr.io/mastodon/mastodon-streaming@sha256:4abadc2d0bd64dee7e6aefa00747f7655a9719a7a2ad91e14eeaae13b7623cf5",
+      "imageId": "02958cfffe3e3abee7c829ec8b85c6990b3b5d6e61452fe7edcaec1445ffcfdf",
+      "repoDigests": [
+        "ghcr.io/mastodon/mastodon-streaming@sha256:4abadc2d0bd64dee7e6aefa00747f7655a9719a7a2ad91e14eeaae13b7623cf5",
+        "ghcr.io/mastodon/mastodon-streaming@sha256:4ee8f1712231d2d84a720684d5656c4e536e18283fcfc4c775d5c17ac26a5bd5"
+      ],
+      "selectedManifestDigest": "sha256:4abadc2d0bd64dee7e6aefa00747f7655a9719a7a2ad91e14eeaae13b7623cf5",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "matrix-authentication-service",
+      "reference": "ghcr.io/element-hq/matrix-authentication-service:1.31.0",
+      "source": "https://github.com/element-hq/matrix-authentication-service/releases/tag/v1.31.0",
+      "pinnedImage": "ghcr.io/element-hq/matrix-authentication-service@sha256:9c6e84d2fedc60c51602a6b3c600b8b9d7162883da1df8cb8f1475a521a9cf4b",
+      "imageId": "4b47185f3ad443fbaf1fdec4cae20c901b0ab33ec101f906e9d03f790cd6514d",
+      "repoDigests": [
+        "ghcr.io/element-hq/matrix-authentication-service@sha256:6010a05083a0a05458acbd534a55d040e73a3ea181a2c2f0b1c1abc7a2c37469",
+        "ghcr.io/element-hq/matrix-authentication-service@sha256:9c6e84d2fedc60c51602a6b3c600b8b9d7162883da1df8cb8f1475a521a9cf4b"
+      ],
+      "selectedManifestDigest": "sha256:9c6e84d2fedc60c51602a6b3c600b8b9d7162883da1df8cb8f1475a521a9cf4b",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "matrix-rtc-authorizer",
+      "reference": "ghcr.io/element-hq/lk-jwt-service:0.11.0",
+      "source": "https://github.com/element-hq/lk-jwt-service/releases/tag/v0.11.0",
+      "pinnedImage": "ghcr.io/element-hq/lk-jwt-service@sha256:ad00da4396e3fe43d7ba6f68940727ac99591ef31ee1adf9c3a0d6a04ef2e357",
+      "imageId": "f188987fcfc88d9060607d475da248fc96c152d6d1873f253840b6e54d43af16",
+      "repoDigests": [
+        "ghcr.io/element-hq/lk-jwt-service@sha256:72fe4465669c0cd5ebd2ade5466f6d03737543b370fc9978c80088009765f037",
+        "ghcr.io/element-hq/lk-jwt-service@sha256:ad00da4396e3fe43d7ba6f68940727ac99591ef31ee1adf9c3a0d6a04ef2e357"
+      ],
+      "selectedManifestDigest": "sha256:ad00da4396e3fe43d7ba6f68940727ac99591ef31ee1adf9c3a0d6a04ef2e357",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "memcached",
+      "reference": "docker.io/library/memcached:1.6.46-alpine",
+      "source": "https://docker.io/library/memcached",
+      "pinnedImage": "docker.io/library/memcached@sha256:4c944bcaa0bb9b3462be90c840be51e2beba0c92a3626b251d2a1c263540f3a2",
+      "imageId": "b5e2b303c95df149c7e231b2c6d1cc40f75a59c7b419dfda2cdcec84d29ee34b",
+      "repoDigests": [
+        "docker.io/library/memcached@sha256:4c944bcaa0bb9b3462be90c840be51e2beba0c92a3626b251d2a1c263540f3a2",
+        "docker.io/library/memcached@sha256:9924dbe5afe16c70bec5e61ff080891a2d7717c4b8ff0326982d0c3639dfd673"
+      ],
+      "selectedManifestDigest": "sha256:4c944bcaa0bb9b3462be90c840be51e2beba0c92a3626b251d2a1c263540f3a2",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "node-exporter",
+      "reference": "quay.io/prometheus/node-exporter:v1.13.1",
+      "source": "https://github.com/prometheus/node_exporter/releases/tag/v1.13.1",
+      "pinnedImage": "quay.io/prometheus/node-exporter@sha256:f99f6e8dcad00fb95ff9fe81ceb1e6442fd9b4180f177da02e8437c845d570eb",
+      "imageId": "03c2e491248dc920f130c074c75c2aa7509ec36b82012b61fcf7636d664fafc8",
+      "repoDigests": [
+        "quay.io/prometheus/node-exporter@sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7",
+        "quay.io/prometheus/node-exporter@sha256:f99f6e8dcad00fb95ff9fe81ceb1e6442fd9b4180f177da02e8437c845d570eb"
+      ],
+      "selectedManifestDigest": "sha256:f99f6e8dcad00fb95ff9fe81ceb1e6442fd9b4180f177da02e8437c845d570eb",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "onlyoffice",
+      "reference": "docker.io/onlyoffice/documentserver:10.0.0",
+      "source": "https://github.com/ONLYOFFICE/DocumentServer/releases/tag/v10.0.0",
+      "pinnedImage": "docker.io/onlyoffice/documentserver@sha256:bff1a9fd46f2b79ada776fd0447c3fccf66cbf44c1996ec9316efa8ac4ee3fd5",
+      "imageId": "82ba611d7112e642a06c900d6a6ba652f852a21db90ba6524516ed85ebdf655d",
+      "repoDigests": [
+        "docker.io/onlyoffice/documentserver@sha256:bff1a9fd46f2b79ada776fd0447c3fccf66cbf44c1996ec9316efa8ac4ee3fd5",
+        "docker.io/onlyoffice/documentserver@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3"
+      ],
+      "selectedManifestDigest": "sha256:bff1a9fd46f2b79ada776fd0447c3fccf66cbf44c1996ec9316efa8ac4ee3fd5",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "openbao",
+      "reference": "quay.io/openbao/openbao:2.7.3",
+      "source": "https://quay.io/openbao/openbao",
+      "pinnedImage": "quay.io/openbao/openbao@sha256:b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b",
+      "imageId": "2c755623159d92d5249a3553583ac48c3ebf53e2f4bf0c887384ae8c940df83e",
+      "repoDigests": [
+        "quay.io/openbao/openbao@sha256:b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b",
+        "quay.io/openbao/openbao@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9"
+      ],
+      "selectedManifestDigest": "sha256:b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "opensearch",
+      "reference": "docker.io/opensearchproject/opensearch:3.10.1",
+      "source": "https://github.com/opensearch-project/OpenSearch/releases/tag/3.10.1",
+      "pinnedImage": "docker.io/opensearchproject/opensearch@sha256:dcf11d06d266474b17529d0357d137f7a5823695f5f44c51ba203b40ff5a8edb",
+      "imageId": "e4a2c787ea4683935fda54b05239ad4d768c8c9ccb0293d40a9ae15b8a8ee28d",
+      "repoDigests": [
+        "docker.io/opensearchproject/opensearch@sha256:02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464",
+        "docker.io/opensearchproject/opensearch@sha256:dcf11d06d266474b17529d0357d137f7a5823695f5f44c51ba203b40ff5a8edb"
+      ],
+      "selectedManifestDigest": "sha256:dcf11d06d266474b17529d0357d137f7a5823695f5f44c51ba203b40ff5a8edb",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "planka",
+      "reference": "ghcr.io/plankanban/planka:2.3.1",
+      "source": "https://github.com/plankanban/planka/releases/tag/v2.3.1",
+      "pinnedImage": "ghcr.io/plankanban/planka@sha256:919177a4e4bb1ba08dc7b626cd8d3fc7187c1e77e0d3eb185c3d9b626f4dacf5",
+      "imageId": "ec2d3953ee52b1d0f5c48025b34812b44ac5c17d1632d585035fd54c66a86068",
+      "repoDigests": [
+        "ghcr.io/plankanban/planka@sha256:919177a4e4bb1ba08dc7b626cd8d3fc7187c1e77e0d3eb185c3d9b626f4dacf5",
+        "ghcr.io/plankanban/planka@sha256:f767ab97b878265ea1fff826867718d6ffa95dac04cd979fb5db82489806fb51"
+      ],
+      "selectedManifestDigest": "sha256:919177a4e4bb1ba08dc7b626cd8d3fc7187c1e77e0d3eb185c3d9b626f4dacf5",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "postgres-timescale",
+      "reference": "docker.io/timescale/timescaledb:2.32.3-pg17",
+      "source": "https://github.com/timescale/timescaledb/releases/tag/2.32.3",
+      "pinnedImage": "docker.io/timescale/timescaledb@sha256:aee264f7b82e73f35e6bb2cde351598a94eb0b549b5ee5aeb9ad48c85a547c27",
+      "imageId": "bf4c21240a30686229be07310390f35c2ce5141f1192e49ebffaa4cc75f7ef2b",
+      "repoDigests": [
+        "docker.io/timescale/timescaledb@sha256:5e9d87b4a007faff6d15c1c9cef8dfecdb7a178a5dcc5cc01aac942504c97764",
+        "docker.io/timescale/timescaledb@sha256:aee264f7b82e73f35e6bb2cde351598a94eb0b549b5ee5aeb9ad48c85a547c27"
+      ],
+      "selectedManifestDigest": "sha256:aee264f7b82e73f35e6bb2cde351598a94eb0b549b5ee5aeb9ad48c85a547c27",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "postgres-upstream",
+      "reference": "docker.io/library/postgres:17.12-bookworm",
+      "source": "https://www.postgresql.org/docs/release/17.12/",
+      "pinnedImage": "docker.io/library/postgres@sha256:c7a16500f728a9c09731e772f228ee7a29615585e8019772f05b620522f62d03",
+      "imageId": "850a2f036953dbe09006295666ee46737e4a15f9ede370bf3bf5718ec0a9e087",
+      "repoDigests": [
+        "docker.io/library/postgres@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7",
+        "docker.io/library/postgres@sha256:c7a16500f728a9c09731e772f228ee7a29615585e8019772f05b620522f62d03"
+      ],
+      "selectedManifestDigest": "sha256:c7a16500f728a9c09731e772f228ee7a29615585e8019772f05b620522f62d03",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "prometheus",
+      "reference": "quay.io/prometheus/prometheus:v3.17.0",
+      "source": "https://github.com/prometheus/prometheus/releases/tag/v3.17.0",
+      "pinnedImage": "quay.io/prometheus/prometheus@sha256:d186bac2228c7c13e8e5f882c19239eaea083061282dc8e9586450fcea049bc9",
+      "imageId": "6b80d1bfeb2301fb093d7ee42e312d017322b7b784b0c563a8e3850cd1227cba",
+      "repoDigests": [
+        "quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438",
+        "quay.io/prometheus/prometheus@sha256:d186bac2228c7c13e8e5f882c19239eaea083061282dc8e9586450fcea049bc9"
+      ],
+      "selectedManifestDigest": "sha256:d186bac2228c7c13e8e5f882c19239eaea083061282dc8e9586450fcea049bc9",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "qbittorrent",
+      "reference": "lscr.io/linuxserver/qbittorrent:5.3.1_v2.1.3-ls492",
+      "source": "https://github.com/linuxserver/docker-qbittorrent/releases/tag/5.3.1_v2.1.3-ls492",
+      "pinnedImage": "lscr.io/linuxserver/qbittorrent@sha256:8adaa8513c5cc89f040a8615ad86803e8ae996e54bfe14adff0179728d7f2d5c",
+      "imageId": "70d91e4c4091e84b1100b762bbb4d3a466446fed7ee10fe400317f84bf2fcf76",
+      "repoDigests": [
+        "lscr.io/linuxserver/qbittorrent@sha256:8adaa8513c5cc89f040a8615ad86803e8ae996e54bfe14adff0179728d7f2d5c",
+        "lscr.io/linuxserver/qbittorrent@sha256:d8a89f6696f87d5c8490cdea6c18ce997841dd86444920c17989eb4faddd345a"
+      ],
+      "selectedManifestDigest": "sha256:8adaa8513c5cc89f040a8615ad86803e8ae996e54bfe14adff0179728d7f2d5c",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "seafile",
+      "reference": "docker.io/seafileltd/seafile-mc:14.0.12",
+      "source": "https://docker.io/seafileltd/seafile-mc",
+      "pinnedImage": "docker.io/seafileltd/seafile-mc@sha256:3ef29b6743c8fda54725e12cbc5cc003d88c6d16e0bd6c937a708ae0f9c49a32",
+      "imageId": "15c3d28251d6b8a27759d564d7fb238d1d707df0fa9e3944f5b5ef86eead1f58",
+      "repoDigests": [
+        "docker.io/seafileltd/seafile-mc@sha256:3ef29b6743c8fda54725e12cbc5cc003d88c6d16e0bd6c937a708ae0f9c49a32",
+        "docker.io/seafileltd/seafile-mc@sha256:5d3d6609812ea2341a133507e4ab05227eb0f453aff3a4a2e3ff34ae50d90e24"
+      ],
+      "selectedManifestDigest": "sha256:3ef29b6743c8fda54725e12cbc5cc003d88c6d16e0bd6c937a708ae0f9c49a32",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "searxng",
+      "reference": "docker.io/searxng/searxng:2026.12.11-810901eb5",
+      "source": "https://docker.io/searxng/searxng",
+      "pinnedImage": "docker.io/searxng/searxng@sha256:eb77135f06a2af8b586fd3eecc476bf24e91b337b39624bff4dc4b93bd95c09f",
+      "imageId": "26161522efdca36bf53fc16bacc1cfa123ff87b25295bc0b5461f71eda7ebf45",
+      "repoDigests": [
+        "docker.io/searxng/searxng@sha256:67af0a37a3c4e391971a4926940070a1716b28100922ca4275e759d650391c9e",
+        "docker.io/searxng/searxng@sha256:eb77135f06a2af8b586fd3eecc476bf24e91b337b39624bff4dc4b93bd95c09f"
+      ],
+      "selectedManifestDigest": "sha256:eb77135f06a2af8b586fd3eecc476bf24e91b337b39624bff4dc4b93bd95c09f",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "sogo",
+      "reference": "ghcr.io/sonroyaalmerol/docker-sogo:5.12.14-1",
+      "source": "https://github.com/sonroyaalmerol/docker-sogo/releases/tag/5.12.14-1",
+      "pinnedImage": "ghcr.io/sonroyaalmerol/docker-sogo@sha256:f0032a8621b034304eb3db2641a37bf16881553892e4d0e41e8304b6ba09b12d",
+      "imageId": "168c74a1e48ce0dfba2dd3fbcba1e6b747cbde5e1be0b34dfe909a4c20a94c4c",
+      "repoDigests": [
+        "ghcr.io/sonroyaalmerol/docker-sogo@sha256:6c915bbb41250e0a9ce405f66573a87e1ba3d5f80f8aa5457b6638ecdba77953",
+        "ghcr.io/sonroyaalmerol/docker-sogo@sha256:f0032a8621b034304eb3db2641a37bf16881553892e4d0e41e8304b6ba09b12d"
+      ],
+      "selectedManifestDigest": "sha256:f0032a8621b034304eb3db2641a37bf16881553892e4d0e41e8304b6ba09b12d",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "stalwart-upstream",
+      "reference": "ghcr.io/stalwartlabs/stalwart:v1.2.4",
+      "source": "https://github.com/stalwartlabs/stalwart/releases/tag/v1.2.4",
+      "pinnedImage": "ghcr.io/stalwartlabs/stalwart@sha256:fb44003729eb3ad02dec53daff67b33aecb5c9b808d8595a8880ec66a0b8bb5d",
+      "imageId": "638b8ee5413d7489f01f9a339a9ebad2584e748c42ecb2664e209c84c6dd7f7c",
+      "repoDigests": [
+        "ghcr.io/stalwartlabs/stalwart@sha256:df7bab393cf4cf35c66358cec777d8329049b523ec0a3846f79741f9136b4518",
+        "ghcr.io/stalwartlabs/stalwart@sha256:fb44003729eb3ad02dec53daff67b33aecb5c9b808d8595a8880ec66a0b8bb5d"
+      ],
+      "selectedManifestDigest": "sha256:fb44003729eb3ad02dec53daff67b33aecb5c9b808d8595a8880ec66a0b8bb5d",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "synapse",
+      "reference": "ghcr.io/element-hq/synapse:v1.167.0",
+      "source": "https://github.com/element-hq/synapse/releases/tag/v1.167.0",
+      "pinnedImage": "ghcr.io/element-hq/synapse@sha256:d332c62eb7f2f10f6d3e895cb4e51773acd6fec26ce1bca226cc17babde62523",
+      "imageId": "57e57fa22e7c36558e5819d203ff6cf1a2f3dcf149dfe067dfa5f24002a18f2b",
+      "repoDigests": [
+        "ghcr.io/element-hq/synapse@sha256:d332c62eb7f2f10f6d3e895cb4e51773acd6fec26ce1bca226cc17babde62523",
+        "ghcr.io/element-hq/synapse@sha256:f71842bcef5d2b5e233944500f60ac1e11220425dccb125f8e1212ec25e3138a"
+      ],
+      "selectedManifestDigest": "sha256:d332c62eb7f2f10f6d3e895cb4e51773acd6fec26ce1bca226cc17babde62523",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "valkey",
+      "reference": "docker.io/valkey/valkey:9.2.2-alpine",
+      "source": "https://github.com/valkey-io/valkey/releases/tag/9.2.2",
+      "pinnedImage": "docker.io/valkey/valkey@sha256:f5b61579b758a1fbaba19e06b7d75159a3ef280a7a856d3018aa11fab34447eb",
+      "imageId": "49f05e9f9c266a353089ba55ebf9c199d7eebfbb80f0d2926f70ed59763ed4e3",
+      "repoDigests": [
+        "docker.io/valkey/valkey@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a",
+        "docker.io/valkey/valkey@sha256:f5b61579b758a1fbaba19e06b7d75159a3ef280a7a856d3018aa11fab34447eb"
+      ],
+      "selectedManifestDigest": "sha256:f5b61579b758a1fbaba19e06b7d75159a3ef280a7a856d3018aa11fab34447eb",
+      "os": "linux",
+      "architecture": "amd64"
+    },
+    {
+      "product": "wikijs",
+      "reference": "ghcr.io/requarks/wiki:3.9.0",
+      "source": "https://github.com/requarks/wiki/releases/tag/3.9.0",
+      "pinnedImage": "ghcr.io/requarks/wiki@sha256:3919984ce06c6d124da5bda510fdffaeffef52db8b13c9e599f0125531166b8f",
+      "imageId": "62b2fc07e984027e10c7e5407148f52ebc2b95e59743291096ed356aa98ca1ff",
+      "repoDigests": [
+        "ghcr.io/requarks/wiki@sha256:3919984ce06c6d124da5bda510fdffaeffef52db8b13c9e599f0125531166b8f",
+        "ghcr.io/requarks/wiki@sha256:ca6cea034c6bbdc17b6bfd10f0a382894c01d4348155069ff581bd3de42e5068"
+      ],
+      "selectedManifestDigest": "sha256:3919984ce06c6d124da5bda510fdffaeffef52db8b13c9e599f0125531166b8f",
+      "os": "linux",
+      "architecture": "amd64"
+    }
+  ],
+  "scope": "Public upstream inputs for the selected Debian qualification profiles; raw inputs are not prebuilt local derivatives."
+}

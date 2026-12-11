@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-QBITTORRENT1 || $line1 == P0-COMMISSION-ERP1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SEAFILENATIVE1 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-SEARCH1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-FORGEJOSSO1 || $line1 == P0-COMMISSION-HOMESSO1 || $line1 == P0-COMMISSION-MEDIASSO1 || $line1 == P0-COMMISSION-WIKINATIVE1 || $line1 == P0-COMMISSION-PLANKASSO1 || $line1 == P0-COMMISSION-SOCIALSSO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-SOGOSSO1 || $line1 == P0-COMMISSION-LOCALMAIL1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-HUBNATIVE1 || $line1 == P0-COMMISSION-HUBSSO1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 || $line1 == P0-COMMISSION-QBITTORRENT1 || $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-FINANCE1 || $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 || $line1 == P0-COMMISSION-ERPNATIVE1 || $line1 == P0-COMMISSION-FINANCENATIVE1 || $line1 == P0-COMMISSION-FINANCESSO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -32,19 +32,36 @@ validate() {
     [[ ${#email} -le 128 && $email =~ ^[a-z][a-z0-9]*([.-][a-z0-9]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$ ]] || fail 'invalid owner email address'
     case $line4 in qbittorrent=accept-notice) legal=true;; qbittorrent=not-accepted) legal=false;; *) fail 'invalid qBittorrent notice decision';; esac
     # An opt-in is a versioned field, never inferred from an address or notice text.
-    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off
-    forgejo_roster=off; sogo_roster=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off; grafana_roster=off; qbt_fixture=off; erp_roster=off
-    if [[ $line1 == P0-COMMISSION-SOGO1 ]]; then
+    terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off; search_roster=off; finance_roster=off; chore_roster=off
+    hub_native=off; board_sso=off; social_sso=off; media_sso=off; home_sso=off; forgejo_sso=off; forgejo_roster=off; sogo_roster=off; sogo_sso=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off; grafana_roster=off; qbt_fixture=off; erp_roster=off
+    localmail=off; wiki_native=off
+    if [[ $line1 == P0-COMMISSION-WIKINATIVE1 ]]; then
+        [[ $(awk 'NR==5{print;exit}' "$1") == wiki-native-roster=two-members-plus-visitor ]] || fail 'invalid native wiki roster'
+        case $login in handbookalice|handbookbob|handbookvisitor) fail 'owner overlaps native wiki';; esac
+        if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed native wiki fields'; fi
+        wiki_native=enrolled; terms_start=6
+    elif [[ $line1 == P0-COMMISSION-LOCALMAIL1 ]]; then
+        [[ $(awk 'NR==5{print;exit}' "$1") == sogo=local-delivery ]] || fail 'missing local delivery choice'
+        case $login in alice|bob|outsider) fail 'site owner overlaps mail roster';; esac
+        case $email in alice@p0.home.arpa|bob@p0.home.arpa|outsider@p0.home.arpa) fail 'site address overlaps mail roster';; esac
+        if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed local mail fields'; fi
+        localmail=enrolled; terms_start=6
+    elif [[ $line1 == P0-COMMISSION-SOGO1 ]]; then
         [[ $(awk 'NR==5{print;exit}' "$1") == sogo=private-drafts && $login != groupwriter && $login != groupvisitor &&
             $email != groupwriter@p0.home.arpa && $email != groupvisitor@p0.home.arpa ]] || fail 'invalid SOGo disposable people choice'
         if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed SOGo commissioning fields'; fi
         sogo_roster=enrolled; terms_start=6
+    elif [[ $line1 == P0-COMMISSION-HUBNATIVE1 ]]; then
+        case $login in alice|bob|outsider) fail 'site owner overlaps Hub roster';; esac
+        [[ $(awk 'NR==5{print;exit}' "$1") == hub-roster=disposable-fixed-two-plus-unallocated ]] || fail 'missing native Hub roster choice'
+        if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)' >/dev/null; then fail 'mixed native Hub fields'; fi
+        hub_native=enrolled; hub_roster=enrolled; terms_start=6
     elif [[ $line1 == P0-COMMISSION-FORGEJO1 ]]; then
         case $login in fjowner|fjcollab|fjvisitor) fail 'site owner overlaps Forgejo roster';; esac
         [[ $(awk 'NR==5{print;exit}' "$1") == forgejo-roster=owner-collaborator-nonmember ]] || fail 'missing Forgejo roster choice'
         [[ ! $(awk 'NR==6{print;exit}' "$1") =~ ^([A-Za-z0-9-]+=|P0-COMMISSION-) ]] || fail 'mixed Forgejo profile fields'
         forgejo_roster=enrolled; terms_start=6
-    elif [[ $line1 != P0-COMMISSION-V1 ]]; then
+    elif [[ $line1 != P0-COMMISSION-V1 && $line1 != P0-COMMISSION-SEAFILENATIVE1 && $line1 != P0-COMMISSION-CHORENATIVE1 && $line1 != P0-COMMISSION-ERPNATIVE1 && $line1 != P0-COMMISSION-FINANCENATIVE1 && $line1 != P0-COMMISSION-GRAFANANATIVE1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
     fi
@@ -53,7 +70,46 @@ validate() {
         if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)' >/dev/null; then fail 'mixed qBittorrent commissioning fields'; fi
         qbt_fixture=temporary-private-original-v1; terms_start=7
     fi
-    if [[ $line1 == P0-COMMISSION-HUB1 ]]; then
+    if [[ $line1 == P0-COMMISSION-SOGOSSO1 ]]; then
+        case $(awk 'NR==6{print;exit}' "$1") in
+            sogo=private-drafts-oidc) sogo_sso=enrolled;;
+            sogo=local-delivery-oidc) sogo_sso=delivery;;
+            *) fail 'invalid SOGo SSO roster';;
+        esac
+        case $login in sogovisitor|sogoexcluded|sogoreader|groupwriter|groupvisitor|alice|bob|outsider) fail 'owner overlaps SOGo SSO roster';; esac
+        if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed SOGo SSO fields'; fi
+        terms_start=7
+    fi
+    if [[ $line1 == P0-COMMISSION-PLANKASSO1 ]]; then
+        [[ $(awk 'NR==6{print;exit}' "$1") == board-sso-roster=three-members-plus-excluded && $(tail -n +7 -- "$1") == 'Disposable browser test site.' ]] || fail 'invalid board roster or notice'
+        case $login in boardeditor|boardviewer|boardoutsider|boardexcluded) fail 'owner overlaps board SSO roster';; esac
+        board_sso=enrolled; terms_start=7
+    fi
+    if [[ $line1 == P0-COMMISSION-SOCIALSSO1 ]]; then
+        [[ $(awk 'NR==6{print;exit}' "$1") == social-sso-roster=two-members-plus-excluded ]] || fail 'missing social SSO roster'
+        case $login in labreader|labvisitor|socialexcluded) fail 'owner overlaps social SSO roster';; esac
+        if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed social SSO choices'; fi
+        social_sso=enrolled; terms_start=7
+    fi
+    if [[ $line1 == P0-COMMISSION-MEDIASSO1 ]]; then
+        [[ $(awk 'NR==6{print;exit}' "$1") == media-sso-roster=two-members-plus-excluded ]] || fail 'missing media SSO roster'
+        case $login in mediaviewer|mediavisitor|mediaexcluded) fail 'owner overlaps media SSO roster';; esac
+        if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed media SSO choices'; fi
+        media_sso=enrolled; terms_start=7
+    fi
+    if [[ $line1 == P0-COMMISSION-HOMESSO1 ]]; then
+        [[ $(awk 'NR==6{print;exit}' "$1") == home-sso-roster=resident-and-excluded ]] || fail 'missing HA SSO roster'
+        case $login in homeresident|homeexcluded) fail 'owner overlaps HA SSO roster';; esac
+        if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed HA SSO choices'; fi
+        home_sso=enrolled; terms_start=7
+    fi
+    if [[ $line1 == P0-COMMISSION-FORGEJOSSO1 ]]; then
+        [[ $(awk 'NR==6{print;exit}' "$1") == forgejo-sso-roster=three-members-plus-excluded ]] || fail 'missing fixed Forgejo SSO roster'
+        case $login in fjowner|fjcollab|fjvisitor|fjexcluded) fail 'site owner overlaps Forgejo SSO people';; esac
+        if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed Forgejo SSO choices'; fi
+        forgejo_sso=enrolled; terms_start=7
+    fi
+    if [[ $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-HUBSSO1 ]]; then
         case $login in alice|bob|outsider) fail 'site owner overlaps Hub roster';; esac
         [[ $(awk 'NR==6{print;exit}' "$1") == hub-roster=disposable-fixed-two-plus-unallocated ]] || fail 'missing Hub roster choice'
         if tail -n +7 -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)' >/dev/null; then fail 'mixed Hub policy fields'; fi
@@ -64,26 +120,39 @@ validate() {
         if tail -n +6 -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed Prometheus commissioning fields'; fi
         prometheus_roster=enrolled
     fi
-    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-ERP1 ]]; then
+    if [[ $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SEAFILENATIVE1 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-SEARCH1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 || $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-FINANCE1 || $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 || $line1 == P0-COMMISSION-ERPNATIVE1 || $line1 == P0-COMMISSION-FINANCENATIVE1 || $line1 == P0-COMMISSION-FINANCESSO1 ]]; then
         local field value line kind; local -A seen=(["$login"]=1); local -a roles
         if [[ $line1 == P0-COMMISSION-V3 ]]; then kind=wiki; roles=(member-a member-b nonmember); wiki_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-NTFY1 ]]; then kind=ntfy; roles=(subscriber visitor); ntfy_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 ]]; then kind=chore; roles=(assignee visitor); chore_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-FINANCENATIVE1 ]]; then kind=finance; roles=(member peer); finance_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-FINANCESSO1 ]]; then kind=finance; roles=(member peer excluded); finance_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-FINANCE1 ]]; then kind=finance; roles=(peer); finance_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-SEARCH1 ]]; then kind=search; roles=(reader excluded); search_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-ALERTMANAGER1 ]]; then kind=alertmanager; roles=(excluded); alertmanager_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-MAS1 ]]; then kind=mas; roles=(member-a member-b nonmember); mas_roster=enrolled
         elif [[ $line1 == P0-COMMISSION-ELEMENT1 ]]; then kind=element; roles=(member-a member-b nonmember); element_roster=enrolled
-        elif [[ $line1 == P0-COMMISSION-GRAFANA1 ]]; then kind=grafana; roles=(maintainer viewer); grafana_roster=enrolled
-        elif [[ $line1 == P0-COMMISSION-ERP1 ]]; then
+        elif [[ $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 ]]; then kind=grafana; roles=(maintainer viewer); grafana_roster=enrolled
+        elif [[ $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-ERPNATIVE1 ]]; then
             [[ $login == labowner ]] || fail 'invalid disposable ERP owner'
             kind=erp; roles=(restricted); erp_roster=enrolled
         else kind=seafile; roles=(reader outsider); seafile_roster=enrolled; fi
+        if [[ $line1 == P0-COMMISSION-SEAFILENATIVE1 && $email != "$login@p0.invalid" ]]; then fail 'invalid native Files owner address'; fi
         for field in "${roles[@]}"; do
             line=$(awk -v n="$terms_start" 'NR==n{print;exit}' "$1"); value=${line#*=}
             [[ $line == "$kind-$field=$value" && $value =~ ^[a-z][a-z0-9]{2,23}$ && ! ${seen[$value]+yes} ]] || fail "invalid or duplicate $kind principal"
             case $value in admin|administrator|root|guest|system|default|support|rssobserver|true|false|null|yes|off|p0verify) fail "reserved $kind principal";; esac
+            if [[ $line1 == P0-COMMISSION-FINANCENATIVE1 && $email == "$value@p0.invalid" ]]; then fail 'native finance member overlaps owner'; fi
             seen[$value]=1; people[$kind-$field]=$value; ((++terms_start))
         done
     fi
     if [[ $mas_roster == enrolled || $element_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z][a-z0-9-]*=)' >/dev/null; then fail 'mixed Matrix policy fields'; fi
+    if [[ $chore_roster == enrolled ]]; then
+        for value in "$login" "${people[chore-assignee]}" "${people[chore-visitor]}"; do [[ $value =~ ^[a-z][a-z0-9]{3,19}$ ]] || fail 'invalid DoneTick login'; done
+        if tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed chore commissioning fields'; fi
+    fi
+    if [[ $finance_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed finance commissioning fields'; fi
+    if [[ $search_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed search commissioning fields'; fi
     if [[ $erp_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z0-9-]+=)' >/dev/null; then fail 'mixed ERP commissioning fields'; fi
     if [[ $grafana_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[A-Za-z][A-Za-z0-9-]*=)' >/dev/null; then fail 'mixed Grafana policy fields'; fi
     if [[ $alertmanager_roster == enrolled ]] && tail -n +"$terms_start" -- "$1" | grep -aE '^(P0-COMMISSION-|[a-z]+-(roster|member-a|member-b|nonmember|reader|outsider|excluded)=)' >/dev/null; then fail 'mixed roster fields'; fi
@@ -118,6 +187,7 @@ if [[ $1 == enroll ]]; then
     tmp=$(mktemp -- "$site/.commission.XXXXXXXX"); stamp=$(mktemp -- "$inputs/.commission-hash.XXXXXXXX")
     trap 'rm -f -- "$tmp" "$stamp"' EXIT
     head -c 49153 > "$tmp"; validate "$tmp"
+    IFS= read -r validated_header < "$tmp"
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
     if grep -Fxq qbt-private-peer "$requirements"; then
@@ -148,8 +218,43 @@ if [[ $1 == enroll ]]; then
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Element roster templates'
         done
     fi
-    if grep -Fxq erp-roster "$requirements"; then
-        [[ $erp_roster == enrolled ]] || fail 'disposable ERP image requires fresh ERP1 commissioning'
+    if grep -Fxq chore-native-roster "$requirements"; then
+        [[ $chore_roster == enrolled && $owner_mail == off ]] && ! grep -Fxq chore-roster "$requirements" || fail 'direct DoneTick image requires fresh CHORENATIVE1 commissioning'
+        templates=$(dirname -- "$requirements")/site-chore-native-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'release lacks native chore roster templates'
+        for name in donetick-actor-enroll.env donetick-outsider-signup.json donetick-app-nonmember-signup.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete native chore roster templates'
+        done
+    elif grep -Fxq chore-roster "$requirements"; then
+        [[ $chore_roster == enrolled && $owner_mail == private-delivery ]] || fail 'disposable DoneTick image requires fresh CHORE1 commissioning'
+        templates=$(dirname -- "$requirements")/site-chore-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'release lacks chore roster templates'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json donetick-actor-enroll.env donetick-outsider-signup.json donetick-app-nonmember-signup.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete chore roster templates'
+        done
+    elif [[ $chore_roster == enrolled ]]; then fail 'release lacks the disposable chore roster profile'; fi
+    if grep -Fxq finance-native-roster "$requirements"; then
+        [[ $finance_roster == enrolled && $owner_mail == off && ${people[finance-member]+yes} ]] && ! grep -Fxq finance-roster "$requirements" || fail 'direct finance requires FINANCENATIVE1 commissioning'
+        templates=$(dirname -- "$requirements")/site-finance-native-templates
+        [[ -d $templates && ! -L $templates && -f $templates/firefly-onboarding.env && ! -L $templates/firefly-onboarding.env ]] || fail 'missing native finance enrollment template'
+    elif grep -Fxq finance-roster "$requirements" || grep -Fxq finance-sso-roster "$requirements"; then
+        if grep -Fxq finance-sso-roster "$requirements"; then
+            [[ $finance_roster == enrolled && $owner_mail == private-delivery && ${people[finance-excluded]+yes} ]] && ! grep -Fxq finance-roster "$requirements" || fail 'generated finance SSO requires FINANCESSO1 commissioning'
+        else
+            [[ $finance_roster == enrolled && $owner_mail == private-delivery && ! ${people[finance-excluded]+yes} ]] || fail 'disposable finance image requires fresh FINANCE1 commissioning'
+        fi
+        templates=$(dirname -- "$requirements")/site-finance-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'release lacks finance roster templates'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete finance roster templates'
+        done
+    elif [[ $finance_roster == enrolled ]]; then fail 'release lacks the disposable finance roster profile'; fi
+    if grep -Fxq erp-native-roster "$requirements"; then
+        [[ $erp_roster == enrolled && $owner_mail == off ]] && ! grep -Fxq erp-roster "$requirements" || fail 'direct Desk image requires ERPNATIVE1 commissioning'
+        templates=$(dirname -- "$requirements")/site-erp-native-templates
+        [[ -d $templates && ! -L $templates && -f $templates/erp-site-bootstrap.env && ! -L $templates/erp-site-bootstrap.env ]] || fail 'missing native Desk roster template'
+    elif grep -Fxq erp-roster "$requirements"; then
+        [[ $erp_roster == enrolled && $owner_mail == private-delivery ]] || fail 'disposable ERP image requires fresh ERP1 commissioning'
         templates=$(dirname -- "$requirements")/site-erp-templates
         [[ -d $templates && ! -L $templates ]] || fail 'release lacks ERP roster templates'
         for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json erp-site-bootstrap.env; do
@@ -158,14 +263,23 @@ if [[ $1 == enroll ]]; then
     elif [[ $erp_roster == enrolled ]]; then
         fail 'release lacks the disposable ERP roster profile'
     fi
-    if [[ $grafana_roster == enrolled ]]; then
+    if grep -Fxq grafana-native-roster "$requirements"; then
+        [[ $grafana_roster == enrolled && $owner_mail == off ]] || fail 'native Grafana image requires GRAFANANATIVE1 commissioning'
+    elif grep -Fxq grafana-sso-roster "$requirements"; then
+        [[ $validated_header == P0-COMMISSION-GRAFANASSO1 && $grafana_roster == enrolled && $owner_mail == private-delivery ]] || fail 'generated Grafana SSO requires GRAFANASSO1'
+        templates=$(dirname -- "$requirements")/site-grafana-sso-templates
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete OIDC roster'
+        done
+    elif [[ $grafana_roster == enrolled ]]; then
+        [[ $owner_mail == private-delivery && $validated_header == P0-COMMISSION-GRAFANA1 ]] || fail 'release lacks native Grafana profile'
         templates=$(dirname -- "$requirements")/site-grafana-templates
         [[ -d $templates && ! -L $templates ]] || fail 'release lacks Grafana roster support'
         for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json; do
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Grafana roster templates'
         done
     fi
-    if [[ $hub_roster == enrolled ]]; then
+    if [[ $hub_roster == enrolled && $hub_native == off ]]; then
         templates=$(dirname -- "$requirements")/site-hub-templates
         [[ -d $templates && ! -L $templates ]] || fail 'release lacks Hub roster support'
         for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json caddy.json jupyterhub-hub-settings.json; do
@@ -179,12 +293,84 @@ if [[ $1 == enroll ]]; then
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Prometheus roster'
         done
     fi
-    if [[ $sogo_roster == enrolled ]]; then
+    if grep -Fxq wiki-bound-roster "$requirements"; then
+        [[ $owner_mail == private-delivery && $wiki_roster == enrolled && ${people[wiki-member-a]-} == handbookalice && ${people[wiki-member-b]-} == handbookbob && ${people[wiki-nonmember]-} == handbookvisitor ]] || fail 'generated Wiki SSO requires the bound handbook roster'
+    fi
+    if grep -Fxq wiki-native-roster "$requirements"; then
+        [[ $wiki_native == enrolled && $owner_mail == off ]] || fail 'direct Wiki.js requires WIKINATIVE1'
+    elif [[ $wiki_native == enrolled ]]; then fail 'release lacks native Wiki.js roster'; fi
+    if grep -Fxq sogo-native-roster "$requirements"; then
+        [[ $sogo_roster == enrolled && $owner_mail == off ]] || fail 'direct SOGo requires SOGO1 commissioning'
+    fi
+    if grep -Fxq sogo-local-roster "$requirements"; then
+        [[ $localmail == enrolled && $owner_mail == off ]] || fail 'direct local delivery requires LOCALMAIL1 commissioning'
+    fi
+    if [[ $sogo_roster == enrolled || $localmail == enrolled ]]; then
         templates=$(dirname -- "$requirements")/site-sogo-templates
+        if [[ $localmail == enrolled ]]; then templates=$(dirname -- "$requirements")/site-localmail-templates; fi
         [[ -d $templates && ! -L $templates ]] || fail 'release lacks SOGo roster'
         for name in mail-seed.json mail-users.json sogo-setup.sql sogo.conf; do
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete SOGo roster'
         done
+    fi
+    if grep -Fxq hub-sso-roster "$requirements"; then
+        [[ $validated_header == P0-COMMISSION-HUBSSO1 && $hub_roster == enrolled && $owner_mail == private-delivery ]] || fail 'Hub OIDC roster requires HUBSSO1'
+    elif [[ $validated_header == P0-COMMISSION-HUBSSO1 ]]; then fail 'release lacks Hub OIDC roster'; fi
+    if grep -Fxq hub-native-roster "$requirements"; then
+        [[ $hub_native == enrolled && $owner_mail == off ]] || fail 'Hub native roster requires HUBNATIVE1'
+    elif [[ $hub_native == enrolled ]]; then fail 'release lacks Hub native roster'; fi
+    if grep -Eq '^sogo-(local-)?sso-roster$' "$requirements"; then
+        sogo_expected=enrolled
+        if grep -Fxq sogo-local-sso-roster "$requirements"; then sogo_expected=delivery; fi
+        [[ $sogo_sso == "$sogo_expected" && $owner_mail == private-delivery ]] || fail 'SOGo SSO roster requires matching SOGOSSO1 commissioning'
+        templates=$(dirname -- "$requirements")/site-sogo-sso-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing SOGo SSO templates'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json sogo-setup.sql sogo.conf; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete SOGo SSO roster'
+        done
+    elif [[ $sogo_sso != off ]]; then fail 'release lacks SOGo SSO roster'; fi
+    if grep -Fxq board-sso-roster "$requirements"; then
+        [[ $board_sso == enrolled && $owner_mail == private-delivery ]] || fail 'board SSO roster requires PLANKASSO1 commissioning'
+        templates=$(dirname -- "$requirements")/site-board-sso-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing board SSO templates'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json planka-oidc-subjects.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete board SSO roster'
+        done
+    elif [[ $board_sso == enrolled ]]; then fail 'release lacks board SSO roster'; fi
+    if grep -Fxq social-sso-roster "$requirements"; then
+        [[ $social_sso == enrolled && $owner_mail == private-delivery ]] || fail 'social SSO roster requires SOCIALSSO1 commissioning'
+        templates=$(dirname -- "$requirements")/site-social-sso-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing social SSO templates'
+        for name in mastodon-oidc-subjects.json identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete social SSO roster'
+        done
+    elif [[ $social_sso == enrolled ]]; then fail 'release lacks social SSO roster'; fi
+    if grep -Fxq media-sso-roster "$requirements"; then
+        [[ $media_sso == enrolled && $owner_mail == private-delivery ]] || fail 'media SSO roster requires fresh MEDIASSO1 commissioning'
+        templates=$(dirname -- "$requirements")/site-media-sso-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing media SSO roster'
+        for name in jellyfin-oidc-subjects.json identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete media SSO roster'
+        done
+    elif [[ $media_sso == enrolled ]]; then fail 'release lacks media SSO roster'; fi
+    if grep -Fxq home-sso-roster "$requirements"; then
+        [[ $home_sso == enrolled && $owner_mail == private-delivery ]] || fail 'HA SSO roster requires fresh HOMESSO1 commissioning'
+        templates=$(dirname -- "$requirements")/site-home-sso-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing HA SSO roster'
+        for name in homeassistant-oidc-subjects.json identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete HA SSO roster'
+        done
+    elif [[ $home_sso == enrolled ]]; then fail 'release lacks HA SSO roster'; fi
+    if grep -Fxq forgejo-sso-roster "$requirements"; then
+        [[ $forgejo_sso == enrolled && $owner_mail == private-delivery && $forgejo_roster == off ]] || fail 'Forgejo SSO requires fresh FORGEJOSSO1 commissioning'
+        templates=$(dirname -- "$requirements")/site-forgejo-sso-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing Forgejo issuer roster'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Forgejo issuer roster'
+        done
+    elif [[ $forgejo_sso == enrolled ]]; then fail 'release does not require the Forgejo SSO profile'; fi
+    if grep -Fxq forgejo-native-roster "$requirements"; then
+        [[ $forgejo_roster == enrolled && $owner_mail == off ]] || fail 'direct Forgejo image requires fresh FORGEJO1 commissioning'
     fi
     if [[ $forgejo_roster == enrolled ]]; then
         f=$(dirname -- "$requirements")/site-forgejo-templates/forgejo-migration.env
@@ -199,6 +385,13 @@ if [[ $1 == enroll ]]; then
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete ntfy roster templates'
         done
     fi
+    if [[ $search_roster == enrolled ]]; then
+        templates=$(dirname -- "$requirements")/site-search-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'release lacks search roster'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete search roster templates'
+        done
+    fi
     if [[ $alertmanager_roster == enrolled ]]; then
         templates=$(dirname -- "$requirements")/site-alertmanager-templates
         [[ -d $templates && ! -L $templates ]] || fail 'release lacks Alertmanager roster'
@@ -206,7 +399,16 @@ if [[ $1 == enroll ]]; then
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Alertmanager roster'
         done
     fi
-    if [[ $seafile_roster == enrolled ]]; then
+    if [[ $validated_header == P0-COMMISSION-SEAFILENATIVE1 ]]; then
+        templates=$(dirname -- "$requirements")/site-seafile-native-templates
+        [[ $owner_mail == off && -d $templates && ! -L $templates && -f $templates/seafile-users.json && ! -L $templates/seafile-users.json ]] || fail 'release lacks commissioned native Files roster'
+    elif [[ $seafile_roster == enrolled && -d $(dirname -- "$requirements")/site-seafile-oidc-templates ]]; then
+        templates=$(dirname -- "$requirements")/site-seafile-oidc-templates
+        [[ $owner_mail == private-delivery && ! -L $templates ]] || fail 'unsafe Files OIDC roster'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json seafile-users.json seafile-oidc.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Files OIDC roster'
+        done
+    elif [[ $seafile_roster == enrolled ]]; then
         templates=$(dirname -- "$requirements")/site-seafile-templates
         [[ -d $templates && ! -L $templates ]] || fail 'release does not provide the requested Seafile roster'
         for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json seafile-users.json caddy.json; do
@@ -226,8 +428,22 @@ else
     if [[ $1 == value ]]; then
         case $3 in
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+            board-sso-roster) printf %s "$board_sso";;
+            board-editor|board-viewer|board-outsider|board-excluded) [[ $board_sso == enrolled ]] || fail 'no board SSO roster'; printf 'board%s' "${3#board-}";;
+            social-sso-roster) printf %s "$social_sso";;
+            social-reader|social-visitor|social-excluded) [[ $social_sso == enrolled ]] || fail 'no social SSO roster'; case $3 in social-reader) printf labreader;; social-visitor) printf labvisitor;; *) printf socialexcluded;; esac;;
+            media-sso-roster) printf %s "$media_sso";;
+            media-viewer|media-visitor|media-excluded) [[ $media_sso == enrolled ]] || fail 'no media SSO roster'; printf 'media%s' "${3#media-}";;
+            home-sso-roster) printf %s "$home_sso";;
+            home-resident|home-excluded) [[ $home_sso == enrolled ]] || fail 'no HA SSO roster'; printf 'home%s' "${3#home-}";;
+            forgejo-sso-roster) printf %s "$forgejo_sso";;
+            forgejo-fjowner|forgejo-fjcollab|forgejo-fjvisitor|forgejo-fjexcluded) [[ $forgejo_sso == enrolled ]] || fail 'no Forgejo SSO roster'; printf %s "${3#forgejo-}";;
             forgejo-roster) printf %s "$forgejo_roster";;
             sogo-roster) printf %s "$sogo_roster";;
+            sogo-sso-roster) printf %s "$sogo_sso";;
+            sogo-oidc-visitor|sogo-oidc-excluded|sogo-oidc-reader) [[ $sogo_sso == delivery || ( $sogo_sso == enrolled && $3 != sogo-oidc-reader ) ]] || fail 'no matching SOGo SSO roster'; printf 'sogo%s' "${3#sogo-oidc-}";;
+            localmail-roster) printf %s "$localmail";;
+            localmail-alice|localmail-bob|localmail-outsider) [[ $localmail == enrolled || $sogo_sso == delivery ]] || fail 'no local delivery roster'; printf %s "${3#localmail-}";;
             mas-roster) printf %s "$mas_roster";;
             mas-member-a|mas-member-b|mas-nonmember) [[ $mas_roster == enrolled ]] || fail 'no MAS roster'; printf %s "${people[$3]}";;
             element-roster) printf %s "$element_roster";;
@@ -236,18 +452,26 @@ else
             erp-restricted) [[ $erp_roster == enrolled ]] || fail 'no ERP roster'; printf %s "${people[$3]}";;
             grafana-roster) printf %s "$grafana_roster";;
             grafana-maintainer|grafana-viewer) [[ $grafana_roster == enrolled ]] || fail 'no Grafana roster'; printf %s "${people[$3]}";;
+            hub-native-roster) printf %s "$hub_native";;
             hub-roster) printf %s "$hub_roster";;
             hub-alice|hub-bob|hub-outsider) [[ $hub_roster == enrolled ]] || fail 'no Hub roster'; printf %s "${3#hub-}";;
             prometheus-roster) printf %s "$prometheus_roster";;
             prometheus-excluded) [[ $prometheus_roster == enrolled ]] || fail 'no Prometheus roster'; printf %s metricsvisitor;;
             sogo-owner|sogo-outsider) [[ $sogo_roster == enrolled ]] || fail 'no SOGo roster';
                 if [[ $3 == sogo-owner ]]; then printf groupwriter; else printf groupvisitor; fi;;
+            wiki-native-roster) printf %s "$wiki_native";;
             wiki-roster) printf %s "$wiki_roster";;
             wiki-member-a|wiki-member-b|wiki-nonmember) [[ $wiki_roster == enrolled ]] || fail 'no wiki roster'; printf %s "${people[$3]}";;
             ntfy-roster) printf %s "$ntfy_roster";;
             ntfy-subscriber|ntfy-visitor) [[ $ntfy_roster == enrolled ]] || fail 'no ntfy roster'; printf %s "${people[$3]}";;
             seafile-roster) printf %s "$seafile_roster";;
             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
+            chore-roster) printf %s "$chore_roster";;
+            chore-assignee|chore-visitor) [[ $chore_roster == enrolled ]] || fail 'no chore roster'; printf %s "${people[$3]}";;
+            finance-roster) printf %s "$finance_roster";;
+            finance-member|finance-peer|finance-excluded) [[ $finance_roster == enrolled && ${people[$3]+yes} ]] || fail 'no finance roster'; printf %s "${people[$3]}";;
+            search-roster) printf %s "$search_roster";;
+            search-reader|search-excluded) [[ $search_roster == enrolled ]] || fail 'no search roster'; printf %s "${people[$3]}";;
             alertmanager-roster) printf %s "$alertmanager_roster";;
             alertmanager-excluded) [[ $alertmanager_roster == enrolled ]] || fail 'no Alertmanager roster'; printf %s "${people[$3]}";;
             owner-mail) printf %s "$owner_mail";;

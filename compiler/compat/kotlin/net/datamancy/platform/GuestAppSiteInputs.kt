@@ -10,14 +10,22 @@ internal object GuestAppSiteInputs {
         return "{{p0:hex:$name}}"
     }
 
-    fun forSelection(fragments: List<GraphFragment>): Map<String, String> = buildMap {
+    fun forSelection(fragments: List<GraphFragment>, hubDirect: Boolean = false): Map<String, String> = buildMap {
         for (fragment in fragments.sortedBy { it.product }) {
             val files = when (fragment.product to fragment.revision) {
                 "huly" to 1 -> HulyRuntime.guestSiteInputs("https://work.$zone", ::hex)
-                "jupyterhub" to 1 -> JupyterHubRuntime.guestSiteInputs("notebooks.$zone", ::hex)
+                "jupyterhub" to 1 -> JupyterHubRuntime.guestSiteInputs("notebooks.$zone", ::hex).let {
+                    when {
+                        GuestHubRoster.oidc(fragment) -> GuestHubRoster.oidcInputs(it)
+                        hubDirect -> GuestHubRoster.directInputs(it)
+                        else -> it
+                    }
+                }
                 "jupyter-notebook" to 1 -> mapOf("jupyter-notebook-notebook.env" to
                     NotebookRuntime.notebookEnvironment(hex("jupyter-notebook-token")))
-                "seafile" to 2 -> SeafileRuntime.guestSiteInputs("files.$zone", "office.$zone", ::hex)
+                "seafile" to 2 -> SeafileRuntime.guestSiteInputs("files.$zone", "office.$zone", ::hex).let {
+                    if (GuestFilesAuth.wired(fragment)) GuestFilesAuth.inputs(it) else it
+                }
                 "onlyoffice" to 1 -> OfficeRuntime.guestSiteInputs("files.$zone", ::hex)
                 else -> continue
             }

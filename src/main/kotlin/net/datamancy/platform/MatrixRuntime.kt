@@ -82,6 +82,8 @@ internal object MatrixRuntime {
             root /app;
             client_max_body_size 10m;
             location = /config.element.json { return 404; }
+            # The optional bundled widget config must never fall back to SPA HTML.
+            location = /widgets/element-call/config.json { try_files ${'$'}uri =404; }
             location = /config.json {
               alias /run/secrets/element.json;
               default_type application/json;

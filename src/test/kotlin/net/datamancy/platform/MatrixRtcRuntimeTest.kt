@@ -129,6 +129,10 @@ class MatrixRtcRuntimeTest {
         assertEquals("rtc-ca", inputs.getValue("rtc-ca.pem"))
         assertTrue(spec.processes.all { it.capabilities.isEmpty() })
     }
+    @Test fun `canonical widget config cannot fall back to HTML`() {
+        assertContains(MatrixRuntime.canonicalNginxConfig(),
+            "location = /widgets/element-call/config.json { try_files ${'$'}uri =404; }")
+    }
     @Test fun `restoration retires all initializers and rejects modified recipes`() : Unit {
         val source = MatrixRtcRuntime.spec(inventory)
         val restored = MatrixRtcRuntime.restoredSpec(source, inventory, "matrix-rtc-restored")

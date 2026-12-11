@@ -14,6 +14,8 @@ internal data class GuestQuadlets(val files: Map<String, String>, val services: 
     val initializers: Map<String, String> = emptyMap())
 
 internal object RuntimeQuadlets {
+    // Guest-only: HA validates the immediate forwarding peer by IP, not DNS.
+    const val homeProxyIp = "172.30.250.6"
     fun unit(spec: PrivateDeploymentSpec, process: RuntimeProcess) = "p0v3-${spec.name}-${process.id}"
     fun unit(spec: PrivateDeploymentSpec, process: RuntimeProcess, host: PortableHostRuntime): String {
         require(spec.name == host.member)
@@ -74,8 +76,11 @@ internal object RuntimeQuadlets {
         val initializers = sortedMapOf<String, String>()
         val files = sortedMapOf<String, String>()
         fun network(id: String) = "p0v3-${spec.name}-net-$id"
+        val homeProxy = spec.processes.any { it.id == "homeassistant" && "home-web" in it.networks }
+        if (homeProxy) require(spec.processes.filter { "home-web" in it.networks }.map { it.id }.toSet() == setOf("caddy", "homeassistant"))
         for (id in spec.networks) {
-            files["${network(id)}.network"] = "[Network]\nNetworkName=${network(id)}\nInternal=true\n"
+            files["${network(id)}.network"] = "[Network]\nNetworkName=${network(id)}\nInternal=true\n" +
+                if (id == "home-web" && homeProxy) "Subnet=172.30.250.0/29\n" else ""
         }
         for (p in spec.processes) {
             val unit = unit(spec, p)
@@ -105,6 +110,7 @@ internal object RuntimeQuadlets {
                     fileMount = { "Volume=${inputPath(it.file)}:${it.target}:ro,rprivate" },
                     volumeMount = { "Volume=/var/lib/p0/volumes/${it.volume}:${it.target}:rw,rprivate" },
                     args = processArgs(p), scopedAliases = guestNetworkAliases(p),
+                    networkIps = if (homeProxy && p.id == "caddy") mapOf("home-web" to homeProxyIp) else emptyMap(),
                     interfaceNames = if (p.id == "livekit" && p.entrypoint == "/livekit-server") {
                         require("qualification-web" in p.networks)
                         mapOf("qualification-web" to "rtcice0")
@@ -169,12 +175,12 @@ internal object RuntimeQuadlets {
         image: String, globals: List<String>, networkName: (String) -> String, envPath: (String) -> String,
         fileMount: (RuntimeFile) -> String, volumeMount: (RuntimeMount) -> String,
         args: List<String>, labels: String = "", scopedAliases: Map<String,List<String>>? = null,
-        interfaceNames: Map<String,String> = emptyMap()) {
+        interfaceNames: Map<String,String> = emptyMap(), networkIps: Map<String,String> = emptyMap()) {
         append("[Container]\nImage=$image\nContainerName=$containerName\n")
         if (globals.isNotEmpty()) append("GlobalArgs=${globals.joinToString(" ")}\n")
         for (network in p.networks) {
             val aliases = (scopedAliases?.getValue(network) ?: p.networkAliases.filter { it.network == network }.map { it.host }).map { "alias=$it" }
-            val options = aliases + listOfNotNull(interfaceNames[network]?.let { "interface_name=$it" })
+            val options = aliases + listOfNotNull(interfaceNames[network]?.let { "interface_name=$it" }, networkIps[network]?.let { "ip=$it" })
             append("Network=${networkName(network)}${if (options.isEmpty()) "" else ":" + options.joinToString(",")}\n")
         }
         if (scopedAliases == null) append("NetworkAlias=${p.id}\n")

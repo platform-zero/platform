@@ -1,6 +1,6 @@
 # ntfy: private alerts in Chromium and stock Android
 
-The [eight-fragment ntfy stack](../../../release/p0-qual-ntfy.json) ships a **Private notifications → Read cached messages** page and a separate native route. These journeys test two different behaviors: reading a retained alert and receiving a *new* alert while the phone app is in the background. Neither is a release gate.
+**Historical only: ntfy is not selected on new Debian images.** The [archived eight-fragment stack](legacy-selection.json) ships a **Private notifications → Read cached messages** page and a separate native route. These journeys test two different behaviors: reading a retained alert and receiving a *new* alert while the phone app is in the background. Neither is a release gate.
 
 ## Run both, in order
 
@@ -11,7 +11,7 @@ Use a non-root Linux KVM host with the [VM build tools](../../../image/README.md
 umask 077
 export PATH="$JAVA_HOME/bin:/usr/sbin:$PATH"
 mkdir -m 700 "$work"
-image/build-profile.sh image release/p0-qual-ntfy.json "$oci_dir" \
+image/build-profile.sh image qualification/journeys/ntfy/legacy-selection.json "$oci_dir" \
     "$work/release" "$debian_base_tar" "$epoch"
 npm ci --prefix qualification/journeys/seafile --ignore-scripts --no-audit --no-fund
 export ANDROID_HOME=/path/to/android-sdk

@@ -39,9 +39,10 @@ def answer(d):
 
 
 def run(env,scratch,apk):
-    start=time.monotonic();sp.run(['node',HERE.parent/'element/issuer-enroll.cjs'],env=env,check=True,timeout=200)
+    start=time.monotonic(); direct=env.get('PW_LIVEKIT_MODE')=='direct'
+    if not direct: sp.run(['node',HERE.parent/'element/issuer-enroll.cjs'],env=env,check=True,timeout=200)
     with buses(Path(env['PW_SITE'])) as (sound,connect_audio), device(env,scratch,apk,'livekit',sound) as d:
-        home(d,env)
+        home(d,env,direct=direct)
         p=sp.Popen(['node',HERE/'phone-web.cjs'],env=env,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
         def signal(msg):p.stdin.write((msg+'\n').encode());p.stdin.flush()
         try:

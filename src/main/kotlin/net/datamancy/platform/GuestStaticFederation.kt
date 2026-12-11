@@ -7,7 +7,10 @@ internal object GuestStaticFederation {
         "jupyter-notebook" to 1 -> mapOf("jupyter-notebook-server.py" to NotebookRuntime.serverConfig())
         "jupyterhub" to 1 -> mapOf(
             "jupyterhub-hub.env" to JupyterHubRuntime.controllerEnvironment(),
-            "jupyterhub-notebook.py" to JupyterHubRuntime.workerNotebookConfig(),
+            // CHP verifies each worker using its private Host; the browser's Origin is the public notebook site.
+            // Permit that one exact origin on the guest workers only. Authentication and XSRF checks remain enabled.
+            "jupyterhub-notebook.py" to JupyterHubRuntime.workerNotebookConfig() +
+                "c.ServerApp.allow_origin = \"https://notebooks.p0.home.arpa\"\n",
             "jupyterhub-web.env" to JupyterHubRuntime.webEnvironment(),
         )
         "livekit" to 1 -> mapOf("rtc-nginx.conf" to LiveKitRuntime.canonicalNginxConfig())

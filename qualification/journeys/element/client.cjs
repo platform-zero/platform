@@ -12,20 +12,42 @@ const shown=async loc=>loc.first().isVisible();
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const note=phase=>console.log('Element: '+phase);
 function statePath(role){assert.ok(Object.hasOwn(users,role));return path.join(process.env.PW_SITE,role+'-enrolled.json')}
-async function login(browser,role){
-  const context=await browser.newContext();const p=await context.newPage();p.setDefaultTimeout(15000);
+async function login(browser,role,{context=null,observe=null,warm=false,direct=false,recoveryKey=null}={}){
+  context ??= await browser.newContext();const p=await context.newPage();p.setDefaultTimeout(15000);
+  if(observe)observe(p);
   const state=statePath(role), enrolled=fs.existsSync(state)?JSON.parse(fs.readFileSync(state)):{};
-  const id=credential(role,'issuer');assert.equal(id.user,users[role]);
+  const id=credential(role,direct?'native':'issuer');assert.equal(id.user,users[role]);let nativeSubmitted=false;
+  if(direct)await context.route('**/*',r=>[chat,mas,'https://'+hs,...(process.env.PW_LIVEKIT_MODE==='direct'?['https://matrix-rtc.p0.home.arpa']:[])].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
   await p.goto(chat);const end=Date.now()+120000;while(Date.now()<end){
     const origin=new URL(p.url()).origin;
-    if(origin===issuer){await issuerStep(p,role,id,enrolled,chat);fs.writeFileSync(state,JSON.stringify(enrolled),{mode:0o600});}
+    if(origin===issuer){
+      assert(!direct,'unexpected external issuer on native stack');
+      if(warm){if(await shown(p.locator('#username,#password,input[name=otp]')))throw Error('warm issuer requested credentials again');}
+      else {await issuerStep(p,role,id,enrolled,chat);fs.writeFileSync(state,JSON.stringify(enrolled),{mode:0o600});}
+    }
     else if(origin===mas){
-      if(await shown(btn(p,'Skip')))await btn(p,'Skip').click();
+      if(direct&&await shown(p.locator('input[name=password]'))){
+        assert(!nativeSubmitted);await p.locator('input[name=username]').fill(id.user);await p.locator('input[name=password]').fill(id.password);
+        await p.locator('form:has(input[name=password]) button[type=submit]').click(); nativeSubmitted=true;
+      }else if(await shown(btn(p,'Allow')))await btn(p,'Allow').click();
+      else if(await shown(btn(p,'Skip')))await btn(p,'Skip').click();
       else if(await shown(btn(p,'Continue')))await btn(p,'Continue').click();
     }else if(origin===chat){
-      if(await shown(btn(p,'Not now')))await btn(p,'Not now').click();
-      else if(await shown(btn(p,'Dismiss')))await btn(p,'Dismiss').click();
-      else if(await shown(btn(p,'New room')))return p;
+      // Independent onboarding tips can cover one another or disappear between
+      // isVisible and click. Never force through a modal; re-read the current UI.
+      let dismissed=false;
+      const tips=await shown(p.getByText('Introducing Sections',{exact:true}))?['Ok','Not now','Dismiss']:['Not now','Dismiss'];
+      for(const name of tips){const tip=btn(p,name).first();if(await tip.isVisible()){
+        try{await tip.click({timeout:800});dismissed=true;break;}catch(e){if(e.name!=='TimeoutError')throw e;}
+      }}
+      if(dismissed){await pause(150);continue;}
+      if(warm&&recoveryKey&&await shown(btn(p,'Use recovery key'))){
+        await require('./device-key.cjs').verify(p,recoveryKey);recoveryKey=null;
+      }else if(warm&&await shown(btn(p,'Done')))await btn(p,'Done').click();
+      else if(await shown(btn(p,'New room'))){
+        if(direct){assert(nativeSubmitted);assert.equal(await p.evaluate(async()=> (await window.mxMatrixClientPeg.get().whoami()).user_id),mxid(role));}
+        return p;
+      }
       else if(await shown(p.getByRole('link',{name:'Sign in',exact:true})))await p.getByRole('link',{name:'Sign in',exact:true}).click();
       else if(await shown(btn(p,'Continue')))await btn(p,'Continue').click();
     }
@@ -34,9 +56,10 @@ async function login(browser,role){
 }
 function matrixResponse(r,method){const u=new URL(r.url());return u.origin==='https://'+hs && u.pathname.startsWith('/_matrix/client/') && r.request().method()===method}
 async function create(p,name){
-  note('create private room');await btn(p,'New room').click();await p.getByRole('heading',{name:'Create a private room'}).waitFor();
+  note('open private room dialog');await btn(p,'New room').click();await p.getByRole('heading',{name:'Create a private room'}).waitFor();
   await p.getByPlaceholder('Name',{exact:true}).fill(name);
-  const [r]=await Promise.all([p.waitForResponse(r=>matrixResponse(r,'POST')&&new URL(r.url()).pathname.endsWith('/createRoom')),btn(p,'Create room').click()]);
+  note('submit private room');
+  const [r]=await Promise.all([p.waitForResponse(r=>matrixResponse(r,'POST')&&new URL(r.url()).pathname.endsWith('/createRoom'),{timeout:45000}),btn(p,'Create room').click()]);
   assert.equal(r.status(),200);const body=r.request().postDataJSON();assert.ok(['private_chat','trusted_private_chat'].includes(body.preset)||body.visibility==='private');
   assert.ok(body.initial_state.some(s=>s.type==='m.room.encryption'&&s.content.algorithm==='m.megolm.v1.aes-sha2'));
   const {room_id:room}=await r.json();assert.match(room,/^![^/\s]+$/);return room;
@@ -73,4 +96,4 @@ async function denied(p,room,secrets){
   const [r]=await Promise.all([p.waitForResponse(r=>matrixResponse(r,'POST') && decodeURIComponent(new URL(r.url()).pathname).includes(room) && new URL(r.url()).pathname.includes('/join'),{timeout:25000}),join.click()]);
   assert.equal(r.status(),403);assert.equal((await r.json()).errcode,'M_FORBIDDEN');for(const text of secrets)assert.equal(await p.getByText(text,{exact:true}).count(),0);return r.status();
 }
-module.exports={launch,chat,hs,login,create,invite,accept,send,received,denied,mxid,fresh,note};
+module.exports={launch,chat,hs,statePath,login,create,invite,accept,send,received,denied,mxid,fresh,note};

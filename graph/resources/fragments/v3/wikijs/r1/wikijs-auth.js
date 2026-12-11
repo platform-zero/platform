@@ -24,6 +24,11 @@ module.exports = {
           // verified nonmember from an exchange failure without disclosing claims.
           return done(Object.assign(new Error('Handbook membership required'), { status: 403 }))
         }
+        if (process.env.WIKI_BOUND === 'true') {
+          const user = await WIKI.models.users.query().findOne({providerKey:conf.key,providerId:claims.sub});
+          if(!user || !user.isActive || user.isSystem) return done(Object.assign(new Error('Handbook membership required'),{status:403}));
+          return done(null,user);
+        }
         const user = await WIKI.models.users.processProfile({ providerKey: conf.key,
           profile: { id: claims.sub, email: claims.email, displayName: claims.preferred_username } })
         done(null, user)

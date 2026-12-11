@@ -40,25 +40,34 @@ def edit_field(d):
     d.shell('input','tap',(x+r)//2,(y+b)//2)
 
 
-def home(d,env):
+def home(d,env,direct=False,device_key=None):
     d.shell('am','start','-n',PKG+'/.MainActivity');d.tap('Sign in manually');d.tap('Clear');edit_field(d);d.type(HOST);d.tap('Continue')
     end=time.monotonic()+45
     while time.monotonic()<end:
-        texts=labels(d.nodes(),'com.android.chrome')
+        nodes=d.nodes();texts=labels(nodes,'com.android.chrome')
         if 'Use without an account' in texts: d.tap('Use without an account')
-        elif {'auth.p0.home.arpa','Connection is secure'}<=texts:break
+        elif {('matrix-auth.p0.home.arpa' if direct else 'auth.p0.home.arpa'),'Connection is secure'}<=texts:break
+        elif env.get('PW_LIVEKIT_MODE') and any(n.get('package')=='com.android.chrome' for n in nodes):
+            if any('connection is not private' in t.casefold() for t in texts):raise RuntimeError('Chrome refused Matrix TLS')
+            break # The CDP driver still verifies the exact secure origin before submitting credentials.
         time.sleep(.3)
-    else:raise RuntimeError('Element X did not open the secure private issuer')
+    else:raise RuntimeError('Element X did not open the secure private sign-in page')
     port=int(d.cmd('forward','tcp:0','localabstract:chrome_devtools_remote'));proc=None
     try:
         # Only this test AVD's Custom Tab, over its isolated loopback. No phone
         # cookies, OAuth codes, access tokens or Matrix keys cross clients.
-        proc=sp.Popen([*d.adb[:d.adb.index('env')],'node',HERE/'custom-tab.cjs',str(port)],env=env,start_new_session=True)
-        end=time.monotonic()+130
+        proc=sp.Popen([*d.adb[:d.adb.index('env')],'node',HERE/'custom-tab.cjs',str(port),*(['--direct'] if direct else [])],env=env,start_new_session=True)
+        end=time.monotonic()+200; entered=False
         while time.monotonic()<end:
             texts=labels(d.nodes(),PKG)
-            if {'Chats','Start chat'}<=texts: return
-            if 'Not now' in texts and ('Help improve Element X' in texts or 'Allow notifications and never miss a message' in texts):d.tap('Not now')
+            if {'Chats','Start chat'}<=texts:
+                if direct and proc.wait(timeout=12)!=0: raise RuntimeError('native MAS authorization not confirmed')
+                return
+            if device_key and 'Confirm your digital identity' in texts and 'Use recovery key' in texts:
+                d.tap('Use recovery key');d.find('Enter your recovery key');edit_field(d);d.type(device_key.replace(' ',''));entered=True
+                d.shell('input','keyevent',4);d.tap('Continue')
+            elif entered and 'Done' in texts: d.tap('Done')
+            elif 'Not now' in texts and ('Help improve Element X' in texts or 'Allow notifications and never miss a message' in texts):d.tap('Not now')
             elif {'Error','OK'}<=texts and any(t.startswith('An error occurred, you may not receive notifications') for t in texts):d.tap('OK')
             elif proc.poll() not in (0,None) and not texts:raise RuntimeError('private issuer sign-in failed')
             time.sleep(.3)
@@ -86,11 +95,15 @@ def stage(proc,phase,timeout):
     raise RuntimeError('missing browser evidence: '+phase)
 
 
-def run(env,scratch,apk):
-    start=time.monotonic();sp.run(['node',HERE/'issuer-enroll.cjs'],env=env,check=True,timeout=200)
-    with device(env,scratch,apk,'element') as d:
-        home(d,env)
-        p=sp.Popen(['node',HERE/'paired-web.cjs'],env=env,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
+def run(env,scratch,apk,*,direct=False,verify_device=False):
+    start=time.monotonic(); key=None
+    if verify_device:
+        sp.run(['node',HERE/'phone-member.cjs',*(['--direct'] if direct else [])],env=env,check=True,timeout=240)
+        f=Path(env['PW_SITE'])/'phone-device-key';key=f.read_text();f.unlink()
+    elif not direct: sp.run(['node',HERE/'issuer-enroll.cjs'],env=env,check=True,timeout=200)
+    with device(env,scratch,apk,'element-direct' if direct else 'element',boot_timeout=300) as d:
+        home(d,env,direct,key)
+        p=sp.Popen(['node',HERE/'paired-web.cjs',*(['--direct'] if direct else [])],env=env,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
         try:
             inv=stage(p,'invited',180);d.find(inv['name'],timeout=45)
             if not {inv['name'],'chatalice (@chatalice:matrix.p0.home.arpa) invited you','Accept'}<=labels(d.nodes(),PKG):raise RuntimeError('wrong invitation')
@@ -99,6 +112,7 @@ def run(env,scratch,apk):
             if not {inv['name'],inv['hello'],'chatalice'}<=labels(d.nodes(),PKG):raise RuntimeError('phone did not decrypt the expected message from Alice')
             edit_field(d);d.type(inv['reply']);d.tap('Send message');p.stdin.write(b'replied\n');res=stage(p,'received',80)
             if res['room']!=inv['room'] or res['webEvent']!=sent['webEvent'] or res['phoneEvent']==sent['webEvent']:raise RuntimeError('room/event acknowledgement mismatch')
+            if res.get('outsider')!=403: raise RuntimeError('missing independent phone-room admission denial')
             p.stdin.close()  # No further phases: tell the browser peer to release its input pipe.
             if p.wait(timeout=20)!=0:raise RuntimeError('browser readback failed')
         finally:
@@ -107,4 +121,4 @@ def run(env,scratch,apk):
             try:p.wait(timeout=10)
             except sp.TimeoutExpired:p.kill();p.wait()
             p.stdout.close()
-    print(json.dumps({'journey':'element-x','result':'pass','room':res['room'],'webEvent':res['webEvent'],'phoneEvent':res['phoneEvent'],'seconds':round(time.monotonic()-start,1)}),flush=True)
+    print(json.dumps({'journey':'element-x-direct' if direct else 'element-x','outsider':res['outsider'],'result':'pass','room':res['room'],'webEvent':res['webEvent'],'phoneEvent':res['phoneEvent'],'seconds':round(time.monotonic()-start,1)}),flush=True)
