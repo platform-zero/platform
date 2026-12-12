@@ -1,29 +1,19 @@
 # Wiki.js member handbook
 
-The selected service is **Wiki.js 2.5.317**, at `https://wiki.p0.home.arpa/`. It is a shared handbook, not a portal. `release/p0-canonical-full.json` selects `v3/wikijs/r1` and `v3/mariadb/r3`. It does not select BookStack, Huly, Portal, or an apex redirect to Portal. The earlier fragments and qualification receipts are historical, not current defaults. JupyterHub still uses the existing `huly-caddy-adapted.oci` **only as an unprivileged Caddy binary** for `hub`; do not drop this shared dependency or grant the hub new capabilities. There is no Huly daemon, CockroachDB, or Elasticsearch in the rendered appliance. MariaDB remains for Seafile and ERPNext.
+The [canonical Debian lock](../release/upstream-refresh-2026-12-11.json) pins **Wiki.js 3.9.0**. It serves the shared handbook at `https://wiki.p0.home.arpa/` using private PostgreSQL. It is not a portal.
 
-## Build and first use
+## Build a fresh handbook site
 
-Fetch the unmodified upstream linux/amd64 image using the fragment's digest, not a moving tag:
+Acquire the pinned linux/amd64 Wiki.js input by digest, not by a moving tag:
 
 ```sh
-python3 image/acquire-upstream-oci.py graph/resources/fragments/v3/wikijs/r1/upstream-image.json "$oci_dir" wikijs
+python3 image/acquire-upstream-oci.py release/upstream-refresh-2026-12-11.json "$oci_dir" wikijs
 ```
 
-Build the usual [canonical bundle/image](../image/README.md). The [fragment](../graph/resources/fragments/v3/wikijs/r1/fragment.yaml) uses the existing private PostgreSQL server, not a new SQL service. P0SITE generates distinct wiki database, setup-admin and client credentials. On a fresh site the journaled database initializer creates the database and its roles. The migration identity runs the stock setup wizard on loopback, submits `/finalize` **once**, and applies the native handbook policy. The last initializer grants the serving role DML and `TRUNCATE` on the derived `pageTree` alone for the stock tree rebuild, and disables the migration login. Neither the PostgreSQL administrator nor the setup-admin password is supplied to the serving process.
+Follow the [VM build guide](../image/README.md) for the Debian base and remaining inputs. Use the [direct](../qualification/journeys/wikijs/stack-direct.json) or [SSO](../qualification/journeys/wikijs/stack-sso.json) selection. The guest compiler checks the Wiki.js source before applying the [3.9.0 integration](../compiler/compat/kotlin/net/datamancy/platform/GuestWikiV3.kt). On first boot the migration role applies the native migrations; it is then disabled. The serving role has no DDL grant. SSO binds a member by issuer and subject, not by email.
 
-P0SITE retains PostgreSQL, Wiki.js's data directory, the original identities, keys and initializer receipts. The daemon has no setup wizard; missing original settings are not an invitation to reinstall. Caddy also blocks `/finalize`. It presents the site's internal-CA certificate to members, keeps the HTTP authority `wiki.p0.home.arpa`, and verifies the wiki upstream with a separate CA and the TLS name `wikijs`. Database TLS verifies `postgres`. Keep an old site's **matching original release and encrypted backup**. No migration of Huly/BookStack content, ACLs or attachments is implemented; do not attach an existing site expecting an upgrade or remove its volumes.
+## What was tested
 
-## Access and content
+On two fresh sites per mode, one member published a page, another found and revised it, and independent readback verified both authors. A nonmember was denied the page and saw no matching search result. The SSO runs also verified separate Wiki.js and issuer sign-outs. The [December qualification report](../qualification/docs/upstream-refresh-2026-12-11.md) records the image hashes and receipts. These are scoped Web journeys, not a full-stack or recovery pass.
 
-The `Member sign-in` strategy uses the pinned image's Passport implementation, a confidential `wikijs` client, original state, S256, one exact callback and the private issuer. Its verified HTTPS UserInfo response must have an original subject, a verified email and membership in the `users` group. It does not grant Wiki.js administration based on Keycloak group names. For a disposable owner needing verification, use genuine private delivery on a fresh V2 site; V1 does not mark email verified. The local setup administrator is separate from a member.
-
-First member sign-in enrolls a native editor. The editor group can read and write the home page and `handbook` tree; it has no site administration, page deletion or script-edit permission. Anonymous guests have no page grants. Built-in database search and the visual editor are enabled. Offline English labels come from [wiki-localization at 6ec19b8](https://github.com/Requarks/wiki-localization/blob/6ec19b85125bcc6b97b4ac1de0fbf7a048a7c6fc/en.json), with the upstream license next to `wikijs-en.json`. The labels are imported at first use rather than fetched or overwritten on reboot.
-
-## Qualification boundary
-
-A disposable, network-isolated **component** run used the pinned Wiki.js and PostgreSQL artifacts. It observed genuine setup, runtime health with the serving credential, and a certificate-verified Wiki.js login start pointing to the private issuer with state, S256, `openid` and the exact callback. It did not sign a member in, create a page, run the whole VM, reboot, or restore.
-
-The 40-entry selection rendered 47 OCI archives, 115 services, 52 initializers and 39 HTTPS hosts. All 254 input bindings matched their declared consumers; the RSS token ledger remains post-enrollment. The pre-roster local UEFI QCOW2 has SHA-256 `b80d1e93294ec67b0c235008b50c6005e172ef92402da9132e3928c475a94de9` and passed `qemu-img check`. This is an image construction result, not a boot result.
-
-A handbook workflow should demonstrate that one member can publish a procedure, another can find and edit it, and someone without access cannot read it. Setup, issuer discovery and service health alone do not demonstrate those outcomes.
+Wiki.js 2.5.317 belongs to the predecessor images. Keep an existing site's matching release and encrypted backup; the fresh-site results do not establish an in-place upgrade or content migration.
