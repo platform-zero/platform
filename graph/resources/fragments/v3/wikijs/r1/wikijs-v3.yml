@@ -1,0 +1,18 @@
+port: $(P0_WIKI_PORT)
+bindIP: '$(BIND_IP)'
+offline: true
+dataPath: /wiki/data
+scheduler:
+  workers: 2
+db:
+  host: postgres
+  port: 5432
+  db: wikijs
+  schema: wiki
+  user: '$(DB_USER)'
+  pass: '$(DB_PASS)'
+  ssl: true
+  sslOptions:
+    auto: false
+    rejectUnauthorized: true
+    ca: /run/secrets/postgres-ca.pem

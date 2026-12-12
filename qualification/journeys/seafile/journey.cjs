@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const {randomBytes, randomUUID, createHash} = require('node:crypto');
 const fs = require('node:fs/promises');
-const {launch, session, files, fileAddress} = require('./browser.cjs');
+const {launch, session, openNewLibrary, uploadFiles, downloadFile, openLibraryShare, removeLibraryShare, newFolder, noWriteControls, files, fileAddress} = require('./browser.cjs');
 const hash = b=>createHash('sha256').update(b).digest('hex');
 const text = (p,name)=>p.getByText(name,{exact:true});
 const link = (p,name)=>p.getByRole('link',{name,exact:true});
@@ -11,10 +11,7 @@ let stage;
 function step(s) { stage = s; console.log(s); }
 
 async function download(p, filename) {
-  const row = p.getByRole('row').filter({has:link(p,filename)});
-  await row.hover();
-  const [download] = await Promise.all([p.waitForEvent('download'),row.getByLabel('Download',{exact:true}).click()]);
-  assert.equal(download.suggestedFilename(),filename);
+  const download = await downloadFile(p,filename);
   const bytes = await fs.readFile(await download.path()); await download.delete();
   return hash(bytes);
 }
@@ -35,13 +32,11 @@ async function run() {
   try {
     step('Writer signs in and creates a private library');
     const {page:writer,context:ownerContext} = await session(browser,'owner',accounts.owner);
-    await writer.getByRole('heading',{name:'My Libraries'}).getByLabel('Operations').click();
-    await text(writer,'New Library').click();
+    await openNewLibrary(writer);
     const dialog = writer.getByRole('dialog');
     await dialog.locator('input[type=text]').first().fill(library); await button(dialog,'Submit').click();
     const repo = link(writer,library); await repo.click();
-    await writer.locator('.path-item[aria-label="More operations"]').click();
-    const [picker] = await Promise.all([writer.waitForEvent('filechooser'),text(writer,'Upload Files').click()]);
+    const picker = await uploadFiles(writer);
     await picker.setFiles({name:filename,mimeType:'text/plain',buffer:payload});
     await link(writer,filename).waitFor();
     const resource = new URL(await link(writer,filename).getAttribute('href'),files).href;
@@ -49,8 +44,7 @@ async function run() {
     const libraryUrl = writer.url();
     step('Writer grants a read-only user share');
     await writer.goto(files+'/my-libs/');
-    const shareRow = writer.getByRole('row').filter({has:repo}); await shareRow.hover(); await shareRow.getByLabel('Share',{exact:true}).click();
-    await text(writer,'Share to user').click();
+    await openLibraryShare(writer,library);
     const panel = writer.locator('#share-to-user-panel');
     await text(panel,'Search users...').click();
     const readerEmail = fileAddress('reader');
@@ -65,7 +59,7 @@ async function run() {
     if (!(await link(reader,'Shared with me').isVisible())) await reader.getByLabel('Unfold',{exact:true}).first().click();
     await link(reader,'Shared with me').click(); await link(reader,library).click(); await link(reader,filename).waitFor();
     assert.equal(await download(reader,filename),hash(payload));
-    assert.equal(await reader.locator('.path-item[aria-label="More operations"]').isVisible(),false,'reader has writer operations');
+    await noWriteControls(reader);
     step('Read-only permission is enforced on a pending change');
     // A normal UI race: the reader opens a new-folder dialog while writable, then loses write access.
     async function permission(label) {
@@ -75,8 +69,7 @@ async function run() {
       await text(grant,label).waitFor();
     }
     await permission('Read-Write'); await reader.reload();
-    await reader.locator('.path-item[aria-label="More operations"]').click();
-    await text(reader,'New').hover(); await text(reader,'New Folder').filter({visible:true}).click();
+    await newFolder(reader);
     const folder = 'denied-'+id, pending = reader.getByRole('dialog');
     await pending.getByLabel('Name',{exact:true}).fill(folder); await permission('Read-Only');
     const [write] = await Promise.all([reader.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).origin===files && new URL(r.url()).searchParams.get('p')==='/'+folder),button(pending,'Submit').click()]);
@@ -89,7 +82,7 @@ async function run() {
     const {page:outsider} = await session(browser,'outsider',accounts.outsider);
     const outsiderStatus = await denied(outsider,resource,dl.href);
     step('Writer revokes the grant; reader makes a fresh request');
-    await readerContext.close(); await grant.hover(); await button(grant,'Delete').click(); await grant.waitFor({state:'detached'});
+    await readerContext.close(); await removeLibraryShare(grant);
     const {page:fresh} = await session(browser,'reader',accounts.reader);
     const revokedStatus = await denied(fresh,resource,dl.href);
     await writer.goto(libraryUrl); assert.equal(await download(writer,filename),hash(payload),'owner copy changed');

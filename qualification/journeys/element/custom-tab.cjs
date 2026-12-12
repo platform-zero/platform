@@ -2,12 +2,11 @@
 // Drive only the visible IdP/MAS forms in the stock app's own Android Chrome Custom Tab.
 // Element X retains its OAuth session, redirect and device keys; no tokens are read or copied.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {chromium}=require('../seafile/node_modules/playwright-core');
-const {issuerStep,chat}=require('../seafile/browser.cjs');
+const {connectPhoneTab,issuerStep,chat}=require('../seafile/browser.cjs');
 const issuer='https://auth.p0.home.arpa',mas='https://matrix-auth.p0.home.arpa';
 async function run(){
   const port=Number(process.argv[2]);assert.ok(Number.isInteger(port)&&port>0&&port<65536);
-  const b=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:12000});
+  const b=await connectPhoneTab(port);
   const direct=process.argv.includes('--direct');
   let tabs=[];
   for(let i=0;i<40;i++){

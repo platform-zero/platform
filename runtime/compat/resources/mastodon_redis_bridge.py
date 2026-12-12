@@ -54,12 +54,16 @@ SCRIPTS = '/run/secrets/mastodon-bridge-scripts.json'
 JOURNAL = '/var/lib/mastodon-redis-bridge'
 PORT = 6379
 VALKEY_VERSION = b'7.2.15'
+REFRESHED_MANIFEST = '645998ff36f073dae35ac876816897bb3e0c2b4af5341a0e94a91a67be31dae0'
+REFRESHED_VERSION = ('mastodon-5.0.1', 'sidekiq-8.1.8', *VERSION[2:])
+REFRESHED_VALKEY = b'9.2.2'
 REDIS_COMPAT_VERSION = b'7.2.4'
 LOGIN_ACTIVITY = re.compile(rb'activity:logins:[0-9]{1,12}\Z')
 ACCOUNT_ACTIVITY = re.compile(rb'activity:accounts:local:[0-9]{1,12}\Z')
 HOME_REFRESH = re.compile(rb'account:[1-9][0-9]{0,18}:regeneration\Z')
 REMOTE_REPAIR = b'remote_collection_repair:last_known_good'
 SIGN_IN_OVERRIDE = re.compile(rb'user\.[1-9][0-9]{0,18}\.sign_in_token_disabled\Z')
+OAUTH_CREATION_TRACKING = re.compile(rb'track_created_by_application_id:[1-9][0-9]{0,18}\Z')
 ANTISPAM_TEXTS = frozenset((b'antispam:all_time_spammy_texts', b'antispam:spammy_texts'))
 SECOND_FACTOR_ATTEMPTS = re.compile(rb'2fa_auth_attempts:[1-9][0-9]{0,18}:(?:[0-9]|1[0-9]|2[0-3])\Z')
 STATUS_RATE_LIMIT = re.compile(rb'rate_limit:[1-9][0-9]{0,18}:statuses:(?:0|[1-9][0-9]{0,14})\Z')
@@ -134,7 +138,9 @@ class Profile:
             if not SHA1.fullmatch(sha) or not SHA256.fullmatch(digest):
                 raise ValueError('Foreign rendered SUJ script digest')
             self.scripts[sha.encode()] = digest
-        self.sidekiq_pop = image == SIDEKIQ_IMAGE
+        # Both source-attested versions contain the identical scheduled poller.
+        self.sidekiq_pop = image in (SIDEKIQ_IMAGE, REFRESHED_MANIFEST)
+        self.oauth_creation_tracking = image == REFRESHED_MANIFEST
         if SIDEKIQ_POP_SHA in self.scripts:
             raise ValueError('Sidekiq poller script must use its separate restricted source pin')
         if self.sidekiq_pop:
@@ -179,7 +185,7 @@ class Profile:
 
     def backend_args(self, cmd, argv):
         # Called only after check(). Rewrite key positions, never data or Lua.
-        if cmd == 'UNFILTER_COUNT':
+        if cmd in ('UNFILTER_COUNT', 'OAUTH_CREATION_TRACKING_READ'):
             return [argv[0], b'p0v3-mastodon-' + self.generation + b':native:' + argv[1], *argv[2:]]
         if cmd == 'POST_KEY':
             return [argv[0], self.post_key(argv[1]), *argv[2:]]
@@ -202,6 +208,11 @@ class Profile:
             cmd = argv[0].decode('ascii').upper()
         except UnicodeDecodeError as error:
             raise ValueError('Non-ASCII Redis command') from error
+        # The exact 5.0.1 OAuth token controller checks this signup marker even
+        # for commissioned accounts. Allow only the real, namespaced lookup;
+        # never let the app manufacture or bulk-read attribution markers.
+        if self.oauth_creation_tracking and cmd == 'GET' and len(argv) == 2 and OAUTH_CREATION_TRACKING.fullmatch(argv[1]):
+            return 'OAUTH_CREATION_TRACKING_READ'
         if self.sidekiq_pop and len(argv) >= 2 and UNFILTER_COUNT.fullmatch(argv[1]):
             if (cmd in ('GET', 'INCR', 'DECR') and len(argv) == 2) or (cmd == 'EXPIRE' and argv[2:] == [b'1800']):
                 return 'UNFILTER_COUNT'
@@ -400,10 +411,13 @@ def public_hello(marker, values, protocol, version):
     if marker != (b'%' if protocol == b'3' else b'*') or not isinstance(values, list) or len(values) != 14:
         raise ValueError('Unexpected provider HELLO native shape')
     observed = dict(zip(values[::2], values[1::2]))
-    if (set(observed) != {b'server', b'version', b'proto', b'id', b'mode', b'role', b'modules'} or
+    # Valkey 9 moved its built-in Lua engine into a declared module. Accept
+    # only the reviewed built-in, never operator-loaded modules or arguments.
+    modules = [[b'name', b'lua', b'ver', b'1', b'path', b'lua', b'args', []]] if version == REFRESHED_VALKEY else []
+    if (version not in (VALKEY_VERSION, REFRESHED_VALKEY) or set(observed) != {b'server', b'version', b'proto', b'id', b'mode', b'role', b'modules'} or
             observed[b'version'] != version or observed[b'proto'] != protocol or
             observed[b'mode'] != b'standalone' or observed[b'role'] != b'master' or
-            observed[b'modules'] != [] or observed[b'server'] not in (b'valkey', b'redis')):
+            observed[b'modules'] != modules or observed[b'server'] not in (b'valkey', b'redis')):
         raise ValueError('Unreviewed provider native version/role/modules')
     safe = ((b'server', b'redis'), (b'version', version), (b'proto', protocol),
             (b'id', b'0'), (b'mode', b'standalone'), (b'role', b'master'))
@@ -435,7 +449,7 @@ def provider_info(upstream, version, protocol):
     def exactly(field, expected):
         observations = [line.partition(b':')[2] for line in lines if line.startswith(field + b':')]
         if observations != [expected]: raise ValueError('Provider INFO state changed')
-    if version != VALKEY_VERSION:
+    if version not in (VALKEY_VERSION, REFRESHED_VALKEY):
         raise ValueError('Unreviewed provider pin')
     # Valkey 7.2.15 advertises its native version in HELLO/valkey_version,
     # and reports Redis 7.2.4 compatibility separately in INFO.
@@ -477,7 +491,10 @@ class Bridge:
                        'backendCredentialFile', 'frontendCredentialFile',
                        'imageManifestSha256', 'providerVersion', 'renderedScriptsFile',
                        'renderedScriptsFileSha256', 'scriptJournalDirectory'))
-        if config['schemaVersion'] != 1 or tuple(config['versions']) != VERSION or not GENERATION.fullmatch(config['generation']):
+        refreshed = config['imageManifestSha256'] == REFRESHED_MANIFEST
+        versions = REFRESHED_VERSION if refreshed else VERSION
+        valkey = REFRESHED_VALKEY if refreshed else VALKEY_VERSION
+        if config['schemaVersion'] != 1 or tuple(config['versions']) != versions or not GENERATION.fullmatch(config['generation']):
             raise ValueError('Foreign Mastodon image/native library pins')
         if config['providerAddress'] != 'valkey' or config['providerPort'] != PORT:
             raise ValueError('Foreign shared provider network')
@@ -491,11 +508,11 @@ class Bridge:
         scripts = json.loads(script_bytes)
         exact(scripts, ('schemaVersion', 'generation', 'versions', 'imageManifestSha256', 'renderedSha256'))
         if (scripts['schemaVersion'] != 1 or scripts['generation'] != config['generation'] or
-                tuple(scripts['versions']) != VERSION or
+                tuple(scripts['versions']) != versions or
                 scripts['imageManifestSha256'] != config['imageManifestSha256']):
             raise ValueError('Foreign source-attested native script closure')
         self.profile = Profile(config['generation'], scripts['renderedSha256'], scripts['imageManifestSha256'])
-        if config['providerVersion'] != VALKEY_VERSION.decode('ascii'):
+        if config['providerVersion'] != valkey.decode('ascii'):
             raise ValueError('Unpinned provider native version')
         self.version = config['providerVersion'].encode()
         self.address = (config['providerAddress'], config['providerPort'])
@@ -625,12 +642,15 @@ class Bridge:
         authenticated = False
         protocol = b'2'
         subscribed = transaction = watched = False
+        phase = 'request'
+        policy_class = 'other'
         try:
             client.settimeout(15)
             while True:
                 if subscribed and upstream is not None and select.select([upstream], [], [], 0.05)[0]:
                     _, _, native = read_frame(upstream); client.sendall(native)
                 if not select.select([client], [], [], 0.05)[0]: continue
+                phase = 'request'
                 marker, argv, _ = read_frame(client)
                 if marker != b'*' or not argv or any(not isinstance(arg, bytes) for arg in argv):
                     raise ValueError('Only RESP bulk-array requests accepted')
@@ -639,6 +659,7 @@ class Bridge:
                     if (len(argv) not in (2, 3) or not hmac.compare_digest(argv[-1], self.frontendSecret) or
                             (len(argv) == 3 and argv[1] != b'mastodon') or authenticated):
                         raise ValueError('Invalid or replayed bridge AUTH')
+                    phase = 'auth'
                     upstream = self.backend(); authenticated = True; client.sendall(b'+OK\r\n'); continue
                 if cmd == b'HELLO':
                     if (len(argv) not in (5, 7) or argv[1] not in (b'2', b'3') or
@@ -647,6 +668,7 @@ class Bridge:
                             (len(argv) == 7 and (argv[5].upper() != b'SETNAME' or
                              not re.fullmatch(rb'[a-zA-Z0-9_.:@-]{1,96}', argv[6])))):
                         raise ValueError('Unauthenticated Redis HELLO')
+                    phase = 'hello'
                     upstream = self.backend(); authenticated = True
                     protocol = argv[1]
                     upstream.sendall(frame((b'HELLO', protocol)))
@@ -656,7 +678,16 @@ class Bridge:
                 if virtual_select(argv):
                     # Local virtual DB0; NEVER forward SELECT to the backend DB1.
                     client.sendall(b'+OK\r\n'); continue
+                phase = 'policy'
+                # Emit a closed category, not a command or arguments taken from
+                # the wire. This distinguishes native startup and queue failures.
+                policy_class = ('script' if cmd in (b'EVAL', b'EVALSHA', b'SCRIPT') else
+                                'client' if cmd in (b'CLIENT', b'INFO', b'COMMAND') else
+                                'queue' if cmd in (b'BRPOP', b'BLPOP', b'BLMOVE', b'BRPOPLPUSH', b'LMOVE', b'LLEN') else
+                                'process' if cmd in (b'SET', b'SADD', b'SREM', b'SMEMBERS', b'EXISTS', b'HSET', b'HMSET', b'EXPIRE') else
+                                'other')
                 action = self.profile.check(argv)
+                phase = 'provider'
                 if action == 'POST_RELEASE':
                     if subscribed or transaction or watched: raise ValueError('Post release must be standalone')
                     client.sendall(self.release_post(self.profile.post_key(argv[3]), argv[4], protocol)); continue
@@ -674,8 +705,13 @@ class Bridge:
                 if action == 'SUBSCRIBE': subscribed = True
                 if action == 'UNSUBSCRIBE' and len(argv) == 1: subscribed = False
                 if action == 'QUIT': break
-        except (ValueError, EOFError, OSError):
-            # Never log payloads, token bytes, native key names, Lua or private replies.
+        except (ValueError, EOFError, OSError) as error:
+            # Emit only a fixed phase tag. Never log exception contents, payloads,
+            # token bytes, commands supplied by the peer, key names or replies.
+            if authenticated and isinstance(error, ValueError):
+                print('mastodon-bridge-refusal-' + phase, file=sys.stderr, flush=True)
+                if phase == 'policy':
+                    print('mastodon-bridge-policy-' + policy_class, file=sys.stderr, flush=True)
             try: reply(client, b'unapproved native Mastodon Redis operation')
             except OSError: pass
         finally:
@@ -698,8 +734,10 @@ class Bridge:
                 raise ValueError('Pinned provider RESP2 readiness failed')
         with socket.create_connection(('127.0.0.1', PORT), timeout=2) as client:
             client.sendall(frame((b'HELLO', b'3', b'AUTH', b'mastodon', self.frontendSecret)))
-            marker, values, native = read_frame(client)
-            if native != public_hello(marker, values, b'3', self.version):
+            marker, values, _ = read_frame(client)
+            expected = [b'server', b'redis', b'version', self.version, b'proto', b'3', b'id', b'0',
+                        b'mode', b'standalone', b'role', b'master', b'modules', []]
+            if marker != b'%' or values != expected:
                 raise ValueError('Authenticated bridge RESP3 hello failed')
             client.sendall(frame((b'INFO',)))
             if read_frame(client)[:2] != (b'=', b'txt:' + PUBLIC_INFO):

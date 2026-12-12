@@ -73,7 +73,9 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
     site = Path(env['PW_SITE']); sdk = Path(os.environ['ANDROID_HOME']).resolve(strict=True)
     with emulator_slot(), tempfile.TemporaryDirectory(prefix=suite+'-avd-',dir=scratch) as s, ExitStack() as stack:
         home=Path(s); avd=home/'.android/avd'
-        avd_name='test' if not suite.startswith('mastodon-') else 'social-'+home.name.rsplit('-',1)[-1]
+        # Distinguish each disposable AVD even for SDK coordination outside
+        # the isolated network namespace. LiveKit's media launcher uses test.
+        avd_name='test' if suite=='livekit' else 'p0-'+home.name.rsplit('-',1)[-1]
         data=avd/(avd_name+'.avd'); data.mkdir(parents=True)
         (avd/(avd_name+'.ini')).write_text(f'avd.ini.encoding=UTF-8\npath={data}\ntarget=android-34\n')
         (data/'config.ini').write_text(f'AvdId={avd_name}\n'+'abi.type=x86_64\nhw.cpu.arch=x86_64\nhw.cpu.ncore=4\nhw.ramSize=3072\nhw.lcd.width=720\nhw.lcd.height=1280\nhw.lcd.density=280\nhw.keyboard=yes\nhw.gpu.enabled=yes\ndisk.dataPartition.size=4G\ntag.id=google_apis\nimage.sysdir.1='+IMAGE+'\n')
@@ -112,6 +114,15 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
                 startup.seek(0); bootlog=startup.read(262144).lower()
                 for text in ('multiple emulators with the same avd','another emulator instance','port is already in use','address already in use','not enough disk space','insufficient space','no space left','unknown option','invalid audio','unknown audio','audio backend','permission denied','already in use','cannot be used','unknown camera','invalid camera','panic:','failed to initialize'):
                     if text.encode() in bootlog:category=text;break
+                if 'already in use' in category:
+                    # Print only a fixed component name, never a socket path or the SDK line.
+                    collisions = b'\n'.join(line for line in bootlog.splitlines() if b'already in use' in line)
+                    for key, component in ((b'dnsmasq', 'dns'), (b'android_wire.py', 'tls edge'),
+                                           (b'8554', 'media controller'), (b'5037', 'adb server'),
+                                           (b'5554', 'emulator console'), (b'5555', 'emulator adb')):
+                        if key in collisions:
+                            category += ': ' + component
+                            break
             raise RuntimeError('emulator failed to boot in isolated namespace: '+category)
         d.shell('input','keyevent',82);d.shell('settings','put','system','screen_off_timeout',1800000)
         d.shell('settings','put','global','private_dns_mode','off'); d.shell('svc','wifi','enable')

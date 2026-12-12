@@ -18,7 +18,13 @@ async function main(){
     new Set(people.map(p=>p.username)).size!==people.length) throw Error('commissioned board roster invalid');
  execFileSync('/usr/local/bin/node',['db/init.js'],{cwd:'/app',stdio:'inherit'});
  const config=require('/app/db/knexfile');
- if(!config.connection.connectionString.endsWith('?sslmode=verify-full') || config.connection.ssl) throw Error('Invalid board database TLS configuration');
+ const target=new URL(config.connection.connectionString);
+ if(target.protocol!=='postgresql:' || target.hostname!=='postgres' || target.port!=='5432' || target.pathname!=='/planka' ||
+    target.search!=='?sslmode=verify-full' || target.hash || config.searchPath ||
+    ![undefined,null,true].includes(config.connection.ssl) &&
+      !(typeof config.connection.ssl==='object' && config.connection.ssl!==null &&
+        Object.keys(config.connection.ssl).every(key=>key==='rejectUnauthorized') && config.connection.ssl.rejectUnauthorized!==false))
+   throw Error('Invalid board database TLS configuration');
  const db=knex({client:config.client,connection:config.connection});
  try{await db.transaction(async t=>{
    const accounts=t('user_account');

@@ -5,6 +5,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** Source-only proof from the actual staged OCI archives, before guest assembly.
@@ -25,6 +26,18 @@ internal object GuestOciSiteInputs {
                         mastodon(inventory, images)
                     Triple("erpnext", "private-erpnext", 1) ->
                         erpnext(inventory, images)
+                    Triple("onlyoffice", "private-onlyoffice", 1) -> if (fragment.inputs.any { it.name == OfficeRuntime.GUEST_API }) {
+                        val image = acquired(inventory, "onlyoffice")
+                        val values = Json.parseToJsonElement(extract(images, image, maxSize = 96 * 1024)).jsonObject
+                        require(values.keys == setOf(OfficeRuntime.GUEST_API))
+                        values.mapValues { it.value.jsonPrimitive.content }
+                    } else emptyMap()
+                    Triple("wikijs", "private-wikijs", 1) -> if (GuestWikiV3.projected(fragment)) {
+                        val image = acquired(inventory, "wikijs")
+                        require(GuestWikiV3.matches(image))
+                        Json.parseToJsonElement(extract(images, image, maxSize = 512 * 1024)).jsonObject
+                            .mapValues { it.value.jsonPrimitive.content }.also { require(it.keys == GuestWikiV3.overlay.keys) }
+                    } else emptyMap()
                     else -> emptyMap()
                 }
                 for ((name, text) in files) {
@@ -66,31 +79,35 @@ internal object GuestOciSiteInputs {
         val image = acquired(inventory, "erpnext")
         // Reuse releaseSourceAttestationInput's exact pins through the pure guest renderer.
         // These constants are only expected values, never evidence or a fallback output.
-        val expected = ErpNextRuntime.guestInputs("https://erp.p0.home.arpa",
+        val expected = if (image.selectedManifestDigest == "sha256:b44e7281ad29d608199923f7bfdb3667e361ee741641d0d4f55193462164b329" &&
+            image.imageId == "f86b255a903e6936dca15b7c87e5442a36556f366a66c322a177ae28b1cc87bc") {
+            requireNotNull(javaClass.getResource("/fragments/v3/erpnext/r1/erp16-source-profile.json")).readText()
+        } else ErpNextRuntime.guestInputs("https://erp.p0.home.arpa",
             "0".repeat(64), "1".repeat(64), "2".repeat(64)).getValue(ERP_ATTESTATION)
         val observed = extract(images, image, expected)
         require(Json.parseToJsonElement(observed) == Json.parseToJsonElement(expected))
         return mapOf(ERP_ATTESTATION to observed)
     }
 
-    private fun extract(images: Path, image: AcquiredImage, context: String = ""): String {
+    private fun extract(images: Path, image: AcquiredImage, context: String = "", maxSize: Int = 4096): String {
         // compile-canonical.sh launches the off-guest compiler from the checkout root.
         val script = Path.of("image/derive-guest-oci-inputs.py").toAbsolutePath()
         val archive = images.resolve(image.reference).toAbsolutePath()
         require(Files.isRegularFile(script, NOFOLLOW_LINKS) && Files.isRegularFile(archive, NOFOLLOW_LINKS))
-        val process = ProcessBuilder("/usr/bin/python3", "-I", "-S", "-B", script.toString(), image.product,
-            archive.toString(), image.selectedManifestDigest, image.imageId, context)
-            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val output = Files.createTempFile(images.parent, ".p0-source-proof-", ".json")
         try {
-            // Successful output is one bounded JSON record (well below the Linux pipe capacity).
-            require(process.waitFor(180, TimeUnit.SECONDS) && process.exitValue() == 0) { "OCI source proof failed" }
-            val bytes = process.inputStream.use { it.readNBytes(4097) }
-            require(bytes.size in 1..4096) { "Invalid OCI source proof size" }
-            return bytes.decodeToString(throwOnInvalidSequence = true)
-        } finally {
-            if (process.isAlive) process.destroyForcibly()
-            process.outputStream.close()
-            process.inputStream.close()
-        }
+            val process = ProcessBuilder("/usr/bin/python3", "-I", "-S", "-B", script.toString(), image.product,
+                archive.toString(), image.selectedManifestDigest, image.imageId, context)
+                .redirectError(ProcessBuilder.Redirect.INHERIT).redirectOutput(output.toFile()).start()
+            try {
+                require(process.waitFor(240, TimeUnit.SECONDS) && process.exitValue() == 0) { "OCI source proof failed" }
+                val bytes = Files.newInputStream(output).use { it.readNBytes(maxSize + 1) }
+                require(bytes.size in 1..maxSize) { "Invalid OCI source proof size" }
+                return bytes.decodeToString(throwOnInvalidSequence = true)
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
+                process.outputStream.close()
+            }
+        } finally { Files.deleteIfExists(output) }
     }
 }

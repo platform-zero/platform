@@ -14,6 +14,11 @@ if [[ -z ${SKOPEO:-} ]] && ! command -v skopeo >/dev/null && [[ -x $cached ]]; t
 fi
 skopeo=$(realpath -e -- "$(command -v -- "$skopeo")")
 cd -- "$repo"
+# The JavaExec task reads class directories, not an immutable jar. A second
+# image build must not invalidate them while this compiler is running.
+mkdir -p .gradle
+exec 9>.gradle/p0-canonical-build.lock
+flock -x 9
 exec ./gradlew --offline --console=plain :compileCanonicalGuest \
     -Pkotlin.compiler.execution.strategy=in-process "-Dorg.gradle.jvmargs=-Xmx${P0_GRADLE_HEAP:-5g}" \
     "-PcanonicalSelection=$selection" "-PcanonicalOciDir=$oci" "-PcanonicalOutputDir=$output" \

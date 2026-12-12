@@ -52,7 +52,20 @@ async function login(browser,role,{context=null,observe=null,warm=false,direct=f
       else if(await shown(btn(p,'Continue')))await btn(p,'Continue').click();
     }
     await pause(200);
-  }throw Error('account did not reach Element Home');
+  }
+  const here=new URL(p.url()).origin;
+  const origin=here===chat?'chat':here===mas?'mas':here===issuer?'issuer':'other';
+  const controls=[];
+  for(const name of ['Sign in','Continue','Allow','Skip','Dismiss','Not now','Ok','New room','Verify this session','Use recovery key','Done','Set up recovery']){
+    if(await shown(p.getByRole('button',{name,exact:true}).or(p.getByRole('link',{name,exact:true}))))controls.push(name);
+  }
+  const cues=[];
+  for(const name of ['Introducing Sections','Verify this session','Set up recovery','Check your email','Something went wrong','Unable to connect','You are signed in','Signing in']){
+    if(await shown(p.getByText(name,{exact:true})))cues.push(name);
+  }
+  const accountReady=origin==='chat'&&await p.evaluate(expected=>window.mxMatrixClientPeg?.get()?.getUserId()===expected,mxid(role));
+  console.error('Element Home observation',JSON.stringify({origin,controls,cues,accountReady}));
+  throw Error('account did not reach Element Home');
 }
 function matrixResponse(r,method){const u=new URL(r.url());return u.origin==='https://'+hs && u.pathname.startsWith('/_matrix/client/') && r.request().method()===method}
 async function create(p,name){

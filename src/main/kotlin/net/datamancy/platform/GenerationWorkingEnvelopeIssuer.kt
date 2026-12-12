@@ -168,9 +168,11 @@ internal object GenerationWorkingEnvelopeIssuer {
         val isolatedRestoreDisk = Math.multiplyExact(state, 2L)
         val prospectiveDiskOverlap = Math.addExact(isolatedRestoreDisk,
             Math.addExact(extraDisk, Math.addExact(scratch, 512L)))
-        require(available >= Math.addExact(request.memoryHeadroomMiB, Math.addExact(next, aux)) &&
-            usable >= Math.addExact(request.diskHeadroomMiB, prospectiveDiskOverlap)) {
-            "Current host cannot safely admit the next full-family first-start step and source state; no eviction or cap cut"
+        val requiredMemory = Math.addExact(request.memoryHeadroomMiB, Math.addExact(next, aux))
+        val requiredDisk = Math.addExact(request.diskHeadroomMiB, prospectiveDiskOverlap)
+        require(available >= requiredMemory && usable >= requiredDisk) {
+            "Current host cannot safely admit the next full-family first-start step and source state; no eviction or cap cut " +
+                "(available/required MiB: memory $available/$requiredMemory, disk $usable/$requiredDisk)"
         }
         val (index, manifest) = source(request.id,request.q07CurrentAfterQ74)
         return GenerationFirstStartEnvelope(scope = if (r10) "r10-complete-private-first-start-prospective-not-rss" else

@@ -147,6 +147,25 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
                      *([b'EVALSHA', self.sha.encode(), b'1', k] for k in (flag, *lists))):
             with self.subTest(argv=argv), self.assertRaises(ValueError): profile.check(argv)
 
+    def test_only_exact_refreshed_oauth_controller_lookup_is_admitted(self):
+        key = b'track_created_by_application_id:42'
+        get = [b'GET', key]
+        scripts = {self.sha: hashlib.sha256(self.lua).hexdigest()}
+        fresh = bridge.Profile(self.generation, scripts, bridge.REFRESHED_MANIFEST)
+        action = fresh.check(get)
+        self.assertEqual('OAUTH_CREATION_TRACKING_READ', action)
+        prefix = b'p0v3-mastodon-q-abcdef123456:native:'
+        self.assertEqual([b'GET', prefix + key], fresh.backend_args(action, get))
+        for image in (None, bridge.SIDEKIQ_IMAGE, '0' * 64):
+            with self.subTest(image=image), self.assertRaises(ValueError):
+                bridge.Profile(self.generation, scripts, image).check(get)
+        for argv in (get + [b'extra'], [b'GET', prefix + key], [b'GET', key[:-2] + b'00'],
+                     [b'GET', key + b':extra'], [b'MGET', key], [b'SET', key, b'9'],
+                     [b'SETEX', key, b'900', b'9'], [b'EXPIRE', key, b'900'], [b'DEL', key],
+                     [b'EXISTS', key], [b'EVALSHA', self.sha.encode(), b'1', key]):
+            with self.subTest(argv=argv), self.assertRaises(ValueError):
+                fresh.check(argv)
+
     def test_2fa_and_status_counters_keep_the_pinned_native_limit_and_retention(self):
         profile = self.profile(); prefix = b'p0v3-mastodon-q-abcdef123456:native:'
         hour = b'2fa_auth_attempts:42:23'; bucket = b'rate_limit:42:statuses:168589'
@@ -227,15 +246,20 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
             observed(b'2', b'=', b'txt:' + native)
 
     def test_hello_sanitizes_global_provider_id_and_refuses_modules(self):
-        values = [b'server', b'valkey', b'version', b'8.1.1', b'proto', b'3',
-                  b'id', b'987654', b'mode', b'standalone', b'role', b'master', b'modules', []]
-        sanitized = bridge.public_hello(b'%', values, b'3', b'8.1.1')
-        self.assertNotIn(b'987654', sanitized)
-        self.assertIn(b':0\r\n', sanitized)
-        with self.assertRaises(ValueError):
-            bridge.public_hello(b'%', values[:-1] + [[b'private-module']], b'3', b'8.1.1')
-        with self.assertRaises(ValueError):
-            bridge.public_hello(b'%', values, b'3', b'8.1.2')
+        lua = [b'name', b'lua', b'ver', b'1', b'path', b'lua', b'args', []]
+        for version, modules in ((bridge.VALKEY_VERSION, []), (bridge.REFRESHED_VALKEY, [lua])):
+            for marker, protocol in ((b'*', b'2'), (b'%', b'3')):
+                values = [b'server', b'valkey', b'version', version, b'proto', protocol,
+                          b'id', b'987654', b'mode', b'standalone', b'role', b'master', b'modules', modules]
+                sanitized = bridge.public_hello(marker, values, protocol, version)
+                self.assertNotIn(b'987654', sanitized)
+                self.assertNotIn(b'lua', sanitized)
+                self.assertIn(b':0\r\n', sanitized)
+                for foreign in ([[b'private-module']], [lua[:-1] + [[b'argument']]], [lua, lua]):
+                    with self.assertRaises(ValueError):
+                        bridge.public_hello(marker, values[:-1] + [foreign], protocol, version)
+                with self.assertRaises(ValueError):
+                    bridge.public_hello(marker, values, protocol, b'9.2.3')
 
     def test_frontend_virtual_db0_only_never_grants_provider_select(self):
         self.assertTrue(bridge.virtual_select([b'SELECT', b'0']))

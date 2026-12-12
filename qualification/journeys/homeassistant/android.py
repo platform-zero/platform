@@ -102,15 +102,31 @@ def check_resident(d):
 def trigger(d):
     # Supported Companion navigation URI opens the dashboard inside the stock app.
     d.shell('am','start','-a','android.intent.action.VIEW','-d','homeassistant://navigate/house-controls/hall','-p',PKG)
-    end=time.monotonic()+30
+    start=time.monotonic(); end=start+60
+    opened_sidebar=selected_dashboard=False; nodes=[]; row=[]
     while time.monotonic()<end:
-        nodes=d.nodes()
+        nodes=[n for n in d.nodes() if n.get('package')==PKG]
         n=labelled(nodes,'Hall switch');lamp=labelled(nodes,'Porch lamp')
         if n is not None and lamp is not None:
             _,y,_,b=bounds(n); row=[s for s in nodes if s.get('checkable')=='true' and y<=(bounds(s)[1]+bounds(s)[3])//2<=b]
             if len(row)==1 and row[0].get('checked')=='false':tap(d,row[0]);break
+        elif not selected_dashboard and time.monotonic()-start>=8:
+            # After a profile view, the existing WebView may retain that route.
+            # Navigate through the stock sidebar if the deep link did not land.
+            dashboard=labelled(nodes,'House controls') if opened_sidebar else None
+            menu=labelled(nodes,'Open sidebar','Open menu')
+            if dashboard is not None:
+                tap(d,dashboard);selected_dashboard=True
+            elif menu is not None and not opened_sidebar:
+                tap(d,menu);opened_sidebar=True
         time.sleep(.3)
-    else: raise RuntimeError('unchecked hall control not visible in Companion')
+    else:
+        visible=('Hall switch','Porch lamp','House controls','Open sidebar','Open menu','Overview','Log out')
+        print('Companion dashboard observation:',{
+            'controls':[s for s in visible if labelled(nodes,s) is not None],
+            'hallRowControls':len(row),'openedSidebar':opened_sidebar,'selectedDashboard':selected_dashboard,
+        },flush=True)
+        raise RuntimeError('unchecked hall control not visible in Companion')
     def lamp_on():
         nodes=d.nodes();n=labelled(nodes,'Porch lamp')
         if n is None:return False

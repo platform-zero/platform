@@ -127,8 +127,9 @@ internal object CanonicalGuestCompiler {
                 val archive = Files.copy(source, images.resolve("$artifact.oci"), NOFOLLOW_LINKS)
                 acquired(artifact, archive, skopeo)
             }
-            if (boot.any(GuestWiki::selected)) require(verified.single { it.product == "wikijs" }.imageId == GuestWiki.imageId) {
-                "Wiki.js archive differs from the pinned v2.5.317 linux/amd64 config"
+            val wiki3 = auth != null && verified.any(GuestWikiV3::matches)
+            if (boot.any(GuestWiki::selected)) require(wiki3 || verified.single { it.product == "wikijs" }.imageId == GuestWiki.imageId) {
+                "Wiki.js archive differs from the reviewed linux/amd64 candidates for this profile"
             }
             if (boot.any(GuestGroupwareAuth::wired)) {
                 val adapter = verified.single { it.product == GuestGroupwareAuth.adapter }
@@ -171,10 +172,29 @@ internal object CanonicalGuestCompiler {
             val seafileReleaseRoot = if (auth != null && verified.any { it.product == "seafile" &&
                 it.matchesGuestPin("15c3d28251d6b8a27759d564d7fb238d1d707df0fa9e3944f5b5ef86eead1f58", "b413221eb08a978f955fd96ab904c0c0d2976c6556ade8763b63846bd7b89788") })
                 "/opt/seafile/seafile-server-14.0.12" else SeafileRuntime.ROOT
+            // DocumentServer 10 installs its defaults as 0600, owner ds (100).
+            // Keep the service nonroot and align its fresh state with that exact image.
+            val officeVendorUser = auth != null && verified.any { it.product == "onlyoffice" &&
+                it.matchesGuestPin("82ba611d7112e642a06c900d6a6ba652f852a21db90ba6524516ed85ebdf655d", "bff1a9fd46f2b79ada776fd0447c3fccf66cbf44c1996ec9316efa8ac4ee3fd5") }
+            fun vendorLayout(fragment: GraphFragment): GraphFragment {
+                if (fragment.product != "onlyoffice" || fragment.revision != 1 || !officeVendorUser) return fragment
+                require(fragment.volumes.single().id == "onlyoffice-office" && fragment.volumes.single().userId == 1000 &&
+                    fragment.processes.all { it.userId == 1000 && it.groupId == 1000 })
+                return fragment.copy(volumes = fragment.volumes.map { it.copy(userId = 100) },
+                    inputs = fragment.inputs + FragmentInput(OfficeRuntime.GUEST_API, "onlyoffice", FragmentInputPurpose.RUNTIME, listOf("onlyoffice-front")),
+                    processes = fragment.processes.map { p -> p.copy(userId = 100, groupId = 101,
+                        command = if (p.id == "onlyoffice-state-init") OfficeRuntime.withGuestFonts(p.command) else p.command,
+                        files = p.files + if (p.id == "onlyoffice-front") listOf(RuntimeFile(OfficeRuntime.GUEST_API, OfficeRuntime.GUEST_API_MOUNT)) else emptyList()) }).validate()
+            }
             fun seafilePath(value: String) = value.replace(SeafileRuntime.ROOT, seafileReleaseRoot)
             val seafilePathInputs = setOf("seafile-app.env", "seafile-migration.env", "seafile-schema.py",
                 "seafile-seafile-web.py", "seafile-nginx.conf")
-            fun inputText(name: String, content: String) = if (name in seafilePathInputs) seafilePath(content) else content
+            fun inputText(name: String, content: String) = when {
+                name in seafilePathInputs -> seafilePath(content)
+                officeVendorUser && name == "onlyoffice-office-nginx.conf" -> OfficeRuntime.withGuestAssets(content)
+                officeVendorUser && name == "seafile-seahub-settings.py" -> OfficeRuntime.withGuestCallbackDiagnostics(content)
+                else -> content
+            }
             val forgejoRoster = setOf("v2/forgejo/r5", "v3/caddy/r3").all { source.any { d -> d.ref == it } } &&
                 verified.single { it.product == "forgejo" }.let { forge ->
                     forge.imageId == "b5ae2a0d5d9abdf9a4ac005f65d8971068789d4f5e19a3b8b541e26e8d8a3c0f" ||
@@ -202,7 +222,11 @@ internal object CanonicalGuestCompiler {
                 auth.report.routeLabels["forgejo"] == "application_sso" && GuestOwnerMail.available(boot) else auth.mode == GuestAuthGraph.Mode.direct && auth.report.routeLabels["forgejo"] == "native"))) {
                 "Disposable Forgejo roster requires the selected pinned Forgejo entrance and its commissioning providers"
             }
-            val specs = boot.map { fragment ->
+            val layout = if (officeVendorUser) GuestIngressWiring.project(
+                GuestOwnerMail.wire(GuestSocialSiteInputs.wire(peers.map(::vendorLayout))), auth) else boot
+            val deployedBoot = if (wiki3) layout.map { if (GuestWiki.selected(it)) GuestWikiV3.project(it) else it } else layout
+            val deployedAttachments = if (officeVendorUser || wiki3) validateClosure(deployedBoot) else attachments
+            val specs = deployedBoot.map { fragment ->
                 val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
                 if (forgejoRoster && !forgeSso && fragment.product == "forgejo") spec.copy(processes = spec.processes.map { p ->
                     if (p.id != "forgejo-owner-init") p else {
@@ -240,7 +264,8 @@ internal object CanonicalGuestCompiler {
                     require(daemon.entrypoint == "/usr/bin/tini" && launcher == listOf("--", "/usr/local/bundle/bin/bundle"))
                     spec.copy(processes = spec.processes.map { p ->
                         if (p.id == "mastodon-redis-bridge") GuestMastodonRedisBridgeReadiness.project(p)
-                        else if (p.id == "sidekiq") GuestMastodonSidekiqReadiness.project(p)
+                        else if (p.id == "sidekiq") GuestMastodonSidekiqReadiness.project(p,
+                            MastodonRedisBridgeSource.isRefreshed(verified.single { it.product == "mastodon" }))
                         else if (p.id !in setOf("mastodon-fresh-users", "mastodon-rss-feature")) p else {
                             require(p.oneShot && p.entrypoint == daemon.entrypoint && p.command.take(3) == listOf("exec", "rails", "runner"))
                             p.copy(command = launcher + p.command)
@@ -258,7 +283,7 @@ internal object CanonicalGuestCompiler {
                 }
             }
             val processes = specs.flatMap { it.processes }.map { p ->
-                p.copy(networks = (p.networks + attachments[p.id].orEmpty()).distinct(), networkAliases = p.networkAliases.map { alias ->
+                p.copy(networks = (p.networks + deployedAttachments[p.id].orEmpty()).distinct(), networkAliases = p.networkAliases.map { alias ->
                     if (alias.host.endsWith(".datamancy.net")) alias.copy(host = GuestIngressWiring.guestHost(alias.host)) else alias
                 }, capabilities =
                     (p.capabilities + capabilities[p.id].orEmpty()).distinct())
@@ -272,7 +297,9 @@ internal object CanonicalGuestCompiler {
             val templates = Files.createDirectory(stage.resolve("site-templates"))
             val freshEnvs = sortedSetOf<String>()
             for (definition in loaded.filter { it.taskBytes == null }) {
-                for ((name, content) in GuestReleaseInputs.forFragment(definition.ref, definition.fragment)) {
+                val releaseFragment = if (wiki3 && GuestWiki.selected(definition.fragment))
+                    deployedBoot.single(GuestWikiV3::projected) else definition.fragment
+                for ((name, content) in GuestReleaseInputs.forFragment(definition.ref, releaseFragment)) {
                     require(releaseInputs.add(name)) { "Duplicate release input: $name" }
                     Files.writeString(assets.resolve(name), inputText(name, content))
                 }
@@ -283,15 +310,17 @@ internal object CanonicalGuestCompiler {
                     Files.writeString(templates.resolve(name), inputText(name, text))
                 }
             }
-            for ((name, text) in GuestOciSiteInputs.forSelection(boot, inventory, images)) {
+            for ((name, text) in GuestOciSiteInputs.forSelection(deployedBoot, inventory, images)) {
                 require(releaseInputs.add(name) && name !in freshEnvs) { "Duplicate artifact-derived release input: $name" }
                 Files.writeString(assets.resolve(name), text)
             }
-            val rendered = GuestSiteRender.plan(boot, grafanaRoster = selected.disposableGrafanaRoster, erpRoster = selected.disposableErpRoster,
+            val rendered = GuestSiteRender.plan(deployedBoot, grafanaRoster = selected.disposableGrafanaRoster, erpRoster = selected.disposableErpRoster,
                 searchRoster = selected.disposableSearchRoster, financeRoster = selected.disposableFinanceRoster, choreRoster = selected.disposableChoreRoster, localMail = selected.disposableLocalMail, auth = auth, homeRoster = selected.disposableHomeRoster, mediaRoster = selected.disposableMediaRoster, socialRoster = selected.disposableSocialRoster, boardRoster = selected.disposableBoardRoster)
             val siteRendered = mutableListOf<GuestSiteRender.File>()
             for (original in rendered) {
-                val file = original.copy(text = inputText(original.name, original.text))
+                val text = if (wiki3 && auth?.mode == GuestAuthGraph.Mode.sso && original.name == "identity-realm.json")
+                    GuestWikiV3.issuerRealm(original.text) else inputText(original.name, original.text)
+                val file = original.copy(text = text)
                 require(file.name !in releaseInputs && file.name !in freshEnvs) { "Conflicting payload sources for ${file.name}" }
                 if ("{{p0:" !in file.text && file.name.substringAfterLast('.') in setOf("js","cjs","php","sh","py","rb")) {
                     releaseInputs += file.name; Files.writeString(assets.resolve(file.name),file.text)
@@ -487,7 +516,9 @@ internal object CanonicalGuestCompiler {
             lines("services.list", quadlets.services)
             lines("images.tsv", verified.map { "${it.reference}\t${it.imageId}" })
             lines("initializers.tsv", quadlets.initializers.map { (unit, identity) -> "$unit\t$identity" })
-            val pki = CanonicalGuestPki.plan(loaded.filter { it.taskBytes == null }.associate { it.ref to it.fragment })
+            val pki = CanonicalGuestPki.plan(loaded.filter { it.taskBytes == null }.associate { d ->
+                d.ref to deployedBoot.single { it.product == d.fragment.product }
+            })
             val pkiNames = pki.outputs.map { it.name }.toSet()
             require(pkiNames.none { it in releaseInputs || it in freshEnvs || it in siteNames })
             lines("site-pki.tsv", pki.rows())
@@ -527,7 +558,7 @@ internal object CanonicalGuestCompiler {
                 "mas-roster".takeIf { selected.disposableMasChat }, "element-roster".takeIf { selected.disposableElementChat },
                 "qbt-private-peer".takeIf { selected.disposableQbittorrentPeer }, (if (nativeErp) "erp-native-roster" else "erp-roster").takeIf { selected.disposableErpRoster },
                 (if (nativeFinance) "finance-native-roster" else if (auth?.mode == GuestAuthGraph.Mode.sso) "finance-sso-roster" else "finance-roster").takeIf { selected.disposableFinanceRoster }, (if (nativeChores) "chore-native-roster" else "chore-roster").takeIf { selected.disposableChoreRoster }))
-            lines("inputs.tsv", boot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
+            lines("inputs.tsv", deployedBoot.flatMap { it.inputs }.groupBy { it.name }.toSortedMap().map { (name, inputs) ->
                 val input = inputs.first()
                 "$name\t${input.owner}\t${input.purpose}\t${inputs.flatMap { it.consumers }.sorted().joinToString(",")}\t${when (name) { in releaseInputs -> "release"; in freshEnvs -> "fresh-env"; in pkiNames -> "site-pki"; in siteNames -> "site-render"; else -> "site" }}"
             })

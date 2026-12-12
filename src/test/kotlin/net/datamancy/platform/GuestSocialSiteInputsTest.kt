@@ -129,6 +129,24 @@ class GuestSocialSiteInputsTest {
         assertFalse("agreement:" in script || "puts" in script || "Mastodon::CLI" in script)
     }
 
+    @Test fun `Sidekiq heartbeat expects just the selected worker version`() {
+        val manifest = "sha256:645998ff36f073dae35ac876816897bb3e0c2b4af5341a0e94a91a67be31dae0"
+        val ref = "ghcr.io/mastodon/mastodon@$manifest"
+        val image = AcquiredImage("mastodon", "upstream", ref, ref,
+            "d19245006a8797489a87d2b8f6170d2eab751876da765499a751cbfe1a2f0755", emptyList(), manifest, "amd64", "linux")
+        assertTrue(MastodonRedisBridgeSource.isRefreshed(image))
+        assertFalse(MastodonRedisBridgeSource.isRefreshed(image.copy(imageId = "0".repeat(64))))
+        assertFalse(MastodonRedisBridgeSource.isRefreshed(image.copy(architecture = "arm64")))
+        val worker = RuntimeProcess("sidekiq", ref, image.imageId, 991, entrypoint = "/usr/bin/tini",
+            command = listOf("--", "/usr/local/bundle/bin/bundle", "exec", "sidekiq", "-c", "2"),
+            readiness = listOf("/bin/sh", "-ec", "test -f /opt/mastodon/tmp/sidekiq-ready"))
+        val before = GuestMastodonSidekiqReadiness.project(worker, false).readiness.last()
+        val refreshed = GuestMastodonSidekiqReadiness.project(worker, true).readiness.last()
+        assertEquals(2, Regex("sidekiq 8\\.1\\.6 ").findAll(before).count())
+        assertEquals(before.replace("sidekiq 8.1.6 ", "sidekiq 8.1.8 "), refreshed)
+        assertContains(refreshed, "timestamp >= marker.mtime.to_f && age >= 0 && age <= 25")
+    }
+
     @Test fun `native publisher has exactly the disabled schema and no selection or ledger`() {
         val files = GuestSocialSiteInputs.forSelection(listOf(fragment("v3/mastodon-rss-publisher/r1")))
         assertEquals(mapOf("mastodon-rss-config.json" to

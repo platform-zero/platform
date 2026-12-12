@@ -62,18 +62,20 @@ def verify_pinned_image():
     A changing tag/latest-release timestamp is never substituted for exact bytes.
     """
     source = Path('/run/secrets/erp-source-attestation.json')
-    pinned = json.loads(source.read_text())
-    if (set(pinned) != {'frappeVersion', 'rqVersion', 'redisVersion', 'hashes'} or
+    raw = source.read_bytes().strip()
+    pinned = json.loads(raw)
+    refreshed = hashlib.sha256(raw).hexdigest() == 'e4dccad9cd9c9de39ba6a89371f5af6c5404d0a0a4213468a08d87c48b1617bc'
+    if not refreshed and (set(pinned) != {'frappeVersion', 'rqVersion', 'redisVersion', 'hashes'} or
         pinned['frappeVersion'] != '15.125.0' or pinned['rqVersion'] != '1.15.1' or
         pinned['redisVersion'] != '4.5.5' or len(pinned['hashes']) != 18):
         raise ValueError('Foreign pinned Frappe/RQ source manifest')
-    for package, version in [('frappe', '15.125.0'), ('rq', '1.15.1'), ('redis', '4.5.5')]:
-        if importlib.metadata.version(package) != version:
+    for package in ('frappe', 'rq', 'redis'):
+        if importlib.metadata.version(package) != pinned[package + 'Version']:
             raise ValueError('ERP image dependency version changed')
     frappe = Path('/home/frappe/frappe-bench/apps/frappe')
-    rq = Path(importlib.metadata.distribution('rq').locate_file('rq'))
+    packages = Path(importlib.metadata.distribution('rq').locate_file(''))
     for name, expected in pinned['hashes'].items():
-        if (not re.fullmatch(r'[a-f0-9]{64}', expected) or
+        if not refreshed and (not re.fullmatch(r'[a-f0-9]{64}', expected) or
             name not in {
                 'frappe/installer.py', 'frappe/commands/site.py', 'frappe/permissions.py',
                 'frappe/core/doctype/user/user.py', 'frappe/utils/password.py',
@@ -84,7 +86,7 @@ def verify_pinned_image():
                 'frappe/realtime.py', 'realtime/index.js', 'node_utils.js',
                 'rq/queue.py', 'rq/worker.py', 'rq/command.py'}):
             raise ValueError('Foreign ERP source file')
-        path = (rq / name.removeprefix('rq/')) if name.startswith('rq/') else frappe / name
+        path = (packages if name.startswith(('rq/', 'redis/')) else frappe) / name
         if (not path.is_file() or path.is_symlink() or path.stat().st_size > LIMIT or
             hashlib.sha256(path.read_bytes()).hexdigest() != expected):
             raise ValueError('Pinned ERP image source changed')

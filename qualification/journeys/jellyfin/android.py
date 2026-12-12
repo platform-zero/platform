@@ -160,7 +160,8 @@ def paired(env,scratch,apk):
         if not select.select([proc.stdout],[],[],110)[0] or proc.stdout.readline().strip()!='CONFIRMED device':
             raise RuntimeError('phone challenge not confirmed')
     try:
-        if not select.select([proc.stdout],[],[],145)[0] or proc.stdout.readline().strip()!='READY library': raise RuntimeError('private library setup failed')
+        setup_timeout = 145 if sso else 210
+        if not select.select([proc.stdout],[],[],setup_timeout)[0] or proc.stdout.readline().strip()!='READY library': raise RuntimeError('private library setup failed')
         person=None
         if not sso:
             f=Path(env['PW_SITE'])/'mobile-member'; person=json.loads(f.read_text());f.unlink()

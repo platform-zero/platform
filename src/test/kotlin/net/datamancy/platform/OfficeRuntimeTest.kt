@@ -23,6 +23,12 @@ class OfficeRuntimeTest {
         assertEquals(PrivateDeployment.inputNames(editor.spec).toSet(), generated.onlyoffice.keys)
         assertContains(generated.seafile.getValue("seafile-seahub-settings.py"), "https://office.datamancy.net/")
         assertContains(generated.seafile.getValue("seafile-office-callback-guard.py"), "office.datamancy.net")
+        val settings = generated.seafile.getValue("seafile-seahub-settings.py")
+        val diagnostic = OfficeRuntime.withGuestCallbackDiagnostics(settings)
+        assertContains(diagnostic, "office_callback_guard.OfficeNativeDiagnostic")
+        assertContains(diagnostic, "'propagate':False,'level':'WARNING'")
+        assertContains(diagnostic, "VERIFY_ONLYOFFICE_CERTIFICATE=True")
+        assertFails { OfficeRuntime.withGuestCallbackDiagnostics(diagnostic) }
         assertContains(generated.onlyoffice.getValue("onlyoffice-office-nginx.conf"), "onlyoffice-docservice:8000")
         val cold = OfficeRuntime.coldRestoreFragment(editor)
         assertTrue(cold.spec.processes.none { it.oneShot })

@@ -3,14 +3,13 @@
 // from its OAuth redirect or token store is passed to the Web witnessing client.
 const assert=require('node:assert/strict');
 const {writeFileSync,readFileSync,unlinkSync}=require('node:fs'), {join}=require('node:path');
-const {chromium}=require('../seafile/node_modules/playwright-core');
-const {credential,issuerStep}=require('../seafile/browser.cjs');
+const {connectPhoneTab,credential,issuerStep}=require('../seafile/browser.cjs');
 const app='https://social.p0.home.arpa', issuer='https://auth.p0.home.arpa';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 let step='tab';
 async function run(){
  const port=Number(process.argv[2]);assert(Number.isInteger(port)&&port>0&&port<65536);
- const b=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:12000});
+ const b=await connectPhoneTab(port);
  const sso=process.env.PW_SOCIAL_MODE==='sso',actor=credential('reader',sso?'issuer':'native');
  const profile=join(process.env.PW_SITE,'mastodon-phone-profile');
  const state=sso?JSON.parse(readFileSync(profile,'utf8')):{};if(sso)unlinkSync(profile);

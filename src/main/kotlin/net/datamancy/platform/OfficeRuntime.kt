@@ -9,6 +9,57 @@ internal object OfficeRuntime {
     const val IMAGE = "localhost/p0v3-onlyoffice@sha256:48011079cf6ea448bf71cd88cd8f6e750750638163a3fa0f9ef541e625ede0cf"
     const val IMAGE_ID = "f6e0ea5288868f314c57a0dd67af7a2d32955ed67876e889df36858be359acf8"
     const val ROOT = "/var/www/onlyoffice/documentserver"
+    const val GUEST_API = "onlyoffice-api.js"
+    const val GUEST_API_MOUNT = "/run/secrets/$GUEST_API"
+
+    private const val GUEST_FONTS = "/state/font-assets"
+
+    /** The pinned DS 10 image builds these assets at first use. Run only the
+     * font tool, as ds, and write only into the private Office volume. */
+    fun withGuestFonts(command: List<String>): List<String> {
+        require(command.size == 2 && command.first() == "-ec" && command.last().endsWith("/state/logs; sync"))
+        return listOf("-ec", command.last() + "\n" + """
+            mkdir -m 700 $GUEST_FONTS $GUEST_FONTS/fonts $GUEST_FONTS/images
+            $ROOT/server/tools/allfontsgen --input=$ROOT/core-fonts \
+              --allfonts-web=$GUEST_FONTS/AllFonts.js --allfonts=$GUEST_FONTS/AllFonts-server.js \
+              --images=$GUEST_FONTS/images --selection=$GUEST_FONTS/font_selection.bin \
+              --output-web=$GUEST_FONTS/fonts --use-system=true --use-system-user-fonts=false
+            test -s $GUEST_FONTS/AllFonts.js
+            test -s $GUEST_FONTS/font_selection.bin
+            test -s $GUEST_FONTS/fonts/000
+            sync
+        """.trimIndent())
+    }
+
+    fun withGuestAssets(config: String): String {
+        val anchor = "    proxy_read_timeout 600s;\n"
+        require(config.indexOf(anchor) >= 0 && config.indexOf(anchor) == config.lastIndexOf(anchor) && GUEST_API_MOUNT !in config)
+        return config.replace(anchor, anchor + """
+                location ~ "^/(?:10\.0\.0-[0-9a-f]{16}/)?web-apps/apps/api/documents/api\.js${'$'}" {
+                  alias $GUEST_API_MOUNT;
+                  add_header Cache-Control "no-store";
+                  add_header X-Content-Type-Options "nosniff";
+                }
+                location ~ "^/(?:10\.0\.0-[0-9a-f]{16}/)?sdkjs/common/AllFonts\.js${'$'}" {
+                  alias $GUEST_FONTS/AllFonts.js;
+                }
+                location ~ "^/(?:10\.0\.0-[0-9a-f]{16}/)?fonts/([0-9]{3,5})${'$'}" {
+                  alias $GUEST_FONTS/fonts/${'$'}1;
+                }
+                location ~ "^/(?:10\.0\.0-[0-9a-f]{16}/)?sdkjs/common/Images/(fonts_thumbnail(?:_ea)?(?:@[0-9.]+x)?\.png(?:\.bin)?)${'$'}" {
+                  alias $GUEST_FONTS/images/${'$'}1;
+                }
+        """.trimIndent().prependIndent("    ") + "\n")
+    }
+
+    fun withGuestCallbackDiagnostics(settings: String): String {
+        val suppressed = "LOGGING['handlers']['office_null']={'class':'logging.NullHandler'}\n" +
+            "LOGGING['loggers']['onlyoffice']={'handlers':['office_null'],'propagate':False,'level':'CRITICAL'}"
+        require(settings.indexOf(suppressed) >= 0 && settings.indexOf(suppressed) == settings.lastIndexOf(suppressed))
+        return settings.replace(suppressed, suppressed.replace("logging.NullHandler", "office_callback_guard.OfficeNativeDiagnostic")
+            .replace("'CRITICAL'", "'WARNING'") + "\nP0_OFFICE_CALLBACK_DIAGNOSTICS=True")
+    }
+
     fun spec(inventory: AcquiredInventory, name: String = "files-office"): PrivateDeploymentSpec {
         val source = SeafileRuntime.spec(inventory, name)
         val office = RuntimeProcess("docservice", IMAGE, IMAGE_ID, 1000, entrypoint = "/bin/sh", environmentFile = "office.env", memoryMiB = 2048,

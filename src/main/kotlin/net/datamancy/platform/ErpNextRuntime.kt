@@ -338,20 +338,34 @@ internal object ErpNextRuntime {
         """.trimIndent()
         // The single-site guest shares Valkey with other products, not with other Frappe sites.
         val guestCacheScope = if (siteOwner) """
-        def bind_bootstrap_cache():
+        def bind_bootstrap_cache(refreshed):
             import frappe
             from frappe.utils.redis_wrapper import RedisWrapper
             native_make_key = RedisWrapper.make_key
 
+            class SiteCacheKey(bytes):
+                pass
+
+            def site_key(key):
+                # The native scoped output can contain a DocType's spaces. The
+                # wire bridge's KEYS grammar is for scans, not for document names.
+                if refreshed and isinstance(key, bytes) and key.startswith(b'p0_erp|'):
+                    return SiteCacheKey(key)
+                return key
+
             def make_key(self, key, user=None, shared=False):
+                bound = getattr(frappe.local, 'site', None) == SITE and frappe.conf.db_name == DB
                 if not shared:
-                    return native_make_key(self, key, user, shared)
-                # Native permission changes invalidate this bench-wide cache key. Keep
-                # that operation on Valkey, but inside the existing ERP-only ACL.
-                require(key == 'assets_json' and user is None and
-                    frappe.local.site == SITE and frappe.conf.db_name == DB,
+                    native = native_make_key(self, key, user, shared)
+                    return site_key(native) if bound else native
+                # The exact v16 ClientCache reuses its own previously scoped key
+                # with shared=True. Do not accept unmarked input or a foreign site.
+                if refreshed and bound and user is None and type(key) is SiteCacheKey:
+                    return key
+                # Native permission changes invalidate this bench-wide cache key.
+                require(key == 'assets_json' and user is None and bound,
                     'Foreign ERP bootstrap shared cache key')
-                return native_make_key(self, 'p0v3-bench|assets_json')
+                return site_key(native_make_key(self, 'p0v3-bench|assets_json'))
 
             RedisWrapper.make_key = make_key
         """.trimIndent() else ""
@@ -399,35 +413,40 @@ internal object ErpNextRuntime {
             return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode()
 
         def pinned_image():
-            source = json.loads(Path('/run/secrets/erp-source-attestation.json').read_text())
-            require(set(source) == {'frappeVersion', 'rqVersion', 'redisVersion', 'hashes'} and
+            raw = Path('/run/secrets/erp-source-attestation.json').read_bytes().strip()
+            source = json.loads(raw)
+            refreshed = hashlib.sha256(raw).hexdigest() == 'e4dccad9cd9c9de39ba6a89371f5af6c5404d0a0a4213468a08d87c48b1617bc'
+            require(refreshed or (set(source) == {'frappeVersion', 'rqVersion', 'redisVersion', 'hashes'} and
                 source['frappeVersion'] == '15.125.0' and source['rqVersion'] == '1.15.1' and
-                source['redisVersion'] == '4.5.5' and len(source['hashes']) == 18,
+                source['redisVersion'] == '4.5.5' and len(source['hashes']) == 18),
                 'Foreign pinned ERP source manifest')
-            for package, version in (('frappe', '15.125.0'), ('rq', '1.15.1'), ('redis', '4.5.5')):
-                require(importlib.metadata.version(package) == version,
+            for package in ('frappe', 'rq', 'redis'):
+                require(importlib.metadata.version(package) == source[package + 'Version'],
                     'ERP dependency version changed before native installer')
             root = Path('/home/frappe/frappe-bench/apps/frappe')
-            rq = Path(importlib.metadata.distribution('rq').locate_file('rq'))
+            packages = Path(importlib.metadata.distribution('rq').locate_file(''))
             for name, expected in source['hashes'].items():
-                require(re.fullmatch(r'[a-f0-9]{64}', expected) and
+                require(refreshed or (re.fullmatch(r'[a-f0-9]{64}', expected) and
                     name in {'frappe/installer.py', 'frappe/permissions.py', 'frappe/core/doctype/user/user.py',
                         'frappe/utils/password.py', 'frappe/core/doctype/system_settings/system_settings.json',
                         'frappe/commands/site.py', 'frappe/utils/redis_wrapper.py',
                         'frappe/utils/redis_queue.py', 'frappe/utils/background_jobs.py',
                         'frappe/database/__init__.py', 'frappe/database/mariadb/database.py',
                         'frappe/database/db_manager.py', 'frappe/realtime.py', 'realtime/index.js',
-                        'node_utils.js', 'rq/queue.py', 'rq/worker.py', 'rq/command.py'},
+                        'node_utils.js', 'rq/queue.py', 'rq/worker.py', 'rq/command.py'}),
                     'Foreign source path in ERP sealed manifest')
-                file = rq / name.removeprefix('rq/') if name.startswith('rq/') else root / name
+                file = (packages if name.startswith(('rq/', 'redis/')) else root) / name
                 require(file.is_file() and not file.is_symlink() and file.stat().st_size < 1048576 and
                     hashlib.sha256(file.read_bytes()).hexdigest() == expected,
                     'ERP image source changed before native installer')
+            return refreshed
 
 ${guestCacheScope.prependIndent("        ")}
 
         def main():
-            pinned_image()  # Reads only; before Maria connection, site writes or intent.
+            refreshed = pinned_image()  # Reads only; before Maria connection, site writes or intent.
+            if refreshed:
+                print('p0-erp-v16-proof-checked', flush=True)
             migration = os.environ['ERP_MIGRATION_PASSWORD']
             runtime = os.environ['ERP_RUNTIME_PASSWORD']
             admin = os.environ['ERP_ADMIN_PASSWORD']
@@ -437,6 +456,14 @@ ${guestCacheScope.prependIndent("        ")}
 ${ownerBinding.prependIndent("            ")}
             passwords = (migration, runtime, admin, owner_password${if (siteOwner) "" else ", outsider_password"})
 ${visitorInput.prependIndent("            ")}
+${if (siteOwner) """
+            # Frappe 16 refuses .invalid for ordinary users. Keep the private
+            # mailbox policy address intact; only the disposable workshop uses
+            # a local Desk address. SSO still binds the commissioned subject.
+            if refreshed and visitor == 'workshop-v1' and owner_email == assert_owner + '@p0.invalid':
+                owner_email = assert_owner + '@p0.home.arpa'
+                require(owner_email != visitor_email, 'ERP fixture actor identities overlap')
+""".trimIndent().prependIndent("            ") else ""}
             require(all(re.fullmatch(r'[a-f0-9]{64}', s) for s in passwords) and
                 len(set(passwords)) == len(passwords) and
                 re.fullmatch(r'q-[a-f0-9]{12}', generation),
@@ -480,6 +507,12 @@ ${visitorInput.prependIndent("            ")}
             original = {'db_name': DB, 'db_password': migration, 'db_type': 'mariadb',
                 'db_host': 'mariadb', 'db_port': 3306, 'db_ssl_ca': CA,
                 'db_ssl_check_hostname': True}
+            if refreshed:
+                original['db_user'] = DB
+                # v16 defaults to mysqlclient, whose TLS options differ from
+                # PyMySQL. Keep the reviewed native PyMySQL connection that
+                # consumes both the sealed CA and hostname-verification flag.
+                original['use_mysqlclient'] = 0
             exclusive(site_dir / 'site_config.json', canonical(original))
             os.chdir(SITES)
             import frappe.database as database
@@ -497,11 +530,52 @@ ${visitorInput.prependIndent("            ")}
                 return (binary, ['--defaults-extra-file=' + MYSQL_CNF] +
                     [arg for arg in argv if arg != '--password=' + migration], binary_name)
             database.get_command = safe_native_import
-            ${if (siteOwner) "bind_bootstrap_cache()" else ""}
-            from frappe.commands.site import new_site
-            new_site.callback(site=SITE, admin_password=admin, db_name=DB, db_password=migration,
-                db_type='mariadb', db_host='mariadb', db_port=3306,
-                install_app=('erpnext',), set_default=True, force=True, setup_db=False)
+            ${if (siteOwner) "bind_bootstrap_cache(refreshed)" else ""}
+            if refreshed:
+                # The stock CLI catches exceptions and prints unredacted traces.
+                # Use the same reviewed installer and arguments, not the CLI's
+                # presentation wrapper. Keep its output and child output private.
+                import sys, traceback
+                import frappe
+                from frappe.installer import _new_site
+                from frappe.commands.site import use
+                print('p0-erp-v16-native-install-start', flush=True)
+                error = None
+                saved = (os.dup(1), os.dup(2))
+                try:
+                    with open(os.devnull, 'wb') as sink:
+                        for fd in (1, 2): os.dup2(sink.fileno(), fd)
+                        try:
+                            frappe.init(SITE, new_site=True)
+                            _new_site(DB, SITE, admin_password=admin, db_password=migration,
+                                db_type='mariadb', db_host='mariadb', db_port=3306, db_user=DB,
+                                install_apps=('erpnext',), force=True, setup_db=False)
+                            use(SITE)
+                        except (Exception, SystemExit) as refused:
+                            error = refused
+                        finally:
+                            sys.stdout.flush(); sys.stderr.flush()
+                finally:
+                    for fd, original_fd in zip((1, 2), saved):
+                        os.dup2(original_fd, fd); os.close(original_fd)
+                if error is not None:
+                    kinds = {'RuntimeError', 'TypeError', 'AttributeError', 'ValueError', 'OperationalError',
+                        'PermissionError', 'SystemExit', 'FileNotFoundError', 'ImportError', 'ModuleNotFoundError',
+                        'ProgrammingError', 'CalledProcessError', 'ResponseError', 'ValidationError'}
+                    kind = type(error).__name__
+                    chain = {row.name for row in traceback.extract_tb(error.__traceback__)}
+                    stages = ('safe_native_import', 'execute_in_shell', 'restore_database', 'bootstrap_database',
+                        'import_db_from_sql', 'connect', 'get_db', 'get_connection_settings', 'create_connection',
+                        'install_db', 'make_site_dirs', 'install_app', 'toggle_scheduler', 'update_site_config', 'make_key')
+                    print('p0-erp-v16-native-refusal', kind.lower() if kind in kinds else 'other',
+                        *[stage for stage in stages if stage in chain], flush=True)
+                    raise RuntimeError('Refreshed native ERP installer refused') from None
+                print('p0-erp-v16-native-install-return', flush=True)
+            else:
+                from frappe.commands.site import new_site
+                new_site.callback(site=SITE, admin_password=admin, db_name=DB, db_password=migration,
+                    db_type='mariadb', db_host='mariadb', db_port=3306,
+                    install_app=('erpnext',), set_default=True, force=True, setup_db=False)
             import frappe
             frappe.destroy(); frappe.init(site=SITE); frappe.connect()
             require({'frappe', 'erpnext'}.issubset(set(frappe.get_installed_apps())) and
@@ -509,6 +583,8 @@ ${visitorInput.prependIndent("            ")}
                 'Native ERP apps/admin user were not installed')
             from frappe.utils.password import get_encryption_key
             require(bool(get_encryption_key()), 'Native Frappe encryption key was not generated')
+            if refreshed:
+                print('p0-erp-v16-native-site-verified', flush=True)
             # Same original site-install intent: no second bootstrap or retryable
             # mutation. The site administrator remains installer-only; only these
             # authorized non-admin accounts can use original APP-host workflows.
@@ -537,12 +613,16 @@ ${visitorInput.prependIndent("            ")}
                 add_permission(doctype, role)
                 for permission in allowed:
                     update_permission_property(doctype, role, 0, permission, 1)
+            if refreshed:
+                print('p0-erp-v16-native-roles-installed', flush=True)
             # Frappe stores User.name as email. Enable native username login without
             # sharing the owner password with the identity provider.
             frappe.db.set_single_value('System Settings', 'allow_login_using_user_name', 1)
             # The real bench scheduler/worker start only after Maria cutover.
             # Frappe also consults System Settings, not just pause_scheduler.
             frappe.db.set_single_value('System Settings', 'enable_scheduler', 1)
+            if refreshed:
+                print('p0-erp-v16-native-settings-updated', flush=True)
             for username, email, password, user_type in actors:
                 user = frappe.get_doc({'doctype': 'User', 'email': email,
                     'username': username, 'first_name': ${if (siteOwner) "username" else "'Fresh ERP ' + username"},
@@ -550,10 +630,34 @@ ${visitorInput.prependIndent("            ")}
                 user.flags.no_welcome_mail = True
                 if username == assert_owner:
                     user.append('roles', {'role': role})
-                user.insert(ignore_permissions=True)
-                update_password(email, password)
+                phase = 'insert'
+                try:
+                    user.insert(ignore_permissions=True)
+                    phase = 'password'
+                    update_password(email, password)
+                except Exception as refusal:
+                    if refreshed:
+                        from traceback import walk_tb
+                        kind = type(refusal).__name__
+                        kinds = {'ValidationError', 'MandatoryError', 'DataError', 'RuntimeError',
+                            'TypeError', 'AttributeError', 'ValueError', 'OperationalError',
+                            'ProgrammingError', 'ConnectionError', 'ResponseError', 'TimeoutError', 'ImportError'}
+                        stages = {'make_key', 'get_cached_doc', 'get_queue', 'get_redis_conn', 'enqueue',
+                            'validate_email_domain', 'validate_username', 'on_update', 'before_insert',
+                            'after_insert', 'run_post_save_methods', 'update_password', 'send_password_notification'}
+                        chain = {frame.f_code.co_name for frame, _ in walk_tb(refusal.__traceback__)}
+                        print('p0-erp-v16-actor-refusal', phase,
+                            kind.lower() if kind in kinds else 'other',
+                            *sorted(stages & chain), flush=True)
+                    raise
+            if refreshed:
+                print('p0-erp-v16-native-owner-inserted', flush=True)
 ${visitorEnroll.prependIndent("            ")}
-${bindSubjects}            frappe.db.commit()  # Native role, hashes and user rows before receipt.
+${bindSubjects}            if refreshed:
+                print('p0-erp-v16-native-roster-inserted', flush=True)
+            frappe.db.commit()  # Native role, hashes and user rows before receipt.
+            if refreshed:
+                print('p0-erp-v16-native-actors-committed', flush=True)
             frappe.clear_cache()
             native_jobs = frappe.get_all('Scheduled Job Type', filters={'stopped': 0},
                 fields=['method'], limit_page_length=1000)
@@ -576,6 +680,8 @@ ${outsiderReadback.prependIndent("            ")}
                 for permission in ('create', 'write', 'submit', 'delete'):
                     require(not frappe.has_permission(doctype, permission, user=owner_email,
                         throw=False), 'ERP ledger reader gained write authority')
+            if refreshed:
+                print('p0-erp-v16-native-readback-complete', flush=True)
             frappe.destroy()
             # One-shot switch on ORIGINAL site config; COORD journals local-socket
             # REVOKE/GRANT/ALTER USER and proves new password succeeds + old fails

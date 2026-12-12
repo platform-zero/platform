@@ -5,7 +5,9 @@ const {login}=require('../prometheus/gateway.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
 const desk='https://erp.p0.home.arpa',issuer='https://auth.p0.home.arpa',gate='https://keycloak-auth.p0.home.arpa';
 const callback='/api/method/frappe.integrations.p0_desk.finish';
-const localUser=role=>role==='owner'?'labowner@p0.invalid':'deskvisitor@p0.home.arpa';
+const ownerName=require('node:fs').readFileSync(require('node:path').join(process.env.PW_SITE,'erp-owner-name'),'ascii').trim();
+assert.match(ownerName,/^labowner@p0\.(invalid|home\.arpa)$/);
+const localUser=role=>role==='owner'?ownerName:'deskvisitor@p0.home.arpa';
 let account;
 async function enter(page,role){
  const called=r=>{const u=new URL(r.url());return u.origin===issuer&&u.pathname.endsWith('/protocol/openid-connect/auth')&&u.searchParams.get('client_id')==='erp-desk';};

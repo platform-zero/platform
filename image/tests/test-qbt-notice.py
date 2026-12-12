@@ -17,4 +17,23 @@ class Notice(unittest.TestCase):
             path.write_bytes(b'not this notice\n');self.assertFalse(qbt_notice.saved());path.unlink();self.assertFalse(qbt_notice.saved())
             self.assertEqual(policy(),'qbittorrent=not-accepted');self.assertEqual(policy('--accept-qbittorrent-notice'),'qbittorrent=accept-notice')
 
+    def test_reviewed_versions_require_separate_exact_records(self):
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ,XDG_CONFIG_HOME=work):
+            qbt_notice.remember()
+            original=qbt_notice.location()
+            self.assertTrue(qbt_notice.saved('5.3.0'))
+            self.assertFalse(qbt_notice.saved('5.3.1'))
+            qbt_notice.remember('5.3.1'); qbt_notice.remember('5.3.1')
+            refreshed=qbt_notice.location('5.3.1')
+            self.assertNotEqual(original,refreshed)
+            self.assertTrue(qbt_notice.saved('5.3.1'))
+            self.assertEqual(original.read_bytes(),qbt_notice.NOTICE)
+            self.assertEqual(refreshed.read_bytes().split(b': ',1)[1],original.read_bytes().split(b': ',1)[1])
+            refreshed.write_bytes(original.read_bytes())
+            self.assertFalse(qbt_notice.saved('5.3.1'))
+            self.assertTrue(qbt_notice.saved('5.3.0'))
+            with self.assertRaises(FileExistsError): qbt_notice.remember('5.3.1')
+            self.assertEqual(refreshed.read_bytes(),original.read_bytes())
+            with self.assertRaises(ValueError): qbt_notice.remember('5.3.2')
+
 if __name__=='__main__':unittest.main()

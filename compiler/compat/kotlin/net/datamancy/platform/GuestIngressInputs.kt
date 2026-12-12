@@ -250,7 +250,8 @@ internal object GuestIngressInputs {
             val endpoint = f.processes.single { it.id == "wikijs" }
             require(GuestWiki.selected(f) && !endpoint.oneShot && "wikijs-web" in f.webNetworks &&
                 "wikijs-web" in endpoint.networks && "wikijs-web" in f.providerNetworks["caddy"].orEmpty() &&
-                endpoint.readinessHttpPort == 3000 && endpoint.readinessHttpPath == "/healthz")
+                (if (GuestWikiV3.projected(f)) endpoint.readinessHttpPort == null && endpoint.readiness.isNotEmpty()
+                else endpoint.readinessHttpPort == 3000 && endpoint.readinessHttpPath == "/healthz"))
             // The setup wizard runs only inside a separate bootstrap namespace. Also deny its write route at ingress.
             val tlsTransport = obj("protocol" to JsonPrimitive("http"), "tls" to obj("server_name" to JsonPrimitive("wikijs"),
                 "ca" to obj("provider" to JsonPrimitive("file"), "pem_files" to strings("/run/secrets/wikijs-ca.pem"))))

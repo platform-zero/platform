@@ -120,7 +120,9 @@ TimeoutStartSec={seconds}
         return 6 + sum(len(s) + 1 for s in rows)  # 5 header bytes + final NUL
 
     rows = oem_strings()
-    if footprint(rows) > 65535:
+    if footprint(rows) > 16 * 1024:
+        # Keep large observer credentials well below the firmware's SMBIOS table
+        # limit. The separately supplied commission policy also uses type 11.
         # Compact only the *public observer*, not policy or handoff bytes. Unpack
         # fully and check the original hash before invoking Bash with the original argv.
         raw = values['p0-cold-script']

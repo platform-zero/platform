@@ -29,6 +29,6 @@ adb=$ANDROID_HOME/platform-tools/adb
 trap 'kill "$dns" "$relay" 2>/dev/null || :; "$adb" kill-server 2>/dev/null || :' EXIT
 "$adb" start-server
 avd=${P0_AVD_NAME:-test}
-case "$avd" in test|social-[a-zA-Z0-9_]*) ;; *) exit 1;; esac
+case "$avd" in p0-????????) case ${avd#p0-} in *[!a-z0-9_]*) exit 1;; esac;; *) exit 1;; esac
 "$ANDROID_HOME/emulator/emulator" -avd "$avd" -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot \
     -no-metrics -gpu software -dns-server 127.0.0.1 -accel on

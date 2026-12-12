@@ -1,8 +1,7 @@
 'use strict';
 // Drive the stock browser opened by SeaDroid. The app owns the polling token.
 const assert=require('node:assert/strict');
-const {chromium}=require('playwright-core');
-const {credential,issuerStep,files}=require('./browser.cjs');
+const {connectPhoneTab,credential,issuerStep,files}=require('./browser.cjs');
 const {readFileSync,writeFileSync}=require('node:fs');
 const path=require('node:path');
 const issuer='https://auth.p0.home.arpa',complete=/^\/client-sso\/[a-f0-9]{60}\/complete\/$/;
@@ -12,7 +11,7 @@ async function run(){
  assert(['owner','reader','outsider'].includes(role));
  const file=path.join(process.env.PW_SITE,`files-${role}-enrolled`);
  let enrolled={};try{enrolled=JSON.parse(readFileSync(file,'ascii'));}catch(e){if(e.code!=='ENOENT')throw e;}
- const c=await chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:12000});
+ const c=await connectPhoneTab(port);
  let p;
  for(let n=0;n<60&&!p;n++){p=c.contexts().flatMap(k=>k.pages()).find(p=>[issuer,files].includes(new URL(p.url()).origin));if(!p)await new Promise(r=>setTimeout(r,300));}
  assert(p);p.setDefaultTimeout(12000);

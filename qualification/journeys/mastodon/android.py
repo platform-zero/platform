@@ -108,7 +108,7 @@ def sign_in(d,env):
                 tap(d,authorize);approved=True;consent_path.unlink()
             chooser=ui(nodes,('Open','Open Mastodon','Just once','Continue'))
             if chooser is not None and any('Mastodon' in n.get('text','') for n in nodes if n.get('package')!=PKG):tap(d,chooser)
-            if ui(nodes,('Home','Notifications','Compose','New post','fab','compose_fab','Home timeline'),PKG) is not None:
+            if ui(nodes,('Home','Notifications','Compose','New post','fab','compose_fab','Home timeline','tab_home'),PKG) is not None:
                 if proc.wait(timeout=12)!=0:raise RuntimeError('native client authorization not confirmed')
                 return
             if proc.poll() not in (None,0):raise RuntimeError('private Custom Tab sign-in refused')
@@ -116,9 +116,14 @@ def sign_in(d,env):
                 d.shell('am','start','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-n',PKG+'/.MainActivity')
                 foregrounded=True
             time.sleep(.3)
+        # A Custom Tab closing is not evidence of the native exchange. Retain
+        # only the stock activity class and fixed accessibility observations.
+        activities=d.shell('dumpsys','activity','activities')
+        foreground=re.search(rb'(?m)^\s*(?:topResumedActivity|mResumedActivity)[^\n]* org\.joinmastodon\.android/\.(MainActivity|OAuthActivity)(?:\s|})',activities)
         print('Mastodon return state:',{'native':any(n.get('package')==PKG for n in nodes),
               'chrome':any(n.get('package')=='com.android.chrome' for n in nodes),
-              'controls':[v for v in ('Open','Authorize','Log in','Cancel','Home','Notifications','Get started','Continue','Choose an app','Skip','Close app') if ui(nodes,(v,)) is not None],
+              'activity':foreground[1].decode('ascii') if foreground else 'other',
+              'controls':[v for v in ('Open','Authorize','Log in','Cancel','Home','Notifications','Get started','Continue','Choose an app','Skip','Close app','tab_home','btn_log_in','OK','Error') if ui(nodes,(v,)) is not None],
               'tabExited':proc.poll() is not None,'consentTapped':approved,
               'systemUI':any(n.get('package') in ('android','com.android.systemui','com.android.permissioncontroller') for n in nodes)},flush=True)
         raise RuntimeError('no signed-in native Mastodon timeline')
@@ -151,7 +156,7 @@ if __name__=='__main__':
     a=p.parse_args(); apk=a.apk.resolve(strict=True); check_apk(apk)
     suite='mastodon-sso' if a.sso else 'mastodon-direct'; mode='sso' if a.sso else 'direct'
     scratch=a.scratch.resolve(strict=True)
-    with fixture(a.image.resolve(strict=True),scratch,suite) as env:
+    with fixture(a.image.resolve(strict=True),scratch,suite,social_phone_trace=True) as env:
         env['PW_SOCIAL_MODE']=mode
         if a.sso:
             # Enroll and verify mail in the disposable Web fixture. The phone

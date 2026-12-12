@@ -53,6 +53,21 @@ async function launchHosts(hosts) {
   return chromium.launch({executablePath: '/usr/bin/chromium', chromiumSandbox: true,
     args: ['--no-proxy-server', '--disable-quic', '--host-resolver-rules=' + hosts.map(h => `MAP ${h} 127.0.0.1:${port}`).concat('MAP * ~NOTFOUND').join(',')]});
 }
+// Chrome's visible tab can precede the DevTools listener on a cold emulator.
+// Retry only the private forwarded connection, never an authentication step.
+async function connectPhoneTab(port) {
+  assert(Number.isInteger(port) && port > 0 && port < 65536);
+  const end = performance.now() + 25000;
+  while (performance.now() < end) {
+    try {
+      return await chromium.connectOverCDP('http://127.0.0.1:' + port,
+        {timeout: Math.min(4000, Math.max(1, end - performance.now()))});
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
+  }
+  throw Error('private Custom Tab transport not ready');
+}
 function credential(role, kind) {
   assert(['owner','reader','outsider','subscriber','visitor','member-a','member-b','nonmember'].includes(role));
   assert(['native','issuer'].includes(kind));
@@ -78,6 +93,67 @@ function fileAddress(role) {
   }
   return credential(role,'native').user;
 }
+function libraryTitle(page) {
+  return page.getByRole('heading',{name:/^My Libraries\b/}).or(
+    page.locator('.cur-view-path .library-list-title').filter({hasText:/^My Libraries$/}));
+}
+async function openNewLibrary(page) {
+  const legacy=page.getByRole('heading',{name:'My Libraries'}).getByLabel('Operations');
+  const current=page.locator('.cur-view-path .sf-dropdown-combined-toggle').filter({visible:true});
+  await legacy.or(current).click();
+  await page.getByText('New Library',{exact:true}).click();
+}
+function directoryMenu(page) {
+  return page.locator('.path-item[aria-label="More operations"]').or(
+    page.locator('.dir-operation .path-dropdown-item'));
+}
+async function uploadFiles(page) {
+  await directoryMenu(page).click();
+  const upload=page.getByText(/^(?:Upload Files|Upload)$/).filter({visible:true});
+  const [picker]=await Promise.all([page.waitForEvent('filechooser'),upload.click()]);
+  return picker;
+}
+async function downloadFile(page,filename) {
+  const file=page.getByRole('link',{name:filename,exact:true});
+  const row=page.getByRole('row').or(page.locator('.dirent-virtual-item')).filter({has:file});
+  await row.hover();
+  const legacy=row.getByLabel('Download',{exact:true});
+  const menu=row.locator('.dirent-item-name .op-icon');
+  await legacy.or(menu).first().waitFor();
+  if(!await legacy.isVisible())await menu.click();
+  const command=await legacy.isVisible()?legacy:page.getByText('Download',{exact:true}).filter({visible:true});
+  const [result]=await Promise.all([page.waitForEvent('download'),command.click()]);
+  assert.equal(result.suggestedFilename(),filename);
+  return result;
+}
+async function openLibraryShare(page,name) {
+  const library=page.getByRole('link',{name,exact:true});
+  const row=page.getByRole('row').or(page.locator('.repo-list-item')).filter({has:library});
+  await row.hover();
+  await row.getByLabel('Share',{exact:true}).or(row.locator('.op-icon[id^="share-icon-"]')).click();
+  await page.getByText(/^Share (?:to|with) user$/).click();
+  await page.locator('#share-to-user-panel').waitFor();
+}
+async function removeLibraryShare(grant) {
+  await grant.hover();
+  await grant.getByRole('button',{name:'Delete',exact:true}).or(grant.locator('.op-icon[id^="delete-icon-"]')).click();
+  await grant.waitFor({state:'detached'});
+}
+async function newFolder(page) {
+  await directoryMenu(page).click();
+  const entry=page.getByText('New Folder',{exact:true}).filter({visible:true});
+  if(!await entry.isVisible())await page.getByText('New',{exact:true}).hover();
+  await entry.click();
+}
+async function noWriteControls(page) {
+  const menu=directoryMenu(page);
+  if(await menu.isVisible()){
+    await menu.click();
+    assert(!await page.getByText(/^(?:New|New Folder|Upload|Upload Files)$/).filter({visible:true}).count(),
+      'read-only reader has writer operations');
+    await menu.click();
+  }
+}
 async function session(browser, role, enrolled, app=files, office=false, reuse=null) {
   const hosts=hostsFor(app,office);
   assert((app===ntfy ? ['subscriber','visitor'] : ['owner','reader','outsider']).includes(role));
@@ -94,6 +170,22 @@ async function session(browser, role, enrolled, app=files, office=false, reuse=n
     page.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;if(u.origin===issuer&&u.pathname.endsWith('/openid-connect/auth'))pkce||=q.get('client_id')==='seafile-web'&&q.get('code_challenge_method')==='S256'&&q.get('redirect_uri')===files+'/oauth/callback/'&&!!q.get('nonce')&&!!q.get('state');
       if(u.origin===issuer&&r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password'))passwordPosts++;});
     page.on('response',r=>{const u=new URL(r.url());if(u.origin===files&&u.pathname==='/oauth/callback/'&&u.searchParams.has('code'))callback=r.status();});
+  }
+  // Record only fixed-route response categories; never include a request URL,
+  // login form body, or an OAuth redirect in the failure output.
+  let fileNav=0,nativeSubmit=0,clientError=false,openedLibrary=false;
+  const staticFailures=new Set();
+  if(app===files){
+    page.on('pageerror',()=>{clientError=true;});
+    page.on('response',r=>{
+      const u=new URL(r.url()), kind=r.request().resourceType();
+      if(u.origin!==files)return;
+      if(r.request().isNavigationRequest()){
+        fileNav=r.status();if(u.pathname==='/accounts/login/'&&r.request().method()==='POST')nativeSubmit=r.status();
+      }else if(['script','stylesheet'].includes(kind)&&r.status()>=400&&staticFailures.size<8){
+        staticFailures.add(`${kind}:${r.status()}`);
+      }
+    });
   }
   await page.goto(filesSso?app+'/oauth/login/':app);
   const id = app===files&&process.env.PW_FILES_MODE==='direct' ? null : credential(role,'issuer');
@@ -112,14 +204,20 @@ async function session(browser, role, enrolled, app=files, office=false, reuse=n
       if (await visible('input[name=login]')) {
         assert(native,'SSO exposed a native password prompt');await page.locator('input[name=login]').fill(native.user); await page.locator('input[name=password]').fill(native.password); await submit();
       }
-      if (await page.getByRole('heading',{name:/^My Libraries\b/}).isVisible()) {
+      if (new URL(page.url()).pathname==='/my-libs/'&&await libraryTitle(page).isVisible()) {
         if(filesSso){assert(pkce&&[302,303].includes(callback));console.error('Seahub OIDC',role,JSON.stringify({pkce,callback,passwordPosts}));}
         return {context,page,oidc:filesSso?{pkce,callback,passwordPosts}:null};
       }
-      if (await page.getByRole('heading',{name:'Files',exact:true}).isVisible()) await page.goto(files+'/my-libs/');
+      if (!openedLibrary && new URL(page.url()).pathname!=='/my-libs/' && !await visible('input[name=login]') &&
+          ([302,303].includes(nativeSubmit) || await page.getByRole('heading',{name:'Files',exact:true}).isVisible())) {
+        openedLibrary=true;await page.goto(files+'/my-libs/');
+      }
     }
     await pause(200);
   }
+  if(app===files)console.error('Seahub entry failed',JSON.stringify({role,fileNav,nativeSubmit,callback,
+    atFiles:new URL(page.url()).origin===files,loginField:await page.locator('input[name=login]:visible').count(),
+    libraryRoute:new URL(page.url()).pathname==='/my-libs/',clientError,staticFailures:[...staticFailures]}));
   throw Error(`Login did not reach application (${role}, ${new URL(page.url()).hostname})`);
 }
 async function issuerStep(page,role,id,enrolled,app,{androidDom=false}={}){
@@ -160,4 +258,5 @@ async function issuerStep(page,role,id,enrolled,app,{androidDom=false}={}){
         await page.locator('input[name=firstName]').fill(app===files?'Files':'Notify'); await page.locator('input[name=lastName]').fill(role); await submit();
       }
 }
-module.exports = {launch, launchDoneTickStock, session, files, ntfy, chat, home, credential, fileAddress, issuerStep};
+module.exports = {launch, launchDoneTickStock, connectPhoneTab, session, openNewLibrary, uploadFiles, downloadFile, openLibraryShare,
+  removeLibraryShare, newFolder, noWriteControls, files, ntfy, chat, home, credential, fileAddress, issuerStep};

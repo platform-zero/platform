@@ -2,17 +2,18 @@ package net.datamancy.platform
 
 /** Pinned fresh-guest Sidekiq health: Mastodon's startup marker and this worker's native heartbeat. */
 internal object GuestMastodonSidekiqReadiness {
-    fun project(p: RuntimeProcess): RuntimeProcess {
+    fun project(p: RuntimeProcess, refreshed: Boolean): RuntimeProcess {
         require(p.id == "sidekiq" && !p.oneShot && p.userId == 991 && p.readinessHttpPort == null &&
             p.entrypoint == "/usr/bin/tini" &&
             p.command == listOf("--", "/usr/local/bundle/bin/bundle", "exec", "sidekiq", "-c", "2") &&
             p.readiness == listOf("/bin/sh", "-ec", "test -f /opt/mastodon/tmp/sidekiq-ready"))
-        return p.copy(readiness = listOf(p.command[1], "exec", "/usr/local/bin/ruby", "-e", probe))
+        val title = if (refreshed) "sidekiq 8.1.8 " else "sidekiq 8.1.6 "
+        return p.copy(readiness = listOf(p.command[1], "exec", "/usr/local/bin/ruby", "-e", probe(title)))
     }
 
     // Use the same Redis client and frontend ACL as the worker. No Rails boot,
     // writes, connection retries, other processes' data, or exception output.
-    private val probe = """
+    private fun probe(title: String) = """
         begin
           exit 1 unless ENV['MASTODON_SIDEKIQ_READY_FILENAME'] == 'sidekiq-ready'
           marker = File.stat('/opt/mastodon/tmp/sidekiq-ready')
@@ -29,7 +30,7 @@ internal object GuestMastodonSidekiqReadiness {
           children = File.read('/proc/1/task/1/children', 256).split
           pids = children.select do |pid|
             next false unless /\A[1-9][0-9]*\z/.match?(pid)
-            File.binread("/proc/#{pid}/cmdline", 64).start_with?('sidekiq 8.1.6 ')
+            File.binread("/proc/#{pid}/cmdline", 64).start_with?('$title')
           rescue Errno::ENOENT, Errno::ESRCH
             false
           end
@@ -48,7 +49,7 @@ internal object GuestMastodonSidekiqReadiness {
               timestamp = Float(beat)
               age = Time.now.to_f - timestamp
               exit 0 if timestamp >= marker.mtime.to_f && age >= 0 && age <= 25 &&
-                File.binread("/proc/#{pid}/cmdline", 64).start_with?('sidekiq 8.1.6 ')
+                File.binread("/proc/#{pid}/cmdline", 64).start_with?('$title')
             end
             break if cursor == '0'
           end

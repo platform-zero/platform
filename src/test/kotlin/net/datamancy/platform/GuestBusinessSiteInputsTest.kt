@@ -250,8 +250,9 @@ class GuestBusinessSiteInputsTest {
 
     @Test fun `erp guest bootstrap scopes native assets eviction and uses the public permission ABI`() {
         val source = outputs().getValue("erp-native-site-install.py")
-        assertTrue(source.indexOf("pinned_image()  # Reads only") in 0 until source.indexOf("    bind_bootstrap_cache()"))
-        assertTrue(source.indexOf("    bind_bootstrap_cache()") in 0 until source.indexOf("new_site.callback("))
+        val binding = source.indexOf("    bind_bootstrap_cache(refreshed)")
+        assertTrue(source.indexOf("pinned_image()  # Reads only") in 0 until binding)
+        assertTrue(binding in 0 until source.indexOf("new_site.callback("))
         assertFalse("bind_bootstrap_cache" in ErpNextRuntime.releaseNativeSiteSource())
         val process = ProcessBuilder("/usr/bin/python3", "-IB", "-c", """
             import ast, sys, types
@@ -274,7 +275,8 @@ class GuestBusinessSiteInputsTest {
             namespace = {'__name__': 'erp_cache_probe'}
             exec(compile(tree, 'erp-native-site-install.py', 'exec'), namespace)
             cache = RedisWrapper()
-            namespace['bind_bootstrap_cache']()
+            native = RedisWrapper.make_key
+            namespace['bind_bootstrap_cache'](False)
             assert cache.make_key('assets_json', shared=True) == b'p0_erp|p0v3-bench|assets_json'
             assert cache.make_key('assets_json') == b'p0_erp|assets_json'
             assert cache.make_key('prefs', user=True) == ('prefs', True)
@@ -284,8 +286,21 @@ class GuestBusinessSiteInputsTest {
                 else: raise AssertionError('unrelated shared cache shape accepted')
             must_reject('foreign-key')
             must_reject(user=True)
+            raw = b'p0_erp|document_cache::System Settings::Fixture'
+            must_reject(raw)
+            RedisWrapper.make_key = native
+            namespace['bind_bootstrap_cache'](True)
+            scoped = cache.make_key('document_cache::System Settings::Fixture')
+            assert scoped == raw and isinstance(scoped, bytes)
+            assert cache.make_key(scoped, shared=True) is scoped
+            assets = cache.make_key('assets_json', shared=True)
+            assert cache.make_key(assets, shared=True) is assets
+            must_reject(raw)
+            must_reject(scoped, user=True)
+            must_reject(b'other|document_cache')
             frappe.local.site = 'another-site'
             must_reject()
+            must_reject(scoped)
             frappe.local.site = 'erp.private.invalid'
             frappe.conf.db_name = 'foreign-db'
             must_reject()

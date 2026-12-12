@@ -3,13 +3,17 @@
 import argparse
 import base64
 import contextlib
+import fcntl
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
+import stat
 import subprocess as sp
 import sys
 import tempfile
+import threading
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -25,10 +29,79 @@ def unused_port():
 
 
 @contextlib.contextmanager
-def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_trace=False, board_trace=False):
+def vm_slot(*, timeout=1200):
+    # Each guest can grow to 16 GiB and imports cold OCI layers from shared
+    # media. Bound only our local fixture concurrency; do not stop other VMs.
+    state = Path.home() / '.local/state/p0-qualification'
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with contextlib.ExitStack() as locks:
+        slots = []
+        for number in range(2):
+            fd = os.open(state / f'journey-vm-{number}.lock', os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+            locks.callback(os.close, fd)
+            meta = os.fstat(fd)
+            if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_nlink != 1 or stat.S_IMODE(meta.st_mode) != 0o600:
+                raise RuntimeError('invalid private VM slot')
+            slots.append(fd)
+        deadline = time.monotonic() + timeout
+        while True:
+            for fd in slots:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                yield
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError('disposable VM slots are busy')
+            time.sleep(1)
+
+
+def observe_boot(stream, seen):
+    # Drain the primary serial port but retain only fixed boot-phase categories.
+    # UART1 remains the private credential handoff, never a log source.
+    markers = {b'BdsDxe: failed to load': 'uefi-load-failed', b'UEFI Interactive Shell': 'uefi-shell',
+               b'Linux version ': 'linux', b'Welcome to Debian': 'debian',
+               b'You are in emergency mode': 'emergency-mode', b'Kernel panic': 'kernel-panic',
+               b'Reached target multi-user.target': 'multi-user', b'p0-cold-observe.service': 'observer-unit',
+               b'Stopping p0v3-vm-sidekiq.service': 'stopping-sidekiq',
+               b'Stopped p0v3-vm-sidekiq.service': 'stopped-sidekiq',
+               b'Stopping p0v3-vm-postgres.service': 'stopping-postgres',
+               b'Stopped p0v3-vm-postgres.service': 'stopped-postgres',
+               b'Unmounted var-lib-p0.mount': 'site-unmounted', b'System Power Off': 'power-off'}
+    suffix = b''
+    while chunk := stream.read1(4096):
+        data = suffix + chunk
+        for marker, category in markers.items():
+            if marker in data:
+                seen.add(category)
+        suffix = data[-80:]
+
+
+def stop_vm(proc, qmp, *, timeout=120):
+    """Stop one disposable guest and return a fixed failure category, if any."""
+    if proc.poll() is not None:
+        return 'premature exit'
+    reason = 'ACPI request failed'
+    try:
+        powerdown(qmp, deadline=time.monotonic()+5)
+        # Several databases and the import store can still be flushing. Give
+        # the running guest a bounded graceful stop, never credit a kill.
+        reason = 'ACPI shutdown timed out'
+        return 'nonzero exit' if proc.wait(timeout=timeout) else None
+    except (OSError, RuntimeError, ValueError, sp.TimeoutExpired):
+        proc.kill(); proc.wait()
+        return reason
+
+
+@contextlib.contextmanager
+def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_trace=False, board_trace=False, social_phone_trace=False):
     if social_trace and suite != 'mastodon-direct': raise ValueError('social trace requires generated direct Mastodon')
+    if social_phone_trace and (social_trace or suite not in ('mastodon-direct','mastodon-sso')):
+        raise ValueError('phone trace requires a generated Mastodon phone fixture')
     if board_trace and suite != 'planka-sso': raise ValueError('board trace requires board SSO')
     if metrics_workload and suite != 'grafana': raise ValueError('metrics workload requires the Grafana roster')
+    office_trace = suite in ('onlyoffice-direct', 'onlyoffice-sso')
     native_only = suite in ('homeassistant-direct','grafana-direct','forgejo','forgejo-direct','sogo','localmail','localmail-direct','wiki-direct','jellyfin','jellyfin-direct','jupyterhub-direct','planka','mastodon','mastodon-direct','seafile-direct','onlyoffice-direct','donetick-direct','donetick-stock','element-direct','livekit-direct','erpnext-direct','firefly-direct')
     if suite in ('seafile-direct','seafile-sso'):
         roster = ['--seafile-roster','filesreader','filesoutsider']; cas = ('edge','seafile')
@@ -127,7 +200,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
         cas = ('identity','edge'); roles = ('member-a','member-b','nonmember'); kinds = ('issuer','mailbox')
     else: raise ValueError('unknown site fixture')
     os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix='pw-site-', dir=scratch) as work, tempfile.TemporaryDirectory(prefix='p0-pw-', dir='/dev/shm') as private:
+    with vm_slot(), tempfile.TemporaryDirectory(prefix='pw-site-', dir=scratch) as work, tempfile.TemporaryDirectory(prefix='p0-pw-', dir='/dev/shm') as private:
         disk = Path(work) / 'site.raw'
         with disk.open('xb') as f:
             f.truncate(48 << 30)
@@ -144,14 +217,16 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
         mail_forward = '' if native_only else f',hostfwd=tcp:127.0.0.1:{mail}-10.0.2.15:2993'
         handoff, qmp = p/'wire', p/'qmp'
         args = ['qemu-system-x86_64','-nodefaults','-machine','q35,accel=kvm','-cpu','host','-smp','6','-m','16384',
-                '-display','none','-monitor','none','-serial','null','-serial',f'file:{handoff}',
+                '-display','none','-monitor','none','-serial','stdio','-serial',f'file:{handoff}',
                 '-qmp',f'unix:{qmp},server=on,wait=off','-nic',f'user,model=virtio-net-pci,mac=52:54:00:70:00:01,restrict=on,hostfwd=tcp:127.0.0.1:{web}-10.0.2.15:443{mail_forward}',
                 '-drive',f'if=pflash,format=raw,readonly=on,file={FIRMWARE}/OVMF_CODE_4M.fd','-drive',f'if=pflash,format=raw,file={varsfile}',
-                '-drive',f'if=virtio,format=qcow2,readonly=on,file={root}','-drive',f'if=virtio,format=raw,file={disk}',
+                '-drive',f'if=none,id=p0-root,format=qcow2,readonly=on,file={root}',
+                '-device','virtio-blk-pci,drive=p0-root,bootindex=1',
+                '-drive',f'if=virtio,format=raw,file={disk}',
                 '-smbios',(p/'policy').read_text().strip(), *diagnostics(suite, HERE/'guest.sh', 900, independent=True, observer_uart=True,
                     public_credentials={'p0-mail-envelope-test': (HERE.parent/'mailserver'/'envelope.py').read_bytes()} if suite.startswith('localmail') else {'p0-social-people': (HERE.parent/'mastodon'/'people.rb').read_bytes()} if suite in ('mastodon','mastodon-direct') else None,
                     import_credentials=('p0-mail-envelope-test',) if suite.startswith('localmail') else ('p0-social-people',) if suite in ('mastodon','mastodon-direct') else ('p0-commission-v1',) if suite in ('grafana','grafana-direct') else (),
-                    observer_args=('metrics',) if metrics_workload else ('trace',) if social_trace or board_trace else ())]
+                    observer_args=('metrics',) if metrics_workload else ('stock-phone-trace',) if social_phone_trace else ('trace',) if social_trace or board_trace or office_trace else ())]
         if suite.startswith('livekit'):
             # The harness attaches a real, isolated /30 tap. The guest owns its own
             # media address/listener; no ICE candidate or WebRTC API is rewritten.
@@ -161,16 +236,24 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 *diagnostics('element-direct' if native_only else 'element', HERE/'guest.sh', 900, independent=True, observer_uart=True,
                     public_credentials={'p0-rtc-lan-v1': b'v1 02:00:00:52:54:02 172.31.251.2/30\n'})]
         started = time.monotonic()
-        proc = sp.Popen(args)
+        proc = sp.Popen(args, stdin=sp.DEVNULL, stdout=sp.PIPE)
+        boot_seen = set()
+        console_reader = threading.Thread(target=observe_boot, args=(proc.stdout, boot_seen), daemon=True)
+        console_reader.start()
         forge_witness = None
+        completed = False
+        waiting = None
         try:
             print(f'Commissioning disposable {suite} VM', flush=True)
             while time.monotonic()-started < 900 and proc.poll() is None:
                 wire = handoff.read_bytes() if handoff.exists() else b''
                 if len(wire) > 65536:
                     raise RuntimeError('oversized VM handoff')
+                matches = re.findall(rb'^P0-WAIT (no-jobs|p0[-.a-z0-9]+(?: p0[-.a-z0-9]+){0,11})\r?$', wire, re.M)
+                if matches and matches[-1] != waiting:
+                    waiting = matches[-1]
+                    print('VM waiting for: ' + waiting.decode('ascii'), flush=True)
                 if b'FAILED ' in wire:
-                    import re
                     reason = re.search(rb'FAILED (line [0-9]+|p0[-.a-z0-9 ]+)\r?\n', wire)
                     raise RuntimeError('guest fixture failed: ' + (reason[1].decode() if reason else 'observer error'))
                 ready = wire.find(b'\nREADY\n')
@@ -179,7 +262,12 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                     break
                 time.sleep(1)
             else:
-                raise RuntimeError('VM exited or failed to commission before deadline')
+                status = proc.poll()
+                if status is not None:
+                    raise RuntimeError(f'VM exited before qualification handoff (status {status})')
+                phase = 'observer started' if b'\nP0-OBSERVER-STARTED\n' in wire else 'no observer marker'
+                boot = ','.join(sorted(boot_seen.copy())) or 'no console witness'
+                raise RuntimeError(f'VM failed to commission before deadline ({phase}; {boot})')
             expected = {f'{r}-{k}' for r in roles for k in kinds} | {f'{n}-ca.pem' for n in cas}
             if not native_only: expected.add('mail-ca.pem')
             if suite.startswith('localmail'): expected.add('envelope-result')
@@ -187,6 +275,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             if suite == 'donetick-stock': expected.add('chore-origin')
             if suite == 'element-sso': expected.add('element-sub')
             if suite == 'firefly-sso': expected.add('finance-sub')
+            if suite == 'erpnext-sso': expected.add('erp-owner-name')
             if suite == 'forgejo-sso': expected.add('forgejo-subs')
             if suite == 'grafana-sso': expected.add('grafana-subs')
             if suite == 'homeassistant-sso': expected.add('home-ids')
@@ -206,7 +295,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 raise ValueError('incomplete guest fixture')
             if suite == 'forgejo-sso':
                 forge_witness = handoff.open('rb'); forge_witness.seek(len(wire))
-            if suite not in ('element-sso','kopia-sso') and not (social_trace or board_trace): handoff.unlink()
+            if suite not in ('element-sso','kopia-sso') and not (social_trace or board_trace or office_trace or social_phone_trace): handoff.unlink()
             # Chromium uses the NSS user database; do not change the host user's trust store.
             nss = p/'.pki/nssdb'; nss.mkdir(parents=True)
             sp.run(['certutil','-N','-d',f'sql:{nss}','--empty-password'],check=True)
@@ -225,22 +314,31 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 if suite in ('seafile-direct','seafile-sso'): env['PW_FILES_MODE'] = suite.removeprefix('seafile-')
                 yield env
             finally:
+                if office_trace:
+                    with handoff.open('rb') as f:
+                        f.seek(len(wire)); result = f.read(4096)
+                    lines = [line for line in result.splitlines()
+                             if re.fullmatch(rb'OFFICE-OBS (?:callback|tls|converter|storage|ledger) [a-z0-9 -]{1,130}',line)]
+                    for line in sorted(set(lines))[-12:]: print(line.decode(),flush=True)
                 if board_trace:
-                    import re
                     time.sleep(2)
                     with handoff.open('rb') as f:
                         f.seek(len(wire)); result = f.read(300)
                     for line in result.splitlines():
                         if re.fullmatch(rb'BOARD-OIDC [A-Za-z0-9 -]{1,120}',line): print(line.decode(),flush=True)
                 if social_trace:
-                    import re
                     with handoff.open('rb') as f:
                         f.seek(len(wire)); result = f.read(1600)
                     for line in result.splitlines():
                         if re.fullmatch(rb'SOCIAL-ERROR [ A-Za-z0-9:/_.-]{1,1100}',line):
                             print(line.decode(),flush=True)
+                if social_phone_trace:
+                    with handoff.open('rb') as f:
+                        f.seek(len(wire)); result = f.read(4096)
+                    for line in result.splitlines():
+                        if re.fullmatch(rb'SOCIAL-PHONE (?:authorize|token|verify|home) [1-5][0-9]{2}',line):
+                            print(line.decode('ascii'),flush=True)
             if forge_witness is not None:
-                import re
                 marker = b''
                 for _ in range(12):
                     marker += forge_witness.read(64)
@@ -250,7 +348,6 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 if not result: raise RuntimeError('missing two-login, subject-bound Forgejo native row witness')
                 print('Forgejo returning non-admin native ID:',int(result[1]),flush=True)
             if suite == 'kopia-sso':
-                import re
                 expected_id = (p/'kopia-receipt-id').read_text().strip().encode('ascii')
                 if not re.fullmatch(rb'[a-f0-9]{32}',expected_id): raise RuntimeError('invalid browser receipt ID')
                 for _ in range(40):
@@ -269,13 +366,24 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                     time.sleep(1)
                 else: raise RuntimeError('missing read-only MAS upstream subject witness')
                 print('MAS: non-admin link matches commissioned issuer subject',flush=True)
+            completed = True
         finally:
             if forge_witness is not None: forge_witness.close()
-            if proc.poll() is None:
-                try:
-                    powerdown(qmp, deadline=time.monotonic()+5); proc.wait(timeout=60)
-                except (OSError, RuntimeError, sp.TimeoutExpired):
-                    proc.kill(); proc.wait()
+            # Mastodon's worker and database can stop in sequence. Each unit
+            # has a 120 s systemd stop budget; allow both plus shutdown IO.
+            social = suite.startswith('mastodon')
+            stop_failure = stop_vm(proc, qmp, timeout=260 if social else 120)
+            console_reader.join(timeout=5)
+            if not console_reader.is_alive():
+                proc.stdout.close()
+            if stop_failure and social:
+                phases = sorted(k for k in boot_seen.copy()
+                                if k.startswith(('stopping-', 'stopped-')) or k in {'site-unmounted', 'power-off'})
+                print('VM shutdown observation: ' + (','.join(phases) or 'no shutdown witness'), flush=True)
+            if completed:
+                if stop_failure is not None:
+                    raise RuntimeError('disposable VM did not exit cleanly after qualification: ' + stop_failure)
+                print('VM teardown: clean exit', flush=True)
 
 
 if __name__ == '__main__':

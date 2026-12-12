@@ -25,6 +25,11 @@ internal object MastodonRedisBridgeSource {
             "-config -acl -monitor -migrate -restore -function -module +select +info\n"
     }
 
+    fun isRefreshed(image: AcquiredImage): Boolean = image.product == "mastodon" &&
+        image.os == "linux" && image.architecture == "amd64" &&
+        image.selectedManifestDigest == "sha256:645998ff36f073dae35ac876816897bb3e0c2b4af5341a0e94a91a67be31dae0" &&
+        image.imageId == "d19245006a8797489a87d2b8f6170d2eab751876da765499a751cbfe1a2f0755"
+
     // For a guest release, obtain the rendered SHA1 -> SHA256 map from the exact
     // selected sealed Mastodon OCI (pinned SUJ Lua templates and shared partials,
     // with the pinned renderer's expansion rules). Bind it to the selected
@@ -32,16 +37,18 @@ internal object MastodonRedisBridgeSource {
     // digest: the config binds the SHA256 of the exact rendered-scripts JSON.
     fun inputs(ownerGeneration: String, image: AcquiredImage, providerVersion: String,
         renderedScripts: String, frontendPassword: String, backendPassword: String): Map<String, String> {
+        val refreshed = isRefreshed(image)
+        val versions = listOf(if (refreshed) "mastodon-5.0.1" else "mastodon-4.7.4",
+            if (refreshed) "sidekiq-8.1.8" else "sidekiq-8.1.6", "sidekiq-unique-jobs-8.1.0", "sidekiq-scheduler-6.0.2")
         require(generation.matches(ownerGeneration) && image.product == "mastodon" &&
             image.selectedManifestDigest.matches(Regex("sha256:[a-f0-9]{64}")) &&
-            providerVersion == "7.2.15" && listOf(frontendPassword, backendPassword).all(hash::matches) &&
+            providerVersion == (if (refreshed) "9.2.2" else "7.2.15") && listOf(frontendPassword, backendPassword).all(hash::matches) &&
             frontendPassword != backendPassword)
         val scripts = Json.parseToJsonElement(renderedScripts).jsonObject
         require(scripts.keys == setOf("schemaVersion", "generation", "versions", "imageManifestSha256", "renderedSha256") &&
             scripts.getValue("schemaVersion").jsonPrimitive.int == 1 &&
             scripts.getValue("generation").jsonPrimitive.content == ownerGeneration &&
-            scripts.getValue("versions").jsonArray.map { it.jsonPrimitive.content } ==
-                listOf("mastodon-4.7.4", "sidekiq-8.1.6", "sidekiq-unique-jobs-8.1.0", "sidekiq-scheduler-6.0.2") &&
+            scripts.getValue("versions").jsonArray.map { it.jsonPrimitive.content } == versions &&
             scripts.getValue("imageManifestSha256").jsonPrimitive.content ==
                 image.selectedManifestDigest.removePrefix("sha256:"))
         val sha = scripts.getValue("renderedSha256").jsonObject
@@ -54,8 +61,7 @@ internal object MastodonRedisBridgeSource {
         val configuration = buildJsonObject {
             put("schemaVersion", 1); put("generation", ownerGeneration)
             put("versions", buildJsonArray {
-                listOf("mastodon-4.7.4", "sidekiq-8.1.6", "sidekiq-unique-jobs-8.1.0",
-                    "sidekiq-scheduler-6.0.2").forEach { add(it) }
+                versions.forEach { add(it) }
             })
             put("providerAddress", "valkey"); put("providerPort", 6379)
             put("backendCredentialFile", "/run/secrets/mastodon-bridge-backend.token")

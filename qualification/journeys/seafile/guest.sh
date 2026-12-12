@@ -5,21 +5,49 @@ umask 077
 exec 3>/dev/ttyS1
 stty -F /dev/ttyS1 raw -echo
 trap 'echo "FAILED line $LINENO" >&3' ERR
+printf '\nP0-OBSERVER-STARTED\n' >&3
 site=/var/lib/p0
 check_deadline=$((SECONDS+750))
+report_at=$((SECONDS+180))
 until systemctl is-active --quiet p0-appliance.service; do
+    if ((SECONDS>=report_at)); then
+        pending=$(systemctl list-jobs --no-legend --plain | awk '$2 ~ /^p0[-a-z0-9.]+$/ {print $2}' | head -12 | paste -sd ' ' -)
+        printf 'P0-WAIT %s\n' "${pending:-no-jobs}" >&3
+        report_at=$((SECONDS+60))
+    fi
     failed=$(systemctl --failed --no-legend --plain --no-pager | awk '/^p0/{print $1}')
     if [[ -n $failed ]]; then
+        if [[ $failed == *p0v3-vm-caddy.service* ]]; then
+            logs=$(journalctl -b -u p0v3-vm-caddy.service --no-pager -o cat -n 100 || :)
+            for category in 'unknown field' 'loading module' 'no such file' 'permission denied' 'address already in use' 'invalid configuration' 'certificate' 'timed out' 'connection refused' 'exec format' 'no space left'; do
+                if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-caddy-${category// /-}"; fi
+            done
+        fi
         if [[ $1 == jellyfin-sso && $failed == *p0v3-vm-jellyfin.service* ]]; then
             logs=$(journalctl -b -u p0v3-vm-jellyfin.service --no-pager -o cat -n 100 || :)
             for category in 'container create' 'permission denied' 'health check' 'startup wizard' 'database' 'migration' 'No such file' 'segfault' 'read-only' 'plugin' 'exit code' 'timed out' 'ready'; do
                 if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-${category,,}"; fi
             done
         fi
-        if [[ $1 == mastodon-sso && $failed == *p0v3-vm-sidekiq.service* ]]; then
+        if [[ $1 == mastodon* && $failed == *p0v3-vm-mastodon-redis-bridge.service* ]]; then
+            logs=$(journalctl -b -u p0v3-vm-mastodon-redis-bridge.service --no-pager -o cat -n 120 || :)
+            for category in 'foreign mastodon' 'foreign source-attested' 'source attestation changed' 'provider info state changed' 'provider info frame' 'unreviewed provider native version' 'unexpected provider hello' 'authenticated bridge readiness' 'authenticated bridge resp3 hello' 'unsafe broker input' 'unprotected native script' 'connection refused' 'permission denied' 'not found' 'timeout'; do
+                if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-${category// /-}"; fi
+            done
+        fi
+        if [[ $1 == mastodon* && $failed == *p0v3-vm-sidekiq.service* ]]; then
             logs=$(journalctl -b -u p0v3-vm-sidekiq.service --no-pager -o cat -n 100 || :)
             for category in 'RedisClient' 'LoadError' 'ArgumentError' 'NameError' 'SyntaxError' 'openid' 'invalid' 'permission' 'unapproved native Mastodon Redis operation' 'unexpected' 'timeout' 'read-only'; do
                 if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-${category,,}"; fi
+            done
+        fi
+        if [[ $1 == mastodon* && $failed == *p0v3-vm-sidekiq.service* ]]; then
+            logs=$(journalctl -b -u p0v3-vm-mastodon-redis-bridge.service --no-pager -o cat -n 120 || :)
+            for phase in request auth hello policy provider; do
+                if grep -Fxq -- "mastodon-bridge-refusal-$phase" <<< "$logs"; then failed+=" diag-bridge-$phase"; fi
+            done
+            for kind in script client queue process other; do
+                if grep -Fxq -- "mastodon-bridge-policy-$kind" <<< "$logs"; then failed+=" diag-bridge-policy-$kind"; fi
             done
         fi
         if [[ ( $1 == mastodon-sso || $1 == planka-sso ) && $failed == *p0-site-prepare.service* ]]; then
@@ -51,6 +79,31 @@ until systemctl is-active --quiet p0-appliance.service; do
             for category in 'permission denied' 'cannot find module' 'address already in use' 'connection refused' 'no such file' 'not found' 'read-only' 'segfault' 'oom' 'health check' 'unknown configuration' 'license'; do
                 if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-${category// /-}"; fi
             done
+            for pair in '/run/office:local-config' '/etc/onlyoffice:vendor-config' '/var/log/onlyoffice:vendor-log' '/var/www/onlyoffice:vendor-tree' '/state:writable-state' '/tmp:temp' 'eacces:node-eacces' 'exec:exec' 'sqlite:sqlite'; do
+                if grep -Fiq -- "${pair%:*}" <<< "$logs"; then failed+=" diag-${pair#*:}"; fi
+            done
+        fi
+        if [[ ( $1 == wikijs || $1 == wiki-direct ) && $failed == *wikijs* ]]; then
+            logs=$(journalctl -b -u p0v3-vm-wikijs-init.service -u p0v3-vm-wikijs.service -u p0v3-vm-wikijs-db-finalize.service --no-pager -o cat -n 120 || :)
+            for category in 'typeerror' 'syntaxerror' 'referenceerror' 'err_module_not_found' 'err_package_path_not_exported' 'no such file' 'read-only file system' 'permission denied' 'certificate' 'connection refused' 'database initialization error' 'migration ledger' 'relation does not exist' 'invalid sealed wiki' 'cannot seal' 'table' 'worker' 'unable to read configuration' 'timeout'; do
+                if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-${category// /-}"; fi
+            done
+        fi
+        if [[ $1 == erpnext* && $failed == *p0v3-vm-erp-native-site-install.service* ]]; then
+            logs=$(journalctl -b -u p0v3-vm-erp-native-site-install.service --no-pager -o cat -n 120 || :)
+            for category in 'p0-erp-v16-proof-checked' 'p0-erp-v16-native-install-start' 'p0-erp-v16-native-install-return' 'p0-erp-v16-native-refusal' 'safe_native_import' 'execute_in_shell' 'restore_database' 'bootstrap_database' 'import_db_from_sql' 'get_db' 'get_connection_settings' 'create_connection' 'make_key' 'install_db' 'make_site_dirs' 'install_app' 'toggle_scheduler' 'update_site_config' 'runtimeerror' 'valueerror' 'calledprocesserror' 'responseerror' 'validationerror' 'programmingerror' 'typeerror' 'attributeerror' 'importerror' 'modulenotfounderror' 'operationalerror' 'permissionerror' 'systemexit' 'unapproved native erp redis operation' 'native import refused' 'native import command changed' 'no such file' 'read-only' 'certificate'; do
+                if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-${category// /-}"; fi
+            done
+            for stage in site-verified roles-installed settings-updated owner-inserted roster-inserted actors-committed readback-complete; do
+                if grep -Fxq -- "p0-erp-v16-native-$stage" <<< "$logs"; then failed+=" diag-p0-erp-v16-native-$stage"; fi
+            done
+            actor=$(grep -E '^p0-erp-v16-actor-refusal (insert|password) [a-z]{1,26}( [a-z_]{1,28}){0,15}$' <<< "$logs" | tail -1 || :)
+            if [[ -n $actor ]]; then
+                actor=${actor//_/-}; failed+=" diag-${actor// /-}"
+            fi
+            if grep -Eq '^p0-erp-v16-native-refusal [a-z -]+\bconnect\b' <<< "$logs"; then
+                failed+=' diag-native-connect'
+            fi
         fi
         if [[ $failed == *p0-vm-metrics.service* ]]; then
             logs=$(journalctl -b -u p0-vm-metrics.service --no-pager -o cat -n 80 || :)
@@ -58,15 +111,21 @@ until systemctl is-active --quiet p0-appliance.service; do
                 if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-$(tr -cs 'a-z' '-' <<< "$category" | tr -d '\n')"; fi
             done
         fi
-        printf 'FAILED %s\n' "${failed//$'\n'/ }" >&3; exit 1
+        failed=${failed//$'\n'/ }
+        printf 'FAILED %s\n' "${failed//_/-}" >&3; exit 1
     fi
-    if [[ $1 == seafile-sso ]] && ((SECONDS>=check_deadline)); then
+    if ((SECONDS>=check_deadline)); then
         pending=$(systemctl list-jobs --no-legend --plain | awk '$2 ~ /^p0[-a-z0-9.]+$/ {print $2}' | head -20 | paste -sd ' ' -)
-        failed="seafile-startup ${pending:-no-jobs}"
+        failed="p0-startup ${pending:-no-jobs}"
+        if [[ $1 != seafile* && $1 != onlyoffice* ]]; then
+            printf 'FAILED %s\n' "$failed" >&3; exit 1
+        fi
         for unit in p0v3-vm-seafile-backend.service p0v3-vm-seafile-files.service p0v3-vm-keycloak.service p0-site-prepare.service; do
             logs=$(journalctl -b -u "$unit" --no-pager -o cat -n 60 || :)
             for category in 'NameError' 'ImportError' 'ModuleNotFoundError' 'ImproperlyConfigured' 'KeyError' 'SyntaxError' 'failed' 'TLS' 'No such file' 'Invalid'; do
-                if grep -Fiq -- "$category" <<< "$logs"; then failed+=" diag-${unit#p0v3-vm-}-${category// /-}"; fi
+                if grep -Fiq -- "$category" <<< "$logs"; then
+                    tag=${category,,}; failed+=" diag-${unit#p0v3-vm-}-${tag// /-}"
+                fi
             done
         done
         printf 'FAILED %s\n' "$failed" >&3; exit 1
@@ -388,6 +447,38 @@ elif [[ $suite == erpnext || $suite == erpnext-direct || $suite == erpnext-sso ]
         /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
         /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
     fi
+    if [[ $suite != erpnext ]]; then
+        owner=$(/usr/libexec/p0/site-commission value "$site" owner-login)
+        address=$(/usr/libexec/p0/site-commission value "$site" owner-email)
+        backend_image=$(podman inspect --format '{{.Image}}' p0v3-vm-backend)
+        if [[ ${backend_image#sha256:} == f86b255a903e6936dca15b7c87e5442a36556f366a66c322a177ae28b1cc87bc && $address == "$owner@p0.invalid" ]]; then
+            native_address="$owner@p0.home.arpa"
+        else
+            native_address=$address
+        fi
+        python3 -IB - "$site/volumes/erp-sites" "$owner" "$address" "$native_address" "$dir" "$suite" <<'PY'
+import hashlib, json, re, sys
+from pathlib import Path
+sites, owner, policy, expected, handoff, suite = sys.argv[1:]
+root = Path(sites)
+source = (root / '.erp-native-site-install-receipt.json').read_bytes()
+receipt = json.loads(source)
+cutover = json.loads((root / '.erp-maria-cutover-result.json').read_bytes())
+if (not re.fullmatch(r'[a-z0-9][a-z0-9-]*@p0\.(?:invalid|home\.arpa)', expected) or
+    receipt['ownerUser'] != owner or receipt['ownerEmail'] != expected or
+    cutover['nativeSourceReceiptSha256'] != hashlib.sha256(source).hexdigest()):
+    raise SystemExit('ERP native owner receipt does not match the commissioned fixture')
+if suite == 'erpnext-direct':
+    path = Path(handoff) / 'owner-native'
+    record = path.read_text('ascii')
+    match = re.fullmatch(r'login=([^\n]+)\ninitial-password=([a-f0-9]{64})\n', record)
+    if not match or match[1] != policy:
+        raise SystemExit('ERP native fixture handoff does not match the policy')
+    path.write_text(f'login={expected}\ninitial-password={match[2]}\n', 'ascii')
+else:
+    (Path(handoff) / 'erp-owner-name').write_text(expected + '\n', 'ascii')
+PY
+    fi
     login=$(/usr/libexec/p0/site-commission value "$site" erp-restricted)
     for kind in "${erp_kinds[@]}"; do
         f=$site/site-render/slots/erp-restricted-$kind
@@ -610,11 +701,82 @@ v,=json.load(sys.stdin); assert v["source"]["path"]=="/export"; o=v["rootEntry"]
 fi
 for file in "$dir"/*; do printf 'ITEM %s ' "${file##*/}" >&3; base64 -w0 "$file" >&3; echo >&3; done
 echo READY >&3
+if [[ $suite == onlyoffice-* && ${2:-} == trace ]]; then
+    # Keep native server output inside the disposable guest. In particular,
+    # errors can include signed download URLs and must never be copied out.
+    previous_ledger=''
+    for ((i=0;i<190;i++)); do
+        if ((i % 5 == 0)); then
+            summary=$(podman exec -i p0v3-vm-seafile-backend python3 -IB - 2>/dev/null <<'PY' || :
+import sqlite3
+with sqlite3.connect('file:/state/office-callbacks.sqlite3?mode=ro', uri=True, timeout=1) as db:
+    db.execute('PRAGMA query_only=ON')
+    states = dict(db.execute('SELECT state, count(*) FROM callbacks GROUP BY state'))
+    print('pending-%d done-%d' % tuple(min(999, states.get(k, 0)) for k in ('pending', 'done')))
+PY
+            )
+            if [[ $summary =~ ^pending-[0-9]{1,3}\ done-[0-9]{1,3}$ && $summary != "$previous_ledger" ]]; then
+                printf 'OFFICE-OBS ledger %s\n' "$summary" >&3
+                previous_ledger=$summary
+            fi
+        fi
+        ds=$(podman logs --tail 100 p0v3-vm-onlyoffice-docservice 2>&1 || :)
+        files_logs=$(podman logs --tail 100 p0v3-vm-seafile-backend 2>&1 || :)
+        for pair in 'callback 403:callback:denied' 'status code 403:callback:denied' 'status code 502:callback:native-refusal' 'status code 503:callback:unavailable' 'unable to verify:tls:chain-refused' 'self signed certificate:tls:chain-refused' 'hostname mismatch:tls:hostname-refused' 'error download:storage:download-refused' 'download failed:storage:download-refused' 'font_selection:converter:font-selection' 'spawn:converter:spawn-error' 'error convert:converter:conversion-error' 'no such file:converter:missing-file'; do
+            pattern=${pair%%:*}; category=${pair#*:}
+            if grep -Fiq -- "$pattern" <<< "$ds" && [[ ! -e $dir/office-${category//:/-} ]]; then
+                touch "$dir/office-${category//:/-}"
+                printf 'OFFICE-OBS %s\n' "${category/:/ }" >&3
+            fi
+        done
+        for category in download-origin download-transport download-status fileserver-access fileserver-transport native-signature native-key fileserver-update-status converter-save-error refused-join refused-save refused-save-error refused-close refused-force-save refused-force-save-error; do
+            if grep -Fxq -- "office-native-$category" <<< "$files_logs" && [[ ! -e $dir/office-native-$category ]]; then
+                touch "$dir/office-native-$category"
+                printf 'OFFICE-OBS callback %s\n' "$category" >&3
+            fi
+        done
+        if grep -F '/onlyoffice/editor-callback/' <<< "$files_logs" | grep -Eq '(^|[[:space:]])403([[:space:]]|$)' && [[ ! -e $dir/office-files-denied ]]; then
+            touch "$dir/office-files-denied"
+            printf 'OFFICE-OBS callback files-denied\n' >&3
+        fi
+        sleep 2
+    done
+    exit 0
+fi
 if [[ $suite == planka-sso && ${2:-} == trace ]]; then
     for ((i=0;i<180;i++)); do
         seen=$(podman logs --tail 60 p0v3-vm-planka 2>&1 | grep -E '^BOARD-OIDC [A-Za-z0-9 -]{1,120}$' | tail -1 || :)
         if [[ -n $seen ]]; then printf '%s\n' "$seen" >&3; break; fi
         sleep 1
+    done
+    exit 0
+fi
+if [[ $suite == mastodon-* && ${2:-} == stock-phone-trace ]]; then
+    # Passive native Rails observations for the disposable phone. No headers,
+    # bodies, params, grant codes, redirect URLs, or raw journal leave the VM.
+    since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    declare -A seen_phone=()
+    for ((i=0;i<192;i++)); do
+        while IFS=' ' read -r kind status; do
+            [[ $kind =~ ^(authorize|token|verify|home)$ && $status =~ ^[1-5][0-9]{2}$ ]] || continue
+            key=$kind-$status
+            if [[ ! ${seen_phone[$key]+set} && ${#seen_phone[@]} -lt 32 ]]; then
+                seen_phone[$key]=1
+                printf 'SOCIAL-PHONE %s %s\n' "$kind" "$status" >&3
+            fi
+        done < <(podman logs --since "$since" --tail 120 p0v3-vm-mastodon 2>&1 | awk '
+            # Rails TaggedLogging prepends a request tag to the Lograge fields.
+            {
+                for (m=1;m<NF;m++) if ($m ~ /^method=(GET|POST)$/ && $(m+1) ~ /^path=/) break
+                kind=""; status=""
+                if ($m=="method=POST" && $(m+1)=="path=/oauth/authorize") kind="authorize"
+                if ($m=="method=POST" && $(m+1)=="path=/oauth/token") kind="token"
+                if ($m=="method=GET" && $(m+1)=="path=/api/v1/accounts/verify_credentials") kind="verify"
+                if ($m=="method=GET" && $(m+1)=="path=/api/v1/timelines/home") kind="home"
+                for (i=m+2;i<=NF;i++) if ($i ~ /^status=[1-5][0-9][0-9]$/) status=substr($i,8)
+                if (kind!="" && status!="") print kind, status
+            }' || :)
+        sleep 4
     done
     exit 0
 fi

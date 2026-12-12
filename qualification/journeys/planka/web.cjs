@@ -39,9 +39,30 @@ async function main(){const b=await launch(origin);try{
  async function actor(role){const u=people[role];if(sso)return u;const c=await login(b,u.username,u.password);assert.equal((await item(c,'/users/me')).id,u.id);return c;}
  stage='editor create';const editor=await actor('editor'),{p}=editor,url=origin+'/boards/'+board.id,title='Review '+suffix,comment='Checked parcel '+suffix;
  await p.goto(url);const list=(page,i)=>page.locator(`[data-rbd-draggable-id="list:${lists[i].id}"]`);
- await list(p,0).getByText('Add card',{exact:true}).click();const field=p.getByPlaceholder(/enter card title/i);await field.fill(title);await field.press('Enter');await list(p,0).getByText(title,{exact:true}).click();await p.waitForURL(/\/cards\/\d+$/);const cardId=p.url().split('/').pop();
+ // New clients start in viewing mode. Only use the stock header's edit-mode
+ // toggle if the Add card button is not already available.
+ const add=list(p,0).getByRole('button',{name:/\badd card$/i});
+ const unlock=p.locator('.ui.menu .item:has(i.lock.icon)');
+ await add.or(unlock).first().waitFor();if(!await add.isVisible())await unlock.click();
+ await add.click();
+ stage='editor title field';const field=list(p,0).getByPlaceholder(/enter card title/i);await field.fill(title);
+ await field.press('Enter');
+ // The client can render an optimistic card before it has a navigable ID.
+ // Wait for a persisted stock drag item rather than clicking that placeholder.
+ stage='editor sees persisted card';const saved=list(p,0).locator('[data-rbd-draggable-id^="card:"][data-rbd-drag-handle-draggable-id]').filter({hasText:title});
+ await saved.waitFor();
+ stage='editor opens saved card';await saved.getByText(title,{exact:true}).click();
+ stage='editor reaches card detail';await p.waitForURL(/\/cards\/\d+$/);
+ const cardId=new URL(p.url()).pathname.split('/').pop();assert.equal((await item(editor,'/cards/'+cardId)).listId,lists[0].id);
  stage='editor comment';const input=p.getByPlaceholder(/write a comment/i);await input.fill(comment);await p.getByRole('button',{name:/^add comment$/i}).click();await p.getByText(comment,{exact:true}).waitFor();
- stage='editor move';await p.getByRole('button',{name:'Inbox',exact:true}).click();await p.locator('.popup').getByText('Reviewed',{exact:true}).click();await p.getByRole('button',{name:'Reviewed',exact:true}).waitFor();
+ stage='editor opens move control';await p.getByRole('button',{name:/^more actions$/i}).click();await p.locator('.popup').getByText(/^move card$/i).click();
+ stage='editor picks reviewed list';const picker=p.locator('.popup .dropdown[name="listId"]');await picker.click();await picker.getByRole('option',{name:'Reviewed',exact:true}).click();
+ stage='editor submits move';await p.locator('.popup').getByRole('button',{name:'Move',exact:true}).click();
+ let location;for(let i=0;i<20;i++){
+   location=(await item(editor,'/cards/'+cardId)).listId;if(location===lists[1].id)break;
+   await new Promise(resolve=>setTimeout(resolve,250));
+ }
+ assert.equal(location,lists[1].id);
  stage='second member readback';const reader=await actor('viewer');await reader.p.goto(url);const inDest=list(reader.p,1).getByText(title,{exact:true});await inDest.click();await reader.p.waitForURL(origin+'/cards/'+cardId);await reader.p.getByText(comment,{exact:true}).waitFor();assert.equal((await item(reader,'/cards/'+cardId)).listId,lists[1].id);
  stage='excluded known links';const out=await actor('outside'),denied=[];for(const [kind,key] of [['boards',board.id],['cards',cardId]]){const path='/'+kind+'/'+key;await out.p.goto(origin+path);await out.p.getByText(kind==='boards'?'Board Not Found':'Card Not Found',{exact:true}).waitFor();const status=(await out.api(path)).status;assert([403,404].includes(status));denied.push(status);}
  stage='issuer and app controls';const controls=sso?await sso.controls(b,editor,(await item(editor,'/users/me')).id,cardId):undefined;

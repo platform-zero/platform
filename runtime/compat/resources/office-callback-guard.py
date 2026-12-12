@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -121,6 +122,40 @@ class CallbackLedger:
         finally:conn.close()
 
 
+class OfficeNativeDiagnostic(logging.Handler):
+    """Report only fixed categories for native callback refusals, never the log record."""
+    categories = (
+        ('[OnlyOffice] Invalid callback url:', 'download-origin'),
+        ('[OnlyOffice] Failed to get file content:', 'download-transport'),
+        ('[OnlyOffice] No response from file content url.', 'download-status'),
+        ('[OnlyOffice] No fileserver access token.', 'fileserver-access'),
+        ('[OnlyOffice] Failed to update file:', 'fileserver-transport'),
+        ('[OnlyOffice] Failed to verify callback JWT:', 'native-signature'),
+        ('[OnlyOffice] Callback JWT has no document key.', 'native-key'),
+        ('[OnlyOffice] Callback request has no JWT.', 'native-signature'),
+        ('[OnlyOffice] Callback JWT payload is not an object.', 'native-signature'),
+        ('status 2: can not get doc_info', 'native-key'),
+        ('status 6: can not get doc_info', 'native-key'),
+        ('status 3: OnlyOffice reported an error', 'converter-save-error'),
+        ('status 7: OnlyOffice reported an error', 'converter-save-error'),
+        ('update_url:', 'fileserver-update-status'),
+    )
+
+    def emit(self, record):
+        # Upstream includes signed URLs and token-bearing errors in these messages.
+        # Do not format, forward, or fall back to logging any part of a record.
+        if record.name != 'onlyoffice' or not isinstance(record.msg, str):
+            return
+        for prefix, category in self.categories:
+            if record.msg.startswith(prefix):
+                import sys
+                try:
+                    print('office-native-' + category, file=sys.stderr, flush=True)
+                except OSError:
+                    pass
+                break
+
+
 class OfficeCallbackGuard:
     def __init__(self,get_response):self.get_response=get_response
     def __call__(self,request):
@@ -142,6 +177,18 @@ class OfficeCallbackGuard:
             if response.status_code==200 and isinstance(result,dict) and set(result)=={'error'} and type(result['error']) is int and result['error']==0:
                 ledger.complete(key)
             elif response.status_code==200:
+                # Do not guess whether the converter failed, storage denied the
+                # update, or the operation remains uncertain. Emit only the
+                # authenticated callback phase for the candidate observer.
+                if getattr(settings, 'P0_OFFICE_CALLBACK_DIAGNOSTICS', False) is True:
+                    status = json.loads(request.body, object_pairs_hook=unique_object)['status']
+                    category = {1:'join', 2:'save', 3:'save-error', 4:'close',
+                                6:'force-save', 7:'force-save-error'}[status]
+                    import sys
+                    try:
+                        print('office-native-refused-' + category, file=sys.stderr, flush=True)
+                    except OSError:
+                        pass
                 return JsonResponse({'error':1},status=502)
         except Exception:
             # A committed save without a durable acknowledgement remains uncertain.

@@ -153,6 +153,21 @@ class ArchiveTest(unittest.TestCase):
                 with self.assertRaises(oci.NoProof):
                     oci.read_oci(*identity, oci.Sources(['app/source']))
 
+    def test_office_api_recipe_checks_exact_template_and_unrelated_literal_paths(self):
+        payload = b"const version='/10.0.0-{{HASH_POSTFIX}}';\n"
+        unit = r'usr/lib/systemd/system/system-systemd\x2dcryptsetup.slice'
+        entries = [(oci.OFFICE_API_TEMPLATE, payload), (unit, b'unrelated systemd unit')]
+        def render(changes):
+            identity = fixture(self.path, [tar(changes)])
+            with patch.object(oci, 'OFFICE_100', identity[1:]), patch.object(oci, 'OFFICE_API_SHA256', oci.sha(payload)):
+                return oci.office100_api(*identity)
+        self.assertIn('/10.0.0-', render(entries)['onlyoffice-api.js'])
+        self.assertNotIn('{{HASH_POSTFIX}}', render(entries)['onlyoffice-api.js'])
+        for changes in ([(oci.OFFICE_API_TEMPLATE, b'changed')], entries + [(unit + '.other', b'source')],
+                        entries + [(oci.OFFICE_API_TEMPLATE, payload)]):
+            with self.subTest(changes=changes), self.assertRaises(oci.NoProof):
+                render(changes)
+
     def test_no_hidden_data_after_tar_end(self):
         identity = fixture(self.path, [tar([('app/source', b'source')]) + b'hidden'])
         with self.assertRaisesRegex(oci.NoProof, 'after tar end'):
@@ -187,6 +202,31 @@ class ArchiveTest(unittest.TestCase):
                         entries + [(oci.SITE_PACKAGES + 'rq-9.9.9.dist-info/METADATA', b'bad')]):
             with self.subTest(change=len(changed)), self.assertRaises(oci.NoProof):
                 oci.erp_attestation(*fixture(self.path, [tar(changed)]), expected)
+
+    def test_erp_v16_profile_and_unrelated_distributions(self):
+        reviewed = ROOT / 'graph/resources/fragments/v3/erpnext/r1/erp16-source-profile.json'
+        expected = json.loads(reviewed.read_bytes())
+        encode = lambda x: json.dumps(x, sort_keys=True, separators=(',', ':')).encode()
+        self.assertEqual(oci.sha(encode(expected)), oci.ERP_16_PROFILE)
+        packages = oci.BENCH + 'env/lib/python3.14/site-packages/'
+        sources = {name: name.encode() for name in expected['hashes']}
+        expected['hashes'] = {name: oci.sha(data) for name, data in sources.items()}
+        entries = [((packages if name.startswith(('rq/', 'redis/')) else oci.FRAPPE) + name, data)
+                   for name, data in sources.items()]
+        for name in ('frappe', 'rq', 'redis'):
+            version = expected[name + 'Version']
+            entries.append((packages + f'{name}-{version}.dist-info/METADATA',
+                            f'Name: {name}\nVersion: {version}\n\n'.encode()))
+        for name in ('frappe_bench-5.31.1', 'frappe_flow-0.1.30'):
+            entries.append((packages + name + '.dist-info/METADATA', b'unrelated distribution'))
+        for extra in ([], [(packages + 'frappe-16.65.1.dist-info/METADATA', b'other version')]):
+            identity = fixture(self.path, [tar(entries + extra)])
+            with patch.object(oci, 'ERP_16', identity[1:]), patch.object(oci, 'ERP_16_PROFILE', oci.sha(encode(expected))):
+                if extra:
+                    with self.assertRaisesRegex(oci.NoProof, 'ambiguous ERP distribution version'):
+                        oci.erp_attestation(*identity, expected)
+                else:
+                    self.assertEqual(oci.erp_attestation(*identity, expected), expected)
 
 
 @unittest.skipUnless(LOCAL_OCI_DIR, 'set P0_GUEST_OCI_TEST_DIR to the local smoke OCI directory')

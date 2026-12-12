@@ -25,7 +25,8 @@ internal object GuestDatabaseInputs {
                     Triple("mariadb", "shared-mariadb", 3) -> CanonicalMariaOfficeSource.databaseInputs(
                         hex("mariadb-root"), hex("mariadb-health"), mariaPair("mariadb-seafile"),
                         null, mariaPair("mariadb-erp"), hex("mariadb-erp-cutover"))
-                    Triple("wikijs", "private-wikijs", 1) -> GuestWiki.inputs(GuestWiki.native(fragment),GuestWiki.bound(fragment))
+                    Triple("wikijs", "private-wikijs", 1) -> if (GuestWikiV3.projected(fragment)) GuestWikiV3.inputs(fragment)
+                        else GuestWiki.inputs(GuestWiki.native(fragment),GuestWiki.bound(fragment))
                     else -> emptyMap()
                 }
                 val owned = fragment.inputs.filter { it.owner == fragment.product }.map { it.name }.toSet()

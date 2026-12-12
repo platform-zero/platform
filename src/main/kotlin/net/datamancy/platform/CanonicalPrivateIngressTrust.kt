@@ -49,7 +49,7 @@ internal object CanonicalPrivateIngressTrust {
     // Order matches the existing host mount inventory; Keycloak's pair is already in Caddy's source fragment.
     internal val frontLeaves = listOf(
         front("auth", "keycloak", "identity", "identity"),
-        front("office", "onlyoffice", "onlyoffice-office", "onlyoffice-office", "office"),
+        front("office", "onlyoffice", "onlyoffice-office", "onlyoffice-office", "office", copyForGuest = true),
         front("files", "seafile", "seafile", "seafile", "files"),
         front("work", "huly", "huly", "huly", "work"),
         front("groupware", "sogo", "sogo", "sogo", "groupware", copyForGuest = true),

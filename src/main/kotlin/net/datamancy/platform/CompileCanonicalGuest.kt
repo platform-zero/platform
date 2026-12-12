@@ -10,6 +10,9 @@ internal object CompileCanonicalGuest {
             CanonicalGuestCompiler.compile(Path.of(args[0]), Path.of(args[1]), Path.of(args[2]), args[3])
         } catch (e: Exception) {
             System.err.println("canonical guest: ${e.message}")
+            e.stackTrace.firstOrNull { it.className.startsWith("net.datamancy.platform.") }?.let {
+                System.err.println("canonical guest location: ${it.fileName}:${it.lineNumber}")
+            }
             exitProcess(1)
         }
     }

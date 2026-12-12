@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import logging
 from pathlib import Path
 import types
 import unittest
@@ -22,6 +23,17 @@ def token(payload=PAYLOAD,**extra):
     return 'Bearer '+text+'.'+base64.urlsafe_b64encode(hmac.new(SECRET.encode(),text.encode(),hashlib.sha256).digest()).decode().rstrip('=')
 
 class CallbackGuardTest(unittest.TestCase):
+    def test_native_diagnostic_never_formats_or_forwards_upstream_record(self):
+        handler = g.OfficeNativeDiagnostic()
+        emit = lambda name, message: handler.emit(logging.LogRecord(
+            name, logging.ERROR, __file__, 0, message, ('not-for-logging',), None))
+        with patch('builtins.print') as output:
+            emit('onlyoffice', '[OnlyOffice] Invalid callback url: %s')
+            emit('onlyoffice', 'unexpected message %s')
+            emit('unrelated', '[OnlyOffice] Invalid callback url: %s')
+        output.assert_called_once()
+        self.assertEqual(output.call_args.args, ('office-native-download-origin',))
+
     def test_signed_body_and_bounded_lifetime_required(self):
         key,ttl=g.validate_callback(token(),json.dumps(PAYLOAD).encode(),SECRET,1100)
         self.assertTrue(key.startswith('office-callback-v2:'));self.assertEqual(ttl,200)
