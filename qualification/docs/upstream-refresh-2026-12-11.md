@@ -1,6 +1,6 @@
-# Debian candidate refresh, 2026-12-11
+# Canonical Debian upstream baseline, 2026-12-11
 
-The [upstream lock](../../release/upstream-refresh-2026-12-11.json) records 38 public inputs with explicit version tags and immutable linux/amd64 manifests and configs. It includes the PostgreSQL 17.12 base used to rebuild the TimescaleDB derivative. It is a discovery/acquisition lock, not a qualified release. Raw Keycloak, Stalwart and TimescaleDB registry images are not replacements for the private appliances. Keep the [previous qualification tracker](journey-auth-completion.csv) tied to its original image hashes until a new image passes the same scoped action, readback, denial and teardown checks.
+The [upstream lock](../../release/upstream-refresh-2026-12-11.json) records 38 public inputs with explicit version tags and immutable linux/amd64 manifests and configs. It includes the PostgreSQL 17.12 base used to rebuild the TimescaleDB derivative. These are the canonical upstream inputs for both scoped and full-stack Debian builds. That designation does not change which journeys have passed. Raw Keycloak, Stalwart and TimescaleDB registry images are not replacements for the private appliances. Keep the [previous qualification tracker](journey-auth-completion.csv) tied to its original image hashes until a new image passes the same scoped action, readback, denial and teardown checks.
 
 ## Full journey rows
 
@@ -24,7 +24,7 @@ CrowdSec direct `fb269f60b319ca9e22d35cbc05844b0757ef910a4e21a649605be3e91e3c15d
 
 ## Confirmed on the refreshed Debian base
 
-| Scope | Candidate QCOW2 SHA-256 | Clean receipts |
+| Scope | Tested QCOW2 SHA-256 | Clean receipts |
 |---|---|---|
 | CrowdSec direct | `ed0db30edfc38c648640e0584d2db7149332d81c722e743f1e7a6755dd7a9c48` | `refresh-crowdsec.7Jdm8rIA/direct1`, `direct2`: exact CLI decisions, expiry/deletion and TLS LAPI 403 |
 | CrowdSec SSO | `75a1c71f6f871edf0bf5dbbb0439190b9e2118c454ee30d746e161e258c76eb8` | `refresh-crowdsec.7Jdm8rIA/sso1`, `sso2`: warm issuer, scoped decisions, outsider 403/403 and challenge after sign-outs |

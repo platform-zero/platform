@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "status": "upstream-candidates-not-qualified",
+  "status": "canonical-debian-upstream-baseline",
   "observedAt": "2026-12-11",
   "images": [
     {

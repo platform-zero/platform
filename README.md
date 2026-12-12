@@ -4,6 +4,7 @@
 
 The product graph is in `graph/resources/fragments/`. The Debian VM is a deployment target of the canonical graph compiler, not a separate catalog of service implementations.
 
+- [Canonical Debian upstream pins: December 11, 2026](release/upstream-refresh-2026-12-11.json). [Qualification results](qualification/docs/upstream-refresh-2026-12-11.md) are tracked separately.
 - [Build and boot the canonical VM pair](image/README.md) — off-guest selection and rendering, UEFI QCOW2 root and separate `P0SITE` disk.
 - [Cold backup and restore](image/cold-recovery.md).
 - `compiler/compat/`, `compiler/graph-core/`, `graph/planning/`, `runtime/compat/` and `src/`: shared graph and controller source, including the canonical fragment-to-process and Quadlet rendering paths. The guest does not compile graphs.
