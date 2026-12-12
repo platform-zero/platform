@@ -14,7 +14,11 @@ def selection():
 
 
 # Keys are fixed case identities, not an arbitrary login or subject override.
-def case_roster(case, disjoint, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False):
+def case_roster(case, disjoint, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False):
+    if terminal:
+        if not (disjoint and files and social and importer and operators and board and desk and chore and home):
+            raise ValueError('terminal transport requires cumulative site profile')
+        if case == ('qbittorrent','web'): return 'qbt-terminal'
     if home:
         if not (disjoint and files and social and importer and operators and board and desk and chore):
             raise ValueError('Home Assistant casts require cumulative site profile')
@@ -50,7 +54,7 @@ def case_roster(case, disjoint, files=False, social=False, importer=False, opera
             ('livekit','stock-android'):'call-phone', ('grafana','web'):'dash-excluded'}.get(case,'original')
 
 
-def required_cases():
+def required_cases(terminal=False):
     # The tracker defines client coverage; it does not provide results for this tier.
     with (ROOT / 'qualification/docs/journey-auth-completion.csv').open(newline='') as f:
         rows = list(csv.DictReader(f))
@@ -70,4 +74,6 @@ def required_cases():
             cases.append((name, 'stock-android'))
         elif row['android_scope'] == 'via_client' and name == 'livekit':
             cases.append((name, 'stock-android'))
+    if terminal:
+        qbt=('qbittorrent','web'); cases.remove(qbt); cases.append(qbt)
     return tuple(cases)

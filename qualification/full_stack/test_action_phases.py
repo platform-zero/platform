@@ -21,7 +21,7 @@ class ActionPhases(unittest.TestCase):
             finally:
                 if after:
                     raise after
-        site = SimpleNamespace(handoff=handoff, disjoint=True, files=True, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False)
+        site = SimpleNamespace(handoff=handoff, disjoint=True, files=True, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False)
         with patch('actions.subprocess.run', side_effect=child) as run:
             try:
                 action(site, ('sogo', 'web'), '/unused', '/unused')

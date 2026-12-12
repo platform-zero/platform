@@ -1,9 +1,11 @@
 """One private, commissioned Debian site per context. No host command channel."""
 import json
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import re
+import runpy
+import secrets
 import select
 import shutil
 import socket
@@ -17,6 +19,7 @@ import uuid
 from catalog import JOURNEYS, case_roster, required_cases
 from pair import CaseFailure, FixtureConflict
 from failure_steps import HA_HANDOFF
+from terminal_transport import remove_nics, RESTRICTED, RTC
 from boot_progress import DIAG, UNITS, Timeline
 
 HERE = Path(__file__).resolve().parent
@@ -54,7 +57,7 @@ def verify_private_lan():
             raise RuntimeError('unexpected uplink route')
 
 
-def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False):
+def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False):
     scoped = (JOURNEYS/'seafile/guest.sh').read_text()
     text = (HERE/'observer.sh').read_text()
     if text.count('@FULL_BOOT_UNITS@') != 1: raise ValueError('missing boot observation vocabulary')
@@ -72,7 +75,7 @@ def observer(path, suites, *, disjoint=False, files=False, social=False, importe
     text += '\nd=$(mktemp -d /run/p0-full-cases.XXXXXXXX)\ntrap \'rm -rf -- "$d"\' EXIT\nobserver=$d/observer\nexport P0_FULL_CLAIMS=$d/claims\nmkdir -m 700 "$P0_FULL_CLAIMS"\n'
     text += f"cat >\"$observer\" <<'{delimiter}'\n" + scoped.rstrip('\n') + f'\n{delimiter}\n'
     from actions import case_suite
-    for i,case in enumerate(required_cases()):
+    for i,case in enumerate(required_cases(terminal)):
         suite = case_suite(case,suites.get(case, '-'),home)
         roles = ()
         if suite != '-':
@@ -83,7 +86,7 @@ def observer(path, suites, *, disjoint=False, files=False, social=False, importe
         items = sorted(expected_handoff(suite)) if suite != '-' else []
         if not all(re.fullmatch('[a-z0-9.-]+',item) for item in items):
             raise ValueError('invalid handoff filename')
-        variant = case_roster(case,disjoint,files,social,importer,operators,board,desk,chore,home)
+        variant = case_roster(case,disjoint,files,social,importer,operators,board,desk,chore,home,terminal)
         text += f"P0_CASE_ROSTER='{variant}' P0_FULL_ROLES='{','.join(roles)}' P0_FULL_ITEMS='{','.join(items)}' next_case {i} {suite}\n"
     path.write_text(text+"printf 'FULL-COMPLETE\\n' >&3\n")
 
@@ -151,6 +154,25 @@ class Session:
         self.sock.sendall(b'run\n' if run else b'skip\n')
 
     @contextmanager
+    def terminal_transport(self):
+        if not self.terminal or not self.usable or self.terminal_open:
+            raise CaseFailure('fixture-handoff')
+        self.terminal_open = True  # Never retry an ambiguous detach.
+        with ExitStack() as stack:
+            try:
+                remove_nics(self.qmp,rtc=self.rtc)
+                bridge = runpy.run_path(str(JOURNEYS/'qbittorrent/bridge.py'))
+                edge = stack.enter_context(bridge['host'](self.cid,4430))
+                mail = stack.enter_context(bridge['host'](self.cid,29930))
+            except Exception:
+                # The guest is still waiting for the case ACK. Drain precisely
+                # the terminal case, even when detach succeeded but bridge setup did not.
+                self.advance(len(required_cases(True))-1,False)
+                raise CaseFailure('fixture-handoff') from None
+            self.web, self.mail = edge, mail
+            yield
+
+    @contextmanager
     def handoff(self,index,suite):
         self.advance(index,True)
         # Case-local path is outside evidence, on tmpfs; only exact original
@@ -183,6 +205,7 @@ class Session:
             try:
                 yield env
             finally:
+                if suite=='qbt-terminal': self.sock.sendall(b'done\n')
                 until=time.monotonic()+660
                 ok=False; witnessed=False
                 while True:
@@ -205,7 +228,9 @@ class Session:
 
 
 @contextmanager
-def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False):
+def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False):
+    if terminal and (not home or not rtc or not os.access('/dev/vhost-vsock',os.R_OK|os.W_OK)):
+        raise ValueError('terminal transfer requires cumulative profile and private RTC/vsock transport')
     if home and not chore: raise ValueError('incompatible Home Assistant profile')
     if chore and not desk: raise ValueError('incompatible DoneTick profile')
     if desk and not board: raise ValueError('incompatible Desk profile')
@@ -226,11 +251,19 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
         (p/'notice').write_text('Disposable browser test site.\n')
         sp.run([IMAGE/'build-profile.sh','policy','--owner-login','labowner','--owner-email','labowner@p0.invalid',
                 '--private-owner-mail','--planka-notice',p/'notice',
-                '--full-stack-sso' if legacy_boot else ('--full-stack-sso-home' if home else '--full-stack-sso-chore' if chore else '--full-stack-sso-desk' if desk else '--full-stack-sso-board' if board else '--full-stack-sso-operators' if operators else '--full-stack-sso-importer' if importer else '--full-stack-sso-social' if social else '--full-stack-sso-files' if files else '--full-stack-sso-cases' if disjoint else '--full-stack-sso-mail'),'--smbios',p/'policy'],check=True)
-        observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home)
+                '--full-stack-sso' if legacy_boot else ('--full-stack-sso-transfer' if terminal else '--full-stack-sso-home' if home else '--full-stack-sso-chore' if chore else '--full-stack-sso-desk' if desk else '--full-stack-sso-board' if board else '--full-stack-sso-operators' if operators else '--full-stack-sso-importer' if importer else '--full-stack-sso-social' if social else '--full-stack-sso-files' if files else '--full-stack-sso-cases' if disjoint else '--full-stack-sso-mail'),'--smbios',p/'policy'],check=True)
+        observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal)
         web,mail=unused_port(),unused_port()
         while web==mail: mail=unused_port()
-        network=f'user,model=virtio-net-pci,mac=52:54:00:70:00:01,restrict=on,hostfwd=tcp:127.0.0.1:{web}-10.0.2.15:443,hostfwd=tcp:127.0.0.1:{mail}-10.0.2.15:2993'
+        forwards=f'restrict=on,hostfwd=tcp:127.0.0.1:{web}-10.0.2.15:443,hostfwd=tcp:127.0.0.1:{mail}-10.0.2.15:2993'
+        network=['-nic',f'user,model=virtio-net-pci,mac=52:54:00:70:00:01,{forwards}']
+        cid = None
+        if terminal:
+            cid = 10000+secrets.randbelow(2**30)
+            network=['-device','pcie-root-port,id=p0webport,chassis=1',
+                     '-netdev',f'user,id=p0web,{forwards}',
+                     '-device',f'virtio-net-pci,bus=p0webport,netdev=p0web,id={RESTRICTED},mac=52:54:00:70:00:01',
+                     '-device',f'vhost-vsock-pci,guest-cid={cid}']
         host,guest = socket.socketpair()
         phases=set()
         with host, guest, Timeline(scratch,number,phases) as timeline:
@@ -238,16 +271,22 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
             credentials = {'p0-full-actor-check': (HERE/'actor_guard.py').read_bytes()} if suites else {}
             if 'localmail-sso' in suites.values():
                 credentials['p0-mail-envelope-test'] = (JOURNEYS/'mailserver/envelope.py').read_bytes()
+            if terminal and suites:
+                for key,name in [('p0-qbt-bridge','bridge.py'),('p0-qbt-native-guest','native-guest.py')]:
+                    credentials[key]=(JOURNEYS/'qbittorrent'/name).read_bytes()
             imports = tuple(credentials)
             if rtc:
                 verify_private_lan()
                 lan_args = ['-netdev','tap,id=rtclan,ifname=rtcpeer,script=no,downscript=no',
                             '-device','virtio-net-pci,netdev=rtclan,mac=02:00:00:52:54:02']
+                if terminal:
+                    lan_args = ['-device','pcie-root-port,id=p0rtcport,chassis=2',*lan_args[:-1],
+                                lan_args[-1]+f',bus=p0rtcport,id={RTC}']
                 credentials['p0-rtc-lan-v1'] = b'v1 02:00:00:52:54:02 172.31.251.2/30\n'
             args=['qemu-system-x86_64','-nodefaults','-machine','q35,accel=kvm','-cpu','host',
                   '-smp','6','-m',str(RAM),'-display','none','-monitor','none','-serial','stdio',
                   '-chardev',f'socket,id=wire,fd={guest.fileno()}','-serial','chardev:wire',
-                  '-qmp',f'unix:{qmp},server=on,wait=off','-nic',network,
+                  '-qmp',f'unix:{qmp},server=on,wait=off',*network,
                   '-drive',f'if=pflash,format=raw,readonly=on,file={FIRMWARE}/OVMF_CODE_4M.fd',
                   '-drive',f'if=pflash,format=raw,file={vf}',
                   '-drive',f'if=none,id=root,format=qcow2,readonly=on,file={image}',
@@ -273,6 +312,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                 session.desk = desk
                 session.chore = chore
                 session.home = home
+                session.terminal, session.qmp, session.cid, session.terminal_open = terminal, qmp, cid, False
                 yield session
                 if suites and session.line(time.monotonic()+30) != b'FULL-COMPLETE':
                     raise RuntimeError('guest did not finish the case sequence')

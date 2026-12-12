@@ -2,7 +2,8 @@
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {launch,credential,issuerStep}=require('../seafile/browser.cjs');
-const {logout:issuerLogout}=require('../keycloak/web.cjs');
+const {logout:issuerLogout,clientLogout}=require('../keycloak/web.cjs');
+const terminal=process.env.PW_CASE_ROSTER==='qbt-terminal';
 const origin='https://qbittorrent.p0.home.arpa',issuer='https://auth.p0.home.arpa';
 const start='/p0/qbt/sign-in',callback='/p0/qbt/callback',account=issuer+'/realms/p0v3/account/';
 let stage='browser';
@@ -34,6 +35,7 @@ async function api(p,suffix,form){return p.evaluate(async ({suffix,form})=>{
  },{suffix,form});}
 async function logout(p){assert([200,204].includes((await api(p,'auth/logout',{})).status));assert.equal((await api(p,'torrents/tags')).status,403);}
 async function run(){const b=await launch(origin);try{
+ if(terminal){assert.equal(credential('owner','issuer').user,'transferoperator');assert.equal(credential('outsider','issuer').user,'transferdenied');}
  const c=await context(b),profile={};stage='operator sign-in';const p=await login(c,'owner',profile);
  stage='native tag action';const tag='handoff-'+randomBytes(8).toString('hex');const before=await api(p,'torrents/tags');assert.equal(before.status,200);assert(!before.tags.includes(tag));
  assert([200,204].includes((await api(p,'torrents/createTags',{tags:tag})).status));
@@ -44,7 +46,9 @@ async function run(){const b=await launch(origin);try{
  assert.equal((await api(out,'auth/login',{username:'labowner',password:'not-available'})).status,403);
  stage='fresh native session with warm issuer';await logout(p);assert((await c.cookies(account)).some(k=>k.name==='KEYCLOAK_SESSION'));
  const q=await login(c,'owner',profile,{warm:true});const readback=await api(q,'torrents/tags');assert.deepEqual(new Set(readback.tags),new Set([...before.tags,tag]));
- stage='issuer logout keeps app session';const a=await c.newPage();a.setDefaultTimeout(13000);await a.goto(account);await issuerLogout(a);
+ stage='issuer logout keeps app session';
+ if(terminal)await clientLogout(c,'qbittorrent-web');
+ else{const a=await c.newPage();a.setDefaultTimeout(13000);await a.goto(account);await issuerLogout(a);}
  assert((await api(q,'torrents/tags')).tags.includes(tag));
  stage='remove tag, native logout, issuer challenge';assert([200,204].includes((await api(q,'torrents/deleteTags',{tags:tag})).status));
  assert.deepEqual(new Set((await api(q,'torrents/tags')).tags),new Set(before.tags));await logout(q);

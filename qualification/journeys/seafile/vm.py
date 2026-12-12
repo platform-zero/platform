@@ -138,6 +138,8 @@ def fixture_inputs(suite):
         roster = ['--forgejo-roster']; cas = ('edge',); roles = ('owner','collaborator','nonmember'); kinds = ('initial',)
     elif suite in ('donetick-direct','donetick-stock'):
         roster = ['--donetick-native-roster','taskdoer','taskvisitor']; cas = () if suite=='donetick-stock' else ('edge',); roles = ('owner','reader','outsider'); kinds = ('native',)
+    elif suite == 'qbt-terminal':
+        roster=[]; cas=('identity','edge'); roles=('owner','outsider'); kinds=('issuer','mailbox')
     elif suite == 'donetick-sso':
         roster = ['--donetick-roster','taskdoer','taskvisitor']; cas = ('identity','edge'); roles = ('owner','reader','outsider'); kinds = ('issuer','mailbox')
     elif suite == 'donetick':

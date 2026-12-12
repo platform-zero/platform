@@ -93,7 +93,7 @@ internal object MailRuntime {
                 "erpvisitor erpwriter grafanamaintainer grafanaviewer financemember financepeer financeexcluded choreassignee chorevisitor chorelead " +
                 "metricsoperator metricsdenied exporteroperator exporterdenied identityoperator identitydenied " +
                 "backupoperator backupdenied guardoperator guarddenied metricsvisitor searchreader searchexcluded grafanaexcluded seafilewriter officewriter officereader officeoutsider " +
-                "filesphonewriter filesphonereader filesphoneoutsider").split(' ') +
+                "filesphonewriter filesphonereader filesphoneoutsider qbtoperator qbtdenied").split(' ') +
                 listOf("chatphone", "callweb", "callphone").flatMap { case -> listOf("membera", "memberb", "nonmember").map { case + it } }
             val refused = if (fullStack) {
                 require(ownerMailCapable && sogoSsoRoster && !localMailCapable)

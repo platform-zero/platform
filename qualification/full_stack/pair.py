@@ -26,7 +26,7 @@ def sha256(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
-def run_pair(image, output, fresh_site, run_case, *, expected_sha256=None):
+def run_pair(image, output, fresh_site, run_case, *, expected_sha256=None, terminal=False):
     """fresh_site yields a site with a guest-observed UUID and raises on dirty teardown.
 
     A case returns only after its client AND its independent observers have exited
@@ -34,7 +34,7 @@ def run_pair(image, output, fresh_site, run_case, *, expected_sha256=None):
     """
     image = Path(image).resolve(strict=True)
     output = Path(output)
-    cases = required_cases()
+    cases = required_cases(terminal)
     pin = sha256(image)
     if expected_sha256 is not None and pin != expected_sha256:
         raise ValueError('image does not match the required SHA-256')

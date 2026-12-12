@@ -430,6 +430,13 @@ internal object CanonicalGuestCompiler {
                         require(name in contents); Files.writeString(team.resolve(name), text)
                     }
                 }
+                if (selected.fullStack) {
+                    require(boot.any(GuestTransferAuth::wired))
+                    val dir = Files.createDirectory(stage.resolve("site-transfer-sso-templates"))
+                    for ((name, text) in GuestTransferAuth.caseActors(delivery)) {
+                        require(name in contents); Files.writeString(dir.resolve(name), text)
+                    }
+                }
                 if (selected.disposableChoreRoster) {
                     val dir = Files.createDirectory(stage.resolve("site-chore-templates"))
                     val roles = choreRoles.map { it.first } + listOfNotNull("lead".takeIf { selected.fullStack })
@@ -560,7 +567,7 @@ internal object CanonicalGuestCompiler {
             lines("site-policy.list", policyFields + listOfNotNull(
                 "full-stack-sso-roster".takeIf { selected.fullStack }, "disjoint-case-actors".takeIf { selected.fullStack }, "disjoint-files-actors".takeIf { selected.fullStack }, "disjoint-social-actors".takeIf { selected.fullStack }, "disjoint-importer-actors".takeIf { selected.fullStack }, "disjoint-operator-actors".takeIf { selected.fullStack }, "board-project-lead".takeIf { selected.fullStack }, "desk-customer-writer".takeIf { selected.fullStack }, "chore-circle-lead".takeIf { selected.fullStack },
                 "grafana-native-roster".takeIf { nativeGrafana }, "grafana-sso-roster".takeIf { grafanaSso && selected.disposableGrafanaRoster },
-                "home-sso-roster".takeIf { selected.disposableHomeRoster }, "home-case-actors".takeIf { selected.fullStack }, "hub-notebook-allocation".takeIf { selected.fullStack },
+                "home-sso-roster".takeIf { selected.disposableHomeRoster }, "home-case-actors".takeIf { selected.fullStack }, "hub-notebook-allocation".takeIf { selected.fullStack }, "qbt-terminal-case".takeIf { selected.fullStack },
                 "media-sso-roster".takeIf { selected.disposableMediaRoster },
                 "social-sso-roster".takeIf { selected.disposableSocialRoster },
                 "board-sso-roster".takeIf { selected.disposableBoardRoster },

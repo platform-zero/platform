@@ -1,4 +1,5 @@
 """Case bindings for the shared SSO site. Never invoke a VM-owning wrapper."""
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 import subprocess
@@ -64,11 +65,13 @@ def check_stock_inputs(apk_dir):
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 
-def suites():
-    cases = required_cases()
+def suites(terminal=False):
+    cases = required_cases(terminal)
     if {j for j,c in cases if c=='stock-android'} != set(APKS) or {j for j,c in cases if c=='web'} != set(WEB) | set(BLOCKED):
         raise RuntimeError('case bindings and catalog differ')
-    return {case:WEB[case[0]].suite for case in cases if case[0] in WEB}
+    selected = {case:WEB[case[0]].suite for case in cases if case[0] in WEB}
+    if terminal: selected[('qbittorrent','web')]='qbt-terminal'
+    return selected
 
 
 def case_suite(case, suite, independent):
@@ -77,24 +80,25 @@ def case_suite(case, suite, independent):
 
 def action(site, case, scratch, apk_dir):
     journey, client = case
-    index = required_cases().index(case)
-    reason = BLOCKED.get(journey)
+    index = required_cases(site.terminal).index(case)
+    qbt = site.terminal and case==('qbittorrent','web')
+    reason = None if qbt else BLOCKED.get(journey)
     if journey == 'livekit' and not site.rtc:
         reason = 'private-transport'
     if reason:
         site.advance(index,False)
         raise FixtureConflict(reason)
-    spec = WEB[journey]
+    spec = Web('qbt-terminal','sso.cjs',350) if qbt else WEB[journey]
     phase = 'fixture-handoff'
     try:
-        with site.handoff(index,case_suite(case,spec.suite,site.home)) as env:
+        with (site.terminal_transport() if qbt else nullcontext()), site.handoff(index,case_suite(case,spec.suite,site.home)) as env:
             phase = 'client-start'
             try:
                 env.update(spec.settings)
                 if site.desk and case in {('sogo','web'), ('seafile','web')}:
                     env['PW_SHARED_ISSUER_LOGOUT'] = '1'
                 if step_case(case): env['PW_FULL_FAILURE_STEP'] = journey
-                env['PW_CASE_ROSTER'] = case_roster(case,site.disjoint,site.files,site.social,site.importer,site.operators,site.board,site.desk,site.chore,site.home)
+                env['PW_CASE_ROSTER'] = case_roster(case,site.disjoint,site.files,site.social,site.importer,site.operators,site.board,site.desk,site.chore,site.home,site.terminal)
                 if client=='stock-android' or journey=='livekit':
                     cmd = [sys.executable,'-B',Path(__file__).with_name('bound_client.py'),journey,client,str(scratch),str(apk_dir)]
                     timeout = 1500

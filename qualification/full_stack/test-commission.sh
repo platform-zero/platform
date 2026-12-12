@@ -20,6 +20,7 @@ if [[ ${1:-} != --guest ]]; then
     if grep -Fxq desk-customer-writer "$bundle/site-policy.list"; then choice=--full-stack-sso-desk; wrong=--full-stack-sso-board; fi
     if grep -Fxq chore-circle-lead "$bundle/site-policy.list"; then choice=--full-stack-sso-chore; wrong=--full-stack-sso-desk; fi
     if grep -Fxq home-case-actors "$bundle/site-policy.list"; then choice=--full-stack-sso-home; wrong=--full-stack-sso-chore; fi
+    if grep -Fxq qbt-terminal-case "$bundle/site-policy.list"; then choice=--full-stack-sso-transfer; wrong=--full-stack-sso-home; fi
     python3 -B "$repo/image/commission-policy.py" "${args[@]}" "$choice" "$w/policy"
     python3 -B "$repo/image/commission-policy.py" "${args[@]}" "$wrong" "$w/wrong-policy"
     if XDG_CONFIG_HOME="$w/missing-decision" python3 -B "$repo/image/commission-policy.py" "${args[@]}" "$choice" "$w/refused" 2>/dev/null; then exit 1; fi
@@ -102,6 +103,14 @@ if 'disjoint-case-actors' in (bundle/'site-policy.list').read_text().splitlines(
     assert len(subjects)==12 and 'on_conflict: fail' in mas and 'enabled: false' in mas
     assert by_name['dashdenied']['groups']==[] and by_name['dashdenied']['clientRoles']=={'account':['view-profile']}
     assert accounts['grafanaexcluded']['permissions']==accounts['mailbox']['permissions']
+if 'qbt-terminal-case' in (bundle/'site-policy.list').read_text().splitlines():
+    qbt=dict(s.split('=',1) for s in (site/'qbittorrent-session.env').read_text().splitlines())
+    for role in ('operator','denied'):
+        u=by_name['transfer'+role]
+        assert u['groups']==[] and not u.get('clientRoles')
+        assert (qbt['P0_QBT_SUBJECT']==u['id'])==(role=='operator')
+        ac=accounts['qbt'+role]; assert ac['name']==u['username'] and ac['permissions']==accounts['mailbox']['permissions']
+    assert qbt['P0_QBT_OPERATOR']=='labowner' and qbt['P0_QBT_SUBJECT']!=by_name['labowner']['id']
 if 'hub-notebook-allocation' in (bundle/'site-policy.list').read_text().splitlines():
     h=read('jupyterhub-hub-settings.json')
     assert h['passwords']=={} and set(h['servers'])=={'alice','bob','notelab'}

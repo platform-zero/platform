@@ -107,7 +107,7 @@ if present "$site/commission.policy"; then
         done
         # Keep the original scoped source for each product-specific marker. An
         # unchanged copy of the base input (e.g. Hub ingress) is not a writer.
-        full_profiles=(wiki hub prometheus sogo-sso seafile-oidc element forgejo-sso home-sso media-sso social-sso board-sso grafana-sso erp finance chore search)
+        full_profiles=(wiki hub prometheus sogo-sso seafile-oidc element forgejo-sso home-sso media-sso social-sso board-sso grafana-sso erp finance chore search transfer-sso)
         for profile in "${full_profiles[@]}"; do
             alternate=$bundle/site-$profile-templates
             [[ -d $alternate && ! -L $alternate ]] || die 'missing compiled SSO roster'

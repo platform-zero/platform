@@ -68,7 +68,7 @@ async function run(){const b=await launch(app);try{
 // Ordinary application members need no account-console role to end their issuer
 // session. Use the shipped confirmation page, not cookie deletion or an admin API.
 async function clientLogout(context,clientId){
- assert(['sogo-web','seafile-web'].includes(clientId));
+ assert(['sogo-web','seafile-web','qbittorrent-web'].includes(clientId));
  const live=async()=>(await context.cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION');
  assert(await live());const p=await context.newPage();p.setDefaultTimeout(16000);
  try{

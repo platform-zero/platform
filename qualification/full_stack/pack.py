@@ -7,7 +7,7 @@ import tempfile
 from compose import compose, need, obj, SHARED
 
 PROFILES = ('wiki','hub','prometheus','sogo-sso','seafile-oidc','element','forgejo-sso',
-            'home-sso','media-sso','social-sso','board-sso','grafana-sso','erp','finance','chore','search')
+            'home-sso','media-sso','social-sso','board-sso','grafana-sso','erp','finance','chore','search','transfer-sso')
 # Keep per-app recipes under their original producer for the guest renderer's
 # marker custody checks. No roster may replace another app's setting or ingress.
 APP_INPUTS = {

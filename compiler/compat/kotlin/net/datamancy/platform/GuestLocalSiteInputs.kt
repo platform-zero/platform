@@ -18,7 +18,7 @@ internal object GuestLocalSiteInputs {
                     Triple("opensearch", "private-opensearch", 2) -> OpenSearchRuntime.guestSiteInputs()
                     Triple("planka", "planka-postgres", 2) -> planka(fragment, fullStack)
                     Triple("qbittorrent", "private-qbittorrent", 1) -> QbittorrentRuntime.guestSiteInputs(privateDomain).let {
-                        if (GuestTransferAuth.wired(fragment)) GuestTransferAuth.inputs(it) else it
+                        if (GuestTransferAuth.wired(fragment)) GuestTransferAuth.inputs(it, fullStack) else it
                     }
                     else -> emptyMap()
                 }

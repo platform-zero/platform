@@ -21,6 +21,7 @@ def main():
     parser.add_argument('--legacy-boot', action='store_true', help='use the draft-only commissioning record (boot diagnostics on the predecessor image only)')
     parser.add_argument('--sha256', required=True)
     actors = parser.add_mutually_exclusive_group()
+    actors.add_argument('--terminal-qbt-actors', action='store_true', help='require FULLSSO12 and terminal NIC-free qBittorrent Web transport')
     actors.add_argument('--home-actors', action='store_true', help='require FULLSSO11: separate Home Assistant casts and a dedicated Notebook allocation')
     actors.add_argument('--chore-actors', action='store_true', help='require FULLSSO10: separate DoneTick circle lead and all FULLSSO9 actors')
     actors.add_argument('--desk-actors', action='store_true', help='require FULLSSO9: separate Customer writer and all FULLSSO8 actors')
@@ -40,7 +41,9 @@ def main():
         parser.error('scratch must be a private directory owned by this operator')
     if os.geteuid() == 0: parser.error('do not run clients as root')
     if args.legacy_boot and not args.boot_only: parser.error('--legacy-boot requires --boot-only')
-    chore = args.chore_actors or args.home_actors
+    terminal = args.terminal_qbt_actors
+    home = args.home_actors or terminal
+    chore = args.chore_actors or home
     desk = args.desk_actors or chore
     board = args.board_actors or desk
     operators = args.operator_actors or board
@@ -54,15 +57,15 @@ def main():
         image=args.image.resolve(strict=True)
         print('Boot supervision only; verifying pinned image before launch.', flush=True)
         if sha256(image)!=args.sha256: parser.error('image does not match the required SHA-256')
-        with fresh(image,1,scratch,{},rtc=args.rtc,legacy_boot=args.legacy_boot,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=args.home_actors):
+        with fresh(image,1,scratch,{},rtc=args.rtc,legacy_boot=args.legacy_boot,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal):
             print('Guest ready; no journeys scheduled.', flush=True)
         return True
     if args.apk_dir is None: parser.error('apk_dir is required unless --boot-only is specified')
     apk_dir=args.apk_dir.resolve(strict=True)
     check_stock_inputs(apk_dir)
-    boot = partial(fresh,scratch=scratch,suites=suites(),rtc=args.rtc,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=args.home_actors)
+    boot = partial(fresh,scratch=scratch,suites=suites(terminal),rtc=args.rtc,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal)
     dispatch = partial(action,scratch=scratch,apk_dir=apk_dir)
-    return run_pair(args.image,scratch/'evidence',boot,dispatch,expected_sha256=args.sha256)
+    return run_pair(args.image,scratch/'evidence',boot,dispatch,expected_sha256=args.sha256,terminal=terminal)
 
 
 if __name__ == '__main__':

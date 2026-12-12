@@ -22,6 +22,7 @@ def main():
     rosters.add_argument('--full-stack-sso', action='store_true', help='fixed private disposable SSO qualification roster; no peers or site reset')
     rosters.add_argument('--full-stack-sso-mail', action='store_true', help='fixed shared SSO profile with separate draft and local-delivery accounts; no peers or relay')
     rosters.add_argument('--full-stack-sso-cases', action='store_true', help='disjoint Matrix case actors and a nonstaff Grafana exclusion, with separate local mail and no peers')
+    rosters.add_argument('--full-stack-sso-transfer', action='store_true', help='fixed shared SSO site with a terminal NIC-free qBittorrent case and no peers')
     rosters.add_argument('--full-stack-sso-home', action='store_true', help='fixed shared SSO site with separate Home Assistant Web and phone members and no peers')
     rosters.add_argument('--full-stack-sso-chore', action='store_true', help='fixed shared SSO site with a separate DoneTick circle lead and no peers')
     rosters.add_argument('--full-stack-sso-desk', action='store_true', help='fixed shared SSO site with a separate Customer writer and no peers')
@@ -78,7 +79,7 @@ def main():
     if not terms.strip() or len(terms) > 49152 or re.search(rb'[\x00-\x09\x0b-\x1f\x7f<>]', terms):
         p.error('supply bounded nonempty plain-text notice without HTML')
     terms.decode('utf-8', errors='strict')
-    if a.full_stack_sso or a.full_stack_sso_mail or a.full_stack_sso_cases or a.full_stack_sso_files or a.full_stack_sso_social or a.full_stack_sso_importer or a.full_stack_sso_operators or a.full_stack_sso_board or a.full_stack_sso_desk or a.full_stack_sso_chore or a.full_stack_sso_home:
+    if a.full_stack_sso or a.full_stack_sso_mail or a.full_stack_sso_cases or a.full_stack_sso_files or a.full_stack_sso_social or a.full_stack_sso_importer or a.full_stack_sso_operators or a.full_stack_sso_board or a.full_stack_sso_desk or a.full_stack_sso_chore or a.full_stack_sso_home or a.full_stack_sso_transfer:
         if (a.owner_login != 'labowner' or not a.private_owner_mail or terms != b'Disposable browser test site.\n'
                 or a.decline_qbittorrent_notice or a.accept_qbittorrent_notice or not qbt_notice.saved('5.3.1')):
             p.error('full-stack SSO requires labowner, private verification mail, the exact disposable notice and the saved 5.3.1 decision')
@@ -253,6 +254,9 @@ def main():
     if a.full_stack_sso_home:
         version = 'FULLSSO11'
         mail += 'full-stack=private-sso-home-case-actors-local-mail-no-peers-v11\n'
+    if a.full_stack_sso_transfer:
+        version = 'FULLSSO12'
+        mail += 'full-stack=private-sso-terminal-transfer-local-mail-no-peers-v12\n'
     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
     if len(record) > 49152:
         p.error('record too large')

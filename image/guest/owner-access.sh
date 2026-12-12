@@ -20,6 +20,7 @@ case $1 in
     ntfy-subscriber-issuer|ntfy-visitor-issuer|ntfy-subscriber-mailbox|ntfy-visitor-mailbox|ntfy-subscriber-token|ntfy-visitor-token)
           slot=$1; field=${slot%-*};;
     search-reader-issuer|search-reader-mailbox|search-excluded-issuer|search-excluded-mailbox) slot=$1; field=${slot%-*};;
+    qbt-operator-issuer|qbt-operator-mailbox|qbt-denied-issuer|qbt-denied-mailbox) slot=$1; field=${slot%-*};;
     chore-lead-issuer|chore-lead-mailbox|chore-assignee-issuer|chore-assignee-mailbox|chore-assignee-native|chore-visitor-issuer|chore-visitor-mailbox|chore-visitor-native) slot=$1; field=${slot%-*};;
     finance-member-native|finance-peer-native) slot=$1; field=${1%-native};;
     finance-owner-native) slot=$1; field=owner-email;;
@@ -67,7 +68,7 @@ if [[ $1 != wiki-native-* ]]; then login=$(/usr/libexec/p0/site-commission value
 if [[ $1 == finance-member-native || $1 == finance-peer-native ]]; then login+=@p0.invalid; fi
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
-if [[ $1 == mail || $1 == office-*-mailbox || $1 == files-phone-*-mailbox || $1 == chat-phone-*-mailbox || $1 == call-web-*-mailbox || $1 == call-phone-*-mailbox || $1 == grafana-excluded-mailbox || $1 == chore-*-mailbox || $1 == erp-writer-mailbox || $1 == finance-*-mailbox || $1 == op-*-mailbox || $1 == importer-*-mailbox || $1 == forgejo-*-mailbox || $1 == search-*-mailbox || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox || $1 == element-*-mailbox || $1 == hub-*-mailbox || $1 == social-*-mailbox || $1 == board-*-mailbox || $1 == sogo-oidc-*-mailbox ]]; then login+=@p0.home.arpa; fi
+if [[ $1 == mail || $1 == office-*-mailbox || $1 == files-phone-*-mailbox || $1 == chat-phone-*-mailbox || $1 == call-web-*-mailbox || $1 == call-phone-*-mailbox || $1 == grafana-excluded-mailbox || $1 == chore-*-mailbox || $1 == qbt-*-mailbox || $1 == erp-writer-mailbox || $1 == finance-*-mailbox || $1 == op-*-mailbox || $1 == importer-*-mailbox || $1 == forgejo-*-mailbox || $1 == search-*-mailbox || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox || $1 == element-*-mailbox || $1 == hub-*-mailbox || $1 == social-*-mailbox || $1 == board-*-mailbox || $1 == sogo-oidc-*-mailbox ]]; then login+=@p0.home.arpa; fi
 for dir in "$site/site-render" "$site/site-render/slots"; do
     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
 done

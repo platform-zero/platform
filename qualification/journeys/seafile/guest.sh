@@ -7,6 +7,31 @@ stty -F /dev/ttyS1 raw -echo
 trap 'echo "FAILED line $LINENO" >&3' ERR
 printf '\nP0-OBSERVER-STARTED\n' >&3
 site=/var/lib/p0
+if [[ $1 == qbt-terminal ]]; then
+    [[ ${2:-} == shared-sso && ${P0_CASE_ROSTER:-} == qbt-terminal ]]
+    [[ $(/usr/libexec/p0/site-commission value "$site" qbt-terminal-case) == enrolled ]]
+    [[ $(/usr/libexec/p0/site-commission value "$site" qbt-fixture) == off ]]
+    grep -Fq '"v3/qbittorrent/r1":"application_sso"' /usr/share/p0/auth-plan.json
+    systemctl is-active -q p0-appliance.service
+    systemctl is-active -q p0v3-vm-qbittorrent-session.service
+    units=$(systemctl list-unit-files --no-legend --plain)
+    grep -Eq '^p0-appliance\.service[[:space:]]' <<< "$units"
+    if grep -Eq '^p0.*(qbt|qbittorrent).*peer\.' <<< "$units"; then exit 1; fi
+    for iface in /sys/class/net/*; do [[ ! -e $iface/device ]] || exit 1; done
+    dir=$(mktemp -d /run/p0-terminal-qbt.XXXXXXXX); trap 'rm -rf -- "$dir"' EXIT
+    for kind in issuer mailbox; do
+        /usr/libexec/p0/owner-access "qbt-operator-$kind" "$dir/owner-$kind"
+        /usr/libexec/p0/owner-access "qbt-denied-$kind" "$dir/outsider-$kind"
+    done
+    owner=$(/usr/libexec/p0/site-commission value "$site" owner-login)
+    python3 -IB "$CREDENTIALS_DIRECTORY/p0-full-actor-check" "$site/inputs/identity-realm.json" "$dir" "${P0_FULL_CLAIMS:?}" "$owner" "${P0_FULL_ROLES:?}" || exit $?
+    cp "$site/inputs/"{identity,mail}-ca.pem "$dir/"
+    cp "$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt" "$dir/edge-ca.pem"
+    actual=$(find "$dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | paste -sd ,)
+    [[ $actual == "${P0_FULL_ITEMS:?}" ]]
+    python3 -IB "$CREDENTIALS_DIRECTORY/p0-qbt-native-guest" "$dir" sso terminal >&3
+    exit 0
+fi
 check_deadline=$((SECONDS+750))
 report_at=$((SECONDS+180))
 until systemctl is-active --quiet p0-appliance.service; do
