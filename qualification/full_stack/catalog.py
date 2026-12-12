@@ -14,7 +14,11 @@ def selection():
 
 
 # Keys are fixed case identities, not an arbitrary login or subject override.
-def case_roster(case, disjoint, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False):
+def case_roster(case, disjoint, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False):
+    if media:
+        if not (disjoint and files and social and importer and operators and board and desk and chore and home and terminal):
+            raise ValueError('separate media requires cumulative site profile')
+        if case[0]=='jellyfin': return {'web':'media-web','stock-android':'media-phone'}[case[1]]
     if terminal:
         if not (disjoint and files and social and importer and operators and board and desk and chore and home):
             raise ValueError('terminal transport requires cumulative site profile')

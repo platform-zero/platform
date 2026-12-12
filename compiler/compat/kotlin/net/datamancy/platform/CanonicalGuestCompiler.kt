@@ -165,10 +165,12 @@ internal object CanonicalGuestCompiler {
             }
             if (boot.any { it.product == "jellyfin" }) {
                 val media = verified.single { it.product == "jellyfin" }
-                if (boot.any(GuestMediaAuth::wired)) require(media.os == "linux" && media.architecture == "amd64" &&
-                    media.selectedManifestDigest == "sha256:46729bbf48280456df04164ac3e64654aef1cedee8bb59572603662601a7bef9" &&
-                    media.imageId == "53ce948c63c3fffab681fac9ff6bf24fb553264df1b0fc8c3a0418de747446f8") { "Wrong Jellyfin SSO image" }
-                else GuestJellyfinPlayback.requireCandidate(media)
+                if (boot.any(GuestMediaAuth::wired)) {
+                    val (config, manifest) = if (selected.fullStack)
+                        error("Full-stack Jellyfin candidate is unsealed; see graph/components/jellyfin/oci/sso/README.md")
+                    else "53ce948c63c3fffab681fac9ff6bf24fb553264df1b0fc8c3a0418de747446f8" to "46729bbf48280456df04164ac3e64654aef1cedee8bb59572603662601a7bef9"
+                    require(media.matchesGuestPin(config, manifest)) { "Wrong Jellyfin SSO image" }
+                } else GuestJellyfinPlayback.requireCandidate(media)
             }
             if (boot.any { GuestChoreAuth.wired(it) }) {
                 val chore = verified.single { it.product == "donetick" }
@@ -401,7 +403,7 @@ internal object CanonicalGuestCompiler {
                 }
                 if (selected.disposableMediaRoster) {
                     val team = Files.createDirectory(stage.resolve("site-media-sso-templates"))
-                    for ((name, text) in GuestMediaAuth.roster(delivery)) {
+                    for ((name, text) in GuestMediaAuth.roster(delivery, selected.fullStack)) {
                         require(name in contents); Files.writeString(team.resolve(name), text)
                     }
                 }
@@ -567,7 +569,7 @@ internal object CanonicalGuestCompiler {
             lines("site-policy.list", policyFields + listOfNotNull(
                 "full-stack-sso-roster".takeIf { selected.fullStack }, "disjoint-case-actors".takeIf { selected.fullStack }, "disjoint-files-actors".takeIf { selected.fullStack }, "disjoint-social-actors".takeIf { selected.fullStack }, "disjoint-importer-actors".takeIf { selected.fullStack }, "disjoint-operator-actors".takeIf { selected.fullStack }, "board-project-lead".takeIf { selected.fullStack }, "desk-customer-writer".takeIf { selected.fullStack }, "chore-circle-lead".takeIf { selected.fullStack },
                 "grafana-native-roster".takeIf { nativeGrafana }, "grafana-sso-roster".takeIf { grafanaSso && selected.disposableGrafanaRoster },
-                "home-sso-roster".takeIf { selected.disposableHomeRoster }, "home-case-actors".takeIf { selected.fullStack }, "hub-notebook-allocation".takeIf { selected.fullStack }, "qbt-terminal-case".takeIf { selected.fullStack },
+                "home-sso-roster".takeIf { selected.disposableHomeRoster }, "home-case-actors".takeIf { selected.fullStack }, "hub-notebook-allocation".takeIf { selected.fullStack }, "qbt-terminal-case".takeIf { selected.fullStack }, "media-case-actors".takeIf { selected.fullStack },
                 "media-sso-roster".takeIf { selected.disposableMediaRoster },
                 "social-sso-roster".takeIf { selected.disposableSocialRoster },
                 "board-sso-roster".takeIf { selected.disposableBoardRoster },

@@ -20,3 +20,16 @@ The builder verifies its inputs and compiles offline. It uses the two Duende ass
 ## Generated image
 
 The current adapter assembly pin is `7ba22a7e733e89131328db9a62960023d77c1d6a5c8eb79fa3205e1857a33ca0`, produced in `pki-policy.AvhU14Hn`. Use `python3 -B graph/components/jellyfin/oci/sso/derive.py BASE_OCI STAGED_PLUGIN NEW_OCI` to append the pinned files. The compiler verifies the resulting OCI manifest and config digests separately from the direct image. Fresh install uses Jellyfin's `SeedSystem` mode before serving; ingress denies startup and native password sign-in. The disposable `MEDIASSO1` selection commissions the owner, viewer, visitor and an unbound verified issuer user. See [generated-stack receipts](../../../../../qualification/journeys/jellyfin/GENERATED-STACKS.md) for the precise qualification scope.
+
+## Unqualified full-stack candidate
+
+The candidate adds separate Web and Android rosters and fixed synthetic libraries initialized by the Jellyfin startup service, with no administrator handoff. The scoped and direct pins stay unchanged. The full-stack compiler refuses to use the scoped OCI for this profile.
+
+Use separate private build and inventory directories and a disposable copy of this candidate source. Build the adapter offline with `build-plugin.py` and save its output as `abi.log`; put the exit code in `abi.exit` and staged files in `plugin/` under the same directory. Then use:
+
+```sh
+python3 -B graph/components/jellyfin/oci/sso/seal-full.py \
+  "$source_copy" "$abi_source" "$abi" "$scoped_inventory" "$output"
+```
+
+Here `abi_source` is the `sso` directory actually built, `scoped_inventory` contains the pinned prior `jellyfin.oci`, and `output` is a new private staging directory. The sealer verifies source and output correspondence, checks the old plugin layer and unchanged dependencies, writes a replacement OCI, and installs its exact manifest/config pin in the disposable source copy. Do not use the canonical inventory as the output directory. Assemble a separate full inventory with only this OCI replaced, then compile and render before any boot. An offline ABI pass, a sealed archive, and a render do not establish playback or terminal qBittorrent transport qualification.

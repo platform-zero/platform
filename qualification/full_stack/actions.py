@@ -74,7 +74,8 @@ def suites(terminal=False):
     return selected
 
 
-def case_suite(case, suite, independent):
+def case_suite(case, suite, independent, media=False):
+    if media and case[0]=='jellyfin': return 'jellyfin-case-sso'
     return 'jupyter-notebook-sso' if independent and case==('jupyter-notebook','web') else suite
 
 
@@ -91,14 +92,14 @@ def action(site, case, scratch, apk_dir):
     spec = Web('qbt-terminal','sso.cjs',350) if qbt else WEB[journey]
     phase = 'fixture-handoff'
     try:
-        with (site.terminal_transport() if qbt else nullcontext()), site.handoff(index,case_suite(case,spec.suite,site.home)) as env:
+        with (site.terminal_transport() if qbt else nullcontext()), site.handoff(index,case_suite(case,spec.suite,site.home,site.media)) as env:
             phase = 'client-start'
             try:
                 env.update(spec.settings)
                 if site.desk and case in {('sogo','web'), ('seafile','web')}:
                     env['PW_SHARED_ISSUER_LOGOUT'] = '1'
                 if step_case(case): env['PW_FULL_FAILURE_STEP'] = journey
-                env['PW_CASE_ROSTER'] = case_roster(case,site.disjoint,site.files,site.social,site.importer,site.operators,site.board,site.desk,site.chore,site.home,site.terminal)
+                env['PW_CASE_ROSTER'] = case_roster(case,site.disjoint,site.files,site.social,site.importer,site.operators,site.board,site.desk,site.chore,site.home,site.terminal,site.media)
                 if client=='stock-android' or journey=='livekit':
                     cmd = [sys.executable,'-B',Path(__file__).with_name('bound_client.py'),journey,client,str(scratch),str(apk_dir)]
                     timeout = 1500

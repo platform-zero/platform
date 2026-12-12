@@ -4,7 +4,9 @@ const {launch,credential,issuerStep}=require('../seafile/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
 const {clip,sample,seekAndStop}=require('./player.cjs');
 const origin='https://jellyfin.p0.home.arpa',auth='https://auth.p0.home.arpa',callback='/p0/media/callback';
-const roles={owner:'owner',reader:'viewer',outsider:'visitor',nonmember:'excluded'};
+const cast={'media-web':'web','media-phone':'phone'}[process.env.PW_CASE_ROSTER];
+const roles={owner:'owner',reader:cast?cast+'-viewer':'viewer',outsider:cast?cast+'-visitor':'visitor',nonmember:'excluded'};
+const castEmail=(role)=>'media'+(cast||'')+role+'@p0.home.arpa';
 const states={owner:{},reader:{},outsider:{},nonmember:{}};
 const subs=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'media-subjects'),'utf8'));
 const wait=m=>new Promise(r=>setTimeout(r,m));
@@ -82,9 +84,19 @@ function api(p){return async(method,url,data,statusOnly=false)=>{
   if(result?.failure){console.error('Media app operation',JSON.stringify({method,route:url.split('?')[0].replace(/\/[a-f0-9-]{32,36}(?=\/|$)/ig,'/<item>'),...result}));throw Error('media application operation failed');}
   return result;
 });};}
-async function identity(p,role){const u=await api(p)('GET','/Users/Me');a.equal(u.Name,'p0-media-'+roles[role]);a.equal(u.Policy.IsAdministrator,role==='owner');a.equal(u.Policy.IsDisabled,false);a.match(u.Id,/^[a-f0-9-]{32,36}$/);return u.Id;}
+async function identity(p,role){const u=await api(p)('GET','/Users/Me');a.equal(u.Name,'p0-media-'+roles[role]);a.equal(u.Policy.IsAdministrator,role==='owner');a.equal(u.Policy.IsDisabled,false);a.match(u.Id,/^[a-f0-9-]{32,36}$/);
+  if(cast){const key={reader:'viewerNative',outsider:'visitorNative'}[role];a(key);
+    const id=u.Id.replaceAll('-','');a.equal(id,subs[key].replaceAll('-',''));
+    a.equal(u.Policy.EnableAllFolders,false);a.equal(u.Policy.EnabledFolders.length,role==='reader'?1:0);return id;}
+  return u.Id;}
 async function enter(c,role,opt){const p=await newPage(c);const code=await quickConnect(p);await approve(c,code,role,opt);await p.waitForFunction(()=>location.hash.includes('home'));return {p,id:await identity(p,role)};}
-async function setup(b){const c=await context(b);try{
+async function setup(b){
+  if(cast){
+    a.notEqual(subs.viewerNative,subs.visitorNative);
+    // No library or ACL writes, owner session, or seeded playback outcome.
+    return {reader:subs.viewerNative.replaceAll('-',''),outsider:subs.visitorNative.replaceAll('-','')};
+  }
+  const c=await context(b);try{
   const {p}=await enter(c,'owner');const call=api(p);
   a.deepEqual(await call('GET','/Library/VirtualFolders'),[]);
   await call('POST','/Library/VirtualFolders?name=Screening&collectionType=homevideos&refreshLibrary=true',{LibraryOptions:{PathInfos:[{Path:'/media/field-clips'}],EnableRealtimeMonitor:false,EnableInternetProviders:false,TypeOptions:[{Type:'Video',MetadataFetchers:[],ImageFetchers:[]}]}});
@@ -111,7 +123,7 @@ async function signOut(p){
 async function controls(b,person){
   const c=await context(b);
   try{
-    const sso=await accountPage(c,credential('reader','issuer'),states.reader,false,{role:'reader',email:'mediaviewer@p0.home.arpa'});
+    const sso=await accountPage(c,credential('reader','issuer'),states.reader,false,{role:'reader',email:castEmail('viewer')});
     a.equal(sso.subject,subs.viewer);
     const warm=await enter(c,'reader',{warm:true});a.equal(warm.id,person);
     await logout(sso.page);await warm.p.reload();a.equal(await identity(warm.p,'reader'),person);
@@ -123,7 +135,7 @@ async function controls(b,person){
   }finally{await c.close();}
 }
 async function excluded(b){const c=await context(b);try{
-  const issuer=await accountPage(c,credential('nonmember','issuer'),states.nonmember,true,{role:'nonmember',email:'mediaexcluded@p0.home.arpa'});
+  const issuer=await accountPage(c,credential('nonmember','issuer'),states.nonmember,true,{role:'nonmember',email:castEmail('excluded')});
   a.equal(issuer.subject,subs.excluded);const p=await newPage(c);const code=await quickConnect(p);
   const {excludedCallback}=await approve(c,code,'nonmember',{warm:true});
   a.equal(await p.evaluate(async()=>{const r=await fetch('/Users/Me');return r.status;}),401);

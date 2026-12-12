@@ -169,7 +169,7 @@ internal object GuestAuthGraph {
                 Projection.forgejo -> GuestForgejoAuth.project(raw, mode)
                 Projection.grafana -> GuestGrafanaAuth.project(raw, mode)
                 Projection.home -> GuestHomeAuth.project(raw, mode)
-                Projection.media -> GuestMediaAuth.project(raw, mode)
+                Projection.media -> GuestMediaAuth.project(raw, mode, fullStack)
                 Projection.hub -> GuestHubRoster.project(raw, mode, fullStack)
                 Projection.social -> GuestSocialAuth.project(raw, mode)
                 Projection.files -> GuestFilesAuth.project(raw, mode)

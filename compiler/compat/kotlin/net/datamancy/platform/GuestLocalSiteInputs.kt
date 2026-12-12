@@ -13,7 +13,7 @@ internal object GuestLocalSiteInputs {
             for (fragment in fragments) {
                 val outputs = when (Triple(fragment.product, fragment.id, fragment.revision)) {
                     Triple("homeassistant", "private-homeassistant", 1) -> HomeAssistantRuntime.guestSiteInputs().let { if (GuestHomeAuth.wired(fragment)) GuestHomeAuth.inputs(it, fullStack) else it }
-                    Triple("jellyfin", "private-jellyfin", 1) -> JellyfinRuntime.guestSiteInputs().let { if (GuestMediaAuth.wired(fragment)) GuestMediaAuth.inputs(it) else it }
+                    Triple("jellyfin", "private-jellyfin", 1) -> JellyfinRuntime.guestSiteInputs().let { if (GuestMediaAuth.wired(fragment)) GuestMediaAuth.inputs(it, fullStack) else it }
                     Triple("donetick", "private-donetick", 3) -> DonetickRuntime.guestSiteInputs(origin(if (direct) "donetick-native" else "donetick"), androidClient = choreRoster && !GuestChoreAuth.wired(fragment)).let { if (GuestChoreAuth.wired(fragment)) GuestChoreAuth.ssoInputs(it, fullStack) else it }
                     Triple("opensearch", "private-opensearch", 2) -> OpenSearchRuntime.guestSiteInputs()
                     Triple("planka", "planka-postgres", 2) -> planka(fragment, fullStack)

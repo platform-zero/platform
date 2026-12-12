@@ -138,6 +138,8 @@ def fixture_inputs(suite):
         roster = ['--forgejo-roster']; cas = ('edge',); roles = ('owner','collaborator','nonmember'); kinds = ('initial',)
     elif suite in ('donetick-direct','donetick-stock'):
         roster = ['--donetick-native-roster','taskdoer','taskvisitor']; cas = () if suite=='donetick-stock' else ('edge',); roles = ('owner','reader','outsider'); kinds = ('native',)
+    elif suite == 'jellyfin-case-sso':
+        roster=[];cas=('identity','edge');roles=('reader','outsider','nonmember');kinds=('issuer','mailbox')
     elif suite == 'qbt-terminal':
         roster=[]; cas=('identity','edge'); roles=('owner','outsider'); kinds=('issuer','mailbox')
     elif suite == 'donetick-sso':
@@ -208,7 +210,7 @@ def expected_handoff(suite, *, metrics_workload=False):
     extra = {'donetick-stock':'chore-origin', 'element-sso':'element-sub', 'firefly-sso':'finance-sub',
              'erpnext-sso':'erp-owner-name', 'forgejo-sso':'forgejo-subs', 'grafana-sso':'grafana-subs',
              'homeassistant-sso':'home-ids', 'jupyterhub-sso':'hub-subject', 'mastodon-sso':'social-bindings',
-             'jellyfin-sso':'media-subjects', 'ntfy':'publisher'}
+             'jellyfin-sso':'media-subjects', 'jellyfin-case-sso':'media-subjects', 'ntfy':'publisher'}
     if suite in extra: expected.add(extra[suite])
     return expected
 

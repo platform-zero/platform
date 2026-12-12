@@ -57,7 +57,7 @@ def verify_private_lan():
             raise RuntimeError('unexpected uplink route')
 
 
-def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False):
+def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False):
     scoped = (JOURNEYS/'seafile/guest.sh').read_text()
     text = (HERE/'observer.sh').read_text()
     if text.count('@FULL_BOOT_UNITS@') != 1: raise ValueError('missing boot observation vocabulary')
@@ -76,7 +76,7 @@ def observer(path, suites, *, disjoint=False, files=False, social=False, importe
     text += f"cat >\"$observer\" <<'{delimiter}'\n" + scoped.rstrip('\n') + f'\n{delimiter}\n'
     from actions import case_suite
     for i,case in enumerate(required_cases(terminal)):
-        suite = case_suite(case,suites.get(case, '-'),home)
+        suite = case_suite(case,suites.get(case, '-'),home,media)
         roles = ()
         if suite != '-':
             native, _, _, roles, kinds = fixture_inputs(suite)
@@ -86,7 +86,7 @@ def observer(path, suites, *, disjoint=False, files=False, social=False, importe
         items = sorted(expected_handoff(suite)) if suite != '-' else []
         if not all(re.fullmatch('[a-z0-9.-]+',item) for item in items):
             raise ValueError('invalid handoff filename')
-        variant = case_roster(case,disjoint,files,social,importer,operators,board,desk,chore,home,terminal)
+        variant = case_roster(case,disjoint,files,social,importer,operators,board,desk,chore,home,terminal,media)
         text += f"P0_CASE_ROSTER='{variant}' P0_FULL_ROLES='{','.join(roles)}' P0_FULL_ITEMS='{','.join(items)}' next_case {i} {suite}\n"
     path.write_text(text+"printf 'FULL-COMPLETE\\n' >&3\n")
 
@@ -228,7 +228,8 @@ class Session:
 
 
 @contextmanager
-def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False):
+def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False):
+    if media and not terminal: raise ValueError('incompatible media profile')
     if terminal and (not home or not rtc or not os.access('/dev/vhost-vsock',os.R_OK|os.W_OK)):
         raise ValueError('terminal transfer requires cumulative profile and private RTC/vsock transport')
     if home and not chore: raise ValueError('incompatible Home Assistant profile')
@@ -251,8 +252,8 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
         (p/'notice').write_text('Disposable browser test site.\n')
         sp.run([IMAGE/'build-profile.sh','policy','--owner-login','labowner','--owner-email','labowner@p0.invalid',
                 '--private-owner-mail','--planka-notice',p/'notice',
-                '--full-stack-sso' if legacy_boot else ('--full-stack-sso-transfer' if terminal else '--full-stack-sso-home' if home else '--full-stack-sso-chore' if chore else '--full-stack-sso-desk' if desk else '--full-stack-sso-board' if board else '--full-stack-sso-operators' if operators else '--full-stack-sso-importer' if importer else '--full-stack-sso-social' if social else '--full-stack-sso-files' if files else '--full-stack-sso-cases' if disjoint else '--full-stack-sso-mail'),'--smbios',p/'policy'],check=True)
-        observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal)
+                '--full-stack-sso' if legacy_boot else ('--full-stack-sso-media' if media else '--full-stack-sso-transfer' if terminal else '--full-stack-sso-home' if home else '--full-stack-sso-chore' if chore else '--full-stack-sso-desk' if desk else '--full-stack-sso-board' if board else '--full-stack-sso-operators' if operators else '--full-stack-sso-importer' if importer else '--full-stack-sso-social' if social else '--full-stack-sso-files' if files else '--full-stack-sso-cases' if disjoint else '--full-stack-sso-mail'),'--smbios',p/'policy'],check=True)
+        observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=media)
         web,mail=unused_port(),unused_port()
         while web==mail: mail=unused_port()
         forwards=f'restrict=on,hostfwd=tcp:127.0.0.1:{web}-10.0.2.15:443,hostfwd=tcp:127.0.0.1:{mail}-10.0.2.15:2993'
@@ -312,6 +313,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                 session.desk = desk
                 session.chore = chore
                 session.home = home
+                session.media = media
                 session.terminal, session.qmp, session.cid, session.terminal_open = terminal, qmp, cid, False
                 yield session
                 if suites and session.line(time.monotonic()+30) != b'FULL-COMPLETE':

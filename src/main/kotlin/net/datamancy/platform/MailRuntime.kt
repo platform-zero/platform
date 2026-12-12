@@ -88,7 +88,7 @@ internal object MailRuntime {
                 "sogowriter sogoguest sogosender sogoreceiver sogoother sogodraftdenied sogopostdenied membera memberb nonmember " +
                 "filereader fileoutsider hubalice hubbob huboutsider hubnotelab hubnotevisitor elementmembera elementmemberb elementnonmember " +
                 "boardlead boardeditor boardviewer boardoutsider boardexcluded fjowner fjcollab fjvisitor fjexcluded " +
-                "homewebexcluded homewebresident homewebobserver homephoneexcluded homephoneresident homephoneobserver mediaexcluded mediaviewer mediavisitor socialreader socialvisitor socialexcluded " +
+                "homewebexcluded homewebresident homewebobserver homephoneexcluded homephoneresident homephoneobserver mediawebexcluded mediawebviewer mediawebvisitor mediaphoneexcluded mediaphoneviewer mediaphonevisitor socialreader socialvisitor socialexcluded " +
                 "socialwriter socialphoneposter socialphonereceiver socialphonevisitor socialphoneexcluded importermember importerpeer importerexcluded " +
                 "erpvisitor erpwriter grafanamaintainer grafanaviewer financemember financepeer financeexcluded choreassignee chorevisitor chorelead " +
                 "metricsoperator metricsdenied exporteroperator exporterdenied identityoperator identitydenied " +

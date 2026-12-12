@@ -205,6 +205,12 @@ case $suite in
         grep -Fq '"v3/kopia/r1":"scoped_operator_sso"' /usr/share/p0/auth-plan.json
         systemctl is-active --quiet p0-kopia-op.service
         [[ -S /run/p0-kopia-op/operator.sock && ! -e /run/p0-kopia-custody ]];;
+    jellyfin-case-sso)
+        grep -Fq '"v3/jellyfin/r1":"application_sso"' /usr/share/p0/auth-plan.json
+        [[ $(/usr/libexec/p0/site-commission value "$site" media-case-actors) == enrolled ]]
+        image=$(awk -F '\t' '$1=="jellyfin.oci" {print $2}' /usr/share/p0/images.tsv)
+        [[ $image =~ ^[a-f0-9]{64}$ && $(podman inspect --format '{{.Image}}' p0v3-vm-jellyfin) == "$image" ]]
+        [[ -s $site/volumes/jellyfin-config/config/p0-media-links.json ]];;
     jellyfin-sso)
         grep -Fq '"v3/jellyfin/r1":"application_sso"' /usr/share/p0/auth-plan.json
         [[ $(/usr/libexec/p0/site-commission value "$site" media-sso-roster) == enrolled && $(podman inspect --format '{{.Image}}' p0v3-vm-jellyfin) == 53ce948c63c3fffab681fac9ff6bf24fb553264df1b0fc8c3a0418de747446f8 ]]
@@ -338,6 +344,8 @@ if [[ $variant != original ]]; then
             [[ $(/usr/libexec/p0/site-commission value "$site" disjoint-files-actors) == enrolled ]];;
         jupyter-notebook-sso:hub-notebook)
             [[ $(/usr/libexec/p0/site-commission value "$site" home-case-actors) == enrolled ]];;
+        jellyfin-case-sso:media-web|jellyfin-case-sso:media-phone)
+            [[ $(/usr/libexec/p0/site-commission value "$site" media-case-actors) == enrolled ]];;
         homeassistant-sso:home-web|homeassistant-sso:home-phone)
             [[ $(/usr/libexec/p0/site-commission value "$site" home-case-actors) == enrolled ]];;
         donetick-sso:chore-circle-lead)
@@ -411,7 +419,38 @@ seed_jellyfin_media() {
         -vf "drawbox=w=iw:h=ih:color=blue:t=fill:enable='between(t,90,255)'" \
         -c:v libx264 -preset ultrafast -g 10 -pix_fmt yuv420p -c:a aac -movflags +faststart '/media/field-clips/Field Clock.mp4'
 }
-if [[ $suite == jellyfin || $suite == jellyfin-direct || $suite == jellyfin-sso ]]; then
+if [[ $suite == jellyfin-case-sso ]]; then
+    cast=${variant#media-}
+    [[ $cast == web || $cast == phone ]]
+    for pair in reader:viewer outsider:visitor nonmember:excluded; do
+        role=${pair#*:}; login=$(/usr/libexec/p0/site-commission value "$site" "media-$cast-$role")
+        for kind in issuer mailbox; do
+            f=$site/site-render/slots/media-$cast-$role-$kind
+            [[ -f $f && ! -L $f && $(stat -c '%u:%g:%a:%h:%s' "$f") == 0:0:400:1:32 ]]
+            who=$login; [[ $kind != mailbox ]] || who+=@p0.home.arpa
+            { printf 'login=%s\ninitial-password=' "$who"; od -An -v -tx1 "$f" | tr -d '[:space:]'; echo; } > "$dir/${pair%:*}-$kind"
+        done
+    done
+    python3 -IB - "$site" "$cast" > "$dir/media-subjects" <<'PY'
+import json,pathlib,sys,uuid
+s=pathlib.Path(sys.argv[1]); cast=sys.argv[2]; assert cast in ('web','phone')
+realm=json.loads((s/'inputs/identity-realm.json').read_bytes())['users']
+subjects=json.loads((s/'inputs/jellyfin-oidc-subjects.json').read_bytes())
+links=json.loads((s/'volumes/jellyfin-config/config/p0-media-links.json').read_bytes())
+expected_roles={'owner',*(f'{c}-{r}' for c in ('web','phone') for r in ('viewer','visitor'))}
+assert set(subjects)==expected_roles and set(subjects.values())==set(links)
+assert len({uuid.UUID(i) for i in links.values()})==len(links)==5
+out={}
+for role in ('viewer','visitor','excluded'):
+    u,=[u for u in realm if u['username']==f'media{cast}{role}' and u['groups']==[]]; sub=str(uuid.UUID(u['id']))
+    out[role]=sub
+    if role=='excluded': assert sub not in links
+    else:
+        assert subjects[f'{cast}-{role}']==sub
+        out[role+'Native']=str(uuid.UUID(links[sub]))
+print(json.dumps(out))
+PY
+elif [[ $suite == jellyfin || $suite == jellyfin-direct || $suite == jellyfin-sso ]]; then
     if [[ $suite == jellyfin-sso ]]; then
         /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
         /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
