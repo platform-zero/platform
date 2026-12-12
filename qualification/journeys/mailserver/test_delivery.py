@@ -20,6 +20,15 @@ class Downloads(unittest.TestCase):
             with zipfile.ZipFile(archive, 'w') as z: z.writestr('parcel.bin', content)
             args = [sent, inbox, 'Trail', 'A note', 'parcel.bin', sha, archive]
             self.assertEqual(verify(*args), '<parcel@p0.home.arpa>')
+            # Matching bytes and IDs are not enough if the wrong roster sent them.
+            with self.assertRaises(AssertionError): verify(*args, disjoint=True)
+            m.replace_header('From','postwriter@p0.home.arpa'); m.replace_header('To','postreader@p0.home.arpa')
+            inbox.write_bytes(m.as_bytes())
+            with self.assertRaises(AssertionError): verify(*args, disjoint=True)  # original still from Alice
+            sent.write_bytes(m.as_bytes()); self.assertEqual(verify(*args, disjoint=True), '<parcel@p0.home.arpa>')
+            with self.assertRaises(AssertionError): verify(*args)
+            m.replace_header('From','alice@p0.home.arpa'); m.replace_header('To','bob@p0.home.arpa')
+            sent.write_bytes(m.as_bytes())
             m.replace_header('Message-ID','<different@p0.home.arpa>'); inbox.write_bytes(m.as_bytes())
             with self.assertRaises(AssertionError): verify(*args)
             inbox.write_bytes(sent.read_bytes());

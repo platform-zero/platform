@@ -19,6 +19,8 @@ def main():
     decision.add_argument('--decline-qbittorrent-notice', action='store_true', help='do not apply a standing acceptance to this site')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     rosters = p.add_mutually_exclusive_group()
+    rosters.add_argument('--full-stack-sso', action='store_true', help='fixed private disposable SSO qualification roster; no peers or site reset')
+    rosters.add_argument('--full-stack-sso-mail', action='store_true', help='fixed shared SSO profile with separate draft and local-delivery accounts; no peers or relay')
     rosters.add_argument('--qbittorrent-private-peer', action='store_true', help='fresh disposable peer opt-in only; does not accept the legal notice')
     rosters.add_argument('--erp-native-roster', nargs=1, metavar='RESTRICTED', help='fresh direct ERP Desk visitor, without issuer or mail')
     rosters.add_argument('--erp-roster', nargs=1, metavar='RESTRICTED', help='fresh disposable ERP Desk visitor; requires private verification delivery')
@@ -67,7 +69,13 @@ def main():
     if not terms.strip() or len(terms) > 49152 or re.search(rb'[\x00-\x09\x0b-\x1f\x7f<>]', terms):
         p.error('supply bounded nonempty plain-text notice without HTML')
     terms.decode('utf-8', errors='strict')
-    accepted = a.accept_qbittorrent_notice or (not a.decline_qbittorrent_notice and qbt_notice.saved())
+    if a.full_stack_sso or a.full_stack_sso_mail:
+        if (a.owner_login != 'labowner' or not a.private_owner_mail or terms != b'Disposable browser test site.\n'
+                or a.decline_qbittorrent_notice or a.accept_qbittorrent_notice or not qbt_notice.saved('5.3.1')):
+            p.error('full-stack SSO requires labowner, private verification mail, the exact disposable notice and the saved 5.3.1 decision')
+        accepted = True
+    else:
+        accepted = a.accept_qbittorrent_notice or (not a.decline_qbittorrent_notice and qbt_notice.saved())
     legal = 'accept-notice' if accepted else 'not-accepted'
     if a.private_owner_mail and (a.owner_email != a.owner_login + '@p0.invalid' or a.owner_login == 'p0verify'):
         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
@@ -203,6 +211,12 @@ def main():
         mail += 'qbt-fixture=temporary-private-original-v1\n'
         if not terms.endswith(b'\n'):
             terms += b'\n'
+    if a.full_stack_sso:
+        version = 'FULLSSO1'
+        mail += 'full-stack=private-sso-drafts-no-peers-v1\n'
+    if a.full_stack_sso_mail:
+        version = 'FULLSSO2'
+        mail += 'full-stack=private-sso-disjoint-local-mail-no-peers-v2\n'
     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
     if len(record) > 49152:
         p.error('record too large')

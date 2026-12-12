@@ -154,7 +154,13 @@ internal object RuntimeQuadlets {
             val width = 4
             for (i in width until jobs.size) {
                 val file = jobs[i].first
-                files[file] = files.getValue(file) + "\n# Guest start window (order only)\n[Unit]\nAfter=${jobs[i - width].second}\n"
+                val after = "After=${jobs[i - width].second}"
+                val original = files.getValue(file)
+                // A native dependency can already be the predecessor in this lane.
+                // Preserve its Requires and After; do not emit the same After twice.
+                if (after !in original.lineSequence()) {
+                    files[file] = original + "\n# Guest start window (order only)\n[Unit]\n$after\n"
+                }
             }
         }
         return GuestQuadlets(files, order.map { "p0v3-${spec.name}-$it.service" }, initializers)

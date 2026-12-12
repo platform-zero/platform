@@ -35,7 +35,8 @@ case $1 in
           slot=$1; field=${slot%-*};;
     prometheus-excluded-issuer|prometheus-excluded-mailbox) slot=$1; field=prometheus-excluded;;
     sogo-oidc-visitor-issuer|sogo-oidc-visitor-mailbox|sogo-oidc-excluded-issuer|sogo-oidc-excluded-mailbox|sogo-oidc-reader-issuer|sogo-oidc-reader-mailbox) slot=$1; field=${1%-*};;
-    sogo-owner|sogo-outsider|localmail-alice|localmail-bob|localmail-outsider) slot=$1; field=$1;;
+    sogo-oidc-writer-issuer|sogo-oidc-writer-mailbox|sogo-oidc-guest-issuer|sogo-oidc-guest-mailbox|sogo-oidc-draftdenied-issuer|sogo-oidc-draftdenied-mailbox|sogo-oidc-sender-issuer|sogo-oidc-sender-mailbox|sogo-oidc-receiver-issuer|sogo-oidc-receiver-mailbox|sogo-oidc-other-issuer|sogo-oidc-other-mailbox|sogo-oidc-postdenied-issuer|sogo-oidc-postdenied-mailbox) slot=$1; field=${1%-*};;
+    post-writer|sogo-owner|sogo-outsider|localmail-alice|localmail-bob|localmail-outsider) slot=$1; field=$1;;
     forgejo-fjowner-issuer|forgejo-fjcollab-issuer|forgejo-fjvisitor-issuer|forgejo-fjexcluded-issuer|forgejo-fjowner-mailbox|forgejo-fjcollab-mailbox|forgejo-fjvisitor-mailbox|forgejo-fjexcluded-mailbox) slot=$1; field=${1%-*};;
     forgejo-owner-initial) login=fjowner;;
     forgejo-collaborator-initial) login=fjcollab;;

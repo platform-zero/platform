@@ -149,6 +149,22 @@ def post(d,marker):
     wait(d,'Home','Notifications','Compose')
 
 
+def paired(env, scratch, apk, suite, *, pilot=False):
+    if suite not in ('mastodon-sso','mastodon-direct'):
+        raise ValueError('unknown phone fixture')
+    if suite == 'mastodon-sso':
+        # The phone starts its own login, without a browser grant or session.
+        sp.run(['node',HERE/'web.cjs','--phone-enroll'],env=env,check=True,timeout=200)
+    with device(env,scratch,apk,suite,boot_timeout=250) as d:
+        sign_in(d,env)
+        if pilot:
+            print('Mastodon login-only pilot; not qualified',flush=True)
+        else:
+            marker='Phone parcel '+secrets.token_hex(6)
+            post(d,marker)
+            sp.run(['node',HERE/'web.cjs','--phone-readback',marker],env=env,check=True,timeout=280)
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('image',type=Path);p.add_argument('scratch',type=Path);p.add_argument('apk',type=Path)
@@ -158,14 +174,4 @@ if __name__=='__main__':
     scratch=a.scratch.resolve(strict=True)
     with fixture(a.image.resolve(strict=True),scratch,suite,social_phone_trace=True) as env:
         env['PW_SOCIAL_MODE']=mode
-        if a.sso:
-            # Enroll and verify mail in the disposable Web fixture. The phone
-            # starts its own Chrome login; it receives no Web session or grant.
-            sp.run(['node',HERE/'web.cjs','--phone-enroll'],env=env,check=True,timeout=200)
-        with device(env,scratch,apk,suite,boot_timeout=250) as d:
-            sign_in(d,env)
-            if a.pilot:print('Mastodon login-only pilot; not qualified',flush=True)
-            else:
-                marker='Phone parcel '+secrets.token_hex(6)
-                post(d,marker)
-                sp.run(['node',HERE/'web.cjs','--phone-readback',marker],env=env,check=True,timeout=280)
+        paired(env,scratch,apk,suite,pilot=a.pilot)

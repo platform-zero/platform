@@ -62,7 +62,10 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
 done < "$bundle/inputs.tsv"
-for alternate in site-mail-templates site-wiki-templates site-seafile-templates site-seafile-native-templates site-seafile-oidc-templates site-ntfy-templates site-search-templates site-finance-templates site-finance-native-templates site-chore-templates site-chore-native-templates site-alertmanager-templates site-forgejo-templates site-forgejo-sso-templates site-home-sso-templates site-media-sso-templates site-social-sso-templates site-board-sso-templates site-sogo-sso-templates site-sogo-templates site-localmail-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates site-grafana-sso-templates site-erp-templates site-erp-native-templates; do
+if grep -Fxq full-stack-sso-roster "$bundle/site-policy.list"; then
+    [[ -d $bundle/site-full-sso-templates && ! -L $bundle/site-full-sso-templates ]] || { echo 'missing compiled full-stack roster' >&2; exit 2; }
+fi
+for alternate in site-mail-templates site-full-sso-templates site-wiki-templates site-seafile-templates site-seafile-native-templates site-seafile-oidc-templates site-ntfy-templates site-search-templates site-finance-templates site-finance-native-templates site-chore-templates site-chore-native-templates site-alertmanager-templates site-forgejo-templates site-forgejo-sso-templates site-home-sso-templates site-media-sso-templates site-social-sso-templates site-board-sso-templates site-sogo-sso-templates site-sogo-templates site-localmail-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates site-grafana-sso-templates site-erp-templates site-erp-native-templates; do
     [[ -d $bundle/$alternate ]] || continue
     [[ ! -L $bundle/$alternate ]]
     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)

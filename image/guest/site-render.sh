@@ -97,7 +97,31 @@ if present "$site/commission.policy"; then
     fi
     mail=$("$policy_helper" value "$site" owner-mail)
     localmail=$("$policy_helper" value "$site" localmail-roster)
-    if [[ $localmail == enrolled || $("$policy_helper" value "$site" sogo-roster) == enrolled ]]; then
+    if grep -Fxq full-stack-sso-roster "$bundle/site-policy.list"; then
+        [[ $mail == private-delivery && $("$policy_helper" value "$site" full-stack-sso-roster) == enrolled ]] || die 'missing full-stack SSO enrollment'
+        full_dir=$bundle/site-full-sso-templates
+        [[ -d $full_dir && ! -L $full_dir ]] || die 'missing full-stack templates'
+        for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
+            [[ ${source_dir[$name]+present} && -f $full_dir/$name && ! -L $full_dir/$name ]] || die 'incomplete combined issuer/mail roster'
+            source_dir[$name]=$full_dir
+        done
+        # Keep the original scoped source for each product-specific marker. An
+        # unchanged copy of the base input (e.g. Hub ingress) is not a writer.
+        full_profiles=(wiki hub prometheus sogo-sso seafile-oidc element forgejo-sso home-sso media-sso social-sso board-sso grafana-sso erp finance chore search)
+        for profile in "${full_profiles[@]}"; do
+            alternate=$bundle/site-$profile-templates
+            [[ -d $alternate && ! -L $alternate ]] || die 'missing compiled SSO roster'
+            for file in "$alternate"/*; do
+                name=${file##*/}
+                [[ -f $file && ! -L $file && ${source_dir[$name]+present} ]] || die 'undeclared full-stack input'
+                case $name in identity-realm.json|identity-runtime.env|mail-seed.json|mail-users.json) continue;; esac
+                if ! cmp -s "$file" "$templates/$name"; then
+                    [[ ${source_dir[$name]} == "$templates" ]] || cmp -s "$file" "${source_dir[$name]}/$name" || die 'conflicting application fixture'
+                    source_dir[$name]=$alternate
+                fi
+            done
+        done
+    elif [[ $localmail == enrolled || $("$policy_helper" value "$site" sogo-roster) == enrolled ]]; then
         alternate=$bundle/site-sogo-templates
         if [[ $localmail == enrolled ]]; then alternate=$bundle/site-localmail-templates; fi
         [[ $mail == off && -d $alternate && ! -L $alternate ]] || die 'missing exclusive SOGo selection'
@@ -195,7 +219,17 @@ walk_template() {
             token=${BASH_REMATCH[0]} format=${BASH_REMATCH[1]} slot=${BASH_REMATCH[2]}
             if [[ $phase == render ]]; then printf '%s' "$literal"; fi
             if [[ $format == policy ]]; then
-                case $slot in
+                if [[ ${full_dir:-} == "${source_dir[$name]}" && ( $name == identity-realm.json || $name == mail-seed.json ) ]]; then
+                    # The shared file may use only public actor fields that the
+                    # original scoped producer used in that same input. Neither
+                    # legal text nor any new marker is a roster field.
+                    case $slot in planka-terms|qbt-legal|*roster|qbt-fixture) die 'foreign combined roster field';; esac
+                    local found=no profile
+                    for profile in "${full_profiles[@]}"; do
+                        if grep -Fq -- "$token" "$bundle/site-$profile-templates/$name"; then found=yes; break; fi
+                    done
+                    [[ $found == yes ]] || die 'unbound combined roster field'
+                else case $slot in
                     owner-login|owner-email) ;;
                     wiki-member-a|wiki-member-b|wiki-nonmember) [[ ${source_dir[$name]} == "$bundle/site-wiki-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign roster binding';;
                     ntfy-subscriber|ntfy-visitor) [[ ${source_dir[$name]} == "$bundle/site-ntfy-templates" && ( $name == identity-realm.json || $name == mail-seed.json ) ]] || die 'foreign ntfy roster binding';;
@@ -221,14 +255,16 @@ walk_template() {
                     planka-terms) [[ $name == fixture-terms.md ]] || die 'terms may only be rendered as a standalone document';;
                     qbt-legal) [[ $name == qbittorrent-qbittorrent.conf ]] || die 'invalid notice binding';;
                     *) die "unknown policy marker in $name";;
-                esac
+                esac; fi
                 if [[ $phase == collect ]]; then policy_refs[$slot]=1; else "$policy_helper" value "$site" "$slot"; fi
             elif [[ $format == qbt-pbkdf || $format == bcrypt ]]; then
                 [[ $slot == qbt-native && ( $format:$name == qbt-pbkdf:qbittorrent-qbittorrent.conf || $format:$name == bcrypt:caddy.json ) ]] ||
                     [[ $format:$name == bcrypt:sogo-setup.sql && ( ${source_dir[$name]} == "$bundle/site-sogo-templates" || ${source_dir[$name]} == "$bundle/site-sogo-sso-templates" ) &&
                         ( $slot == sogo-owner || $slot == sogo-outsider ) ]] ||
                     [[ $format:$name == bcrypt:sogo-setup.sql && ( ${source_dir[$name]} == "$bundle/site-localmail-templates" || ( ${source_dir[$name]} == "$bundle/site-sogo-sso-templates" && $("$policy_helper" value "$site" sogo-sso-roster) == delivery ) ) &&
-                        ( $slot == localmail-alice || $slot == localmail-bob || $slot == localmail-outsider ) ]] || die 'foreign native verifier binding'
+                        ( $slot == localmail-alice || $slot == localmail-bob || $slot == localmail-outsider ) ]] ||
+                    [[ $format:$name == bcrypt:sogo-setup.sql && ${source_dir[$name]} == "$bundle/site-sogo-sso-templates" &&
+                        ( $slot == post-writer || $slot == post-reader || $slot == post-visitor ) && $("$policy_helper" value "$site" sogo-sso-roster) == shared ]] || die 'foreign native verifier binding'
                 if [[ $phase == collect ]]; then register_slot "$slot"; register_slot "$slot-$format-salt"; else
                     { head -c 32 -- "$custody/slots/$slot"; head -c 16 -- "$custody/slots/$slot-$format-salt"; } | "$password_helper" "$format" || die 'native password derivation failed'
                 fi

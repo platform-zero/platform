@@ -11,13 +11,13 @@ internal object GuestSiteRender {
 
     fun plan(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false,
         searchRoster: Boolean = false, financeRoster: Boolean = false, choreRoster: Boolean = false, localMail: Boolean = false,
-        auth: GuestAuthGraph.Plan? = null, homeRoster: Boolean = false, mediaRoster: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false): List<File> {
+        auth: GuestAuthGraph.Plan? = null, homeRoster: Boolean = false, mediaRoster: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false, fullStack: Boolean = false): List<File> {
         val inputs = fragments.flatMap { it.inputs }.groupBy { it.name }
         val processes = fragments.flatMap { it.processes }
         val outputs = mutableMapOf<String,String>()
         for (producer in listOf(GuestDatabaseInputs::forSelection, GuestCoreSiteInputs::forSelection,
                 { fs -> GuestAppSiteInputs.forSelection(fs, auth?.report?.routeLabels?.get("jupyterhub") == "native") }, GuestGrafanaAuth::inputs, { fs -> GuestFederationSiteInputs.forSelection(fs, grafanaRoster, erpRoster, searchRoster, financeRoster, choreRoster, localMail, homeRoster, mediaRoster,
-                    kopiaOperator = auth?.report?.journeys?.get("v3/kopia/r1") == "scoped_operator_sso", socialRoster = socialRoster, boardRoster = boardRoster) }, GuestIdentitySiteInputs::forSelection,
+                    kopiaOperator = auth?.report?.journeys?.get("v3/kopia/r1") == "scoped_operator_sso", socialRoster = socialRoster, boardRoster = boardRoster, fullStack = fullStack) }, GuestIdentitySiteInputs::forSelection,
                 GuestBusinessSiteInputs::forSelection, { fs -> GuestSocialSiteInputs.forSelection(fs, auth != null) }, { fs -> GuestLocalSiteInputs.forSelection(fs, choreRoster, auth?.mode == GuestAuthGraph.Mode.direct) })) {
             for ((name,text) in producer(fragments)) {
                 require(outputs.put(name,text) == null) { "Duplicate site renderer: $name" }

@@ -94,14 +94,8 @@ def stop_vm(proc, qmp, *, timeout=120):
         return reason
 
 
-@contextlib.contextmanager
-def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_trace=False, board_trace=False, social_phone_trace=False):
-    if social_trace and suite != 'mastodon-direct': raise ValueError('social trace requires generated direct Mastodon')
-    if social_phone_trace and (social_trace or suite not in ('mastodon-direct','mastodon-sso')):
-        raise ValueError('phone trace requires a generated Mastodon phone fixture')
-    if board_trace and suite != 'planka-sso': raise ValueError('board trace requires board SSO')
-    if metrics_workload and suite != 'grafana': raise ValueError('metrics workload requires the Grafana roster')
-    office_trace = suite in ('onlyoffice-direct', 'onlyoffice-sso')
+def fixture_inputs(suite):
+    """Commissioning choices and exact client handoff; no VM lifecycle here."""
     native_only = suite in ('homeassistant-direct','grafana-direct','forgejo','forgejo-direct','sogo','localmail','localmail-direct','wiki-direct','jellyfin','jellyfin-direct','jupyterhub-direct','planka','mastodon','mastodon-direct','seafile-direct','onlyoffice-direct','donetick-direct','donetick-stock','element-direct','livekit-direct','erpnext-direct','firefly-direct')
     if suite in ('seafile-direct','seafile-sso'):
         roster = ['--seafile-roster','filesreader','filesoutsider']; cas = ('edge','seafile')
@@ -199,6 +193,56 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
         roster = ['--element-roster','chatalice','chatbob','chatvisitor']
         cas = ('identity','edge'); roles = ('member-a','member-b','nonmember'); kinds = ('issuer','mailbox')
     else: raise ValueError('unknown site fixture')
+    return native_only, roster, cas, roles, kinds
+
+
+def expected_handoff(suite, *, metrics_workload=False):
+    native_only, _, cas, roles, kinds = fixture_inputs(suite)
+    expected = {f'{r}-{k}' for r in roles for k in kinds} | {f'{n}-ca.pem' for n in cas}
+    if not native_only: expected.add('mail-ca.pem')
+    if suite.startswith('localmail'): expected.add('envelope-result')
+    if metrics_workload: expected.add('metrics-baseline')
+    extra = {'donetick-stock':'chore-origin', 'element-sso':'element-sub', 'firefly-sso':'finance-sub',
+             'erpnext-sso':'erp-owner-name', 'forgejo-sso':'forgejo-subs', 'grafana-sso':'grafana-subs',
+             'homeassistant-sso':'home-ids', 'jupyterhub-sso':'hub-subject', 'mastodon-sso':'social-bindings',
+             'jellyfin-sso':'media-subjects', 'ntfy':'publisher'}
+    if suite in extra: expected.add(extra[suite])
+    return expected
+
+
+def accept_item(directory, expected, line):
+    # Neither an unrecognized filename nor the payload belongs in an exception or log.
+    fields = line.split(b' ')
+    if len(fields) != 3 or fields[0] != b'ITEM' or not fields[1].isascii():
+        raise ValueError('invalid guest fixture item')
+    name = fields[1].decode('ascii')
+    if name not in expected:
+        raise ValueError('unexpected or duplicate guest fixture item')
+    data = base64.b64decode(fields[2], validate=True)
+    with (directory/name).open('xb') as f:
+        f.write(data)
+    expected.remove(name)
+
+
+def install_site_trust(directory, cas):
+    nss = directory/'.pki/nssdb'; nss.mkdir(parents=True)
+    sp.run(['certutil','-N','-d',f'sql:{nss}','--empty-password'],check=True)
+    for name in cas:
+        sp.run(['certutil','-A','-d',f'sql:{nss}','-t','C,,','-n',name,'-i',directory/f'{name}-ca.pem'],check=True)
+    modern_nss = directory/'.local/share/pki/nssdb'
+    modern_nss.parent.mkdir(parents=True)
+    modern_nss.symlink_to(nss, target_is_directory=True)
+
+
+@contextlib.contextmanager
+def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_trace=False, board_trace=False, social_phone_trace=False):
+    if social_trace and suite != 'mastodon-direct': raise ValueError('social trace requires generated direct Mastodon')
+    if social_phone_trace and (social_trace or suite not in ('mastodon-direct','mastodon-sso')):
+        raise ValueError('phone trace requires a generated Mastodon phone fixture')
+    if board_trace and suite != 'planka-sso': raise ValueError('board trace requires board SSO')
+    if metrics_workload and suite != 'grafana': raise ValueError('metrics workload requires the Grafana roster')
+    office_trace = suite in ('onlyoffice-direct', 'onlyoffice-sso')
+    native_only, roster, cas, roles, kinds = fixture_inputs(suite)
     os.umask(0o077)
     with vm_slot(), tempfile.TemporaryDirectory(prefix='pw-site-', dir=scratch) as work, tempfile.TemporaryDirectory(prefix='p0-pw-', dir='/dev/shm') as private:
         disk = Path(work) / 'site.raw'
@@ -268,42 +312,18 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 phase = 'observer started' if b'\nP0-OBSERVER-STARTED\n' in wire else 'no observer marker'
                 boot = ','.join(sorted(boot_seen.copy())) or 'no console witness'
                 raise RuntimeError(f'VM failed to commission before deadline ({phase}; {boot})')
-            expected = {f'{r}-{k}' for r in roles for k in kinds} | {f'{n}-ca.pem' for n in cas}
-            if not native_only: expected.add('mail-ca.pem')
-            if suite.startswith('localmail'): expected.add('envelope-result')
-            if metrics_workload: expected.add('metrics-baseline')
-            if suite == 'donetick-stock': expected.add('chore-origin')
-            if suite == 'element-sso': expected.add('element-sub')
-            if suite == 'firefly-sso': expected.add('finance-sub')
-            if suite == 'erpnext-sso': expected.add('erp-owner-name')
-            if suite == 'forgejo-sso': expected.add('forgejo-subs')
-            if suite == 'grafana-sso': expected.add('grafana-subs')
-            if suite == 'homeassistant-sso': expected.add('home-ids')
-            if suite == 'jupyterhub-sso': expected.add('hub-subject')
-            if suite == 'mastodon-sso': expected.add('social-bindings')
-            if suite == 'jellyfin-sso': expected.add('media-subjects')
-            if suite == 'ntfy': expected.add('publisher')
+            expected = expected_handoff(suite, metrics_workload=metrics_workload)
             # Firmware can write ANSI terminal initialization to the second UART before Linux.
             payload = wire[wire.index(b'ITEM '):]
             for line in payload.splitlines()[:-1]:
-                marker, key, value = line.split(b' ')
-                name = key.decode('ascii'); expected.remove(name)
-                if marker != b'ITEM':
-                    raise ValueError('invalid handoff marker')
-                (p/name).write_bytes(base64.b64decode(value, validate=True))
+                accept_item(p, expected, line)
             if expected:
                 raise ValueError('incomplete guest fixture')
             if suite == 'forgejo-sso':
                 forge_witness = handoff.open('rb'); forge_witness.seek(len(wire))
             if suite not in ('element-sso','kopia-sso') and not (social_trace or board_trace or office_trace or social_phone_trace): handoff.unlink()
             # Chromium uses the NSS user database; do not change the host user's trust store.
-            nss = p/'.pki/nssdb'; nss.mkdir(parents=True)
-            sp.run(['certutil','-N','-d',f'sql:{nss}','--empty-password'],check=True)
-            for name in cas:
-                sp.run(['certutil','-A','-d',f'sql:{nss}','-t','C,,','-n',name,'-i',p/f'{name}-ca.pem'],check=True)
-            modern_nss = p/'.local/share/pki/nssdb'
-            modern_nss.parent.mkdir(parents=True)
-            modern_nss.symlink_to(nss, target_is_directory=True)
+            install_site_trust(p, cas)
             print(f'VM ready ({time.monotonic()-started:.1f}s)', flush=True)
             try:
                 env = {**os.environ, 'HOME':private, 'PW_SITE':private,'PW_WEB_PORT':str(web),'PW_MAIL_PORT':str(mail)}

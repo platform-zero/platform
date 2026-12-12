@@ -12,6 +12,22 @@ class GuestAuthGraphTest {
         CanonicalGuestCompiler.validateClosure(wired)
         return GuestIngressInputs.forSelection(wired, plan).getValue("caddy.json")
     }
+    @Test fun fullStackIncludesNonJourneyServicesWithoutGivingThemUserEntrances() {
+        val canonical = Json.parseToJsonElement(java.nio.file.Files.readString(java.nio.file.Path.of("release/p0-canonical-full.json"))).jsonObject
+        val refs = canonical.getValue("fragments").jsonArray.map { it.jsonPrimitive.content }
+        val full = requireNotNull(GuestAuthGraph.resolve(2, "sso", refs, true, load))
+        assertEquals(refs.toSet() - "v3/jupyter-notebook/r1", full.definitions.keys)
+        assertEquals("via:jupyterhub", full.report.journeys["v3/jupyter-notebook/r1"])
+        assertFalse("v3/openbao/r1" in full.report.journeys)
+        assertFalse("openbao" in full.report.routeLabels)
+        for (ref in full.report.roots) {
+            val scoped = plan("sso", ref)
+            for ((label, tier) in scoped.report.routeLabels) assertEquals(tier, full.report.routeLabels[label], label)
+        }
+        for ((mode, fragments) in listOf("direct" to refs, "sso" to refs.drop(1))) {
+            assertFailsWith<IllegalArgumentException> { GuestAuthGraph.resolve(2, mode, fragments, true, load) }
+        }
+    }
     @Test fun rejectInvalidPolicyBeforeLoadingAnyGraph() {
         val roots = listOf("v3/crowdsec/r1")
         for (mode in listOf(null, "both", "SSO", "keycloak_gate")) assertFailsWith<IllegalArgumentException> {

@@ -28,18 +28,19 @@ async function run(){
     const tag=randomBytes(8).toString('hex'),subject='Local delivery '+tag,body='Meet at the fountain. '+tag;
     const file='route-'+tag+'.bin',bytes=randomBytes(2053),sha=createHash('sha256').update(bytes).digest('hex');
     const smtp=fs.readFileSync(path.join(process.env.PW_SITE,'envelope-result'),'utf8').trim();assert.match(smtp,/^local=250 relay=5\d\d$/);
-    stage='Alice composes';const alice=await login(b,'owner');await compose(alice,'bob@p0.home.arpa',subject,body,file,bytes);
+    const shared=process.env.PW_SOGO_DELIVERY==='shared', sender=shared?'postwriter':'alice', recipient=shared?'postreader':'bob';
+    stage='sender composes';const alice=await login(b,'owner');await compose(alice,recipient+'@p0.home.arpa',subject,body,file,bytes);
     stage='Alice sends';const [reply]=await Promise.all([alice.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/send')),alice.locator('[ng-click="editor.send()"]').click()]);
     const ack=await reply.json().catch(()=>({}));assert(reply.ok() && ack.status==='success',`send returned HTTP ${reply.status()}`);
-    stage='Alice reopens Sent';await alice.context().close();const sent=await login(b,'owner');await openMessage(sent,'alice','Sent',subject);
+    stage='Alice reopens Sent';await alice.context().close();const sent=await login(b,'owner');await openMessage(sent,sender,'Sent',subject);
     const original=await download(sent,'Download message');
-    stage='Bob opens Inbox';const bob=await login(b,'reader');const known=await openMessage(bob,'bob','Inbox',subject);
+    stage='Bob opens Inbox';const bob=await login(b,'reader');const known=await openMessage(bob,recipient,'Inbox',subject);
     stage='Bob downloads received mail and attachment';const delivered=await download(bob,'Download message');
     const archive=await download(bob,'Download all attachments');
-    const messageId=execFileSync('python3',['-B',path.join(__dirname,'check_delivery.py'),original,delivered,subject,body,file,sha,archive],{encoding:'utf8'}).trim();
+    const messageId=execFileSync('python3',['-B',path.join(__dirname,'check_delivery.py'),...(shared?['--disjoint']:[]),original,delivered,subject,body,file,sha,archive],{encoding:'utf8'}).trim();
     stage='outsider opens own mailbox';const other=await login(b,'outsider');
     stage='known recipient message denied';const denied=await other.evaluate(async url=>(await fetch(url,{redirect:'error',cache:'no-store'})).status,known);assert.equal(denied,403);
-    const sso=process.env.PW_SOGO_DELIVERY==='sso';
+    const sso=shared||process.env.PW_SOGO_DELIVERY==='sso';
     if(sso){
       stage='unbound issuer denied'; await login(b,'nonmember');
       stage='native password entry denied';

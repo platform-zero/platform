@@ -43,7 +43,7 @@ internal object MailRuntime {
         erpRosterCapable: Boolean = false, searchRosterCapable: Boolean = false, financeRosterCapable: Boolean = false,
         choreRosterCapable: Boolean = false, localMailCapable: Boolean = false, financeSsoRoster: Boolean = false, forgeSsoRoster: Boolean = false,
         homeSsoRoster: Boolean = false, mediaSsoRoster: Boolean = false, socialSsoRoster: Boolean = false,
-        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false): String {
+        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false, fullStack: Boolean = false): String {
         require(!(forgeSsoRoster || homeSsoRoster || mediaSsoRoster || socialSsoRoster || boardSsoRoster || sogoSsoRoster) || ownerMailCapable)
         require(!financeSsoRoster || financeRosterCapable)
         require(!localMailCapable || sogoRosterCapable)
@@ -82,8 +82,20 @@ internal object MailRuntime {
                 "{'mailbox', 'sender', 'searchreader', 'searchexcluded'}".takeIf { searchRosterCapable },
                 (if (financeSsoRoster) "{'mailbox', 'sender', 'financemember', 'financepeer', 'financeexcluded'}" else "{'mailbox', 'sender', 'financepeer'}").takeIf { financeRosterCapable },
                 "{'mailbox', 'sender', 'choreassignee', 'chorevisitor'}".takeIf { choreRosterCapable })
-            val refused = "set(users) not in [${allowed.joinToString(", ")}] or len(set(users.values())) != len(users)"
-            return before + start + "    if users != {} and ($refused):\n" +
+            // Full sites must have the exact combined roster, not an arbitrary subset or
+            // the union of every historically supported profile (especially local submission).
+            val fullIds = ("mailbox sender groupwriter groupvisitor postwriter postreader postvisitor " +
+                "sogowriter sogoguest sogosender sogoreceiver sogoother sogodraftdenied sogopostdenied membera memberb nonmember " +
+                "filereader fileoutsider hubalice hubbob huboutsider elementmembera elementmemberb elementnonmember " +
+                "boardeditor boardviewer boardoutsider boardexcluded fjowner fjcollab fjvisitor fjexcluded " +
+                "homeexcluded homeresident mediaexcluded mediaviewer mediavisitor socialreader socialvisitor socialexcluded " +
+                "erpvisitor grafanamaintainer grafanaviewer financemember financepeer financeexcluded choreassignee chorevisitor " +
+                "metricsvisitor searchreader searchexcluded").split(' ')
+            val refused = if (fullStack) {
+                require(ownerMailCapable && sogoSsoRoster && !localMailCapable)
+                "set(users) != {${fullIds.joinToString(", ") { "'$it'" }}} or len(set(users.values())) != len(users)"
+            } else "users != {} and (set(users) not in [${allowed.joinToString(", ")}] or len(set(users.values())) != len(users))"
+            return before + start + "    if $refused:\n" +
                 "        raise RuntimeError('Unexpected private mail principals')\n" + hashing.replace(historical, "") + end + after
         }
         return before + "    if json.loads((configuration / 'users.json').read_text()) != {}:\n" +

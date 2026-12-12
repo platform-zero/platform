@@ -28,7 +28,7 @@ internal object GuestFederationSiteInputs {
 
     fun forSelection(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false,
         searchRoster: Boolean = false, financeRoster: Boolean = false, choreRoster: Boolean = false, localMail: Boolean = false, homeRoster: Boolean = false, mediaRoster: Boolean = false,
-        kopiaOperator: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false): Map<String, String> {
+        kopiaOperator: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false, fullStack: Boolean = false): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
         val selected = fragments.filter { audited[it.product] == (it.id to it.revision) }
         val owners = selected.map { it.product }.toSet()
@@ -65,7 +65,7 @@ internal object GuestFederationSiteInputs {
                         mediaSsoRoster = mediaRoster && fragments.any(GuestMediaAuth::wired),
                         socialSsoRoster = socialRoster && fragments.any(GuestSocialAuth::wired),
                         boardSsoRoster = boardRoster && fragments.any(GuestBoardAuth::wired),
-                        sogoSsoRoster = fragments.any(GuestGroupwareAuth::wired),
+                        sogoSsoRoster = fragments.any(GuestGroupwareAuth::wired), fullStack = fullStack,
                         financeSsoRoster = financeRoster && fragments.any { f -> f.product == "firefly-iii" && f.templates.any { it.resource == "guest-consent-provider.php" } },
                         financeRosterCapable = financeRoster && fragments.any { it.id == "private-firefly-iii" && it.revision == 5 },
                         choreRosterCapable = choreRoster && fragments.any { it.id == "private-donetick" && it.revision == 3 }),
@@ -77,7 +77,7 @@ internal object GuestFederationSiteInputs {
                     hex("oidc-mas"), hex("mas-encryption"), matrixShared, mas, issuer, matrix, "https://$chat",
                     allowedUsernames = "", providerName = "Private Keycloak", localPasswords = GuestElementAuth.native(fragment))
                 "sogo" -> SogoRuntime.siteInputs(admin, hex("postgres-sogo"), zone, "groupware.$zone").let {
-                    if (GuestGroupwareAuth.wired(fragment)) it + GuestGroupwareAuth.inputs(localMail) else it
+                    if (GuestGroupwareAuth.wired(fragment)) it + GuestGroupwareAuth.inputs(localMail, fullStack) else it
                 }
                 "synapse" -> SynapseRuntime.serverInputs(admin, hex("postgres-synapse"), matrix).toMutableMap().apply {
                     if ("matrix-authentication-service" in owners) {

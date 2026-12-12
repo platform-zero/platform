@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SEAFILENATIVE1 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-SEARCH1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-FORGEJOSSO1 || $line1 == P0-COMMISSION-HOMESSO1 || $line1 == P0-COMMISSION-MEDIASSO1 || $line1 == P0-COMMISSION-WIKINATIVE1 || $line1 == P0-COMMISSION-PLANKASSO1 || $line1 == P0-COMMISSION-SOCIALSSO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-SOGOSSO1 || $line1 == P0-COMMISSION-LOCALMAIL1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-HUBNATIVE1 || $line1 == P0-COMMISSION-HUBSSO1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 || $line1 == P0-COMMISSION-QBITTORRENT1 || $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-FINANCE1 || $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 || $line1 == P0-COMMISSION-ERPNATIVE1 || $line1 == P0-COMMISSION-FINANCENATIVE1 || $line1 == P0-COMMISSION-FINANCESSO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-FULLSSO1 || $line1 == P0-COMMISSION-FULLSSO2 || $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SEAFILENATIVE1 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-SEARCH1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-FORGEJOSSO1 || $line1 == P0-COMMISSION-HOMESSO1 || $line1 == P0-COMMISSION-MEDIASSO1 || $line1 == P0-COMMISSION-WIKINATIVE1 || $line1 == P0-COMMISSION-PLANKASSO1 || $line1 == P0-COMMISSION-SOCIALSSO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-SOGOSSO1 || $line1 == P0-COMMISSION-LOCALMAIL1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-HUBNATIVE1 || $line1 == P0-COMMISSION-HUBSSO1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 || $line1 == P0-COMMISSION-QBITTORRENT1 || $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-FINANCE1 || $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 || $line1 == P0-COMMISSION-ERPNATIVE1 || $line1 == P0-COMMISSION-FINANCENATIVE1 || $line1 == P0-COMMISSION-FINANCESSO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -34,7 +34,7 @@ validate() {
     # An opt-in is a versioned field, never inferred from an address or notice text.
     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off; search_roster=off; finance_roster=off; chore_roster=off
     hub_native=off; board_sso=off; social_sso=off; media_sso=off; home_sso=off; forgejo_sso=off; forgejo_roster=off; sogo_roster=off; sogo_sso=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off; grafana_roster=off; qbt_fixture=off; erp_roster=off
-    localmail=off; wiki_native=off
+    localmail=off; wiki_native=off; full_stack=off
     if [[ $line1 == P0-COMMISSION-WIKINATIVE1 ]]; then
         [[ $(awk 'NR==5{print;exit}' "$1") == wiki-native-roster=two-members-plus-visitor ]] || fail 'invalid native wiki roster'
         case $login in handbookalice|handbookbob|handbookvisitor) fail 'owner overlaps native wiki';; esac
@@ -64,6 +64,25 @@ validate() {
     elif [[ $line1 != P0-COMMISSION-V1 && $line1 != P0-COMMISSION-SEAFILENATIVE1 && $line1 != P0-COMMISSION-CHORENATIVE1 && $line1 != P0-COMMISSION-ERPNATIVE1 && $line1 != P0-COMMISSION-FINANCENATIVE1 && $line1 != P0-COMMISSION-GRAFANANATIVE1 ]]; then
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
+    fi
+    if [[ $line1 == P0-COMMISSION-FULLSSO1 || $line1 == P0-COMMISSION-FULLSSO2 ]]; then
+        # Fixed qualification profile; notice text and approval do not enable a peer.
+        [[ $login == labowner && $email == labowner@p0.invalid && $owner_mail == private-delivery && $legal == true ]] || fail 'invalid full-stack SSO operator decision'
+        local full_line='full-stack=private-sso-drafts-no-peers-v1'
+        if [[ $line1 == P0-COMMISSION-FULLSSO2 ]]; then full_line='full-stack=private-sso-disjoint-local-mail-no-peers-v2'; fi
+        cmp -s <(tail -n +6 -- "$1") <(printf '%s\n' "$full_line" 'Disposable browser test site.') || fail 'invalid full-stack SSO profile or notice'
+        full_stack=enrolled; terms_start=7
+        hub_roster=enrolled; wiki_roster=enrolled; seafile_roster=enrolled; sogo_sso=enrolled
+        if [[ $line1 == P0-COMMISSION-FULLSSO2 ]]; then sogo_sso=shared; fi
+        element_roster=enrolled; grafana_roster=enrolled; erp_roster=enrolled; forgejo_sso=enrolled
+        home_sso=enrolled; media_sso=enrolled; social_sso=enrolled; board_sso=enrolled
+        finance_roster=enrolled; chore_roster=enrolled; search_roster=enrolled; prometheus_roster=enrolled
+        people=([wiki-member-a]=handbookalice [wiki-member-b]=handbookbob [wiki-nonmember]=handbookvisitor
+            [seafile-reader]=filesreader [seafile-outsider]=filesoutsider [element-member-a]=chatalice
+            [element-member-b]=chatbob [element-nonmember]=chatvisitor [erp-restricted]=deskvisitor
+            [grafana-maintainer]=dashmaint [grafana-viewer]=dashviewer [finance-member]=ledgerwriter
+            [finance-peer]=ledgerpeer [finance-excluded]=ledgerdenied [chore-assignee]=taskdoer
+            [chore-visitor]=taskvisitor [search-reader]=searchreader [search-excluded]=searchvisitor)
     fi
     if [[ $line1 == P0-COMMISSION-QBITTORRENT1 ]]; then
         [[ $login == labowner && $(awk 'NR==6 {print;exit}' "$1") == qbt-fixture=temporary-private-original-v1 ]] || fail 'invalid disposable transfer choice'
@@ -190,6 +209,14 @@ if [[ $1 == enroll ]]; then
     IFS= read -r validated_header < "$tmp"
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+    if grep -Fxq full-stack-sso-roster "$requirements"; then
+        [[ $full_stack == enrolled ]] || fail 'full-stack SSO image requires FULLSSO1 commissioning'
+        templates=$(dirname -- "$requirements")/site-full-sso-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing combined SSO templates'
+        for name in identity-realm.json identity-runtime.env mail-users.json mail-seed.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete combined SSO templates'
+        done
+    elif [[ $full_stack == enrolled ]]; then fail 'release lacks full-stack SSO commissioning'; fi
     if grep -Fxq qbt-private-peer "$requirements"; then
         [[ $qbt_fixture == temporary-private-original-v1 ]] || fail 'disposable transfer image requires fresh QBITTORRENT1 commissioning'
         grep -Fxq qbt-legal "$requirements" || fail 'disposable transfer image lacks the qBittorrent legal notice'
@@ -266,7 +293,7 @@ if [[ $1 == enroll ]]; then
     if grep -Fxq grafana-native-roster "$requirements"; then
         [[ $grafana_roster == enrolled && $owner_mail == off ]] || fail 'native Grafana image requires GRAFANANATIVE1 commissioning'
     elif grep -Fxq grafana-sso-roster "$requirements"; then
-        [[ $validated_header == P0-COMMISSION-GRAFANASSO1 && $grafana_roster == enrolled && $owner_mail == private-delivery ]] || fail 'generated Grafana SSO requires GRAFANASSO1'
+        [[ ( $full_stack == enrolled || $validated_header == P0-COMMISSION-GRAFANASSO1 ) && $grafana_roster == enrolled && $owner_mail == private-delivery ]] || fail 'generated Grafana SSO requires GRAFANASSO1'
         templates=$(dirname -- "$requirements")/site-grafana-sso-templates
         for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete OIDC roster'
@@ -314,13 +341,14 @@ if [[ $1 == enroll ]]; then
         done
     fi
     if grep -Fxq hub-sso-roster "$requirements"; then
-        [[ $validated_header == P0-COMMISSION-HUBSSO1 && $hub_roster == enrolled && $owner_mail == private-delivery ]] || fail 'Hub OIDC roster requires HUBSSO1'
+        [[ ( $full_stack == enrolled || $validated_header == P0-COMMISSION-HUBSSO1 ) && $hub_roster == enrolled && $owner_mail == private-delivery ]] || fail 'Hub OIDC roster requires HUBSSO1'
     elif [[ $validated_header == P0-COMMISSION-HUBSSO1 ]]; then fail 'release lacks Hub OIDC roster'; fi
     if grep -Fxq hub-native-roster "$requirements"; then
         [[ $hub_native == enrolled && $owner_mail == off ]] || fail 'Hub native roster requires HUBNATIVE1'
     elif [[ $hub_native == enrolled ]]; then fail 'release lacks Hub native roster'; fi
     if grep -Eq '^sogo-(local-)?sso-roster$' "$requirements"; then
         sogo_expected=enrolled
+        if [[ $full_stack == enrolled ]] && grep -Fxq 'P0_SOGO_PROFILE=shared-site' "$(dirname -- "$requirements")/site-templates/sogo-session.env"; then sogo_expected=shared; fi
         if grep -Fxq sogo-local-sso-roster "$requirements"; then sogo_expected=delivery; fi
         [[ $sogo_sso == "$sogo_expected" && $owner_mail == private-delivery ]] || fail 'SOGo SSO roster requires matching SOGOSSO1 commissioning'
         templates=$(dirname -- "$requirements")/site-sogo-sso-templates
@@ -428,6 +456,7 @@ else
     if [[ $1 == value ]]; then
         case $3 in
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+            full-stack-sso-roster) printf %s "$full_stack";;
             board-sso-roster) printf %s "$board_sso";;
             board-editor|board-viewer|board-outsider|board-excluded) [[ $board_sso == enrolled ]] || fail 'no board SSO roster'; printf 'board%s' "${3#board-}";;
             social-sso-roster) printf %s "$social_sso";;
@@ -442,6 +471,9 @@ else
             sogo-roster) printf %s "$sogo_roster";;
             sogo-sso-roster) printf %s "$sogo_sso";;
             sogo-oidc-visitor|sogo-oidc-excluded|sogo-oidc-reader) [[ $sogo_sso == delivery || ( $sogo_sso == enrolled && $3 != sogo-oidc-reader ) ]] || fail 'no matching SOGo SSO roster'; printf 'sogo%s' "${3#sogo-oidc-}";;
+            sogo-oidc-writer|sogo-oidc-guest|sogo-oidc-sender|sogo-oidc-receiver|sogo-oidc-other|sogo-oidc-draftdenied|sogo-oidc-postdenied)
+                [[ $full_stack == enrolled && $sogo_sso == shared ]] || fail 'no disjoint SOGo roster'; printf 'sogo%s' "${3#sogo-oidc-}";;
+            post-writer) [[ $full_stack == enrolled && $sogo_sso == shared ]] || fail 'no disjoint envelope control'; printf postwriter;;
             localmail-roster) printf %s "$localmail";;
             localmail-alice|localmail-bob|localmail-outsider) [[ $localmail == enrolled || $sogo_sso == delivery ]] || fail 'no local delivery roster'; printf %s "${3#localmail-}";;
             mas-roster) printf %s "$mas_roster";;

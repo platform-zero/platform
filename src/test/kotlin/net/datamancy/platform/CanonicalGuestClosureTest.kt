@@ -151,6 +151,20 @@ class CanonicalGuestClosureTest {
         }
     }
 
+    @Test fun `wide start lane retains but does not repeat a native dependency`() {
+        val nets = (0 until 32).map { "lan-$it" }
+        val proc = RuntimeProcess("valkey", "localhost/fixture@sha256:" + "1".repeat(64), "2".repeat(64),
+            999, networks = nets, readiness = listOf("/bin/true"))
+        val gateway = proc.copy(id = "auth-gateway", dependencies = listOf("valkey"))
+        val workers = listOf("b", "c", "d").map { proc.copy(id = "worker-$it") }
+        val last = proc.copy(id = "worker-e", dependencies = listOf("auth-gateway"))
+        val rendered = RuntimeQuadlets.renderGuest(PrivateDeploymentSpec(name = "vm", volumes = emptyList(),
+            processes = listOf(proc, gateway, last) + workers, networks = nets, store = RuntimeStore.CANONICAL_V2))
+        val unit = rendered.files.getValue("p0v3-vm-worker-e.container")
+        assertEquals(1, unit.lines().count { it == "After=p0v3-vm-auth-gateway.service" })
+        assertEquals(1, unit.lines().count { it == "Requires=p0v3-vm-auth-gateway.service" })
+    }
+
     @Test fun `guest PKI is selected from the graph and never guesses private key readers`() {
         val all = fragments()
         val pg = all.single { it.product == "postgres" }

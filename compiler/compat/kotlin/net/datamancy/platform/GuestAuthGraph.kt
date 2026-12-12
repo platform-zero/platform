@@ -108,7 +108,13 @@ internal object GuestAuthGraph {
         fun json() = Json.encodeToString(Report.serializer(), report) + "\n"
     }
 
-    fun resolve(version: Int, choice: String?, roots: List<String>, load: (String) -> GraphFragment): Plan? {
+    fun resolve(version: Int, choice: String?, roots: List<String>, load: (String) -> GraphFragment): Plan? =
+        resolve(version, choice, roots, false, load)
+
+    fun resolve(version: Int, choice: String?, roots: List<String>, fullStack: Boolean, load: (String) -> GraphFragment): Plan? {
+        if (fullStack) require(version == 2 && choice == "sso" && roots.toSet() == catalog.keys) {
+            "Full-stack SSO requires the complete pinned catalog; no partial selection or mode fallback"
+        }
         require(roots.isNotEmpty() && roots.distinct() == roots) { "Select distinct journey roots" }
         if (version == 1) { require(choice == null) { "authMode requires selection schema 2" }; return null }
         require(version == 2) { "Unknown guest selection schema $version" }
@@ -139,7 +145,10 @@ internal object GuestAuthGraph {
             entry.routes.forEach { grant(it,tier) }
             entry.gatedRoutes.forEach { grant(it,"gated_application_sso") }
         }
-        roots.sorted().forEach { journey(it, emptySet()) }
+        val journeyRoots = if (fullStack) roots.filter { catalog.getValue(it).sso != null } else roots
+        journeyRoots.sorted().forEach { journey(it, emptySet()) }
+        // Include infrastructure and sealed operators without manufacturing an SSO journey or grant.
+        if (fullStack) needed += roots.filter { catalog.getValue(it).sso == null }
         if (mode == Mode.sso) {
             // Pinned shared issuer, verification mail and maintained OIDC gateway, once per stack.
             needed += listOf("keycloak", "keycloak-auth-gateway", "mailserver").map(pins::getValue)
@@ -188,7 +197,7 @@ internal object GuestAuthGraph {
             val parent = definitions.getValue(pins.getValue(requireNotNull(catalog.getValue(ref).parent)))
             require(parent.processes.any { it.artifact == ref.split('/')[1] && !it.oneShot }) { "Parent does not ship the worker for $ref" }
         }
-        return Plan(mode, definitions, Report(mode.name, roots.sorted(), journeys, definitions.keys.toList(), labels, caps))
+        return Plan(mode, definitions, Report(mode.name, journeyRoots.sorted(), journeys, definitions.keys.toList(), labels, caps))
     }
     private fun errorMode(): Nothing = throw IllegalArgumentException("schema 2 requires stack authMode sso or direct")
 }

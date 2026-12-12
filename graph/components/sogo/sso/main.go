@@ -249,8 +249,16 @@ func bindings(get func(string) string) (map[string][2]string, error) {
 		}
 	case "local-delivery":
 		users = map[string]string{"OWNER": "alice", "READER": "bob", "VISITOR": "outsider"}
+	case "shared-site":
+		// Five distinct UUID/password pairs; a draft writer cannot become a sender.
+		users = map[string]string{"WRITER": "groupwriter", "GUEST": "groupvisitor", "SENDER": "postwriter", "RECEIVER": "postreader", "OTHER": "postvisitor"}
 	default:
 		return nil, errors.New("unknown SOGo profile")
+	}
+	for _, role := range []string{"OWNER", "VISITOR", "READER", "WRITER", "GUEST", "SENDER", "RECEIVER", "OTHER"} {
+		if _, ok := users[role]; !ok && (get("P0_SOGO_"+role+"_SUB") != "" || get("P0_SOGO_"+role+"_PASS") != "") {
+			return nil, errors.New("binding outside selected SOGo profile")
+		}
 	}
 	result := make(map[string][2]string)
 	passwords := make(map[string]bool)

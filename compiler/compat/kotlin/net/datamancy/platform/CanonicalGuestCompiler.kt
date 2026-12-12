@@ -25,7 +25,7 @@ internal object CanonicalGuestCompiler {
         val disposableMediaRoster: Boolean = false,
         val disposableSocialRoster: Boolean = false,
         val disposableBoardRoster: Boolean = false,
-        val authMode: String? = null)
+        val fullStack: Boolean = false, val authMode: String? = null)
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
@@ -48,12 +48,23 @@ internal object CanonicalGuestCompiler {
     }
 
     fun compile(selectionFile: Path, ociDir: Path, output: Path, skopeo: String) {
-        val selected = Json.decodeFromString<Selection>(Files.readString(selectionFile))
+        val request = Json.decodeFromString<Selection>(Files.readString(selectionFile))
+        // The qualification profile is fixed, not a mix-and-match production roster.
+        // In particular, it never opts in to torrent peers or to SMTP submission for draft actors.
+        val selected = if (!request.fullStack) request else {
+            require(request == Selection(request.schemaVersion, request.fragments, fullStack = true, authMode = request.authMode)) {
+                "Full-stack qualification cannot be combined with individual commissioning overrides"
+            }
+            request.copy(disposableElementChat = true, disposableGrafanaRoster = true, disposableErpRoster = true,
+                disposableSearchRoster = true, disposableFinanceRoster = true, disposableChoreRoster = true,
+                disposableForgejoRoster = true, disposableHomeRoster = true, disposableMediaRoster = true,
+                disposableSocialRoster = true, disposableBoardRoster = true)
+        }
         require(selected.fragments.isNotEmpty() &&
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
         val cache = mutableMapOf<String, Definition>()
         fun definition(ref: String) = cache.getOrPut(ref) { load(ref) }
-        val auth = GuestAuthGraph.resolve(selected.schemaVersion, selected.authMode, selected.fragments) { definition(it).fragment }
+        val auth = GuestAuthGraph.resolve(selected.schemaVersion, selected.authMode, selected.fragments, selected.fullStack) { definition(it).fragment }
         if (auth != null) require(selected.imageFileCapabilities.isEmpty()) { "Capabilities belong to the resolved module" }
         val capabilities = auth?.report?.capabilities ?: selected.imageFileCapabilities
         val source = auth?.definitions?.map { (ref, fragment) -> definition(ref).copy(fragment = fragment) }
@@ -71,7 +82,7 @@ internal object CanonicalGuestCompiler {
         val definitions = loaded.map { it.fragment }
         val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
         val nativeGrafana = selected.disposableGrafanaRoster && auth?.mode == GuestAuthGraph.Mode.direct && auth.report.routeLabels["grafana"] == "native"
-        require(!selected.disposableGrafanaRoster || nativeGrafana || (!chatProfile && GuestGrafanaRoster.available(boot))) {
+        require(!selected.disposableGrafanaRoster || nativeGrafana || ((!chatProfile || selected.fullStack) && GuestGrafanaRoster.available(boot))) {
             "Disposable Grafana roster requires its canonical private mail, issuer, ingress and metrics closure without a mandatory chat roster"
         }
         val disposableProfiles = listOf(chatProfile, selected.disposableGrafanaRoster, selected.disposableQbittorrentPeer, selected.disposableErpRoster, selected.disposableSearchRoster, selected.disposableFinanceRoster, selected.disposableChoreRoster, selected.disposableLocalMail, selected.disposableForgejoRoster, selected.disposableHomeRoster, selected.disposableMediaRoster, selected.disposableSocialRoster, selected.disposableBoardRoster)
@@ -98,7 +109,7 @@ internal object CanonicalGuestCompiler {
         require(!selected.disposableSearchRoster || (GuestOwnerMail.available(boot) &&
             boot.any { it.id == "private-searxng" && it.revision == 1 } && boot.any { it.id == "private-caddy" && it.revision == 3 } &&
             boot.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 })) { "Search roster requires the private search, ingress, issuer and mail closure" }
-        require(disposableProfiles.count { it } <= 1) { "Select at most one disposable commissioning profile" }
+        require(selected.fullStack || disposableProfiles.count { it } <= 1) { "Select at most one disposable commissioning profile" }
         require(!selected.disposableQbittorrentPeer || (GuestOwnerMail.available(boot) &&
             boot.any { it.id == "private-qbittorrent" && it.revision == 1 })) {
             "Disposable qBittorrent peer requires qBittorrent r1 and canonical private owner mail"
@@ -133,7 +144,9 @@ internal object CanonicalGuestCompiler {
             }
             if (boot.any(GuestGroupwareAuth::wired)) {
                 val adapter = verified.single { it.product == GuestGroupwareAuth.adapter }
-                val (config, manifest) = if (selected.disposableLocalMail)
+                val (config, manifest) = if (selected.fullStack)
+                    "f0d998dc303071efbe47e9ad1e30b1590abf5a3947eb5ac30ee6dd5a5d61da6b" to "b008f79bfcdb1fac89d31cc3c618a2a9b25d90ddbe9ca0745405bd74fc7f27f0"
+                else if (selected.disposableLocalMail)
                     "6ab22ed38b6bd15a0dc80962ac41a14d71a15c55e00c86fff09aa0cc63fae31d" to "d07d19452ca19f7a5d2517dff634d363ce1968e0a973309d03f2aadc18fdc20a"
                 else "8f70aed5e5b262765194674dbb6621a4937e3fb13486ab272e8bf0d0dfb87005" to "cdbec02b4f7cbe55a1ccfd237f91ac043377dc9f4896d47eaf3f35faf37c1383"
                 require(adapter.imageId == config && adapter.selectedManifestDigest == "sha256:$manifest" &&
@@ -315,7 +328,7 @@ internal object CanonicalGuestCompiler {
                 Files.writeString(assets.resolve(name), text)
             }
             val rendered = GuestSiteRender.plan(deployedBoot, grafanaRoster = selected.disposableGrafanaRoster, erpRoster = selected.disposableErpRoster,
-                searchRoster = selected.disposableSearchRoster, financeRoster = selected.disposableFinanceRoster, choreRoster = selected.disposableChoreRoster, localMail = selected.disposableLocalMail, auth = auth, homeRoster = selected.disposableHomeRoster, mediaRoster = selected.disposableMediaRoster, socialRoster = selected.disposableSocialRoster, boardRoster = selected.disposableBoardRoster)
+                searchRoster = selected.disposableSearchRoster, financeRoster = selected.disposableFinanceRoster, choreRoster = selected.disposableChoreRoster, localMail = selected.disposableLocalMail, fullStack = selected.fullStack, auth = auth, homeRoster = selected.disposableHomeRoster, mediaRoster = selected.disposableMediaRoster, socialRoster = selected.disposableSocialRoster, boardRoster = selected.disposableBoardRoster)
             val siteRendered = mutableListOf<GuestSiteRender.File>()
             for (original in rendered) {
                 val text = if (wiki3 && auth?.mode == GuestAuthGraph.Mode.sso && original.name == "identity-realm.json")
@@ -373,7 +386,7 @@ internal object CanonicalGuestCompiler {
                 val delivery = GuestOwnerMail.templates(contents)
                 if (boot.any(GuestGroupwareAuth::wired)) {
                     val roster = Files.createDirectory(stage.resolve("site-sogo-sso-templates"))
-                    for ((name, text) in GuestGroupwareAuth.roster(delivery, contents, selected.disposableLocalMail)) Files.writeString(roster.resolve(name), text)
+                    for ((name, text) in GuestGroupwareAuth.roster(delivery, contents, selected.disposableLocalMail, selected.fullStack)) Files.writeString(roster.resolve(name), text)
                 }
                 if (selected.disposableBoardRoster) {
                     val team = Files.createDirectory(stage.resolve("site-board-sso-templates"))
@@ -542,6 +555,7 @@ internal object CanonicalGuestCompiler {
                 "Disposable qBittorrent peer requires the native legal notice without a Planka commissioning workflow"
             }
             lines("site-policy.list", policyFields + listOfNotNull(
+                "full-stack-sso-roster".takeIf { selected.fullStack },
                 "grafana-native-roster".takeIf { nativeGrafana }, "grafana-sso-roster".takeIf { grafanaSso && selected.disposableGrafanaRoster },
                 "home-sso-roster".takeIf { selected.disposableHomeRoster },
                 "media-sso-roster".takeIf { selected.disposableMediaRoster },

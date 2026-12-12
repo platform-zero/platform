@@ -218,14 +218,18 @@ case $suite in
         fi;;
     sogo) [[ $(/usr/libexec/p0/site-commission value "$site" sogo-roster) == enrolled ]];;
     sogo-sso) grep -Fq '"v3/sogo/r2":"application_sso"' /usr/share/p0/auth-plan.json
-        [[ $(/usr/libexec/p0/site-commission value "$site" sogo-sso-roster) == enrolled ]];;
+        if [[ ${2:-} == shared-sso ]]; then
+            [[ $(/usr/libexec/p0/site-commission value "$site" sogo-sso-roster) == shared ]]
+        else [[ $(/usr/libexec/p0/site-commission value "$site" sogo-sso-roster) == enrolled ]]; fi;;
     localmail*)
         if [[ $suite != localmail ]]; then
             grep -Fq '"v3/mailserver/r1":"via:sogo"' /usr/share/p0/auth-plan.json
         fi
         if [[ $suite == localmail-sso ]]; then
             grep -Fq '"v3/sogo/r2":"application_sso"' /usr/share/p0/auth-plan.json
-            [[ $(/usr/libexec/p0/site-commission value "$site" sogo-sso-roster) == delivery ]]
+            if [[ ${2:-} == shared-sso ]]; then
+                [[ $(/usr/libexec/p0/site-commission value "$site" sogo-sso-roster) == shared ]]
+            else [[ $(/usr/libexec/p0/site-commission value "$site" sogo-sso-roster) == delivery ]]; fi
         else
             [[ $(/usr/libexec/p0/site-commission value "$site" localmail-roster) == enrolled ]]
         fi;;
@@ -292,7 +296,17 @@ for addr in /sys/class/net/*/address; do
     if [[ $(<"$addr") == 52:54:00:70:00:01 ]]; then nic=${addr%/address}; nic=${nic##*/}; break; fi
 done
 busybox ip link set "${nic:?missing test NIC}" up
-busybox ip addr add 10.0.2.15/24 dev "$nic"
+shared=no
+if [[ ${2:-} == shared-sso ]]; then
+    grep -Fxq full-stack-sso-roster /usr/share/p0/site-policy.list
+    [[ $(/usr/libexec/p0/site-commission value "$site" full-stack-sso-roster) == enrolled ]]
+    shared=yes
+fi
+if [[ $shared == no || ! -e /run/p0-full-sso-network ]]; then
+    busybox ip addr add 10.0.2.15/24 dev "$nic"
+else
+    busybox ip addr show dev "$nic" | grep -Fq 'inet 10.0.2.15/24 '
+fi
 proxy() {
     local address
     address=$(podman inspect --format "{{with index .NetworkSettings.Networks \"p0v3-vm-net-$1\"}}{{.IPAddress}}{{end}}" "p0v3-vm-$2")
@@ -300,6 +314,10 @@ proxy() {
         [[ $address == 172.30.250.6 ]] # The sole trusted proxy on HA's pinned /29.
     else
         [[ $address =~ ^10\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    fi
+    if [[ $shared == yes && -e /run/p0-full-sso-network ]]; then
+        systemctl is-active --quiet "pw-$2.service"
+        return
     fi
     systemd-run --quiet --unit="pw-$2" /usr/bin/systemd-socket-activate -l "10.0.2.15:$3" /usr/lib/systemd/systemd-socket-proxyd "$address:$3"
 }
@@ -328,9 +346,10 @@ elif [[ $suite == element-direct ]]; then proxy element-web caddy 443
 else proxy identity-web caddy 443; fi
 case $suite in homeassistant-direct|grafana-direct|forgejo|forgejo-direct|sogo|localmail|localmail-direct|wiki-direct|jellyfin|jellyfin-direct|jupyterhub-direct|planka|mastodon|mastodon-direct|seafile-direct|onlyoffice-direct|donetick-direct|element-direct|erpnext-direct|firefly-direct) mail=no;; *) mail=yes;; esac
 if [[ $mail == yes ]]; then proxy identity-mail mail 2993; fi
+if [[ $shared == yes ]]; then : > /run/p0-full-sso-network; fi
 dir=$(mktemp -d /run/p0-browser.XXXXXXXX)
 trap 'rm -rf "$dir"' EXIT
-if [[ $suite == jellyfin || $suite == jellyfin-direct || $suite == jellyfin-sso ]]; then
+seed_jellyfin_media() {
     # Test media only, in the fresh site volume. Never import host/library contents.
     podman exec --user 1000 p0v3-vm-jellyfin mkdir /media/field-clips
     podman exec --user 1000 p0v3-vm-jellyfin /usr/lib/jellyfin-ffmpeg/ffmpeg -nostdin -v error -n \
@@ -338,6 +357,8 @@ if [[ $suite == jellyfin || $suite == jellyfin-direct || $suite == jellyfin-sso 
         -f lavfi -i sine=frequency=440:duration=420 \
         -vf "drawbox=w=iw:h=ih:color=blue:t=fill:enable='between(t,90,255)'" \
         -c:v libx264 -preset ultrafast -g 10 -pix_fmt yuv420p -c:a aac -movflags +faststart '/media/field-clips/Field Clock.mp4'
+}
+if [[ $suite == jellyfin || $suite == jellyfin-direct || $suite == jellyfin-sso ]]; then
     if [[ $suite == jellyfin-sso ]]; then
         /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
         /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
@@ -393,8 +414,14 @@ elif [[ $suite == planka-sso ]]; then
 elif [[ $suite == planka ]]; then
     /usr/libexec/p0/owner-access planka "$dir/owner-native"
 elif [[ $suite == localmail* ]]; then
-    envelope="$dir/owner-native"
-    if [[ $suite == localmail-sso ]]; then
+    envelope="$dir/owner-native"; envelope_args=()
+    if [[ $suite == localmail-sso && $shared == yes ]]; then
+        for actor in owner:sender reader:receiver outsider:other nonmember:postdenied; do
+            for kind in issuer mailbox; do /usr/libexec/p0/owner-access "sogo-oidc-${actor#*:}-$kind" "$dir/${actor%:*}-$kind"; done
+        done
+        envelope="$dir/envelope-actor"; envelope_args=(--disjoint)
+        /usr/libexec/p0/owner-access post-writer "$envelope"
+    elif [[ $suite == localmail-sso ]]; then
         /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
         /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
         for actor in reader:reader outsider:visitor nonmember:excluded; do
@@ -408,13 +435,21 @@ elif [[ $suite == localmail* ]]; then
         done
     fi
     cp "$site/inputs/sogo-ca.pem" "$dir/"
-    ip=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-mail-data"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
-    python3 -IB "$CREDENTIALS_DIRECTORY/p0-mail-envelope-test" "$ip" "$site/inputs/mail-ca.pem" "$envelope" > "$dir/envelope-result"
-    if [[ $suite == localmail-sso ]]; then rm -f -- "$envelope"; fi
+    check_envelope() {
+        local ip
+        ip=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-mail-data"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+        python3 -IB "$CREDENTIALS_DIRECTORY/p0-mail-envelope-test" "$ip" "$site/inputs/mail-ca.pem" "$envelope" "${envelope_args[@]}" > "$dir/envelope-result"
+        if [[ $suite == localmail-sso ]]; then rm -f -- "$envelope"; fi
+    }
 elif [[ $suite == sogo-sso ]]; then
-    /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
-    /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
-    for actor in outsider:visitor nonmember:excluded; do
+    if [[ $shared == yes ]]; then
+        actors=(owner:writer outsider:guest nonmember:draftdenied)
+    else
+        /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
+        /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+        actors=(outsider:visitor nonmember:excluded)
+    fi
+    for actor in "${actors[@]}"; do
         for kind in issuer mailbox; do /usr/libexec/p0/owner-access "sogo-oidc-${actor#*:}-$kind" "$dir/${actor%:*}-$kind"; done
     done
     cp "$site/inputs/sogo-ca.pem" "$dir/"
@@ -659,6 +694,12 @@ if [[ $1 == donetick-stock ]]; then
     # Observe the application's actual serving origin. Never rewrite ingress or import a CA.
     awk '$1=="public_host:" && NF==2 {print $2; count++} END {if(count!=1) exit 1}' "$site/inputs/donetick-selfhosted.yaml" > "$dir/chore-origin"
 else cp "$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt" "$dir/edge-ca.pem"; fi
+if [[ $shared == yes ]]; then
+    # Reserve the entire immutable roster before fixture-side actions or any ITEM.
+    owner=$(/usr/libexec/p0/site-commission value "$site" owner-login)
+    if python3 -IB "$CREDENTIALS_DIRECTORY/p0-full-actor-check" "$site/inputs/identity-realm.json" "$dir" "${P0_FULL_CLAIMS:?}" "$owner" "${P0_FULL_ROLES:?}"; then :; else exit $?; fi
+fi
+case $suite in jellyfin|jellyfin-direct|jellyfin-sso) seed_jellyfin_media;; localmail*) check_envelope;; esac
 if [[ $suite == grafana && ${2:-} == metrics ]]; then
     # First let the actual exporter publish a baseline. The new container isn't a
     # graph process, doesn't expose /metrics, and is removed without a reload.
@@ -698,6 +739,12 @@ v,=json.load(sys.stdin); assert v["source"]["path"]=="/export"; o=v["rootEntry"]
     rm "$stage/export/source"; rmdir "$stage/export"
     kopia_before=$(repo_pin); kopia_object=$(snap)
     [[ $(repo_pin) == "$kopia_before" ]]
+fi
+if [[ $shared == yes ]]; then
+    # Check every path before emitting the first byte, not just on receipt.
+    (export LC_ALL=C; shopt -s dotglob nullglob; cd "$dir"; files=(*); IFS=,
+     [[ ${files[*]} == "${P0_FULL_ITEMS:?}" ]]
+     for f in "${files[@]}"; do [[ -f $f && ! -L $f ]]; done)
 fi
 for file in "$dir"/*; do printf 'ITEM %s ' "${file##*/}" >&3; base64 -w0 "$file" >&3; echo >&3; done
 echo READY >&3
