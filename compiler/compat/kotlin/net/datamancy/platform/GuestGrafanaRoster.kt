@@ -7,10 +7,11 @@ internal object GuestGrafanaRoster {
     fun available(fs: List<GraphFragment>) = GuestOwnerMail.prometheusRoster(fs) &&
         fs.any { it.id == "private-grafana" && it.revision in 2..3 }
 
-    fun oidc(delivery: Map<String,String>): Map<String,String> {
+    fun oidc(delivery: Map<String,String>, disjointCases: Boolean = false): Map<String,String> {
         val groups = mapOf("maintainer" to GuestGrafanaAuth.editors, "viewer" to GuestGrafanaAuth.viewers)
         val people = groups.map { (role, group) -> val key = "grafana-$role"
-            GuestRosterPrincipal(key, "grafana$role", "$key-issuer", "$key-mailbox", "/$group") }
+            GuestRosterPrincipal(key, "grafana$role", "$key-issuer", "$key-mailbox", "/$group") } + listOfNotNull(GuestRosterPrincipal("grafana-excluded", "grafanaexcluded",
+                "grafana-excluded-issuer", "grafana-excluded-mailbox", null).takeIf { disjointCases })
         val roster = withConsoleVerification(guestRosterTemplates(delivery, GuestGrafanaAuth.clientId, people))
         val key = "identity-realm.json"; val realm = Json.parseToJsonElement(roster.getValue(key)).jsonObject
         val existing = realm.getValue("groups").jsonArray
@@ -20,7 +21,8 @@ internal object GuestGrafanaRoster {
         val users = realm.getValue("users").jsonArray
         val viewer = users.single { it.jsonObject["username"] == JsonPrimitive("{{p0:policy:grafana-viewer}}") }.jsonObject
         return roster + (key to JsonObject(realm + mapOf("groups" to all, "users" to JsonArray(users.map {
-            if (it == viewer) JsonObject(viewer + ("clientRoles" to self)) else it
+            if (it == viewer || (disjointCases && it.jsonObject["username"] == JsonPrimitive("{{p0:policy:grafana-excluded}}")))
+                JsonObject(it.jsonObject + ("clientRoles" to self)) else it
         }))).toString())
     }
 

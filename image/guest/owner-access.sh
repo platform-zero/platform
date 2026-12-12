@@ -20,18 +20,27 @@ case $1 in
     ntfy-subscriber-issuer|ntfy-visitor-issuer|ntfy-subscriber-mailbox|ntfy-visitor-mailbox|ntfy-subscriber-token|ntfy-visitor-token)
           slot=$1; field=${slot%-*};;
     search-reader-issuer|search-reader-mailbox|search-excluded-issuer|search-excluded-mailbox) slot=$1; field=${slot%-*};;
-    chore-assignee-issuer|chore-assignee-mailbox|chore-assignee-native|chore-visitor-issuer|chore-visitor-mailbox|chore-visitor-native) slot=$1; field=${slot%-*};;
+    chore-lead-issuer|chore-lead-mailbox|chore-assignee-issuer|chore-assignee-mailbox|chore-assignee-native|chore-visitor-issuer|chore-visitor-mailbox|chore-visitor-native) slot=$1; field=${slot%-*};;
     finance-member-native|finance-peer-native) slot=$1; field=${1%-native};;
     finance-owner-native) slot=$1; field=owner-email;;
+    op-*-issuer|op-*-mailbox) slot=$1; field=${slot%-*};; # site-commission permits only the fixed cast fields
+    importer-member-issuer|importer-member-mailbox|importer-peer-issuer|importer-peer-mailbox|importer-excluded-issuer|importer-excluded-mailbox) slot=$1; field=${1%-*};;
     finance-member-issuer|finance-member-mailbox|finance-peer-issuer|finance-peer-mailbox|finance-excluded-issuer|finance-excluded-mailbox) slot=$1; field=${1%-*};;
     alertmanager-excluded-issuer|alertmanager-excluded-mailbox) slot=$1; field=alertmanager-excluded;;
     mas-member-a-issuer|mas-member-b-issuer|mas-nonmember-issuer|mas-member-a-mailbox|mas-member-b-mailbox|mas-nonmember-mailbox)
           slot=$1; field=${slot%-*};;
     element-member-a-issuer|element-member-b-issuer|element-nonmember-issuer|element-member-a-mailbox|element-member-b-mailbox|element-nonmember-mailbox)
           slot=$1; field=${slot%-*};;
-    board-editor-issuer|board-viewer-issuer|board-outsider-issuer|board-excluded-issuer|board-editor-mailbox|board-viewer-mailbox|board-outsider-mailbox|board-excluded-mailbox) slot=$1; field=${1%-*};;
+    seafile-writer-issuer|seafile-writer-mailbox|office-*-issuer|office-*-mailbox|files-phone-*-issuer|files-phone-*-mailbox)
+          slot=$1; field=${slot%-*};;
+    chat-phone-*-issuer|chat-phone-*-mailbox|call-web-*-issuer|call-web-*-mailbox|call-phone-*-issuer|call-phone-*-mailbox|grafana-excluded-issuer|grafana-excluded-mailbox)
+          slot=$1; field=${slot%-*} # site-commission admits only the fixed FULLSSO3 fields
+          ;;
+    erp-writer-issuer|erp-writer-mailbox) slot=$1; field=erp-writer;;
+    board-lead-issuer|board-lead-mailbox|board-editor-issuer|board-viewer-issuer|board-outsider-issuer|board-excluded-issuer|board-editor-mailbox|board-viewer-mailbox|board-outsider-mailbox|board-excluded-mailbox) slot=$1; field=${1%-*};;
+    social-writer-issuer|social-writer-mailbox|social-phone-*-issuer|social-phone-*-mailbox) slot=$1; field=${slot%-*};;
     social-reader-issuer|social-visitor-issuer|social-excluded-issuer|social-reader-mailbox|social-visitor-mailbox|social-excluded-mailbox) slot=$1; field=${1%-*};;
-    hub-alice-issuer|hub-bob-issuer|hub-outsider-issuer|hub-alice-mailbox|hub-bob-mailbox|hub-outsider-mailbox|hub-alice-native|hub-bob-native|hub-outsider-native)
+    hub-notelab-issuer|hub-notelab-mailbox|hub-notevisitor-issuer|hub-notevisitor-mailbox|hub-alice-issuer|hub-bob-issuer|hub-outsider-issuer|hub-alice-mailbox|hub-bob-mailbox|hub-outsider-mailbox|hub-alice-native|hub-bob-native|hub-outsider-native)
           slot=$1; field=${slot%-*};;
     prometheus-excluded-issuer|prometheus-excluded-mailbox) slot=$1; field=prometheus-excluded;;
     sogo-oidc-visitor-issuer|sogo-oidc-visitor-mailbox|sogo-oidc-excluded-issuer|sogo-oidc-excluded-mailbox|sogo-oidc-reader-issuer|sogo-oidc-reader-mailbox) slot=$1; field=${1%-*};;
@@ -58,7 +67,7 @@ if [[ $1 != wiki-native-* ]]; then login=$(/usr/libexec/p0/site-commission value
 if [[ $1 == finance-member-native || $1 == finance-peer-native ]]; then login+=@p0.invalid; fi
 # The local SMTP envelope alias retains the original commissioned email address.
 # IMAPS uses the native mailbox login; never hand out the sender or mail administrator.
-if [[ $1 == mail || $1 == chore-*-mailbox || $1 == finance-*-mailbox || $1 == forgejo-*-mailbox || $1 == search-*-mailbox || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox || $1 == element-*-mailbox || $1 == hub-*-mailbox || $1 == social-*-mailbox || $1 == board-*-mailbox || $1 == sogo-oidc-*-mailbox ]]; then login+=@p0.home.arpa; fi
+if [[ $1 == mail || $1 == office-*-mailbox || $1 == files-phone-*-mailbox || $1 == chat-phone-*-mailbox || $1 == call-web-*-mailbox || $1 == call-phone-*-mailbox || $1 == grafana-excluded-mailbox || $1 == chore-*-mailbox || $1 == erp-writer-mailbox || $1 == finance-*-mailbox || $1 == op-*-mailbox || $1 == importer-*-mailbox || $1 == forgejo-*-mailbox || $1 == search-*-mailbox || $1 == alertmanager-excluded-mailbox || $1 == wiki-*-reader || $1 == seafile-*-mailbox || $1 == seafile-*-native || $1 == ntfy-*-mailbox || $1 == prometheus-excluded-mailbox || $1 == mas-*-mailbox || $1 == element-*-mailbox || $1 == hub-*-mailbox || $1 == social-*-mailbox || $1 == board-*-mailbox || $1 == sogo-oidc-*-mailbox ]]; then login+=@p0.home.arpa; fi
 for dir in "$site/site-render" "$site/site-render/slots"; do
     [[ -d $dir && ! -L $dir && $(stat -c '%u:%g:%a' "$dir") == 0:0:700 ]] || fail 'unsafe or missing render custody'
 done

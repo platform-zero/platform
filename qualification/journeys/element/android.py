@@ -95,7 +95,13 @@ def stage(proc,phase,timeout):
     raise RuntimeError('missing browser evidence: '+phase)
 
 
+def inviter(env):
+    rosters=json.loads((HERE/'case-actors.json').read_text())
+    return rosters[env.get('PW_CASE_ROSTER','original')]['member-a']
+
+
 def run(env,scratch,apk,*,direct=False,verify_device=False):
+    alice=inviter(env)
     start=time.monotonic(); key=None
     if verify_device:
         sp.run(['node',HERE/'phone-member.cjs',*(['--direct'] if direct else [])],env=env,check=True,timeout=240)
@@ -106,10 +112,10 @@ def run(env,scratch,apk,*,direct=False,verify_device=False):
         p=sp.Popen(['node',HERE/'paired-web.cjs',*(['--direct'] if direct else [])],env=env,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
         try:
             inv=stage(p,'invited',180);d.find(inv['name'],timeout=45)
-            if not {inv['name'],'chatalice (@chatalice:matrix.p0.home.arpa) invited you','Accept'}<=labels(d.nodes(),PKG):raise RuntimeError('wrong invitation')
+            if not {inv['name'],f'{alice} (@{alice}:matrix.p0.home.arpa) invited you','Accept'}<=labels(d.nodes(),PKG):raise RuntimeError('wrong invitation')
             d.tap('Accept');d.find('Add attachment');d.find(inv['name']);p.stdin.write(b'joined\n');sent=stage(p,'sent',70)
             d.find(inv['hello'],timeout=45)
-            if not {inv['name'],inv['hello'],'chatalice'}<=labels(d.nodes(),PKG):raise RuntimeError('phone did not decrypt the expected message from Alice')
+            if not {inv['name'],inv['hello'],alice}<=labels(d.nodes(),PKG):raise RuntimeError('phone did not decrypt the expected message from Alice')
             edit_field(d);d.type(inv['reply']);d.tap('Send message');p.stdin.write(b'replied\n');res=stage(p,'received',80)
             if res['room']!=inv['room'] or res['webEvent']!=sent['webEvent'] or res['phoneEvent']==sent['webEvent']:raise RuntimeError('room/event acknowledgement mismatch')
             if res.get('outsider')!=403: raise RuntimeError('missing independent phone-room admission denial')

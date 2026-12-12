@@ -14,8 +14,9 @@ import threading
 import time
 import uuid
 
-from catalog import JOURNEYS, required_cases
-from pair import FixtureConflict
+from catalog import JOURNEYS, case_roster, required_cases
+from pair import CaseFailure, FixtureConflict
+from failure_steps import HA_HANDOFF
 from boot_progress import DIAG, UNITS, Timeline
 
 HERE = Path(__file__).resolve().parent
@@ -53,7 +54,7 @@ def verify_private_lan():
             raise RuntimeError('unexpected uplink route')
 
 
-def observer(path, suites):
+def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False):
     scoped = (JOURNEYS/'seafile/guest.sh').read_text()
     text = (HERE/'observer.sh').read_text()
     if text.count('@FULL_BOOT_UNITS@') != 1: raise ValueError('missing boot observation vocabulary')
@@ -70,8 +71,9 @@ def observer(path, suites):
     if delimiter in scoped: raise ValueError('observer framing collision')
     text += '\nd=$(mktemp -d /run/p0-full-cases.XXXXXXXX)\ntrap \'rm -rf -- "$d"\' EXIT\nobserver=$d/observer\nexport P0_FULL_CLAIMS=$d/claims\nmkdir -m 700 "$P0_FULL_CLAIMS"\n'
     text += f"cat >\"$observer\" <<'{delimiter}'\n" + scoped.rstrip('\n') + f'\n{delimiter}\n'
+    from actions import case_suite
     for i,case in enumerate(required_cases()):
-        suite = suites.get(case, '-')
+        suite = case_suite(case,suites.get(case, '-'),home)
         roles = ()
         if suite != '-':
             native, _, _, roles, kinds = fixture_inputs(suite)
@@ -81,7 +83,8 @@ def observer(path, suites):
         items = sorted(expected_handoff(suite)) if suite != '-' else []
         if not all(re.fullmatch('[a-z0-9.-]+',item) for item in items):
             raise ValueError('invalid handoff filename')
-        text += f"P0_FULL_ROLES='{','.join(roles)}' P0_FULL_ITEMS='{','.join(items)}' next_case {i} {suite}\n"
+        variant = case_roster(case,disjoint,files,social,importer,operators,board,desk,chore,home)
+        text += f"P0_CASE_ROSTER='{variant}' P0_FULL_ROLES='{','.join(roles)}' P0_FULL_ITEMS='{','.join(items)}' next_case {i} {suite}\n"
     path.write_text(text+"printf 'FULL-COMPLETE\\n' >&3\n")
 
 
@@ -164,8 +167,13 @@ class Session:
                 elif line.startswith(b'FULL-END '):
                     refusals = {f'FULL-END {index} blocked-owner'.encode():'site-owner',
                                 f'FULL-END {index} blocked-first-use'.encode():'shared-first-use'}
-                    if not offered and not guest_failed and line in refusals:
-                        raise FixtureConflict(refusals[line])
+                    if not offered and not guest_failed:
+                        if line in refusals:
+                            raise FixtureConflict(refusals[line])
+                        if suite == 'homeassistant-sso':
+                            for step in HA_HANDOFF:
+                                if line == f'FULL-END {index} {step}'.encode():
+                                    raise CaseFailure('fixture-handoff',step)
                     raise RuntimeError('guest fixture failed before handoff')
                 elif line.startswith(b'FAILED '): guest_failed=True  # never include the payload in evidence
                 elif line not in (b'',b'P0-OBSERVER-STARTED'): raise RuntimeError('unexpected fixture phase')
@@ -197,7 +205,16 @@ class Session:
 
 
 @contextmanager
-def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False):
+def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False):
+    if home and not chore: raise ValueError('incompatible Home Assistant profile')
+    if chore and not desk: raise ValueError('incompatible DoneTick profile')
+    if desk and not board: raise ValueError('incompatible Desk profile')
+    if board and not operators: raise ValueError('incompatible board profile')
+    if operators and not importer: raise ValueError('incompatible operator profile')
+    if importer and not social: raise ValueError('incompatible importer profile')
+    if social and not files: raise ValueError('incompatible social profile')
+    if files and not disjoint: raise ValueError('incompatible Files profile')
+    if legacy_boot and disjoint: raise ValueError('incompatible fixed site profiles')
     if legacy_boot and suites:
         raise ValueError('draft-only commissioning is for boot diagnostics only')
     with vm_slot(), tempfile.TemporaryDirectory(dir=scratch,prefix=f'full-{number}-') as work, tempfile.TemporaryDirectory(dir='/dev/shm',prefix='p0-full-') as private:
@@ -209,8 +226,8 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False):
         (p/'notice').write_text('Disposable browser test site.\n')
         sp.run([IMAGE/'build-profile.sh','policy','--owner-login','labowner','--owner-email','labowner@p0.invalid',
                 '--private-owner-mail','--planka-notice',p/'notice',
-                '--full-stack-sso' if legacy_boot else '--full-stack-sso-mail','--smbios',p/'policy'],check=True)
-        observer(p/'observer',suites)
+                '--full-stack-sso' if legacy_boot else ('--full-stack-sso-home' if home else '--full-stack-sso-chore' if chore else '--full-stack-sso-desk' if desk else '--full-stack-sso-board' if board else '--full-stack-sso-operators' if operators else '--full-stack-sso-importer' if importer else '--full-stack-sso-social' if social else '--full-stack-sso-files' if files else '--full-stack-sso-cases' if disjoint else '--full-stack-sso-mail'),'--smbios',p/'policy'],check=True)
+        observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home)
         web,mail=unused_port(),unused_port()
         while web==mail: mail=unused_port()
         network=f'user,model=virtio-net-pci,mac=52:54:00:70:00:01,restrict=on,hostfwd=tcp:127.0.0.1:{web}-10.0.2.15:443,hostfwd=tcp:127.0.0.1:{mail}-10.0.2.15:2993'
@@ -247,6 +264,15 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False):
                 except Exception:
                     timeline.event('readiness-not-reached'); raise
                 session.rtc = rtc
+                session.disjoint = disjoint
+                session.files = files
+                session.social = social
+                session.importer = importer
+                session.operators = operators
+                session.board = board
+                session.desk = desk
+                session.chore = chore
+                session.home = home
                 yield session
                 if suites and session.line(time.monotonic()+30) != b'FULL-COMPLETE':
                     raise RuntimeError('guest did not finish the case sequence')

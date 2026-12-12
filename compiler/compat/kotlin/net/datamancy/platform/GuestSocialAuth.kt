@@ -16,6 +16,9 @@ internal object GuestSocialAuth {
     private const val ca = "identity-ca.pem"
     private const val slot = "{{p0:hex:oidc-mastodon-web}}"
     private val roles = mapOf("reader" to "labreader", "visitor" to "labvisitor", "excluded" to "socialexcluded")
+    private val extraRoles = mapOf("writer" to "socialwriter", "phone-poster" to "socialphoneposter",
+        "phone-receiver" to "socialphonereceiver", "phone-visitor" to "socialphonevisitor", "phone-excluded" to "socialphonedenied")
+    private fun cast(full: Boolean) = if (full) roles + extraRoles else roles
     fun wired(f: GraphFragment?) = f?.product == app && f.inputs.any { it.name == subjects }
     fun client() = JsonObject(IdentityRuntime.browserClient(clientId, origin, slot, callback) + mapOf(
         "defaultClientScopes" to JsonArray(emptyList()), "optionalClientScopes" to JsonArray(emptyList())))
@@ -38,30 +41,34 @@ internal object GuestSocialAuth {
             } }).validate()
     }
 
-    private fun subjects(fixture: Boolean) = buildJsonObject {
+    private fun subjects(fixture: Boolean, full: Boolean = false) = buildJsonObject {
         put("{{p0:policy:owner-login}}", GuestIdentitySiteInputs.OWNER_SUBJECT)
-        if (fixture) for ((field, handle) in roles.filterKeys { it != "excluded" }) put(handle, "{{p0:uuid:social-$field-sub}}")
+        if (fixture) for ((field, handle) in cast(full).filterKeys { !it.endsWith("excluded") }) put(handle, "{{p0:uuid:social-$field-sub}}")
     }.toString() + "\n"
 
-    fun inputs(files: Map<String,String>): Map<String,String> {
+    fun inputs(files: Map<String,String>, full: Boolean = false): Map<String,String> {
         fun resource(name: String) = requireNotNull(javaClass.getResource("/runtime/$name")).readText()
         val env = "mastodon.env"
         return files + mapOf(env to files.getValue(env) + "OIDC_ENABLED=true\nOMNIAUTH_ONLY=true\nOIDC_CLIENT_SECRET=$slot\nSSL_CERT_FILE=/run/secrets/$ca\n",
             strategy to resource(strategy), controller to resource(controller), subjects to subjects(false),
-            "mastodon-fresh-users.rb" to resource("mastodon-commission-oidc.rb"))
+            "mastodon-fresh-users.rb" to resource("mastodon-commission-oidc.rb").let { script ->
+                val marker = "\nDISJOINT_SOCIAL = false\n"
+                require(script.split(marker).size == 2)
+                if (full) script.replace(marker, "\nDISJOINT_SOCIAL = true\n") else script
+            })
     }
 
-    fun roster(delivery: Map<String,String>): Map<String,String> {
-        val people = roles.keys.map { role -> val field = "social-$role"
-            GuestRosterPrincipal(field, "social$role", "$field-issuer", "$field-mailbox", null) }
+    fun roster(delivery: Map<String,String>, full: Boolean = false): Map<String,String> {
+        val people = cast(full).keys.map { role -> val field = "social-$role"
+            GuestRosterPrincipal(field, "social" + role.replace("-", ""), "$field-issuer", "$field-mailbox", null) }
         val base = withConsoleVerification(guestRosterTemplates(delivery, clientId, people))
         val key = "identity-realm.json"
         val realm = Json.parseToJsonElement(base.getValue(key)).jsonObject
-        val excluded = JsonPrimitive("{{p0:policy:social-excluded}}")
+        val console = listOfNotNull("excluded", "writer".takeIf { full }).map { JsonPrimitive("{{p0:policy:social-$it}}") }
         val self = buildJsonObject { putJsonArray("account") { add("view-profile") } }
         val users = realm.getValue("users").jsonArray.map { u ->
-            if (u.jsonObject["username"] != excluded) u else JsonObject(u.jsonObject + ("clientRoles" to self))
+            if (u.jsonObject["username"] !in console) u else JsonObject(u.jsonObject + ("clientRoles" to self))
         }
-        return base + mapOf(key to JsonObject(realm + ("users" to JsonArray(users))).toString(), subjects to subjects(true))
+        return base + mapOf(key to JsonObject(realm + ("users" to JsonArray(users))).toString(), subjects to subjects(true, full))
     }
 }

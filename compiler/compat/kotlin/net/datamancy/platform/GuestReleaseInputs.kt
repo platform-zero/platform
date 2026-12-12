@@ -47,7 +47,7 @@ internal object GuestReleaseInputs {
                 addOutput("planka-database.js", CanonicalLocalServiceInputs.plankaDatabase)
                 if (!GuestBoardAuth.wired(fragment)) addOutput("planka-enroll.js", PlankaRuntime.guestEnrollmentSource())
             }
-            if (ref == "v3/donetick/r3") addOutput("donetick-actor-enroll.sh", DonetickRuntime.guestActorEnrollmentSource())
+            if (ref == "v3/donetick/r3") addOutput("donetick-actor-enroll.sh", DonetickRuntime.guestActorEnrollmentSource(fragment.inputs.any { it.name == GuestChoreAuth.leadSignup }))
             for ((name, bytes) in GuestPortalWiring.releaseInputs(fragment)) addOutput(name, bytes)
             for (provider in listOf(GuestStaticCore::inputs, GuestStaticApps::inputs, GuestStaticFederation::inputs)) {
                 for ((name, bytes) in provider(fragment.product, fragment.revision)) addOutput(name,

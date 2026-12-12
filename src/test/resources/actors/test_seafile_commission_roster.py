@@ -49,6 +49,25 @@ class Controls(unittest.TestCase):
             self.cfg[role] = {'email': role + ('@p0.invalid' if i == 1 else '@p0.home.arpa'), 'password': f'{i:064x}'}
         self.api = Native()
 
+    def test_case_profile_uses_only_ordinary_distinct_users_and_rejects_other_profiles(self):
+        from unittest.mock import patch
+        cast = {role: {'email': name + ('@p0.invalid' if role == 'owner' else '@p0.home.arpa'),
+                       'password': f'{i:064x}'} for i, (role, name) in enumerate(candidate.CASE_LOGINS.items(), 1)}
+        config = {'schema': 'p0-seafile-case-actors-v1', **cast}
+        with self.assertRaises(SystemExit):
+            candidate.initialize(self.api, config)
+        with patch.object(candidate, 'DISJOINT_FILES', True):
+            for bad in (self.cfg, self.cfg['owner'], {**config, 'extra': {}},
+                        {**config, 'office-writer': cast['owner']},
+                        {**config, 'files-phone-outsider': {**cast['files-phone-outsider'], 'password':cast['reader']['password']}}):
+                with self.assertRaises(SystemExit):
+                    candidate.initialize(self.api, bad)
+                self.assertFalse(self.api.calls)
+            candidate.initialize(self.api, candidate.load_config(BytesIO(json.dumps(config).encode())))
+        self.assertEqual(set(self.api.users), {v['email'] for v in cast.values()})
+        self.assertEqual(len({r.id for r in self.api.users.values()}), 10)
+        self.assertTrue(all((r.is_staff, r.is_active) == (0, 1) for r in self.api.users.values()))
+
     def test_legacy_single_owner_shape_alone_keeps_original_email_rules(self):
         owner = {**self.cfg['owner'], 'email':'local-owner@example.invalid'}
         candidate.initialize(self.api, owner)

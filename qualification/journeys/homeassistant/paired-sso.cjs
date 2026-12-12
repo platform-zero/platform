@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict');
 const {createInterface}=require('node:readline');
 const {launch,home,credential,issuerStep}=require('../seafile/browser.cjs');
-const {context,enter,provision,lamp,evidence,states,observe}=require('./sso.cjs');
+const {context,enter,provision,lamp,evidence,states,observe,roles,record,cast,hall,porch}=require('./sso.cjs');
 const issuer='https://auth.p0.home.arpa';
 const devicePath='/auth/oidc/device', confirmPath=devicePath+'/confirm';
 const emit=line=>process.stdout.write(line+'\n');
@@ -16,7 +16,7 @@ async function approve(browser,code){
   const c=await context(browser);
   try{
     const p=await c.newPage();p.setDefaultTimeout(16000);const seen=observe(p);
-    const id=credential('reader','issuer');assert.equal(id.user,'homeresident');
+    const id=credential('reader','issuer');assert.equal(id.user,roles.reader);
     await p.goto(home+devicePath);
     await p.locator('#device-code-input').fill(code);await p.locator('#device-code-continue').click();
     const end=Date.now()+90000;
@@ -43,7 +43,9 @@ async function main(){
   const b=await launch(home), input=createInterface({input:process.stdin});
   const lines=input[Symbol.asyncIterator]();let stage='owner setup';
   try{
-    await provision(b);stage='independent resident';const c=await context(b);const p=await enter(c,'reader');
+    if(!cast)await provision(b);else assert.equal(cast,'phone');
+    stage='independent history reader';const c=await context(b);const p=await enter(c,cast?'owner':'reader');
+    if(cast)assert.notEqual(record.owner.id,record.reader.id);
     await p.getByText('Hall switch',{exact:true}).first().waitFor();const before=await lamp(p);assert.equal(before.hall,'off');assert.equal(before.lamp,'off');
     emit('READY resident');
     stage='device confirmation';const req=(await lines.next()).value;
@@ -51,8 +53,12 @@ async function main(){
     const controls=await approve(b,req.slice(5));emit('CONFIRMED device');
     stage='phone action';assert.equal((await lines.next()).value,'phone-toggled');
     stage='independent recorder and denial';const e=await evidence(p,before);
+    if(cast){
+      const outside=await context(b);try{const q=await enter(outside,'outsider');assert.equal(await q.evaluate(async()=>(await fetch('/api/')).status),401);}
+      finally{await outside.close();}
+    }
     emit(JSON.stringify({journey:'homeassistant-companion-to-web-history',mode:'sso',...controls,webUserList:e.userList,recorded:e.at,
-      trigger:'input_boolean.hall_switch',result:'input_boolean.porch_lamp',transition:'off→on'}));
+      trigger:hall,result:porch,transition:'off→on'}));
   }catch(e){console.error('Paired SSO failed:',stage,e.name,(e.stack||'').match(/(?:paired-sso|sso|browser|history)\.cjs:\d+/)?.[0]||'');process.exitCode=1;}
   finally{input.close();process.stdin.destroy();await b.close();}
 }

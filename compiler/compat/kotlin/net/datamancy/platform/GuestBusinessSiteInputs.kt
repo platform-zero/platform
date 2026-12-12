@@ -1,6 +1,6 @@
 package net.datamancy.platform
 
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 
 /** Off-guest site templates. Only P0SITE may materialize the persistent secret slots. */
 internal object GuestBusinessSiteInputs {
@@ -18,7 +18,7 @@ internal object GuestBusinessSiteInputs {
     // The marker is unpadded; these native consumers use the padded form of 32 bytes.
     private fun base64(slot: String) = "{{p0:b64:$slot}}="
 
-    fun forSelection(fragments: List<GraphFragment>): Map<String, String> {
+    fun forSelection(fragments: List<GraphFragment>, deskWriter: Boolean = false): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
         return buildMap {
             for (fragment in fragments.sortedBy { it.product }) {
@@ -30,7 +30,7 @@ internal object GuestBusinessSiteInputs {
                         OWNER_LOGIN, OWNER_EMAIL, OWNER_SUB, GENERATION,
                         "p0v3-{{p0:hex32:bookstack-api-id}}", hex("bookstack-api-secret"))
                     Triple("erpnext", "private-erpnext", 1) -> ErpNextRuntime.guestInputs(
-                        "https://erp.$DOMAIN", hex("mariadb-erp-migration"), hex("erp-bridge-client"), hex("valkey-erp"), subjectSso = GuestDeskAuth.wired(fragment))
+                        "https://erp.$DOMAIN", hex("mariadb-erp-migration"), hex("erp-bridge-client"), hex("valkey-erp"), subjectSso = GuestDeskAuth.wired(fragment), deskWriter = deskWriter)
                         .minus("erp-source-attestation.json") + ErpNextRuntime.guestBootstrapInputs(
                         hex("mariadb-erp-migration"), hex("mariadb-erp"), hex("mariadb-erp-cutover"),
                         hex("erp-administrator"), hex("erp-owner-password"), OWNER_LOGIN, OWNER_EMAIL, GENERATION).let { bootstrap ->
@@ -53,11 +53,24 @@ internal object GuestBusinessSiteInputs {
             fs.any { it.id == id && it.revision == rev }
         }
 
-    fun erpRoster(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
+    fun erpRoster(delivery: Map<String,String>, files: Map<String,String>, deskWriter: Boolean = false): Map<String,String> {
         val field = "erp-restricted"
         val visitor = GuestRosterPrincipal(field, "erpvisitor", "$field-issuer", "$field-mailbox", "/erp-web")
-        return guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor), "erp-web") +
+        val writer = GuestRosterPrincipal("erp-writer", "erpwriter", "erp-writer-issuer", "erp-writer-mailbox", "/erp-web")
+        val people = if (deskWriter) listOf(visitor,writer) else listOf(visitor)
+        val base = guestRosterTemplates(delivery, "p0v3-edge", people, "erp-web") +
             ("caddy.json" to GuestIngressInputs.erpRoster(files.getValue("caddy.json"))) + erpWorkshop(files)
+        if (!deskWriter) return base
+        require("erp-oidc.json" in files)
+        val realm = Json.parseToJsonElement(base.getValue("identity-realm.json")).jsonObject
+        val users = realm.getValue("users").jsonArray
+        val writerLogin = JsonPrimitive("{{p0:policy:erp-writer}}")
+        require(users.count { it.jsonObject["username"] == writerLogin } == 1)
+        val self = buildJsonObject { putJsonArray("account") { add("view-profile") } }
+        return base + mapOf("identity-realm.json" to JsonObject(realm + ("users" to JsonArray(users.map { u ->
+            if (u.jsonObject["username"] != writerLogin) u else JsonObject(u.jsonObject + ("clientRoles" to self))
+        }))).toString(), "erp-site-bootstrap.env" to base.getValue("erp-site-bootstrap.env") +
+            "ERP_CUSTOMER_WRITER_SUB={{p0:uuid:erp-writer-sub}}\n")
     }
 
     fun erpWorkshop(files: Map<String,String>): Map<String,String> {

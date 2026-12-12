@@ -7,6 +7,7 @@ import sys
 
 from actions import APKS
 from catalog import JOURNEYS
+from failure_steps import step_exit
 
 
 def load_paths(name):
@@ -31,7 +32,7 @@ def admitted_apk(name, apk_dir):
     return apk
 
 
-def main(name, client, scratch, apk_dir):
+def main(name, client, scratch, apk_dir, *, mark=lambda _:None):
     if name not in APKS or not (client=='stock-android' or (name,client)==('livekit','web')):
         raise ValueError('unknown bound client')
     env = os.environ.copy()
@@ -43,6 +44,7 @@ def main(name, client, scratch, apk_dir):
     load_paths(name)
     scratch = Path(scratch).resolve(strict=True)
     if name=='livekit':
+        mark('media-inputs')
         from run import sources
         sources(Path(env['PW_SITE']))
         if client=='web':
@@ -54,7 +56,7 @@ def main(name, client, scratch, apk_dir):
         paired(env,scratch,apk,'seafile-sso')
     elif name=='livekit':
         from phone import run
-        run(env,scratch,apk)
+        run(env,scratch,apk,mark=mark)
     elif name=='element':
         from android import run
         run(env,scratch,apk,direct=False,verify_device=True)
@@ -71,5 +73,12 @@ if __name__=='__main__':
         name=sys.argv[2]
         if name not in APKS: raise ValueError('unknown Android case')
         load_paths(name); admitted_apk(name,sys.argv[3])
+    elif sys.argv[1:3] == ['livekit','stock-android']:
+        steps=[]
+        try:
+            main(*sys.argv[1:],mark=steps.append)
+        except Exception:
+            # No private subprocess text, handoff, response, or exception object.
+            raise SystemExit(step_exit(('livekit','stock-android'),steps[-1] if steps else None)) from None
     else:
         main(*sys.argv[1:])

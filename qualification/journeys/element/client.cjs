@@ -4,7 +4,8 @@ const {launch,chat,credential,issuerStep}=require('../seafile/browser.cjs');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const hs='matrix.p0.home.arpa', mas='https://matrix-auth.p0.home.arpa', issuer='https://auth.p0.home.arpa';
-const users={'member-a':'chatalice','member-b':'chatbob',nonmember:'chatvisitor'};
+const rosters=require('./case-actors.json'),profile=process.env.PW_CASE_ROSTER??'original';
+assert(Object.hasOwn(rosters,profile),'unknown commissioned Matrix roster');const users=rosters[profile];
 const mxid=r=>'@'+users[r]+':'+hs;
 const fresh=prefix=>prefix+' '+randomBytes(10).toString('hex');
 const btn=(p,name)=>p.getByRole('button',{name,exact:true});
@@ -109,4 +110,4 @@ async function denied(p,room,secrets){
   const [r]=await Promise.all([p.waitForResponse(r=>matrixResponse(r,'POST') && decodeURIComponent(new URL(r.url()).pathname).includes(room) && new URL(r.url()).pathname.includes('/join'),{timeout:25000}),join.click()]);
   assert.equal(r.status(),403);assert.equal((await r.json()).errcode,'M_FORBIDDEN');for(const text of secrets)assert.equal(await p.getByText(text,{exact:true}).count(),0);return r.status();
 }
-module.exports={launch,chat,hs,statePath,login,create,invite,accept,send,received,denied,mxid,fresh,note};
+module.exports={launch,chat,hs,users,statePath,login,create,invite,accept,send,received,denied,mxid,fresh,note};

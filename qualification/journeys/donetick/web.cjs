@@ -165,7 +165,7 @@ async function assign(owner,reader){
     }
   } else {
     await assignee.check();
-    const own=owner.getByRole('checkbox',{name:/labowner/i}); if(await own.isChecked())await own.uncheck();
+    const own=owner.getByRole('checkbox',{name:process.env.PW_CASE_ROSTER==='chore-circle-lead'?/^tasklead$/i:/labowner/i}); if(await own.isChecked())await own.uncheck();
   }
   await next(owner);
   stage='create recurring chore'; const r=await observe(owner,'POST','/chores/',()=>btn(owner,/^(create|save)( task)?$/i).click());

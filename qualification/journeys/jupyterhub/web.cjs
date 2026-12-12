@@ -4,7 +4,7 @@ const {launch,credential,issuerStep}=require('../seafile/browser.cjs'),{login}=r
 const {readFileSync}=require('node:fs'), {join}=require('node:path');
 const {accountPage,logout}=require('../keycloak/web.cjs');
 const origin='https://notebooks.p0.home.arpa', issuer='https://auth.p0.home.arpa';let stage='start';
-const roles={'member-a':'alice','member-b':'bob',outsider:'outsider'};
+const roles=process.env.PW_CASE_ROSTER==='hub-notebook'?{'member-a':'notelab',outsider:'notevisitor'}:{'member-a':'alice','member-b':'bob',outsider:'outsider'};
 const states={'member-a':{},'member-b':{},outsider:{}};
 async function ssoHome(b,role,c=null,{warm=false}={}){
  if(!c){c=await b.newContext({serviceWorkers:'block'});await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());}
@@ -72,5 +72,5 @@ async function run(){const b=await launch(origin),n=randomBytes(6).toString('hex
  }
  console.log(JSON.stringify({journey:'jupyterhub-private-workspace',mode:process.env.PW_HUB_MODE,file:name,originalReopened:true,distinctSameNameFiles:true,unallocated:403,...returnProof}));
 }finally{await b.close();}}
-module.exports={origin,home,start,stop,submitSpawn,ssoHome,states};
+module.exports={origin,home,start,stop,submitSpawn,ssoHome,states,roles};
 if(require.main===module)run().catch(e=>{console.error('Hub failed:',stage,e.name,String(e.stack).match(/(?:web|gateway|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

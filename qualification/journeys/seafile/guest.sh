@@ -262,7 +262,7 @@ case $suite in
         grep -Fq '"erpnext":"gated_application_sso"' /usr/share/p0/auth-plan.json
         [[ -s $site/volumes/erp-config/p0-desk-links.json ]];;
     erpnext) [[ $(/usr/libexec/p0/site-commission value "$site" erp-roster) == enrolled ]];;
-    jupyterhub-sso)
+    jupyterhub-sso|jupyter-notebook-sso)
         grep -Fq '"v3/jupyterhub/r1":"application_sso"' /usr/share/p0/auth-plan.json
         [[ $(/usr/libexec/p0/site-commission value "$site" hub-roster) == enrolled ]]
         case $(podman inspect --format '{{.Image}}' p0v3-vm-hub-controller) in
@@ -277,14 +277,14 @@ case $suite in
         [[ ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]];;
     wikijs) [[ $(/usr/libexec/p0/site-commission value "$site" wiki-roster) == enrolled ]];;
     homeassistant-sso)
-        grep -Fq '"homeassistant":"application_sso"' /usr/share/p0/auth-plan.json
-        grep -Fxq home-sso-roster /usr/share/p0/site-policy.list
-        [[ $(/usr/libexec/p0/site-commission value "$site" home-sso-roster) == enrolled ]]
+        grep -Fq '"homeassistant":"application_sso"' /usr/share/p0/auth-plan.json || exit 90
+        grep -Fxq home-sso-roster /usr/share/p0/site-policy.list || exit 91
+        [[ $(/usr/libexec/p0/site-commission value "$site" home-sso-roster) == enrolled ]] || exit 91
         case $(podman inspect --format '{{.Image}}' p0v3-vm-homeassistant) in
             180d77ee010a796a29e9b412b2e23b31efe5bc421f08b207dbc439856f4f15e5|ed7927c1a2eb387662c33f99233c8361d95c6d277526da5c1cbf1cf3ba0d9b69) ;;
-            *) exit 1;;
+            *) exit 92;;
         esac
-        grep -Fxq '  auth_providers: []' "$site/volumes/homeassistant-config/configuration.yaml";;
+        grep -Fxq '  auth_providers: []' "$site/volumes/homeassistant-config/configuration.yaml" || exit 93;;
     homeassistant-direct)
         grep -Fq '"home-native":"native"' /usr/share/p0/auth-plan.json
         [[ ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]];;
@@ -301,6 +301,34 @@ if [[ ${2:-} == shared-sso ]]; then
     grep -Fxq full-stack-sso-roster /usr/share/p0/site-policy.list
     [[ $(/usr/libexec/p0/site-commission value "$site" full-stack-sso-roster) == enrolled ]]
     shared=yes
+fi
+variant=${P0_CASE_ROSTER:-original}
+chat_prefix=element; member_a=chatalice
+if [[ $variant != original ]]; then
+    [[ $shared == yes && $(/usr/libexec/p0/site-commission value "$site" disjoint-case-actors) == enrolled ]]
+    case $1:$variant in
+        element-sso:chat-phone|element:call-web|element:call-phone)
+            chat_prefix=$variant; member_a=${variant//-/}membera;;
+        seafile-sso:files-web|seafile-sso:files-phone|onlyoffice-sso:office-files)
+            [[ $(/usr/libexec/p0/site-commission value "$site" disjoint-files-actors) == enrolled ]];;
+        jupyter-notebook-sso:hub-notebook)
+            [[ $(/usr/libexec/p0/site-commission value "$site" home-case-actors) == enrolled ]];;
+        homeassistant-sso:home-web|homeassistant-sso:home-phone)
+            [[ $(/usr/libexec/p0/site-commission value "$site" home-case-actors) == enrolled ]];;
+        donetick-sso:chore-circle-lead)
+            [[ $(/usr/libexec/p0/site-commission value "$site" chore-circle-lead) == enrolled ]];;
+        erpnext-sso:desk-customer-writer)
+            [[ $(/usr/libexec/p0/site-commission value "$site" desk-customer-writer) == enrolled ]];;
+        planka-sso:board-project-lead)
+            [[ $(/usr/libexec/p0/site-commission value "$site" board-project-lead) == enrolled ]];;
+        prometheus:op-metrics|prometheus:op-identity|node-exporter-sso:op-exporter|crowdsec:op-guard|kopia-sso:op-backup)
+            [[ $(/usr/libexec/p0/site-commission value "$site" disjoint-operator-actors) == enrolled ]];;
+        firefly-sso:finance-importer)
+            [[ $(/usr/libexec/p0/site-commission value "$site" disjoint-importer-actors) == enrolled ]];;
+        mastodon-sso:social-web|mastodon-sso:social-phone)
+            [[ $(/usr/libexec/p0/site-commission value "$site" disjoint-social-actors) == enrolled ]];;
+        grafana-sso:dash-excluded) :;; *) exit 1;;
+    esac
 fi
 if [[ $shared == no || ! -e /run/p0-full-sso-network ]]; then
     busybox ip addr add 10.0.2.15/24 dev "$nic"
@@ -382,20 +410,32 @@ print(json.dumps(roles))
 PY
     fi
 elif [[ $suite == mastodon-sso ]]; then
-    /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
-    /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
-    for pair in reader:reader outsider:visitor nonmember:excluded; do
+    case $variant in
+        original) /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
+            /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+            pairs=(reader:reader outsider:visitor nonmember:excluded);;
+        social-web) pairs=(owner:writer reader:reader outsider:visitor nonmember:excluded);;
+        social-phone) pairs=(owner:phone-receiver reader:phone-poster outsider:phone-visitor nonmember:phone-excluded);;
+        *) exit 1;;
+    esac
+    for pair in "${pairs[@]}"; do
         for kind in issuer mailbox; do /usr/libexec/p0/owner-access "social-${pair#*:}-$kind" "$dir/${pair%:*}-$kind"; done
     done
-    podman exec -i p0v3-vm-mastodon bin/rails runner - > "$dir/social-bindings" <<'RB'
+    podman exec -i -e "P0_SOCIAL_CAST=$variant" p0v3-vm-mastodon bin/rails runner - > "$dir/social-bindings" <<'RB'
 ids = Identity.where(provider: 'openid_connect').includes(user: :account)
 rows = ids.to_h do |link|
   user = link.user
   raise 'not an ordinary local subject' unless user.functional? && user.role.everyone? && user.account.local?
   [user.account.username, {sub: link.uid, id: user.account.id.to_s}]
 end
-raise 'unexpected commissioned roster' unless rows.keys.sort == %w[labowner labreader labvisitor]
-puts rows.to_json
+cast = ENV.fetch('P0_SOCIAL_CAST')
+original = %w[labowner labreader labvisitor]
+web = %w[socialwriter labreader labvisitor]
+phone = %w[socialphonereceiver socialphoneposter socialphonevisitor]
+requested = {'original' => original, 'social-web' => web, 'social-phone' => phone}.fetch(cast)
+expected = cast == 'original' ? original : (['labowner'] + web + phone)
+raise 'unexpected commissioned roster' unless rows.keys.sort == expected.sort && ids.size == expected.size
+puts rows.slice(*requested).to_json
 RB
 elif [[ $suite == mastodon || $suite == mastodon-direct ]]; then
     /usr/libexec/p0/owner-access mastodon "$dir/owner-native"
@@ -406,8 +446,12 @@ elif [[ $suite == mastodon || $suite == mastodon-direct ]]; then
     done
     rm "$dir/.people"
 elif [[ $suite == planka-sso ]]; then
-    /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
-    /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+    if [[ $variant == board-project-lead ]]; then
+        for kind in issuer mailbox; do /usr/libexec/p0/owner-access "board-lead-$kind" "$dir/owner-$kind"; done
+    else
+        /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
+        /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+    fi
     for actor in member-a:editor member-b:viewer outsider:outsider nonmember:excluded; do
         for kind in issuer mailbox; do /usr/libexec/p0/owner-access "board-${actor#*:}-$kind" "$dir/${actor%:*}-$kind"; done
     done
@@ -479,8 +523,12 @@ elif [[ $suite == erpnext || $suite == erpnext-direct || $suite == erpnext-sso ]
     fi
     if [[ $suite != erpnext-direct ]]; then
         erp_kinds+=(issuer mailbox)
-        /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
-        /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+        if [[ $variant == desk-customer-writer ]]; then
+            for kind in issuer mailbox; do /usr/libexec/p0/owner-access "erp-writer-$kind" "$dir/owner-$kind"; done
+        else
+            /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
+            /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+        fi
     fi
     if [[ $suite != erpnext ]]; then
         owner=$(/usr/libexec/p0/site-commission value "$site" owner-login)
@@ -491,10 +539,10 @@ elif [[ $suite == erpnext || $suite == erpnext-direct || $suite == erpnext-sso ]
         else
             native_address=$address
         fi
-        python3 -IB - "$site/volumes/erp-sites" "$owner" "$address" "$native_address" "$dir" "$suite" <<'PY'
-import hashlib, json, re, sys
+        python3 -IB - "$site/volumes/erp-sites" "$owner" "$address" "$native_address" "$dir" "$suite" "$variant" <<'PY'
+import hashlib, json, re, sys, uuid
 from pathlib import Path
-sites, owner, policy, expected, handoff, suite = sys.argv[1:]
+sites, owner, policy, expected, handoff, suite, variant = sys.argv[1:]
 root = Path(sites)
 source = (root / '.erp-native-site-install-receipt.json').read_bytes()
 receipt = json.loads(source)
@@ -511,6 +559,17 @@ if suite == 'erpnext-direct':
         raise SystemExit('ERP native fixture handoff does not match the policy')
     path.write_text(f'login={expected}\ninitial-password={match[2]}\n', 'ascii')
 else:
+    if variant == 'desk-customer-writer':
+        assert suite == 'erpnext-sso'
+        site = root.parent.parent
+        links = json.loads((root.parent/'erp-config/p0-desk-links.json').read_bytes())
+        assert links['issuer'] == 'https://auth.p0.home.arpa/realms/p0v3'
+        actors = json.loads((site/'inputs/identity-realm.json').read_bytes())['users']
+        roster = {u['username']:str(uuid.UUID(u['id'])) for u in actors}
+        admitted = {roster[owner]:expected, roster['deskwriter']:'deskwriter@p0.home.arpa', roster['deskvisitor']:'deskvisitor@p0.home.arpa'}
+        assert len(admitted)==3 and {sub:v['name'] for sub,v in links['users'].items()} == admitted
+        assert all(isinstance(v['creation'], str) and v['creation'] for v in links['users'].values())
+        expected = admitted[roster['deskwriter']]
     (Path(handoff) / 'erp-owner-name').write_text(expected + '\n', 'ascii')
 PY
     fi
@@ -520,6 +579,12 @@ PY
         [[ -f $f && ! -L $f && $(stat -c '%u:%g:%a:%h:%s' "$f") == 0:0:400:1:32 ]]
         user=$login; if [[ $kind != issuer ]]; then user+=@p0.home.arpa; fi
         { printf 'login=%s\ninitial-password=' "$user"; od -An -v -tx1 "$f" | tr -d '[:space:]'; echo; } > "$dir/outsider-$kind"
+    done
+elif [[ $suite == jupyter-notebook-sso ]]; then
+    [[ $variant == hub-notebook ]]
+    for kind in issuer mailbox; do
+        /usr/libexec/p0/owner-access "hub-notelab-$kind" "$dir/member-a-$kind"
+        /usr/libexec/p0/owner-access "hub-notevisitor-$kind" "$dir/outsider-$kind"
     done
 elif [[ $suite == jupyterhub || $suite == jupyterhub-direct || $suite == jupyterhub-sso ]]; then
     case $suite in jupyterhub) hub_kinds=(native issuer mailbox);; jupyterhub-sso) hub_kinds=(issuer mailbox);; *) hub_kinds=(native);; esac
@@ -536,12 +601,17 @@ PY
     fi
 elif [[ $suite == grafana || $suite == grafana-direct || $suite == grafana-sso ]]; then
     if [[ $suite == grafana-sso ]]; then
-        /usr/libexec/p0/owner-access keycloak "$dir/outsider-issuer"
-        /usr/libexec/p0/owner-access mail "$dir/outsider-mailbox"
-        python3 -IB - "$site/inputs/identity-realm.json" > "$dir/grafana-subs" <<'PY'
+        if [[ $variant == dash-excluded ]]; then
+            for kind in issuer mailbox; do /usr/libexec/p0/owner-access "grafana-excluded-$kind" "$dir/outsider-$kind"; done
+        else
+            /usr/libexec/p0/owner-access keycloak "$dir/outsider-issuer"
+            /usr/libexec/p0/owner-access mail "$dir/outsider-mailbox"
+        fi
+        python3 -IB - "$site/inputs/identity-realm.json" "$variant" > "$dir/grafana-subs" <<'PY'
 import json,sys,uuid
 users=json.load(open(sys.argv[1]))['users']; subs={}
-for name,groups in [('dashmaint',['/grafana-editors']),('dashviewer',['/grafana-viewers']),('labowner',['/operators','/users'])]:
+denied=('dashdenied',[]) if sys.argv[2]=='dash-excluded' else ('labowner',['/operators','/users'])
+for name,groups in [('dashmaint',['/grafana-editors']),('dashviewer',['/grafana-viewers']),denied]:
     u,=[u for u in users if u['username']==name]; assert sorted(u['groups'])==groups; subs[name]=str(uuid.UUID(u['id']))
 assert len(set(subs.values()))==3; print(json.dumps(subs))
 PY
@@ -566,6 +636,12 @@ PY
             { printf 'login=%s\ninitial-password=' "$user"; od -An -v -tx1 "$f" | tr -d '[:space:]'; echo; } > "$dir/$actor-$kind"
         done
     done
+elif [[ $variant == op-* ]]; then
+    # Role file names are the scoped client's interface; neither file carries the site owner.
+    for kind in issuer mailbox; do
+        /usr/libexec/p0/owner-access "$variant-operator-$kind" "$dir/owner-$kind"
+        /usr/libexec/p0/owner-access "$variant-denied-$kind" "$dir/outsider-$kind"
+    done
 elif [[ $suite == prometheus || $suite == node-exporter-sso || $suite == alertmanager || $suite == crowdsec || $suite == kopia-sso ]]; then
     /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
     /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
@@ -577,20 +653,29 @@ elif [[ $suite == donetick || $suite == donetick-direct || $suite == donetick-ss
         /usr/libexec/p0/owner-access donetick "$dir/owner-native"; kinds+=(native)
     fi
     if [[ $suite != donetick-direct ]]; then
-        /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
-        /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+        if [[ $variant == chore-circle-lead ]]; then
+            for kind in issuer mailbox; do /usr/libexec/p0/owner-access "chore-lead-$kind" "$dir/owner-$kind"; done
+        else
+            /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
+            /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+        fi
         kinds+=(issuer mailbox)
     fi
     for pair in reader:assignee outsider:visitor; do for kind in "${kinds[@]}"; do
         /usr/libexec/p0/owner-access "chore-${pair#*:}-$kind" "$dir/${pair%:*}-$kind"
     done; done
 elif [[ $suite == firefly-sso ]]; then
+    case $variant in
+        original) cast=finance; principal=ledgerwriter;;
+        finance-importer) cast=importer; principal=importwriter;;
+        *) exit 1;;
+    esac
     for actor in owner:member outsider:peer nonmember:excluded; do
-        for kind in issuer mailbox; do /usr/libexec/p0/owner-access "finance-${actor#*:}-$kind" "$dir/${actor%:*}-$kind"; done
+        for kind in issuer mailbox; do /usr/libexec/p0/owner-access "$cast-${actor#*:}-$kind" "$dir/${actor%:*}-$kind"; done
     done
-    python3 -IB - "$site/inputs/identity-realm.json" > "$dir/finance-sub" <<'PY'
+    python3 -IB - "$site/inputs/identity-realm.json" "$principal" > "$dir/finance-sub" <<'PY'
 import json,sys,uuid
-u, = [u for u in json.load(open(sys.argv[1]))['users'] if u['username']=='ledgerwriter' and u['groups']==['/users']]
+u, = [u for u in json.load(open(sys.argv[1]))['users'] if u['username']==sys.argv[2] and u['groups']==['/users']]
 print(uuid.UUID(u['id']))
 PY
     cp "$site/inputs/finance-ingress-ca.pem" "$dir/"
@@ -623,9 +708,16 @@ elif [[ $suite == homeassistant-direct ]]; then
     # The stock onboarding flow creates the first owner and native resident on this fresh site.
     systemctl is-active --quiet p0v3-vm-homeassistant.service
 elif [[ $suite == homeassistant-sso ]]; then
-    /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
-    /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
-    for pair in reader:resident outsider:excluded; do
+    cast=original
+    case $variant in
+        home-web|home-phone) cast=${variant#home-}; pairs=("owner:$cast-observer" "reader:$cast-resident" "outsider:$cast-excluded");;
+        original)
+            /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
+            /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
+            pairs=(reader:resident outsider:excluded);;
+        *) exit 1;;
+    esac
+    for pair in "${pairs[@]}"; do
         role=${pair#*:}; login=$(/usr/libexec/p0/site-commission value "$site" "home-$role")
         for kind in issuer mailbox; do
             f=$site/site-render/slots/home-$role-$kind
@@ -635,15 +727,20 @@ elif [[ $suite == homeassistant-sso ]]; then
         done
     done
     # Export public IDs only; the browser must identify these exact native users after sign-in.
-    python3 -IB - "$site" > "$dir/home-ids" <<'PY'
+    python3 -IB - "$site" "$cast" > "$dir/home-ids" <<'PY' || exit 94
 import hashlib,json,pathlib,re,sys,uuid
 s=pathlib.Path(sys.argv[1]); users=json.loads((s/'inputs/identity-realm.json').read_bytes())['users']; auth=json.loads((s/'volumes/homeassistant-config/.storage/auth').read_bytes())['data']; out={}
-for name,role,title,group in [('labowner','owner','House owner','system-admin'),('homeresident','reader','House resident','system-users'),('homeexcluded','outsider',None,None)]:
+cast=sys.argv[2]; assert cast in ('original','web','phone')
+roles = [('labowner','owner','House owner','system-admin'),('homeresident','reader','House resident','system-users'),('homeexcluded','outsider',None,None)] if cast=='original' else [
+    (f'home{cast}observer','owner',f'House {cast} observer','system-users'),
+    (f'home{cast}resident','reader',f'House {cast} resident','system-users'),
+    (f'home{cast}excluded','outsider',None,None)]
+for name,role,title,group in roles:
     u,=[v for v in users if v['username']==name]; sub=str(uuid.UUID(u['id'])); key=hashlib.sha256(('https://auth.p0.home.arpa/realms/p0v3.'+sub).encode()).hexdigest(); out[role]={'sub':sub}
     matches=[v for v in auth['credentials'] if v['auth_provider_type']=='auth_oidc' and v['auth_provider_id']=='default' and v['data']=={'sub':key}]
     if title is None:
         assert not matches; continue
-    cred,=matches; h,=[v for v in auth['users'] if v['id']==cred['user_id']]; assert h['name']==title and h['group_ids']==[group] and h['is_owner']==(role=='owner') and h['is_active'] and not h['system_generated'] and re.fullmatch('[0-9a-f]{32}', h['id']); out[role]['id']=h['id']
+    cred,=matches; h,=[v for v in auth['users'] if v['id']==cred['user_id']]; assert h['name']==title and h['group_ids']==[group] and h['is_owner']==(group=='system-admin') and h['is_active'] and not h['system_generated'] and re.fullmatch('[0-9a-f]{32}', h['id']); out[role]['id']=h['id']
     assert [c for c in auth['credentials'] if c['user_id']==h['id']]==[cred]
 assert len({v['sub'] for v in out.values()})==3; print(json.dumps(out))
 PY
@@ -670,11 +767,11 @@ elif [[ $suite == element-direct ]]; then
 elif [[ $suite == element ]]; then
     if [[ $1 == element-sso ]]; then
         # Only the public UUID leaves the guest; never export the realm file.
-        python3 -IB -c 'import json,sys,uuid; u,=[u for u in json.load(open(sys.argv[1]))["users"] if u["username"]=="chatalice"]; print(uuid.UUID(u["id"]))' "$site/inputs/identity-realm.json" > "$dir/element-sub"
+        python3 -IB -c 'import json,sys,uuid; u,=[u for u in json.load(open(sys.argv[1]))["users"] if u["username"]==sys.argv[2] and u["groups"]==[]]; print(uuid.UUID(u["id"]))' "$site/inputs/identity-realm.json" "$member_a" > "$dir/element-sub"
     fi
     for role in member-a member-b nonmember; do
         for kind in issuer mailbox; do
-            /usr/libexec/p0/owner-access "element-$role-$kind" "$dir/$role-$kind"
+            /usr/libexec/p0/owner-access "$chat_prefix-$role-$kind" "$dir/$role-$kind"
         done
     done
 else
@@ -682,7 +779,15 @@ case $suite in onlyoffice-direct|seafile-direct) kinds=(native);; onlyoffice-sso
 for role in owner reader outsider; do
     for kind in "${kinds[@]}"; do
         service=seafile-$role-$kind
-        if [[ $role == owner ]]; then case $kind in issuer) service=keycloak;; mailbox) service=mail;; native) service=seafile;; esac; fi
+        case $variant in
+            files-web|files-phone|office-files)
+                [[ $kind == issuer || $kind == mailbox ]]
+                actor=$role; if [[ $role == owner ]]; then actor=writer; fi
+                case $variant in files-web) prefix=seafile;; files-phone) prefix=files-phone;; office-files) prefix=office;; esac
+                service=$prefix-$actor-$kind;;
+            original) if [[ $role == owner ]]; then case $kind in issuer) service=keycloak;; mailbox) service=mail;; native) service=seafile;; esac; fi;;
+            *) exit 1;;
+        esac
         /usr/libexec/p0/owner-access "$service" "$dir/$role-$kind"
     done
 done
@@ -890,7 +995,7 @@ if [[ $1 == forgejo-sso ]]; then
 fi
 if [[ $1 == element-sso ]]; then
     # Read-only witness on the isolated local socket. MAS, not this fixture, must create the link.
-    sql="SELECT l.subject FROM users u JOIN upstream_oauth_links l USING (user_id) WHERE u.username='chatalice' AND NOT u.can_request_admin AND l.upstream_oauth_provider_id='018bf6bf-045a-a575-ed2f-68e2441a15ea'"
+    sql="SELECT l.subject FROM users u JOIN upstream_oauth_links l USING (user_id) WHERE u.username='$member_a' AND NOT u.can_request_admin AND l.upstream_oauth_provider_id='018bf6bf-045a-a575-ed2f-68e2441a15ea'"
     for ((i=0;i<150;i++)); do
         linked=$(podman exec --user 999 -e PGOPTIONS=-cdefault_transaction_read_only=on p0v3-vm-postgres psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d mas -c "$sql")
         if [[ -n $linked ]]; then [[ $linked == "$(<"$dir/element-sub")" ]]; echo MAS-LINKED >&3; exit 0; fi

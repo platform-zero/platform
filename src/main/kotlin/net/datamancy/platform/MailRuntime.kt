@@ -86,11 +86,15 @@ internal object MailRuntime {
             // the union of every historically supported profile (especially local submission).
             val fullIds = ("mailbox sender groupwriter groupvisitor postwriter postreader postvisitor " +
                 "sogowriter sogoguest sogosender sogoreceiver sogoother sogodraftdenied sogopostdenied membera memberb nonmember " +
-                "filereader fileoutsider hubalice hubbob huboutsider elementmembera elementmemberb elementnonmember " +
-                "boardeditor boardviewer boardoutsider boardexcluded fjowner fjcollab fjvisitor fjexcluded " +
-                "homeexcluded homeresident mediaexcluded mediaviewer mediavisitor socialreader socialvisitor socialexcluded " +
-                "erpvisitor grafanamaintainer grafanaviewer financemember financepeer financeexcluded choreassignee chorevisitor " +
-                "metricsvisitor searchreader searchexcluded").split(' ')
+                "filereader fileoutsider hubalice hubbob huboutsider hubnotelab hubnotevisitor elementmembera elementmemberb elementnonmember " +
+                "boardlead boardeditor boardviewer boardoutsider boardexcluded fjowner fjcollab fjvisitor fjexcluded " +
+                "homewebexcluded homewebresident homewebobserver homephoneexcluded homephoneresident homephoneobserver mediaexcluded mediaviewer mediavisitor socialreader socialvisitor socialexcluded " +
+                "socialwriter socialphoneposter socialphonereceiver socialphonevisitor socialphoneexcluded importermember importerpeer importerexcluded " +
+                "erpvisitor erpwriter grafanamaintainer grafanaviewer financemember financepeer financeexcluded choreassignee chorevisitor chorelead " +
+                "metricsoperator metricsdenied exporteroperator exporterdenied identityoperator identitydenied " +
+                "backupoperator backupdenied guardoperator guarddenied metricsvisitor searchreader searchexcluded grafanaexcluded seafilewriter officewriter officereader officeoutsider " +
+                "filesphonewriter filesphonereader filesphoneoutsider").split(' ') +
+                listOf("chatphone", "callweb", "callphone").flatMap { case -> listOf("membera", "memberb", "nonmember").map { case + it } }
             val refused = if (fullStack) {
                 require(ownerMailCapable && sogoSsoRoster && !localMailCapable)
                 "set(users) != {${fullIds.joinToString(", ") { "'$it'" }}} or len(set(users.values())) != len(users)"

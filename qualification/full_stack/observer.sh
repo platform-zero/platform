@@ -75,7 +75,15 @@ next_case() {
     # `if` would suppress its assertions). Do not forward its stdout/stderr.
     if /bin/bash "$observer" "$suite" shared-sso </dev/null >/dev/null 2>&1; then outcome=ok
     else
-        case $? in 80) outcome=blocked-owner;; 81) outcome=blocked-first-use;; *) outcome=failed;; esac
+        case $suite:$? in
+            *:80) outcome=blocked-owner;; *:81) outcome=blocked-first-use;;
+            homeassistant-sso:90) outcome=ha-auth-plan;;
+            homeassistant-sso:91) outcome=ha-commissioning;;
+            homeassistant-sso:92) outcome=ha-image;;
+            homeassistant-sso:93) outcome=ha-native-providers;;
+            homeassistant-sso:94) outcome=ha-subject-store;;
+            *) outcome=failed;;
+        esac
     fi
     printf 'FULL-END %s %s\n' "$id" "$outcome" >&3
 }

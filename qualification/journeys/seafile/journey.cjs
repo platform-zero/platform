@@ -44,15 +44,25 @@ async function run() {
     const libraryUrl = writer.url();
     step('Writer grants a read-only user share');
     await writer.goto(files+'/my-libs/');
+    step('Open the library share panel');
     await openLibraryShare(writer,library);
     const panel = writer.locator('#share-to-user-panel');
     await text(panel,'Search users...').click();
     const readerEmail = fileAddress('reader');
     await writer.getByPlaceholder('Search users',{exact:true}).fill(readerEmail);
-    await writer.getByRole('option').filter({hasText:readerEmail.split('@')[0]}).click();
+    // The full roster has both filesreader and phonefilesreader. A substring
+    // match can select the wrong account or make a stock menu ambiguous.
+    const nick = readerEmail.split('@')[0]; assert.match(nick,/^[a-z0-9-]+$/);
+    const readerLabel = new RegExp(`(?:^|[^a-z0-9._+-])${nick}(?=$|[^a-z0-9._+-])`, 'i');
+    step('Select the exact admitted recipient');
+    await writer.getByRole('option').filter({hasText:readerLabel}).click();
+    step('Choose native Read-Only permission');
     await panel.locator('.permission-editor__control').click();
-    await writer.locator('.permission-editor__option').filter({hasText:/^Read-Only/}).click(); await button(panel,'Submit').click();
-    const grant = panel.locator('.share-list-container tr').filter({hasText:readerEmail.split('@')[0]});
+    await writer.locator('.permission-editor__option').filter({hasText:/^Read-Only/}).click();
+    step('Submit the native share');
+    await button(panel,'Submit').click();
+    step('Read the native grant row');
+    const grant = panel.locator('.share-list-container tr').filter({hasText:readerLabel});
     await text(grant,'Read-Only').waitFor();
     step('Reader independently downloads the shared file');
     const {page:reader,context:readerContext} = await session(browser,'reader',accounts.reader);
@@ -98,8 +108,9 @@ async function run() {
       const warm=await session(browser,'owner',accounts.owner,files,false,ownerContext);
       assert.equal(warm.oidc.passwordPosts,0);
       await warm.page.goto(libraryUrl);assert.equal(await download(warm.page,filename),hash(payload));
-      const issuerPage=await ownerContext.newPage();await issuerPage.goto(account);
-      await require('../keycloak/web.cjs').logout(issuerPage);
+      const issuerUI=require('../keycloak/web.cjs');
+      if(process.env.PW_SHARED_ISSUER_LOGOUT==='1')await issuerUI.clientLogout(ownerContext,'seafile-web');
+      else{const issuerPage=await ownerContext.newPage();await issuerPage.goto(account);await issuerUI.logout(issuerPage);}
       await warm.page.goto(libraryUrl);assert.equal(await download(warm.page,filename),hash(payload));
       await warm.page.goto(files+'/accounts/logout/');await warm.page.goto(files+'/oauth/login/');
       await warm.page.locator('#password').waitFor();assert.equal(new URL(warm.page.url()).origin,'https://auth.p0.home.arpa');
@@ -112,6 +123,6 @@ async function run() {
 if (require.main === module) run().catch(e=>{
   // Playwright call logs can contain form contents and action-token URLs. Report the source line instead.
   const location = String(e.stack).split('\n').find(line=>/at .*\((?:.*\/)?(?:browser|journey)\.cjs:\d+/.test(line));
-  console.error(`FAIL: ${stage || 'launch'} (${e.name}, ${location?.match(/(?:browser|journey)\.cjs:\d+/)?.[0] || 'no frame'})`); process.exitCode=1;
+  console.error(`FAIL: ${stage || 'launch'} (${e.name}, ${location?.match(/(?:browser|journey)\.cjs:\d+/)?.[0] || 'no frame'})`); process.exitCode=require('../../full_stack/failure-step.cjs')('seafile',stage);
 });
 module.exports = {run};

@@ -1,0 +1,134 @@
+"""Check fixed case selection and ephemeral observer inputs. Not evidence of a login."""
+import json
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from actions import suites
+from catalog import JOURNEYS, case_roster, required_cases
+from shared_vm import observer
+
+
+class CaseRosters(unittest.TestCase):
+    def test_matrix_casts_are_disjoint_and_non_owner(self):
+        actors=json.loads((JOURNEYS/'element/case-actors.json').read_text())
+        cases=[(p,c) for p in ('element','livekit') for c in ('web','stock-android')]
+        self.assertEqual({case_roster(c,True) for c in cases},set(actors))
+        names=[]
+        for cast in actors.values():
+            self.assertEqual(set(cast),{'member-a','member-b','nonmember'})
+            self.assertTrue(all(re.fullmatch('[a-z]{3,24}',u) for u in cast.values()))
+            names.extend(cast.values())
+        self.assertNotIn('labowner',names); self.assertEqual(len(set(names)),12)
+        self.assertTrue(all(case_roster(c,False)=='original' for c in required_cases()))
+
+    def test_social_profile_only_changes_two_mastodon_cases(self):
+        cases=required_cases()
+        previous={c:case_roster(c,True,True) for c in cases}
+        current={c:case_roster(c,True,True,True) for c in cases}
+        self.assertEqual({c:v for c,v in current.items() if previous[c]!=v},
+                         {('mastodon','web'):'social-web',('mastodon','stock-android'):'social-phone'})
+        for disjoint,files in [(False,False),(True,False),(False,True)]:
+            with self.assertRaises(ValueError): case_roster(('mastodon','web'),disjoint,files,True)
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(),disjoint=True,files=True,social=True)
+            subprocess.run(['bash','-n',script],check=True)
+            lines=[l for l in script.read_text().splitlines() if l.startswith('P0_CASE_ROSTER=')]
+            for i,(line,case) in enumerate(zip(lines,cases,strict=True)):
+                self.assertTrue(line.startswith(f"P0_CASE_ROSTER='{current[case]}' "))
+                self.assertTrue(line.endswith(f" next_case {i} {suites().get(case,'-')}"))
+
+    def test_home_case_casts_are_independent(self):
+        cases=required_cases(); modes=(True,)*8
+        old={c:case_roster(c,*modes) for c in cases}
+        casts={c:case_roster(c,*modes,home=True) for c in cases}
+        self.assertEqual({c:v for c,v in casts.items() if old[c]!=v},
+                         {('homeassistant','web'):'home-web',('homeassistant','stock-android'):'home-phone',
+                          ('jupyter-notebook','web'):'hub-notebook'})
+        with self.assertRaises(ValueError): case_roster(('homeassistant','web'),*((True,)*7),home=True)
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(),disjoint=True,files=True,social=True,importer=True,operators=True,board=True,desk=True,chore=True,home=True)
+            subprocess.run(['bash','-n',script],check=True)
+            lines=[l for l in script.read_text().splitlines() if l.startswith(("P0_CASE_ROSTER='home-web'", "P0_CASE_ROSTER='home-phone'"))]
+            self.assertEqual(len(lines),2); self.assertTrue(all(l.endswith(' homeassistant-sso') for l in lines))
+            nb,=[l for l in script.read_text().splitlines() if l.startswith("P0_CASE_ROSTER='hub-notebook'")]
+            self.assertIn("P0_FULL_ROLES='member-a,outsider'",nb)
+            self.assertTrue(nb.endswith(' jupyter-notebook-sso'))
+            self.assertNotIn('member-b-',nb)
+
+    def test_circle_lead_confined_to_donetick_web(self):
+        cases=required_cases(); previous={c:case_roster(c,True,True,True,True,True,True,True) for c in cases}
+        current={c:case_roster(c,True,True,True,True,True,True,True,True) for c in cases}
+        self.assertEqual({c:v for c,v in current.items() if v!=previous[c]}, {('donetick','web'):'chore-circle-lead'})
+        with self.assertRaises(ValueError): case_roster(('donetick','web'),True,True,True,True,True,True,False,True)
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(),disjoint=True,files=True,social=True,importer=True,operators=True,board=True,desk=True,chore=True)
+            subprocess.run(['bash','-n',script],check=True)
+            lines=[l for l in script.read_text().splitlines() if l.startswith("P0_CASE_ROSTER='chore-circle-lead'")]
+            self.assertEqual(len(lines),1); self.assertTrue(lines[0].endswith(' donetick-sso'))
+
+    def test_customer_writer_confined_to_erp_web(self):
+        cases=required_cases()
+        previous={c:case_roster(c,True,True,True,True,True,True) for c in cases}
+        current={c:case_roster(c,True,True,True,True,True,True,True) for c in cases}
+        self.assertEqual({c:v for c,v in current.items() if v!=previous[c]}, {('erpnext','web'):'desk-customer-writer'})
+        with self.assertRaises(ValueError): case_roster(('erpnext','web'),True,True,True,True,True,False,True)
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(),disjoint=True,files=True,social=True,importer=True,operators=True,board=True,desk=True)
+            subprocess.run(['bash','-n',script],check=True)
+            lines=[l for l in script.read_text().splitlines() if l.startswith("P0_CASE_ROSTER='desk-customer-writer'")]
+            self.assertEqual(len(lines),1)
+            self.assertTrue(lines[0].endswith(f" next_case {cases.index(('erpnext','web'))} erpnext-sso"))
+
+    def test_board_lead_only_replaces_planka_web_setup(self):
+        cases=required_cases(); previous={c:case_roster(c,True,True,True,True,True) for c in cases}
+        current={c:case_roster(c,True,True,True,True,True,True) for c in cases}
+        self.assertEqual({c:v for c,v in current.items() if v!=previous[c]}, {('planka','web'):'board-project-lead'})
+        with self.assertRaises(ValueError): case_roster(('planka','web'),True,True,True,True,False,True)
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(),disjoint=True,files=True,social=True,importer=True,operators=True,board=True)
+            subprocess.run(['bash','-n',script],check=True)
+            lines=[l for l in script.read_text().splitlines() if l.startswith("P0_CASE_ROSTER='board-project-lead'")]
+            self.assertEqual(len(lines),1)
+            self.assertTrue(lines[0].endswith(f" next_case {cases.index(('planka','web'))} planka-sso"))
+
+    def test_operator_profile_has_five_fixed_web_pairs(self):
+        cases=required_cases()
+        casts={('prometheus','web'):'op-metrics',('node-exporter','web'):'op-exporter',
+               ('crowdsec','web'):'op-guard',('keycloak','web'):'op-identity',('kopia','web'):'op-backup'}
+        current={c:case_roster(c,True,True,True,True,True) for c in cases}
+        self.assertEqual({c:v for c,v in current.items() if v!=case_roster(c,True,True,True,True)},casts)
+        with self.assertRaises(ValueError): case_roster(('keycloak','web'),True,True,True,False,True)
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(),disjoint=True,files=True,social=True,importer=True,operators=True)
+            subprocess.run(['bash','-n',script],check=True)
+            lines=[l for l in script.read_text().splitlines() if l.startswith('P0_CASE_ROSTER=')]
+            for i,(line,c) in enumerate(zip(lines,cases,strict=True)):
+                self.assertTrue(line.startswith(f"P0_CASE_ROSTER='{current[c]}' "))
+                self.assertTrue(line.endswith(f" next_case {i} {suites().get(c,'-')}"))
+
+    def test_importer_cast_is_confined_to_manual_import(self):
+        cases=required_cases(); changed={c for c in cases if case_roster(c,True,True,True)!=case_roster(c,True,True,True,True)}
+        self.assertEqual(changed,{('firefly-iii','web-importer')})
+        for case in changed:
+            self.assertEqual(case_roster(case,True,True,True,True),'finance-importer')
+            with self.assertRaises(ValueError): case_roster(case,True,True,False,True)
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(),disjoint=True,files=True,social=True,importer=True)
+            subprocess.run(['bash','-n',script],check=True)
+            lines=[l for l in script.read_text().splitlines() if l.startswith("P0_CASE_ROSTER='finance-importer'")]
+            self.assertEqual(len(lines),1)
+            self.assertTrue(lines[0].endswith(f" next_case {cases.index(('firefly-iii','web-importer'))} firefly-sso"))
+
+    def test_disjoint_observer_uses_fixed_case_indices(self):
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(),disjoint=True)
+            subprocess.run(['bash','-n',script],check=True)
+            lines=[l for l in script.read_text().splitlines() if l.startswith('P0_CASE_ROSTER=')]
+            cases=required_cases(); self.assertEqual(len(lines),len(cases))
+            for i,(line,case) in enumerate(zip(lines,cases,strict=True)):
+                self.assertTrue(line.startswith(f"P0_CASE_ROSTER='{case_roster(case,True)}' "))
+                self.assertTrue(line.endswith(f" next_case {i} {suites().get(case,'-')}"))
+            self.assertEqual(case_roster(('grafana','web'),True),'dash-excluded')

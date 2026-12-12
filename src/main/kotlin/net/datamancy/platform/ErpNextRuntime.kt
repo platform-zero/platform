@@ -201,9 +201,9 @@ internal object ErpNextRuntime {
 
     // Keep the expected source pins available to the separate selected-OCI verifier.
     // They must NOT be published by the site renderer as an attestation.
-    internal fun guestInputs(origin: String, migration: String, bridgeClient: String, bridgeProvider: String, subjectSso: Boolean = false): Map<String, String> =
+    internal fun guestInputs(origin: String, migration: String, bridgeClient: String, bridgeProvider: String, subjectSso: Boolean = false, deskWriter: Boolean = false): Map<String, String> =
         nativeSiteFiles(migration, bridgeClient, origin) + mapOf(
-            "erp-native-site-install.py" to nativeSiteSource(siteOwner = true, subjectSso = subjectSso),
+            "erp-native-site-install.py" to nativeSiteSource(siteOwner = true, subjectSso = subjectSso, deskWriter = deskWriter),
             "erp-bridge.env" to bridgeEnv(bridgeClient, bridgeProvider),
             "erp-maria-cutover.py" to guestMariaCutoverSource(),
             "erp-nginx.conf" to nginxConf(java.net.URI(origin).host, origin))
@@ -247,12 +247,16 @@ internal object ErpNextRuntime {
 
     fun releaseNativeSiteSource(): String = nativeSiteSource(siteOwner = false)
 
-    private fun nativeSiteSource(siteOwner: Boolean, subjectSso: Boolean = false): String {
+    private fun nativeSiteSource(siteOwner: Boolean, subjectSso: Boolean = false, deskWriter: Boolean = false): String {
         require(!subjectSso || siteOwner)
+        require(!deskWriter || subjectSso)
+        val writerFunction = if (!deskWriter) "" else requireNotNull(javaClass.getResource("/runtime/erpnext_desk_writer.py")).readText().trimEnd()
+        val enrollWriter = if (!deskWriter) "" else "people.append(commission_customer_writer(frappe, require, people))"
         val bindSubjects = if (!subjectSso) "" else """
             people = [(os.environ['ERP_OWNER_SUB'], owner_email)]
             if visitor:
                 people.append((os.environ['ERP_VISITOR_SUB'], visitor_email))
+            $enrollWriter
             links = {}
             for subject, local_name in people:
                 require(re.fullmatch(r'[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}', subject) and subject not in links,
@@ -442,6 +446,7 @@ internal object ErpNextRuntime {
             return refreshed
 
 ${guestCacheScope.prependIndent("        ")}
+${writerFunction.prependIndent("        ")}
 
         def main():
             refreshed = pinned_image()  # Reads only; before Maria connection, site writes or intent.

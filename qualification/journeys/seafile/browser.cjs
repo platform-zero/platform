@@ -89,7 +89,9 @@ const pause = ms => new Promise(r=>setTimeout(r,ms));
 function fileAddress(role) {
   if (process.env.PW_FILES_MODE === 'sso') {
     assert(['reader','outsider'].includes(role));
-    return `files${role}@p0.home.arpa`;
+    const prefix={original:'files','files-web':'files','files-phone':'phonefiles','office-files':'office'};
+    const cast=process.env.PW_CASE_ROSTER??'original';assert(Object.hasOwn(prefix,cast));
+    return `${prefix[cast]}${role}@p0.home.arpa`;
   }
   return credential(role,'native').user;
 }

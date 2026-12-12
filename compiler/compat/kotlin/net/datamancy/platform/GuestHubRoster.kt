@@ -11,29 +11,62 @@ internal object GuestHubRoster {
     fun oidc(f: GraphFragment?) = f?.product == "jupyterhub" && f.inputs.any { it.name == ca }
     fun client() = JsonObject(IdentityRuntime.browserClient(clientId, "https://notebooks.p0.home.arpa", secret, "/hub/p0-oidc/callback") +
         mapOf("defaultClientScopes" to JsonArray(emptyList()), "optionalClientScopes" to JsonArray(emptyList())))
-    fun project(f: GraphFragment, mode: GuestAuthGraph.Mode): GraphFragment {
-        require(f.id == "private-jupyterhub" && f.revision == 1 && f.providers == listOf("caddy"))
-        if (mode == GuestAuthGraph.Mode.direct) return f
+    const val notebookUser = "notelab"
+    const val notebookDenied = "notevisitor"
+
+    fun project(raw: GraphFragment, mode: GuestAuthGraph.Mode, separateNotebook: Boolean = false): GraphFragment {
+        require(raw.id == "private-jupyterhub" && raw.revision == 1 && raw.providers == listOf("caddy"))
+        require(!separateNotebook || mode == GuestAuthGraph.Mode.sso)
+        if (mode == GuestAuthGraph.Mode.direct) return raw
+        val f = if (separateNotebook) notebookWorker(raw) else raw
         return f.copy(providers = f.providers + "keycloak", networks = f.networks + issuerNetwork,
             providerNetworks = f.providerNetworks + ("caddy" to (f.providerNetworks.getValue("caddy") + issuerNetwork)), inputs = f.inputs +
             FragmentInput(ca, "keycloak", FragmentInputPurpose.RUNTIME, listOf("hub-controller")),
             processes = f.processes.map { p -> if (p.id != "hub-controller") p else p.copy(
                 networks = p.networks + issuerNetwork, files = p.files + RuntimeFile(ca,"/run/secrets/$ca")) }).validate()
     }
-    fun oidcInputs(files: Map<String,String>): Map<String,String> {
+    private fun notebookWorker(f: GraphFragment): GraphFragment {
+        val source = f.processes.single { it.id == "bob" }
+        val volume = f.volumes.single { it.id == "bob" }
+        val name = notebookUser
+        fun rename(file: String) = file.replace("jupyterhub-bob-", "jupyterhub-$name-").replace("jupyterhub-bob.env", "jupyterhub-$name.env")
+        val configured = f.inputs.filter { "bob" in it.consumers }.flatMap {
+            if (it.consumers == listOf("bob")) {
+                require(rename(it.name) != it.name)
+                listOf(it.copy(name=rename(it.name), consumers=listOf(name)))
+            } else emptyList()
+        }
+        val worker = source.copy(id=name, volumes=source.volumes.map { it.copy(volume=name) },
+            environmentFile=rename(requireNotNull(source.environmentFile)),
+            files=source.files.map { it.copy(file=rename(it.file)) },
+            readiness=source.readiness.map { it.replace("https://bob:", "https://$name:") })
+        fun phase(p: FragmentPhaseGraph): FragmentPhaseGraph = p.copy(processes=p.processes + name,
+            dependencies=p.dependencies + (name to p.dependencies.getValue("bob")) +
+                ("hub-controller" to (p.dependencies.getValue("hub-controller") + name)),
+            processOverrides=p.processOverrides + listOfNotNull(p.processOverrides["bob"]?.let { name to it }))
+        return f.copy(volumes=f.volumes + volume.copy(id=name), processes=f.processes + worker,
+            inputs=f.inputs.map { if ("bob" in it.consumers && it.consumers.size > 1) it.copy(consumers=it.consumers + name) else it } + configured,
+            install=phase(f.install), restore=phase(f.restore)).validate()
+    }
+
+    fun oidcInputs(files: Map<String,String>, separateNotebook: Boolean = false): Map<String,String> {
         val cfg = "jupyterhub-hub-config.py"
         val config = files.getValue(cfg)
-        val append = requireNotNull(javaClass.getResourceAsStream("/runtime/hub-oidc.py")).bufferedReader().use { it.readText() }
+        val raw = requireNotNull(javaClass.getResourceAsStream("/runtime/hub-oidc.py")).bufferedReader().use { it.readText() }
+        val marker = "SEPARATE_NOTEBOOK = False"
+        require(raw.split(marker).size == 2)
+        val append = if (separateNotebook) raw.replace(marker,"SEPARATE_NOTEBOOK = True") else raw
         val configure = "    configure_people(c, settings)"
         require(config.split(configure).size == 2)
         return files + (cfg to config.replace("def configure(c, settings):", "$append\n\ndef configure(c, settings):").replace(configure,"    configure_oidc(c, settings)"))
     }
-    fun oidcTemplates(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
-        val roles = listOf("alice","bob","outsider")
+    fun oidcTemplates(delivery: Map<String,String>, files: Map<String,String>, separateNotebook: Boolean = false): Map<String,String> {
+        val roles = listOf("alice","bob","outsider") + if (separateNotebook) listOf(notebookUser,notebookDenied) else emptyList()
+        val servers = setOf("alice","bob") + listOfNotNull(notebookUser.takeIf { separateNotebook })
         val roster = roles.map { GuestRosterPrincipal("hub-$it", "hub$it", "hub-$it-issuer", "hub-$it-mailbox", null) }
         val cfg = "jupyterhub-hub-settings.json"
         val base = Json.parseToJsonElement(files.getValue(cfg)).jsonObject
-        require(base.getValue("passwords").jsonObject.isEmpty() && base.getValue("servers").jsonObject.keys == setOf("alice","bob"))
+        require(base.getValue("passwords").jsonObject.isEmpty() && base.getValue("servers").jsonObject.keys == servers)
         val settings = buildJsonObject {
             put("secret",secret)
             putJsonObject("subjects") { for (r in roles) put(r,"{{p0:uuid:hub-$r-sub}}") }

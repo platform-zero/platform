@@ -129,7 +129,8 @@ def sign_in(d,env):
         raise RuntimeError('no signed-in native Mastodon timeline')
 
 
-def post(d,marker):
+def post(d,marker,cast):
+    recipient={'original':'labowner','social-phone':'socialphonereceiver'}[cast]
     tap(d,wait(d,'New post','Compose','compose_fab','fab'))
     tap(d,wait(d,'btn_visibility','Change post privacy','Post visibility'))
     first=wait(d,'Private mention','visibility_spinner','Visibility')
@@ -141,7 +142,7 @@ def post(d,marker):
     label=wait(d,'visibility_text1','visibility_text2')
     if label.get('text') not in ('Private mention','Everyone mentioned in the post'):
         raise RuntimeError('compose did not confirm private-mention visibility')
-    tap(d,wait(d,'toot_text'));d.type('@labowner '+marker)
+    tap(d,wait(d,'toot_text'));d.type('@'+recipient+' '+marker)
     label=wait(d,'visibility_text1','visibility_text2')
     if label.get('text') not in ('Private mention','Everyone mentioned in the post'):
         raise RuntimeError('private-mention visibility changed before publish')
@@ -152,6 +153,9 @@ def post(d,marker):
 def paired(env, scratch, apk, suite, *, pilot=False):
     if suite not in ('mastodon-sso','mastodon-direct'):
         raise ValueError('unknown phone fixture')
+    cast=env.get('PW_CASE_ROSTER','original')
+    if cast not in ('original','social-phone') or (cast!='original' and suite!='mastodon-sso'):
+        raise ValueError('incompatible Mastodon phone actor profile')
     if suite == 'mastodon-sso':
         # The phone starts its own login, without a browser grant or session.
         sp.run(['node',HERE/'web.cjs','--phone-enroll'],env=env,check=True,timeout=200)
@@ -161,7 +165,7 @@ def paired(env, scratch, apk, suite, *, pilot=False):
             print('Mastodon login-only pilot; not qualified',flush=True)
         else:
             marker='Phone parcel '+secrets.token_hex(6)
-            post(d,marker)
+            post(d,marker,cast)
             sp.run(['node',HERE/'web.cjs','--phone-readback',marker],env=env,check=True,timeout=280)
 
 

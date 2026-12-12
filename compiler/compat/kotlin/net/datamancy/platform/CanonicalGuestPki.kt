@@ -45,6 +45,17 @@ internal object CanonicalGuestPki {
             val r = recipes.getValue("v3/firefly-iii/r5"); require(FireflyCanonical.databaseCaInput !in r.outputs)
             recipes["v3/firefly-iii/r5"] = r.copy(outputs = r.outputs + (FireflyCanonical.databaseCaInput to listOf("ca:${tls.host}")))
         }
+        selected["v3/jupyterhub/r1"]?.takeIf { f -> f.processes.any { it.id == GuestHubRoster.notebookUser } }?.let {
+            val ref = "v3/jupyterhub/r1"
+            val r = recipes.getValue(ref)
+            val host = GuestHubRoster.notebookUser
+            val id = "jupyterhub-$host"
+            require(r.identities.none { it.id == id })
+            val trust = "jupyterhub-trust.pem"
+            recipes[ref] = r.copy(identities=r.identities + Identity(id,id,host,"server",listOf(host)), outputs=r.outputs + mapOf(
+                "$id-web.pem" to listOf("cert:$id"), "$id-web-key.pem" to listOf("key:$id"),
+                trust to (r.outputs.getValue(trust) + "ca:$id")))
+        }
         val ids = recipes.values.flatMap { it.identities }.sortedBy { it.id }
         val byId = ids.associateBy { it.id }; require(byId.size == ids.size) { "Duplicate site identity" }
         val cas = ids.filter { it.usage != "sign" }.map { it.authority }.toSet()

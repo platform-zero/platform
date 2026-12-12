@@ -4,8 +4,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from catalog import JOURNEYS, required_cases
-from pair import FixtureConflict
+from catalog import JOURNEYS, case_roster, required_cases
+from pair import CaseFailure, FixtureConflict
+from failure_steps import client_step, step_case
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,10 @@ def suites():
     return {case:WEB[case[0]].suite for case in cases if case[0] in WEB}
 
 
+def case_suite(case, suite, independent):
+    return 'jupyter-notebook-sso' if independent and case==('jupyter-notebook','web') else suite
+
+
 def action(site, case, scratch, apk_dir):
     journey, client = case
     index = required_cases().index(case)
@@ -80,15 +85,35 @@ def action(site, case, scratch, apk_dir):
         site.advance(index,False)
         raise FixtureConflict(reason)
     spec = WEB[journey]
-    with site.handoff(index,spec.suite) as env:
-        env.update(spec.settings)
-        # Android helpers must run as the operator, not with an ephemeral HOME
-        # for the emulator lock. Only the client programs receive the trust HOME.
-        if client=='stock-android' or journey=='livekit':
-            cmd = [sys.executable,'-B',Path(__file__).with_name('bound_client.py'),journey,client,str(scratch),str(apk_dir)]
-            timeout = 1500
-        else:
-            script, timeout = ('importer.cjs',600) if client=='web-importer' else (spec.script,spec.seconds)
-            cmd = ['node', JOURNEYS/journey/script, *spec.args]
-        subprocess.run(cmd,env=env,check=True,timeout=timeout,stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    phase = 'fixture-handoff'
+    try:
+        with site.handoff(index,case_suite(case,spec.suite,site.home)) as env:
+            phase = 'client-start'
+            try:
+                env.update(spec.settings)
+                if site.desk and case in {('sogo','web'), ('seafile','web')}:
+                    env['PW_SHARED_ISSUER_LOGOUT'] = '1'
+                if step_case(case): env['PW_FULL_FAILURE_STEP'] = journey
+                env['PW_CASE_ROSTER'] = case_roster(case,site.disjoint,site.files,site.social,site.importer,site.operators,site.board,site.desk,site.chore,site.home)
+                if client=='stock-android' or journey=='livekit':
+                    cmd = [sys.executable,'-B',Path(__file__).with_name('bound_client.py'),journey,client,str(scratch),str(apk_dir)]
+                    timeout = 1500
+                else:
+                    script, timeout = ('importer.cjs',600) if client=='web-importer' else (spec.script,spec.seconds)
+                    cmd = ['node', JOURNEYS/journey/script, *spec.args]
+                subprocess.run(cmd,env=env,check=True,timeout=timeout,stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                raise CaseFailure('client-timeout') from None
+            except subprocess.CalledProcessError as err:
+                step = client_step(case, err.returncode)
+                if step is not None: raise CaseFailure('client-exit', step) from None
+                raise CaseFailure('client-exit') from None
+            except Exception:
+                raise CaseFailure('client-start') from None
+            finally:
+                phase = 'handoff-close'
+    except (CaseFailure, FixtureConflict):
+        raise
+    except Exception:
+        raise CaseFailure(phase) from None

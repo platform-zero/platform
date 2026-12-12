@@ -16,9 +16,9 @@ internal object GuestSiteRender {
         val processes = fragments.flatMap { it.processes }
         val outputs = mutableMapOf<String,String>()
         for (producer in listOf(GuestDatabaseInputs::forSelection, GuestCoreSiteInputs::forSelection,
-                { fs -> GuestAppSiteInputs.forSelection(fs, auth?.report?.routeLabels?.get("jupyterhub") == "native") }, GuestGrafanaAuth::inputs, { fs -> GuestFederationSiteInputs.forSelection(fs, grafanaRoster, erpRoster, searchRoster, financeRoster, choreRoster, localMail, homeRoster, mediaRoster,
+                { fs -> GuestAppSiteInputs.forSelection(fs, auth?.report?.routeLabels?.get("jupyterhub") == "native", fullStack) }, GuestGrafanaAuth::inputs, { fs -> GuestFederationSiteInputs.forSelection(fs, grafanaRoster, erpRoster, searchRoster, financeRoster, choreRoster, localMail, homeRoster, mediaRoster,
                     kopiaOperator = auth?.report?.journeys?.get("v3/kopia/r1") == "scoped_operator_sso", socialRoster = socialRoster, boardRoster = boardRoster, fullStack = fullStack) }, GuestIdentitySiteInputs::forSelection,
-                GuestBusinessSiteInputs::forSelection, { fs -> GuestSocialSiteInputs.forSelection(fs, auth != null) }, { fs -> GuestLocalSiteInputs.forSelection(fs, choreRoster, auth?.mode == GuestAuthGraph.Mode.direct) })) {
+                { fs -> GuestBusinessSiteInputs.forSelection(fs, fullStack) }, { fs -> GuestSocialSiteInputs.forSelection(fs, auth != null, fullStack) }, { fs -> GuestLocalSiteInputs.forSelection(fs, choreRoster, auth?.mode == GuestAuthGraph.Mode.direct, fullStack) })) {
             for ((name,text) in producer(fragments)) {
                 require(outputs.put(name,text) == null) { "Duplicate site renderer: $name" }
             }
@@ -41,6 +41,10 @@ internal object GuestSiteRender {
                         "owner-login", "owner-email" -> true
                         "planka-terms" -> name == "fixture-terms.md" && text.trimEnd('\n') == m.value
                         "qbt-legal" -> name == "qbittorrent-qbittorrent.conf"
+                        "chore-lead" -> fullStack && name == GuestChoreAuth.leadSignup && uses.singleOrNull()?.let {
+                            it.owner == "donetick" && it.purpose == FragmentInputPurpose.BOOTSTRAP &&
+                                it.consumers == listOf("donetick-actors-init")
+                        } == true && processes.filter { p -> p.files.any { it.file == name } }.map { it.id } == listOf("donetick-actors-init")
                         else -> false
                     }) { "Invalid operator policy binding in $name" }
                     "qbt-pbkdf", "bcrypt" -> require(key == "qbt-native" && name ==

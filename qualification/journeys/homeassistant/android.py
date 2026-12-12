@@ -88,20 +88,20 @@ def onboard(d,member,approve=None):
     raise RuntimeError('Companion did not complete '+stage)
 
 
-def check_resident(d):
+def check_resident(d, title='House resident'):
     d.shell('am','start','-a','android.intent.action.VIEW','-d','homeassistant://navigate/profile','-p',PKG)
     end=time.monotonic()+30
     while time.monotonic()<end:
         nodes=d.nodes()
-        if labelled(nodes,'House resident') is not None and labelled(nodes,'Log out') is not None:
+        if labelled(nodes,title) is not None and labelled(nodes,'Log out') is not None:
             return
         time.sleep(.3)
     raise RuntimeError('commissioned resident profile not visible in Companion')
 
 
-def trigger(d):
+def trigger(d, dashboard_path='house-controls', dashboard_title='House controls'):
     # Supported Companion navigation URI opens the dashboard inside the stock app.
-    d.shell('am','start','-a','android.intent.action.VIEW','-d','homeassistant://navigate/house-controls/hall','-p',PKG)
+    d.shell('am','start','-a','android.intent.action.VIEW','-d','homeassistant://navigate/'+dashboard_path+'/hall','-p',PKG)
     start=time.monotonic(); end=start+60
     opened_sidebar=selected_dashboard=False; nodes=[]; row=[]
     while time.monotonic()<end:
@@ -113,7 +113,7 @@ def trigger(d):
         elif not selected_dashboard and time.monotonic()-start>=8:
             # After a profile view, the existing WebView may retain that route.
             # Navigate through the stock sidebar if the deep link did not land.
-            dashboard=labelled(nodes,'House controls') if opened_sidebar else None
+            dashboard=labelled(nodes,dashboard_title) if opened_sidebar else None
             menu=labelled(nodes,'Open sidebar','Open menu')
             if dashboard is not None:
                 tap(d,dashboard);selected_dashboard=True
@@ -147,6 +147,7 @@ def trigger(d):
 
 def paired(env,scratch,apk):
     sso=env.get('PW_HA_MODE')=='sso'
+    separate=sso and env.get('PW_CASE_ROSTER')=='home-phone'
     proc=sp.Popen(['node',HERE/('paired-sso.cjs' if sso else 'paired.cjs')],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
     def expect(line):
         if not select.select([proc.stdout],[],[],150)[0] or proc.stdout.readline().strip()!=line:
@@ -161,8 +162,9 @@ def paired(env,scratch,apk):
             f=Path(env['PW_SITE'])/'resident-login.json'; member=json.loads(f.read_text());f.unlink()
         with device(env,scratch,apk,'homeassistant-sso' if sso else 'homeassistant') as d:
             onboard(d,member,approve if sso else None);del member
-            if sso: check_resident(d)
-            trigger(d)
+            if sso: check_resident(d,'House phone resident' if separate else 'House resident')
+            if separate: trigger(d,'phone-controls','Phone house controls')
+            else: trigger(d)
             out,_=proc.communicate('phone-toggled\n',timeout=75)
             if proc.returncode or json.loads(out).get('journey')!='homeassistant-companion-to-web-history':
                 raise RuntimeError('browser did not observe phone-triggered recorder transition')

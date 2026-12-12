@@ -1,0 +1,6 @@
+{
+  "original": {"member-a":"chatalice","member-b":"chatbob","nonmember":"chatvisitor"},
+  "chat-phone": {"member-a":"chatphonemembera","member-b":"chatphonememberb","nonmember":"chatphonenonmember"},
+  "call-web": {"member-a":"callwebmembera","member-b":"callwebmemberb","nonmember":"callwebnonmember"},
+  "call-phone": {"member-a":"callphonemembera","member-b":"callphonememberb","nonmember":"callphonenonmember"}
+}

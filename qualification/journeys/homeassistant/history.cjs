@@ -1,9 +1,9 @@
 'use strict';
 const assert=require('node:assert/strict');
-const result='input_boolean.porch_lamp';
 // Observe the History panel's own recorder subscription. Ignore all other
 // frames (including authentication), and retain only this helper's state/time.
-function historyReadback(page){
+function historyReadback(page,result='input_boolean.porch_lamp'){
+  assert(/^input_boolean\.(?:(?:web|phone)_)?porch_lamp$/.test(result));
   const rows=[]; let requests=0;
   const frames=(payload,visit)=>{let m;try{m=JSON.parse(payload);}catch{return;}for(const v of Array.isArray(m)?m:[m]) if(v)visit(v);};
   page.on('websocket',ws=>{

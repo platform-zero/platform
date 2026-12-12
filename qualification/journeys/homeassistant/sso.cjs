@@ -6,8 +6,12 @@ const fs=require('node:fs'),path=require('node:path');
 const {launch,home,credential,issuerStep}=require('../seafile/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
 const {historyReadback}=require('./history.cjs');
-const auth='https://auth.p0.home.arpa',callback='/auth/oidc/callback',dash='/house-controls/hall';
-const roles={owner:'labowner',reader:'homeresident',outsider:'homeexcluded'};
+const auth='https://auth.p0.home.arpa',callback='/auth/oidc/callback';
+const cast={'home-web':'web','home-phone':'phone'}[process.env.PW_CASE_ROSTER];
+const dash=cast?`/${cast}-controls/hall`:'/house-controls/hall';
+const roles=cast?{owner:`home${cast}observer`,reader:`home${cast}resident`,outsider:`home${cast}excluded`}:{owner:'labowner',reader:'homeresident',outsider:'homeexcluded'};
+const entity=(name)=>`input_boolean.${cast?cast+'_':''}${name}`;
+const hall=entity('hall_switch'),porch=entity('porch_lamp');
 const record=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'home-ids'),'utf8'));
 const states={owner:{},reader:{},outsider:{}};
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -50,7 +54,7 @@ function observe(p){
 async function enter(c,role,{warm=false}={}){
   const p=await c.newPage(),id=credential(role,'issuer');assert.equal(id.user,roles[role]);p.setDefaultTimeout(16000);
   const witness=observe(p);let onboarded=false;
-  await p.goto(home+(role==='owner'?'/':dash),{waitUntil:'domcontentloaded'});
+  await p.goto(home+(!cast&&role==='owner'?'/':dash),{waitUntil:'domcontentloaded'});
   for(let i=0;i<320;i++){
     const u=new URL(p.url());
     if(u.origin===auth){if(warm&&await p.locator('#password').isVisible())throw Error('warm destination prompted for a password');if(!warm)await issuerStep(p,role,id,states[role],home);}
@@ -58,7 +62,7 @@ async function enter(c,role,{warm=false}={}){
       const {callbackStatus}=witness();
       if(role==='outsider'&&callbackStatus===403)break;
       if(await p.locator('input[type=password]:visible').count())throw Error('native password form at SSO destination');
-      if(role==='owner'&&callbackStatus===302&&u.pathname==='/onboarding.html'&&!onboarded){await ownerWizard(p);onboarded=true;}
+      if(!cast&&role==='owner'&&callbackStatus===302&&u.pathname==='/onboarding.html'&&!onboarded){await ownerWizard(p);onboarded=true;}
       if(callbackStatus&&await member(p))break;
       if(u.pathname==='/auth/authorize'){
         const option=p.getByText('Site account',{exact:true}).first();if(await option.isVisible())await option.click();
@@ -79,10 +83,13 @@ async function enter(c,role,{warm=false}={}){
       elements:await p.evaluate(()=>['home-assistant','ha-onboarding','ha-authorize','ha-auth-flow','ha-auth-form'].filter(t=>document.querySelector(t)))}));
     throw Error('no signed-in Home Assistant page');
   }
-  assert.deepEqual(u,{id:record[role].id,owner:role==='owner',admin:role==='owner',name:role==='owner'?'House owner':'House resident'});
+  const administrative=!cast&&role==='owner';
+  const name=cast?`House ${cast} ${role==='owner'?'observer':'resident'}`:administrative?'House owner':'House resident';
+  assert.deepEqual(u,{id:record[role].id,owner:administrative,admin:administrative,name});
   return p;
 }
 async function provision(browser){
+  if(cast)throw Error('shared case must not call the owner setup');
   const c=await context(browser);try{const p=await enter(c,'owner');
     await p.evaluate(async residentId=>{
       const h=document.querySelector('home-assistant').hass;if(!h.user.is_owner)throw Error('setup requires the commissioned owner');
@@ -97,15 +104,15 @@ async function provision(browser){
     },record.reader.id);
   }finally{await c.close();}
 }
-async function lamp(p){return p.evaluate(()=>{const s=document.querySelector('home-assistant').hass.states;return {hall:s['input_boolean.hall_switch']?.state,lamp:s['input_boolean.porch_lamp']?.state,at:s['input_boolean.porch_lamp']?.last_changed};});}
-async function evidence(p,before){await p.waitForFunction(()=>['input_boolean.hall_switch','input_boolean.porch_lamp'].every(id=>document.querySelector('home-assistant')?.hass?.states[id]?.state==='on'));const after=await lamp(p);assert(Date.parse(after.at)>Date.parse(before.at));
-  await historyReadback(await p.context().newPage())(home,after.at);
+async function lamp(p){return p.evaluate(([hall,porch])=>{const s=document.querySelector('home-assistant').hass.states;return {hall:s[hall]?.state,lamp:s[porch]?.state,at:s[porch]?.last_changed};},[hall,porch]);}
+async function evidence(p,before){await p.waitForFunction(ids=>ids.every(id=>document.querySelector('home-assistant')?.hass?.states[id]?.state==='on'),[hall,porch]);const after=await lamp(p);assert(Date.parse(after.at)>Date.parse(before.at));
+  await historyReadback(await p.context().newPage(),porch)(home,after.at);
   const code=await p.evaluate(async()=>{const h=document.querySelector('home-assistant').hass;try{await h.callWS({type:'config/auth/list'});return 'allowed';}catch(e){return e.code;}});assert.equal(code,'unauthorized');return {at:after.at,userList:code};}
 async function controls(browser,at){
   const c=await context(browser);try{
-    const a=await accountPage(c,credential('reader','issuer'),states.reader,false,{role:'reader',email:'homeresident@p0.home.arpa'});assert.equal(a.subject,record.reader.sub);
+    const a=await accountPage(c,credential('reader','issuer'),states.reader,false,{role:'reader',email:roles.reader+'@p0.home.arpa'});assert.equal(a.subject,record.reader.sub);
     const p=await enter(c,'reader',{warm:true});await p.getByText('Hall switch',{exact:true}).first().waitFor();assert.equal((await lamp(p)).at,at);
-    const ex=await context(browser);try{const outsider=await accountPage(ex,credential('outsider','issuer'),states.outsider,true,{role:'outsider',email:'homeexcluded@p0.home.arpa'});assert.equal(outsider.subject,record.outsider.sub);const refused=await enter(ex,'outsider',{warm:true});
+    const ex=await context(browser);try{const outsider=await accountPage(ex,credential('outsider','issuer'),states.outsider,true,{role:'outsider',email:roles.outsider+'@p0.home.arpa'});assert.equal(outsider.subject,record.outsider.sub);const refused=await enter(ex,'outsider',{warm:true});
       assert.equal(await refused.evaluate(async()=>(await fetch('/api/')).status),401);
       const providers=await refused.evaluate(async()=>{const r=await fetch('/auth/providers');const v=await r.json();return [r.status,v.providers.map(p=>p.type)];});assert.deepEqual(providers,[200,[]]);
     }finally{await ex.close();}
@@ -117,9 +124,15 @@ async function controls(browser,at){
   }finally{await c.close();}
 }
 async function run(){let stage='setup';const browser=await launch(home);
-  try{await provision(browser);stage='resident';const c=await context(browser);const p=await enter(c,'reader');await p.getByText('Hall switch',{exact:true}).first().waitFor();const before=await lamp(p);assert.equal(before.hall,'off');assert.equal(before.lamp,'off');
-    stage='trigger';await p.locator('hui-toggle-entity-row').filter({hasText:'Hall switch'}).locator('ha-switch').click();stage='recorder and denial';const e=await evidence(p,before);await c.close();stage='return and sign-outs';const checks=await controls(browser,e.at);
-    console.log(JSON.stringify({journey:'homeassistant-web',mode:'sso',trigger:'input_boolean.hall_switch',result:'input_boolean.porch_lamp',...e,...checks}));
+  try{if(!cast)await provision(browser);stage='resident';const c=await context(browser);const p=await enter(c,'reader');await p.getByText('Hall switch',{exact:true}).first().waitFor();const before=await lamp(p);assert.equal(before.hall,'off');assert.equal(before.lamp,'off');
+    stage='trigger';await p.locator('hui-toggle-entity-row').filter({hasText:'Hall switch'}).locator('ha-switch').click();
+    stage='recorder and denial';let e;
+    if(cast){
+      const independent=await context(browser);try{assert.notEqual(record.owner.id,record.reader.id);e=await evidence(await enter(independent,'owner'),before);}
+      finally{await independent.close();}
+    }else e=await evidence(p,before);
+    await c.close();stage='return and sign-outs';const checks=await controls(browser,e.at);
+    console.log(JSON.stringify({journey:'homeassistant-web',mode:'sso',trigger:hall,result:porch,...e,...checks}));
   }catch(e){console.error('HA SSO failed:',stage,e.name,(e.stack||'').match(/(?:sso|browser|web|history)\.cjs:\d+/)?.[0]||'');process.exitCode=1;}finally{await browser.close();}}
-module.exports={context,enter,provision,lamp,evidence,record,states,member,observe};
+module.exports={context,enter,provision,lamp,evidence,record,states,member,observe,roles,cast,hall,porch};
 if(require.main===module)run().catch(e=>{console.error('HA SSO launch failed:',e.name);process.exitCode=1;});

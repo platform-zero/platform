@@ -21,6 +21,15 @@ def main():
     rosters = p.add_mutually_exclusive_group()
     rosters.add_argument('--full-stack-sso', action='store_true', help='fixed private disposable SSO qualification roster; no peers or site reset')
     rosters.add_argument('--full-stack-sso-mail', action='store_true', help='fixed shared SSO profile with separate draft and local-delivery accounts; no peers or relay')
+    rosters.add_argument('--full-stack-sso-cases', action='store_true', help='disjoint Matrix case actors and a nonstaff Grafana exclusion, with separate local mail and no peers')
+    rosters.add_argument('--full-stack-sso-home', action='store_true', help='fixed shared SSO site with separate Home Assistant Web and phone members and no peers')
+    rosters.add_argument('--full-stack-sso-chore', action='store_true', help='fixed shared SSO site with a separate DoneTick circle lead and no peers')
+    rosters.add_argument('--full-stack-sso-desk', action='store_true', help='fixed shared SSO site with a separate Customer writer and no peers')
+    rosters.add_argument('--full-stack-sso-board', action='store_true', help='shared SSO site with a board project lead, independent operator cases and no peers')
+    rosters.add_argument('--full-stack-sso-operators', action='store_true', help='shared SSO site with independent operator cases and no peers')
+    rosters.add_argument('--full-stack-sso-importer', action='store_true', help='shared SSO site with independent finance importer accounts and no peers')
+    rosters.add_argument('--full-stack-sso-social', action='store_true', help='fixed shared site with disjoint Mastodon browser and phone actors, separate local mail and no peers')
+    rosters.add_argument('--full-stack-sso-files', action='store_true', help='fixed shared-site profile with separate Files, Office and SeaDroid actors')
     rosters.add_argument('--qbittorrent-private-peer', action='store_true', help='fresh disposable peer opt-in only; does not accept the legal notice')
     rosters.add_argument('--erp-native-roster', nargs=1, metavar='RESTRICTED', help='fresh direct ERP Desk visitor, without issuer or mail')
     rosters.add_argument('--erp-roster', nargs=1, metavar='RESTRICTED', help='fresh disposable ERP Desk visitor; requires private verification delivery')
@@ -69,7 +78,7 @@ def main():
     if not terms.strip() or len(terms) > 49152 or re.search(rb'[\x00-\x09\x0b-\x1f\x7f<>]', terms):
         p.error('supply bounded nonempty plain-text notice without HTML')
     terms.decode('utf-8', errors='strict')
-    if a.full_stack_sso or a.full_stack_sso_mail:
+    if a.full_stack_sso or a.full_stack_sso_mail or a.full_stack_sso_cases or a.full_stack_sso_files or a.full_stack_sso_social or a.full_stack_sso_importer or a.full_stack_sso_operators or a.full_stack_sso_board or a.full_stack_sso_desk or a.full_stack_sso_chore or a.full_stack_sso_home:
         if (a.owner_login != 'labowner' or not a.private_owner_mail or terms != b'Disposable browser test site.\n'
                 or a.decline_qbittorrent_notice or a.accept_qbittorrent_notice or not qbt_notice.saved('5.3.1')):
             p.error('full-stack SSO requires labowner, private verification mail, the exact disposable notice and the saved 5.3.1 decision')
@@ -217,6 +226,33 @@ def main():
     if a.full_stack_sso_mail:
         version = 'FULLSSO2'
         mail += 'full-stack=private-sso-disjoint-local-mail-no-peers-v2\n'
+    if a.full_stack_sso_cases:
+        version = 'FULLSSO3'
+        mail += 'full-stack=private-sso-case-actors-local-mail-no-peers-v3\n'
+    if a.full_stack_sso_files:
+        version = 'FULLSSO4'
+        mail += 'full-stack=private-sso-files-case-actors-local-mail-no-peers-v4\n'
+    if a.full_stack_sso_social:
+        version = 'FULLSSO5'
+        mail += 'full-stack=private-sso-social-case-actors-local-mail-no-peers-v5\n'
+    if a.full_stack_sso_importer:
+        version = 'FULLSSO6'
+        mail += 'full-stack=private-sso-importer-case-actors-local-mail-no-peers-v6\n'
+    if a.full_stack_sso_operators:
+        version = 'FULLSSO7'
+        mail += 'full-stack=private-sso-operator-case-actors-local-mail-no-peers-v7\n'
+    if a.full_stack_sso_board:
+        version = 'FULLSSO8'
+        mail += 'full-stack=private-sso-board-project-lead-local-mail-no-peers-v8\n'
+    if a.full_stack_sso_desk:
+        version = 'FULLSSO9'
+        mail += 'full-stack=private-sso-desk-customer-writer-local-mail-no-peers-v9\n'
+    if a.full_stack_sso_chore:
+        version = 'FULLSSO10'
+        mail += 'full-stack=private-sso-chore-circle-lead-local-mail-no-peers-v10\n'
+    if a.full_stack_sso_home:
+        version = 'FULLSSO11'
+        mail += 'full-stack=private-sso-home-case-actors-local-mail-no-peers-v11\n'
     record = f'P0-COMMISSION-{version}\nowner-login={a.owner_login}\nowner-email={a.owner_email}\nqbittorrent={legal}\n{mail}'.encode('ascii') + terms
     if len(record) > 49152:
         p.error('record too large')

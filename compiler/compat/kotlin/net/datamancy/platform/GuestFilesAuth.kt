@@ -26,26 +26,52 @@ internal object GuestFilesAuth {
                 files = p.files + listOf(RuntimeFile(config,"/run/secrets/$config"),
                     RuntimeFile(hook,"/run/secrets/seahub_custom_functions.py"),RuntimeFile(ca,"/run/secrets/$ca"))) }).validate()
     }
-    private fun bindings(fixture: Boolean) = buildJsonObject {
+    // Only the full SSO test graph commissions three independent Files clients. All are
+    // ordinary nonstaff accounts; shares are created by the real users, not here.
+    private val caseActors = mapOf("seafile-writer" to "fileswriter", "office-writer" to "officewriter",
+        "office-reader" to "officereader", "office-outsider" to "officeoutsider",
+        "files-phone-writer" to "phonefileswriter", "files-phone-reader" to "phonefilesreader",
+        "files-phone-outsider" to "phonefilesoutsider")
+    private fun bindings(fixture: Boolean, full: Boolean = false) = buildJsonObject {
         put("secret",secret)
         putJsonObject("subjects") {
             put(GuestIdentitySiteInputs.OWNER_SUBJECT,"{{p0:policy:owner-email}}")
             if (fixture) for (r in listOf("reader","outsider")) put("{{p0:uuid:seafile-$r-sub}}","{{p0:policy:seafile-$r}}@p0.home.arpa")
+            if (full) for (key in caseActors.keys) put("{{p0:uuid:$key-sub}}", "{{p0:policy:$key}}@p0.home.arpa")
         }
     }.toString()+"\n"
-    fun inputs(files: Map<String,String>): Map<String,String> {
+    fun inputs(files: Map<String,String>, full: Boolean = false): Map<String,String> {
         require(files.getValue("seafile-app.env").lineSequence().any { it.startsWith("PYTHONPATH=") && it.endsWith(":/run/secrets") }) { "Seahub custom OAuth module is not on the pinned path" }
         val settings = "seafile-seahub-settings.py"
-        return files + mapOf(settings to files.getValue(settings) + "\nENABLE_CUSTOM_OAUTH=True\nOAUTH_CREATE_UNKNOWN_USER=False\nCLIENT_SSO_VIA_LOCAL_BROWSER=True\nLOGIN_URL='/oauth/login/'\n" +
+        val programs = mapOf("seafile-users.py" to files.getValue("seafile-users.py"),
+            hook to requireNotNull(javaClass.getResource("/runtime/$hook")).readText()).mapValues { (_, script) ->
+            val marker = "\nDISJOINT_FILES = False\n"; require(script.split(marker).size == 2)
+            if (full) script.replace(marker,"\nDISJOINT_FILES = True\n") else script
+        }
+        return files + programs + mapOf(settings to files.getValue(settings) + "\nENABLE_CUSTOM_OAUTH=True\nOAUTH_CREATE_UNKNOWN_USER=False\nCLIENT_SSO_VIA_LOCAL_BROWSER=True\nLOGIN_URL='/oauth/login/'\n" +
             "AUTHENTICATION_BACKENDS=['seahub.oauth.backends.OauthRemoteUserBackend']\nMIDDLEWARE=['seahub_custom_functions.private_client_sso_logs']+list(MIDDLEWARE)\n",
-            config to bindings(false), hook to requireNotNull(javaClass.getResource("/runtime/$hook")).readText())
+            config to bindings(false))
     }
-    fun roster(delivery: Map<String,String>, files: Map<String,String>): Map<String,String> {
+    fun roster(delivery: Map<String,String>, files: Map<String,String>, full: Boolean = false): Map<String,String> {
         val people = listOf("reader","outsider").map { r ->
             val key = "seafile-$r"
             GuestRosterPrincipal(key,"file$r","$key-issuer","$key-mailbox",null)
         }
-        return withConsoleVerification(guestRosterTemplates(delivery,clientId,people)) +
-            GuestSeafileRoster.native(files) + (config to bindings(true))
+        val additional = if (!full) emptyList() else caseActors.keys.map { key ->
+            GuestRosterPrincipal(key,key.replace("-", ""),"$key-issuer","$key-mailbox",null)
+        }
+        val original = GuestSeafileRoster.native(files)
+        val native = if (!full) original else {
+            val name="seafile-users.json"; val base=Json.parseToJsonElement(original.getValue(name)).jsonObject
+            mapOf(name to buildJsonObject {
+                for ((k,v) in base) if (k!="schema") put(k,v)
+                put("schema","p0-seafile-case-actors-v1")
+                for (key in caseActors.keys) putJsonObject(key) {
+                    put("email","{{p0:policy:$key}}@p0.home.arpa"); put("password","{{p0:hex:$key-native}}")
+                }
+            }.toString()+"\n")
+        }
+        return withConsoleVerification(guestRosterTemplates(delivery,clientId,people + additional)) + native +
+            (config to bindings(true,full))
     }
 }

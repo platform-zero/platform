@@ -4,18 +4,25 @@
 const fs = require('node:fs');
 const {execFileSync} = require('node:child_process');
 const {randomBytes} = require('node:crypto');
-const bcrypt = require('/app/node_modules/bcrypt');
-const knex = require('/app/node_modules/knex');
+const PROJECT_LEAD = false;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const issuer = 'https://auth.p0.home.arpa/realms/p0v3';
-async function main(){
- const bindings=JSON.parse(fs.readFileSync('/run/secrets/planka-oidc-subjects.json','utf8'));
+function validate(bindings){
  const {owner,people}=bindings;
- if(!owner || !uuid.test(owner.subject) || !/^[a-z0-9][a-z0-9._+-]*@p0\.invalid$/.test(owner.email) ||
-    !Array.isArray(people) || ![0,3].includes(people.length) ||
-    people.some(p=>!uuid.test(p.subject)||!/^board(?:editor|viewer|outsider)$/.test(p.username)) ||
+ const fields=(v,keys)=>v && typeof v==='object' && !Array.isArray(v) && Object.keys(v).sort().join(',')===keys;
+ const names=['boardeditor','boardviewer','boardoutsider']; if(PROJECT_LEAD) names.push('boardlead');
+ if(!fields(bindings,'owner,people') || !fields(owner,'email,subject') || typeof owner.subject!=='string' || !uuid.test(owner.subject) ||
+    typeof owner.email!=='string' || !/^[a-z0-9][a-z0-9._+-]*@p0\.invalid$/.test(owner.email) ||
+    !Array.isArray(people) || !(people.length===names.length || (!PROJECT_LEAD && people.length===0)) ||
+    people.some(p=>!fields(p,'subject,username') || typeof p.subject!=='string' || !uuid.test(p.subject) || !names.includes(p.username) || owner.email===p.username+'@p0.invalid') ||
     new Set([owner.subject,...people.map(p=>p.subject)]).size!==people.length+1 ||
     new Set(people.map(p=>p.username)).size!==people.length) throw Error('commissioned board roster invalid');
+ return {owner,people:people.map(p=>({...p,role:PROJECT_LEAD && p.username==='boardlead'?'projectOwner':'boardUser'}))};
+}
+async function main(){
+ const {owner,people}=validate(JSON.parse(fs.readFileSync('/run/secrets/planka-oidc-subjects.json','utf8')));
+ const bcrypt = require('/app/node_modules/bcrypt');
+ const knex = require('/app/node_modules/knex');
  execFileSync('/usr/local/bin/node',['db/init.js'],{cwd:'/app',stdio:'inherit'});
  const config=require('/app/db/knexfile');
  const target=new URL(config.connection.connectionString);
@@ -36,14 +43,16 @@ async function main(){
      tbl.text('role').notNullable();tbl.primary(['issuer','subject']);
    });
    await t('p0_board_subject').insert({issuer,subject:owner.subject,user_id:admin.id,role:'admin'});
-   for(const {subject,username} of people){
+   for(const {subject,username,role:expectedRole} of people){
      const password=await bcrypt.hash(randomBytes(32).toString('hex'),10);
      const [{id,role}]=await accounts.clone().insert({email:username+'@p0.invalid',username,name:username,
-       password,role:'boardUser',is_deactivated:false,created_at:new Date(),
+       password,role:expectedRole,is_deactivated:false,created_at:new Date(),
        subscribe_to_own_cards:false,subscribe_to_card_when_commenting:true,turn_off_recent_card_highlighting:false,
        enable_favorites_by_default:true,default_editor_mode:'wysiwyg',default_home_view:'groupedProjects',default_projects_order:'byDefault'}).returning(['id','role']);
+     if(role!==expectedRole) throw Error('unexpected board role');
      await t('p0_board_subject').insert({issuer,subject,user_id:id,role});
    }
  });}finally{await db.destroy();}
 }
-main().catch(()=>{console.error('Commissioned board roster setup failed');process.exitCode=1;});
+module.exports={validate};
+if(require.main===module) main().catch(()=>{console.error('Commissioned board roster setup failed');process.exitCode=1;});

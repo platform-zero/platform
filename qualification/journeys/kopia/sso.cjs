@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {writeFileSync}=require('node:fs'), {join}=require('node:path');
 const {launch,credential}=require('../seafile/browser.cjs');
 const {login,deniedNavigation}=require('../prometheus/gateway.cjs');
-const {accountPage,logout}=require('../keycloak/web.cjs');
+const {accountPage,logout,operatorProfile}=require('../keycloak/web.cjs');
 const host='https://kopia.p0.home.arpa', auth='https://auth.p0.home.arpa', gateway='https://keycloak-auth.p0.home.arpa';
 let stage='browser';
 async function receipt(p){const r=await p.goto(host+'/receipt');assert.equal(r.status(),200);return r.json();}
@@ -17,7 +17,7 @@ async function run(){const b=await launch(host);try{
  assert.equal(pending.status,'pending');assert.match(pending.verification,/^[a-f0-9]{32}$/);
  const c=await b.newContext({viewport:{width:1450,height:950},serviceWorkers:'block'});
  await c.route('**/*',r=>[host,auth,gateway].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
- stage='issuer-only return';const a=await accountPage(c,credential('owner','issuer'),enrolled,false);
+ stage='issuer-only return';const id=credential('owner','issuer');const a=await accountPage(c,id,enrolled,false,operatorProfile('backup',id));
  const q=await c.newPage();let callback=0,posts=0,pkce=false;
  q.on('response',r=>{const u=new URL(r.url());if(u.origin===gateway&&u.pathname==='/oauth2/callback'&&u.searchParams.has('code'))callback=r.status();});
  q.on('request',r=>{const u=new URL(r.url());if(u.origin===auth&&u.pathname.endsWith('/openid-connect/auth')){const s=u.searchParams;pkce||=s.get('client_id')==='p0v3-edge'&&s.get('code_challenge_method')==='S256'&&s.get('redirect_uri')===gateway+'/oauth2/callback';}if(u.origin===auth&&r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password'))posts++;});

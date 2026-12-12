@@ -10,10 +10,13 @@ internal object GuestMasRoster {
         fs.any { it.id == "private-element" && it.revision == 2 } &&
         fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
 
-    fun templates(delivery: Map<String,String>, baseMas: String, elementChat: Boolean = false, consoleReturn: Boolean = false): Map<String,String> {
+    fun templates(delivery: Map<String,String>, baseMas: String, elementChat: Boolean = false, consoleReturn: Boolean = false, disjointCases: Boolean = false): Map<String,String> {
         val roles = listOf("member-a", "member-b", "nonmember")
         val name = if (elementChat) "element" else "mas"
-        val principals = roles.map { role -> val key = "$name-$role"
+        require(!disjointCases || (elementChat && consoleReturn))
+        val prefixes = if (disjointCases) listOf(name,"chat-phone","call-web","call-phone") else listOf(name)
+        val keys = prefixes.flatMap { prefix -> roles.map { role -> "$prefix-$role" } }
+        val principals = keys.map { key ->
             GuestRosterPrincipal(key, key.replace("-", ""), "$key-issuer", "$key-mailbox", null) }
         require(!consoleReturn || elementChat)
         val base = guestRosterTemplates(delivery, "matrix-mas", principals)
@@ -30,14 +33,14 @@ internal object GuestMasRoster {
         val empty = "registration:\n      allowed_usernames:\n        literals: []"
         require(baseMas.split(empty).size == 2)
         // Element's nonmember is denied by the room, not by registration.
-        val allowed = if (elementChat) roles else roles.take(2)
-        val names = allowed.joinToString(", ") { "'{{p0:policy:$name-$it}}'" }
+        val allowed = if (elementChat) keys else keys.take(2)
+        val names = allowed.joinToString(", ") { "'{{p0:policy:$it}}'" }
         val prefer = "template: '{{ user.preferred_username }}'"
         require(baseMas.split(prefer).size == 2 && "on_conflict: fail" in baseMas)
         // The validated upstream provider fixes the issuer. A different sub with a
         // recycled username/email must not obtain either allowed Matrix localpart.
         val bySub = allowed.joinToString("") {
-            "\"{{p0:policy:$name-$it}}\" if user.sub == \"{{p0:uuid:$name-$it-sub}}\" else "
+            "\"{{p0:policy:$it}}\" if user.sub == \"{{p0:uuid:$it-sub}}\" else "
         }
         val linked = "template: '{{ $bySub\"mas_not_enrolled\" }}'"
         val scopedRealm = if (!consoleReturn) realm else {

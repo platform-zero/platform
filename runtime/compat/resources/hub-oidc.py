@@ -127,11 +127,16 @@ def log_request(handler):
     hub_log_request(handler)
 
 
+SEPARATE_NOTEBOOK = False
+
+
 def configure_oidc(c, settings):
     binding=settings['hubOidc']; people=binding['subjects']
-    if (set(people) != {'alice','bob','outsider'} or len(set(people.values()))!=3
+    servers={'alice','bob'} | ({'notelab'} if SEPARATE_NOTEBOOK else set())
+    approved=servers | {'outsider'} | ({'notevisitor'} if SEPARATE_NOTEBOOK else set())
+    if (set(people) != approved or len(set(people.values()))!=len(approved)
         or not all(SUB.fullmatch(s) for s in people.values()) or not re.fullmatch('[a-f0-9]{64}',binding['secret'])
-        or settings['passwords'] or set(settings['servers'])!={'alice','bob'}):
+        or settings['passwords'] or set(settings['servers'])!=servers):
         raise ValueError('invalid commissioned Hub OIDC binding')
     HubOidcAuthenticator.subjects={s:n for n,s in people.items()}
     HubOidcAuthenticator.client_secret=binding['secret']

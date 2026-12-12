@@ -27,13 +27,16 @@ async function enter(p,role){
   } finally {p.off('request',watch);}
 }
 async function actor(browser,role){
-  const state={}; const cold=await login(browser,app+'/login',role,false,state);const id=await enter(cold,role);
+  const state={},separate=process.env.PW_CASE_ROSTER==='chore-circle-lead';
+  if(separate&&role==='owner')assert.equal(credential(role,'issuer').user,'tasklead');
+  const cold=await login(browser,app+'/login',role,false,state);const id=await enter(cold,role);
   if(role!=='owner')return cold;
   // A genuine fresh context has no app storage or gateway cookie. Warm the
   // issuer using a different client, then require the same DoneTick account.
   await cold.context().close();const c=await browser.newContext({serviceWorkers:'block',viewport:{width:1500,height:960}});
   await c.route('**/*',r=>[app,auth,gate].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
-  const account=await accountPage(c,credential(role,'issuer'),state,false);
+  const account=await accountPage(c,credential(role,'issuer'),state,false,
+    separate ? {role,email:'tasklead@p0.home.arpa'} : undefined);
   assert(!(await c.cookies(app)).some(x=>['_p0v3_edge','refresh_token'].includes(x.name)));
   const p=await c.newPage();p.setDefaultTimeout(20000);let gateReturn=false;
   p.on('response',r=>{const u=new URL(r.url());if(u.origin===gate&&u.pathname==='/oauth2/callback'&&[302,303].includes(r.status()))gateReturn=true;});

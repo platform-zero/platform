@@ -38,14 +38,21 @@ internal object GuestHomeAuth {
             } }).validate()
     }
 
-    fun subjectFile(resident: Boolean) = buildJsonObject {
+    private val cases = listOf("web", "phone")
+    private val members = cases.flatMap { case -> listOf("$case-resident", "$case-observer") }
+    fun subjectFile(resident: Boolean, separate: Boolean = false) = buildJsonObject {
         put("owner", GuestIdentitySiteInputs.OWNER_SUBJECT)
-        if (resident) put("resident", "{{p0:uuid:home-resident-sub}}")
+        if (resident) for (role in if (separate) members else listOf("resident")) put(role, "{{p0:uuid:home-$role-sub}}")
     }.toString() + "\n"
 
-    fun inputs(original: Map<String, String>): Map<String, String> {
-        val name = "homeassistant-configuration.yaml"; val yaml = original.getValue(name)
-        require(yaml.startsWith("homeassistant:\n") && "auth_providers:" !in yaml && "auth_oidc:" !in yaml)
+    fun inputs(original: Map<String, String>, separate: Boolean = false): Map<String, String> {
+        val name = "homeassistant-configuration.yaml"; val raw = original.getValue(name)
+        require(raw.startsWith("homeassistant:\n") && "auth_providers:" !in raw && "auth_oidc:" !in raw)
+        val yaml = if (!separate) raw else {
+            require(raw.split("\ninput_boolean:\n").size == 2 && "\nlovelace:" !in raw)
+            raw.replace("\ninput_boolean:\n", "\n") + requireNotNull(javaClass.getResourceAsStream(
+                "/fragments/v3/homeassistant/r1/full-cases.yaml")).bufferedReader().use { it.readText() }
+        }
         return original + mapOf(subjects to subjectFile(false), name to yaml.replaceFirst("homeassistant:\n", "homeassistant:\n  auth_providers: []\n  external_url: '$origin'\n") + """
             auth_oidc:
               client_id: $clientId
@@ -66,18 +73,20 @@ internal object GuestHomeAuth {
         """.trimIndent() + "\n")
     }
 
-    fun roster(delivery: Map<String,String>): Map<String,String> {
-        val people = listOf("resident", "excluded").map { role -> val field = "home-$role"
-            GuestRosterPrincipal(field, "home$role", "$field-issuer", "$field-mailbox", null) }
+    fun roster(delivery: Map<String,String>, separate: Boolean = false): Map<String,String> {
+        val roles = if (separate) members + cases.map { "$it-excluded" } else listOf("resident", "excluded")
+        val people = roles.map { role -> val field = "home-$role"
+            GuestRosterPrincipal(field, field.replace("-", ""), "$field-issuer", "$field-mailbox", null) }
         val base = withConsoleVerification(guestRosterTemplates(delivery, clientId, people)); val key = "identity-realm.json"
         val realm = Json.parseToJsonElement(base.getValue(key)).jsonObject; val users = realm.getValue("users").jsonArray
         val self = buildJsonObject { putJsonArray("account") { add("view-profile") } }
-        val names = people.map { JsonPrimitive("{{p0:policy:${it.field}}}") }.toSet()
+        val consoleFields = if (separate) setOf("home-web-resident", "home-web-excluded") else people.map { it.field }.toSet()
+        val names = consoleFields.map { JsonPrimitive("{{p0:policy:$it}}") }.toSet()
         require(users.count { it.jsonObject["username"] in names } == names.size)
         return base + mapOf(key to JsonObject(realm + ("users" to JsonArray(users.map { u ->
             if (u.jsonObject["username"] !in names) u else {
                 require("clientRoles" !in u.jsonObject); JsonObject(u.jsonObject + ("clientRoles" to self))
             }
-        }))).toString(), subjects to subjectFile(true))
+        }))).toString(), subjects to subjectFile(true, separate))
     }
 }

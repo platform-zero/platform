@@ -1,7 +1,7 @@
 'use strict';
 const {createRequire}=require('node:module'),path=require('node:path'),assert=require('node:assert/strict');
 const {chromium}=createRequire(require.resolve('../seafile/package.json'))('playwright-core');
-const {login:elementLogin,create,invite,accept,denied,fresh}=require('../element/client.cjs');
+const {login:elementLogin,create,invite,accept,denied,fresh,mxid}=require('../element/client.cjs');
 const login=(b,role)=>elementLogin(b,role,{direct:process.env.PW_LIVEKIT_MODE==='direct'});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function launch(actor){const port=Number(process.env.PW_WEB_PORT);assert(port>0 && port<65536);
@@ -68,16 +68,16 @@ async function media(p,actor){const end=Date.now()+45000;let last,samples=0,prev
 // Use the visitor's own SDK within its signed-in tab. No member session, OpenID assertion,
 // device key or grant is transferred to the driver. Never consume an unexpected success.
 async function callDenial(visitor,room){
-  const result=await visitor.evaluate(async room=>{
+  const result=await visitor.evaluate(async ([room,expected])=>{
     if(location.origin!=='https://chat.p0.home.arpa')throw Error('unexpected Element origin');
     const client=window.mxMatrixClientPeg?.get();
-    if(client?.getUserId()!=='@chatvisitor:matrix.p0.home.arpa'||!client.getDeviceId())throw Error('missing ordinary visitor session');
+    if(client?.getUserId()!==expected||!client.getDeviceId())throw Error('missing ordinary visitor session');
     const response=await fetch('https://matrix-rtc.p0.home.arpa/livekit/jwt/sfu/get',{
       method:'POST',redirect:'error',credentials:'omit',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({room,device_id:client.getDeviceId(),openid_token:await client.getOpenIdToken()})});
     if(response.status!==403){await response.body?.cancel();return {status:response.status};}
     const {errcode}=await response.json();return {status:403,forbidden:errcode==='M_FORBIDDEN'};
-  },room);
+  },[room,mxid('nonmember')]);
   console.log('Nonmember SFU admission',result.status);assert.deepEqual(result,{status:403,forbidden:true});return result.status;
 }
 async function main(){const browsers=[];try{const ba=await launch('alice');browsers.push(ba);const bb=await launch('bob');browsers.push(bb);

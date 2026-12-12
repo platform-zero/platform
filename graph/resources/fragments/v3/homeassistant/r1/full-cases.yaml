@@ -1,0 +1,25 @@
+# Full-stack disposable baseline: source entities only, no scored transitions.
+# Analytics is never enabled and no onboarding account/session is exported.
+input_boolean:
+  web_hall_switch:
+    name: Hall switch
+  web_porch_lamp:
+    name: Porch lamp
+  phone_hall_switch:
+    name: Hall switch
+  phone_porch_lamp:
+    name: Porch lamp
+lovelace:
+  dashboards:
+    web-controls:
+      mode: yaml
+      filename: web-controls.json
+      title: Web house controls
+      require_admin: false
+      show_in_sidebar: true
+    phone-controls:
+      mode: yaml
+      filename: phone-controls.json
+      title: Phone house controls
+      require_admin: false
+      show_in_sidebar: true

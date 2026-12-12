@@ -24,6 +24,10 @@ async function run(){const b=await launch(origin);try{
   };
   await logoff(fresh);assert((await oc.cookies(account)).some(x=>x.name==='KEYCLOAK_SESSION'));
   const warm=await login(b,'owner',{context:oc,warm:true});
+  const landing=new URL(warm.url());
+  assert.equal(landing.origin,origin);assert(landing.pathname.startsWith('/SOGo/so/groupwriter/'));
+  // Reuse only the stock mailbox path, never the OAuth query or UI hash.
+  landing.search='';landing.hash='';
   const read=async p=>{
     assert.equal(new URL(p.url()).origin,origin);
     await p.getByText('Drafts',{exact:true}).first().click();
@@ -33,9 +37,22 @@ async function run(){const b=await launch(origin);try{
     execFileSync('python3',['-B',path.join(__dirname,'check_message.py'),reopened,subj,to,body,file,sha256]);
   };
   await read(warm);
-  stage='separate issuer and SOGo sign-outs';const consolePage=await oc.newPage();await consolePage.goto(account);await require('../keycloak/web.cjs').logout(consolePage);
-  stage='draft still available after issuer logout';const independent=await oc.newPage();independent.setDefaultTimeout(30000);
-  await independent.goto(origin+'/SOGo/so/groupwriter/Mail/view');await read(independent);
+  const nativeCookies=async()=> (await oc.cookies(origin+'/SOGo/')).filter(x=>x.httpOnly&&x.path==='/SOGo/');
+  const session=await nativeCookies();assert(session.length>0);
+  stage='separate issuer and SOGo sign-outs';const issuerUI=require('../keycloak/web.cjs');
+  if(process.env.PW_SHARED_ISSUER_LOGOUT==='1')await issuerUI.clientLogout(oc,'sogo-web');
+  else{const consolePage=await oc.newPage();await consolePage.goto(account);await issuerUI.logout(consolePage);}
+  stage='native session after issuer logout';
+  const after=await nativeCookies();
+  assert(after.length===session.length&&session.every(c=>after.some(a=>a.name===c.name&&a.value===c.value)),
+    'issuer logout changed the original native session');
+  stage='mailbox landing after issuer logout';const independent=await oc.newPage();independent.setDefaultTimeout(30000);
+  if(process.env.PW_SHARED_ISSUER_LOGOUT==='1'){
+    const response=await independent.goto(landing.href);assert(response?.ok());
+    const destination=new URL(independent.url());assert.equal(destination.origin,origin);
+    assert(destination.pathname.startsWith('/SOGo/so/groupwriter/'));
+  }else await independent.goto(origin+'/SOGo/so/groupwriter/Mail/view');
+  stage='draft still available after issuer logout';await read(independent);
   stage='native logoff';await logoff(independent);
   stage='fresh issuer challenge';const next=await oc.newPage();await next.goto(origin+'/p0/groupware/sign-in');
   await next.locator('#password').waitFor();assert.equal(new URL(next.url()).origin,'https://auth.p0.home.arpa');
@@ -43,4 +60,4 @@ async function run(){const b=await launch(origin);try{
  }
  console.log(JSON.stringify({journey:'sogo-private-draft',subject:subj,bytes:bytes.length,sha256,denied,oidc}));
  }finally{await b.close();}}
-run().catch(e=>{console.error('SOGo failed:',stage,e.name,String(e.stack).match(/(?:web|mail-ui|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+run().catch(e=>{console.error('SOGo failed:',stage,e.name,String(e.stack).match(/(?:web|mail-ui|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('sogo',stage);});

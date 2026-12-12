@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from pair import FixtureConflict
+from pair import CaseFailure, FixtureConflict
 from shared_vm import Session, expected_handoff, verify_private_lan
 
 
@@ -56,6 +56,19 @@ class WireTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'^guest fixture failed before handoff$'):
                 with self.session.handoff(0,'sogo-sso'): self.fail('invalid dispatch')
             self.assertEqual(list(self.private.iterdir()),[])
+
+    def test_ha_preoffer_steps_are_case_specific(self):
+        self.guest.sendall(b'FULL-CASE 0\nP0-OBSERVER-STARTED\nFULL-END 0 ha-subject-store\n')
+        with self.assertRaises(CaseFailure) as caught:
+            with self.session.handoff(0,'homeassistant-sso'): self.fail('invalid dispatch')
+        self.assertEqual(caught.exception.args,('fixture-handoff','ha-subject-store'))
+        self.assertEqual(list(self.private.iterdir()),[])
+        for suite, prefix, marker in [('sogo-sso',b'',b'ha-subject-store'),
+                ('homeassistant-sso',b'FAILED line 1\n',b'ha-image'),
+                ('homeassistant-sso',b'',b'ha-not-in-vocabulary')]:
+            self.guest.sendall(b'FULL-CASE 0\n'+prefix+b'FULL-END 0 '+marker+b'\n')
+            with self.assertRaisesRegex(RuntimeError,'^guest fixture failed before handoff$'):
+                with self.session.handoff(0,suite): self.fail('invalid dispatch')
 
     def offer(self, suite, trailer):
         self.guest.sendall(b'FULL-CASE 0\n' + b''.join(

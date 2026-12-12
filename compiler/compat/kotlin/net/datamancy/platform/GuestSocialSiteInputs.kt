@@ -23,7 +23,7 @@ internal object GuestSocialSiteInputs {
         }
     }
 
-    fun forSelection(fragments: List<GraphFragment>, generated: Boolean = false): Map<String, String> {
+    fun forSelection(fragments: List<GraphFragment>, generated: Boolean = false, full: Boolean = false): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
         return buildMap {
             for (fragment in fragments.sortedBy { it.product }) {
@@ -55,7 +55,7 @@ internal object GuestSocialSiteInputs {
                     require(source.split(transaction).size == 2)
                     files + (init to source.replace(transaction, transaction + "    Setting.wrapstodon = false\n"))
                 } else files
-                val active = if (GuestSocialAuth.wired(fragment)) GuestSocialAuth.inputs(base) else base
+                val active = if (GuestSocialAuth.wired(fragment)) GuestSocialAuth.inputs(base, full) else base
                 for ((name, template) in active) {
                     require(fragment.inputs.singleOrNull { it.name == name }?.owner == fragment.product &&
                         fragment.templates.none { it.output == name } && !name.endsWith(".pem")) {

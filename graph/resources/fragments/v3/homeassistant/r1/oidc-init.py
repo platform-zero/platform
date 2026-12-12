@@ -14,15 +14,19 @@ ISSUER = 'https://auth.p0.home.arpa/realms/p0v3'
 PACKAGE = Path('/opt/p0/homeassistant/auth_oidc')
 CONFIG = Path('/config')
 INPUTS = Path('/run/secrets')
+CASES = ('web', 'phone')
+BASE_ROLES = [('owner', 'House owner', 'system-admin'), ('resident', 'House resident', 'system-users')]
+CASE_ROLES = [(f'{case}-{role}', f'House {case} {role}', 'system-users')
+              for case in CASES for role in ('resident', 'observer')]
+FULL = {'owner', *(r for r, _, _ in CASE_ROLES)}
 
 
 def identities(roster):
-    if type(roster) is not dict or set(roster) not in ({'owner'}, {'owner', 'resident'}):
+    if type(roster) is not dict or set(roster) not in ({'owner'}, {'owner', 'resident'}, FULL):
         raise ValueError('unexpected Home Assistant enrollment')
     if len(set(roster.values())) != len(roster):
         raise ValueError('roles must have distinct issuer subjects')
-    for role, name, group in [('owner', 'House owner', 'system-admin'),
-                              ('resident', 'House resident', 'system-users')]:
+    for role, name, group in BASE_ROLES + CASE_ROLES:
         if role not in roster:
             continue
         sub = roster[role]
@@ -31,7 +35,24 @@ def identities(roster):
         yield role, name, group, hashlib.sha256(f'{ISSUER}.{sub}'.encode('ascii')).hexdigest()
 
 
-async def commission(directory, people):
+def fixture_documents():
+    automations, dashboards = [], {}
+    for case in CASES:
+        hall = f'input_boolean.{case}_hall_switch'
+        lamp = f'input_boolean.{case}_porch_lamp'
+        automations.append({'id': f'{case}_porch_rule', 'alias': f'{case.title()} porch lamp rule',
+                            'triggers': [{'trigger': 'state', 'entity_id': hall, 'from': 'off', 'to': 'on'}],
+                            'actions': [{
+                                'action': 'input_boolean.turn_on',
+                                'target': {'entity_id': lamp},
+                            }],
+                            'mode': 'single'})
+        dashboards[f'{case}-controls.json'] = {'views': [{'title': 'Hall', 'path': 'hall', 'cards': [
+            {'type': 'entities', 'title': 'House controls', 'show_header_toggle': False, 'entities': [hall, lamp]}]}]}
+    return {'automations.yaml': automations, **dashboards}
+
+
+async def commission(directory, people, full=False):
     from homeassistant.auth import auth_manager_from_config, models
     from homeassistant.config_entries import ConfigEntries
     from homeassistant.core import HomeAssistant
@@ -60,6 +81,18 @@ async def commission(directory, people):
         await hass.auth.async_link_user(user, cred)
         if user.credentials != [cred] or cred.is_new or user.refresh_tokens:
             raise RuntimeError('subject credential was not linked')
+    if full:
+        # Appliance-only commissioning, not the client-side scored switch or
+        # a login. The Core setup has a fixed local configuration and no demo
+        # integrations, analytics consent, account sessions, or recorder rows.
+        from homeassistant.components.onboarding import OnboardingStorage, STORAGE_KEY, STORAGE_VERSION
+        from homeassistant.components.onboarding.const import STEPS
+        if STORAGE_VERSION != 4 or set(STEPS) != {'user', 'core_config', 'analytics', 'integration'}:
+            raise RuntimeError('unreviewed Home Assistant onboarding schema')
+        store = OnboardingStorage(hass, STORAGE_VERSION, STORAGE_KEY, private=True)
+        if await store.async_load() is not None:
+            raise RuntimeError('existing onboarding store retained')
+        await store.async_save({'done': list(STEPS)})
     await hass.async_stop()
 
 
@@ -72,19 +105,26 @@ def main():
         raise RuntimeError('unreviewed OIDC provider version')
     if CONFIG.is_symlink() or any(CONFIG.iterdir()):
         raise RuntimeError('Home Assistant OIDC commissioning requires a new empty volume')
-    people = tuple(identities(json.loads((INPUTS / 'subjects.json').read_bytes())))
+    roster = json.loads((INPUTS / 'subjects.json').read_bytes())
+    people = tuple(identities(roster))
+    full = set(roster) == FULL
+    yaml = (INPUTS / 'configuration.yaml').read_bytes()
+    if full != (b'\n    phone-controls:\n' in yaml and b'\n    web-controls:\n' in yaml):
+        raise RuntimeError('Home Assistant case roster and baseline differ')
     # Exclusive creation also consumes this one-shot intent on partial failure.
     components = CONFIG / 'custom_components'
     components.mkdir(mode=0o700)
     (components / 'auth_oidc').symlink_to(PACKAGE, target_is_directory=True)
     from homeassistant import runner
-    asyncio.run(commission(CONFIG, people), loop_factory=runner.create_event_loop)
+    asyncio.run(commission(CONFIG, people, full), loop_factory=runner.create_event_loop)
     if not (CONFIG / '.storage' / 'auth').is_file():
         raise RuntimeError('Home Assistant did not persist the commissioned auth store')
-    with (CONFIG / 'automations.yaml').open('xb') as f:
-        f.write(b'[]\n')
+    for name, document in (fixture_documents() if full else {'automations.yaml': []}).items():
+        with (CONFIG / name).open('x', encoding='utf-8') as f:
+            json.dump(document, f)
+            f.write('\n')
     with (CONFIG / 'configuration.yaml').open('xb') as f:
-        f.write((INPUTS / 'configuration.yaml').read_bytes())
+        f.write(yaml)
 
 
 if __name__ == '__main__':

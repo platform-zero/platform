@@ -354,7 +354,7 @@ internal object CanonicalGuestCompiler {
                 for ((name,text) in GuestSeafileRoster.native(contents)) Files.writeString(files.resolve(name),text)
             }
             val choreRoles = listOf("assignee" to "donetick-outsider-signup.json", "visitor" to "donetick-app-nonmember-signup.json")
-            fun choreSignups(): Map<String,String> {
+            fun choreSignups(separateLead: Boolean = false): Map<String,String> {
                 val owner = contents.getValue("donetick-owner-signup.json")
                 val env = "donetick-actor-enroll.env"
                 return choreRoles.associate { (role, file) ->
@@ -363,7 +363,8 @@ internal object CanonicalGuestCompiler {
                         .replace("{{p0:policy:owner-email}}", "{{p0:policy:chore-$role}}@p0.home.arpa")
                         .replace("{{p0:hex:donetick-owner}}", "{{p0:hex:chore-$role-native}}")
                         .replace(GuestIdentitySiteInputs.OWNER_SUBJECT, "{{p0:uuid:chore-$role-sub}}")
-                } + (env to (contents.getValue(env) + "P0_CHORE_ROSTER=three-private-circles-v1\n"))
+                } + (env to (contents.getValue(env) + "P0_CHORE_ROSTER=" +
+                    (if (separateLead) "four-private-circles-v1" else "three-private-circles-v1") + "\n"))
             }
             if (nativeFinance) {
                 val dir = Files.createDirectory(stage.resolve("site-finance-native-templates"))
@@ -390,11 +391,11 @@ internal object CanonicalGuestCompiler {
                 }
                 if (selected.disposableBoardRoster) {
                     val team = Files.createDirectory(stage.resolve("site-board-sso-templates"))
-                    for ((name, text) in GuestBoardAuth.roster(delivery)) Files.writeString(team.resolve(name), text)
+                    for ((name, text) in GuestBoardAuth.roster(delivery, selected.fullStack)) Files.writeString(team.resolve(name), text)
                 }
                 if (selected.disposableSocialRoster) {
                     val team = Files.createDirectory(stage.resolve("site-social-sso-templates"))
-                    for ((name, text) in GuestSocialAuth.roster(delivery)) {
+                    for ((name, text) in GuestSocialAuth.roster(delivery, selected.fullStack)) {
                         require(name in contents); Files.writeString(team.resolve(name), text)
                     }
                 }
@@ -406,7 +407,7 @@ internal object CanonicalGuestCompiler {
                 }
                 if (selected.disposableHomeRoster) {
                     val team = Files.createDirectory(stage.resolve("site-home-sso-templates"))
-                    for ((name, text) in GuestHomeAuth.roster(delivery)) {
+                    for ((name, text) in GuestHomeAuth.roster(delivery, selected.fullStack)) {
                         require(name in contents); Files.writeString(team.resolve(name), text)
                     }
                 }
@@ -431,16 +432,19 @@ internal object CanonicalGuestCompiler {
                 }
                 if (selected.disposableChoreRoster) {
                     val dir = Files.createDirectory(stage.resolve("site-chore-templates"))
-                    val people = choreRoles.map { (role, _) -> val field = "chore-$role"
+                    val roles = choreRoles.map { it.first } + listOfNotNull("lead".takeIf { selected.fullStack })
+                    val people = roles.map { role -> val field = "chore-$role"
                         GuestRosterPrincipal(field, "chore$role", "$field-issuer", "$field-mailbox", "/users") }
-                    for ((name, text) in guestRosterTemplates(delivery, "p0v3-edge", people) + choreSignups()) {
+                    val shared = guestRosterTemplates(delivery, "p0v3-edge", people)
+                    val roster = if (selected.fullStack) GuestChoreAuth.leadConsole(shared) else shared
+                    for ((name, text) in roster + choreSignups(selected.fullStack)) {
                         require(name in contents); Files.writeString(dir.resolve(name), text)
                     }
                 }
                 if (selected.disposableFinanceRoster) {
                     val dir = Files.createDirectory(stage.resolve("site-finance-templates"))
                     val peer = GuestRosterPrincipal("finance-peer", "financepeer", "finance-peer-issuer", "finance-peer-mailbox", "/users")
-                    val finance = if (auth?.mode == GuestAuthGraph.Mode.sso) GuestFinanceRoster.templates(delivery) else guestRosterTemplates(delivery, "firefly-sso", listOf(peer))
+                    val finance = if (auth?.mode == GuestAuthGraph.Mode.sso) GuestFinanceRoster.templates(delivery, selected.fullStack) else guestRosterTemplates(delivery, "firefly-sso", listOf(peer))
                     for ((name, text) in finance) {
                         require(name in contents); Files.writeString(dir.resolve(name), text)
                     }
@@ -462,9 +466,7 @@ internal object CanonicalGuestCompiler {
                 if (GuestOwnerMail.prometheusRoster(boot) || GuestCrowdsecAuth.enabled(boot) || boot.any(GuestTransferAuth::wired) ||
                     auth?.report?.journeys?.get("v3/kopia/r1") == "scoped_operator_sso") {
                     val alternate = Files.createDirectory(stage.resolve("site-prometheus-templates"))
-                    val visitor = GuestRosterPrincipal("prometheus-excluded", "metricsvisitor",
-                        "prometheus-excluded-issuer", "prometheus-excluded-mailbox", null)
-                    for ((name, text) in withConsoleVerification(guestRosterTemplates(delivery, "p0v3-edge", listOf(visitor)))) {
+                    for ((name, text) in GuestOperatorRoster.templates(delivery, selected.fullStack)) {
                         require(name in contents)
                         Files.writeString(alternate.resolve(name), text)
                     }
@@ -472,21 +474,22 @@ internal object CanonicalGuestCompiler {
                 if (chatProfile) {
                     val dir = Files.createDirectory(stage.resolve(if (selected.disposableElementChat) "site-element-templates" else "site-mas-templates"))
                     for ((name, text) in GuestMasRoster.templates(delivery, contents.getValue("mas.yaml"),
-                        elementChat = selected.disposableElementChat, consoleReturn = selected.disposableElementChat && auth?.mode == GuestAuthGraph.Mode.sso)) {
+                        elementChat = selected.disposableElementChat, consoleReturn = selected.disposableElementChat && auth?.mode == GuestAuthGraph.Mode.sso,
+                        disjointCases = selected.fullStack)) {
                         require(name in contents)
                         Files.writeString(dir.resolve(name), text)
                     }
                 }
                 if (selected.disposableErpRoster) {
                     val dir = Files.createDirectory(stage.resolve("site-erp-templates"))
-                    for ((name, text) in GuestBusinessSiteInputs.erpRoster(delivery, contents)) {
+                    for ((name, text) in GuestBusinessSiteInputs.erpRoster(delivery, contents, selected.fullStack)) {
                         require(name in contents)
                         Files.writeString(dir.resolve(name), text)
                     }
                 }
                 if (selected.disposableGrafanaRoster && !nativeGrafana) {
                     val dir = Files.createDirectory(stage.resolve(if (grafanaSso) "site-grafana-sso-templates" else "site-grafana-templates"))
-                    val roster = if (grafanaSso) GuestGrafanaRoster.oidc(delivery) else GuestGrafanaRoster.templates(boot, delivery, contents)
+                    val roster = if (grafanaSso) GuestGrafanaRoster.oidc(delivery, disjointCases = selected.fullStack) else GuestGrafanaRoster.templates(boot, delivery, contents)
                     for ((name, text) in roster) {
                         require(name in contents)
                         Files.writeString(dir.resolve(name), text)
@@ -494,7 +497,7 @@ internal object CanonicalGuestCompiler {
                 }
                 if (GuestHubRoster.available(boot)) {
                     val dir = Files.createDirectory(stage.resolve("site-hub-templates"))
-                    val hub = if (boot.any(GuestHubRoster::oidc)) GuestHubRoster.oidcTemplates(delivery, contents) else GuestHubRoster.templates(delivery, contents)
+                    val hub = if (boot.any(GuestHubRoster::oidc)) GuestHubRoster.oidcTemplates(delivery, contents, selected.fullStack) else GuestHubRoster.templates(delivery, contents)
                     for ((name, text) in hub) {
                         require(name in contents)
                         Files.writeString(dir.resolve(name), text)
@@ -502,7 +505,7 @@ internal object CanonicalGuestCompiler {
                 }
                 if (boot.any(GuestFilesAuth::wired)) {
                     val files = Files.createDirectory(stage.resolve("site-seafile-oidc-templates"))
-                    for ((name,text) in GuestFilesAuth.roster(delivery,contents)) {
+                    for ((name,text) in GuestFilesAuth.roster(delivery,contents,selected.fullStack)) {
                         require(name in contents); Files.writeString(files.resolve(name),text)
                     }
                 } else if (GuestSeafileRoster.available(boot)) {
@@ -555,9 +558,9 @@ internal object CanonicalGuestCompiler {
                 "Disposable qBittorrent peer requires the native legal notice without a Planka commissioning workflow"
             }
             lines("site-policy.list", policyFields + listOfNotNull(
-                "full-stack-sso-roster".takeIf { selected.fullStack },
+                "full-stack-sso-roster".takeIf { selected.fullStack }, "disjoint-case-actors".takeIf { selected.fullStack }, "disjoint-files-actors".takeIf { selected.fullStack }, "disjoint-social-actors".takeIf { selected.fullStack }, "disjoint-importer-actors".takeIf { selected.fullStack }, "disjoint-operator-actors".takeIf { selected.fullStack }, "board-project-lead".takeIf { selected.fullStack }, "desk-customer-writer".takeIf { selected.fullStack }, "chore-circle-lead".takeIf { selected.fullStack },
                 "grafana-native-roster".takeIf { nativeGrafana }, "grafana-sso-roster".takeIf { grafanaSso && selected.disposableGrafanaRoster },
-                "home-sso-roster".takeIf { selected.disposableHomeRoster },
+                "home-sso-roster".takeIf { selected.disposableHomeRoster }, "home-case-actors".takeIf { selected.fullStack }, "hub-notebook-allocation".takeIf { selected.fullStack },
                 "media-sso-roster".takeIf { selected.disposableMediaRoster },
                 "social-sso-roster".takeIf { selected.disposableSocialRoster },
                 "board-sso-roster".takeIf { selected.disposableBoardRoster },

@@ -2,9 +2,18 @@
 
 require 'json'
 
+DISJOINT_SOCIAL = false
+
 begin
   roster = JSON.parse(File.read('/run/secrets/mastodon-oidc-subjects.json'))
-  raise 'Invalid OIDC roster' unless roster.is_a?(Hash) && roster.size.between?(1, 3) &&
+  raise 'Invalid OIDC roster' unless roster.is_a?(Hash)
+  if DISJOINT_SOCIAL
+    expected = %w[labowner labreader labvisitor socialwriter socialphoneposter socialphonereceiver socialphonevisitor]
+    raise 'Wrong shared-site social roster' unless roster.keys.sort == expected.sort
+  else
+    raise 'Invalid OIDC roster' unless roster.size.between?(1, 3)
+  end
+  raise 'Invalid OIDC roster' unless
     roster.values.uniq.size == roster.size && roster.all? do |name, sub|
       name.match?(/\A[a-z][a-z0-9]{2,23}\z/) && sub.match?(/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/)
     end

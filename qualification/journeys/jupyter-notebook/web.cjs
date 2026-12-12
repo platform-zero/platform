@@ -2,17 +2,18 @@
 const assert = require('node:assert/strict');
 const {randomInt,randomBytes} = require('node:crypto');
 const {launch} = require('../seafile/browser.cjs');
-const {origin,home,start,stop,submitSpawn} = require('../jupyterhub/web.cjs');
+const {origin,home,start,stop,submitSpawn,roles} = require('../jupyterhub/web.cjs');
 let stage = 'launch';
 
 async function run(){
   const browser = await launch(origin);
   const nonce=randomBytes(5).toString('hex'), a=randomInt(17,94), b=randomInt(17,94);
   const source=`print("field-${nonce}:", ${a} * ${b})`, expected=`field-${nonce}: ${a*b}`;
-  const name=`field-${nonce}.ipynb`, path='/user/alice/api/contents/'+name;
+  const worker=roles['member-a'];
+  const name=`field-${nonce}.ipynb`, path='/user/'+worker+'/api/contents/'+name;
   function documentResponse(r,method){const u=new URL(r.url());return u.origin===origin && u.pathname===path && r.request().method()===method && r.ok();}
   try {
-    stage='login and start'; const p=await home(browser,'member-a');await start(p,'alice');
+    stage='login and start'; const p=await home(browser,'member-a');await start(p,worker);
     const network=[]; p.on('response',r=>{const kind=/\/api\/(kernelspecs|kernels|sessions|contents)(?:\/|$)/.exec(new URL(r.url()).pathname)?.[1];if(kind)network.push([kind,r.request().method(),r.status()]);});
     const ws={open:0,recv:0,closed:0,error:0,info:0,execute:0,stream:0}; p.on('websocket',s=>{if(!new URL(s.url()).pathname.endsWith('/channels'))return;ws.open++;s.on('framereceived',({payload})=>{ws.recv++;for(const [type,key] of [['kernel_info_reply','info'],['execute_reply','execute'],['stream','stream']])if(payload.includes(type))ws[key]++;});s.on('close',()=>ws.closed++);s.on('socketerror',()=>ws.error++);});
     stage='create notebook';const launcher=p.locator('.jp-LauncherCard[data-category="Notebook"]').filter({hasText:/Python/i});
@@ -36,7 +37,7 @@ async function run(){
     await fresh.goto(origin+'/hub/home');stage='restart worker';
     const readback=fresh.waitForResponse(r=>documentResponse(r,'GET') && new URL(r.url()).searchParams.get('content')!=='0',{timeout:140000});
     readback.catch(()=>{}); // navigation failures are reported by their originating stage
-    await start(fresh,'alice');stage='reopen notebook';
+    await start(fresh,worker);stage='reopen notebook';
     await fresh.locator('.jp-DirListing-itemText').filter({hasText:name}).dblclick();
     const doc=(await (await readback).json()).content;
     const joined=v=>Array.isArray(v)?v.join(''):v;
@@ -55,7 +56,7 @@ async function run(){
       await denied.context().close();
     }
     stage='clean stop';await stop(fresh);
-    console.log(JSON.stringify({journey:'notebook-saved-execution',mode:process.env.PW_HUB_MODE,worker:'alice',file:name,output:expected,executionCount:savedCell.execution_count,unallocated:denial}));
+    console.log(JSON.stringify({journey:'notebook-saved-execution',mode:process.env.PW_HUB_MODE,worker,file:name,output:expected,executionCount:savedCell.execution_count,unallocated:denial}));
   } finally {await browser.close();}
 }
 run().catch(e=>{console.error('Notebook failed:',stage,e.name,String(e.stack).match(/(?:web|gateway|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

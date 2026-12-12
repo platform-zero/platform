@@ -156,8 +156,9 @@ def fixture_inputs(suite):
         roster = ['--erp-roster','deskvisitor']; cas = ('identity','edge'); roles = ('owner','outsider'); kinds = ('issuer','mailbox','native')
     elif suite == 'jupyterhub-direct':
         roster = ['--hub-native-roster']; cas = ('edge',); roles = ('member-a','member-b','outsider'); kinds = ('native',)
-    elif suite == 'jupyterhub-sso':
-        roster = ['--hub-sso-roster']; cas = ('identity','edge'); roles = ('member-a','member-b','outsider'); kinds = ('issuer','mailbox')
+    elif suite in ('jupyterhub-sso','jupyter-notebook-sso'):
+        roster = ['--hub-sso-roster']; cas=('identity','edge')
+        roles = ('member-a','outsider') if suite=='jupyter-notebook-sso' else ('member-a','member-b','outsider'); kinds = ('issuer','mailbox')
     elif suite == 'jupyterhub':
         roster = ['--hub-roster']; cas = ('identity','edge'); roles = ('member-a','member-b','outsider'); kinds = ('issuer','mailbox','native')
     elif suite == 'grafana-sso':

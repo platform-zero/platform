@@ -39,7 +39,7 @@ async function run(){
     return; // The caller also requires native Chats and an encrypted reply.
   }
   const p=tabs[0],id=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'phone-issuer')));
-  assert.equal(id.user,'chatbob');const state={secret:id.secret,lastCode:id.last,password:id.password};p.setDefaultTimeout(12000);
+  assert.equal(id.user,require('./client.cjs').users['member-b']);const state={secret:id.secret,lastCode:id.last,password:id.password};p.setDefaultTimeout(12000);
   let approved=false,submitted=false;const end=Date.now()+90000;
   while(Date.now()<end&&!p.isClosed()){
     const u=new URL(p.url());

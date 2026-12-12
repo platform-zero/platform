@@ -8,7 +8,13 @@ import json
 import re
 
 
+DISJOINT_FILES = False
+
 ROLES = ('owner', 'reader', 'outsider')
+CASE_LOGINS = {'owner':'labowner', 'reader':'filesreader', 'outsider':'filesoutsider',
+               'seafile-writer':'fileswriter', 'office-writer':'officewriter', 'office-reader':'officereader',
+               'office-outsider':'officeoutsider', 'files-phone-writer':'phonefileswriter',
+               'files-phone-reader':'phonefilesreader', 'files-phone-outsider':'phonefilesoutsider'}
 SCHEMA = 'p0-seafile-roster-v1'
 RESERVED = {'admin', 'administrator', 'root', 'guest', 'system', 'default', 'support',
             'rssobserver', 'true', 'false', 'null', 'yes', 'off', 'p0verify'}
@@ -27,6 +33,14 @@ def _fields(person):
 
 
 def accounts(config):
+    if DISJOINT_FILES:
+        if type(config) is not dict or config.keys() != {'schema', *CASE_LOGINS} or config['schema'] != 'p0-seafile-case-actors-v1':
+            raise SystemExit('Invalid case-specific Files roster')
+        people = [_fields(config[k]) for k in CASE_LOGINS]
+        expected = [name+('@p0.invalid' if k=='owner' else '@p0.home.arpa') for k,name in CASE_LOGINS.items()]
+        if [email for email,_ in people] != expected or len(set(expected)) != len(people) or len({pw for _,pw in people}) != len(people):
+            raise SystemExit('Invalid case-specific Files identities')
+        return people
     if type(config) is dict and config.keys() == {'email', 'password'}:
         return [_fields(config)]
     if type(config) is not dict or config.keys() != {'schema', *ROLES} or config['schema'] != SCHEMA:

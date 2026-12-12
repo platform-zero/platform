@@ -46,19 +46,27 @@ internal object GuestBoardAuth {
                 else -> p
             } }, install = f.install.copy(processes = f.install.processes - enroll, dependencies = f.install.dependencies - enroll)).validate()
     }
-    private fun bindingFile(fixture: Boolean) = buildJsonObject {
+    private fun nativeRoles(projectLead: Boolean) = if (projectLead) roles + "lead" else roles
+    private fun bindingFile(fixture: Boolean, projectLead: Boolean = false) = buildJsonObject {
         putJsonObject("owner") { put("email", "{{p0:policy:owner-email}}") ; put("subject", GuestIdentitySiteInputs.OWNER_SUBJECT) }
-        putJsonArray("people") { if (fixture) for (role in roles) add(buildJsonObject {
+        putJsonArray("people") { if (fixture) for (role in nativeRoles(projectLead)) add(buildJsonObject {
             put("username", "board$role"); put("subject", "{{p0:uuid:board-$role-sub}}")
         }) }
     }.toString() + "\n"
-    fun inputs(files: Map<String,String>): Map<String,String> {
+    fun inputs(files: Map<String,String>, projectLead: Boolean = false): Map<String,String> {
         val env = "planka-runtime.env"
         return (files - "planka-enrollment.env") + mapOf(env to files.getValue(env) + "P0_BOARD_OIDC_SECRET=$slot\n",
-            bindings to bindingFile(false)) + listOf(seed,hook,disabled).associateWith { requireNotNull(javaClass.getResource("/runtime/$it")).readText() }
+            bindings to bindingFile(false)) + listOf(seed,hook,disabled).associateWith { name ->
+                val text = requireNotNull(javaClass.getResource("/runtime/$name")).readText()
+                if (name != seed || !projectLead) text else {
+                    val marker = "\nconst PROJECT_LEAD = false;\n"
+                    require(text.split(marker).size == 2)
+                    text.replace(marker, "\nconst PROJECT_LEAD = true;\n")
+                }
+            }
     }
-    fun roster(delivery: Map<String,String>): Map<String,String> {
-        val people = (roles + "excluded").map { role -> val field = "board-$role"
+    fun roster(delivery: Map<String,String>, projectLead: Boolean = false): Map<String,String> {
+        val people = (nativeRoles(projectLead) + "excluded").map { role -> val field = "board-$role"
             GuestRosterPrincipal(field, "board$role", "$field-issuer", "$field-mailbox", null) }
         val base = withConsoleVerification(guestRosterTemplates(delivery, clientId, people))
         val key = "identity-realm.json"
@@ -67,6 +75,6 @@ internal object GuestBoardAuth {
         val users = realm.getValue("users").jsonArray.map { u ->
             if (u.jsonObject["username"] != JsonPrimitive("{{p0:policy:board-editor}}")) u else JsonObject(u.jsonObject + ("clientRoles" to self))
         }
-        return base + mapOf(key to JsonObject(realm + ("users" to JsonArray(users))).toString(), bindings to bindingFile(true))
+        return base + mapOf(key to JsonObject(realm + ("users" to JsonArray(users))).toString(), bindings to bindingFile(true, projectLead))
     }
 }

@@ -14,6 +14,8 @@ from requests_oauthlib import OAuth2Session
 
 from seahub import auth
 
+DISJOINT_FILES = False
+
 ISSUER = 'https://auth.p0.home.arpa/realms/p0v3'
 ORIGIN = 'https://files.p0.home.arpa'
 CLIENT = 'seafile-web'
@@ -53,7 +55,14 @@ def _settings():
     with open('/run/secrets/seafile-oidc.json', encoding='ascii') as stream:
         value = json.load(stream)
     people = value['subjects']
-    if not re.fullmatch('[a-f0-9]{64}', value['secret']) or not 1 <= len(people) <= 3 or len(set(people.values())) != len(people):
+    if DISJOINT_FILES:
+        names = {'fileswriter','filesreader','filesoutsider','officewriter','officereader','officeoutsider',
+                 'phonefileswriter','phonefilesreader','phonefilesoutsider'}
+        expected = {'labowner@p0.invalid'} | {n+'@p0.home.arpa' for n in names}
+        size_ok = len(people) == len(expected) and set(people.values()) == expected
+    else:
+        size_ok = 1 <= len(people) <= 3
+    if not re.fullmatch('[a-f0-9]{64}', value['secret']) or not size_ok or len(set(people.values())) != len(people):
         raise ValueError('invalid OIDC site binding')
     for sub, email in people.items():
         if not UUID.fullmatch(sub) or not re.fullmatch('[a-z][a-z0-9]{2,23}@p0\\.(home\\.arpa|invalid)', email):

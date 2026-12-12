@@ -5,6 +5,12 @@ const {login,deniedNavigation}=require('../prometheus/gateway.cjs');
 const auth='https://auth.p0.home.arpa', app='https://prometheus.p0.home.arpa', gateway='https://keycloak-auth.p0.home.arpa';
 const account=auth+'/realms/p0v3/account/', entry=app+'/query';let stage='start';
 async function context(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1450,height:950}});await c.route('**/*',r=>[auth,gateway,app].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c;}
+function operatorProfile(cast,id) {
+ const variant=process.env.PW_CASE_ROSTER||'original';
+ if(variant==='original') return {role:'owner',email:'labowner@p0.invalid'};
+ assert(['identity','backup','guard'].includes(cast));assert.equal(variant,'op-'+cast);
+ const name=cast+'operator';assert.equal(id.user,name);return {role:'owner',email:name+'@p0.home.arpa'};
+}
 async function accountPage(c,id,state,first,{role='owner',email='labowner@p0.invalid'}={}){const p=await c.newPage();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(45000);
  let profile,emailLink=false,passwordForm=false,otpForm=false;
  p.on('request',r=>{const u=new URL(r.url());
@@ -37,8 +43,8 @@ async function logout(p){stage='native account sign out';assert((await p.context
    const confirm=p.getByRole('button',{name:/^(log|sign) out$/i});if(await confirm.isVisible())await confirm.click();await p.waitForTimeout(200);}
  throw Error('issuer session remained');}
 async function run(){const b=await launch(app);try{
- const id=credential('owner','issuer'),state={};stage='first-use console';const c=await context(b),first=await accountPage(c,id,state,true);
- await logout(first.page);await c.close();stage='fresh password + TOTP';const d=await context(b),second=await accountPage(d,id,state,false);assert.equal(first.subject,second.subject);
+ const id=credential('owner','issuer'),state={};stage='first-use console';const c=await context(b),first=await accountPage(c,id,state,true,operatorProfile('identity',id));
+ await logout(first.page);await c.close();stage='fresh password + TOTP';const d=await context(b),second=await accountPage(d,id,state,false,operatorProfile('identity',id));assert.equal(first.subject,second.subject);
  stage='protected app via SSO';const q=await d.newPage();let gatewayCallback=0,issuerPasswordPosts=0;
  q.on('response',r=>{const u=new URL(r.url());if(u.origin===gateway&&u.pathname==='/oauth2/callback'&&u.searchParams.has('code'))gatewayCallback=r.status();});
  q.on('request',r=>{const u=new URL(r.url());if(u.origin===auth&&r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password'))issuerPasswordPosts++;});
@@ -59,5 +65,19 @@ async function run(){const b=await launch(app);try{
  stage='protected app prompts again';await q.goto(entry);await q.locator('#username').waitFor();assert.equal(new URL(q.url()).origin,auth);assert(!(await q.getByRole('button',{name:'Execute',exact:true}).isVisible()));
  console.log(JSON.stringify({journey:'keycloak-account',subject:first.subject,verifiedMail:true,returningTotp:true,gatewayReprompt:true,...generated}));
  }finally{await b.close();}}
-module.exports={accountPage,logout};
+// Ordinary application members need no account-console role to end their issuer
+// session. Use the shipped confirmation page, not cookie deletion or an admin API.
+async function clientLogout(context,clientId){
+ assert(['sogo-web','seafile-web'].includes(clientId));
+ const live=async()=>(await context.cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION');
+ assert(await live());const p=await context.newPage();p.setDefaultTimeout(16000);
+ try{
+  const response=await p.goto(auth+'/realms/p0v3/protocol/openid-connect/logout?client_id='+clientId);
+  assert(response?.ok());assert.equal(new URL(p.url()).origin,auth);
+  await p.locator('#kc-logout').click();
+  for(let i=0;i<60&&await live();i++)await p.waitForTimeout(200);
+  assert.equal(await live(),false,'issuer session remained');
+ }finally{await p.close();}
+}
+module.exports={accountPage,logout,operatorProfile,clientLogout};
 if(require.main===module)run().catch(e=>{console.error('Keycloak failed:',stage,e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

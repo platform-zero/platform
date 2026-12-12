@@ -24,7 +24,7 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-FULLSSO1 || $line1 == P0-COMMISSION-FULLSSO2 || $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SEAFILENATIVE1 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-SEARCH1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-FORGEJOSSO1 || $line1 == P0-COMMISSION-HOMESSO1 || $line1 == P0-COMMISSION-MEDIASSO1 || $line1 == P0-COMMISSION-WIKINATIVE1 || $line1 == P0-COMMISSION-PLANKASSO1 || $line1 == P0-COMMISSION-SOCIALSSO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-SOGOSSO1 || $line1 == P0-COMMISSION-LOCALMAIL1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-HUBNATIVE1 || $line1 == P0-COMMISSION-HUBSSO1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 || $line1 == P0-COMMISSION-QBITTORRENT1 || $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-FINANCE1 || $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 || $line1 == P0-COMMISSION-ERPNATIVE1 || $line1 == P0-COMMISSION-FINANCENATIVE1 || $line1 == P0-COMMISSION-FINANCESSO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    [[ ( $line1 == P0-COMMISSION-FULLSSO1 || $line1 == P0-COMMISSION-FULLSSO2 || $line1 == P0-COMMISSION-FULLSSO3 || $line1 == P0-COMMISSION-FULLSSO4 || $line1 == P0-COMMISSION-FULLSSO5 || $line1 == P0-COMMISSION-FULLSSO6 || $line1 == P0-COMMISSION-FULLSSO7 || $line1 == P0-COMMISSION-FULLSSO8 || $line1 == P0-COMMISSION-FULLSSO9 || $line1 == P0-COMMISSION-FULLSSO10 || $line1 == P0-COMMISSION-FULLSSO11 || $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SEAFILENATIVE1 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-SEARCH1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-FORGEJOSSO1 || $line1 == P0-COMMISSION-HOMESSO1 || $line1 == P0-COMMISSION-MEDIASSO1 || $line1 == P0-COMMISSION-WIKINATIVE1 || $line1 == P0-COMMISSION-PLANKASSO1 || $line1 == P0-COMMISSION-SOCIALSSO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-SOGOSSO1 || $line1 == P0-COMMISSION-LOCALMAIL1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-HUBNATIVE1 || $line1 == P0-COMMISSION-HUBSSO1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 || $line1 == P0-COMMISSION-QBITTORRENT1 || $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-FINANCE1 || $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 || $line1 == P0-COMMISSION-ERPNATIVE1 || $line1 == P0-COMMISSION-FINANCENATIVE1 || $line1 == P0-COMMISSION-FINANCESSO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -34,7 +34,7 @@ validate() {
     # An opt-in is a versioned field, never inferred from an address or notice text.
     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off; search_roster=off; finance_roster=off; chore_roster=off
     hub_native=off; board_sso=off; social_sso=off; media_sso=off; home_sso=off; forgejo_sso=off; forgejo_roster=off; sogo_roster=off; sogo_sso=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off; grafana_roster=off; qbt_fixture=off; erp_roster=off
-    localmail=off; wiki_native=off; full_stack=off
+    localmail=off; wiki_native=off; full_stack=off; disjoint_cases=off; disjoint_files=off; disjoint_social=off; disjoint_importer=off; disjoint_operators=off; board_lead=off; desk_writer=off; chore_lead=off; home_cases=off
     if [[ $line1 == P0-COMMISSION-WIKINATIVE1 ]]; then
         [[ $(awk 'NR==5{print;exit}' "$1") == wiki-native-roster=two-members-plus-visitor ]] || fail 'invalid native wiki roster'
         case $login in handbookalice|handbookbob|handbookvisitor) fail 'owner overlaps native wiki';; esac
@@ -65,15 +65,26 @@ validate() {
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
     fi
-    if [[ $line1 == P0-COMMISSION-FULLSSO1 || $line1 == P0-COMMISSION-FULLSSO2 ]]; then
+    if [[ $line1 == P0-COMMISSION-FULLSSO[123456789] || $line1 == P0-COMMISSION-FULLSSO1[01] ]]; then
         # Fixed qualification profile; notice text and approval do not enable a peer.
         [[ $login == labowner && $email == labowner@p0.invalid && $owner_mail == private-delivery && $legal == true ]] || fail 'invalid full-stack SSO operator decision'
         local full_line='full-stack=private-sso-drafts-no-peers-v1'
         if [[ $line1 == P0-COMMISSION-FULLSSO2 ]]; then full_line='full-stack=private-sso-disjoint-local-mail-no-peers-v2'; fi
+        if [[ $line1 == P0-COMMISSION-FULLSSO3 ]]; then full_line='full-stack=private-sso-case-actors-local-mail-no-peers-v3'; disjoint_cases=enrolled; fi
+        if [[ $line1 == P0-COMMISSION-FULLSSO4 ]]; then full_line='full-stack=private-sso-files-case-actors-local-mail-no-peers-v4'; disjoint_cases=enrolled; disjoint_files=enrolled; fi
+        if [[ $line1 == P0-COMMISSION-FULLSSO5 ]]; then full_line='full-stack=private-sso-social-case-actors-local-mail-no-peers-v5'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; fi
+        if [[ $line1 == P0-COMMISSION-FULLSSO9 || $line1 == P0-COMMISSION-FULLSSO1[01] ]]; then
+            full_line='full-stack=private-sso-desk-customer-writer-local-mail-no-peers-v9'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; disjoint_importer=enrolled; disjoint_operators=enrolled; board_lead=enrolled; desk_writer=enrolled
+            if [[ $line1 == P0-COMMISSION-FULLSSO1[01] ]]; then full_line='full-stack=private-sso-chore-circle-lead-local-mail-no-peers-v10'; chore_lead=enrolled; fi
+            if [[ $line1 == P0-COMMISSION-FULLSSO11 ]]; then full_line='full-stack=private-sso-home-case-actors-local-mail-no-peers-v11'; home_cases=enrolled; fi
+        fi
+        if [[ $line1 == P0-COMMISSION-FULLSSO8 ]]; then full_line='full-stack=private-sso-board-project-lead-local-mail-no-peers-v8'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; disjoint_importer=enrolled; disjoint_operators=enrolled; board_lead=enrolled; fi
+        if [[ $line1 == P0-COMMISSION-FULLSSO7 ]]; then full_line='full-stack=private-sso-operator-case-actors-local-mail-no-peers-v7'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; disjoint_importer=enrolled; disjoint_operators=enrolled; fi
+        if [[ $line1 == P0-COMMISSION-FULLSSO6 ]]; then full_line='full-stack=private-sso-importer-case-actors-local-mail-no-peers-v6'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; disjoint_importer=enrolled; fi
         cmp -s <(tail -n +6 -- "$1") <(printf '%s\n' "$full_line" 'Disposable browser test site.') || fail 'invalid full-stack SSO profile or notice'
         full_stack=enrolled; terms_start=7
         hub_roster=enrolled; wiki_roster=enrolled; seafile_roster=enrolled; sogo_sso=enrolled
-        if [[ $line1 == P0-COMMISSION-FULLSSO2 ]]; then sogo_sso=shared; fi
+        if [[ $line1 != P0-COMMISSION-FULLSSO1 ]]; then sogo_sso=shared; fi
         element_roster=enrolled; grafana_roster=enrolled; erp_roster=enrolled; forgejo_sso=enrolled
         home_sso=enrolled; media_sso=enrolled; social_sso=enrolled; board_sso=enrolled
         finance_roster=enrolled; chore_roster=enrolled; search_roster=enrolled; prometheus_roster=enrolled
@@ -217,6 +228,36 @@ if [[ $1 == enroll ]]; then
             [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete combined SSO templates'
         done
     elif [[ $full_stack == enrolled ]]; then fail 'release lacks full-stack SSO commissioning'; fi
+    if grep -Fxq desk-customer-writer "$requirements"; then
+        [[ $desk_writer == enrolled ]] || fail 'Customer writer requires FULLSSO9'
+    elif [[ $desk_writer == enrolled ]]; then fail 'image lacks separate Customer writer'; fi
+    if grep -Fxq chore-circle-lead "$requirements"; then
+        [[ $chore_lead == enrolled && $chore_roster == enrolled ]] || fail 'DoneTick circle lead requires FULLSSO10'
+    elif [[ $chore_lead == enrolled ]]; then fail 'image lacks separate DoneTick circle lead'; fi
+    if grep -Fxq home-case-actors "$requirements"; then
+        [[ $home_cases == enrolled && $home_sso == enrolled ]] || fail 'Home Assistant case actors require FULLSSO11'
+    elif [[ $home_cases == enrolled ]]; then fail 'image lacks the Home Assistant case actors'; fi
+    if grep -Fxq hub-notebook-allocation "$requirements"; then
+        [[ $home_cases == enrolled && $hub_roster == enrolled ]] || fail 'independent Notebook allocation requires FULLSSO11'
+    elif [[ $home_cases == enrolled ]]; then fail 'image lacks the independent Notebook allocation'; fi
+    if grep -Fxq board-project-lead "$requirements"; then
+        [[ $board_lead == enrolled ]] || fail 'board lead requires FULLSSO8'
+    elif [[ $board_lead == enrolled ]]; then fail 'image lacks board lead'; fi
+    if grep -Fxq disjoint-operator-actors "$requirements"; then
+        [[ $disjoint_operators == enrolled ]] || fail 'separate operator cases require FULLSSO7'
+    elif [[ $disjoint_operators == enrolled ]]; then fail 'image lacks separate operator actors'; fi
+    if grep -Fxq disjoint-importer-actors "$requirements"; then
+        [[ $disjoint_importer == enrolled ]] || fail 'separate importer cast requires FULLSSO6'
+    elif [[ $disjoint_importer == enrolled ]]; then fail 'image lacks separate importer actors'; fi
+    if grep -Fxq disjoint-social-actors "$requirements"; then
+        [[ $disjoint_social == enrolled ]] || fail 'separate Mastodon casts require FULLSSO5'
+    elif [[ $disjoint_social == enrolled ]]; then fail 'image lacks separate Mastodon casts'; fi
+    if grep -Fxq disjoint-files-actors "$requirements"; then
+        [[ $disjoint_files == enrolled ]] || fail 'Files actor image requires FULLSSO4'
+    elif [[ $disjoint_files == enrolled ]]; then fail 'image lacks separate Files actors'; fi
+    if grep -Fxq disjoint-case-actors "$requirements"; then
+        [[ $disjoint_cases == enrolled && $full_stack == enrolled ]] || fail 'case-specific actor image requires FULLSSO3'
+    elif [[ $disjoint_cases == enrolled ]]; then fail 'image lacks disjoint case actors'; fi
     if grep -Fxq qbt-private-peer "$requirements"; then
         [[ $qbt_fixture == temporary-private-original-v1 ]] || fail 'disposable transfer image requires fresh QBITTORRENT1 commissioning'
         grep -Fxq qbt-legal "$requirements" || fail 'disposable transfer image lacks the qBittorrent legal notice'
@@ -457,6 +498,31 @@ else
         case $3 in
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
             full-stack-sso-roster) printf %s "$full_stack";;
+            disjoint-case-actors) printf %s "$disjoint_cases";;
+            desk-customer-writer) printf %s "$desk_writer";;
+            erp-writer) [[ $desk_writer == enrolled ]] || fail 'no separate Customer writer'; printf %s deskwriter;;
+            board-project-lead) printf %s "$board_lead";;
+            board-lead) [[ $board_lead == enrolled ]] || fail 'no board project lead'; printf %s boardlead;;
+            disjoint-operator-actors) printf %s "$disjoint_operators";;
+            op-metrics-operator|op-metrics-denied|op-exporter-operator|op-exporter-denied|op-identity-operator|op-identity-denied|op-backup-operator|op-backup-denied|op-guard-operator|op-guard-denied)
+                [[ $disjoint_operators == enrolled ]] || fail 'no shared-site operator cast'
+                name=${3#op-}; printf %s "${name/-/}";;
+            disjoint-importer-actors) printf %s "$disjoint_importer";;
+            importer-member|importer-peer|importer-excluded)
+                [[ $disjoint_importer == enrolled ]] || fail 'no shared-site importer cast'
+                case $3 in importer-member) printf importwriter;; importer-peer) printf importpeer;; importer-excluded) printf importdenied;; esac;;
+            disjoint-social-actors) printf %s "$disjoint_social";;
+            social-writer|social-phone-poster|social-phone-receiver|social-phone-visitor|social-phone-excluded)
+                [[ $disjoint_social == enrolled ]] || fail 'no shared-site social cast'
+                if [[ $3 == social-phone-excluded ]]; then printf socialphonedenied; else printf %s "${3//-/}"; fi;;
+            disjoint-files-actors) printf %s "$disjoint_files";;
+            seafile-writer|office-writer|office-reader|office-outsider|files-phone-writer|files-phone-reader|files-phone-outsider)
+                [[ $disjoint_files == enrolled ]] || fail 'no disjoint Files roster'
+                case $3 in seafile-writer) printf fileswriter;; office-*) printf 'office%s' "${3#office-}";; files-phone-*) printf 'phonefiles%s' "${3#files-phone-}";; esac;;
+            grafana-excluded) [[ $disjoint_cases == enrolled ]] || fail 'no separate Grafana exclusion'; printf dashdenied;;
+            chat-phone-member-a|chat-phone-member-b|chat-phone-nonmember|call-web-member-a|call-web-member-b|call-web-nonmember|call-phone-member-a|call-phone-member-b|call-phone-nonmember)
+                [[ $disjoint_cases == enrolled ]] || fail 'no separate Matrix case roster'
+                printf %s "${3//-/}";;
             board-sso-roster) printf %s "$board_sso";;
             board-editor|board-viewer|board-outsider|board-excluded) [[ $board_sso == enrolled ]] || fail 'no board SSO roster'; printf 'board%s' "${3#board-}";;
             social-sso-roster) printf %s "$social_sso";;
@@ -464,6 +530,9 @@ else
             media-sso-roster) printf %s "$media_sso";;
             media-viewer|media-visitor|media-excluded) [[ $media_sso == enrolled ]] || fail 'no media SSO roster'; printf 'media%s' "${3#media-}";;
             home-sso-roster) printf %s "$home_sso";;
+            home-case-actors) printf %s "$home_cases";;
+            home-web-resident|home-web-observer|home-web-excluded|home-phone-resident|home-phone-observer|home-phone-excluded)
+                [[ $home_cases == enrolled ]] || fail 'no Home Assistant case actors'; printf %s "${3//-/}";;
             home-resident|home-excluded) [[ $home_sso == enrolled ]] || fail 'no HA SSO roster'; printf 'home%s' "${3#home-}";;
             forgejo-sso-roster) printf %s "$forgejo_sso";;
             forgejo-fjowner|forgejo-fjcollab|forgejo-fjvisitor|forgejo-fjexcluded) [[ $forgejo_sso == enrolled ]] || fail 'no Forgejo SSO roster'; printf %s "${3#forgejo-}";;
@@ -486,6 +555,7 @@ else
             grafana-maintainer|grafana-viewer) [[ $grafana_roster == enrolled ]] || fail 'no Grafana roster'; printf %s "${people[$3]}";;
             hub-native-roster) printf %s "$hub_native";;
             hub-roster) printf %s "$hub_roster";;
+            hub-notelab|hub-notevisitor) [[ $home_cases == enrolled && $hub_roster == enrolled ]] || fail 'no independent Notebook roster'; printf %s "${3#hub-}";;
             hub-alice|hub-bob|hub-outsider) [[ $hub_roster == enrolled ]] || fail 'no Hub roster'; printf %s "${3#hub-}";;
             prometheus-roster) printf %s "$prometheus_roster";;
             prometheus-excluded) [[ $prometheus_roster == enrolled ]] || fail 'no Prometheus roster'; printf %s metricsvisitor;;
@@ -499,6 +569,8 @@ else
             seafile-roster) printf %s "$seafile_roster";;
             seafile-reader|seafile-outsider) [[ $seafile_roster == enrolled ]] || fail 'no Seafile roster'; printf %s "${people[$3]}";;
             chore-roster) printf %s "$chore_roster";;
+            chore-circle-lead) printf %s "$chore_lead";;
+            chore-lead) [[ $chore_lead == enrolled ]] || fail 'no separate DoneTick circle lead'; printf %s tasklead;;
             chore-assignee|chore-visitor) [[ $chore_roster == enrolled ]] || fail 'no chore roster'; printf %s "${people[$3]}";;
             finance-roster) printf %s "$finance_roster";;
             finance-member|finance-peer|finance-excluded) [[ $finance_roster == enrolled && ${people[$3]+yes} ]] || fail 'no finance roster'; printf %s "${people[$3]}";;

@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const {launch, credential} = require('../seafile/browser.cjs');
 const {login} = require('../prometheus/gateway.cjs');
-const {accountPage, logout} = require('../keycloak/web.cjs');
+const {accountPage, logout, operatorProfile} = require('../keycloak/web.cjs');
 const app='https://decisions.p0.home.arpa', auth='https://auth.p0.home.arpa', gateway='https://keycloak-auth.p0.home.arpa';
 const ip1='192.0.2.81', ip2='198.51.100.82';
 let stage='cold operator entry';
@@ -21,7 +21,7 @@ async function run(){const b=await launch(app);try{
   const state={}; const cold=await login(b,app+'/','owner',false,state); const subject=await cold.locator('#subject').innerText(); await cold.context().close();
   stage='fresh account-console login';const c=await b.newContext({serviceWorkers:'block'});
   await c.route('**/*',r=>[app,auth,gateway].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
-  const owner=await accountPage(c,credential('owner','issuer'),state,false);assert.equal(owner.subject,subject); assert(!(await c.cookies(app)).some(x=>x.name==='_p0v3_edge'));
+  const id=credential('owner','issuer');const owner=await accountPage(c,id,state,false,operatorProfile('guard',id));assert.equal(owner.subject,subject); assert(!(await c.cookies(app)).some(x=>x.name==='_p0v3_edge'));
   stage='warm issuer to cold console';const p=await c.newPage();let code=false,callback=false;
   p.on('request',r=>{const u=new URL(r.url());if(u.origin===auth&&u.pathname.endsWith('/protocol/openid-connect/auth')&&u.searchParams.get('client_id')==='p0v3-edge')code=true;});
   p.on('response',r=>{const u=new URL(r.url());if(code&&u.origin===gateway&&u.pathname==='/oauth2/callback'&&[302,303].includes(r.status()))callback=true;});

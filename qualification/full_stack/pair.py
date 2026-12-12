@@ -7,10 +7,18 @@ import uuid
 from pathlib import Path
 
 from catalog import required_cases
+from failure_steps import known_step, known_handoff_step
 
 
 class FixtureConflict(Exception):
     """The case cannot use this site's fixtures without changing its contract."""
+
+
+class CaseFailure(Exception):
+    """Host-side boundary where an attempt failed; carries no subprocess output."""
+
+
+FAILURE_PHASES = ('fixture-handoff', 'client-start', 'client-exit', 'client-timeout', 'handoff-close')
 
 
 def sha256(path):
@@ -63,6 +71,18 @@ def run_pair(image, output, fresh_site, run_case, *, expected_sha256=None):
                         if code not in {'incompatible-profile','shared-first-use','missing-fixture','private-transport','site-owner'}:
                             raise ValueError('unclassified fixture conflict') from None
                         row.update(status='blocked', reason=code)
+                    except CaseFailure as err:
+                        row.update(status='failed')
+                        # Serialize only a known constant, never exception text or subprocess arguments.
+                        if len(err.args) == 2 and err.args[0] == 'client-exit' and known_step(case, err.args[1]):
+                            row.update(phase='client-exit', step=err.args[1])
+                        elif len(err.args) == 2 and err.args[0] == 'fixture-handoff' and known_handoff_step(case, err.args[1]):
+                            row.update(phase='fixture-handoff', step=err.args[1])
+                        else:
+                            for phase in FAILURE_PHASES:
+                                if err.args == (phase,):
+                                    row['phase'] = phase
+                                    break
                     except Exception:
                         row.update(status='failed')
                     else:

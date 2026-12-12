@@ -227,7 +227,7 @@ internal object DonetickRuntime {
 
     /** Release script for the commissioned site only. The historical fixture
      * runner above is a different authorization contract. */
-    fun guestActorEnrollmentSource(): String = """
+    fun guestActorEnrollmentSource(separateLead: Boolean = false): String = """
         #!/bin/sh
         set -eu
         umask 077
@@ -240,11 +240,11 @@ internal object DonetickRuntime {
         root=/donetick-data
         owner=/run/secrets/donetick-owner-signup.json
         test -d "${'$'}root" && test ! -L "${'$'}root" && test -s "${'$'}owner" || fail
-        set -- "${'$'}owner"
-        for peer in /run/secrets/donetick-outsider-signup.json /run/secrets/donetick-app-nonmember-signup.json; do
+        set -- "${'$'}owner"${if (separateLead) "\n        test \"\${P0_CHORE_ROSTER:-off}\" = four-private-circles-v1 || fail" else ""}
+        for peer in /run/secrets/donetick-outsider-signup.json /run/secrets/donetick-app-nonmember-signup.json${if (separateLead) " /run/secrets/donetick-circle-lead-signup.json" else ""}; do
             case ${'$'}{P0_CHORE_ROSTER:-off} in
                 off) test "${'$'}(busybox cat "${'$'}peer")" = '[]' || fail;;
-                three-private-circles-v1) test -s "${'$'}peer" && test "${'$'}(busybox head -c 1 "${'$'}peer")" = '{' || fail; set -- "${'$'}@" "${'$'}peer";;
+                ${if (separateLead) "four-private-circles-v1" else "three-private-circles-v1"}) test -s "${'$'}peer" && test "${'$'}(busybox head -c 1 "${'$'}peer")" = '{' || fail; set -- "${'$'}@" "${'$'}peer";;
                 *) fail;;
             esac
         done

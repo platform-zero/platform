@@ -100,7 +100,7 @@ internal object JupyterHubRuntime {
         passwords: Map<String, String>): String = buildJsonObject {
         put("proxyToken", proxyToken)
         put("passwords", buildJsonObject { passwords.forEach { (user, password) -> put(user, password) } })
-        put("servers", buildJsonObject { users.forEach { user -> put(user, buildJsonObject {
+        put("servers", buildJsonObject { tokens.keys.forEach { user -> put(user, buildJsonObject {
             put("serverToken", tokens.getValue(user)); put("controlKey", keys.getValue(user))
         }) } })
     }.toString() + "\n"
@@ -154,9 +154,10 @@ internal object JupyterHubRuntime {
             }
         """.trimIndent() + "\n"
 
-    fun guestSiteInputs(notebooks: String, hex: (String) -> String): Map<String, String> {
-        val tokens = users.associateWith { hex("jupyterhub-$it-server") }
-        val keys = users.associateWith { hex("jupyterhub-$it-control") }
+    fun guestSiteInputs(notebooks: String, separateNotebook: Boolean = false, hex: (String) -> String): Map<String, String> {
+        val workers = users + listOfNotNull(GuestHubRoster.notebookUser.takeIf { separateNotebook })
+        val tokens = workers.associateWith { hex("jupyterhub-$it-server") }
+        val keys = workers.associateWith { hex("jupyterhub-$it-control") }
         val source = resource("hub-config.py")
         val fixtureAuth = "class FixtureAuthenticator(Authenticator):"
         val spawner = "class FixedContainerSpawner(Spawner):"
@@ -177,9 +178,9 @@ internal object JupyterHubRuntime {
             put("jupyterhub-hub-agent.py", resource("hub-agent.py")
                 .replace("socket.gethostbyname('controller')", "socket.gethostbyname('hub-controller')"))
             put("jupyterhub-caddyfile", canonicalCaddyfile(hubCaddyfile(), notebooks))
-            for (worker in users) {
+            for (worker in workers) {
                 put("jupyterhub-$worker-control", keys.getValue(worker) + "\n")
-                put("jupyterhub-$worker.env", canonicalWorkerEnvironment(workerEnvironment(worker, tokens.getValue(worker)), notebooks)
+                put("jupyterhub-$worker.env", canonicalWorkerEnvironment(workerEnvironment(worker, tokens.getValue(worker)), notebooks, workers)
                     .replace("JUPYTERHUB_HOST=https://hub:8443\n", "JUPYTERHUB_HOST=https://$notebooks\n"))
             }
         }
@@ -258,7 +259,7 @@ internal object JupyterHubRuntime {
         .replace("c.JupyterHub.public_url = 'https://hub:8443/'", "c.JupyterHub.public_url = 'https://$notebooks/'")
         .replace("c.JupyterHub.subdomain_host = 'https://hub:8443'", "c.JupyterHub.subdomain_host = ''")
 
-    private fun canonicalWorkerEnvironment(content: String, notebooks: String) = users.fold(content) { env, worker ->
+    private fun canonicalWorkerEnvironment(content: String, notebooks: String, workers: List<String> = users) = workers.fold(content) { env, worker ->
         // Native JupyterHub registers a relative callback when subdomains are off;
         // the OAuth validator compares redirect_uri to that value exactly.
         env.replace("JUPYTERHUB_OAUTH_CALLBACK_URL=https://$worker.hub:8443/user/$worker/oauth_callback\n",

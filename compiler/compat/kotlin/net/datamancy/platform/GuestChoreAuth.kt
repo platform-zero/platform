@@ -8,22 +8,49 @@ internal object GuestChoreAuth {
     private const val ca = "identity-ca.pem"
     private const val slot = "{{p0:hex:oidc-donetick}}"
     fun wired(f: GraphFragment?) = f?.product == "donetick" && f.processes.single { it.id == "donetick" }.files.any { it.file == ca }
-    fun project(f: GraphFragment, mode: GuestAuthGraph.Mode): GraphFragment {
+    const val leadSignup = "donetick-circle-lead-signup.json"
+    private const val init = "donetick-actors-init"
+    fun project(f: GraphFragment, mode: GuestAuthGraph.Mode, separateLead: Boolean = false): GraphFragment {
+        require(!separateLead || mode == GuestAuthGraph.Mode.sso)
         require(f.id == "private-donetick" && f.revision == 3 && f.providers == listOf("caddy"))
         if (mode == GuestAuthGraph.Mode.direct) return f
         return f.copy(providers = f.providers + "keycloak", networks = f.networks + "identity-web",
             providerNetworks = f.providerNetworks + ("keycloak" to listOf("identity-web")),
-            inputs = f.inputs + FragmentInput(ca,"keycloak",FragmentInputPurpose.RUNTIME,listOf("donetick")),
-            processes = f.processes.map { p -> if (p.id != "donetick") p else p.copy(networks = p.networks + "identity-web",
-                files = p.files + RuntimeFile(ca,"/run/secrets/$ca")) }).validate()
+            inputs = f.inputs + FragmentInput(ca,"keycloak",FragmentInputPurpose.RUNTIME,listOf("donetick")) +
+                listOfNotNull(FragmentInput(leadSignup,"donetick",FragmentInputPurpose.BOOTSTRAP,listOf(init)).takeIf { separateLead }),
+            processes = f.processes.map { p -> when {
+                p.id == init && separateLead -> p.copy(files = p.files + RuntimeFile(leadSignup,"/run/secrets/$leadSignup"))
+                p.id == "donetick" -> p.copy(networks = p.networks + "identity-web", files = p.files + RuntimeFile(ca,"/run/secrets/$ca"))
+                else -> p
+            } }).validate()
     }
     fun client() = JsonObject(IdentityRuntime.browserClient("donetick",origin,slot,"/auth/oauth2") + mapOf(
         "defaultClientScopes" to JsonArray(emptyList()), "optionalClientScopes" to JsonArray(emptyList())))
-    fun ssoInputs(original: Map<String,String>): Map<String,String> {
+    fun leadConsole(shared: Map<String,String>): Map<String,String> {
+        val base = withConsoleVerification(shared)
+        val key = "identity-realm.json"
+        val realm = Json.parseToJsonElement(base.getValue(key)).jsonObject
+        val users = realm.getValue("users").jsonArray
+        val lead = users.single { it.jsonObject["username"] == JsonPrimitive("{{p0:policy:chore-lead}}") }.jsonObject
+        require("clientRoles" !in lead)
+        val self = buildJsonObject { putJsonArray("account") { add("view-profile") } }
+        return base + (key to JsonObject(realm + ("users" to JsonArray(users.map {
+            if (it == lead) JsonObject(lead + ("clientRoles" to self)) else it
+        }))).toString())
+    }
+
+    fun ssoInputs(original: Map<String,String>, separateLead: Boolean = false): Map<String,String> {
         val endpoint = GuestIdentitySiteInputs.ISSUER + "/protocol/openid-connect"
         val name = "donetick-owner-signup.json"; val signup = Json.parseToJsonElement(original.getValue(name)).jsonObject
         require("subject" !in signup)
-        return original + mapOf(name to (JsonObject(signup + ("subject" to JsonPrimitive(GuestIdentitySiteInputs.OWNER_SUBJECT))).toString() + "\n"),
+        // Keep the site owner's private circle and immutable binding. The additional
+        // signup is consumed only by the full-stack one-shot, never the serving app.
+        val lead = if (!separateLead) emptyMap() else mapOf(leadSignup to buildJsonObject {
+            put("username", "{{p0:policy:chore-lead}}"); put("displayName", "{{p0:policy:chore-lead}}")
+            put("email", "{{p0:policy:chore-lead}}@p0.home.arpa"); put("password", "{{p0:hex:chore-lead-native}}")
+            put("subject", "{{p0:uuid:chore-lead-sub}}")
+        }.toString() + "\n")
+        return original + lead + mapOf(name to (JsonObject(signup + ("subject" to JsonPrimitive(GuestIdentitySiteInputs.OWNER_SUBJECT))).toString() + "\n"),
             "donetick-runtime.env" to original.getValue("donetick-runtime.env") + "SSL_CERT_FILE=/run/secrets/$ca\n",
             "donetick-selfhosted.yaml" to original.getValue("donetick-selfhosted.yaml") + """
                 disable_password_auth: true

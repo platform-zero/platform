@@ -23,11 +23,18 @@ async function login(b,user,password){
 async function item(client,path,body){const r=await client.api(path,body);assert([200,201].includes(r.status),`${path} status ${r.status}`);return r.item;}
 async function main(){const b=await launch(origin);try{
  stage='owner login';let owner;
- if(sso){owner=await sso.login(b,'owner');assert.equal((await item(owner,'/users/me')).role,'admin');}
+ if(sso){
+   owner=await sso.login(b,'owner');const setup=await item(owner,'/users/me');
+   if(process.env.PW_CASE_ROSTER==='board-project-lead'){
+     assert.equal(setup.username,'boardlead');assert.equal(setup.role,'projectOwner');
+   }else assert.equal(setup.role,'admin');
+ }
  else{const id=credential('owner','native');owner=await login(b,id.user,id.password);}
- stage='seed board, lists and roles';const proj=await item(owner,'/projects',{type:'private',name:'Private '+suffix});const board=await item(owner,`/projects/${proj.id}/boards`,{name:'Handoff '+suffix,position:65536});
+ stage='seed board, lists and roles';const proj=await item(owner,'/projects',{type:'private',name:'Private '+suffix});
+ stage='create board and lists';const board=await item(owner,`/projects/${proj.id}/boards`,{name:'Handoff '+suffix,position:65536});
  const lists=[];for(const name of ['Inbox','Reviewed'])lists.push(await item(owner,`/boards/${board.id}/lists`,{name,type:'active',position:(lists.length+1)*65536}));
  const people={};
+ stage='grant private board memberships';
  const roster={editor:['member-a','boardeditor'],viewer:['member-b','boardviewer'],outside:['outsider','boardoutsider']};
  for(const role of ['editor','viewer','outside']){
    let u,username,password;
@@ -68,4 +75,4 @@ async function main(){const b=await launch(origin);try{
  stage='issuer and app controls';const controls=sso?await sso.controls(b,editor,(await item(editor,'/users/me')).id,cardId):undefined;
  console.log(JSON.stringify({journey:'planka-board',board:board.id,card:cardId,destination:lists[1].id,memberRead:true,denied,controls}));
  }finally{await b.close();}}
-main().catch(e=>{console.error('Planka failed:',stage,e.name,/status \d+/.exec(e.message)?.[0]||'',String(e.stack).match(/(?:web|sso)\.cjs:\d+/)?.[0]||'');process.exitCode=1});
+main().catch(e=>{console.error('Planka failed:',stage,e.name,/status \d+/.exec(e.message)?.[0]||'',String(e.stack).match(/(?:web|sso)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('planka',stage)});

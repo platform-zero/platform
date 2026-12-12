@@ -7,7 +7,7 @@ import time
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent/'element'))
-from android import device, home, labels, PKG, stage
+from android import device, home, inviter, labels, PKG, stage
 from phone_media import buses, stop
 from phone_check import red_fraction
 
@@ -38,19 +38,25 @@ def answer(d):
     raise RuntimeError('phone did not reach call lobby')
 
 
-def run(env,scratch,apk):
-    start=time.monotonic(); direct=env.get('PW_LIVEKIT_MODE')=='direct'
+def run(env,scratch,apk,*,mark=lambda _:None):
+    mark('issuer-enrollment')
+    start=time.monotonic(); direct=env.get('PW_LIVEKIT_MODE')=='direct'; alice=inviter(env)
     if not direct: sp.run(['node',HERE.parent/'element/issuer-enroll.cjs'],env=env,check=True,timeout=200)
+    mark('emulator-media-start')
     with buses(Path(env['PW_SITE'])) as (sound,connect_audio), device(env,scratch,apk,'livekit',sound) as d:
+        mark('phone-signin')
         home(d,env,direct=direct)
+        mark('room-invite')
         p=sp.Popen(['node',HERE/'phone-web.cjs'],env=env,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
         def signal(msg):p.stdin.write((msg+'\n').encode());p.stdin.flush()
         try:
             inv=stage(p,'invited',180);d.find(inv['name'],timeout=45)
-            if not {inv['name'],'chatalice (@chatalice:matrix.p0.home.arpa) invited you','Accept'}<=labels(d.nodes(),PKG):raise RuntimeError('unexpected mobile invitation')
+            if not {inv['name'],f'{alice} (@{alice}:matrix.p0.home.arpa) invited you','Accept'}<=labels(d.nodes(),PKG):raise RuntimeError('unexpected mobile invitation')
             d.tap('Accept');d.find('Add attachment');d.find(inv['name']);signal('joined')
             if stage(p,'calling',90)['room']!=inv['room']:raise RuntimeError('wrong call room')
+            mark('call-lobby')
             answer(d)
+            mark('bidirectional-media')
             # Set the ongoing call's playback volume with normal volume keys, not a
             # gain multiplier on captured samples. Only this disposable AVD hears it.
             for _ in range(12):d.shell('input','keyevent','KEYCODE_VOLUME_UP')
@@ -67,10 +73,12 @@ def run(env,scratch,apk):
                 else:
                     print('Phone readback (red fraction, RMS, 440 Hz power):',measurements[-5:],flush=True)
                     raise RuntimeError('no red image and 440 Hz speaker output at Element X')
+            mark('remote-hangup')
             d.tap('End call');signal('hung-up')
             if stage(p,'ended',45)['room']!=inv['room']: raise RuntimeError('wrong ended call')
             p.stdin.close();d.find('Add attachment',timeout=30)
             if p.wait(timeout=20):raise RuntimeError('browser peer failed to exit cleanly')
+            mark('client-close')
         finally:
             p.stdin.close();stop(p);p.stdout.close()
     print(json.dumps({'journey':'livekit-element-x','room':inv['room'],'webReceived':received,'phoneRedFraction':round(red,3),'phone440HzEnergyFraction':round(power,3),'phoneSpeakerRMS':round(rms,4),'remoteLeave':True,'seconds':round(time.monotonic()-start,1)}),flush=True)

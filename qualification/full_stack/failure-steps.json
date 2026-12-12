@@ -1,0 +1,116 @@
+{
+  "sogo": [
+    [
+      "start",
+      "launch"
+    ],
+    [
+      "writer login",
+      "writer-login"
+    ],
+    [
+      "compose and attach",
+      "compose"
+    ],
+    [
+      "save",
+      "save"
+    ],
+    [
+      "return to drafts",
+      "reopen"
+    ],
+    [
+      "read draft",
+      "read"
+    ],
+    [
+      "download message",
+      "download"
+    ],
+    [
+      "other mailbox",
+      "outsider-denial"
+    ],
+    [
+      "unbound and password refused",
+      "unbound-denial"
+    ],
+    [
+      "native logout and warm return",
+      "warm-return"
+    ],
+    [
+      "separate issuer and SOGo sign-outs",
+      "issuer-signout"
+    ],
+    [
+      "draft still available after issuer logout",
+      "independent-read"
+    ],
+    [
+      "native logoff",
+      "native-logoff"
+    ],
+    [
+      "fresh issuer challenge",
+      "challenge"
+    ],
+    ["native session after issuer logout", "native-session-retention"],
+    ["mailbox landing after issuer logout", "mailbox-landing"]
+  ],
+  "seafile": [
+    [
+      "Writer signs in and creates a private library",
+      "writer-library"
+    ],
+    [
+      "Writer grants a read-only user share",
+      "grant"
+    ],
+    [
+      "Reader independently downloads the shared file",
+      "reader-download"
+    ],
+    [
+      "Read-only permission is enforced on a pending change",
+      "pending-write-denial"
+    ],
+    [
+      "Outsider is refused at the same file",
+      "outsider-denial"
+    ],
+    [
+      "Writer revokes the grant; reader makes a fresh request",
+      "revoke"
+    ],
+    [
+      "Files native login is refused; issuer and app sign out independently",
+      "independent-signouts"
+    ],
+    ["Open the library share panel", "grant-panel"],
+    ["Select the exact admitted recipient", "grant-recipient"],
+    ["Choose native Read-Only permission", "grant-permission"],
+    ["Submit the native share", "grant-submit"],
+    ["Read the native grant row", "grant-readback"]
+  ],
+  "planka": [
+    ["startup", "launch"],
+    ["owner login", "setup-actor"],
+    ["seed board, lists and roles", "project-create"],
+    ["create board and lists", "board-create"],
+    ["grant private board memberships", "board-membership"],
+    ["editor create", "editor-create"],
+    ["editor title field", "editor-title"],
+    ["editor sees persisted card", "editor-persist"],
+    ["editor opens saved card", "editor-open"],
+    ["editor reaches card detail", "editor-detail"],
+    ["editor comment", "editor-comment"],
+    ["editor opens move control", "editor-move-control"],
+    ["editor picks reviewed list", "editor-destination"],
+    ["editor submits move", "editor-move"],
+    ["second member readback", "viewer-readback"],
+    ["excluded known links", "outside-denial"],
+    ["issuer and app controls", "session-control"]
+  ]
+}
