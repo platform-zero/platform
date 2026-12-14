@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "order": 8,
+  "entry": "subject_bound_oidc_quick_connect",
+  "fixture": "jellyfin-sso",
+  "script": "sso.cjs",
+  "seconds": 530,
+  "settings": {
+    "PW_JELLYFIN_MODE": "sso"
+  },
+  "independentFixture": "jellyfin-case-sso",
+  "direct": {
+    "fixture": "jellyfin-direct",
+    "script": "web.cjs",
+    "seconds": 320
+  },
+  "clients": {
+    "web": {
+      "behavior": "play-resume",
+      "labels": ["jellyfin"],
+      "effects": ["authorize", "playback"],
+      "witnesses": ["decoded-clip", "resume-position", "visitor-404"]
+    },
+    "stock-android": {
+      "behavior": "phone-play",
+      "labels": ["jellyfin"],
+      "effects": ["pair-device", "playback"],
+      "witnesses": ["phone-playback", "web-resume", "web-visitor-404"],
+      "driver": "android.py",
+      "apk": "jellyfin_jellyfin-android-v2.7.3-jellyfin-android-v2.7.3-libre-release.apk"
+    }
+  }
+}

@@ -12,7 +12,11 @@ internal object GuestIngressInputs {
     private const val groups = "Remote-Groups"
     private const val internalToken = "{{p0:hex:bookstack-internal}}"
 
-    fun forSelection(fragments: List<GraphFragment>, auth: GuestAuthGraph.Plan? = null): Map<String, String> {
+    fun forSelection(fragments: List<GraphFragment>, auth: GuestAuthGraph.Plan? = null,
+                     grafanaTokens: Boolean = false, financeTokens: Boolean = false): Map<String, String> {
+        require(!financeTokens || (!grafanaTokens && auth?.mode == GuestAuthGraph.Mode.direct &&
+            fragments.any { it.product == "firefly-iii" && it.revision == 5 }))
+        require(!grafanaTokens || (auth?.mode == GuestAuthGraph.Mode.direct && auth.report.routeLabels["grafana"] == "native"))
         val caddy = fragments.singleOrNull { it.product == "caddy" }
         if (caddy == null) {
             require(fragments.none { it.product == "caddy" }) { "Duplicate Caddy fragments" }
@@ -114,6 +118,18 @@ internal object GuestIngressInputs {
                     val deny = if (ledger) listOf("/register", "/register/*", "/password/*", "/forgot-password", "/reset-password*",
                         "/oauth/clients*", "/oauth/personal-access-tokens*", "/api/v1/cron*") else emptyList()
                     buildList {
+                        if (ledger && financeTokens) {
+                            // Stock personal-token management uses a local browser session and Laravel CSRF.
+                            // Keep client registration, importer credentials and every other OAuth path unchanged.
+                            val personal = "/oauth/personal-access-tokens"
+                            val web = proxy(requireNotNull(dial))
+                            val clean = strip("Authorization", "X-HTTP-Method-Override")
+                            add(rule(obj("path" to strings(personal), "method" to strings("GET")), clean, web))
+                            val sameOrigin = obj("Origin" to strings("https://firefly.${GuestIdentitySiteInputs.ZONE}"))
+                            add(rule(obj("path" to strings(personal), "method" to strings("POST"), "header" to sameOrigin), clean, web))
+                            add(rule(obj("path_regexp" to regexp("personal_delete", "^$personal/[A-Za-z0-9-]{1,128}$"),
+                                "method" to strings("DELETE"), "header" to sameOrigin), clean, web))
+                        }
                         add(rule(obj("path" to strings(*(deny + listOf("/sso/*", "/oauth2/*")).toTypedArray())), response(403)))
                         if (ledger) add(rule(financeNativeMatch(orderedPreferences = true), strip("Cookie"), proxy(financeDial)))
                         add(rule(null, strip("Authorization"), proxy(requireNotNull(dial))))
@@ -147,7 +163,17 @@ internal object GuestIngressInputs {
                 }
                 "grafana-direct" -> {
                     require(auth?.mode == GuestAuthGraph.Mode.direct && route.policy == "APP" && dial == "grafana:3000")
-                    listOf(rule(null, strip("Authorization"), proxy(requireNotNull(dial))))
+                    val fallback = rule(null, strip("Authorization"), proxy(requireNotNull(dial)))
+                    if (!grafanaTokens) listOf(fallback) else {
+                        // Only Grafana authenticates these tokens. Do not forward a browser cookie,
+                        // Basic credential, or identity headers on the native API route.
+                        fun api(verb: String, vararg paths: String) = rule(obj("method" to strings(verb),
+                            "path" to strings(*paths), "header_regexp" to obj("Authorization" to
+                                regexp("dashboard_token", "^Bearer glsa_[A-Za-z0-9_-]{20,256}$"))),
+                            strip("Cookie", "X-HTTP-Method-Override"), proxy("grafana:3000"))
+                        listOf(api("GET", "/api/search", "/api/dashboards/uid/*"),
+                            api("POST", "/api/dashboards/db", "/api/ds/query"), fallback)
+                    }
                 }
                 "hub-direct", "hub-oidc" -> {
                     require(auth?.mode == (if (route.special == "hub-oidc") GuestAuthGraph.Mode.sso else GuestAuthGraph.Mode.direct) && route.policy == "APP" && dial == "hub:8443")

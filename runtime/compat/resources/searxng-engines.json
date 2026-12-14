@@ -1,0 +1,133 @@
+{
+  "tabs": {
+    "general": {
+      "bing": "www.bing.com",
+      "brave": "search.brave.com",
+      "duckduckgo": "html.duckduckgo.com",
+      "google": "www.google.com",
+      "mwmbl": "api.mwmbl.org",
+      "qwant": "api.qwant.com",
+      "wiby": "wiby.me",
+      "yep": "api.yep.com"
+    },
+    "images": {
+      "artic": "api.artic.edu",
+      "bing images": "www.bing.com",
+      "brave.images": "search.brave.com",
+      "duckduckgo images": "duckduckgo.com",
+      "google images": "www.google.com",
+      "openverse": "api.openverse.org",
+      "qwant images": "api.qwant.com",
+      "wikicommons.images": "commons.wikimedia.org"
+    },
+    "videos": {
+      "bing videos": "www.bing.com",
+      "brave.videos": "search.brave.com",
+      "duckduckgo videos": "duckduckgo.com",
+      "google videos": "www.google.com",
+      "media.ccc.de": "api.media.ccc.de",
+      "peertube": "peer.tube",
+      "qwant videos": "api.qwant.com",
+      "sepiasearch": "sepiasearch.org",
+      "wikicommons.videos": "commons.wikimedia.org",
+      "youtube": "www.youtube.com"
+    },
+    "news": {
+      "bing news": "www.bing.com",
+      "brave.news": "search.brave.com",
+      "duckduckgo news": "duckduckgo.com",
+      "google news": "www.google.com",
+      "qwant news": "api.qwant.com",
+      "reuters": "www.reuters.com",
+      "tagesschau": "www.tagesschau.de",
+      "wikinews": "en.wikinews.org"
+    },
+    "map": {
+      "photon": "photon.komoot.io"
+    },
+    "music": {
+      "bandcamp": "bandcamp.com",
+      "deezer": "api.deezer.com",
+      "fyyd": "api.fyyd.de",
+      "mixcloud": "api.mixcloud.com",
+      "wikicommons.audio": "commons.wikimedia.org"
+    },
+    "it": {
+      "arch linux wiki": "wiki.archlinux.org",
+      "askubuntu": "api.stackexchange.com",
+      "discuss.python": "discuss.python.org",
+      "free software directory": "directory.fsf.org",
+      "mankier": "www.mankier.com",
+      "mdn": "developer.mozilla.org",
+      "microsoft learn": "learn.microsoft.com",
+      "nixos wiki": "wiki.nixos.org",
+      "stackoverflow": "api.stackexchange.com",
+      "superuser": "api.stackexchange.com"
+    },
+    "science": {
+      "arxiv": "export.arxiv.org",
+      "crossref": "api.crossref.org",
+      "europepmc": "www.ebi.ac.uk",
+      "google scholar": "scholar.google.com",
+      "openalex": "api.openalex.org",
+      "openairepublications": "api.openaire.eu",
+      "pubmed": "eutils.ncbi.nlm.nih.gov",
+      "semantic scholar": "www.semanticscholar.org"
+    },
+    "repos": {
+      "codeberg": "codeberg.org",
+      "github": "api.github.com",
+      "gitlab": "gitlab.com",
+      "huggingface": "huggingface.co",
+      "huggingface spaces": "huggingface.co",
+      "sourcehut": "sr.ht"
+    },
+    "packages": {
+      "alpine linux packages": "pkgs.alpinelinux.org",
+      "crates.io": "crates.io",
+      "docker hub": "hub.docker.com",
+      "fdroid": "search.f-droid.org",
+      "hex": "hex.pm",
+      "lib.rs": "lib.rs",
+      "npm": "api.npms.io",
+      "packagist": "packagist.org",
+      "pkg.go.dev": "pkg.go.dev",
+      "pub.dev": "pub.dev",
+      "pypi": "pypi.org",
+      "rubygems": "rubygems.org"
+    },
+    "books": {
+      "goodreads": "www.goodreads.com",
+      "openlibrary": "openlibrary.org",
+      "wikibooks": "en.wikibooks.org",
+      "wikiquote": "en.wikiquote.org",
+      "wikisource": "en.wikisource.org",
+      "wikiversity": "en.wikiversity.org",
+      "wikivoyage": "en.wikivoyage.org"
+    },
+    "dictionaries": {
+      "etymonline": "etymonline.com",
+      "jisho": "jisho.org",
+      "wiktionary": "en.wiktionary.org"
+    },
+    "files": {
+      "huggingface datasets": "huggingface.co",
+      "openairedatasets": "api.openaire.eu",
+      "openrepos": "openrepos.net",
+      "wikicommons.files": "commons.wikimedia.org"
+    },
+    "social media": {
+      "hackernews": "hn.algolia.com",
+      "lemmy communities": "lemmy.ml",
+      "lemmy posts": "lemmy.ml",
+      "lobste.rs": "lobste.rs",
+      "mastodon hashtags": "mastodon.social",
+      "tootfinder": "www.tootfinder.ch"
+    }
+  },
+  "thumbnails": [
+    "upload.wikimedia.org", "covers.openlibrary.org", "i.ytimg.com",
+    "imgs.search.brave.com", "tse1.mm.bing.net", "tse2.mm.bing.net",
+    "tse3.mm.bing.net", "tse4.mm.bing.net", "encrypted-tbn0.gstatic.com"
+  ]
+}

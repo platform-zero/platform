@@ -1,0 +1,8 @@
+#!/bin/bash
+# Run only inside the companion guest. Without an enrolled link, lanes stay offline.
+set -euo pipefail
+[[ -r /work/peer/ca.pem ]] || exit 0
+openssl x509 -in /work/peer/ca.pem -checkend 300 -noout
+# Load the guest firewall before exposing the enrollment or bringing up an optional uplink.
+/usr/bin/python3 -IB /usr/local/lib/workplace/network.py
+install -m 0444 /work/peer/ca.pem /run/workplace/peer.pem

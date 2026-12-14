@@ -1,0 +1,38 @@
+'use strict';
+const assert=require('node:assert/strict');
+const net=require('node:net');
+const {createInterface}=require('node:readline');
+const {disposablePlans}=require('./profiles.cjs');
+const {appState,bindRead,readPass}=require('./read-pass.cjs');
+
+async function main(profile,app,fd){
+  assert(Number.isInteger(fd)&&fd>2);
+  const wire=new net.Socket({fd});const lines=createInterface({input:wire})[Symbol.asyncIterator]();
+  let stage='plan',b,step='start';
+  const mark=label=>{step=label;};
+  try{
+    const [setup,read]=disposablePlans(profile,app); // before any browser/credential access
+    stage='prepare';const {launch}=require('../journey_core/browser.cjs');b=await launch(setup.origin);
+    const fixture=await require(`../journeys/${app}/pilot.cjs`).prepare(b,setup,mark);mark('state');
+    const state=appState(await fixture.page.context().storageState({indexedDB:true}),setup.origin);
+    delete fixture.page;
+    // No live setup page or browser context can submit, refresh, or enroll in
+    // the background while the two read passes run. All returning state is RAM-only.
+    for(const c of b.contexts())await c.close();
+    delete process.env.PW_SITE;
+    delete process.env.PW_MAIL_PORT;
+    delete process.env.PW_CASE_ROSTER;
+    const handle=bindRead(b,profile,read.id,fixture,state);
+    wire.write('prepared\n');stage='read';
+    for(const n of [1,2]){
+      assert.equal((await lines.next()).value,`read ${n}`);
+      mark('context');await readPass(b,profile,read.id,handle,mark);wire.write(`observed ${n}\n`);
+    }
+    stage='stop';assert.equal((await lines.next()).value,'stop');await b.close();b=null;
+    await new Promise(resolve=>wire.end('stopped\n',resolve));
+  }catch(e){
+    const category=e.name==='TimeoutError'?'timeout':e.name==='AssertionError'?'assertion':'other';
+    await new Promise(resolve=>wire.end(`failed-${stage} ${step} ${category}\n`,resolve));process.exitCode=1;
+  }finally{wire.destroy();if(b)await b.close();}
+}
+if(require.main===module)main(process.argv[2],process.argv[3],Number(process.argv[4])).catch(()=>{process.exitCode=1;});

@@ -1,0 +1,14 @@
+# The build context is staged by build-lane.sh. No host home/config is copied.
+FROM scratch
+ADD rootfs.tar /
+COPY tuios node /usr/local/bin/
+COPY pi /opt/pi/
+COPY clients /opt/p0/
+RUN ["/bin/sh", "-ec", "groupadd -g 1000 lane; useradd -M -u 1000 -g lane -s /bin/bash lane; install -d -o lane -g lane /home/lane; ln -s /opt/pi/dist/cli.js /usr/local/bin/pi; ln -s /opt/p0/p0 /usr/local/bin/p0; ln -s /opt/p0/p0-model /usr/local/bin/p0-model; rm -f /etc/machine-id /var/lib/dbus/machine-id; : >/etc/machine-id; chmod -R a+rX /opt/pi /opt/p0"]
+USER 1000:1000
+RUN ["/usr/bin/python3", "-IB", "-c", "import nio.crypto, vobject, av, markdown_it; assert nio.crypto.ENCRYPTION_ENABLED"]
+WORKDIR /home/lane
+ENV HOME=/home/lane SHELL=/bin/bash LANG=C.UTF-8 TERM=xterm-256color XDG_RUNTIME_DIR=/run/user/1000 PATH=/home/lane/.local/bin:/usr/local/bin:/usr/bin:/bin NPM_CONFIG_PREFIX=/home/lane/.local GOBIN=/home/lane/.local/bin
+# The desktop is an attachment, not PID 1.
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["/bin/sh", "-ec", "mkdir -p -m 700 /run/user/1000; exec sleep infinity"]

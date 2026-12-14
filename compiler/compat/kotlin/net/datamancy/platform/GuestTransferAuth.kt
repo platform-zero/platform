@@ -35,6 +35,15 @@ internal object GuestTransferAuth {
             processes=f.processes.map { if(it.id!="qbittorrent") it else it.copy(networks=it.networks+backendNetwork) }+process,
             install=phase(f.install),restore=phase(f.restore)).validate()
     }
-    fun inputs(base: Map<String,String>) = base + (env to "P0_QBT_OPERATOR={{p0:policy:owner-login}}\n" +
-        "P0_QBT_NATIVE={{p0:hex:qbt-native}}\nP0_QBT_CLIENT=$secret\nP0_QBT_SUBJECT=${GuestIdentitySiteInputs.OWNER_SUBJECT}\n")
+    fun inputs(base: Map<String,String>, separateOperator: Boolean = false): Map<String,String> {
+        // The bridge still uses the original, unexported native operator account.
+        // Its admitted issuer is independently bound only on the terminal-case profile.
+        val subject = if (separateOperator) "{{p0:uuid:qbt-operator-sub}}" else GuestIdentitySiteInputs.OWNER_SUBJECT
+        return base + (env to "P0_QBT_OPERATOR={{p0:policy:owner-login}}\n" +
+            "P0_QBT_NATIVE={{p0:hex:qbt-native}}\nP0_QBT_CLIENT=$secret\nP0_QBT_SUBJECT=$subject\n")
+    }
+
+    fun caseActors(delivery: Map<String,String>): Map<String,String> = guestRosterTemplates(delivery, clientId,
+        listOf(GuestRosterPrincipal("qbt-operator", "qbtoperator", "qbt-operator-issuer", "qbt-operator-mailbox", null),
+            GuestRosterPrincipal("qbt-denied", "qbtdenied", "qbt-denied-issuer", "qbt-denied-mailbox", null)))
 }

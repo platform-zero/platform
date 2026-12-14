@@ -1,4 +1,60 @@
 {
+  "jupyter-notebook": [
+    ["launch", "launch"],
+    ["login and start", "login-start"],
+    ["create notebook", "create-notebook"],
+    ["await kernel", "await-kernel"],
+    ["execute", "execute"],
+    ["name and save", "save"],
+    ["saved name", "saved-name"],
+    ["stop worker", "worker-stop"],
+    ["restart worker", "worker-restart"],
+    ["reopen notebook", "reopen"],
+    ["unallocated login", "unallocated-login"],
+    ["unallocated worker denial", "unallocated-denial"],
+    ["close unallocated browser", "unallocated-close"],
+    ["clean stop", "final-stop"]
+  ],
+  "keycloak": [
+    ["idle-launch", "idle-launch"],
+    ["account-enrollment", "account-enrollment"],
+    ["issuer-session", "issuer-session"],
+    ["idle-wait", "idle-wait"],
+    ["returning-login", "returning-login"],
+    ["subject-check", "subject-check"],
+    ["issuer-signout", "issuer-signout"]
+  ],
+  "donetick": [
+    ["launch", "launch"],
+    ["owner entrance", "owner-entrance"],
+    ["reader entrance", "reader-entrance"],
+    ["outsider entrance", "outsider-entrance"],
+    ["native oauth exchange", "application-exchange"],
+    ["owner warm issuer", "warm-issuer"],
+    ["owner warm exchange", "warm-exchange"],
+    ["password denial", "password-denial"],
+    ["owner circle invite", "circle-invite"],
+    ["assignee opens invitation", "open-invitation"],
+    ["assignee waits for join control", "join-control"],
+    ["assignee sends join request", "join-request"],
+    ["open membership approval", "membership-approval"],
+    ["verify commissioned assignee profile", "assignee-profile"],
+    ["task name", "task-name"],
+    ["daily schedule", "daily-schedule"],
+    ["choose assignee", "assign-member"],
+    ["create recurring chore", "create-chore"],
+    ["assignee reads assignment", "assignment-readback"],
+    ["assignee completion", "completion"],
+    ["owner reads next date", "owner-readback"],
+    ["attributed history", "history-readback"],
+    ["visitor refused at exact chore", "visitor-denial"],
+    ["session boundaries", "signouts"],
+    ["owner post-auth document", "post-auth-document"],
+    ["password denial page replaced", "password-denial-navigation"],
+    ["password denial request failed", "password-denial-transport"],
+    ["password denial redirected", "password-denial-redirect"],
+    ["password denial other response", "password-denial-response"]
+  ],
   "sogo": [
     [
       "start",
@@ -57,7 +113,10 @@
       "challenge"
     ],
     ["native session after issuer logout", "native-session-retention"],
-    ["mailbox landing after issuer logout", "mailbox-landing"]
+    ["mailbox landing after issuer logout", "mailbox-landing"],
+    ["verify native draft probe before logout", "draft-export-baseline"],
+    ["native draft export request", "draft-export"],
+    ["native draft MIME verification", "draft-mime"]
   ],
   "seafile": [
     [
@@ -111,6 +170,21 @@
     ["editor submits move", "editor-move"],
     ["second member readback", "viewer-readback"],
     ["excluded known links", "outside-denial"],
-    ["issuer and app controls", "session-control"]
+    ["issuer and app controls", "session-control"],
+    ["open board sign-in", "setup-entry"],
+    ["board issuer login", "setup-issuer"],
+    ["board callback", "setup-callback"],
+    ["accept board notice", "setup-notice"],
+    ["observe board session", "setup-session"],
+    ["verify setup actor", "setup-native-role"],
+    ["deny native login and stray callback", "control-native-denial"],
+    ["deny unbound issuer subject", "control-unbound-subject"],
+    ["end app session and retain issuer", "control-app-logout"],
+    ["warm issuer reopens exact board card", "control-warm-return"],
+    ["issuer logout retains native card", "control-issuer-logout"],
+    ["end native session and require issuer prompt", "control-fresh-prompt"],
+    ["native board logout request", "control-native-end"],
+    ["former board session denied", "control-native-revoked"],
+    ["native board caches cleared", "control-clear-session"]
   ]
 }

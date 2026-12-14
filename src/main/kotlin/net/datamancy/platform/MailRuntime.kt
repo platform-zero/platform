@@ -43,7 +43,8 @@ internal object MailRuntime {
         erpRosterCapable: Boolean = false, searchRosterCapable: Boolean = false, financeRosterCapable: Boolean = false,
         choreRosterCapable: Boolean = false, localMailCapable: Boolean = false, financeSsoRoster: Boolean = false, forgeSsoRoster: Boolean = false,
         homeSsoRoster: Boolean = false, mediaSsoRoster: Boolean = false, socialSsoRoster: Boolean = false,
-        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false, fullStack: Boolean = false): String {
+        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false, fullStack: Boolean = false, laneReview: Boolean = false): String {
+        require(!laneReview || (forgeSsoRoster && masRosterCapable && !fullStack && !localMailCapable))
         require(!(forgeSsoRoster || homeSsoRoster || mediaSsoRoster || socialSsoRoster || boardSsoRoster || sogoSsoRoster) || ownerMailCapable)
         require(!financeSsoRoster || financeRosterCapable)
         require(!localMailCapable || sogoRosterCapable)
@@ -88,14 +89,17 @@ internal object MailRuntime {
                 "sogowriter sogoguest sogosender sogoreceiver sogoother sogodraftdenied sogopostdenied membera memberb nonmember " +
                 "filereader fileoutsider hubalice hubbob huboutsider hubnotelab hubnotevisitor elementmembera elementmemberb elementnonmember " +
                 "boardlead boardeditor boardviewer boardoutsider boardexcluded fjowner fjcollab fjvisitor fjexcluded " +
-                "homewebexcluded homewebresident homewebobserver homephoneexcluded homephoneresident homephoneobserver mediaexcluded mediaviewer mediavisitor socialreader socialvisitor socialexcluded " +
+                "homewebexcluded homewebresident homewebobserver homephoneexcluded homephoneresident homephoneobserver mediawebexcluded mediawebviewer mediawebvisitor mediaphoneexcluded mediaphoneviewer mediaphonevisitor socialreader socialvisitor socialexcluded " +
                 "socialwriter socialphoneposter socialphonereceiver socialphonevisitor socialphoneexcluded importermember importerpeer importerexcluded " +
                 "erpvisitor erpwriter grafanamaintainer grafanaviewer financemember financepeer financeexcluded choreassignee chorevisitor chorelead " +
                 "metricsoperator metricsdenied exporteroperator exporterdenied identityoperator identitydenied " +
                 "backupoperator backupdenied guardoperator guarddenied metricsvisitor searchreader searchexcluded grafanaexcluded seafilewriter officewriter officereader officeoutsider " +
-                "filesphonewriter filesphonereader filesphoneoutsider").split(' ') +
+                "filesphonewriter filesphonereader filesphoneoutsider qbtoperator qbtdenied").split(' ') +
                 listOf("chatphone", "callweb", "callphone").flatMap { case -> listOf("membera", "memberb", "nonmember").map { case + it } }
-            val refused = if (fullStack) {
+            val refused = if (laneReview) {
+                "set(users) != {'mailbox', 'sender', 'elementmembera', 'elementmemberb', 'elementnonmember', " +
+                    "'fjowner', 'fjcollab', 'fjvisitor', 'fjexcluded'} or len(set(users.values())) != len(users)"
+            } else if (fullStack) {
                 require(ownerMailCapable && sogoSsoRoster && !localMailCapable)
                 "set(users) != {${fullIds.joinToString(", ") { "'$it'" }}} or len(set(users.values())) != len(users)"
             } else "users != {} and (set(users) not in [${allowed.joinToString(", ")}] or len(set(users.values())) != len(users))"

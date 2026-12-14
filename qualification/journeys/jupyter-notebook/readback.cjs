@@ -1,0 +1,30 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {origin,start,stop}=require('../jupyterhub/web.cjs');
+
+// Reopen from a stopped worker, not from the editor's cached model. Never execute the cell again.
+async function reopen(page,{worker,name,source,expected},mark){
+  const path='/user/'+worker+'/api/contents/'+name;
+  mark('stop worker');await stop(page);
+  const fresh=await page.context().newPage();await page.close();
+  await fresh.goto(origin+'/hub/home');mark('restart worker');
+  const readback=fresh.waitForResponse(r=>{
+    const u=new URL(r.url());
+    return u.origin===origin&&u.pathname===path&&r.request().method()==='GET'&&r.ok()&&u.searchParams.get('content')!=='0';
+  },{timeout:140000});
+  readback.catch(()=>{});
+  await start(fresh,worker);mark('reopen notebook');
+  await fresh.locator('.jp-DirListing-itemText').filter({hasText:name}).dblclick();
+  const doc=(await (await readback).json()).content;
+  const joined=v=>Array.isArray(v)?v.join(''):v;
+  const matches=doc.cells.filter(c=>c.cell_type==='code'&&joined(c.source)===source);
+  assert.equal(matches.length,1);const [savedCell]=matches;
+  assert.equal(savedCell.execution_count,1);assert.equal(savedCell.outputs.length,1);
+  assert.equal(savedCell.outputs[0].output_type,'stream');assert.equal(savedCell.outputs[0].name,'stdout');
+  assert.equal(joined(savedCell.outputs[0].text),expected+'\n');
+  const reopened=fresh.locator('.jp-Notebook .jp-CodeCell').first().locator('.jp-OutputArea-output pre');
+  await reopened.waitFor();assert.equal((await reopened.innerText()).trim(),expected);
+  await require('../../journey_core/review.cjs')(fresh,origin);
+  return {fresh,savedCell};
+}
+module.exports={reopen};

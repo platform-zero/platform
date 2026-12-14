@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 const {isIPv4} = require('node:net');
-const origin = 'https://qbittorrent.p0.home.arpa';
+const origin = require('../../journey_core/routes.cjs').origin('qbittorrent');
 const name = 'p0v3-original-private.bin';
 const hash = (algo, b) => createHash(algo).update(b).digest('hex');
 

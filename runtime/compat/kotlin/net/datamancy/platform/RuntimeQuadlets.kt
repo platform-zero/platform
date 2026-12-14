@@ -85,8 +85,14 @@ internal object RuntimeQuadlets {
         for (p in spec.processes) {
             val unit = unit(spec, p)
             val inputs = (listOfNotNull(p.environmentFile) + p.files.map { it.file }).distinct().sorted()
+            // HA Core exits with its documented RESTART_EXIT_CODE on an explicit
+            // native restart. Do not treat an ordinary crash, OOM or restore
+            // guard exit as a restart request, or rerun its initializer.
+            val homeRestart = !p.oneShot && p.id == "homeassistant" && p.entrypoint == "/usr/local/bin/python3" &&
+                p.command == listOf("-m", "homeassistant", "--config", "/config")
             val source = buildString {
                 append("[Unit]\nDescription=Platform Zero owned process ${spec.name}/${p.id}\n")
+                if (homeRestart) append("StartLimitIntervalSec=30min\nStartLimitBurst=3\n")
                 // On the shared-cache guest, let the real Valkey health probe finish before
                 // Quadlet starts creating unrelated networks in the same local Podman store.
                 // Before is order-only: no new pulls, required services or failure propagation.
@@ -117,6 +123,7 @@ internal object RuntimeQuadlets {
                     } else emptyMap())
                 service(if (p.id == rssEnrollment) "ExecStartPre=/usr/libexec/p0/rss-token-handoff\n"
                     else if (p.oneShot) "" else buildString {
+                    if (homeRestart) append("RestartForceExitStatus=100\nRestartSec=3s\n")
                     val check = p.readinessHttpPort?.let { listOf("http", "$it", p.readinessHttpPath) }
                         ?: (listOf("exec") + p.readiness)
                     append("ExecStartPost=/usr/libexec/p0/guest-ready $unit ")

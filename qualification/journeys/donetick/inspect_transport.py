@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Check a pinned DoneTick client's server selection without an account. Never a scored journey."""
 import argparse
-import hashlib
 import http.client
 import json
-import os
 from pathlib import Path
 import re
 import socket
@@ -14,12 +12,14 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent/'seafile'))
-from android_vm import IMAGE, device
-from vm import fixture
+sys.path.insert(0, str(HERE.parents[1]/'journey_core'))
+from android_device import device
+from disposable_vm import fixture
+from signed_android import verify_apk
+from journey_routes import host as fixture_host
 
 PKG = 'com.donetick.app'
-HOST = 'donetick-native.p0.home.arpa'
+HOST = fixture_host('donetick-native')
 # These are distinct artifacts, not interchangeable signers for the same release.
 PINS = {
     'stock': ('05bd4c66650858d3f3bf4d370aaaccd872cfd85b41acaddb3e43d9214db5c920',
@@ -30,14 +30,7 @@ PINS = {
 
 
 def verify(apk, client='stock'):
-    digest, signer = PINS[client]
-    sdk = Path(os.environ['ANDROID_HOME'])
-    if hashlib.sha256(apk.read_bytes()).hexdigest() != digest:
-        raise ValueError('unexpected DoneTick APK digest')
-    certs = sp.check_output([sdk/'build-tools/36.0.0/apksigner','verify','--print-certs',apk],text=True)
-    if re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$',certs,re.M) != [signer]:
-        raise ValueError('unexpected DoneTick signer')
-    if not (sdk/IMAGE/'system.img').is_file(): raise ValueError('missing stock AVD image')
+    verify_apk(apk, *PINS[client])
 
 
 def resource(env, origin=None, stock_host=None):

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "order": 18,
+  "entry": "application_sso",
+  "fixture": "seafile-sso",
+  "script": "journey.cjs",
+  "seconds": 300,
+  "settings": {
+    "PW_FILES_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "seafile-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "share-revoke",
+      "labels": ["files"],
+      "effects": ["upload", "grant", "change-grant", "revoke"],
+      "witnesses": ["native-grant", "reader-digest", "pending-write-403", "outsider-403", "uncached-revocation", "owner-unchanged"]
+    },
+    "stock-android": {
+      "behavior": "phone-transfer",
+      "labels": ["files"],
+      "effects": ["enroll-device", "upload", "grant", "revoke"],
+      "witnesses": ["phone-digest", "web-digest", "outsider-denied", "uncached-revocation"],
+      "driver": "android_vm.py",
+      "apk": "haiwen_seadroid-v4.0.14-seafile_4.0.14.apk"
+    }
+  }
+}

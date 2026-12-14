@@ -2,12 +2,12 @@
 """Run one browser journey on a fresh commissioned Home Assistant VM."""
 import argparse
 from pathlib import Path
-import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / 'seafile'))
-from vm import fixture
+sys.path.insert(0, str(HERE.parents[1]/'journey_core'))
+from disposable_vm import fixture
+from scoped import auth_mode, suite_for, web
 
 
 def main():
@@ -22,8 +22,8 @@ def main():
     args = parser.parse_args()
     if args.phone_only and not args.apk:
         parser.error('--phone-only requires --apk')
-    mode='direct' if args.direct else 'sso' if args.sso else 'historical'
-    suite='homeassistant' if mode=='historical' else 'homeassistant-'+mode
+    mode=auth_mode(args)
+    suite=suite_for(HERE,mode,'homeassistant')
     image=args.image.resolve(strict=True); scratch=args.scratch.resolve(strict=True)
     if args.apk:
         from android import check_apk, paired
@@ -32,7 +32,7 @@ def main():
     if not args.phone_only:
         with fixture(image, scratch, suite) as env:
             env['PW_HA_MODE']=mode
-            subprocess.run(['node', HERE/('sso.cjs' if args.sso else 'web.cjs')], env=env, check=True, timeout=480 if args.sso else 300)
+            web(HERE, env, mode)
     if args.apk:
         with fixture(image, scratch, suite) as env:
             env['PW_HA_MODE']=mode

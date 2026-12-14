@@ -1,0 +1,6 @@
+{
+  "nativeZone": ["alerts", "ntfy", "home-native", "donetick-native", "files-native", "ntfy-native"],
+  "zone": ["auth", "keycloak-auth", "chat", "matrix", "matrix-auth", "matrix-rtc", "files", "office", "wiki",
+           "home", "donetick", "firefly", "firefly-importer", "erp", "notebooks", "qbittorrent", "grafana", "decisions",
+           "prometheus", "kopia", "websearch", "jellyfin", "groupware", "social", "planka", "forgejo"]
+}

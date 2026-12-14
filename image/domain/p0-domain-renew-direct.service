@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew the separate DoneTick direct-mode certificate
+ConditionPathExists=%h/.local/state/p0-domain/config/renewal/p0-datamancy-direct.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B %h/.local/share/p0-domain/hooks/certificates.py renew --profile direct
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+TimeoutStartSec=45min

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "order": 23,
+  "entry": "via_sogo",
+  "fixture": "localmail-sso",
+  "script": "web.cjs",
+  "seconds": 420,
+  "settings": {
+    "PW_SOGO_MODE": "sso",
+    "PW_SOGO_DELIVERY": "shared"
+  },
+  "direct": {
+    "fixture": "localmail-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "local-delivery",
+      "labels": ["groupware"],
+      "effects": ["compose", "send-local"],
+      "witnesses": ["sent-received-id", "attachment-hash", "outsider-denied"]
+    }
+  }
+}

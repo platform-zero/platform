@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "order": 21,
+  "entry": "app_client",
+  "fixture": "wikijs",
+  "script": "web-v3.cjs",
+  "seconds": 420,
+  "direct": {
+    "fixture": "wiki-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "publish-revision",
+      "labels": ["wiki"],
+      "effects": ["publish", "edit"],
+      "witnesses": ["revision-author", "excluded-search", "excluded-read"]
+    }
+  }
+}

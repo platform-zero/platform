@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import uuid
 
 ISSUER = 'https://auth.p0.home.arpa/realms/p0v3'
@@ -19,6 +20,38 @@ BASE_ROLES = [('owner', 'House owner', 'system-admin'), ('resident', 'House resi
 CASE_ROLES = [(f'{case}-{role}', f'House {case} {role}', 'system-users')
               for case in CASES for role in ('resident', 'observer')]
 FULL = {'owner', *(r for r, _, _ in CASE_ROLES)}
+PROXY_IP = '172.30.250.6'
+PROXY_YAML = f'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - {PROXY_IP}'.encode('ascii')
+
+
+def separate_http(yaml):
+    # A new appliance ships exactly this HTTP policy. Reject wider or duplicate
+    # proxy settings rather than translating arbitrary administrator YAML.
+    blocks = list(re.finditer(rb'(?m)^http:[^\n]*(?:\n[ \t]+[^\n]*)*', yaml))
+    if len(blocks) != 1 or blocks[0].group() != PROXY_YAML or yaml[blocks[0].end():][:1] != b'\n':
+        raise ValueError('unreviewed Home Assistant HTTP settings')
+    block = blocks[0]
+    return yaml[:block.start()] + yaml[block.end()+1:]
+
+
+async def commission_http(hass, directory):
+    from homeassistant.components.http.config import HTTPConfigStore, STORAGE_KEY
+
+    if STORAGE_KEY != 'http' or os.path.lexists(directory / '.storage' / STORAGE_KEY):
+        raise RuntimeError('expected fresh Home Assistant HTTP store')
+    store = HTTPConfigStore(hass)
+    await store.async_migrate_yaml({'use_x_forwarded_for': True, 'trusted_proxies': [PROXY_IP]})
+    # Core treats a YAML migration as a five-minute pending trial. The appliance
+    # already declares the policy and pins that one Caddy IP in Quadlet. Make it
+    # stable once on an empty volume; never modify either slot on a restart/disk
+    # restore. Keep Core's native persistence, validation and later trial flow.
+    await store.async_promote_pending()
+    disk = HTTPConfigStore(hass)
+    await disk.async_load()
+    if (not disk.yaml_migration_done or disk.pending is not None or disk.stable.get('server_port') != 8123
+            or disk.stable.get('use_x_forwarded_for') is not True
+            or disk.stable.get('trusted_proxies') != [PROXY_IP + '/32']):
+        raise RuntimeError('Home Assistant did not persist the fixed HTTP policy')
 
 
 def identities(roster):
@@ -71,6 +104,7 @@ async def commission(directory, people, full=False):
     # Core ignores async_stop on a manager which never started. Run its event
     # lifecycle (no network integrations are loaded) so final-write persists auth.
     await hass.async_start()
+    await commission_http(hass, directory)
     for role, name, group, key in people:
         user = await hass.auth.async_create_user(name, group_ids=[group])
         owner = role == 'owner'
@@ -111,6 +145,7 @@ def main():
     yaml = (INPUTS / 'configuration.yaml').read_bytes()
     if full != (b'\n    phone-controls:\n' in yaml and b'\n    web-controls:\n' in yaml):
         raise RuntimeError('Home Assistant case roster and baseline differ')
+    yaml = separate_http(yaml)  # No stale YAML migration or ignored-policy warning.
     # Exclusive creation also consumes this one-shot intent on partial failure.
     components = CONFIG / 'custom_components'
     components.mkdir(mode=0o700)

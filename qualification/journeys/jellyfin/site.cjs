@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),{randomBytes}=require('node:crypto');
-const {launch}=require('../seafile/browser.cjs');
-const origin='https://jellyfin.p0.home.arpa';
+const {launch,origin:route}=require('../../journey_core/browser.cjs');
+const origin=route('jellyfin');
 async function page(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1480,height:940}});await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());const p=await c.newPage();p.setDefaultTimeout(17000);await p.goto(origin+'/web/');return p;}
 // First-use setup only. Each native login is minted for its own actor and stays in this client.
 function client(p){const id=randomBytes(12).toString('hex');let token;return async(method,url,data,allow=[200,204],statusOnly=false)=>{

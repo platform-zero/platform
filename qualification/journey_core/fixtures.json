@@ -1,0 +1,45 @@
+{
+  "identity": {
+    "original": {"owner": "labowner", "ownerEmail": "labowner@p0.invalid", "mailDomain": "p0.home.arpa"}
+  },
+  "homeassistant": {
+    "original": {"cast": null, "roles": {"owner": "labowner", "reader": "homeresident", "outsider": "homeexcluded"}},
+    "home-web": {"cast": "web", "roles": {"owner": "homewebobserver", "reader": "homewebresident", "outsider": "homewebexcluded"}},
+    "home-phone": {"cast": "phone", "roles": {"owner": "homephoneobserver", "reader": "homephoneresident", "outsider": "homephoneexcluded"}}
+  },
+  "grafana": {
+    "original": {"owner": "dashmaint", "reader": "dashviewer", "outsider": "labowner"},
+    "dash-excluded": {"owner": "dashmaint", "reader": "dashviewer", "outsider": "dashdenied"}
+  },
+  "jupyterhub": {
+    "original": {"member-a": "alice", "member-b": "bob", "outsider": "outsider"},
+    "hub-notebook": {"member-a": "notelab", "outsider": "notevisitor"}
+  },
+  "mastodon": {
+    "original": {"principal": "labowner", "partner": "labreader", "visitor": "labvisitor"},
+    "social-web": {"principal": "socialwriter", "partner": "labreader", "visitor": "labvisitor"},
+    "social-phone": {"principal": "socialphonereceiver", "partner": "socialphoneposter", "visitor": "socialphonevisitor"}
+  },
+  "sogo": {
+    "drafts": {"owner": "groupwriter", "outsider": "groupvisitor"},
+    "delivery": {"owner": "alice", "reader": "bob", "outsider": "outsider"},
+    "shared": {"owner": "postwriter", "reader": "postreader", "outsider": "postvisitor"}
+  },
+  "erpnext": {
+    "original": {"writer": "labowner", "excluded": "deskvisitor"},
+    "desk-customer-writer": {"writer": "deskwriter", "excluded": "deskvisitor"}
+  },
+  "donetick": {
+    "original": {"assignee": "taskdoer", "owner": "labowner"},
+    "chore-circle-lead": {"assignee": "taskdoer", "owner": "tasklead", "email": "tasklead@p0.home.arpa"}
+  },
+  "seafile": {
+    "original": {"recipientPrefix": "files"},
+    "files-web": {"recipientPrefix": "files"},
+    "files-phone": {"recipientPrefix": "phonefiles"},
+    "office-files": {"recipientPrefix": "office"}
+  },
+  "searxng": {
+    "original": {"term": "otter", "hits": [["Otter astronomy", "https://example.invalid/fixture/stars"], ["Otter habitat", "https://example.invalid/fixture/otter"]]}
+  }
+}

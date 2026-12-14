@@ -3,9 +3,10 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {credential}=require('../seafile/browser.cjs');
+const {credential,origin,issuer}=require('../../journey_core/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
-const ledger='https://firefly.p0.home.arpa', importer='https://firefly-importer.p0.home.arpa', issuer='https://auth.p0.home.arpa';
+const {mailbox}=require('../../journey_core/fixtures.cjs');
+const ledger=origin('firefly'), importer=origin('firefly-importer');
 async function context(b){
   const c=await b.newContext({serviceWorkers:'block',viewport:{width:1480,height:960}});
   await c.route('**/*',r=>[issuer,ledger,importer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c;
@@ -27,13 +28,13 @@ async function enter(c,site,status,entry='/'){
 }
 async function returning(b,state){
   const c=await context(b),id=credential('owner','issuer');
-  const account=await accountPage(c,id,state,false,{role:'owner',email:id.user+'@p0.home.arpa'});
+  const account=await accountPage(c,id,state,false,{role:'owner',email:mailbox(id.user)});
   const expected=fs.readFileSync(path.join(process.env.PW_SITE,'finance-sub'),'utf8').trim();assert.equal(account.subject,expected);
   const p=await enter(c,ledger,200);return {p,account};
 }
 async function exclusion(b){
   const c=await context(b);try{
-    const id=credential('nonmember','issuer');const a=await accountPage(c,id,{},true,{role:'nonmember',email:id.user+'@p0.home.arpa'});
+    const id=credential('nonmember','issuer');const a=await accountPage(c,id,{},true,{role:'nonmember',email:mailbox(id.user)});
     for(const site of [ledger,importer]){const p=await enter(c,site,403);await p.close();}
     return a.subject;
   } finally{await c.close();}

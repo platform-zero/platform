@@ -1,0 +1,46 @@
+{
+  "caddy": {
+    "process": "caddy", "volumes": ["caddy-data", "caddy-config"],
+    "checks": ["approved-authorities", "tls-chain-and-crl", "private-exclusions", "reload"]
+  },
+  "keycloak-auth-gateway": {
+    "process": "auth-gateway", "volumes": [],
+    "checks": ["callback", "cookie-scope", "independent-logout"]
+  },
+  "mariadb": {
+    "process": "mariadb", "volumes": ["mariadb"],
+    "checks": ["cross-schema-denial", "transaction-commit", "transaction-rollback", "restored-records"]
+  },
+  "mastodon-rss-publisher": {
+    "process": "mastodon-rss-publisher", "volumes": ["mastodon-rss-state"],
+    "checks": ["publication-disabled", "publication-gate", "deduplication", "checkpoint-recovery", "uncertain-send-reconciliation"]
+  },
+  "matrix-authentication-service": {
+    "process": "mas", "volumes": [],
+    "checks": ["subject-binding", "oidc-delegation", "token-denial", "device-authorization"]
+  },
+  "memcached": {
+    "process": "memcached", "volumes": [],
+    "checks": ["isolation", "ephemeral-restart-contract"]
+  },
+  "openbao": {
+    "process": "bao", "volumes": ["bao-data"],
+    "checks": ["ordinary-boot-sealed", "independent-custody", "threshold-unseal", "recovery-unseal-binding", "scoped-access", "root-retirement"]
+  },
+  "opensearch": {
+    "process": "opensearch", "volumes": ["opensearch-config", "opensearch-data"],
+    "checks": ["index-authorization", "index-query", "restored-index"]
+  },
+  "postgres": {
+    "process": "postgres", "volumes": ["postgres"],
+    "checks": ["cross-database-denial", "transaction-commit", "transaction-rollback", "restored-records"]
+  },
+  "synapse": {
+    "process": "synapse", "volumes": ["synapse"],
+    "checks": ["room-membership", "media-authorization", "encrypted-room-history", "recovered-device-keys"]
+  },
+  "valkey": {
+    "process": "valkey", "volumes": ["valkey"],
+    "checks": ["acl-denial", "durable-data", "queue-lifecycle", "persistence-policy"]
+  }
+}

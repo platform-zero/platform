@@ -1,0 +1,54 @@
+"""Unit tests for receipt refusal; these fixtures are not qualification evidence."""
+import copy
+import unittest
+import uuid
+
+from release_receipt import LOCAL, PUBLIC, check, required_cases, required_hosts, unique_keys
+
+PIN='a'*64
+
+
+def synthetic_receipt():
+    sites=[]
+    for i in (1,2):
+        rows=[]
+        for case in required_cases(True):
+            hosts=required_hosts(case)
+            fields=dict(terminalPrivate=True) if not hosts else dict(publicTlsHosts=sorted(hosts&PUBLIC),
+                                                                     privateTlsHosts=sorted(hosts&LOCAL))
+            rows.append(dict(journey=case[0],client=case[1],status='observed',**fields))
+        sites.append(dict(number=i,siteId=str(uuid.uuid4()),lifecycle='clean',cases=rows))
+    return dict(schema=1,status='passed',tier='datamancy-sso-same-link',imageSha256=PIN,authMode='sso',offLan=False,sites=sites)
+
+
+class Receipt(unittest.TestCase):
+    def test_structurally_complete_fixture(self):
+        check(synthetic_receipt(),PIN)
+
+    def test_rejects_diagnostics_and_substituted_hash(self):
+        doc=synthetic_receipt()
+        for delta in (dict(tier='targeted-diagnostic-only'),dict(offLan=True),dict(authMode='direct'),
+                      dict(status='incomplete'),dict(imageSha256='b'*64),dict(schema=True)):
+            with self.subTest(delta=delta), self.assertRaises(ValueError):check(doc|delta,PIN)
+        with self.assertRaises(ValueError):unique_keys([('status','passed'),('status','incomplete')])
+
+    def test_rejects_pooled_or_reused_sites(self):
+        doc=synthetic_receipt()
+        first,second=doc['sites']
+        for sites in ([first],[first,second|dict(siteId=first['siteId'])],
+                      [first,second|dict(lifecycle='stopping')],[second,first]):
+            with self.assertRaises(ValueError):check(doc|dict(sites=sites),PIN)
+
+    def test_rejects_missing_case_weak_transport_and_public_terminal(self):
+        for i, delta in ((0,dict(status='failed')),(0,dict(publicTlsHosts=[])),
+                         (0,dict(journey='diagnostic')),(0,dict(privateTlsHosts=['admin.datamancy.net'])),
+                         (31,dict(terminalPrivate=False)),(31,dict(publicTlsHosts=['auth.datamancy.net']))):
+            doc=synthetic_receipt()
+            rows=doc['sites'][1]['cases']
+            rows[i].update(delta)
+            with self.assertRaises(ValueError):check(doc,PIN)
+        doc=synthetic_receipt(); truncated=copy.deepcopy(doc); truncated['sites'][1]['cases'].pop()
+        with self.assertRaises(ValueError):check(truncated,PIN)
+
+
+if __name__=='__main__':unittest.main()

@@ -1,14 +1,14 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
-const {launch, credential, issuerStep} = require('../seafile/browser.cjs');
-const origin = 'https://firefly.p0.home.arpa', issuer = 'https://auth.p0.home.arpa';
+const {launch, credential, issuerStep, origin:endpoint, issuer} = require('../../journey_core/browser.cjs');
+const origin = endpoint('firefly');
 let stage = 'start';
 
 async function login(browser, role, enrollment, {importer=false}={}) {
   const context = await browser.newContext({serviceWorkers:'block', viewport:{width:1480,height:960}});
   const direct=process.env.PW_FINANCE_MODE==='direct';
-  const allowed=[origin,...(direct?[]:[issuer]),...(importer?['https://firefly-importer.p0.home.arpa']:[])];
+  const allowed=[origin,...(direct?[]:[issuer]),...(importer?[endpoint('firefly-importer')]:[])];
   await context.route('**/*', r => allowed.includes(new URL(r.request().url()).origin) ? r.continue() : r.abort());
   const p = await context.newPage(); p.setDefaultTimeout(18000);
   const tour = p.locator('button.shepherd-cancel-icon:visible').first();
@@ -131,6 +131,7 @@ async function run(){
     const returned=controls?await controls.returning(b,ownerState):null;
     const fresh=returned?returned.p:await login(b,'owner',ownerState);
     stage='read balance';const accountPath=await balance(fresh,wallet,'87.66');stage='read register';const expensePath=await register(fresh,note,merchant);
+    await require('../../journey_core/review.cjs')(fresh,origin);
     assert.deepEqual([accountPath,expensePath],[originalAccount,originalExpense]);
     stage='independent administration';await assets(peer);await accountRow(peer,peerWallet).waitFor();assert.equal(await accountRow(peer,wallet).count(),0);
     await visit(peer,'/transactions/withdrawal/all');assert.equal(await peer.getByRole('link',{name:note,exact:true}).count(),0);

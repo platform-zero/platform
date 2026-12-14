@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {createInterface} = require('node:readline');
 const {launch, origin, setup} = require('./site.cjs');
-const {login, clip, sample, deny} = require('./player.cjs');
+const {login, clip, sample, deny, phoneResume} = require('./player.cjs');
 
 async function run() {
   const browser = await launch(origin);
@@ -30,8 +30,7 @@ async function run() {
     const first = await sample(v);
     await page.waitForTimeout(1800);
     const next = await sample(v);
-    assert(Math.abs(first.t - stop) < 9, 'not resumed at the phone stop time');
-    assert(next.rgb[2] > 190 && next.rgb[0] < 55 && next.t > first.t + 1 && next.frames > first.frames);
+    phoneResume(first,next,stop);
     let boundary = {};
     if (direct) {
       assert(item, 'no resumed item ID');

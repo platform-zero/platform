@@ -1,9 +1,9 @@
 'use strict';
 // All mutations are normal Element UI actions. Observe the client's own HTTPS responses for room/event identity.
-const {launch,chat,credential,issuerStep}=require('../seafile/browser.cjs');
+const {launch,chat,credential,issuerStep,host,origin:route,issuer}=require('../../journey_core/browser.cjs');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const hs='matrix.p0.home.arpa', mas='https://matrix-auth.p0.home.arpa', issuer='https://auth.p0.home.arpa';
+const hs=host('matrix'), mas=route('matrix-auth');
 const rosters=require('./case-actors.json'),profile=process.env.PW_CASE_ROSTER??'original';
 assert(Object.hasOwn(rosters,profile),'unknown commissioned Matrix roster');const users=rosters[profile];
 const mxid=r=>'@'+users[r]+':'+hs;
@@ -18,7 +18,7 @@ async function login(browser,role,{context=null,observe=null,warm=false,direct=f
   if(observe)observe(p);
   const state=statePath(role), enrolled=fs.existsSync(state)?JSON.parse(fs.readFileSync(state)):{};
   const id=credential(role,direct?'native':'issuer');assert.equal(id.user,users[role]);let nativeSubmitted=false;
-  if(direct)await context.route('**/*',r=>[chat,mas,'https://'+hs,...(process.env.PW_LIVEKIT_MODE==='direct'?['https://matrix-rtc.p0.home.arpa']:[])].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
+  if(direct)await context.route('**/*',r=>[chat,mas,'https://'+hs,...(process.env.PW_LIVEKIT_MODE==='direct'?[route('matrix-rtc')]:[])].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
   await p.goto(chat);const end=Date.now()+120000;while(Date.now()<end){
     const origin=new URL(p.url()).origin;
     if(origin===issuer){

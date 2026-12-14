@@ -1,10 +1,11 @@
 'use strict';
 const assert=require('node:assert/strict'),{randomBytes}=require('node:crypto');
-const {launch,credential,issuerStep}=require('../seafile/browser.cjs'),{login}=require('../prometheus/gateway.cjs');
+const {launch,credential,issuerStep,origin:route,issuer}=require('../../journey_core/browser.cjs'),{login}=require('../../journey_core/gateway.cjs');
 const {readFileSync}=require('node:fs'), {join}=require('node:path');
 const {accountPage,logout}=require('../keycloak/web.cjs');
-const origin='https://notebooks.p0.home.arpa', issuer='https://auth.p0.home.arpa';let stage='start';
-const roles=process.env.PW_CASE_ROSTER==='hub-notebook'?{'member-a':'notelab',outsider:'notevisitor'}:{'member-a':'alice','member-b':'bob',outsider:'outsider'};
+const origin=route('notebooks');let stage='start';
+const {fixture,mailbox}=require('../../journey_core/fixtures.cjs');
+const roles=fixture('jupyterhub');
 const states={'member-a':{},'member-b':{},outsider:{}};
 async function ssoHome(b,role,c=null,{warm=false}={}){
  if(!c){c=await b.newContext({serviceWorkers:'block'});await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());}
@@ -38,7 +39,32 @@ async function start(p,user){const nav=[];p.on('response',r=>{const u=new URL(r.
    await p.waitForTimeout(750);
  }assert(new URL(p.url()).pathname.startsWith('/user/'+user+'/lab'));await p.locator('.jp-DirListing-content').waitFor({timeout:65000});
  }catch(e){console.error('Workspace navigation',JSON.stringify(nav.slice(-8)));throw e;}}
-async function stop(p){await p.goto(origin+'/hub/home');const ack=p.waitForResponse(r=>new URL(r.url()).origin===origin&&r.request().method()==='DELETE');await p.getByRole('button',{name:/stop my server/i}).or(p.getByRole('link',{name:/stop my server/i})).click();assert([202,204].includes((await ack).status()));await p.getByRole('button',{name:/start my server/i}).waitFor({timeout:60000});}
+async function controlsReady(p){
+ // Stock Hub sets this after its asynchronous RequireJS callback binds the controls.
+ await p.waitForFunction(()=>window._jupyterhub_page_loaded===true,null,{timeout:45000});
+}
+async function stop(p){
+ await p.goto(origin+'/hub/home',{waitUntil:'domcontentloaded',timeout:45000});
+ await controlsReady(p);
+ // The Hub's worker-control request itself has a 45s deadline. Wait for its
+ // acknowledgement and the UI transition; never issue another stop on timeout.
+ const button=p.getByRole('button',{name:/stop my server/i}).or(p.getByRole('link',{name:/stop my server/i}));
+ await button.waitFor();
+ const [ack]=await Promise.all([
+  p.waitForResponse(r=>new URL(r.url()).origin===origin&&r.request().method()==='DELETE',{timeout:60000}),
+  button.click(),
+ ]);
+ assert([202,204].includes(ack.status()));
+ await p.getByRole('button',{name:/start my server/i}).waitFor({timeout:60000});
+}
+async function denySpawn(p){
+ const [refusal]=await Promise.all([
+  p.waitForResponse(r=>{const u=new URL(r.url());return u.origin===origin&&u.pathname.startsWith('/hub/spawn')&&r.status()===403;},{timeout:60000}),
+  submitSpawn(p),
+ ]);
+ await p.getByText(/no allocated notebook for this principal/i).first().waitFor();
+ return refusal.status();
+}
 async function upload(p,name,body){const picker=p.waitForEvent('filechooser');await p.getByRole('button',{name:/upload files/i}).click();await(await picker).setFiles({name,mimeType:'text/plain',buffer:Buffer.from(body)});await p.locator('.jp-DirListing-itemText').getByText(name,{exact:true}).or(p.locator('.jp-DirListing-itemText').filter({hasText:name})).first().waitFor();}
 async function open(p,name,body){await p.locator('.jp-DirListing-itemText').filter({hasText:name}).dblclick();await p.locator('.jp-FileEditor .cm-content').getByText(body,{exact:true}).waitFor();}
 async function ssoControls(b, verify){
@@ -46,7 +72,7 @@ async function ssoControls(b, verify){
  await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
  try{
    const role='member-a', id=credential(role,'issuer'), hubSession=async()=> (await c.cookies(origin+'/hub/home')).some(x=>x.name==='__Host-jupyterhub-hub-login');
-   const a=await accountPage(c,id,states[role],false,{role,email:id.user+'@p0.home.arpa'});
+   const a=await accountPage(c,id,states[role],false,{role,email:mailbox(id.user)});
    assert.equal(a.subject,readFileSync(join(process.env.PW_SITE,'hub-subject'),'utf8').trim());assert(!(await hubSession()));
    const p=await ssoHome(b,role,c,{warm:true});assert(await hubSession());await verify(p);
    stage='issuer sign-out';await logout(a.page);
@@ -65,12 +91,13 @@ async function run(){const b=await launch(origin),n=randomBytes(6).toString('hex
  // Same relative path, different bytes. Read both through their own fresh file editors.
  await upload(bob,name,'Separate Bob copy '+n);await open(bob,name,'Separate Bob copy '+n);
  await a.goto(origin+'/user/alice/lab');await open(a,name,body);assert.equal(await a.locator('.jp-DirListing-itemText').filter({hasText:other}).count(),0);
- stage='unallocated login';const outsider=await home(b,'outsider');stage='unallocated start';const denied=outsider.waitForResponse(r=>new URL(r.url()).origin===origin&&new URL(r.url()).pathname.startsWith('/hub/spawn')&&r.status()===403);await submitSpawn(outsider);await denied;await outsider.getByText(/no allocated notebook for this principal/i).first().waitFor();
+ await require('../../journey_core/review.cjs')(a,origin);
+ stage='unallocated login';const outsider=await home(b,'outsider');stage='unallocated start';await denySpawn(outsider);
  stage='clean stops';await stop(bob);await stop(a);
  let returnProof={};if(process.env.PW_HUB_MODE==='sso'){
    stage='warm return and separate sign-outs';returnProof=await ssoControls(b,async p=>{await start(p,'alice');await open(p,name,body);await stop(p);});
  }
  console.log(JSON.stringify({journey:'jupyterhub-private-workspace',mode:process.env.PW_HUB_MODE,file:name,originalReopened:true,distinctSameNameFiles:true,unallocated:403,...returnProof}));
 }finally{await b.close();}}
-module.exports={origin,home,start,stop,submitSpawn,ssoHome,states,roles};
+module.exports={origin,home,start,stop,submitSpawn,denySpawn,ssoHome,states,roles,controlsReady};
 if(require.main===module)run().catch(e=>{console.error('Hub failed:',stage,e.name,String(e.stack).match(/(?:web|gateway|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

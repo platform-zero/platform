@@ -1,8 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
-const {launch, credential, issuerStep} = require('../seafile/browser.cjs');
-const wiki='https://wiki.p0.home.arpa', issuer='https://auth.p0.home.arpa';
+const {launch, credential, issuerStep, origin, issuer} = require('../../journey_core/browser.cjs');
+const wiki=origin('wiki');
 let stage='launch';
 const native=process.env.PW_WIKI_MODE==='direct';
 

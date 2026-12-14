@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "order": 13,
+  "entry": "application_sso",
+  "fixture": "mastodon-sso",
+  "script": "web.cjs",
+  "seconds": 300,
+  "settings": {
+    "PW_SOCIAL_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "mastodon-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "private-mention",
+      "labels": ["social"],
+      "effects": ["post", "reply"],
+      "witnesses": ["recipient-reply", "nonrecipient-404"]
+    },
+    "stock-android": {
+      "behavior": "phone-mention",
+      "labels": ["social"],
+      "effects": ["consent", "post"],
+      "witnesses": ["phone-only-post", "web-recipient", "nonrecipient-404"],
+      "driver": "android.py",
+      "apk": "mastodon_mastodon-android-v2.13.5-mastodon-githubRelease.apk"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+[Unit]
+Description=Ephemeral leaf delivery and restricted VM HTTPS link
+# Still wait for the initial platform startup, but a restart of an app
+# elsewhere in the closure must not stop the leaf channel or its frontend.
+Requires=p0-site-prepare.service p0v3-vm-caddy.service
+After=p0-site-prepare.service p0v3-vm-caddy.service p0-appliance.service
+ConditionPathExists=/dev/virtio-ports/net.datamancy.leaf
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -IB /usr/libexec/p0/domain-link
+UMask=0077
+RuntimeDirectory=p0-domain
+RuntimeDirectoryMode=0700
+LimitCORE=0
+Restart=no
+TimeoutStopSec=65
+
+[Install]
+WantedBy=multi-user.target

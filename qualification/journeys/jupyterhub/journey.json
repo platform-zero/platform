@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "order": 10,
+  "entry": "application_sso",
+  "fixture": "jupyterhub-sso",
+  "script": "web.cjs",
+  "seconds": 600,
+  "settings": {
+    "PW_HUB_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "jupyterhub-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "isolate-workspace",
+      "labels": ["notebooks"],
+      "effects": ["spawn", "write-file"],
+      "witnesses": ["allocation", "reopened-file", "same-name-isolation", "spawn-403"]
+    }
+  }
+}

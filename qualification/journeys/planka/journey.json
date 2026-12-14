@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "order": 15,
+  "entry": "application_sso",
+  "fixture": "planka-sso",
+  "script": "web.cjs",
+  "seconds": 420,
+  "settings": {
+    "PW_BOARD_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "planka",
+    "seconds": 240
+  },
+  "clients": {
+    "web": {
+      "behavior": "move-card",
+      "labels": ["planka"],
+      "effects": ["human-notice", "create-project", "grant", "move-card"],
+      "witnesses": ["member-readback", "outsider-denied", "session-control"]
+    }
+  }
+}

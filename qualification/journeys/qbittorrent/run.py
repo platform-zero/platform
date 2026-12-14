@@ -7,6 +7,8 @@ from native import run as native_journey
 HERE=Path(__file__).resolve().parent;IMAGE=HERE.parents[2]/'image';sys.path.insert(0,str(IMAGE))
 from ovmf_test import diagnostics,FIRMWARE,powerdown
 import qbt_notice
+sys.path.insert(0,str(HERE.parents[1]/'journey_core'))
+from scoped import web as scoped_web
 
 
 def run(root,scratch,direct=False,sso=False):
@@ -55,7 +57,9 @@ def run(root,scratch,direct=False,sso=False):
             alias=p/'.local/share/pki/nssdb';alias.parent.mkdir(parents=True);alias.symlink_to(nss)
             print(f'VM ready ({time.monotonic()-start:.1f}s)',flush=True)
             with host(cid,4430) as web,host(cid,29930) as mail:
-                sp.run(['node',HERE/('sso.cjs' if sso else 'client.cjs')],env={**os.environ,'HOME':private,'PW_SITE':private,'PW_WEB_PORT':str(web),'PW_MAIL_PORT':str(mail)},timeout=350,check=True)
+                env={**os.environ,'HOME':private,'PW_SITE':private,'PW_WEB_PORT':str(web),'PW_MAIL_PORT':str(mail)}
+                if sso: scoped_web(HERE,env)
+                else: sp.run(['node',HERE/'client.cjs'],env=env,timeout=350,check=True)
             if sso: return
             source=json.loads((p/'qbt-source').read_bytes());expected=f"QBT-BYTES {source['infoHash']} 131072 {source['sha256']}\n".encode();observe(expected,20)
             print(json.dumps(dict(journey='qbittorrent-private-transfer',infoHash=source['infoHash'],bytes=131072,sha256=source['sha256'],gatewayOnly=403,peerRemoved=True)),flush=True)

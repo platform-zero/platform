@@ -1,7 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict'),{randomBytes}=require('node:crypto');
-const {launch,credential}=require('../seafile/browser.cjs'),{login}=require('../prometheus/gateway.cjs');
-const origin='https://erp.p0.home.arpa';let stage='start';
+const {launch,credential,origin:route}=require('../../journey_core/browser.cjs'),{login}=require('../../journey_core/gateway.cjs');
+const {customer,verifyCustomer}=require('./readback.cjs');
+const origin=route('erp');let stage='start';
 const sso=process.env.ERP_SUITE==='erpnext-sso'?require('./sso.cjs'):null;
 async function desk(b,role){if(sso)return sso.actor(b,role);let p;
  if(process.env.ERP_SUITE==='erpnext-direct') {
@@ -49,20 +50,18 @@ async function run(){const b=await launch(origin),n=randomBytes(6).toString('hex
  const hit=p.locator('.list-row-container').filter({hasText:name}).first();await hit.waitFor();await hit.locator('a').filter({hasText:name}).first().click();
  stage='saved record';await p.waitForFunction(n=>window.cur_frm?.doc?.customer_name===n&&!window.cur_frm.doc.__islocal,name);const doc=await p.evaluate(()=>{const d=cur_frm.doc;return {name:d.name,label:d.customer_name,type:d.customer_type,owner:d.owner};});
  assert.equal(doc.name,saved.name);assert.equal(doc.label,name);assert.equal(doc.type,'Company');assert.equal(doc.owner,sso?sso.localUser('owner'):credential('owner','native').user);const path=new URL(p.url()).pathname;
+ await require('../../journey_core/review.cjs')(p,origin);
  stage='restricted login';const v=await desk(b,'outsider');stage='direct customer refusal';await find(v,path);
  if(!redesignedFilters)await v.getByText(/not permitted|not have permission|not allowed|permission error/i).first().waitFor();
  const visitor=sso?sso.localUser('outsider'):credential('outsider','native').user;
  await v.waitForFunction(user=>window.frappe?.session?.user===user,visitor);
  // The v16 Desk shell can return 200 and render a different error view.
  // Require native denial of the exact Customer and never count the shell.
- const restricted=await v.evaluate(async id=>{
-  const r=await fetch('/api/resource/Customer/'+encodeURIComponent(id),{cache:'no-store'});
-  return {status:r.status,recordInDesk:!!window.locals?.Customer?.[id]};
- },doc.name);
+ const restricted=await customer(v,doc.name);
  assert.equal(restricted.status,403);assert.equal(restricted.recordInDesk,false);
  assert.equal(await v.locator('input[data-fieldname=customer_name]:visible').count(),0);
  const denied=restricted.status;
- stage='unchanged owner readback';const fresh=await p.evaluate(async id=>{const r=await fetch('/api/resource/Customer/'+encodeURIComponent(id),{cache:'no-store'});if(r.status!==200)return null;const d=(await r.json()).data;return {name:d.name,label:d.customer_name,type:d.customer_type,owner:d.owner};},doc.name);assert.deepEqual(fresh,doc);
+ stage='unchanged owner readback';await verifyCustomer(p,doc);
  const auth=sso?await sso.finish(p):undefined;
  console.log(JSON.stringify({auth,journey:'erpnext-desk-customer',suite:process.env.ERP_SUITE,customer:doc.name,label:doc.label,author:doc.owner,restricted:denied}));
 }finally{await b.close();}}

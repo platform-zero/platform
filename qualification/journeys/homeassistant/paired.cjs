@@ -4,7 +4,7 @@
 const {createInterface}=require('node:readline');
 const fs=require('node:fs');
 const assert=require('node:assert/strict');
-const {launch}=require('../seafile/browser.cjs');
+const {launch}=require('../../journey_core/browser.cjs');
 const {native,provision}=require('./setup.cjs');
 const {resident,state,origin,mode,denyUserList}=require('./web.cjs');
 const {historyReadback}=require('./history.cjs');

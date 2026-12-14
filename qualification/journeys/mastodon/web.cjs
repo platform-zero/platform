@@ -1,17 +1,16 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {launch,credential,issuerStep}=require('../seafile/browser.cjs');
+const {launch,credential,issuerStep,origin:route,issuer}=require('../../journey_core/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
 const {readFileSync,writeFileSync}=require('node:fs'),{join}=require('node:path');
-const origin='https://social.p0.home.arpa',issuer='https://auth.p0.home.arpa',callback='/auth/auth/openid_connect/callback';
+const origin=route('social'),callback='/auth/auth/openid_connect/callback';
 const sso=process.env.PW_SOCIAL_MODE==='sso',states={owner:{},reader:{},outsider:{},nonmember:{}}, binds=sso?JSON.parse(readFileSync(join(process.env.PW_SITE,'social-bindings'))):null;
 const cast=process.env.PW_CASE_ROSTER??'original';
 const phone=['--phone-enroll','--phone-readback'].includes(process.argv[2]);
 assert(cast==='original'||(sso&&cast===(phone?'social-phone':'social-web')));
-const [principal,partner,visitor]={original:['labowner','labreader','labvisitor'],
- 'social-web':['socialwriter','labreader','labvisitor'],
- 'social-phone':['socialphonereceiver','socialphoneposter','socialphonevisitor']}[cast];
+const {fixture,mailbox,accountEmail}=require('../../journey_core/fixtures.cjs');
+const {principal,partner,visitor}=fixture('mastodon',cast);
 const tag='Parcel '+randomUUID().slice(0,8),alt='Blue parcel with a yellow label';let stage='startup';
 function at(s){stage=s;console.log('stage:',s);}
 async function api(p,path){return p.evaluate(async path=>{const {meta}=JSON.parse(document.getElementById('initial-state').textContent);if(!meta.access_token||!meta.me)throw Error('No native session');const r=await fetch(path,{headers:{Authorization:'Bearer '+meta.access_token}});return {status:r.status,data:await r.json()}},path);}
@@ -38,16 +37,17 @@ async function whoami(p,role,handle){
  console.log('Social home',role,JSON.stringify({status:home.status(),path:['/home','/auth/sign_in','/auth/setup','/','/explore'].includes(path)?path:'other',initial:await p.locator('#initial-state').count()}));
  await p.locator('#initial-state').waitFor({state:'attached'});const r=await api(p,'/api/v1/accounts/verify_credentials');assert.equal(r.status,200);assert.equal(r.data.acct,handle);assert.equal(r.data.bot,false);if(sso)assert.equal(r.data.id,binds[handle].id);return r.data.id;
 }
-async function login(b,role,handle){const ctx=await context(b,role);
+async function login(b,role,handle,observe){const ctx=await context(b,role);
+ if(observe)ctx.on('response',observe);
  if(sso){at(role+' OIDC'); const p=await oidc(ctx,role);await whoami(p,role,handle);return p;}
  const p=await ctx.newPage();p.setDefaultTimeout(16000);const id=credential(role,'native');at(role+' open login');const landing=await p.goto(origin+'/auth/sign_in');console.log('native login HTTP',landing.status());at(role+' fill credentials');await p.locator('#user_email').fill(id.user);await p.locator('#user_password').fill(id.password);at(role+' submit credentials');await Promise.all([p.waitForURL(u=>u.pathname!=='/auth/sign_in'),p.locator('form#new_user [type=submit]').click()]);at(role+' account readback');await whoami(p,role,handle);return p;}
 async function ssoControls(b,postId){
  at('warm issuer and cold Mastodon');const c=await context(b,'owner'),id=credential('owner','issuer');
- const a=await accountPage(c,id,states.owner,false,{email:cast==='original'?'labowner@p0.invalid':principal+'@p0.home.arpa'});assert.equal(a.subject,binds[principal].sub);
+ const a=await accountPage(c,id,states.owner,false,{email:accountEmail(principal)});assert.equal(a.subject,binds[principal].sub);
  assert(!(await c.cookies(origin)).some(c=>c.name==='_mastodon_session'));
  const p=await oidc(c,'owner',{warm:true});await whoami(p,'owner',principal);assert.equal((await api(p,'/api/v1/statuses/'+postId)).status,200);
  at('excluded subject');const ex=await context(b,'nonmember'),unknown=credential('nonmember','issuer');
- await accountPage(ex,unknown,states.nonmember,true,{role:'nonmember',email:unknown.user+'@p0.home.arpa'});
+ await accountPage(ex,unknown,states.nonmember,true,{role:'nonmember',email:mailbox(unknown.user)});
  const witness=await ex.newPage();const signIn=await witness.goto(origin+'/auth/sign_in');assert.equal(signIn.status(),200);
  await oidc(ex,'nonmember',{warm:true,excluded:true});
  // The callback tab can be a Chromium error document. A separate normal
@@ -88,7 +88,13 @@ async function main(){const b=await launch(origin);try{
  const dialog=p.getByRole('dialog').filter({has:p.locator('textarea')}).filter({has:confirm}).last();
  await dialog.locator('textarea').fill(alt);await dialog.getByRole('button',{name:/^(apply|save|done)$/i}).click();
  at('publish');const [created]=await Promise.all([p.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/statuses'&&r.request().method()==='POST'),form.getByRole('button',{name:current?'Send':'Post',exact:true}).click()]);console.log('publish HTTP',created.status());assert([200,201].includes(created.status()));const post=await created.json();console.log('publish readback',{id:/^\d+$/.test(post.id),direct:post.visibility==='direct',author:post.account?.acct===principal,recipient:post.mentions?.length===1&&post.mentions[0].acct===partner,media:post.media_attachments?.length===1,image:post.media_attachments?.[0]?.type==='image',description:post.media_attachments?.[0]?.description===alt});assert.match(post.id,/^\d+$/);assert.equal(post.visibility,'direct');assert.equal(post.account.acct,principal);assert.deepEqual(post.mentions.map(a=>a.acct),[partner]);assert.equal(post.media_attachments.length,1);const media=post.media_attachments[0];assert.equal(media.type,'image');assert.equal(media.description,alt);
- at('recipient conversations');const reader=await login(b,'reader',partner);at('recipient inbox discovery');await reader.goto(origin+'/conversations');let acceptedRequest=false;
+ const {reader,seen,acceptedRequest}=await receive(b,post,tag);
+ assert.equal(seen.data.media_attachments[0].id,media.id);const image=reader.getByRole('img',{name:alt,exact:true}).first();await image.waitFor();await reader.waitForFunction(alt=>[...document.images].some(i=>i.alt===alt&&i.complete&&i.naturalWidth>0),alt);
+ await require('../../journey_core/review.cjs')(reader,origin);
+ const denial=await exclude(b,post,tag);const controls=sso?await ssoControls(b,post.id):{};console.log(JSON.stringify({journey:'mastodon-private-mention',mode:process.env.PW_SOCIAL_MODE,status:post.id,author:post.account.acct,recipient:partner,attachment:media.id,acceptedRequest,nonrecipient:denial.status,...controls}));
+ }finally{await b.close();}}
+async function receive(b,post,tag,observe){
+ at('recipient conversations');const reader=await login(b,'reader',partner,observe);at('recipient inbox discovery');await reader.goto(origin+'/conversations');let acceptedRequest=false;
  for(let i=0;i<24;i++){
    const conv=await api(reader,'/api/v1/conversations');assert.equal(conv.status,200);
    if(conv.data.some(c=>c.last_status?.id===post.id))break;
@@ -100,9 +106,12 @@ async function main(){const b=await launch(origin);try{
        const [accepted]=await Promise.all([reader.waitForResponse(r=>new URL(r.url()).pathname===`/api/v1/notifications/requests/${request.id}/accept`),reader.getByRole('button',{name:'Accept',exact:true}).click()]);assert(accepted.ok());acceptedRequest=true;await reader.goto(origin+'/conversations');}}
    await reader.waitForTimeout(1500);
  }
- at('recipient opens conversation');await reader.reload();const conversation=reader.locator('.conversation').filter({hasText:tag}).first();for(let i=0;i<7&&!await conversation.isVisible();i++){await reader.waitForTimeout(1500);if(i===3)await reader.reload();}await conversation.waitFor();const feed=await api(reader,'/api/v1/conversations');assert.equal(feed.status,200);assert(feed.data.some(c=>c.last_status?.id===post.id));await conversation.locator('.conversation__avatar').click();const seen=await api(reader,'/api/v1/statuses/'+post.id);assert.equal(seen.status,200);assert.equal(seen.data.account.id,post.account.id);assert.equal(seen.data.visibility,'direct');assert.equal(seen.data.media_attachments[0].id,media.id);const image=reader.getByRole('img',{name:alt,exact:true}).first();await image.waitFor();await reader.waitForFunction(alt=>[...document.images].some(i=>i.alt===alt&&i.complete&&i.naturalWidth>0),alt);
- at('authenticated nonrecipient');const outsider=await login(b,'outsider',visitor);assert.equal(new URL(post.url).origin,origin);const denial=await api(outsider,'/api/v1/statuses/'+post.id);assert.equal(denial.status,404);await outsider.goto(post.url);assert.equal(await outsider.getByText(tag,{exact:false}).count(),0);const controls=sso?await ssoControls(b,post.id):{};console.log(JSON.stringify({journey:'mastodon-private-mention',mode:process.env.PW_SOCIAL_MODE,status:post.id,author:post.account.acct,recipient:partner,attachment:media.id,acceptedRequest,nonrecipient:denial.status,...controls}));
- }finally{await b.close();}}
+ at('recipient opens conversation');await reader.reload();const conversation=reader.locator('.conversation').filter({hasText:tag}).first();for(let i=0;i<7&&!await conversation.isVisible();i++){await reader.waitForTimeout(1500);if(i===3)await reader.reload();}await conversation.waitFor();const feed=await api(reader,'/api/v1/conversations');assert.equal(feed.status,200);assert(feed.data.some(c=>c.last_status?.id===post.id));await conversation.locator('.conversation__avatar').click();const seen=await api(reader,'/api/v1/statuses/'+post.id);assert.equal(seen.status,200);assert.equal(seen.data.account.id,post.account.id);assert.equal(seen.data.visibility,'direct');
+ return {reader,seen,acceptedRequest};
+}
+async function exclude(b,post,tag,observe){
+ at('authenticated nonrecipient');const outsider=await login(b,'outsider',visitor,observe);assert.equal(new URL(post.url).origin,origin);const denial=await api(outsider,'/api/v1/statuses/'+post.id);assert.equal(denial.status,404);await outsider.goto(post.url);assert.equal(await outsider.getByText(tag,{exact:false}).count(),0);return denial;
+}
 async function phoneReadback(marker){
  assert.match(marker,/^Phone parcel [a-f0-9]{12}$/);const b=await launch(origin);try {
    at('phone mention: independent recipient');const p=await login(b,'owner',principal);await p.goto(origin+'/conversations');let status;
@@ -132,4 +141,5 @@ async function phoneEnroll(){
    writeFileSync(join(process.env.PW_SITE,'mastodon-phone-profile'),JSON.stringify({secret,password,lastCode}),{flag:'wx',mode:0o600});
  }finally{await b.close();}
 }
-(process.argv[2]==='--phone-enroll'?phoneEnroll():process.argv[2]==='--phone-readback'?phoneReadback(process.argv[3]):main()).catch(e=>{console.error('Mastodon failed:',stage,e.name,(e.message.match(/net::ERR_[A-Z_]+|Target page.{0,45}closed|Execution context was destroyed|Failed to fetch|No native session|strict mode violation|Timeout \d+ms|Cannot read properties of null/)||[''])[0],String(e.stack).match(/web\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+module.exports={origin,principal,partner,login,receive,exclude};
+if(require.main===module)(process.argv[2]==='--phone-enroll'?phoneEnroll():process.argv[2]==='--phone-readback'?phoneReadback(process.argv[3]):main()).catch(e=>{console.error('Mastodon failed:',stage,e.name,(e.message.match(/net::ERR_[A-Z_]+|Target page.{0,45}closed|Execution context was destroyed|Failed to fetch|No native session|strict mode violation|Timeout \d+ms|Cannot read properties of null/)||[''])[0],String(e.stack).match(/web\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

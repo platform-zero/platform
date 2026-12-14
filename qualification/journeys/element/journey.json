@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "order": 2,
+  "entry": "app_via_mas",
+  "fixture": "element-sso",
+  "script": "web.cjs",
+  "seconds": 600,
+  "args": ["--sso"],
+  "direct": {
+    "fixture": "element-direct",
+    "args": ["--direct"]
+  },
+  "clients": {
+    "web": {
+      "behavior": "encrypted-reply",
+      "labels": ["chat", "matrix-auth"],
+      "effects": ["enroll-device", "create-room", "send"],
+      "ssoOnly": ["mas-binding"],
+      "witnesses": ["decrypted-reply", "room-denied", "mas-binding"]
+    },
+    "stock-android": {
+      "behavior": "phone-reply",
+      "labels": ["matrix-auth"],
+      "effects": ["enroll-device", "send"],
+      "witnesses": ["phone-decryption", "web-reply", "web-denial"],
+      "driver": "android.py",
+      "apk": "element-hq_element-x-android-v26.10.0-app-fdroid-x86_64-release-signed.apk"
+    }
+  }
+}

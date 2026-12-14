@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "order": 7,
+  "entry": "subject_bound_oidc",
+  "fixture": "homeassistant-sso",
+  "script": "sso.cjs",
+  "seconds": 480,
+  "settings": {
+    "PW_HA_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "homeassistant-direct",
+    "script": "web.cjs",
+    "seconds": 300,
+    "labels": ["home-native"]
+  },
+  "clients": {
+    "web": {
+      "behavior": "toggle-virtual",
+      "labels": ["home"],
+      "effects": ["toggle", "automation"],
+      "ssoOnly": ["native-session-ended", "fresh-issuer-prompt"],
+      "witnesses": ["recorder-transition", "admin-denied", "native-session-ended", "fresh-issuer-prompt"]
+    },
+    "stock-android": {
+      "behavior": "phone-trigger",
+      "labels": ["home"],
+      "effects": ["pair-device", "toggle", "automation"],
+      "witnesses": ["phone-trigger", "web-recorder", "admin-denied"],
+      "driver": "android.py",
+      "apk": "home-assistant_android-2026.10.1-app-minimal-release.apk"
+    }
+  }
+}

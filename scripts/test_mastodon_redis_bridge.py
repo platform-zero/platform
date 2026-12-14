@@ -147,6 +147,25 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
                      *([b'EVALSHA', self.sha.encode(), b'1', k] for k in (flag, *lists))):
             with self.subTest(argv=argv), self.assertRaises(ValueError): profile.check(argv)
 
+    def test_context_refresh_only_reads_the_two_pinned_fields(self):
+        key = b'context:123456789012345678:refresh'
+        scripts = {self.sha: hashlib.sha256(self.lua).hexdigest()}
+        fresh = bridge.Profile(self.generation, scripts, bridge.REFRESHED_MANIFEST)
+        prefix = b'p0v3-mastodon-q-abcdef123456:native:'
+        for field in (b'status', b'result_count'):
+            read = [b'HGET', key, field]
+            action = fresh.check(read)
+            self.assertEqual('CONTEXT_REFRESH_READ', action)
+            self.assertEqual([b'HGET', prefix + key, field], fresh.backend_args(action, read))
+            for image in (None, bridge.SIDEKIQ_IMAGE, '0' * 64):
+                with self.subTest(image=image), self.assertRaises(ValueError):
+                    bridge.Profile(self.generation, scripts, image).check(read)
+        for argv in ([b'HGET', key, b'other'], read + [b'extra'], [b'HGET', prefix + key, field],
+                     [b'HGET', b'context:01:refresh', field], [b'HGET', key + b':extra', field],
+                     [b'HGETALL', key], [b'HSET', key, field, b'1'], [b'HINCRBY', key, field, b'1'],
+                     [b'EXPIRE', key, b'60'], [b'DEL', key], [b'EVALSHA', self.sha.encode(), b'1', key]):
+            with self.subTest(argv=argv), self.assertRaises(ValueError): fresh.check(argv)
+
     def test_only_exact_refreshed_oauth_controller_lookup_is_admitted(self):
         key = b'track_created_by_application_id:42'
         get = [b'GET', key]

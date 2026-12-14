@@ -1,8 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {launch,credential,issuerStep}=require('../seafile/browser.cjs');
-const wiki='https://wiki.p0.home.arpa',issuer='https://auth.p0.home.arpa';
+const {launch,credential,issuerStep,origin,issuer}=require('../../journey_core/browser.cjs');
+const wiki=origin('wiki');
 const callback='/_api/auth/926366d4-050c-4e44-a945-31589a860e55/callback';
 const direct=process.env.PW_WIKI_MODE==='direct';
 const who='/_api/users/whoami';
@@ -68,7 +68,7 @@ async function signIn(browser,role,reuse){
  const user=await account(page);assert(user?.authenticated&&user.id);assert.equal(user.name,memberNames[role]);
  return {page,context,user,seen,posts};
 }
-const content=(p,text)=>p.locator('.page-contents').getByText(text,{exact:true}).first();
+const {content,readRevision,pageAddress,verifyAuthors}=require('./readback.cjs');
 async function save(page,body,{creating,title,slug}={}){
  const edit=page.locator('.editor-markdown .monaco-editor').first();await edit.waitFor();
  await edit.click();await page.keyboard.press('Control+a');await page.keyboard.type(body);
@@ -148,18 +148,15 @@ async function main(){
   step='independent native search';await b.page.goto(home.href);await b.page.goto(`${wiki}/_search?q=${encodeURIComponent(title)}`);
   const hit=b.page.locator('.layout-search-results').getByText(title,{exact:true});await hit.click();
   await content(b.page,original).waitFor();
-  const published=new URL(b.page.url());assert.equal(published.origin,wiki);
-  // Creation can retain the editor's locale-prefixed URL, while stock search
-  // uses the effective site locale. Both must resolve the exact saved slug.
-  assert([`/${slug}`,`/en/${slug}`].includes(published.pathname));
+  const published=pageAddress(b.page.url(),slug);
+  const revision={href:published.href,slug,text:revised};
   step='open native revision editor';
   await b.page.goto(wiki+'/_edit'+published.pathname);
   step='submit native revision';await save(b.page,revised);
   step='observe revised page';await content(b.page,revised).waitFor();
-  step='independent readback';await a.page.goto(published.href);await content(a.page,revised).waitFor();
-  step='native revision authors';await a.page.getByRole('button',{name:/^history$|^page history$/i}).click();
-  await a.page.getByText('handbookalice',{exact:true}).filter({visible:true}).first().waitFor();
-  await a.page.getByText('handbookbob',{exact:true}).filter({visible:true}).first().waitFor();
+  step='independent readback';await readRevision(a.page,revision);
+  await require('../../journey_core/review.cjs')(a.page,wiki);
+  step='native revision authors';await verifyAuthors(a.page,['handbookalice','handbookbob']);
   const other=await signIn(browser,'nonmember');
   step='outsider private resource refusal';const refusal=await denied(other.page,published.href,revised,saved.site,slug);
   step='outsider search refusal';
@@ -174,7 +171,7 @@ async function main(){
   if(!direct){
    step='separate issuer and app sign-outs';await signOut(a,saved.site);
    const warm=await signIn(browser,'member-a',a.context);assert.equal(warm.user.id,a.user.id);
-   await warm.page.goto(published.href);await content(warm.page,revised).waitFor();
+   await readRevision(warm.page,revision);
    step='issuer sign-out without ending the Wiki session';
    const issuerPage=await a.context.newPage();
    const issuerAccount=issuer+'/realms/p0v3/account/';
@@ -191,4 +188,5 @@ async function main(){
   console.log(JSON.stringify({journey:'wikijs-v3-handbook',mode:direct?'direct':'sso',refusal,independentRevision:true,authors:true}));
  }finally{await browser.close();}
 }
-main().catch(e=>{console.error('Wiki 3 failed:',step,e.name,String(e.stack).match(/web-v3\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+module.exports={wiki,signIn,publish,save,denied};
+if(require.main===module)main().catch(e=>{console.error('Wiki 3 failed:',step,e.name,String(e.stack).match(/web-v3\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

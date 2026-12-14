@@ -1,109 +1,102 @@
-"""Case bindings for the shared SSO site. Never invoke a VM-owning wrapper."""
-from dataclasses import dataclass
+"""Run registered clients on the shared disposable SSO site; never call a VM-owning wrapper."""
+from contextlib import nullcontext
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 from catalog import JOURNEYS, case_roster, required_cases
+from journey_registry import TERMINAL, apk_names, binding, inventory
 from pair import CaseFailure, FixtureConflict
-from failure_steps import client_step, step_case
+from failure_steps import client_step, known_step, step_case
+
+APKS = apk_names()
+BOUND = Path(__file__).with_name('bound_client.py')
 
 
-@dataclass(frozen=True)
-class Web:
-    suite: str
-    script: str = 'web.cjs'
-    seconds: int = 420
-    args: tuple = ()
-    settings: tuple = ()
+def check_stock_inputs(apk_dir, selected=None):
+    # Separate processes isolate the several product-local modules named android.
+    for name in sorted(APKS if selected is None else selected):
+        if name not in APKS:
+            raise ValueError('unregistered phone')
+        subprocess.run([sys.executable, '-B', BOUND, '--check-apk', name, apk_dir],
+                       check=True, timeout=60, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-WEB = {
-    'crowdsec': Web('crowdsec', 'sso.cjs', 360),
-    'donetick': Web('donetick-sso', args=('--sso',)),
-    'element': Web('element-sso', seconds=600, args=('--sso',)),
-    'erpnext': Web('erpnext-sso', seconds=480, settings=(('ERP_SUITE','erpnext-sso'),)),
-    'firefly-iii': Web('firefly-sso', settings=(('PW_FINANCE_MODE','sso'),('PW_FINANCE_CONTROLS','1'))),
-    'forgejo': Web('forgejo-sso', seconds=560, settings=(('PW_FORGEJO_MODE','sso'),)),
-    'grafana': Web('grafana-sso', seconds=300, settings=(('PW_GRAFANA_MODE','sso'),)),
-    'homeassistant': Web('homeassistant-sso', 'sso.cjs', 480, settings=(('PW_HA_MODE','sso'),)),
-    'jellyfin': Web('jellyfin-sso', 'sso.cjs', 530, settings=(('PW_JELLYFIN_MODE','sso'),)),
-    'jupyter-notebook': Web('jupyterhub-sso', seconds=600, settings=(('PW_HUB_MODE','sso'),)),
-    'jupyterhub': Web('jupyterhub-sso', seconds=600, settings=(('PW_HUB_MODE','sso'),)),
-    'keycloak': Web('prometheus', seconds=340, settings=(('PW_ISSUER_GENERATED','1'),)),
-    'kopia': Web('kopia-sso', 'sso.cjs', 360),
-    'mailserver': Web('localmail-sso', settings=(('PW_SOGO_MODE','sso'),('PW_SOGO_DELIVERY','shared'))),
-    'mastodon': Web('mastodon-sso', seconds=300, settings=(('PW_SOCIAL_MODE','sso'),)),
-    'onlyoffice': Web('onlyoffice-sso', seconds=360, settings=(('PW_FILES_MODE','sso'),)),
-    'planka': Web('planka-sso', settings=(('PW_BOARD_MODE','sso'),)),
-    'prometheus': Web('prometheus', seconds=300),
-    'seafile': Web('seafile-sso','journey.cjs',300,settings=(('PW_FILES_MODE','sso'),)),
-    'searxng': Web('searxng', seconds=300),
-    'sogo': Web('sogo-sso', seconds=300, settings=(('PW_SOGO_MODE','sso'),)),
-    'wikijs': Web('wikijs','web-v3.cjs'),
-    'node-exporter': Web('node-exporter-sso',seconds=300,args=('1.13.1','0192dd896337e6eeb5935024cd5d8aec431caf3a')),
-    'livekit': Web('element', seconds=440, settings=(('PW_LIVEKIT_MODE','sso'),)),
-}
-BLOCKED = {'qbittorrent':'private-transport'}
-APKS = {
-    'element':'element-hq_element-x-android-v26.10.0-app-fdroid-x86_64-release-signed.apk',
-    'homeassistant':'home-assistant_android-2026.10.1-app-minimal-release.apk',
-    'jellyfin':'jellyfin_jellyfin-android-v2.7.3-jellyfin-android-v2.7.3-libre-release.apk',
-    'mastodon':'mastodon_mastodon-android-v2.13.5-mastodon-githubRelease.apk',
-    'seafile':'haiwen_seadroid-v4.0.14-seafile_4.0.14.apk',
-}
-APKS['livekit'] = APKS['element']
+def suites(terminal=False):
+    return {case:binding(case).suite for case in required_cases(terminal) if terminal or case != TERMINAL}
 
 
-def check_stock_inputs(apk_dir):
-    # Separate interpreters keep product-local modules named 'android' isolated.
-    # Check input pins before spending a full-site slot, then recheck at dispatch.
-    for name in sorted(APKS):
-        subprocess.run([sys.executable,'-B',Path(__file__).with_name('bound_client.py'),
-                        '--check-apk',name,apk_dir],check=True,timeout=60,stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+def case_suite(case, suite, independent, media=False):
+    if suite == '-':
+        return suite  # Never disclose an unselected actor to a diagnostic.
+    if media or (independent and case[0]=='jupyter-notebook'):
+        return inventory()[1][case[0]].get('independentFixture', suite)
+    return suite
 
 
-def suites():
-    cases = required_cases()
-    if {j for j,c in cases if c=='stock-android'} != set(APKS) or {j for j,c in cases if c=='web'} != set(WEB) | set(BLOCKED):
-        raise RuntimeError('case bindings and catalog differ')
-    return {case:WEB[case[0]].suite for case in cases if case[0] in WEB}
+def timed_out_step(env,case):
+    try:
+        with os.fdopen(os.open(Path(env['PW_SITE'])/'client-phase',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as handle:
+            raw=handle.read(64)
+        if not raw.endswith(b'\n') or b'\n' in raw[:-1]:return None
+        step=raw[:-1].decode('ascii')
+    except (KeyError,OSError,UnicodeError):return None
+    return step if known_step(case,step) else None
 
 
-def case_suite(case, suite, independent):
-    return 'jupyter-notebook-sso' if independent and case==('jupyter-notebook','web') else suite
-
-
-def action(site, case, scratch, apk_dir):
+def command(case, spec, scratch, apk_dir):
     journey, client = case
-    index = required_cases().index(case)
-    reason = BLOCKED.get(journey)
-    if journey == 'livekit' and not site.rtc:
-        reason = 'private-transport'
-    if reason:
+    if client=='stock-android' or journey=='livekit':
+        return [sys.executable, '-B', BOUND, journey, client, str(scratch), str(apk_dir)]
+    return ['node', JOURNEYS/journey/spec.script, *spec.args]
+
+
+def run_client(site, index, case, spec, env, scratch, apk_dir):
+    journey, client = case
+    env.update(spec.settings)
+    env.pop('PW_REVIEW_KIND',None)
+    review = getattr(site,'review_dir',None) is not None
+    if review:
+        env['PW_REVIEW_KIND']='android' if client=='stock-android' else 'web'
+    env['PW_JOURNEY_SITE'] = getattr(site,'origin_profile','disposable')
+    if site.desk and case in {('sogo','web'), ('seafile','web')}:
+        env['PW_SHARED_ISSUER_LOGOUT'] = '1'
+    if step_case(case): env['PW_FULL_FAILURE_STEP'] = journey
+    env['PW_CASE_ROSTER'] = case_roster(case,site.disjoint,site.files,site.social,site.importer,site.operators,
+                                        site.board,site.desk,site.chore,site.home,site.terminal,site.media)
+    cmd = command(case, spec, scratch, apk_dir)
+    timeline = getattr(site,'timeline',None)
+    if timeline is not None: timeline.event('client-started',case=index,journey=journey,client=client)
+    try:
+        subprocess.run(cmd,env=env,check=True,timeout=spec.seconds,stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    finally:
+        if timeline is not None: timeline.event('client-ended',case=index,journey=journey,client=client)
+        if review:
+            from review import collect
+            collect(site,case,index,env['PW_SITE'])
+
+
+def action(site, case, scratch, apk_dir, *, idle_login=False):
+    index = required_cases(site.terminal).index(case)
+    qbt = case == TERMINAL
+    if (qbt and not site.terminal) or (case[0]=='livekit' and not site.rtc):
         site.advance(index,False)
-        raise FixtureConflict(reason)
-    spec = WEB[journey]
+        raise FixtureConflict('private-transport')
+    if idle_login and case!=('keycloak','web'):
+        raise ValueError('idle login only applies to the issuer')
+    spec = binding((case[0],'idle') if idle_login else case)
     phase = 'fixture-handoff'
     try:
-        with site.handoff(index,case_suite(case,spec.suite,site.home)) as env:
+        with (site.terminal_transport() if qbt else nullcontext()), site.handoff(index,case_suite(case,spec.suite,site.home,site.media)) as env:
             phase = 'client-start'
             try:
-                env.update(spec.settings)
-                if site.desk and case in {('sogo','web'), ('seafile','web')}:
-                    env['PW_SHARED_ISSUER_LOGOUT'] = '1'
-                if step_case(case): env['PW_FULL_FAILURE_STEP'] = journey
-                env['PW_CASE_ROSTER'] = case_roster(case,site.disjoint,site.files,site.social,site.importer,site.operators,site.board,site.desk,site.chore,site.home)
-                if client=='stock-android' or journey=='livekit':
-                    cmd = [sys.executable,'-B',Path(__file__).with_name('bound_client.py'),journey,client,str(scratch),str(apk_dir)]
-                    timeout = 1500
-                else:
-                    script, timeout = ('importer.cjs',600) if client=='web-importer' else (spec.script,spec.seconds)
-                    cmd = ['node', JOURNEYS/journey/script, *spec.args]
-                subprocess.run(cmd,env=env,check=True,timeout=timeout,stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                run_client(site,index,case,spec,env,scratch,apk_dir)
             except subprocess.TimeoutExpired:
+                step=timed_out_step(env,case)
+                if step is not None: raise CaseFailure('client-timeout',step) from None
                 raise CaseFailure('client-timeout') from None
             except subprocess.CalledProcessError as err:
                 step = client_step(case, err.returncode)

@@ -1,8 +1,8 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-const {launch,credential}=require('../seafile/browser.cjs'),{login}=require('../prometheus/gateway.cjs');
+const {launch,credential,origin:route}=require('../../journey_core/browser.cjs'),{login}=require('../../journey_core/gateway.cjs');
 const {transfer,gatewayOnly}=require('./web.cjs');
-const origin='https://qbittorrent.p0.home.arpa';let stage='start';
+const origin=route('qbittorrent');let stage='start';
 async function run(){const b=await launch(origin);try{
  const s=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'qbt-source')));s.torrent=Buffer.from(s.torrent,'base64');
  const enrolled={};stage='operator gateway';const owner=await login(b,origin,'owner',false,enrolled);

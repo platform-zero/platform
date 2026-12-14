@@ -4,5 +4,5 @@ const steps = require("./failure-steps.json");
 module.exports = function failureExit(journey, stage) {
   if (process.env.PW_FULL_FAILURE_STEP !== journey || !Object.hasOwn(steps, journey)) return 1;
   const index = steps[journey].findIndex(([name]) => name === stage);
-  return index >= 0 && index < 24 ? 40 + index : 1;
+  return index >= 0 && index < 32 ? 40 + index : 1;
 };

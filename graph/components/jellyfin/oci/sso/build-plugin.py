@@ -21,8 +21,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from derive import SDK_VERSION, SDK_SHA512, SERVER_LAYER
 
-MANIFEST = 'cb7eb6203ef4e07cde8bc3ca38960f17502cae559f728654b56b8e625cdca9a7'
-CONFIG = 'a81663f07062e519e0caabb60c00f5e76730e47e66e317ecc5a416791cc8cf09'
+# Locally acquired OCI archive manifest and the original config digest of 12.4.
+MANIFEST = 'cf863eefc5fa7d2b8fa23bd8682807b2b94bd74a955efe947dd1127222199fb7'
+CONFIG = '995797bf87597b4247190e0034827f7887b34e75a4f603374591eab4f44172cb'
 OIDC_ZIP = 'c09f16ba31059a434ddd7f811e4f9608d4b4c4514cc80a5bf1ca33bee61e1107'
 PACKAGE = 'P0.Media.Sso.dll'
 DUENDE = ('Duende.IdentityModel.dll', 'Duende.IdentityModel.OidcClient.dll')

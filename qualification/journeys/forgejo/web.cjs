@@ -3,8 +3,9 @@ const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {launch} = require('../seafile/browser.cjs');
-const origin = 'https://forgejo.p0.home.arpa';
+const {launch,origin:route} = require('../../journey_core/browser.cjs');
+const origin = route('forgejo');
+const {commentBody,readComment}=require('./readback.cjs');
 const nativeAccounts = {owner:'fjowner', collaborator:'fjcollab', nonmember:'fjvisitor'};
 let stage = 'launch';
 
@@ -52,11 +53,10 @@ async function run() {
     stage='compose comment'; await peer.locator('#comment-form textarea:visible').fill(comment);
     stage='submit comment'; await peer.locator('#comment-form button.primary').click();
     stage='collaborator reads comment';
-    await peer.locator('.comment-body .render-content').getByText(comment,{exact:true}).waitFor();
+    await commentBody(peer,comment).waitFor();
     stage='owner reads attributed comment'; await owner.reload();
-    const row=owner.locator('.timeline-item.comment').filter({has:owner.locator('.comment-body .render-content').getByText(comment,{exact:true})});
-    await row.waitFor(); assert.equal(await row.count(),1);
-    await row.getByRole('link',{name:accounts.collaborator,exact:true}).first().waitFor();
+    await readComment(owner,{issue,comment,author:accounts.collaborator});
+    await require('../../journey_core/review.cjs')(owner,origin);
     stage='excluded user'; const denied=[];
     for(const url of [root,issue]) {
       const response=await outsider.goto(url); assert.equal(outsider.url(),url); assert([403,404].includes(response.status()));

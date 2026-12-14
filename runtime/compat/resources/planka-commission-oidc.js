@@ -7,6 +7,19 @@ const {randomBytes} = require('node:crypto');
 const PROJECT_LEAD = false;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const issuer = 'https://auth.p0.home.arpa/realms/p0v3';
+const disposableNotice = 'Disposable browser test site.\n';
+
+async function initializeDisposableBoard(db, notice) {
+ // A physical-site commission may initialize an empty fixture instance, but
+ // it never accepts terms on a user's behalf, opens a session, or creates a board.
+ if (notice !== disposableNotice) throw Error('Invalid disposable board notice');
+ const [current, ...other] = await db('internal_config').select('id','is_initialized').forUpdate();
+ if (other.length || Number(current?.id) !== 1 || current.is_initialized !== false ||
+     await db('session').first('id') || await db('project').first('id'))
+   throw Error('Board is not a fresh uninitialized fixture');
+ const changed = await db('internal_config').where({id:1,is_initialized:false}).update({is_initialized:true});
+ if (changed !== 1) throw Error('Board initialization did not affect one native row');
+}
 function validate(bindings){
  const {owner,people}=bindings;
  const fields=(v,keys)=>v && typeof v==='object' && !Array.isArray(v) && Object.keys(v).sort().join(',')===keys;
@@ -52,7 +65,8 @@ async function main(){
      if(role!==expectedRole) throw Error('unexpected board role');
      await t('p0_board_subject').insert({issuer,subject,user_id:id,role});
    }
+   if (PROJECT_LEAD) await initializeDisposableBoard(t, fs.readFileSync('/app/terms/custom/en-US.md','utf8'));
  });}finally{await db.destroy();}
 }
-module.exports={validate};
+module.exports={validate,initializeDisposableBoard};
 if(require.main===module) main().catch(()=>{console.error('Commissioned board roster setup failed');process.exitCode=1;});

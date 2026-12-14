@@ -2,7 +2,7 @@
 // Operator setup, not journey evidence. One fresh site's original onboarding, two
 // helpers and a rule through HA's configuration interfaces. Never retry a write.
 const {randomBytes} = require('node:crypto');
-const native = 'https://home-native.p0.home.arpa';
+const native = require('../../journey_core/routes.cjs').origin('home-native');
 async function provision(page) {
   await page.goto(native+'/manifest.json');
   const member = {username:'resident', password:randomBytes(24).toString('hex')};

@@ -3,9 +3,8 @@
 // session export. The auth browser and the independent History reader are isolated.
 const assert=require('node:assert/strict');
 const {createInterface}=require('node:readline');
-const {launch,home,credential,issuerStep}=require('../seafile/browser.cjs');
+const {launch,home,credential,issuerStep,issuer}=require('../../journey_core/browser.cjs');
 const {context,enter,provision,lamp,evidence,states,observe,roles,record,cast,hall,porch}=require('./sso.cjs');
-const issuer='https://auth.p0.home.arpa';
 const devicePath='/auth/oidc/device', confirmPath=devicePath+'/confirm';
 const emit=line=>process.stdout.write(line+'\n');
 // Keep this channel strictly bounded: control messages and the final receipt.

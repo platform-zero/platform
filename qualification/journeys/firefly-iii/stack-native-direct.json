@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "authMode": "direct",
+  "fragments": ["v3/firefly-iii/r5"],
+  "disposableFinanceRoster": true,
+  "disposableFinanceTokens": true
+}

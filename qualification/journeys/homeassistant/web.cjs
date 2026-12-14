@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {launch,home,issuerStep,credential}=require('../seafile/browser.cjs');
+const {launch,home,issuerStep,credential,issuer}=require('../../journey_core/browser.cjs');
 const {native,provision}=require('./setup.cjs');
 const {historyReadback}=require('./history.cjs');
 const mode=process.env.PW_HA_MODE || 'historical';
@@ -14,7 +14,7 @@ async function resident(page,account){
   await page.goto(base);
   for(let i=0;i<160;i++){
     const current=new URL(page.url()).origin;
-    if(id && current==='https://auth.p0.home.arpa') await issuerStep(page,'owner',id,enrolled,home);
+    if(id && current===issuer) await issuerStep(page,'owner',id,enrolled,home);
     else if(current===origin){
       if(await page.getByText('Hall switch',{exact:true}).first().isVisible()) return;
       const user=page.locator('input[name=username],input[autocomplete=username]').first();

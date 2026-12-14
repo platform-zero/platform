@@ -1,9 +1,10 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {launch} = require('../seafile/browser.cjs');
-const {login, deniedNavigation} = require('../prometheus/gateway.cjs');
+const {launch,origin:route} = require('../../journey_core/browser.cjs');
+const {login, deniedNavigation} = require('../../journey_core/gateway.cjs');
 
-const origin = 'https://prometheus.p0.home.arpa';
+const {matrix,visibleMatrix}=require('../prometheus/readback.cjs');
+const origin = route('prometheus');
 const job = 'node-exporter', instance = 'node-exporter:9100';
 const endpoint = `http://${instance}/metrics`; // Shown in Targets; never fetched by the driver.
 const name = 'node_exporter_build_info';
@@ -44,11 +45,8 @@ async function execute(p) {
     p.waitForResponse(apiResponse('query','query',expr)),
     p.getByRole('button',{name:'Execute',exact:true}).click(),
   ]);
-  assert.equal(response.status(),200);
+  const {metric,values}=await matrix(response);
   const at = Number(new URL(response.url()).searchParams.get('time'));
-  const {status,data} = await response.json();
-  assert.equal(status,'success'); assert.equal(data.resultType,'matrix'); assert.equal(data.result.length,1);
-  const [{metric,values}] = data.result;
   for (const [key,value] of Object.entries({__name__:name,job,instance,version,revision})) assert.equal(metric[key],value);
   assert(values.length > 0);
   let latest = -Infinity;
@@ -56,14 +54,8 @@ async function execute(p) {
     assert(Number.isFinite(t) && t > latest && t > at-60 && t <= at);
     assert.equal(v,'1'); latest=t;
   }
-  const row = p.getByRole('row').filter({hasText:name});
-  const cells = row.getByRole('cell');
-  // Wait for the new render, not the previous table still visible during fetch.
-  await cells.nth(1).getByText(`@ ${latest}`,{exact:true}).waitFor();
-  const series = await cells.nth(0).innerText();
-  for (const [key,val] of Object.entries({job,instance,version,revision})) assert(series.includes(`${key}="${val}"`));
-  const shown = (await cells.nth(1).innerText()).split('\n').map(s=>s.trim()).filter(Boolean);
-  assert.deepEqual(shown,values.map(([t,v])=>`${v} @ ${t}`));
+  const labels=Object.entries({job,instance,version,revision}).map(([key,val])=>`${key}="${val}"`);
+  await visibleMatrix(p,name,values,labels,{latest});
   return {at, latest, metric, url:response.url()};
 }
 
@@ -86,6 +78,7 @@ async function run() {
       if (next.latest > first.at) break;
     } while (Date.now() < deadline);
     assert(next.latest > first.latest && next.latest > first.at, 'no scrape after first observation');
+    await require('../../journey_core/review.cjs')(p,origin);
     stage='signed-in non-operator denied'; const other=await login(browser,origin+'/query','outsider',true);
     await deniedNavigation(other,next.url);
     console.log(JSON.stringify({journey:'node-exporter-build-and-freshness',instance,version,revision,

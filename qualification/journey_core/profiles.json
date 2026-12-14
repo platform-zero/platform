@@ -1,0 +1,20 @@
+{
+  "small-direct": {
+    "auth": "direct", "scope": "small", "transport": "private",
+    "readers": {"donetick.read-assignment": "private"}
+  },
+  "small-sso": {
+    "auth": "sso", "scope": "small", "transport": "private", "readers": {}
+  },
+  "integrated-sso": {
+    "auth": "sso", "scope": "integrated", "transport": "private",
+    "readers": {"donetick.read-assignment": "private", "prometheus.read-window": "private"}
+  },
+  "integrated-domain": {
+    "auth": "sso", "scope": "integrated", "transport": "domain", "readers": {}
+  },
+  "live-repeat": {
+    "auth": "existing-session", "scope": "disabled", "transport": "ordinary",
+    "readers": {"donetick.read-assignment": "public", "prometheus.read-window": "private"}
+  }
+}

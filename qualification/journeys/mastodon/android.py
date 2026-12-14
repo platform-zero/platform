@@ -2,7 +2,6 @@
 """Pinned official Mastodon: native OAuth return and a phone-only private mention."""
 import argparse
 from contextlib import contextmanager
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -13,24 +12,21 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent/'seafile'))
-from android_vm import device, IMAGE
-from vm import fixture
+sys.path.insert(0, str(HERE.parents[1]/'journey_core'))
+from android_device import device
+from signed_android import verify_apk
+from disposable_vm import fixture
+from scoped import suite_for
 
 PKG = 'org.joinmastodon.android'
-HOST = 'social.p0.home.arpa'
+from journey_routes import host
+HOST = host('social')
 APK_SHA = '8105d55ed5710b56b8ffb8cabbb7530806656be13ee65e28f4dee14126989b95'
 SIGNER = 'a3f19b26da3fe12b0285685f6ecc41515e6a9adcc5530b47c95d847cdae4a7e8'
 
 
 def check_apk(apk):
-    sdk = Path(os.environ['ANDROID_HOME']); tools = sdk/'build-tools/36.0.0'
-    with apk.open('rb') as f: digest = hashlib.file_digest(f, 'sha256').hexdigest()
-    if digest != APK_SHA: raise ValueError('not the official 2.13.5 release APK')
-    sign = sp.check_output([tools/'apksigner','verify','--print-certs',apk],text=True)
-    if re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$',sign,re.M) != [SIGNER]:
-        raise ValueError('unexpected official Mastodon signer')
-    if not (sdk/IMAGE/'system.img').is_file(): raise ValueError('missing stock AVD system disk')
+    verify_apk(apk, APK_SHA, SIGNER)
 
 
 def ui(nodes, names, package=None):
@@ -146,6 +142,7 @@ def post(d,marker,cast):
     label=wait(d,'visibility_text1','visibility_text2')
     if label.get('text') not in ('Private mention','Everyone mentioned in the post'):
         raise RuntimeError('private-mention visibility changed before publish')
+    d.review(PKG)
     tap(d,wait(d,'Publish','publish','Post','publish_button'))
     wait(d,'Home','Notifications','Compose')
 
@@ -174,7 +171,8 @@ if __name__=='__main__':
     p.add_argument('image',type=Path);p.add_argument('scratch',type=Path);p.add_argument('apk',type=Path)
     p.add_argument('--sso',action='store_true');p.add_argument('--pilot',action='store_true',help='handshake only; never score')
     a=p.parse_args(); apk=a.apk.resolve(strict=True); check_apk(apk)
-    suite='mastodon-sso' if a.sso else 'mastodon-direct'; mode='sso' if a.sso else 'direct'
+    mode='sso' if a.sso else 'direct'
+    suite=suite_for(HERE,mode,client='stock-android')
     scratch=a.scratch.resolve(strict=True)
     with fixture(a.image.resolve(strict=True),scratch,suite,social_phone_trace=True) as env:
         env['PW_SOCIAL_MODE']=mode

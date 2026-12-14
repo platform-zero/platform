@@ -15,6 +15,15 @@ class HomeBaseline(unittest.TestCase):
         for banned in ('{{', '}}', '\0'):
             self.assertNotIn(banned, text)
 
+    def test_http_policy_translation_accepts_only_the_pinned_proxy(self):
+        remove = INIT['separate_http']
+        block = b'http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.250.6\n'
+        before, after = b'frontend:\n', b'automation: !include automations.yaml\n'
+        self.assertEqual(remove(before+block+after), before+after)
+        for bad in (b'', block+block, block.replace(b'172.30.250.6', b'172.30.250.0/29'),
+                    block.replace(b'true', b'false'), block+b'  server_port: 8100\n'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError): remove(before+bad+after)
+
     def test_only_one_owner_four_non_admins_and_no_excluded_bindings(self):
         people = dict(zip(sorted(INIT['FULL']), (str(uuid4()) for _ in range(5)), strict=True))
         rows = {role:(name,group,key) for role,name,group,key in INIT['identities'](people)}

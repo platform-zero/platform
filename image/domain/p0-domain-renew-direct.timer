@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the DoneTick direct-mode certificate twice daily
+
+[Timer]
+OnCalendar=*-*-* 06,18:00:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

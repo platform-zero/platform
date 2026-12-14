@@ -6,27 +6,24 @@ set -eu
 ip link set lo up
 echo $$ > "$HOME/ns.pid"
 case $3 in
-  seafile) names='--address=/files.p0.home.arpa/10.0.2.2 --address=/files-native.p0.home.arpa/10.0.2.2';;
-  seafile-direct) names='--address=/files.p0.home.arpa/10.0.2.2';;
-  seafile-sso) names='--address=/files.p0.home.arpa/10.0.2.2 --address=/auth.p0.home.arpa/10.0.2.2';;
   donetick-stock) [ "$#" = 4 ]; case $4 in ''|*[!a-z0-9.-]*) exit 1;; donetick-native.*.*) ;; *) exit 1;; esac
     names="--host-record=$4,10.0.2.2";;
-  donetick) names='--address=/donetick-native.p0.home.arpa/10.0.2.2';;
-  jellyfin) names='--address=/jellyfin.p0.home.arpa/10.0.2.2';;
-  mastodon-direct) names='--address=/social.p0.home.arpa/10.0.2.2';;
-  mastodon-sso) names='--address=/social.p0.home.arpa/10.0.2.2 --address=/auth.p0.home.arpa/10.0.2.2';;
-  homeassistant) names='--address=/home-native.p0.home.arpa/10.0.2.2';;
-  homeassistant-sso) names='--address=/home.p0.home.arpa/10.0.2.2 --address=/auth.p0.home.arpa/10.0.2.2';;
-  ntfy) names='--address=/ntfy-native.p0.home.arpa/10.0.2.2';;
-  element-direct) names='--address=/matrix.p0.home.arpa/10.0.2.2 --address=/matrix-auth.p0.home.arpa/10.0.2.2';;
-  element) names='--address=/matrix.p0.home.arpa/10.0.2.2 --address=/matrix-auth.p0.home.arpa/10.0.2.2 --address=/auth.p0.home.arpa/10.0.2.2';;
-  *) exit 1;;
+  livekit) exit 1;; # requires the separate RTC isolate
+  *) names=$(python3 "$1/../../journey_core/journey_routes.py" "$3");;
 esac
+crl=
+if [ -n "${P0_ANDROID_CRL:-}" ]; then
+    [ "$3" = element ] && [ -z "$(ip route show default)" ]
+    revocation_host=$(python3 "$1/domain_crl.py" host "$P0_ANDROID_CRL")
+    names="$names --host-record=$revocation_host,10.0.2.2"
+    python3 "$1/domain_crl.py" serve "$P0_ANDROID_CRL" & crl=$!
+fi
+# shellcheck disable=SC2086 # names is a validated list of exact dnsmasq options
 dnsmasq -d --conf-file=/dev/null --no-resolv --no-hosts --listen-address=127.0.0.1 --bind-interfaces \
     $names >/dev/null 2>&1 & dns=$!
 python3 "$1/android_wire.py" device "$2" 443 & relay=$!
 adb=$ANDROID_HOME/platform-tools/adb
-trap 'kill "$dns" "$relay" 2>/dev/null || :; "$adb" kill-server 2>/dev/null || :' EXIT
+trap 'kill "$dns" "$relay" ${crl:+"$crl"} 2>/dev/null || :; "$adb" kill-server 2>/dev/null || :' EXIT
 "$adb" start-server
 avd=${P0_AVD_NAME:-test}
 case "$avd" in p0-????????) case ${avd#p0-} in *[!a-z0-9_]*) exit 1;; esac;; *) exit 1;; esac

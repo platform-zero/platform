@@ -60,6 +60,7 @@ REFRESHED_VALKEY = b'9.2.2'
 REDIS_COMPAT_VERSION = b'7.2.4'
 LOGIN_ACTIVITY = re.compile(rb'activity:logins:[0-9]{1,12}\Z')
 ACCOUNT_ACTIVITY = re.compile(rb'activity:accounts:local:[0-9]{1,12}\Z')
+CONTEXT_REFRESH = re.compile(rb'context:[1-9][0-9]{0,18}:refresh\Z')
 HOME_REFRESH = re.compile(rb'account:[1-9][0-9]{0,18}:regeneration\Z')
 REMOTE_REPAIR = b'remote_collection_repair:last_known_good'
 SIGN_IN_OVERRIDE = re.compile(rb'user\.[1-9][0-9]{0,18}\.sign_in_token_disabled\Z')
@@ -140,7 +141,7 @@ class Profile:
             self.scripts[sha.encode()] = digest
         # Both source-attested versions contain the identical scheduled poller.
         self.sidekiq_pop = image in (SIDEKIQ_IMAGE, REFRESHED_MANIFEST)
-        self.oauth_creation_tracking = image == REFRESHED_MANIFEST
+        self.mastodon_501 = image == REFRESHED_MANIFEST
         if SIDEKIQ_POP_SHA in self.scripts:
             raise ValueError('Sidekiq poller script must use its separate restricted source pin')
         if self.sidekiq_pop:
@@ -185,7 +186,7 @@ class Profile:
 
     def backend_args(self, cmd, argv):
         # Called only after check(). Rewrite key positions, never data or Lua.
-        if cmd in ('UNFILTER_COUNT', 'OAUTH_CREATION_TRACKING_READ'):
+        if cmd in ('UNFILTER_COUNT', 'OAUTH_CREATION_TRACKING_READ', 'CONTEXT_REFRESH_READ'):
             return [argv[0], b'p0v3-mastodon-' + self.generation + b':native:' + argv[1], *argv[2:]]
         if cmd == 'POST_KEY':
             return [argv[0], self.post_key(argv[1]), *argv[2:]]
@@ -211,8 +212,14 @@ class Profile:
         # The exact 5.0.1 OAuth token controller checks this signup marker even
         # for commissioned accounts. Allow only the real, namespaced lookup;
         # never let the app manufacture or bulk-read attribution markers.
-        if self.oauth_creation_tracking and cmd == 'GET' and len(argv) == 2 and OAUTH_CREATION_TRACKING.fullmatch(argv[1]):
+        if self.mastodon_501 and cmd == 'GET' and len(argv) == 2 and OAUTH_CREATION_TRACKING.fullmatch(argv[1]):
             return 'OAUTH_CREATION_TRACKING_READ'
+        # Statuses::ContextsController constructs AsyncRefresh even for a local
+        # direct message. Its two pipelined hash reads are not a remote fetch or
+        # a request to start a refresh. Keep every other field and write closed.
+        if (self.mastodon_501 and cmd == 'HGET' and len(argv) == 3 and
+                CONTEXT_REFRESH.fullmatch(argv[1]) and argv[2] in (b'status', b'result_count')):
+            return 'CONTEXT_REFRESH_READ'
         if self.sidekiq_pop and len(argv) >= 2 and UNFILTER_COUNT.fullmatch(argv[1]):
             if (cmd in ('GET', 'INCR', 'DECR') and len(argv) == 2) or (cmd == 'EXPIRE' and argv[2:] == [b'1800']):
                 return 'UNFILTER_COUNT'

@@ -1,9 +1,9 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {launch, credential} = require('../seafile/browser.cjs');
-const {login} = require('../prometheus/gateway.cjs');
+const {launch,credential,origin,issuer:auth,gateway}=require('../../journey_core/browser.cjs');
+const {login} = require('../../journey_core/gateway.cjs');
 const {accountPage, logout, operatorProfile} = require('../keycloak/web.cjs');
-const app='https://decisions.p0.home.arpa', auth='https://auth.p0.home.arpa', gateway='https://keycloak-auth.p0.home.arpa';
+const app=origin('decisions');
 const ip1='192.0.2.81', ip2='198.51.100.82';
 let stage='cold operator entry';
 async function add(p, ip, duration) {
@@ -28,6 +28,7 @@ async function run(){const b=await launch(app);try{
   await p.goto(app+'/');assert.equal(await p.locator('#subject').innerText(),subject);assert(code&&callback);
   stage='check initial state';await inspect(p,ip1,null);await inspect(p,ip2,null);
   stage='create bans';const long=await add(p,ip2,'30m'),short=await add(p,ip1,'18s');assert.notEqual(short,long);await inspect(p,ip1,short);await inspect(p,ip2,long);
+  await require('../../journey_core/review.cjs')(p,app);
   stage='nonoperator denied same decision';const denied=await login(b,app+'/?ip='+ip2,'outsider',true);
   await denied.getByText('CrowdSec operator membership required.',{exact:true}).waitFor();assert.equal(new URL(denied.url()).origin,app);
   const blocked=await denied.evaluate(async ([ip,id])=>{const r=await fetch('/remove',{method:'POST',body:new URLSearchParams({ip,id}),redirect:'error'});return [r.status,(await r.text()).trim()];},[ip2,long]);

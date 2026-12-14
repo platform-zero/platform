@@ -28,7 +28,7 @@ internal object GuestFederationSiteInputs {
 
     fun forSelection(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false,
         searchRoster: Boolean = false, financeRoster: Boolean = false, choreRoster: Boolean = false, localMail: Boolean = false, homeRoster: Boolean = false, mediaRoster: Boolean = false,
-        kopiaOperator: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false, fullStack: Boolean = false): Map<String, String> {
+        kopiaOperator: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false, fullStack: Boolean = false, laneReview: Boolean = false): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
         val selected = fragments.filter { audited[it.product] == (it.id to it.revision) }
         val owners = selected.map { it.product }.toSet()
@@ -60,7 +60,7 @@ internal object GuestFederationSiteInputs {
                         grafanaRosterCapable = grafanaRoster && GuestGrafanaRoster.available(fragments),
                         erpRosterCapable = erpRoster && GuestBusinessSiteInputs.erpRosterAvailable(fragments),
                         searchRosterCapable = searchRoster && fragments.any { it.id == "private-searxng" && it.revision == 1 },
-                        forgeSsoRoster = fragments.any(GuestForgejoAuth::wired),
+                        forgeSsoRoster = fragments.any(GuestForgejoAuth::wired), laneReview = laneReview,
                         homeSsoRoster = homeRoster && fragments.any(GuestHomeAuth::wired),
                         mediaSsoRoster = mediaRoster && fragments.any(GuestMediaAuth::wired),
                         socialSsoRoster = socialRoster && fragments.any(GuestSocialAuth::wired),

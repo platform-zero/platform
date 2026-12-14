@@ -20,3 +20,14 @@ With the [browser prerequisites](../seafile/README.md), repeat once per new site
 ```sh
 PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/keycloak/run.py "$image" "$private_scratch"
 ```
+
+## Opt-in virtio-mem diagnostic
+
+Use a SHA-256-pinned **private Prometheus SSO** image, not the full stack. This diagnostic boots at 6 GiB and grows in 2 GiB steps to 12 GiB. Each request needs guest `MemAvailable` below 2 GiB and enough host `MemAvailable` to cover the whole increment while retaining 8 GiB. It confirms both QEMU's attached size and Debian's `MemTotal`, and does not shrink the VM. Controlled allocations are confined to the disposable guest, with a guard before exhaustion. A new Chromium sign-in and authenticated Prometheus queries check service continuity; the host receives numeric memory statistics and fixed results only.
+
+```sh
+PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/keycloak/virtio-mem.py \
+  "$image" "$new_private_run_dir" --sha256 "$image_sha256"
+```
+
+The fresh site is private, uses loopback forwards only, and keeps its readiness, user action, memory changes and clean shutdown separate in `evidence.jsonl`. This proves resizing under this scoped workload, not a full-stack memory minimum or a change to the full-stack admission policy.

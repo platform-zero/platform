@@ -102,6 +102,24 @@ class CanonicalGuestClosureTest {
         assertContains(home, "  use_x_forwarded_for: true\n"); assertContains(home, "automation: !include automations.yaml\n")
     }
 
+    @Test fun `HA guest honors only the native restart status with a bounded start rate`() {
+        val app = RuntimeProcess("homeassistant", "localhost/ha@sha256:" + "1".repeat(64), "2".repeat(64),
+            1000, networks = listOf("backend"), readiness = listOf("/bin/true"),
+            entrypoint = "/usr/local/bin/python3", command = listOf("-m", "homeassistant", "--config", "/config"))
+        fun unit(p: RuntimeProcess) = RuntimeQuadlets.renderGuest(PrivateDeploymentSpec(name = "vm",
+            volumes = emptyList(), processes = listOf(p), networks = listOf("backend"),
+            store = RuntimeStore.CANONICAL_V2)).files.getValue("p0v3-vm-${p.id}.container")
+        val normal = unit(app)
+        assertContains(normal, "Restart=no\n")
+        assertContains(normal, "RestartForceExitStatus=100\nRestartSec=3s\n")
+        assertContains(normal, "StartLimitIntervalSec=30min\nStartLimitBurst=3\n")
+        for (other in listOf(app.copy(command = listOf("/run/secrets/recovery-guard.py")), app.copy(id = "unrelated"))) {
+            assertContains(unit(other), "Restart=no\n")
+            assertFalse(unit(other).contains("RestartForceExitStatus="))
+            assertFalse(unit(other).contains("StartLimitBurst="))
+        }
+    }
+
     @Test fun `shared Valkey orders only foreign network jobs after its unchanged native probe`() {
         val image = "localhost/fixture@sha256:" + "1".repeat(64)
         val cache = RuntimeProcess("valkey", image, "2".repeat(64), 999, networks = listOf("cache", "shared"),

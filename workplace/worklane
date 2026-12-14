@@ -1,0 +1,168 @@
+#!/bin/bash
+# Called by the forced SSH entry or by the trusted user service at boot.
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin LC_ALL=C.UTF-8
+unset CDPATH ENV BASH_ENV FZF_DEFAULT_OPTS FZF_DEFAULT_COMMAND CONTAINER_HOST DOCKER_HOST
+fail() { echo "worklane: $*" >&2; exit 1; }
+(( UID != 0 )) || fail 'rootless account required'
+state=$HOME/.local/share/worklane
+mkdir -p "$state"
+exec 9>"$state/lock"
+flock -w 60 9 || fail busy
+# A rootless pause process or conmon may outlive this SSH command.
+podman() { /usr/bin/podman "$@" 9>&-; }
+label=net.p0.worklane
+replacement() { /usr/bin/python3 -IB /usr/local/lib/workplace/replacement.py "$@"; }
+# Suspension must still stop other active lanes if a stopped replacement is damaged.
+if [[ -e $state/replace.json && ${1-} != --suspend ]]; then replacement; fi
+inventory() {
+    podman ps -a --filter "label=$label.owner=$UID" --format '{{.Names}}\t{{.State}}' | sed -n 's/^p0-lane-//p'
+}
+valid() { [[ $1 =~ ^[a-z][a-z0-9-]{0,30}$ ]]; }
+select_lane() {
+    valid "$1" || fail 'invalid lane name'
+    name=p0-lane-$1
+    local details
+    details=$(podman inspect --type container --format '{{index .Config.Labels "net.p0.worklane.owner"}} {{index .Config.Labels "net.p0.worklane.uuid"}}' "$name") || fail 'unknown lane'
+    read -r owner uuid <<<"$details"
+    [[ $owner == "$UID" && $uuid =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'unmanaged container'
+    dir=$state/$uuid
+    [[ -d $dir/home ]] || fail 'missing persistent home'
+}
+projection() {
+    # Volatile host-side directory. Only this lane's UUID is mounted, never its parent.
+    grants=/run/user/$UID/worklane/$uuid
+    mkdir -p -- "$grants"
+    [[ -O $grants && ! -L $grants ]] || fail 'invalid projection'
+}
+start() {
+    projection
+    if [[ $(podman inspect --format '{{.State.Running}}' "$name") != true ]]; then
+        podman start "$name" >/dev/null
+    fi
+    touch "$dir/active"
+}
+if [[ $# == 1 && ( $1 == --restore || $1 == --suspend ) ]]; then
+    rows=$(inventory)
+    while read -r lane status; do
+        [[ -n $lane ]] || continue
+        select_lane "$lane"
+        if [[ $1 == --restore && -f $dir/active && $status != running ]]; then start; fi
+        if [[ $1 == --suspend && $status == running ]]; then podman stop --time 5 "$name"; fi
+    done <<<"$rows"
+    exit 0
+fi
+# Local account-side delivery, deliberately before parsing forced SSH commands.
+if [[ $# == 3 && $1 == --project ]]; then
+    select_lane "$2"
+    [[ $uuid == "$3" ]] || fail 'projection target mismatch'
+    projection
+    exec /usr/bin/python3 -IB /usr/local/lib/workplace/projection.py "$grants"
+fi
+if [[ ${1-} == --ssh ]]; then
+    cmd=${SSH_ORIGINAL_COMMAND-}
+    [[ ${#cmd} -le 100 && $cmd =~ ^[a-z0-9\ -]*$ ]] || fail 'unsupported SSH command'
+    read -ra words <<<"$cmd"
+    [[ ! $cmd || ${words[0]-} == worklane ]] || fail 'only worklane commands are allowed'
+    set -- "${words[@]:1}"
+fi
+if (( $# == 0 )); then
+    choice=$(printf '%s\n' open list create start stop replace delete | fzf --prompt='Worklane > ')
+    if [[ $choice == create ]]; then
+        read -rp 'Name: ' lane
+        profile=$(printf '%s\n' base dev | fzf --prompt='Profile > ')
+        set -- create "$lane" "$profile"
+    elif [[ $choice == list ]]; then set -- list
+    else
+        lane=$(inventory | cut -f1 | fzf --prompt="$choice > ")
+        set -- "$choice" "$lane"
+        if [[ $choice == replace ]]; then
+            profile=$(printf '%s\n' base dev | fzf --prompt='Replacement profile > ')
+            set -- replace "$lane" "$profile"
+        elif [[ $choice == delete ]]; then
+            read -rp "Type $lane to delete its home: " confirmation
+            [[ $confirmation == "$lane" ]] || fail cancelled
+            set -- delete "$lane" --confirm
+        fi
+    fi
+fi
+case $1 in
+    list) [[ $# == 1 ]] || fail usage; inventory ;;
+    create|replace)
+        [[ $# == 2 || $# == 3 ]] || fail 'create NAME [base|dev] or replace NAME PROFILE'
+        valid "$2" || fail 'invalid lane name'
+        name=p0-lane-$2
+        target=$name
+        replacing=()
+        if [[ $1 == replace ]]; then
+            [[ $# == 3 ]] || fail 'replace NAME PROFILE'
+            select_lane "$2"
+            [[ ! -f $dir/active && $(podman inspect --format '{{.State.Running}}' "$name") == false ]] || fail 'stop the lane first'
+            target=p0-pending-$uuid
+        elif podman container exists "$name"; then fail 'lane already exists'; fi
+        profile=${3-base}
+        [[ $profile == base || $profile == dev ]] || fail 'unknown profile'
+        image=localhost/p0-workplace-$profile:v1
+        archive=/usr/share/workplace/$profile.oci
+        [[ -r $archive ]] || fail 'profile not installed'
+        if ! podman image exists "$image"; then podman load -i "$archive" >&2; fi
+        if [[ $1 == create ]]; then
+            read -r uuid </proc/sys/kernel/random/uuid
+            dir=$state/$uuid
+            mkdir "$dir" "$dir/home"
+        fi
+        projection
+        link=(--network=none)
+        if [[ -r /run/workplace/peer.pem ]]; then
+            mapfile -t endpoints </run/workplace/network.args
+            (( ${#endpoints[@]} )) || fail 'missing peer routes'
+            for endpoint in "${endpoints[@]}"; do
+                [[ $endpoint =~ ^--add-host=[a-z0-9.-]+:10\.77\.0\.1$ || $endpoint =~ ^--dns=[0-9.]+$ ]] || fail 'invalid peer route'
+            done
+            link=('--network=slirp4netns:allow_host_loopback=false,enable_ipv6=false'
+                  "${endpoints[@]}" --volume /run/workplace/peer.pem:/etc/workplace-peer.pem:ro)
+        fi
+        if [[ $1 == replace ]]; then
+            original=$(replacement "$name" "$uuid")
+            replacing=(--label "$label.replaces=$original")
+        fi
+        # No user-supplied mounts, image references, registry, socket or networking overrides.
+        podman create --name "$target" --pull=never --label "$label.owner=$UID" "${replacing[@]}" \
+            --label "$label.uuid=$uuid" --label "$label.profile=$profile" --env "P0_LANE_ID=$uuid" \
+            --userns=keep-id:uid=1000,gid=1000 --user 1000:1000 --cap-drop=all \
+            --security-opt=no-new-privileges --read-only --read-only-tmpfs=false \
+            --tmpfs=/tmp:rw,nosuid,nodev,size=512m,mode=1777 \
+            --tmpfs=/run:rw,nosuid,nodev,noexec,size=32m,mode=1777 \
+            --tmpfs=/var/tmp:rw,nosuid,nodev,size=128m,mode=1777 \
+            --volume "$dir/home:/home/lane:rw" --workdir /home/lane \
+            --volume "/run/workplace/providers/$UID:/etc/workplace-providers:ro,nosuid,nodev,noexec" \
+            --volume "$grants:/etc/workplace-actor:ro,nosuid,nodev,noexec" \
+            --memory=4g --cpus=2 --pids-limit=1024 "${link[@]}" "$image" >/dev/null
+        if [[ $1 == replace ]]; then
+            # Prepare first; never destroy the old container or the home on a failed create.
+            podman rename "$name" "p0-previous-$uuid"
+            podman rename "$target" "$name"
+            replacement
+        fi
+        echo "$2 $uuid" ;;
+    start)
+        [[ $# == 2 ]] || fail 'start NAME'
+        select_lane "$2"; start ;;
+    open)
+        [[ $# == 2 && -t 0 && -t 1 ]] || fail 'open NAME requires a terminal'
+        select_lane "$2"; start
+        flock -u 9
+        exec 9>&-
+        exec /usr/bin/podman exec -it "$name" /usr/local/bin/tuios attach -c main ;;
+    stop)
+        [[ $# == 2 ]] || fail 'stop NAME'
+        select_lane "$2"; rm -f "$dir/active"; podman stop --time 10 "$name" ;;
+    delete)
+        [[ $# == 3 && $3 == --confirm ]] || fail 'delete NAME --confirm (permanently removes home)'
+        select_lane "$2"
+        [[ ! -f $dir/active ]] || fail 'stop the lane first'
+        podman rm "$name"
+        rm -rf --one-file-system -- "$dir" "/run/user/$UID/worklane/$uuid" ;;
+    *) fail 'expected create, list, open, start, stop, replace or delete' ;;
+esac

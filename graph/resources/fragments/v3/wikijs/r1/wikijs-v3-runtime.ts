@@ -99,6 +99,15 @@ export async function provision(wiki: any) {
     authStrategies: [{ id: strategy, order: 0, isVisible: true }],
     auth: { autoLogin: false, bypassUnauthorized: false, hideLocal: sso, loginRedirect: '/', logoutRedirect: '/' }
   } })) throw Error('Cannot seal Wiki site hostname and strategy')
+  // Isolated token diagnostics only. Same settings service as Administration → API.
+  // Do not create any token or change a member's grants at commissioning time.
+  if (process.env.P0_WIKI_PERSONAL_API !== undefined) {
+    if (!sso || process.env.P0_WIKI_PERSONAL_API !== 'disposable-v1' || !authentication.arePersonalTokensAllowed()) {
+      throw Error('Invalid Wiki personal API profile')
+    }
+    wiki.config.api = { ...wiki.config.api, isEnabled: true }
+    if (!await wiki.configSvc.saveToDb(['api'])) throw Error('Cannot save Wiki API setting')
+  }
 }
 
 export async function boundPerson(wiki: any, site: string, strategy: any, profile: any) {

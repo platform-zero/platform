@@ -2,9 +2,10 @@
 // Drive the shipped Forgejo OIDC login. Only public identifiers and phase results leave the browser.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const {credential,issuerStep}=require('../seafile/browser.cjs');
+const {credential,issuerStep,origin,issuer}=require('../../journey_core/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
-const app='https://forgejo.p0.home.arpa', issuer='https://auth.p0.home.arpa';
+const {mailbox}=require('../../journey_core/fixtures.cjs');
+const app=origin('forgejo');
 const callback='/user/oauth2/p0/callback', userinfo='/user/settings';
 const startLink='a[href="/user/oauth2/p0"],a[href="'+app+'/user/oauth2/p0"]';
 const roles={owner:['owner','fjowner'],collaborator:['reader','fjcollab'],nonmember:['outsider','fjvisitor'],excluded:['nonmember','fjexcluded']};
@@ -51,10 +52,10 @@ function suite(){
   async function login(b,role){return enter(await context(b),role);}
   async function finish(b,peer,issue,comment){
     await peer.context().close();
-    const c=await context(b),cred=credential('reader','issuer');const a=await accountPage(c,cred,states.collaborator,false,{role:'reader',email:cred.user+'@p0.home.arpa'});
+    const c=await context(b),cred=credential('reader','issuer');const a=await accountPage(c,cred,states.collaborator,false,{role:'reader',email:mailbox(cred.user)});
     assert.equal(a.subject,names.collaborator);const p=await enter(c,'collaborator',true);
-    assert.equal((await p.goto(issue)).status(),200);assert.equal(p.url(),issue);await p.locator('.comment-body .render-content').getByText(comment,{exact:true}).waitFor();
-    const ex=await context(b),no=credential('nonmember','issuer');const denied=await accountPage(ex,no,states.excluded,true,{role:'nonmember',email:no.user+'@p0.home.arpa'});
+    assert.equal((await p.goto(issue)).status(),200);assert.equal(p.url(),issue);await require('./readback.cjs').commentBody(p,comment).waitFor();
+    const ex=await context(b),no=credential('nonmember','issuer');const denied=await accountPage(ex,no,states.excluded,true,{role:'nonmember',email:mailbox(no.user)});
     assert.equal(denied.subject,names.excluded);await enter(ex,'excluded',true,true);await ex.close();
     await logout(a.page);await identity(p,'collaborator');
     const out=p.getByRole('button',{name:'Sign out',exact:true,includeHidden:true}).last();

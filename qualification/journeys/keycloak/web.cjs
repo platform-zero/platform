@@ -1,17 +1,18 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {launch,credential,issuerStep}=require('../seafile/browser.cjs');
-const {login,deniedNavigation}=require('../prometheus/gateway.cjs');
-const auth='https://auth.p0.home.arpa', app='https://prometheus.p0.home.arpa', gateway='https://keycloak-auth.p0.home.arpa';
+const {launch,credential,issuerStep,returningStep,issuer:auth,origin,gateway}=require('../../journey_core/browser.cjs');
+const {login,deniedNavigation}=require('../../journey_core/gateway.cjs');
+const {identity,mailbox}=require('../../journey_core/fixtures.cjs');
+const app=origin('prometheus');
 const account=auth+'/realms/p0v3/account/', entry=app+'/query';let stage='start';
 async function context(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1450,height:950}});await c.route('**/*',r=>[auth,gateway,app].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c;}
 function operatorProfile(cast,id) {
  const variant=process.env.PW_CASE_ROSTER||'original';
- if(variant==='original') return {role:'owner',email:'labowner@p0.invalid'};
+ if(variant==='original') return {role:'owner',email:identity.ownerEmail};
  assert(['identity','backup','guard'].includes(cast));assert.equal(variant,'op-'+cast);
- const name=cast+'operator';assert.equal(id.user,name);return {role:'owner',email:name+'@p0.home.arpa'};
+ const name=cast+'operator';assert.equal(id.user,name);return {role:'owner',email:mailbox(name)};
 }
-async function accountPage(c,id,state,first,{role='owner',email='labowner@p0.invalid'}={}){const p=await c.newPage();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(45000);
+async function accountPage(c,id,state,first,{role='owner',email=identity.ownerEmail}={}){const p=await c.newPage();p.setDefaultTimeout(12000);p.setDefaultNavigationTimeout(45000);
  let profile,emailLink=false,passwordForm=false,otpForm=false;
  p.on('request',r=>{const u=new URL(r.url());
    if(u.origin!==auth||!u.pathname.endsWith('/login-actions/authenticate')||r.method()!=='POST')return;
@@ -29,22 +30,26 @@ async function accountPage(c,id,state,first,{role='owner',email='labowner@p0.inv
      if(profile&&await p.getByRole('heading',{name:/personal info/i}).first().isVisible())break;
      const sign=p.getByRole('button',{name:'Sign in',exact:true});if(await sign.isVisible())await sign.click();
    }else{
-     await issuerStep(p,role,id,state,app);
+     if(first)await issuerStep(p,role,id,state,app);
+     else await returningStep(p,id.user,state);
    }
    await p.waitForTimeout(250);
  }
  console.log('console controls',first?'enroll':'return',JSON.stringify({profile:!!profile,id:!!profile?.id,verified:profile?.verified===true,emailLink,passwordForm,otpForm,rotated:!!state.password,configured:!!state.secret}));
  assert(profile&&profile.verified===true&&profile.email===email);assert.match(profile.id,/^[a-f0-9-]{36}$/);
- assert(state.password&&state.secret&&passwordForm&&(first?emailLink:otpForm));assert(await p.getByRole('heading',{name:/personal info/i}).first().isVisible());
+ assert(state.password&&state.secret&&passwordForm&&(first?emailLink:otpForm&&!emailLink));assert(await p.getByRole('heading',{name:/personal info/i}).first().isVisible());
  return {page:p,subject:profile.id};}
-async function logout(p){stage='native account sign out';assert((await p.context().cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION'));await p.getByTestId('options-toggle').click();const logout=p.getByText('Sign out',{exact:true});
+// The issuer sets its session cookie on the realm path, not the origin root.
+async function issuerSession(c){return (await c.cookies(account)).some(cookie=>cookie.name==='KEYCLOAK_SESSION');}
+async function logout(p){stage='native account sign out';assert(await issuerSession(p.context()));await p.getByTestId('options-toggle').click();const logout=p.getByText('Sign out',{exact:true});
  await Promise.all([p.waitForRequest(r=>{const u=new URL(r.url());return u.origin===auth&&u.pathname.endsWith('/protocol/openid-connect/logout');}),logout.click()]);
- for(let i=0;i<60;i++){if(!(await p.context().cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION'))return;
+ for(let i=0;i<60;i++){if(!await issuerSession(p.context()))return;
    const confirm=p.getByRole('button',{name:/^(log|sign) out$/i});if(await confirm.isVisible())await confirm.click();await p.waitForTimeout(200);}
  throw Error('issuer session remained');}
 async function run(){const b=await launch(app);try{
  const id=credential('owner','issuer'),state={};stage='first-use console';const c=await context(b),first=await accountPage(c,id,state,true,operatorProfile('identity',id));
  await logout(first.page);await c.close();stage='fresh password + TOTP';const d=await context(b),second=await accountPage(d,id,state,false,operatorProfile('identity',id));assert.equal(first.subject,second.subject);
+ await require('../../journey_core/review.cjs')(second.page,auth);
  stage='protected app via SSO';const q=await d.newPage();let gatewayCallback=0,issuerPasswordPosts=0;
  q.on('response',r=>{const u=new URL(r.url());if(u.origin===gateway&&u.pathname==='/oauth2/callback'&&u.searchParams.has('code'))gatewayCallback=r.status();});
  q.on('request',r=>{const u=new URL(r.url());if(u.origin===auth&&r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password'))issuerPasswordPosts++;});
@@ -68,8 +73,8 @@ async function run(){const b=await launch(app);try{
 // Ordinary application members need no account-console role to end their issuer
 // session. Use the shipped confirmation page, not cookie deletion or an admin API.
 async function clientLogout(context,clientId){
- assert(['sogo-web','seafile-web'].includes(clientId));
- const live=async()=>(await context.cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION');
+ assert(['sogo-web','seafile-web','qbittorrent-web'].includes(clientId));
+ const live=()=>issuerSession(context);
  assert(await live());const p=await context.newPage();p.setDefaultTimeout(16000);
  try{
   const response=await p.goto(auth+'/realms/p0v3/protocol/openid-connect/logout?client_id='+clientId);
@@ -79,5 +84,5 @@ async function clientLogout(context,clientId){
   assert.equal(await live(),false,'issuer session remained');
  }finally{await p.close();}
 }
-module.exports={accountPage,logout,operatorProfile,clientLogout};
+module.exports={accountPage,context,issuerSession,logout,operatorProfile,clientLogout};
 if(require.main===module)run().catch(e=>{console.error('Keycloak failed:',stage,e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

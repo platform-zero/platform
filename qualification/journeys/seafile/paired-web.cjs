@@ -1,15 +1,15 @@
 'use strict';
 // Browser half of the Android handoff. A private stdio pipe carries commands, never credentials.
-const {createHash,randomBytes,randomUUID} = require('node:crypto');
+const {randomBytes,randomUUID} = require('node:crypto');
 const fs = require('node:fs/promises');
 const readline = require('node:readline');
 const assert = require('node:assert/strict');
-const {launch,session,openNewLibrary,uploadFiles,downloadFile,openLibraryShare,removeLibraryShare,fileAddress,files} = require('./browser.cjs');
+const {launch,session,openNewLibrary,uploadFiles,openLibraryShare,removeLibraryShare,fileAddress,files} = require('./browser.cjs');
+const {verifyFile,readDownload,hash:sum}=require('./readback.cjs');
 const {join}=require('node:path');
 const link=(p,n)=>p.getByRole('link',{name:n,exact:true});
 const text=(p,n)=>p.getByText(n,{exact:true});
 const btn=(p,n)=>p.getByRole('button',{name:n,exact:true});
-const sum=b=>createHash('sha256').update(b).digest('hex');
 async function main(){
   const browser=await launch(), state={}, id=randomUUID().slice(0,12);
   const fixture={down:'Web-'+id, up:'Phone-'+id, file:'proof-'+id+'.txt', uncached:'fresh-'+id+'.txt', upload:'mobile-'+id+'.txt'};
@@ -48,14 +48,12 @@ async function main(){
     }else if(cmd.action==='outsider'){
       const {page,context}=await session(browser,'outsider',people.outsider); await page.goto(previewUrl);
       assert.equal(page.url(),previewUrl); await text(page,'Unable to view file').waitFor(); await context.close();
-      await writer.goto(urls[fixture.down]); const dl=await downloadFile(writer,fixture.file);
-      assert.equal(sum(await fs.readFile(await dl.path())),sum(bytes)); await dl.delete(); result={denied:true,unchanged:true};
+      await writer.goto(urls[fixture.down]); await verifyFile(writer,fixture.file,sum(bytes)); result={denied:true,unchanged:true};
     }else if(cmd.action==='revoke'){await grants[fixture.down]();result={revoked:true};}
     else if(cmd.action==='verify'){
       const {page}=await session(browser,'reader',people.reader); if(!(await link(page,'Shared with me').isVisible()))await page.getByLabel('Unfold',{exact:true}).first().click();
       await link(page,'Shared with me').click();await link(page,fixture.up).click();
-      const dl=await downloadFile(page,fixture.upload);
-      result={sha256:sum(await fs.readFile(await dl.path()))};await dl.delete();
+      result={sha256:(await readDownload(page,fixture.upload)).digest};
     }else throw Error('unknown step');
     console.log(JSON.stringify(result));
   }}finally{await browser.close();}

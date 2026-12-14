@@ -4,11 +4,14 @@ p0-kopia-op.service
 p0-rtc-media-prepare.service
 p0-rtc-media.service
 p0-vm-metrics.service
+p0-domain-link.service
+p0-full-memory-agent.service
 p0v3-vm-alice.service
 p0v3-vm-auth-gateway.service
 p0v3-vm-backend.service
 p0v3-vm-bao.service
 p0v3-vm-bob.service
+p0v3-vm-notelab.service
 p0v3-vm-caddy.service
 p0v3-vm-crowdsec-guard-init.service
 p0v3-vm-donetick-actors-init.service

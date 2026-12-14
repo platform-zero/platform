@@ -1,0 +1,14 @@
+{
+  "openbao.version-secret": {
+    "client":"web", "driver":"web.cjs", "fixture":"human", "entry":"native-oidc",
+    "witnesses":["bindings-verified","alice-mfa","version-1","version-2","cas-refused","first-revoked","reopened","member-denials","bob-denials","same-token-denials","reassigned","bob-revoked","sessions-retired"]
+  },
+  "openbao.cli-version-secret": {
+    "client":"cli", "driver":"cli.cjs", "fixture":"human", "entry":"native-oidc-loopback",
+    "witnesses":["bindings-verified","alice-mfa","version-1","version-2","cas-refused","first-revoked","reopened","member-denials","bob-denials","same-token-denials","reassigned","bob-revoked","sessions-retired"]
+  },
+  "openbao.agent-authorization": {
+    "client":"agent", "driver":"agent.cjs", "fixture":"parity", "entry":"workload-jwt-parity",
+    "witnesses":["bindings-verified","alice-mfa","version-1","version-2","cas-refused","first-revoked","reopened","member-denials","unassigned-agent-denials","shared-versions-3-4","independent-removals","agent-revoked","sessions-retired"]
+  }
+}

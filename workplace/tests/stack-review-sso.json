@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 2,
+  "authMode": "sso",
+  "disposableLaneReview": true,
+  "fragments": ["v3/element/r2", "v2/forgejo/r5"]
+}

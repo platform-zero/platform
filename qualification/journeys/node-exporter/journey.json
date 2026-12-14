@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "order": 24,
+  "entry": "via_prometheus",
+  "fixture": "node-exporter-sso",
+  "script": "web.cjs",
+  "seconds": 300,
+  "args": ["1.13.1", "0192dd896337e6eeb5935024cd5d8aec431caf3a"],
+  "clients": {
+    "web": {
+      "behavior": "scrape-exporter",
+      "labels": ["prometheus"],
+      "effects": ["query"],
+      "witnesses": ["version", "revision", "target-freshness", "nonoperator-403"]
+    }
+  }
+}

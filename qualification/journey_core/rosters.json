@@ -1,0 +1,38 @@
+{
+  "disjoint": {
+    "element.phone-reply": "chat-phone",
+    "livekit.peer-call": "call-web",
+    "livekit.phone-call": "call-phone",
+    "grafana.save-dashboard": "dash-excluded"
+  },
+  "files": {
+    "seafile.share-revoke": "files-web",
+    "seafile.phone-transfer": "files-phone",
+    "onlyoffice.coedit": "office-files"
+  },
+  "social": {
+    "mastodon.private-mention": "social-web",
+    "mastodon.phone-mention": "social-phone"
+  },
+  "importer": {"firefly-iii.import-once": "finance-importer"},
+  "operators": {
+    "prometheus.query-window": "op-metrics",
+    "node-exporter.scrape-exporter": "op-exporter",
+    "keycloak.return-to-consumer": "op-identity",
+    "kopia.verify-repository": "op-backup",
+    "crowdsec.decide-address": "op-guard"
+  },
+  "board": {"planka.move-card": "board-project-lead"},
+  "desk": {"erpnext.create-customer": "desk-customer-writer"},
+  "chore": {"donetick.complete-task": "chore-circle-lead"},
+  "home": {
+    "homeassistant.toggle-virtual": "home-web",
+    "homeassistant.phone-trigger": "home-phone",
+    "jupyter-notebook.execute-notebook": "hub-notebook"
+  },
+  "terminal": {"qbittorrent.manage-tags": "qbt-terminal"},
+  "media": {
+    "jellyfin.play-resume": "media-web",
+    "jellyfin.phone-play": "media-phone"
+  }
+}

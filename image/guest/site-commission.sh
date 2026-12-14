@@ -24,7 +24,18 @@ validate() {
     {
         IFS= read -r line1 && IFS= read -r line2 && IFS= read -r line3 && IFS= read -r line4
     } < "$1" || fail 'truncated policy'
-    [[ ( $line1 == P0-COMMISSION-FULLSSO1 || $line1 == P0-COMMISSION-FULLSSO2 || $line1 == P0-COMMISSION-FULLSSO3 || $line1 == P0-COMMISSION-FULLSSO4 || $line1 == P0-COMMISSION-FULLSSO5 || $line1 == P0-COMMISSION-FULLSSO6 || $line1 == P0-COMMISSION-FULLSSO7 || $line1 == P0-COMMISSION-FULLSSO8 || $line1 == P0-COMMISSION-FULLSSO9 || $line1 == P0-COMMISSION-FULLSSO10 || $line1 == P0-COMMISSION-FULLSSO11 || $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SEAFILENATIVE1 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-SEARCH1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-FORGEJOSSO1 || $line1 == P0-COMMISSION-HOMESSO1 || $line1 == P0-COMMISSION-MEDIASSO1 || $line1 == P0-COMMISSION-WIKINATIVE1 || $line1 == P0-COMMISSION-PLANKASSO1 || $line1 == P0-COMMISSION-SOCIALSSO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-SOGOSSO1 || $line1 == P0-COMMISSION-LOCALMAIL1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-HUBNATIVE1 || $line1 == P0-COMMISSION-HUBSSO1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 || $line1 == P0-COMMISSION-QBITTORRENT1 || $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-FINANCE1 || $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 || $line1 == P0-COMMISSION-ERPNATIVE1 || $line1 == P0-COMMISSION-FINANCENATIVE1 || $line1 == P0-COMMISSION-FINANCESSO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
+    lane_review=off
+    if [[ $line1 == P0-COMMISSION-LANEREVIEW1 ]]; then
+        cmp -s "$1" <(printf '%s\n' P0-COMMISSION-LANEREVIEW1 owner-login=labowner owner-email=labowner@p0.invalid \
+            qbittorrent=not-accepted owner-mail=private-delivery lane-review=element-forgejo-v1 'Disposable browser test site.') ||
+            fail 'invalid disposable lane review policy'
+        lane_review=enrolled; line1=P0-COMMISSION-V2
+    fi
+    openbao=off
+    if [[ $line1 =~ ^P0-COMMISSION-(V2|FULLSSO13)-BAO-(HUMAN|PARITY)1$ ]]; then
+        line1=P0-COMMISSION-${BASH_REMATCH[1]}; openbao=${BASH_REMATCH[2],,}
+    fi
+    [[ ( $line1 == P0-COMMISSION-FULLSSO1 || $line1 == P0-COMMISSION-FULLSSO2 || $line1 == P0-COMMISSION-FULLSSO3 || $line1 == P0-COMMISSION-FULLSSO4 || $line1 == P0-COMMISSION-FULLSSO5 || $line1 == P0-COMMISSION-FULLSSO6 || $line1 == P0-COMMISSION-FULLSSO7 || $line1 == P0-COMMISSION-FULLSSO8 || $line1 == P0-COMMISSION-FULLSSO9 || $line1 == P0-COMMISSION-FULLSSO10 || $line1 == P0-COMMISSION-FULLSSO11 || $line1 == P0-COMMISSION-FULLSSO12 || $line1 == P0-COMMISSION-FULLSSO13 || $line1 == P0-COMMISSION-V1 || $line1 == P0-COMMISSION-V2 || $line1 == P0-COMMISSION-V3 || $line1 == P0-COMMISSION-V4 || $line1 == P0-COMMISSION-SEAFILENATIVE1 || $line1 == P0-COMMISSION-NTFY1 || $line1 == P0-COMMISSION-SEARCH1 || $line1 == P0-COMMISSION-ALERTMANAGER1 || $line1 == P0-COMMISSION-FORGEJO1 || $line1 == P0-COMMISSION-FORGEJOSSO1 || $line1 == P0-COMMISSION-HOMESSO1 || $line1 == P0-COMMISSION-MEDIASSO1 || $line1 == P0-COMMISSION-WIKINATIVE1 || $line1 == P0-COMMISSION-PLANKASSO1 || $line1 == P0-COMMISSION-SOCIALSSO1 || $line1 == P0-COMMISSION-SOGO1 || $line1 == P0-COMMISSION-SOGOSSO1 || $line1 == P0-COMMISSION-LOCALMAIL1 || $line1 == P0-COMMISSION-PROMETHEUS-V1 || $line1 == P0-COMMISSION-MAS1 || $line1 == P0-COMMISSION-ELEMENT1 || $line1 == P0-COMMISSION-HUB1 || $line1 == P0-COMMISSION-HUBNATIVE1 || $line1 == P0-COMMISSION-HUBSSO1 || $line1 == P0-COMMISSION-GRAFANA1 || $line1 == P0-COMMISSION-GRAFANANATIVE1 || $line1 == P0-COMMISSION-GRAFANASSO1 || $line1 == P0-COMMISSION-QBITTORRENT1 || $line1 == P0-COMMISSION-ERP1 || $line1 == P0-COMMISSION-FINANCE1 || $line1 == P0-COMMISSION-CHORE1 || $line1 == P0-COMMISSION-CHORENATIVE1 || $line1 == P0-COMMISSION-ERPNATIVE1 || $line1 == P0-COMMISSION-FINANCENATIVE1 || $line1 == P0-COMMISSION-FINANCESSO1 ) && $line2 == owner-login=* && $line3 == owner-email=* ]] || fail 'invalid policy fields'
     login=${line2#owner-login=}; email=${line3#owner-email=}
     # Common safe alphabet for JSON, Ruby, INI, PHP, YAML, email localparts, and native login IDs.
     [[ $login =~ ^[a-z][a-z0-9]{2,23}$ ]] || fail 'owner login must be 3..24 lowercase ASCII letters/digits, starting with a letter'
@@ -34,7 +45,7 @@ validate() {
     # An opt-in is a versioned field, never inferred from an address or notice text.
     terms_start=5; owner_mail=off; wiki_roster=off; seafile_roster=off; ntfy_roster=off; alertmanager_roster=off; search_roster=off; finance_roster=off; chore_roster=off
     hub_native=off; board_sso=off; social_sso=off; media_sso=off; home_sso=off; forgejo_sso=off; forgejo_roster=off; sogo_roster=off; sogo_sso=off; prometheus_roster=off; mas_roster=off; element_roster=off; hub_roster=off; grafana_roster=off; qbt_fixture=off; erp_roster=off
-    localmail=off; wiki_native=off; full_stack=off; disjoint_cases=off; disjoint_files=off; disjoint_social=off; disjoint_importer=off; disjoint_operators=off; board_lead=off; desk_writer=off; chore_lead=off; home_cases=off
+    localmail=off; wiki_native=off; full_stack=off; disjoint_cases=off; disjoint_files=off; disjoint_social=off; disjoint_importer=off; disjoint_operators=off; board_lead=off; desk_writer=off; chore_lead=off; home_cases=off; terminal_qbt=off; media_cases=off
     if [[ $line1 == P0-COMMISSION-WIKINATIVE1 ]]; then
         [[ $(awk 'NR==5{print;exit}' "$1") == wiki-native-roster=two-members-plus-visitor ]] || fail 'invalid native wiki roster'
         case $login in handbookalice|handbookbob|handbookvisitor) fail 'owner overlaps native wiki';; esac
@@ -65,7 +76,14 @@ validate() {
         [[ $(awk 'NR==5 {print; exit}' "$1") == owner-mail=private-delivery && $email == "$login@p0.invalid" && $login != p0verify ]] || fail 'invalid local owner mailbox choice'
         terms_start=6; owner_mail=private-delivery
     fi
-    if [[ $line1 == P0-COMMISSION-FULLSSO[123456789] || $line1 == P0-COMMISSION-FULLSSO1[01] ]]; then
+    if [[ $lane_review == enrolled ]]; then
+        element_roster=enrolled; forgejo_sso=enrolled; terms_start=7
+        people=([element-member-a]=chatalice [element-member-b]=chatbob [element-nonmember]=chatvisitor)
+    fi
+    if [[ $openbao != off && $line1 == P0-COMMISSION-V2 ]]; then
+        [[ $login == labowner && $legal == false ]] && cmp -s <(tail -n +6 -- "$1") <(printf '%s\n' 'Disposable browser test site.') || fail 'invalid disposable Bao policy'
+    fi
+    if [[ $line1 == P0-COMMISSION-FULLSSO[123456789] || $line1 == P0-COMMISSION-FULLSSO1[0123] ]]; then
         # Fixed qualification profile; notice text and approval do not enable a peer.
         [[ $login == labowner && $email == labowner@p0.invalid && $owner_mail == private-delivery && $legal == true ]] || fail 'invalid full-stack SSO operator decision'
         local full_line='full-stack=private-sso-drafts-no-peers-v1'
@@ -73,10 +91,12 @@ validate() {
         if [[ $line1 == P0-COMMISSION-FULLSSO3 ]]; then full_line='full-stack=private-sso-case-actors-local-mail-no-peers-v3'; disjoint_cases=enrolled; fi
         if [[ $line1 == P0-COMMISSION-FULLSSO4 ]]; then full_line='full-stack=private-sso-files-case-actors-local-mail-no-peers-v4'; disjoint_cases=enrolled; disjoint_files=enrolled; fi
         if [[ $line1 == P0-COMMISSION-FULLSSO5 ]]; then full_line='full-stack=private-sso-social-case-actors-local-mail-no-peers-v5'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; fi
-        if [[ $line1 == P0-COMMISSION-FULLSSO9 || $line1 == P0-COMMISSION-FULLSSO1[01] ]]; then
+        if [[ $line1 == P0-COMMISSION-FULLSSO9 || $line1 == P0-COMMISSION-FULLSSO1[0123] ]]; then
             full_line='full-stack=private-sso-desk-customer-writer-local-mail-no-peers-v9'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; disjoint_importer=enrolled; disjoint_operators=enrolled; board_lead=enrolled; desk_writer=enrolled
-            if [[ $line1 == P0-COMMISSION-FULLSSO1[01] ]]; then full_line='full-stack=private-sso-chore-circle-lead-local-mail-no-peers-v10'; chore_lead=enrolled; fi
-            if [[ $line1 == P0-COMMISSION-FULLSSO11 ]]; then full_line='full-stack=private-sso-home-case-actors-local-mail-no-peers-v11'; home_cases=enrolled; fi
+            if [[ $line1 == P0-COMMISSION-FULLSSO1[0123] ]]; then full_line='full-stack=private-sso-chore-circle-lead-local-mail-no-peers-v10'; chore_lead=enrolled; fi
+            if [[ $line1 == P0-COMMISSION-FULLSSO1[123] ]]; then full_line='full-stack=private-sso-home-case-actors-local-mail-no-peers-v11'; home_cases=enrolled; fi
+            if [[ $line1 == P0-COMMISSION-FULLSSO1[23] ]]; then full_line='full-stack=private-sso-terminal-transfer-local-mail-no-peers-v12'; terminal_qbt=enrolled; fi
+            if [[ $line1 == P0-COMMISSION-FULLSSO13 ]]; then full_line='full-stack=private-sso-media-case-actors-local-mail-no-peers-v13'; media_cases=enrolled; fi
         fi
         if [[ $line1 == P0-COMMISSION-FULLSSO8 ]]; then full_line='full-stack=private-sso-board-project-lead-local-mail-no-peers-v8'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; disjoint_importer=enrolled; disjoint_operators=enrolled; board_lead=enrolled; fi
         if [[ $line1 == P0-COMMISSION-FULLSSO7 ]]; then full_line='full-stack=private-sso-operator-case-actors-local-mail-no-peers-v7'; disjoint_cases=enrolled; disjoint_files=enrolled; disjoint_social=enrolled; disjoint_importer=enrolled; disjoint_operators=enrolled; fi
@@ -220,6 +240,25 @@ if [[ $1 == enroll ]]; then
     IFS= read -r validated_header < "$tmp"
     requirements=${3:-/usr/share/p0/site-policy.list}
     [[ -f $requirements && ! -L $requirements ]] || fail 'missing commissioning requirements from release'
+    if grep -Fxq lane-review-roster "$requirements"; then
+        [[ $lane_review == enrolled ]] && cmp -s <(LC_ALL=C sort "$requirements") \
+            <(printf '%s\n' element-roster forgejo-sso-roster lane-review-roster owner-email owner-login) || fail 'invalid lane review selection'
+        templates=$(dirname -- "$requirements")/site-lane-review-templates
+        [[ -d $templates && ! -L $templates ]] || fail 'missing lane review templates'
+        for name in identity-realm.json identity-runtime.env mail-users.json mail-seed.json; do
+            [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete lane review roster'
+        done
+    elif [[ $lane_review != off ]]; then fail 'unexpected lane review policy'; fi
+    for profile in human parity; do
+        if grep -Fxq "openbao-$profile-roster" "$requirements"; then
+            [[ $openbao == "$profile" && $owner_mail == private-delivery ]] || fail 'wrong disposable Bao profile'
+            templates=$(dirname -- "$requirements")/site-openbao-templates
+            [[ -d $templates && ! -L $templates ]] || fail 'missing Bao templates'
+            for name in identity-realm.json identity-runtime.env mail-users.json mail-seed.json; do
+                [[ -f $templates/$name && ! -L $templates/$name ]] || fail 'incomplete Bao roster'
+            done
+        elif [[ $openbao == "$profile" ]]; then fail 'image lacks disposable Bao selection'; fi
+    done
     if grep -Fxq full-stack-sso-roster "$requirements"; then
         [[ $full_stack == enrolled ]] || fail 'full-stack SSO image requires FULLSSO1 commissioning'
         templates=$(dirname -- "$requirements")/site-full-sso-templates
@@ -240,6 +279,12 @@ if [[ $1 == enroll ]]; then
     if grep -Fxq hub-notebook-allocation "$requirements"; then
         [[ $home_cases == enrolled && $hub_roster == enrolled ]] || fail 'independent Notebook allocation requires FULLSSO11'
     elif [[ $home_cases == enrolled ]]; then fail 'image lacks the independent Notebook allocation'; fi
+    if grep -Fxq qbt-terminal-case "$requirements"; then
+        [[ $terminal_qbt == enrolled && $qbt_fixture == off ]] || fail 'terminal transfer case requires FULLSSO12 without peers'
+    elif [[ $terminal_qbt == enrolled ]]; then fail 'image lacks terminal transfer actors'; fi
+    if grep -Fxq media-case-actors "$requirements"; then
+        [[ $media_cases == enrolled && $media_sso == enrolled ]] || fail 'independent Jellyfin cases require FULLSSO13'
+    elif [[ $media_cases == enrolled ]]; then fail 'image lacks separate media cases'; fi
     if grep -Fxq board-project-lead "$requirements"; then
         [[ $board_lead == enrolled ]] || fail 'board lead requires FULLSSO8'
     elif [[ $board_lead == enrolled ]]; then fail 'image lacks board lead'; fi
@@ -497,6 +542,7 @@ else
     if [[ $1 == value ]]; then
         case $3 in
             owner-login) printf %s "$login";; owner-email) printf %s "$email";;
+            lane-review-roster) printf %s "$lane_review";;
             full-stack-sso-roster) printf %s "$full_stack";;
             disjoint-case-actors) printf %s "$disjoint_cases";;
             desk-customer-writer) printf %s "$desk_writer";;
@@ -528,8 +574,14 @@ else
             social-sso-roster) printf %s "$social_sso";;
             social-reader|social-visitor|social-excluded) [[ $social_sso == enrolled ]] || fail 'no social SSO roster'; case $3 in social-reader) printf labreader;; social-visitor) printf labvisitor;; *) printf socialexcluded;; esac;;
             media-sso-roster) printf %s "$media_sso";;
+            media-case-actors) printf %s "$media_cases";;
+            media-web-viewer|media-web-visitor|media-web-excluded|media-phone-viewer|media-phone-visitor|media-phone-excluded)
+                [[ $media_cases == enrolled ]] || fail 'no commissioned media case actors'; printf %s "${3//-/}";;
             media-viewer|media-visitor|media-excluded) [[ $media_sso == enrolled ]] || fail 'no media SSO roster'; printf 'media%s' "${3#media-}";;
             home-sso-roster) printf %s "$home_sso";;
+            qbt-terminal-case) printf %s "$terminal_qbt";;
+            qbt-operator|qbt-denied)
+                [[ $terminal_qbt == enrolled && $qbt_fixture == off ]] || fail 'no terminal transfer actor'; printf 'transfer%s' "${3#qbt-}";;
             home-case-actors) printf %s "$home_cases";;
             home-web-resident|home-web-observer|home-web-excluded|home-phone-resident|home-phone-observer|home-phone-excluded)
                 [[ $home_cases == enrolled ]] || fail 'no Home Assistant case actors'; printf %s "${3//-/}";;
@@ -578,6 +630,8 @@ else
             search-reader|search-excluded) [[ $search_roster == enrolled ]] || fail 'no search roster'; printf %s "${people[$3]}";;
             alertmanager-roster) printf %s "$alertmanager_roster";;
             alertmanager-excluded) [[ $alertmanager_roster == enrolled ]] || fail 'no Alertmanager roster'; printf %s "${people[$3]}";;
+            openbao-profile) printf %s "$openbao";;
+            baoalice|baobob) [[ $openbao == human || $openbao == parity ]] || fail 'no disposable Bao roster'; printf %s "$3";;
             owner-mail) printf %s "$owner_mail";;
             planka-terms) tail -n +"$terms_start" -- "$policy";;
             qbt-fixture) printf %s "$qbt_fixture";;

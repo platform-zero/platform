@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "order": 17,
+  "entry": "application_sso",
+  "fixture": "qbt-terminal",
+  "script": "sso.cjs",
+  "seconds": 350,
+  "direct": {
+    "fixture": "qbt-direct",
+    "script": "native.py",
+    "behavior": "native-tags",
+    "effects": ["isolate", "add-tag", "remove-tag"],
+    "witnesses": ["independent-session", "unchanged-set", "unauthorized-denied", "revoked"],
+    "labels": []
+  },
+  "clients": {
+    "web": {
+      "behavior": "manage-tags",
+      "labels": [],
+      "effects": ["isolate", "add-tag", "remove-tag"],
+      "witnesses": ["native-sid", "unchanged-set", "revoked", "no-peer"]
+    }
+  }
+}

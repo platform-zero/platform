@@ -2,8 +2,10 @@
 """Run the private library, share and revocation in Chromium on one generated site."""
 import argparse
 from pathlib import Path
-import subprocess
-from vm import fixture, HERE
+import sys
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]/'journey_core'))
+from scoped import run_web
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
@@ -11,5 +13,4 @@ if __name__ == '__main__':
     p.add_argument('image',type=Path)
     p.add_argument('scratch',type=Path)
     v=p.parse_args()
-    with fixture(v.image.resolve(strict=True),v.scratch.resolve(strict=True),'seafile-'+v.mode) as env:
-        subprocess.run(['node',HERE/'journey.cjs'],env=env,check=True,timeout=300)
+    run_web(HERE,v,v.mode)

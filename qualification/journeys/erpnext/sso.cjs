@@ -1,14 +1,16 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {credential}=require('../seafile/browser.cjs');
-const {login}=require('../prometheus/gateway.cjs');
+const {credential,origin,issuer,gateway:gate}=require('../../journey_core/browser.cjs');
+const {login}=require('../../journey_core/gateway.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
-const desk='https://erp.p0.home.arpa',issuer='https://auth.p0.home.arpa',gate='https://keycloak-auth.p0.home.arpa';
+const desk=origin('erp');
 const callback='/api/method/frappe.integrations.p0_desk.finish';
 const ownerName=require('node:fs').readFileSync(require('node:path').join(process.env.PW_SITE,'erp-owner-name'),'ascii').trim();
 const separate=process.env.PW_CASE_ROSTER==='desk-customer-writer';
-if(separate)assert.equal(ownerName,'deskwriter@p0.home.arpa');else assert.match(ownerName,/^labowner@p0\.(invalid|home\.arpa)$/);
-const localUser=role=>role==='owner'?ownerName:'deskvisitor@p0.home.arpa';
+const {fixture,mailbox,identity}=require('../../journey_core/fixtures.cjs');
+const actors=fixture('erpnext');
+assert(ownerName===mailbox(actors.writer)||(!separate&&ownerName===identity.ownerEmail));
+const localUser=role=>role==='owner'?ownerName:mailbox(actors.excluded);
 let account;
 async function enter(page,role){
  const called=r=>{const u=new URL(r.url());return u.origin===issuer&&u.pathname.endsWith('/protocol/openid-connect/auth')&&u.searchParams.get('client_id')==='erp-desk';};
@@ -36,7 +38,7 @@ async function finish(p){
  await p.evaluate(async()=>{await new Promise((resolve,reject)=>frappe.call({method:'logout',callback:resolve,error:()=>reject(new Error('Desk logout refused'))}));});
  const c=p.context();await p.goto(desk+'/login');await p.getByRole('link',{name:'Sign in with site account'}).waitFor();
  const state=await p.evaluate(async()=>{const r=await fetch('/api/method/frappe.auth.get_logged_user',{cache:'no-store'});return r.ok?(await r.json()).message:r.status;});assert(['Guest',403].includes(state));
- const refused=await p.evaluate(async user=>{const r=await fetch('/api/method/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({usr:user,pwd:'disabled-local-login'})});return {status:r.status,disabled:(await r.text()).includes('Login with username and password is not allowed')};},separate?'deskwriter':'labowner');assert(refused.disabled&&[401,403].includes(refused.status));
+ const refused=await p.evaluate(async user=>{const r=await fetch('/api/method/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({usr:user,pwd:'disabled-local-login'})});return {status:r.status,disabled:(await r.text()).includes('Login with username and password is not allowed')};},actors.writer);assert(refused.disabled&&[401,403].includes(refused.status));
  await logout(account.page);await p.goto(gate+'/oauth2/sign_out');assert(!(await c.cookies(desk)).some(v=>v.name==='_p0v3_edge'));
  await p.goto(desk+'/login');await p.locator('#username').waitFor();assert.equal(new URL(p.url()).origin,issuer);
  return {subject:account.subject,member:localUser('owner'),warmCallback:true,nativeLoginRefused:refused.status,reprompt:true};

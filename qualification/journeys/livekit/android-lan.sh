@@ -6,13 +6,20 @@ set -eu
 [ -z "$(ip route show default)" ]
 [ -r "$RTC_CONTROL_CERTS/server.crt" ]
 printf '%s\n' $$ >"$HOME/ns.pid"
+crl=
+set -- "$1" "$2"
+if [ -n "${P0_ANDROID_CRL:-}" ]; then
+    revocation_host=$(python3 "$1/domain_crl.py" host "$P0_ANDROID_CRL")
+    python3 "$1/domain_crl.py" serve "$P0_ANDROID_CRL" & crl=$!
+    set -- "$1" "$2" "--host-record=$revocation_host,10.0.2.2"
+fi
+names=$(python3 "$1/../../journey_core/journey_routes.py" livekit)
+# shellcheck disable=SC2086 # validated list of exact --address arguments
 dnsmasq -d --conf-file=/dev/null --no-resolv --no-hosts --listen-address=127.0.0.1 --bind-interfaces \
-    --address=/matrix.p0.home.arpa/10.0.2.2 --address=/matrix-auth.p0.home.arpa/10.0.2.2 \
-    --address=/auth.p0.home.arpa/10.0.2.2 --address=/matrix-rtc.p0.home.arpa/10.0.2.2 \
-    --address=/chat.p0.home.arpa/10.0.2.2 & dns=$!
+    ${3+"$3"} $names & dns=$!
 python3 "$1/android_wire.py" device "$2" 443 & edge=$!
 adb=$ANDROID_HOME/platform-tools/adb
-trap 'kill "$dns" "$edge" 2>/dev/null || :; "$adb" kill-server 2>/dev/null || :' EXIT
+trap 'kill "$dns" "$edge" ${crl:+"$crl"} 2>/dev/null || :; "$adb" kill-server 2>/dev/null || :' EXIT
 "$adb" start-server
 "$ANDROID_HOME/emulator/emulator" -avd test -port 5554 -no-window -audio none \
     -grpc 8554 -grpc-tls-key "$RTC_CONTROL_CERTS/server.key" -grpc-tls-cer "$RTC_CONTROL_CERTS/server.crt" -grpc-tls-ca "$RTC_CONTROL_CERTS/ca.crt" \

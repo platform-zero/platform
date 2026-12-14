@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "order": 4,
+  "entry": "app_via_finance_proxy",
+  "fixture": "firefly-sso",
+  "script": "web.cjs",
+  "seconds": 420,
+  "settings": {
+    "PW_FINANCE_MODE": "sso",
+    "PW_FINANCE_CONTROLS": "1"
+  },
+  "direct": {
+    "fixture": "firefly-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "record-expense",
+      "labels": ["firefly"],
+      "effects": ["create-account", "post-expense"],
+      "witnesses": ["ledger-balance", "exact-transaction", "foreign-denied"]
+    },
+    "web-importer": {
+      "behavior": "import-once",
+      "labels": ["firefly-importer", "firefly"],
+      "effects": ["consent", "submit-twice"],
+      "witnesses": ["mapping", "single-transaction", "ledger-balance"],
+      "driver": "importer.cjs",
+      "seconds": 600
+    }
+  }
+}

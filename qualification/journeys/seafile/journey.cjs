@@ -1,20 +1,15 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {randomBytes, randomUUID, createHash} = require('node:crypto');
-const fs = require('node:fs/promises');
-const {launch, session, openNewLibrary, uploadFiles, downloadFile, openLibraryShare, removeLibraryShare, newFolder, noWriteControls, files, fileAddress} = require('./browser.cjs');
-const hash = b=>createHash('sha256').update(b).digest('hex');
+const {randomBytes, randomUUID} = require('node:crypto');
+const {launch, session, openNewLibrary, uploadFiles, openLibraryShare, removeLibraryShare, newFolder, noWriteControls, files, fileAddress, issuer} = require('./browser.cjs');
+const {rootShares,soleReadOnlyShare} = require('./share-readback.cjs');
+const {hash,verifyFile} = require('./readback.cjs');
 const text = (p,name)=>p.getByText(name,{exact:true});
 const link = (p,name)=>p.getByRole('link',{name,exact:true});
 const button = (p,name)=>p.getByRole('button',{name,exact:true});
 let stage;
 function step(s) { stage = s; console.log(s); }
 
-async function download(p, filename) {
-  const download = await downloadFile(p,filename);
-  const bytes = await fs.readFile(await download.path()); await download.delete();
-  return hash(bytes);
-}
 async function denied(p, preview, downloadUrl) {
   await p.goto(preview);
   assert.equal(p.url(),preview,'must deny at the file, not redirect to sign-in');
@@ -60,16 +55,41 @@ async function run() {
     await panel.locator('.permission-editor__control').click();
     await writer.locator('.permission-editor__option').filter({hasText:/^Read-Only/}).click();
     step('Submit the native share');
-    await button(panel,'Submit').click();
-    step('Read the native grant row');
-    const grant = panel.locator('.share-list-container tr').filter({hasText:readerLabel});
+    let nickname;
+    if (process.env.PW_CASE_ROSTER==='files-web') {
+      const matches=rootShares(files,libraryUrl);
+      const [saved]=await Promise.all([
+        writer.waitForResponse(r=>r.request().method()==='PUT'&&matches(r)),
+        button(panel,'Submit').click(),
+      ]);
+      assert(saved.ok(),'native grant submission refused');
+      const created=await saved.json();
+      assert.deepEqual(created.failed,[],'native grant submission returned a refusal');
+      soleReadOnlyShare(created.success,readerEmail);
+      step('Read the native grant row');
+      // The submission can render an optimistic row. Reopen stock UI in a new
+      // document and require its native list response for this exact library.
+      await writer.goto(files+'/my-libs/');
+      const [persisted]=await Promise.all([
+        writer.waitForResponse(r=>r.request().method()==='GET'&&matches(r)),
+        openLibraryShare(writer,library),
+      ]);
+      assert.equal(persisted.status(),200);
+      nickname=soleReadOnlyShare(await persisted.json(),readerEmail);
+    } else {
+      await button(panel,'Submit').click();
+      step('Read the native grant row');
+    }
+    const rows=panel.locator('.share-list-container tr');
+    const grant=nickname ? rows.filter({has:text(writer,nickname)}) : rows.filter({hasText:readerLabel});
     await text(grant,'Read-Only').waitFor();
     step('Reader independently downloads the shared file');
     const {page:reader,context:readerContext} = await session(browser,'reader',accounts.reader);
     if (!(await link(reader,'Shared with me').isVisible())) await reader.getByLabel('Unfold',{exact:true}).first().click();
     await link(reader,'Shared with me').click(); await link(reader,library).click(); await link(reader,filename).waitFor();
-    assert.equal(await download(reader,filename),hash(payload));
+    await verifyFile(reader,filename,hash(payload));
     await noWriteControls(reader);
+    await require('../../journey_core/review.cjs')(writer,files);
     step('Read-only permission is enforced on a pending change');
     // A normal UI race: the reader opens a new-folder dialog while writable, then loses write access.
     async function permission(label) {
@@ -95,25 +115,25 @@ async function run() {
     await readerContext.close(); await removeLibraryShare(grant);
     const {page:fresh} = await session(browser,'reader',accounts.reader);
     const revokedStatus = await denied(fresh,resource,dl.href);
-    await writer.goto(libraryUrl); assert.equal(await download(writer,filename),hash(payload),'owner copy changed');
+    await writer.goto(libraryUrl); await verifyFile(writer,filename,hash(payload));
     assert.equal(await link(writer,folder).count(),0,'denied write persisted');
     let controls;
     if (process.env.PW_FILES_MODE==='sso') {
       step('Files native login is refused; issuer and app sign out independently');
       const password=await writer.evaluate(async()=> (await fetch('/accounts/login/',{method:'POST'})).status);
       assert.equal(password,403);
-      const account='https://auth.p0.home.arpa/realms/p0v3/account/';
+      const account=issuer+'/realms/p0v3/account/';
       await writer.goto(files+'/accounts/logout/');
       assert((await ownerContext.cookies(account)).some(c=>c.name==='KEYCLOAK_SESSION'));
       const warm=await session(browser,'owner',accounts.owner,files,false,ownerContext);
       assert.equal(warm.oidc.passwordPosts,0);
-      await warm.page.goto(libraryUrl);assert.equal(await download(warm.page,filename),hash(payload));
+      await warm.page.goto(libraryUrl);await verifyFile(warm.page,filename,hash(payload));
       const issuerUI=require('../keycloak/web.cjs');
       if(process.env.PW_SHARED_ISSUER_LOGOUT==='1')await issuerUI.clientLogout(ownerContext,'seafile-web');
       else{const issuerPage=await ownerContext.newPage();await issuerPage.goto(account);await issuerUI.logout(issuerPage);}
-      await warm.page.goto(libraryUrl);assert.equal(await download(warm.page,filename),hash(payload));
+      await warm.page.goto(libraryUrl);await verifyFile(warm.page,filename,hash(payload));
       await warm.page.goto(files+'/accounts/logout/');await warm.page.goto(files+'/oauth/login/');
-      await warm.page.locator('#password').waitFor();assert.equal(new URL(warm.page.url()).origin,'https://auth.p0.home.arpa');
+      await warm.page.locator('#password').waitFor();assert.equal(new URL(warm.page.url()).origin,issuer);
       controls={password,warmCallback:warm.oidc.callback,warmPasswordPosts:0,separateLogout:true};
     }
     console.log(JSON.stringify({journey:'seafile-private-browser-share',result:'pass',chromium:browser.version(), controls,

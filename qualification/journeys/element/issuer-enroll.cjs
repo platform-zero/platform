@@ -1,10 +1,10 @@
 'use strict';
 // First-use identity enrollment only. Do not create a second Matrix device for the phone user.
 const fs=require('node:fs'),path=require('node:path');
-const {launch,chat,credential,issuerStep}=require('../seafile/browser.cjs');
+const {launch,chat,credential,issuerStep,issuer:origin}=require('../../journey_core/browser.cjs');
 async function enroll(){const browser=await launch(chat);try{
   const ctx=await browser.newContext(),p=await ctx.newPage(),role='member-b',id=credential(role,'issuer'),state={};
-  const origin='https://auth.p0.home.arpa';await p.goto(origin+'/realms/p0v3/account/');
+  await p.goto(origin+'/realms/p0v3/account/');
   for(let i=0;i<240;i++){
     const u=new URL(p.url());if(u.origin!==origin)throw Error('unexpected identity origin');
     if(u.pathname.startsWith('/realms/p0v3/account')&&state.password&&state.secret){

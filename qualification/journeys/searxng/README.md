@@ -1,5 +1,7 @@
 # SearXNG: private corpus search
 
+For **real upstream search**, use the separate [opt-in scoped journey](REAL-SEARCH.md). The default runner, generated SSO selection, and scored case below remain offline.
+
 Two independent Chromium contexts use the shipped `websearch.p0.home.arpa` route. `search.p0.home.arpa` is the OpenSearch API, **not** the browser entry point. The opt-in `SEARCH1` roster on [this selection](../../../release/p0-qual-searxng.json) adds an ordinary `/agents` reader and an ungrouped user at the issuer. It changes neither the search engine nor the ingress matcher. Both people use their original handoffs, change their passwords, set up TOTP and verify mail in their own private inboxes. The driver requires the successful OAuth callback in each context before scoring admission.
 
 | Check | Observed on both fresh sites |
@@ -13,7 +15,7 @@ Run from the repository root with local KVM, QEMU/OVMF, Chromium, NSS `certutil`
 
 ```sh
 image/build-profile.sh image release/p0-qual-searxng.json "$OCI_DIR" "$OUTPUT" "$DEBIAN_BASE_TAR" 1780000000
-PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/searxng/run.py "$OUTPUT/p0-debian13.qcow2" "$SCRATCH"
+PW_JOURNEY_SITE=scoped-arpa PATH="/usr/sbin:$PATH" python3 -B qualification/journeys/searxng/run.py "$OUTPUT/p0-debian13.qcow2" "$SCRATCH"
 ```
 
 Each invocation uses a read-only OS image, a fresh writable site disk, private verification mail and ordinary TLS against the site's own CAs. The guest network has no public egress. Scratch state, actor credentials and browser profiles are disposed of on exit.

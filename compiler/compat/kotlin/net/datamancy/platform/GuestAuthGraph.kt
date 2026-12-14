@@ -111,7 +111,12 @@ internal object GuestAuthGraph {
     fun resolve(version: Int, choice: String?, roots: List<String>, load: (String) -> GraphFragment): Plan? =
         resolve(version, choice, roots, false, load)
 
-    fun resolve(version: Int, choice: String?, roots: List<String>, fullStack: Boolean, load: (String) -> GraphFragment): Plan? {
+    fun resolve(version: Int, choice: String?, roots: List<String>, fullStack: Boolean, load: (String) -> GraphFragment): Plan? =
+        resolve(version, choice, roots, fullStack, null, load)
+
+    fun resolve(version: Int, choice: String?, roots: List<String>, fullStack: Boolean, bao: String?, load: (String) -> GraphFragment): Plan? {
+        if (bao != null) require(version == 2 && choice == "sso" && bao in setOf("human", "parity") &&
+            (fullStack || roots == listOf(GuestOpenBaoAuth.ref))) { "Invalid disposable Bao selection" }
         if (fullStack) require(version == 2 && choice == "sso" && roots.toSet() == catalog.keys) {
             "Full-stack SSO requires the complete pinned catalog; no partial selection or mode fallback"
         }
@@ -127,6 +132,12 @@ internal object GuestAuthGraph {
         fun journey(ref: String, visiting: Set<String>) {
             val module = requireNotNull(catalog[ref]) { "No $mode capability declaration for $ref" }
             require(ref !in visiting) { "Journey parent cycle at $ref" }
+            if (bao != null && ref == GuestOpenBaoAuth.ref) {
+                require(module.kind == Kind.operator && module.sso == null)
+                journeys[ref] = "private_bao_$bao"
+                needed += ref
+                return
+            }
             val entry = requireNotNull(if (mode == Mode.sso) module.sso else module.direct) { "$ref has no $mode user entry (${module.kind})" }
             if (ref in journeys) return
             module.parent?.let { journey(pins.getValue(it), visiting + ref) }
@@ -145,7 +156,7 @@ internal object GuestAuthGraph {
             entry.routes.forEach { grant(it,tier) }
             entry.gatedRoutes.forEach { grant(it,"gated_application_sso") }
         }
-        val journeyRoots = if (fullStack) roots.filter { catalog.getValue(it).sso != null } else roots
+        val journeyRoots = if (fullStack) roots.filter { catalog.getValue(it).sso != null || (bao != null && it == GuestOpenBaoAuth.ref) } else roots
         journeyRoots.sorted().forEach { journey(it, emptySet()) }
         // Include infrastructure and sealed operators without manufacturing an SSO journey or grant.
         if (fullStack) needed += roots.filter { catalog.getValue(it).sso == null }
@@ -161,7 +172,7 @@ internal object GuestAuthGraph {
             require(pins[raw.product] == ref && ref.endsWith("/r${raw.revision}")) { "Unexpected fragment at $ref" }
             require(mode != Mode.direct || raw.product !in setOf("keycloak", "keycloak-auth-gateway")) { "$ref requires identity infrastructure in direct mode" }
             val f = when (module.projection) {
-                Projection.unchanged -> raw
+                Projection.unchanged -> if (bao != null && ref == GuestOpenBaoAuth.ref) GuestOpenBaoAuth.project(raw) else raw
                 Projection.edge -> GuestIngressWiring.authEdge(raw, mode)
                 Projection.mas -> GuestElementAuth.project(raw, mode)
                 Projection.chores -> GuestChoreAuth.project(raw, mode, fullStack)
@@ -169,7 +180,7 @@ internal object GuestAuthGraph {
                 Projection.forgejo -> GuestForgejoAuth.project(raw, mode)
                 Projection.grafana -> GuestGrafanaAuth.project(raw, mode)
                 Projection.home -> GuestHomeAuth.project(raw, mode)
-                Projection.media -> GuestMediaAuth.project(raw, mode)
+                Projection.media -> GuestMediaAuth.project(raw, mode, fullStack)
                 Projection.hub -> GuestHubRoster.project(raw, mode, fullStack)
                 Projection.social -> GuestSocialAuth.project(raw, mode)
                 Projection.files -> GuestFilesAuth.project(raw, mode)

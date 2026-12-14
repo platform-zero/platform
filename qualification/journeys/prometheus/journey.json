@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "order": 16,
+  "entry": "gateway_only",
+  "fixture": "prometheus",
+  "script": "web.cjs",
+  "seconds": 300,
+  "clients": {
+    "web": {
+      "behavior": "query-window",
+      "labels": ["prometheus"],
+      "effects": ["query"],
+      "witnesses": ["series-labels", "exact-window", "ui-table", "nonoperator-403"]
+    }
+  },
+  "repeat": {
+    "setup": "prepare-window",
+    "effect": "fixture-session",
+    "read": "read-window",
+    "witnesses": ["series-labels", "exact-window", "ui-table"]
+  }
+}

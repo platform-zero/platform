@@ -1,13 +1,13 @@
 'use strict';
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const {credential,issuerStep}=require('../seafile/browser.cjs');
+const {credential,issuerStep,origin,issuer}=require('../../journey_core/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
-const app='https://grafana.p0.home.arpa',issuer='https://auth.p0.home.arpa',callback='/login/generic_oauth';
+const app=origin('grafana'),callback='/login/generic_oauth';
 const states={owner:{},reader:{},outsider:{}}, ids={};
 const subs=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'grafana-subs'),'utf8'));
-const profile=process.env.PW_CASE_ROSTER??'original';assert(['original','dash-excluded'].includes(profile));
-const names={owner:'dashmaint',reader:'dashviewer',outsider:profile==='dash-excluded'?'dashdenied':'labowner'};
+const {fixture,accountEmail}=require('../../journey_core/fixtures.cjs');
+const names=fixture('grafana');
 for(const n of Object.values(names))assert.match(subs[n],/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
 assert.equal(new Set(Object.values(subs)).size,3);
 async function context(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1440,height:960}});
@@ -36,9 +36,9 @@ async function enter(c,role,warm=false){const p=await c.newPage(),id=credential(
   else await identity(p,role);return p;}
 async function user(b,role){return enter(await context(b),role);}
 async function finish(b,viewer,resource,title,uid){assert.notEqual(ids.owner,ids.reader);const url=viewer.url();assert(new URL(url).pathname.startsWith('/d/'+uid+'/'));await viewer.context().close();
-  const c=await context(b),cred=credential('reader','issuer');const a=await accountPage(c,cred,states.reader,false,{role:'reader',email:'dashviewer@p0.home.arpa'});assert.equal(a.subject,subs.dashviewer);
+  const c=await context(b),cred=credential('reader','issuer');const a=await accountPage(c,cred,states.reader,false,{role:'reader',email:accountEmail(names.reader)});assert.equal(a.subject,subs[names.reader]);
   const p=await enter(c,'reader',true);await p.goto(url);await p.getByText(title,{exact:true}).first().waitFor();
-  const ex=await context(b),no=credential('outsider','issuer');const excluded=await accountPage(ex,no,states.outsider,true,{role:'outsider',email:profile==='dash-excluded'?'dashdenied@p0.home.arpa':'labowner@p0.invalid'});assert.equal(excluded.subject,subs[names.outsider]);
+  const ex=await context(b),no=credential('outsider','issuer');const excluded=await accountPage(ex,no,states.outsider,true,{role:'outsider',email:accountEmail(names.outsider)});assert.equal(excluded.subject,subs[names.outsider]);
   const denied=await enter(ex,'outsider',true);const denial=await denied.evaluate(async path=>(await fetch(path,{cache:'no-store'})).status,resource);assert.equal(denial,401);
   const native=await denied.evaluate(async()=>(await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',redirect:'manual'})).status);assert.equal(native,403);await ex.close();
   await logout(a.page);await identity(p,'reader');await p.goto(app+'/logout');assert(!(await c.cookies(app)).some(v=>v.name==='grafana_session'));

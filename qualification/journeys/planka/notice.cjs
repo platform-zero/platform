@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {launch,credential}=require('../seafile/browser.cjs');
-const origin='https://planka.p0.home.arpa',notice='Disposable browser test site.';let stage='startup';
+const {launch,credential,origin:route}=require('../../journey_core/browser.cjs');
+const origin=route('planka'),notice='Disposable browser test site.';let stage='startup';
 async function run(){const browser=await launch(origin);try{
  const ctx=await browser.newContext({serviceWorkers:'block'});
  await ctx.route('**/*',r=>new URL(r.request().url()).origin===origin&&!new URL(r.request().url()).pathname.endsWith('/accept-terms')?r.continue():r.abort());

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "order": 14,
+  "entry": "via_seafile",
+  "fixture": "onlyoffice-sso",
+  "script": "web.cjs",
+  "seconds": 360,
+  "settings": {
+    "PW_FILES_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "onlyoffice-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "coedit",
+      "labels": ["files", "office"],
+      "effects": ["upload", "grant", "edit", "revoke"],
+      "witnesses": ["original-bytes", "both-saved-markers", "download-digest", "revoked-no-editor"]
+    }
+  }
+}

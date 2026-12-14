@@ -40,6 +40,32 @@ class CaseRosters(unittest.TestCase):
                 self.assertTrue(line.startswith(f"P0_CASE_ROSTER='{current[case]}' "))
                 self.assertTrue(line.endswith(f" next_case {i} {suites().get(case,'-')}"))
 
+    def test_media_cases_use_distinct_viewers_and_no_owner_handoff(self):
+        cases=required_cases(True); args=(True,)*10
+        changes={c:case_roster(c,*args,media=True) for c in cases if case_roster(c,*args,media=True)!=case_roster(c,*args)}
+        self.assertEqual(changes,{('jellyfin','web'):'media-web',('jellyfin','stock-android'):'media-phone'})
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'observer'; observer(path,suites(True),disjoint=True,files=True,social=True,importer=True,operators=True,board=True,desk=True,chore=True,home=True,terminal=True,media=True)
+            subprocess.run(['bash','-n',path],check=True)
+            rows=[s for s in path.read_text().splitlines() if s.startswith(("P0_CASE_ROSTER='media-web'","P0_CASE_ROSTER='media-phone'"))]
+            self.assertEqual(len(rows),2)
+            self.assertTrue(all(s.endswith(' jellyfin-case-sso') and "P0_FULL_ROLES='reader,outsider,nonmember'" in s and 'owner-' not in s for s in rows))
+
+    def test_transfer_case_is_last_and_has_exact_scoped_handoff(self):
+        original=required_cases(); ordered=required_cases(True)
+        self.assertEqual(set(original),set(ordered)); self.assertEqual(len(ordered),32)
+        self.assertEqual(ordered[-1],('qbittorrent','web'))
+        self.assertEqual(ordered[:-1],tuple(c for c in original if c!=ordered[-1]))
+        self.assertNotIn(ordered[-1],suites())
+        self.assertEqual(suites(True)[ordered[-1]],'qbt-terminal')
+        with tempfile.TemporaryDirectory() as d:
+            script=Path(d)/'observer'; observer(script,suites(True),disjoint=True,files=True,social=True,importer=True,operators=True,board=True,desk=True,chore=True,home=True,terminal=True)
+            subprocess.run(['bash','-n',script],check=True)
+            terminal,=[s for s in script.read_text().splitlines() if s.startswith("P0_CASE_ROSTER='qbt-terminal'")]
+            self.assertTrue(terminal.endswith('next_case 31 qbt-terminal'))
+            self.assertIn("P0_FULL_ROLES='owner,outsider'",terminal)
+            self.assertNotIn('native',terminal)
+
     def test_home_case_casts_are_independent(self):
         cases=required_cases(); modes=(True,)*8
         old={c:case_roster(c,*modes) for c in cases}

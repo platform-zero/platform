@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "order": 0,
+  "entry": "scoped_operator_sso",
+  "fixture": "crowdsec",
+  "script": "sso.cjs",
+  "seconds": 360,
+  "direct": {
+    "fixture": "decisions",
+    "script": "guest.py",
+    "behavior": "native-decisions",
+    "effects": ["ban", "remove"],
+    "witnesses": ["native-decisions", "expiry", "removed"],
+    "labels": []
+  },
+  "clients": {
+    "web": {
+      "behavior": "decide-address",
+      "labels": ["decisions"],
+      "effects": ["ban", "remove"],
+      "witnesses": ["decision-id", "expiry", "removed", "nonoperator-denied"]
+    }
+  }
+}

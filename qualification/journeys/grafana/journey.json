@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "order": 6,
+  "entry": "native_oidc",
+  "requires": ["prometheus"],
+  "fixture": "grafana-sso",
+  "script": "web.cjs",
+  "seconds": 300,
+  "settings": {
+    "PW_GRAFANA_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "grafana-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "save-dashboard",
+      "labels": ["grafana"],
+      "effects": ["save", "attempt-overwrite"],
+      "witnesses": ["panel-query", "viewer-denied", "unchanged-dashboard"]
+    }
+  }
+}

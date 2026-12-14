@@ -1,10 +1,10 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {writeFileSync}=require('node:fs'), {join}=require('node:path');
-const {launch,credential}=require('../seafile/browser.cjs');
-const {login,deniedNavigation}=require('../prometheus/gateway.cjs');
+const {launch,credential,origin,issuer:auth,gateway}=require('../../journey_core/browser.cjs');
+const {login,deniedNavigation}=require('../../journey_core/gateway.cjs');
 const {accountPage,logout,operatorProfile}=require('../keycloak/web.cjs');
-const host='https://kopia.p0.home.arpa', auth='https://auth.p0.home.arpa', gateway='https://keycloak-auth.p0.home.arpa';
+const host=origin('kopia');
 let stage='browser';
 async function receipt(p){const r=await p.goto(host+'/receipt');assert.equal(r.status(),200);return r.json();}
 async function run(){const b=await launch(host);try{
@@ -25,6 +25,7 @@ async function run(){const b=await launch(host);try{
  await q.goto(host+'/');await q.getByRole('heading',{name:'Kopia repository verification'}).waitFor();assert(pkce&&[302,303].includes(callback)&&posts===0);
  stage='independent receipt';let got;for(let i=0;i<40;i++){got=await receipt(q);if(got.status!=='pending')break;await q.waitForTimeout(500);}
  assert.deepEqual(got,{verification:pending.verification,status:'verified'});
+ await require('../../journey_core/review.cjs')(q,host);
  stage='ungrouped denial';const outsider=await login(b,host+'/','outsider',true);
  await deniedNavigation(outsider,host+'/receipt');
  assert.equal(await outsider.evaluate(async()=>(await fetch('/verify',{method:'POST',body:new URLSearchParams(),redirect:'manual'})).status),403);

@@ -64,6 +64,27 @@ class PairTest(unittest.TestCase):
         self.assertFalse(run_pair(self.image, self.output, self.site(), run))
         self.assertNotIn('synthetic-private-detail', str(self.result()))
 
+    def test_observer_loss_stops_dispatch_and_preserves_undispatched_rows(self):
+        def run(site, case):
+            self.case(site, case)
+            site.usable = False
+        self.assertFalse(run_pair(self.image, self.output, self.site(), run))
+        self.assertEqual(self.events, [('boot',1),(1,required_cases()[0]),('stop',1)])
+        record, = self.result()['sites']
+        self.assertEqual(record['lifecycle'], 'failed')
+        self.assertEqual([r['status'] for r in record['cases']], ['failed']+['not-run']*(len(required_cases())-1))
+
+    def test_lost_observer_wire_leaves_remaining_rows_not_run(self):
+        def run(site, case):
+            self.case(site, case)
+            site.usable = False
+            raise RuntimeError('observer disconnected')
+        self.assertFalse(run_pair(self.image,self.output,self.site(),run))
+        record, = self.result()['sites']
+        self.assertEqual(record['reason'],'observer-wire-unavailable')
+        self.assertEqual([r['status'] for r in record['cases']],['failed']+['not-run']*31)
+        self.assertEqual(self.events,[('boot',1),(1,required_cases()[0]),('stop',1)])
+
     def test_reused_site_rejected_before_second_action(self):
         self.assertFalse(run_pair(self.image,self.output,self.site(reused=True),self.case))
         self.assertFalse(any(e[0]==2 for e in self.events))

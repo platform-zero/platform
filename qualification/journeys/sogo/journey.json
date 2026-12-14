@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "order": 20,
+  "entry": "application_sso",
+  "fixture": "sogo-sso",
+  "script": "web.cjs",
+  "seconds": 300,
+  "settings": {
+    "PW_SOGO_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "sogo"
+  },
+  "clients": {
+    "web": {
+      "behavior": "save-draft",
+      "labels": ["groupware"],
+      "effects": ["compose", "save"],
+      "witnesses": ["exported-mime", "attachment-hash", "outsider-denied"]
+    }
+  }
+}

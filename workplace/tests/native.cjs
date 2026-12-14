@@ -1,0 +1,51 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {spawn}=require('node:child_process');
+const path=require('node:path');
+const {origin}=require('../../qualification/journey_core/browser.cjs');
+
+// No inherited browser session, no grant on the command line, no diagnostic dump on failure.
+module.exports=service=>async (token,...args)=>{
+  assert.equal(process.env.PW_JOURNEY_SITE,'scoped-arpa');
+  const payload=typeof args.at(-1)==='object'?args.pop():undefined;
+  const child=spawn(['sogo','jupyterhub','jellyfin','wikijs'].includes(service)?process.env.P0_NATIVE_PYTHON:'/usr/bin/python3',['-IB',path.join(__dirname,'native.py'),'--client',service,...args],{
+    stdio:['pipe','pipe','ignore','pipe'],timeout:service==='jupyterhub'?180000:30000});
+  const bytes=[];
+  child.stdout.on('data',b=>bytes.push(b));
+  const result=new Promise((resolve,reject)=>{
+    child.on('error',reject);
+    child.stdio[3].on('error',reject);
+    child.stdin.on('error',reject);
+    child.on('close',status=>{
+      try {
+        const data=JSON.parse(Buffer.concat(bytes).toString());
+        assert.equal(status,data.error?1:0);
+        resolve(data);
+      }catch{reject(Error('native CLI failed'));}
+    });
+  });
+  child.stdin.end(payload===undefined?undefined:JSON.stringify(payload));
+  const label={seafile:'files',homeassistant:'home',jupyterhub:'notebooks',sogo:'groupware',mastodon:'social',wikijs:'wiki',searxng:'websearch','firefly-iii':'firefly',donetick:'donetick-native'}[service]??service;
+  const grant={service,origin:origin(label),token};
+  if(service==='forgejo'&&args[0]==='head'){
+    grant.username=token.username;
+    grant.token=token.token;
+  }
+  if(service==='wikijs'&&typeof token==='object'){
+    grant.publishSite=token.publishSite;
+    grant.token=token.token;
+  }
+  if(service==='jellyfin'){
+    grant.device=token.device;
+    grant.token=token.token;
+  }
+  if(service==='donetick')grant.auth='session';
+  if(service==='sogo'){
+    grant.username=token.user;
+    grant.token=token.password;
+  }
+  if(service==='jupyterhub')grant.username=require('../../qualification/journeys/jupyterhub/web.cjs').roles['member-a'];
+  if(service==='homeassistant')grant.helpers=['input_boolean.hall_switch'];
+  child.stdio[3].end(JSON.stringify(grant));
+  return result;
+};

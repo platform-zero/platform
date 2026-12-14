@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "order": 12,
+  "entry": "scoped_operator_sso",
+  "fixture": "kopia-sso",
+  "script": "sso.cjs",
+  "seconds": 360,
+  "direct": {
+    "fixture": "offline-recovery",
+    "script": "run.py",
+    "behavior": "restore",
+    "effects": ["snapshot", "restore"],
+    "witnesses": ["restored-bytes", "isolated-repository"],
+    "labels": []
+  },
+  "clients": {
+    "web": {
+      "behavior": "verify-repository",
+      "labels": ["kopia"],
+      "effects": ["verify-job"],
+      "witnesses": ["independent-guest-verification", "nonoperator-denied"]
+    }
+  }
+}

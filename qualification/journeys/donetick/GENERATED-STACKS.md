@@ -1,6 +1,6 @@
 # DoneTick: generated authentication stacks
 
-This is the recurring chore journey, not a Debian release or stock Android approval. The [original CHORE1 results](README.md) used a different stack. The two generated selections never enable each other's entrance.
+This is the recurring chore journey, not a Debian release or deployment approval. The [original CHORE1 results](README.md) used a different stack. The two generated selections never enable each other's entrance.
 
 ## Direct browser receipts
 
@@ -22,7 +22,7 @@ Same direct QCOW2, new site and blank emulator per invocation. The locally signe
 | A2 | Water basil c9f19d9e5d | 146.0 s | taskdoer once; +1 day | 404 / 404 | 0 |
 | A3 | Water basil d03b818660 | 204.1 s | taskdoer once; +1 day | 404 / 404 | 0 |
 
-The [publisher-signed app](README.md#what-stopped-the-stock-phone) is a different client: stock 1.2.0 stopped at lab TLS before login; the current Play build is untested. Stock evidence still requires two handoffs after the real-domain, Android-trusted TLS cutover. Neither the generated Web runs nor the local mobile runs meet that condition.
+The [publisher-signed app](README.md#what-stopped-the-stock-phone) is a different client: stock 1.2.0 originally stopped at lab TLS before login. Neither the generated Web runs nor the local mobile runs count towards the stock direct gate. The current Play build is untested.
 
 ### Run the stock gate after certificate cutover
 
@@ -30,10 +30,26 @@ The [publisher-signed app](README.md#what-stopped-the-stock-phone) is a differen
 
 ```sh
 PATH="/usr/sbin:$PATH" ANDROID_HOME="$sdk" python3 -B qualification/journeys/donetick/paired.py \
-  --stock "$cutover_direct_image" "$private_scratch" "$publisher_1_2_0_apk"
+  --stock --sha256 "$direct_pin" "$cutover_direct_image" "$private_scratch" "$publisher_1_2_0_apk"
 ```
 
-One invocation provisions two independent sites and two clean devices. Each stock phone must save and reopen the intended server, sign in as `taskdoer`, open the unique assignment and select **Mark as done** once. Web must confirm exactly one attributed completion, a one-day advance, and both visitor denials. Only after the second clean exit does the driver emit `stockSites` with both receipts. An offline driver test or a pre-cutover refusal is not a stock pass. On the direct QCOW2 above, the driver verified the publisher APK pin, booted a new site (97.0 s), read the `.home.arpa` origin and exited 1 before launching either client; no stock action was scored. Seven driver unit tests passed, including the two-site receipt gate. The stock UI handoff remains unverified.
+For the [Datamancy direct image](../../../image/domain/README.md#separate-donetick-direct-image),
+add `--datamancy-direct`. The fixture supplies the installed one-name public leaf through the guest's
+restricted runtime channel. It does not publish that fixture or use public DNS; its receipt is labeled
+`private-forward-stock-direct`, not Internet ingress evidence.
+
+One invocation provisions two independent sites with distinct guest-issued UUIDs and two clean devices. Each stock phone must save and reopen the intended server, sign in as `taskdoer`, open the unique assignment and select **Mark as done** once. Web must confirm exactly one attributed completion, a one-day advance, and both visitor denials. Only after the second clean exit does the driver emit `stockSites` with both receipts. An offline driver test or a pre-cutover refusal is not a stock pass. The earlier `.home.arpa` run refused before launching either client and has no scored stock action.
+
+### Datamancy native direct pair
+
+Stock publisher APK 1.2.0 (22) passed on two fresh sites, serially, from `2dc321e0467fbe0848f095a9ac2a541053b5af7bf1e8b220cef1acc7445213e1`. Both used `https://donetick-native.datamancy.net` with its managed production-trusted leaf, without installing a test CA. The phone saved and reopened the site setting, signed in as the native assignee, and completed its unique task. A separate owner browser observed one attributed completion and the due date change from 2026-12-13 12:59:59 UTC to 2026-12-14 12:59:59 UTC. Both visitor checks returned 404 on each site.
+
+| Fresh site UUID | Phone action | Exit |
+|---|---|---|
+| `18c0a8c3-2063-4608-b37a-e979842dc5b8` | Water basil `7bdc3ebfad` | Clean |
+| `a97505d0-0264-44f7-af1c-bb1a660e933d` | Water basil `f170fddfe6` | Clean |
+
+This is `private-forward-stock-direct` evidence, not a Keycloak row, production DNS change, or off-LAN verification. The Android driver handles the stock settings keyboard and bottom notifications Snackbar without modifying the APK or repeating the task completion.
 
 ## SSO binding
 

@@ -6,8 +6,9 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent/'seafile'))
-from vm import fixture
+sys.path.insert(0, str(HERE.parents[1]/'journey_core'))
+from disposable_vm import fixture
+from scoped import auth_mode, suite_for, web
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
@@ -30,13 +31,15 @@ if __name__ == '__main__':
     image, scratch = args.image.resolve(strict=True), args.scratch.resolve(strict=True)
     if args.sso and args.inspect_catalog:
         p.error('catalog inspection uses native sign-in; use the SSO Web journey instead')
-    mode = 'sso' if args.sso else 'direct' if args.direct else 'historical'
-    suite = 'jellyfin' if mode == 'historical' else 'jellyfin-' + mode
+    mode = auth_mode(args)
+    suite = suite_for(HERE,mode,'jellyfin')
     if not args.phone_only:
         with fixture(image, scratch, suite) as env:
             env['PW_JELLYFIN_MODE'] = mode
-            script = 'sso.cjs' if args.sso else 'inspect-catalog.cjs' if args.inspect_catalog else 'web.cjs'
-            subprocess.run(['node', HERE/script], env=env, check=True, timeout=530 if args.sso else 320)
+            if args.inspect_catalog:
+                subprocess.run(['node', HERE/'inspect-catalog.cjs'], env=env, check=True, timeout=320)
+            else:
+                web(HERE, env, mode)
     if args.apk:
         with fixture(image, scratch, suite) as env:
             env['PW_JELLYFIN_MODE'] = mode

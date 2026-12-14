@@ -1,17 +1,26 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
-const {launch, launchDoneTickStock, credential} = require('../seafile/browser.cjs');
-const {login} = require('../prometheus/gateway.cjs');
-const direct = process.argv.slice(2).includes('--direct');
-const sso = process.argv.slice(2).includes('--sso') ? require('./sso.cjs') : null;
+const {launch, launchDoneTickStock, credential} = require('../../journey_core/browser.cjs');
+const {login} = require('../../journey_core/gateway.cjs');
+const {markClient} = require('../../full_stack/client-stage.cjs');
+const steps = require('../../full_stack/failure-steps.json').donetick;
+const {origin}=require('../../journey_core/routes.cjs');
+const {fixture}=require('../../journey_core/fixtures.cjs');
+const {readTask,nextAssignment,verifyAssignment}=require('./readback.cjs');
+function journey({site,direct=false,sso=null,stockHost=null,actors=fixture('donetick')}) {
 assert(!(sso && direct));
-const stockHost=process.argv.includes('--stock') ? process.argv[process.argv.indexOf('--stock')+1] : null;
-if(process.argv.includes('--stock')) assert(direct && stockHost && process.argv.includes('--android'));
-const site = stockHost ? 'https://'+stockHost : direct ? 'https://donetick-native.p0.home.arpa' : 'https://donetick.p0.home.arpa';
+assert.match(actors.assignee,/^[a-z0-9-]+$/);assert.match(actors.owner,/^[a-z0-9-]+$/);
+const assigneeLabel=new RegExp(`^${actors.assignee}$`,'i');
 const api = '/api/v1';
 const btn = (p,name) => p.getByRole('button',{name,exact:true});
 let stage = 'launch';
+function at(label) {
+  stage=label;
+  if (!sso || process.env.PW_FULL_FAILURE_STEP!=='donetick') return;
+  const step=steps.find(([name])=>name===label);
+  if(step) markClient('donetick',step[1]);
+}
 const reply = (p,method,path) => p.waitForResponse(r=>{const u=new URL(r.url());return u.origin===site && [].concat(path).some(v=>u.pathname===api+v) && r.request().method()===method;});
 async function observe(p,method,path,action) {
   const [r]=await Promise.all([reply(p,method,path),action()]);
@@ -19,11 +28,11 @@ async function observe(p,method,path,action) {
   return r;
 }
 async function actor(browser,role){
-  stage=`${role} entrance`;
-  if (sso) return sso.actor(browser,role);
+  at(`${role} entrance`);
+  if (sso) return sso.actor(browser,role,at);
   let p;
   if (direct) {
-    const ctx=await browser.newContext({serviceWorkers:'block'});
+    const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:1500,height:960}});
     await ctx.route('**/*', r=>new URL(r.request().url()).origin===site ? r.continue() : r.abort());
     p=await ctx.newPage(); await p.goto(site+'/login');
     assert.equal(new URL(p.url()).origin,site);
@@ -36,7 +45,7 @@ async function actor(browser,role){
   return p;
 }
 async function setupCircle(owner,reader){
-  stage='owner circle invite'; await owner.goto(site+'/settings/circle');
+  at('owner circle invite'); await owner.goto(site+'/settings/circle');
   await owner.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:site});
   await btn(owner,/copy code/i).click();
   const code=await owner.evaluate(()=>navigator.clipboard.readText());
@@ -48,8 +57,8 @@ async function setupCircle(owner,reader){
     responses.add(surface+'-'+r.status());
   }};
   reader.on('pageerror',failedPage);reader.on('response',failedResponse);
-  stage='assignee opens invitation'; const invitePage=await reader.goto(site+'/circle/join?code='+encodeURIComponent(code));
-  stage='assignee waits for join control';
+  at('assignee opens invitation'); const invitePage=await reader.goto(site+'/circle/join?code='+encodeURIComponent(code));
+  at('assignee waits for join control');
   const join=btn(reader,/send join request/i);
   try {
     const later=timezoneLater(reader);
@@ -77,13 +86,13 @@ async function setupCircle(owner,reader){
       loadErrors:[...loadErrors],failedResponses:[...responses]}));
     throw e;
   } finally { reader.off('pageerror',failedPage);reader.off('response',failedResponse); }
-  stage='assignee sends join request';
+  at('assignee sends join request');
   await observe(reader,'POST','/circles/join',async()=>{await dismissTimezone(reader);await join.click();});
-  stage='open membership approval';await owner.reload();
-  await owner.getByText(/taskdoer/).first().waitFor();await dismissTimezone(owner);
+  at('open membership approval');await owner.reload();
+  await owner.getByText(actors.assignee).first().waitFor();await dismissTimezone(owner);
   await btn(owner,/^accept$/i).click();
   const accept=btn(owner.getByRole('dialog'),/^accept$/i);
-  stage='confirm membership approval';await accept.waitFor();
+  await accept.waitFor();
   await observe(owner,'PUT','/circles/members/requests/accept',()=>accept.click());
 }
 function timezoneLater(p){return btn(p.getByRole('dialog').filter({hasText:/A new timezone\?|Let[’']s get your time right/}),'Not now');}
@@ -102,15 +111,15 @@ async function readerProfile(reader){
   // an unauthenticated fetch or reading its token store.
   const response=await observe(reader,'GET','/users/profile',()=>reader.goto(site+'/settings/circle'));
   const {id,username,displayName}=(await response.json()).res;
-  assert(Number.isSafeInteger(id)&&id>0&&username==='taskdoer');
+  assert(Number.isSafeInteger(id)&&id>0&&username===actors.assignee);
   assert(typeof displayName==='string'&&displayName.length>0&&displayName.length<=100);
   return {id,displayName};
 }
 async function assign(owner,reader){
-  stage='task name'; const title='Water basil '+randomBytes(5).toString('hex');
+  at('task name'); const title='Water basil '+randomBytes(5).toString('hex');
   await owner.goto(site+'/chores/create');
   await owner.getByPlaceholder('What needs to be done?').fill(title); await next(owner);
-  stage='daily schedule';
+  at('daily schedule');
   const scheduleType=owner.getByRole('combobox',{name:/^(Schedule type|One-time task)$/i})
     .or(owner.locator('button[role=combobox][aria-label="Schedule type"]:visible'))
     .or(owner.locator('button[role=combobox]:visible').filter({hasText:/One-time task|Schedule type/i})).first();
@@ -144,14 +153,14 @@ async function assign(owner,reader){
   } else {await scheduleType.click();await owner.getByRole('option',{name:/repeating task/i}).click();}
   const date=await owner.evaluate(()=>new Date().toLocaleDateString('sv-SE'));
   await owner.locator('input[type=date]').first().fill(date); await next(owner);
-  stage='choose assignee';
-  const assignee=owner.getByRole('checkbox',{name:/^taskdoer$/i}), single=owner.getByRole('radio',{name:'One person',exact:true});
+  at('choose assignee');
+  const assignee=owner.getByRole('checkbox',{name:assigneeLabel}), single=owner.getByRole('radio',{name:'One person',exact:true});
   const select=owner.getByPlaceholder('Select who is assigned');
   await dismissTimezone(owner);
   await assignee.or(single).or(select).first().waitFor();
   if(await select.isVisible() || await single.isVisible()) {
     if(!await select.isVisible()) {await single.focus();await single.press('Space');}
-    stage='assignee picker'; await select.click();
+    await select.click();
     // Joy's option also contains an avatar initial in its accessible name.
     const escaped=reader.displayName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
     const target=owner.getByRole('option',{name:new RegExp(escaped+'$')});
@@ -165,29 +174,65 @@ async function assign(owner,reader){
     }
   } else {
     await assignee.check();
-    const own=owner.getByRole('checkbox',{name:process.env.PW_CASE_ROSTER==='chore-circle-lead'?/^tasklead$/i:/labowner/i}); if(await own.isChecked())await own.uncheck();
+    const own=owner.getByRole('checkbox',{name:new RegExp(actors.email?`^${actors.owner}$`:actors.owner,'i')}); if(await own.isChecked())await own.uncheck();
   }
   await next(owner);
-  stage='create recurring chore'; const r=await observe(owner,'POST','/chores/',()=>btn(owner,/^(create|save)( task)?$/i).click());
+  at('create recurring chore');
+  const submit=btn(owner,/^(create|save)( task)?$/i);
+  const transport={request:false,response:null,failure:false};
+  const create=req=>{const url=new URL(req.url());return url.origin===site&&req.method()==='POST'&&url.pathname===api+'/chores/';};
+  const sent=req=>{if(create(req))transport.request=true;};
+  const failed=req=>{if(create(req))transport.failure=true;};
+  const returned=res=>{if(create(res.request()))transport.response=res.status();};
+  owner.on('request',sent);owner.on('requestfailed',failed);owner.on('response',returned);
+  let r;
+  try {
+    // A late timezone dialog can mask the review screen. Dismiss only this
+    // reviewed optional prompt; never click Create a second time.
+    await dismissTimezone(owner);
+    r=await observe(owner,'POST','/chores/',()=>submit.click());
+  } catch(e) {
+    console.error('DoneTick create witness',JSON.stringify({...transport,button:await submit.isVisible(),
+      next:await btn(owner,/^next$/i).isVisible(),timezone:await timezoneLater(owner).isVisible(),
+      review:await btn(owner,/^review( task)?$/i).first().isVisible(),
+      editor:new URL(owner.url()).pathname==='/chores/create',
+      dialogs:await owner.getByRole('dialog').count(),validation:await owner.locator('[aria-invalid=true]:visible').count()}));
+    throw e;
+  } finally { owner.off('request',sent);owner.off('requestfailed',failed);owner.off('response',returned); }
   const id=(await r.json()).res; assert(Number.isSafeInteger(id)&&id>0);
   return {id,title,date};
 }
-async function detail(p,task){
-  const path='/chores/'+task.id;
-  const r=await observe(p,'GET',[path+'/details',path],()=>p.goto(site+path));
-  const row=(await r.json()).res; assert.equal(row.name,task.title);
-  await p.getByText(task.title,{exact:true}).first().waitFor();
-  return row;
+const detail=(page,task)=>readTask(page,site,task);
+async function assignment(b,createDaily=null){
+  const owner=await actor(b,'owner'),reader=await actor(b,'reader');await setupCircle(owner,reader);
+  at('verify commissioned assignee profile');const member=await readerProfile(reader);
+  at('create recurring chore');
+  const task=createDaily?await createDaily(member.id):await assign(owner,member);
+  at('assignee reads assignment');const before=await detail(reader,task);
+  assert.equal(before.frequencyType,'daily');assert.equal(before.assignedTo,member.id);
+  return {owner,reader,task,before};
 }
-async function web(phone=false){
+async function completeOnce(reader,task){
+  at('assignee completion');await observe(reader,'POST','/chores/'+task.id+'/do',()=>btn(reader,/mark as done/i).click());
+}
+async function prepareReadback(b){
+  const {owner,reader,task,before}=await assignment(b);
+  const expected=nextAssignment(before);
+  await completeOnce(reader,task);return {page:owner,task,expected};
+}
+async function web(phone=false,native=null,createDaily=null){
+  if(native)assert(direct&&!phone&&!stockHost&&!sso&&typeof native==='function');
+  if(createDaily)assert(native&&typeof createDaily==='function');
+  at('launch');
   const b=await (stockHost ? launchDoneTickStock(stockHost) : launch(site));
   try{
-    const owner=await actor(b,'owner'), reader=await actor(b,'reader');
-    await setupCircle(owner,reader);
-    stage='verify commissioned assignee profile';const member=await readerProfile(reader);
-    const task=await assign(owner,member); stage='assignee reads assignment';
-    const before=await detail(reader,task); assert.equal(before.frequencyType,'daily');assert.equal(before.assignedTo,member.id);
-    if (phone) {
+    const {owner,reader,task,before}=await assignment(b,createDaily);
+    if (native) {
+      await reader.context().close();
+      const h=await observe(owner,'GET','/chores/'+task.id+'/history',()=>owner.goto(site+'/chores/'+task.id+'/history'));
+      assert.deepEqual((await h.json()).res,[]);
+      at('independent native completion');await native(task,before);
+    } else if (phone) {
       // Reader's web session has finished its setup. No browser completes the task in this branch.
       await reader.context().close(); stage='owner checks empty history';
       const h=await observe(owner,'GET','/chores/'+task.id+'/history',()=>owner.goto(site+'/chores/'+task.id+'/history'));
@@ -199,40 +244,67 @@ async function web(phone=false){
         const {value}=await input[Symbol.asyncIterator]().next(); assert.equal(value,'phone-tapped-done');
       } finally { input.close(); }
     } else {
-      stage='assignee completion'; await observe(reader,'POST','/chores/'+task.id+'/do',()=>btn(reader,/mark as done/i).click());
+      await completeOnce(reader,task);
     }
-    stage='owner reads next date'; let after=await detail(owner,task);
+    at('owner reads next date'); let after=await detail(owner,task);
     // A phone tap can return before its write reaches the guest. Retry only the read.
     if(phone) for(let i=0;i<12 && after.nextDueDate===before.nextDueDate;i++) {
       await owner.waitForTimeout(1000); after=await detail(owner,task);
     }
-    assert.equal(Date.parse(after.nextDueDate)-Date.parse(before.nextDueDate),86400000);
+    verifyAssignment(after,nextAssignment(before));
     if(phone){
       stage='owner sees the new due date'; const date=await owner.evaluate(value=>new Date(value).toLocaleDateString('en-US',
         {year:'numeric',month:'2-digit',day:'2-digit'}),after.nextDueDate);
       await owner.getByText(new RegExp('^Due '+date+'\\b')).first().waitFor();
     }
-    stage='owner opens the actual edit form'; await btn(owner,/^edit$/i).click();
+    const edit=btn(owner,/^edit$/i);
+    if(native){
+      at('owner opens assigned task editor');
+      try{
+        await edit.or(timezoneLater(owner)).first().waitFor();
+        await dismissTimezone(owner);await edit.click();
+      }catch(error){
+        console.error('DoneTick owner controls',JSON.stringify({edit:await edit.count(),visible:await edit.isVisible(),
+          history:await btn(owner,/^history$/i).count(),timezone:await timezoneLater(owner).isVisible(),
+          dialogs:await owner.getByRole('dialog').count(),online:await owner.evaluate(()=>navigator.onLine),
+          sameCreator:before.createdBy===after.createdBy,creatorIsMember:after.createdBy===before.assignedTo}));
+        throw error;
+      }
+    }else await edit.click();
     const editURL=new URL(owner.url()), path='/chores/'+task.id;
     assert.equal(editURL.origin,site); assert.equal(editURL.pathname,path+'/edit');
     const nameField=owner.getByPlaceholder('What needs to be done?'); await nameField.waitFor();
     assert.equal(await nameField.inputValue(),task.title);
-    stage='attributed history'; const h=await observe(owner,'GET','/chores/'+task.id+'/history',()=>owner.goto(site+'/chores/'+task.id+'/history'));
+    at('attributed history'); const h=await observe(owner,'GET','/chores/'+task.id+'/history',()=>owner.goto(site+'/chores/'+task.id+'/history'));
     const rows=(await h.json()).res; assert.equal(rows.length,1);assert.equal(rows[0].completedBy,before.assignedTo);
-    await owner.getByText(/taskdoer/i).first().waitFor();
-    const visitor=await actor(b,'outsider'); stage='visitor authenticated circle control';
+    await owner.getByText(new RegExp(actors.assignee,'i')).first().waitFor();
+    await require('../../journey_core/review.cjs')(owner,site);
+    const visitor=await actor(b,'outsider');
     await visitor.goto(site+'/settings/circle'); await btn(visitor,/copy code/i).waitFor();
-    stage='visitor refused at exact chore';const [denial]=await Promise.all([reply(visitor,'GET',[path+'/details',path]),visitor.goto(site+path)]);
+    at('visitor refused at exact chore');const [denial]=await Promise.all([reply(visitor,'GET',[path+'/details',path]),visitor.goto(site+path)]);
     assert([403,404].includes(denial.status()));assert.equal(await visitor.getByText(task.title,{exact:true}).count(),0);
-    stage='visitor refused at the same edit form'; const [editDenial]=await Promise.all([
+    const [editDenial]=await Promise.all([
       reply(visitor,'GET',path),visitor.goto(editURL.href)]);
     assert([403,404].includes(editDenial.status()));
     await visitor.getByText('Task not available',{exact:true}).first().waitFor();
     assert.equal(await visitor.getByPlaceholder('What needs to be done?').count(),0);
-    stage='owner reopens unchanged task'; const unchanged=await detail(owner,task);
+    at('owner reads next date'); const unchanged=await detail(owner,task);
     assert.equal(unchanged.nextDueDate,after.nextDueDate); assert.equal(unchanged.assignedTo,before.assignedTo);
-    stage='session boundaries'; const session=sso ? await sso.finish(owner) : {};
-    console.log(JSON.stringify({...session,journey:phone?'donetick-phone-to-web':direct?'donetick-direct-web':sso?'donetick-sso-web':'donetick-web',role:'taskdoer',task:task.title,previousDue:before.nextDueDate,nextDue:after.nextDueDate,denied:denial.status(),editFormDenied:editDenial.status()}));
+    at('session boundaries'); const session=sso ? await sso.finish(owner) : {};
+    console.log(JSON.stringify({...session,journey:native?'donetick-native-to-web':phone?'donetick-phone-to-web':direct?'donetick-direct-web':sso?'donetick-sso-web':'donetick-web',role:actors.assignee,task:task.title,previousDue:before.nextDueDate,nextDue:after.nextDueDate,denied:denial.status(),editFormDenied:editDenial.status()}));
   }finally{await b.close();}
 }
-web(process.argv[2]==='--android').catch(e=>{const category=/^response-\d{3}$/.test(e.message)?e.message:e.name;console.error('DoneTick failed:',stage,category,String(e.stack).match(/(?:sso|gateway|browser|web)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+return {web,prepareReadback,get stage(){return stage;}};
+}
+module.exports={journey};
+if(require.main===module){
+  const direct=process.argv.includes('--direct'),sso=process.argv.includes('--sso')?require('./sso.cjs'):null;
+  const stockHost=process.argv.includes('--stock')?process.argv[process.argv.indexOf('--stock')+1]:null;
+  if(process.argv.includes('--stock'))assert(direct&&stockHost&&process.argv.includes('--android'));
+  const driver=journey({direct,sso,stockHost,site:stockHost?'https://'+stockHost:origin(direct?'donetick-native':'donetick')});
+  driver.web(process.argv[2]==='--android').catch(e=>{
+    const category=/^response-\d{3}$/.test(e.message)?e.message:e.name;
+    console.error('DoneTick failed:',driver.stage,category,String(e.stack).match(/(?:sso|gateway|browser|web)\.cjs:\d+/)?.[0]||'');
+    process.exitCode=sso?require('../../full_stack/failure-step.cjs')('donetick',driver.stage):1;
+  });
+}

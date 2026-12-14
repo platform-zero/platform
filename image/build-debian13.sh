@@ -43,6 +43,28 @@ install -d -m 0755 "$root/var/lib/p0" "$root/etc/containers/systemd" "$root/usr/
 if (( ${#units[@]} )); then install -m 0644 -- "${units[@]}" "$root/etc/containers/systemd/"; fi
 if (( ${#images[@]} )); then install -m 0644 -- "${images[@]}" "$root/usr/share/p0/images/"; fi
 install -m 0644 -- "$bundle"/{services.list,volumes.tsv,images.tsv,initializers.tsv,inputs.tsv,site-pki.tsv,site-render.tsv,site-policy.list} "$root/usr/share/p0/"
+# Only the separately projected real-domain build gets a leaf delivery port
+# and a second guest Caddy. It never receives a DNS credential in its root.
+helpers=$here/guest
+if [[ -e $bundle/domain.json || -e $bundle/domain-edge.json ]]; then
+    helpers=$work/domain-helpers
+    python3 -B "$here/domain/install.py" "$bundle" "$root" "$helpers"
+fi
+# The upstream profile keeps both search networks internal. The helper joins
+# only the SearXNG network namespace and uses a dedicated virtio stream.
+search_settings=$bundle/site-templates/searxng-settings.yml
+if grep -Fxsq '# P0 search: upstream-web-v2' "$search_settings"; then
+    catalog=$here/../runtime/compat/resources/searxng-engines.json
+    digest=$(sha256sum < "$catalog")
+    grep -Fxq "# P0 search catalog: ${digest%% *}" "$search_settings"
+    install -D -m 0444 "$catalog" "$root/usr/libexec/p0/searxng-engines.json"
+    [[ -x $root/usr/bin/python3 && -x $root/usr/bin/nsenter && -x $root/usr/bin/setpriv && -f $bundle/units/p0v3-vm-searxng.container ]]
+    install -D -m 0444 "$here/search_link.py" "$root/usr/libexec/p0/search_link.py"
+    install -D -m 0755 "$here/guest/search-link.sh" "$root/usr/libexec/p0/search-link"
+    install -D -m 0644 "$here/guest/p0-search-link.service" "$root/etc/systemd/system/p0-search-link.service"
+    install -d "$root/etc/systemd/system/p0v3-vm-searxng.service.d"
+    printf '[Unit]\nWants=p0-search-link.service\n' > "$root/etc/systemd/system/p0v3-vm-searxng.service.d/40-search-link.conf"
+fi
 # Read-only provenance of schema-2 resolution, never a runtime mode switch.
 if [[ -f $bundle/auth-plan.json ]]; then install -m 0444 "$bundle/auth-plan.json" "$root/usr/share/p0/"; fi
 if [[ -s $bundle/site-pki.tsv || -s $bundle/site-render.tsv ]]; then
@@ -65,7 +87,7 @@ done < "$bundle/inputs.tsv"
 if grep -Fxq full-stack-sso-roster "$bundle/site-policy.list"; then
     [[ -d $bundle/site-full-sso-templates && ! -L $bundle/site-full-sso-templates ]] || { echo 'missing compiled full-stack roster' >&2; exit 2; }
 fi
-for alternate in site-mail-templates site-full-sso-templates site-wiki-templates site-seafile-templates site-seafile-native-templates site-seafile-oidc-templates site-ntfy-templates site-search-templates site-finance-templates site-finance-native-templates site-chore-templates site-chore-native-templates site-alertmanager-templates site-forgejo-templates site-forgejo-sso-templates site-home-sso-templates site-media-sso-templates site-social-sso-templates site-board-sso-templates site-sogo-sso-templates site-sogo-templates site-localmail-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates site-grafana-sso-templates site-erp-templates site-erp-native-templates; do
+for alternate in site-mail-templates site-openbao-templates site-lane-review-templates site-full-sso-templates site-wiki-templates site-seafile-templates site-seafile-native-templates site-seafile-oidc-templates site-ntfy-templates site-search-templates site-finance-templates site-finance-native-templates site-chore-templates site-chore-native-templates site-alertmanager-templates site-forgejo-templates site-forgejo-sso-templates site-home-sso-templates site-media-sso-templates site-social-sso-templates site-board-sso-templates site-sogo-sso-templates site-sogo-templates site-localmail-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates site-grafana-sso-templates site-erp-templates site-erp-native-templates site-transfer-sso-templates; do
     [[ -d $bundle/$alternate ]] || continue
     [[ ! -L $bundle/$alternate ]]
     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
@@ -133,7 +155,7 @@ fi
 # Only the generated SSO decision worker gets the executable and writable socket
 # directory. Caddy can connect to that socket but cannot replace it or reach LAPI.
 if [[ -f $bundle/units/p0v3-vm-guard-decisions.container ]]; then
-    CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/guard-decisions" "$here/guest/guard-decisions.go"
+    CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/guard-decisions" "$helpers/guard-decisions.go"
     install -D -m0755 "$work/guard-decisions" "$root/usr/libexec/p0/guard-decisions"
     drop=$root/etc/containers/systemd
     install -d "$root/usr/lib/tmpfiles.d" "$drop/p0v3-vm-guard-decisions.container.d" "$drop/p0v3-vm-caddy.container.d"
@@ -182,7 +204,7 @@ if [[ -e $bundle/tasks ]]; then
     install -D -m 0755 "$bundle/tasks/kopia-task" "$root/usr/libexec/p0/kopia-task"
     if grep -Fqs '"v3/kopia/r1":"scoped_operator_sso"' "$bundle/auth-plan.json"; then
         [[ -f $bundle/units/p0v3-vm-caddy.container && -f $bundle/units/p0v3-vm-auth-gateway.container ]]
-        CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/kopia-verify" "$here/guest/kopia-verify.go"
+        CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/kopia-verify" "$helpers/kopia-verify.go"
         install -D -m 0755 "$work/kopia-verify" "$root/usr/libexec/p0/kopia-verify"
         install -D -m 0644 "$here/guest/p0-kopia-op.service" "$root/etc/systemd/system/p0-kopia-op.service"
         drop=$root/etc/containers/systemd/p0v3-vm-caddy.container.d

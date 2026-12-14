@@ -1,0 +1,171 @@
+#!/usr/bin/python3 -I
+"""Run one native operation with an origin-bound service grant from a private descriptor."""
+import argparse
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import sys
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from services import auth, commands, operation, PAYLOADS
+
+LIMIT = 4 * 1024 * 1024
+
+
+def dav(body):
+    if b'<!' in body or b'\x00' in body:
+        raise ValueError('invalid DAV XML')
+    root = ElementTree.fromstring(body.decode('utf-8'))
+    if root.tag != '{DAV:}multistatus':
+        raise ValueError('unexpected DAV response')
+    names=[]
+    for result in root.findall('{DAV:}response'):
+        for prop in result.findall('{DAV:}propstat'):
+            if ' 200 ' not in prop.findtext('{DAV:}status',''):
+                continue
+            name = prop.findtext('{DAV:}prop/{DAV:}displayname')
+            if name:
+                names.append(name)
+    if not names:
+        raise ValueError('no readable DAV collection')
+    return {'result':names}
+
+
+def payload():
+    raw=sys.stdin.buffer.read(1048577)
+    if len(raw)>1048576:
+        raise ValueError('payload too large')
+    return json.loads(raw)
+
+
+def invoke(args, grant):
+    if not isinstance(grant,dict) or not isinstance(grant.get('origin'),str):
+        raise ValueError('invalid grant')
+    url = urlsplit(grant['origin'])
+    scheme = 'https'
+    if args.service=='stalwart':
+        scheme = 'smtps' if args.action=='send' else 'imaps'
+    if (url.scheme != scheme or not url.hostname or url.username is not None or not url.port and ':' in url.netloc
+            or url.path or url.query or url.fragment or grant['service'] != args.service):
+        raise ValueError('invalid origin')
+    token = grant['token']
+    if not isinstance(token,str) or not re.fullmatch(r'[!-~]{1,16384}',token):
+        raise ValueError('invalid credential')
+    if args.service=='forgejo' and args.action=='head':
+        from repository import head
+        return {'result':head(url,grant['username'],token,args.owner,args.repo)}
+    context=ssl.create_default_context()
+    if args.service=='matrix' and args.action in ('init','join','read','reply','send','attach','react','subscribe','poll'):
+        import asyncio
+        import logging
+        logging.disable(logging.CRITICAL)
+        from messaging import command
+        fields={} if args.action=='init' else payload()
+        directory=Path.home()/'.local/share/p0/matrix'
+        return {'result':asyncio.run(command(directory,grant,args.action,fields,ssl=context))}
+    if args.service=='stalwart':
+        if args.action=='send':
+            from submission import submit
+            return submit(url.hostname,url.port,grant['username'],token,context,**payload())
+        from submission import inbox
+        return inbox(url.hostname, url.port, grant['username'], token, context, args.message_id)
+    headers = {'Accept':'application/json', 'Content-Type':'application/json', **auth(args.service,token)}
+    if args.service=='donetick':
+        mode=grant.get('auth','secretkey')
+        if mode=='session' and args.action in ('list','show','do','daily'):
+            del headers['secretkey']
+            headers['Authorization']='Bearer '+token
+        elif mode!='secretkey' or args.action in ('do','daily'):
+            raise PermissionError('wrong DoneTick credential for operation')
+    if args.service=='jellyfin' and ('device' in grant or args.action=='play'):
+        from media import client_header, play
+        # Do not split one session between a tokenless MediaBrowser header and a legacy token header.
+        del headers['X-Emby-Token']
+        headers['Authorization']=client_header(grant['device'],token)
+        if args.action=='play':
+            return play(url,context,headers,args.item,args.start,args.seconds)
+    if args.service=='jupyterhub' and args.action=='execute':
+        from notebook import run
+        return run(url,context,headers,grant['username'],payload())
+    if args.service=='wikijs' and args.action=='publish' and grant.get('publishSite')!=args.site:
+        raise PermissionError('site publication is not authorized')
+    if args.service=='homeassistant' and args.action=='virtual':
+        if not isinstance(grant.get('helpers'),list) or args.entity not in grant['helpers']:
+            raise PermissionError('not a granted virtual helper')
+    if args.service=='seafile' and args.action=='draft':
+        from files import draft
+        return draft(url,context,headers,args.library,args.filename,payload())
+    if args.service=='sogo':
+        from organizer import account, create
+        user = grant['username']
+        headers['Authorization']=account(user,token)
+        if args.action in ('event','contact'):
+            path,extra,data=create(args.action,payload(),user)
+            headers.update(extra)
+            method='PUT'
+        else:
+            headers.update({'Depth':'1','Content-Type':'application/xml','Accept':'application/xml'})
+            method='PROPFIND'
+            path='/SOGo/dav/'+user+'/'+('Calendar/' if args.action=='calendars' else 'Contacts/')
+            data=b'<propfind xmlns="DAV:"><prop><displayname/></prop></propfind>'
+    else:
+        method, path, fields=operation(args,payload() if (args.service,args.action) in PAYLOADS else None)
+        data=json.dumps(fields,allow_nan=False).encode() if fields is not None else None
+    write=method in ('POST','PATCH','PUT') and args.action!='query'
+    conn = http.client.HTTPSConnection(url.hostname, url.port, timeout=20, context=context)
+    try:
+        # No redirect, proxy, fallback to a personal account, or automatic write retry.
+        conn.request(method, path, data, headers)
+        response = conn.getresponse()
+        if response.status in (401,403,404):
+            return {'error':'denied-or-absent', 'status':response.status}
+        if args.service=='sogo':
+            if method=='PUT':
+                if response.status==201:
+                    return {'result':{'resource':path.rsplit('/',1)[1]}}
+                return {'error':'write-uncertain','status':response.status}
+            valid=response.status==207
+        else:
+            media=response.headers.get_content_type()
+            valid=200 <= response.status < 300 and (media=='application/json' or
+                    (args.service=='firefly-iii' and media=='application/vnd.api+json'))
+        if not valid:
+            return {'error':'write-uncertain' if write else 'unexpected-response', 'status':response.status}
+        raw=response.read(LIMIT+1)
+        if len(raw)>LIMIT:
+            raise ValueError('response limit')
+        return dav(raw) if args.service=='sogo' else {'result':json.loads(raw)}
+    finally:
+        conn.close()
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--grant-fd',default=3,type=int)
+    commands(parser)
+    args=parser.parse_args()
+    try:
+        if args.grant_fd < 3:
+            raise ValueError('reserved fd')
+        with os.fdopen(args.grant_fd,'rb') as source:
+            raw=source.read(32769)
+        if len(raw)>32768:
+            raise ValueError('grant limit')
+        result=invoke(args,json.loads(raw))
+    except Exception:
+        # SDK exception messages can include private request URLs and credentials.
+        action=getattr(args,'action',None)
+        write=action in ('do','complete','attach','react','play','event','contact','move','comment','send','init','join','reply','draft','virtual','execute') or ((args.service,action) in PAYLOADS and action!='query')
+        result={'error':'write-uncertain' if write else 'request-failed'}
+    print(json.dumps(result))
+    return int('error' in result)
+
+
+if __name__=='__main__':
+    sys.exit(main())

@@ -1,0 +1,11 @@
+[Unit]
+Description=Renew the managed datamancy.net certificate and verify the new leaf
+ConditionPathExists=%h/.local/state/p0-domain/config/renewal/p0-datamancy-sso.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B %h/.local/share/p0-domain/hooks/certificates.py renew
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+TimeoutStartSec=45min

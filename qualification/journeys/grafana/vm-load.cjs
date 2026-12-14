@@ -1,9 +1,9 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const {launch,credential}=require('../seafile/browser.cjs');
-const {login}=require('../prometheus/gateway.cjs');
-const origin='https://grafana.p0.home.arpa';
+const {launch,credential,origin:route}=require('../../journey_core/browser.cjs');
+const {login}=require('../../journey_core/gateway.cjs');
+const origin=route('grafana');
 const [probe,cpu,kib,...expected]=fs.readFileSync(process.env.PW_SITE+'/metrics-baseline','utf8').trim().split('\n');
 assert(expected.includes(probe) && /^load-check-[a-f0-9-]{36}$/.test(probe));
 let stage='sign in';

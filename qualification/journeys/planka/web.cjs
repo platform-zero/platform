@@ -1,8 +1,11 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
-const {launch,credential}=require('../seafile/browser.cjs');
-const origin='https://planka.p0.home.arpa', notice='Disposable browser test site.';
+const {launch,credential,origin:route}=require('../../journey_core/browser.cjs');
+const {markClient}=require('../../full_stack/client-stage.cjs');
+const failureSteps=require('../../full_stack/failure-steps.json').planka;
+const {boardList,readCard}=require('./readback.cjs');
+const origin=route('planka'), notice='Disposable browser test site.';
 const suffix=randomUUID().slice(0,8);let stage='startup';
 const sso=process.env.PW_BOARD_MODE==='sso'?require('./sso.cjs'):null;
 async function login(b,user,password){
@@ -24,7 +27,9 @@ async function item(client,path,body){const r=await client.api(path,body);assert
 async function main(){const b=await launch(origin);try{
  stage='owner login';let owner;
  if(sso){
-   owner=await sso.login(b,'owner');const setup=await item(owner,'/users/me');
+   const checkpoint=process.env.PW_CASE_ROSTER==='board-project-lead' ? s=>{stage=s;} : undefined;
+   owner=await sso.login(b,'owner',{checkpoint});
+   stage='verify setup actor';const setup=await item(owner,'/users/me');
    if(process.env.PW_CASE_ROSTER==='board-project-lead'){
      assert.equal(setup.username,'boardlead');assert.equal(setup.role,'projectOwner');
    }else assert.equal(setup.role,'admin');
@@ -45,7 +50,7 @@ async function main(){const b=await launch(origin);try{
  }
  async function actor(role){const u=people[role];if(sso)return u;const c=await login(b,u.username,u.password);assert.equal((await item(c,'/users/me')).id,u.id);return c;}
  stage='editor create';const editor=await actor('editor'),{p}=editor,url=origin+'/boards/'+board.id,title='Review '+suffix,comment='Checked parcel '+suffix;
- await p.goto(url);const list=(page,i)=>page.locator(`[data-rbd-draggable-id="list:${lists[i].id}"]`);
+ await p.goto(url);const list=(page,i)=>boardList(page,lists[i].id);
  // New clients start in viewing mode. Only use the stock header's edit-mode
  // toggle if the Add card button is not already available.
  const add=list(p,0).getByRole('button',{name:/\badd card$/i});
@@ -70,9 +75,15 @@ async function main(){const b=await launch(origin);try{
    await new Promise(resolve=>setTimeout(resolve,250));
  }
  assert.equal(location,lists[1].id);
- stage='second member readback';const reader=await actor('viewer');await reader.p.goto(url);const inDest=list(reader.p,1).getByText(title,{exact:true});await inDest.click();await reader.p.waitForURL(origin+'/cards/'+cardId);await reader.p.getByText(comment,{exact:true}).waitFor();assert.equal((await item(reader,'/cards/'+cardId)).listId,lists[1].id);
+ stage='second member readback';const reader=await actor('viewer');
+ await readCard(reader,{boardId:board.id,listId:lists[1].id,cardId,title,comment});
+ await require('../../journey_core/review.cjs')(reader.p,origin);
  stage='excluded known links';const out=await actor('outside'),denied=[];for(const [kind,key] of [['boards',board.id],['cards',cardId]]){const path='/'+kind+'/'+key;await out.p.goto(origin+path);await out.p.getByText(kind==='boards'?'Board Not Found':'Card Not Found',{exact:true}).waitFor();const status=(await out.api(path)).status;assert([403,404].includes(status));denied.push(status);}
- stage='issuer and app controls';const controls=sso?await sso.controls(b,editor,(await item(editor,'/users/me')).id,cardId):undefined;
+ stage='issuer and app controls';const controls=sso?await sso.controls(b,editor,(await item(editor,'/users/me')).id,cardId,label=>{
+   stage=label;
+   const step=failureSteps.find(([name])=>name===label);
+   if(step)markClient('planka',step[1]);
+ }):undefined;
  console.log(JSON.stringify({journey:'planka-board',board:board.id,card:cardId,destination:lists[1].id,memberRead:true,denied,controls}));
  }finally{await b.close();}}
 main().catch(e=>{console.error('Planka failed:',stage,e.name,/status \d+/.exec(e.message)?.[0]||'',String(e.stack).match(/(?:web|sso)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('planka',stage)});

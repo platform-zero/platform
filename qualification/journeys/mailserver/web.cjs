@@ -3,8 +3,9 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {createHash,randomBytes}=require('node:crypto');
-const {launch}=require('../seafile/browser.cjs');
+const {launch}=require('../../journey_core/browser.cjs');
 const {origin,login,compose,download}=require('../sogo/mail-ui.cjs');
+const {mailActors,mailbox}=require('../../journey_core/fixtures.cjs');
 let stage='launch';
 
 async function openMessage(p,user,folder,subject) {
@@ -28,13 +29,14 @@ async function run(){
     const tag=randomBytes(8).toString('hex'),subject='Local delivery '+tag,body='Meet at the fountain. '+tag;
     const file='route-'+tag+'.bin',bytes=randomBytes(2053),sha=createHash('sha256').update(bytes).digest('hex');
     const smtp=fs.readFileSync(path.join(process.env.PW_SITE,'envelope-result'),'utf8').trim();assert.match(smtp,/^local=250 relay=5\d\d$/);
-    const shared=process.env.PW_SOGO_DELIVERY==='shared', sender=shared?'postwriter':'alice', recipient=shared?'postreader':'bob';
-    stage='sender composes';const alice=await login(b,'owner');await compose(alice,recipient+'@p0.home.arpa',subject,body,file,bytes);
+    const shared=process.env.PW_SOGO_DELIVERY==='shared', {owner:sender,reader:recipient}=mailActors();
+    stage='sender composes';const alice=await login(b,'owner');await compose(alice,mailbox(recipient),subject,body,file,bytes);
     stage='Alice sends';const [reply]=await Promise.all([alice.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/send')),alice.locator('[ng-click="editor.send()"]').click()]);
     const ack=await reply.json().catch(()=>({}));assert(reply.ok() && ack.status==='success',`send returned HTTP ${reply.status()}`);
     stage='Alice reopens Sent';await alice.context().close();const sent=await login(b,'owner');await openMessage(sent,sender,'Sent',subject);
     const original=await download(sent,'Download message');
     stage='Bob opens Inbox';const bob=await login(b,'reader');const known=await openMessage(bob,recipient,'Inbox',subject);
+    await require('../../journey_core/review.cjs')(bob,origin);
     stage='Bob downloads received mail and attachment';const delivered=await download(bob,'Download message');
     const archive=await download(bob,'Download all attachments');
     const messageId=execFileSync('python3',['-B',path.join(__dirname,'check_delivery.py'),...(shared?['--disjoint']:[]),original,delivered,subject,body,file,sha,archive],{encoding:'utf8'}).trim();
@@ -50,4 +52,5 @@ async function run(){
     console.log(JSON.stringify({journey:'local-mail-delivery',mode:sso?'sso':'native',messageId,attachmentBytes:bytes.length,sha256:sha,excluded:denied,smtp}));
   }finally{await b.close();}
 }
-run().catch(e=>{console.error('Local mail failed:',stage,e.name,String(e.stack).match(/(?:web|mail-ui|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+module.exports={openMessage};
+if(require.main===module)run().catch(e=>{console.error('Local mail failed:',stage,e.name,String(e.stack).match(/(?:web|mail-ui|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

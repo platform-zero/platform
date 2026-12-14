@@ -1,0 +1,32 @@
+[Unit]
+Description=Datamancy public TLS frontend (no application network access)
+Requires=p0v3-vm-caddy.service
+After=p0v3-vm-caddy.service
+PartOf=p0-domain-link.service
+AssertPathExists=/run/p0-domain/current/privkey.pem
+
+[Container]
+Image=5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c
+ContainerName=p0-domain-edge
+Network=p0v3-vm-net-domain-link.network
+Pull=never
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+User=1000:1000
+Volume=/run/p0-domain:/edge:ro,rprivate
+Volume=/usr/share/p0/domain-edge.json:/etc/p0-edge.json:ro,rprivate
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=16m
+Environment=HOME=/tmp XDG_CONFIG_HOME=/tmp/config XDG_DATA_HOME=/tmp/data
+Entrypoint=/usr/bin/caddy
+Exec=run --config /etc/p0-edge.json
+PodmanArgs=--memory=256m --pids-limit=128 --stop-timeout=20 --image-volume=ignore --log-driver=none
+
+[Service]
+Restart=no
+TimeoutStartSec=90
+TimeoutStopSec=60
+UMask=0077
+StandardOutput=null
+StandardError=null
+UnsetEnvironment=CONTAINER_HOST CONTAINER_CONNECTION DOCKER_HOST PODMAN_HOST CONTAINERS_CONF CONTAINERS_CONF_OVERRIDE CONTAINERS_STORAGE_CONF

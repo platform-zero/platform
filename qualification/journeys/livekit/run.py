@@ -9,8 +9,9 @@ import struct
 import math
 
 HERE=Path(__file__).resolve().parent
-sys.path.insert(0,str(HERE.parent/'seafile'))
-from vm import fixture
+sys.path.insert(0,str(HERE.parents[1]/'journey_core'))
+from disposable_vm import fixture
+from scoped import suite_for, web
 
 
 def sources(site):
@@ -32,7 +33,8 @@ if __name__=='__main__':
         from android import preflight
         apk=a.apk.resolve(strict=True);preflight(apk)
     scratch=a.scratch.resolve(strict=True)
-    with fixture(a.image.resolve(strict=True),scratch,'livekit-direct' if a.direct else 'livekit') as env:
+    mode='direct' if a.direct else 'sso'
+    with fixture(a.image.resolve(strict=True),scratch,suite_for(HERE,mode)) as env:
         sources(Path(env['PW_SITE']))
         if a.apk: phone_run(env,scratch,apk)
-        else: sp.run(['node',HERE/'web.cjs'],env=env,check=True,timeout=440)
+        else: web(HERE,env,mode)

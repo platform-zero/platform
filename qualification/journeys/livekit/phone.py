@@ -7,7 +7,7 @@ import time
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent/'element'))
-from android import device, home, inviter, labels, PKG, stage
+from android import device, home, inviter, labels, PKG, stage, HOST
 from phone_media import buses, stop
 from phone_check import red_fraction
 
@@ -45,13 +45,13 @@ def run(env,scratch,apk,*,mark=lambda _:None):
     mark('emulator-media-start')
     with buses(Path(env['PW_SITE'])) as (sound,connect_audio), device(env,scratch,apk,'livekit',sound) as d:
         mark('phone-signin')
-        home(d,env,direct=direct)
+        home(d,env,direct=direct,mark=lambda step:mark('phone-'+step))
         mark('room-invite')
         p=sp.Popen(['node',HERE/'phone-web.cjs'],env=env,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
         def signal(msg):p.stdin.write((msg+'\n').encode());p.stdin.flush()
         try:
             inv=stage(p,'invited',180);d.find(inv['name'],timeout=45)
-            if not {inv['name'],f'{alice} (@{alice}:matrix.p0.home.arpa) invited you','Accept'}<=labels(d.nodes(),PKG):raise RuntimeError('unexpected mobile invitation')
+            if not {inv['name'],f'{alice} (@{alice}:{HOST}) invited you','Accept'}<=labels(d.nodes(),PKG):raise RuntimeError('unexpected mobile invitation')
             d.tap('Accept');d.find('Add attachment');d.find(inv['name']);signal('joined')
             if stage(p,'calling',90)['room']!=inv['room']:raise RuntimeError('wrong call room')
             mark('call-lobby')
@@ -73,6 +73,7 @@ def run(env,scratch,apk,*,mark=lambda _:None):
                 else:
                     print('Phone readback (red fraction, RMS, 440 Hz power):',measurements[-5:],flush=True)
                     raise RuntimeError('no red image and 440 Hz speaker output at Element X')
+            d.review(PKG)
             mark('remote-hangup')
             d.tap('End call');signal('hung-up')
             if stage(p,'ended',45)['room']!=inv['room']: raise RuntimeError('wrong ended call')

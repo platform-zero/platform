@@ -4,14 +4,17 @@ import argparse
 from datetime import datetime, timedelta
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import select
 import subprocess as sp
+import uuid
 
 import stock
 from inspect_transport import (HERE, PINS, PKG, bounds, check_android_origin, device,
                                fixture, inspect, tap, verify)
+from stock import hide_keyboard
 
 
 def receive(web, seconds):
@@ -21,12 +24,6 @@ def receive(web, seconds):
     if not line.endswith('\n'):
         raise RuntimeError('missing browser handoff')
     return json.loads(line)
-
-
-def hide_keyboard(d):
-    # A clipped WebView button can remain in the accessibility tree behind the IME.
-    if d.shell('sh','-c',"dumpsys input_method | grep -q 'mInputShown=true' && echo shown || :").strip() == b'shown':
-        d.shell('input','keyevent',4)
 
 
 def select_server(d):
@@ -55,13 +52,13 @@ def complete(d, site, title, stock_host=None):
         raise RuntimeError('expected only the disposable assigned account')
     print('Phone: sign in as assignee', flush=True)
     fill(d,'email',cred[1]); fill(d,'password',cred[2]); d.tap('Sign In')
+    if stock_host:
+        stock.complete_card(d,title)
+        return
     d.find(title, timeout=55)
     nodes = d.nodes()
     if any(n.get('text') == 'No, Keep it Disabled' for n in nodes):
         d.tap('No, Keep it Disabled')  # Notifications are not needed for this journey.
-    if stock_host:
-        stock.complete_card(d,title)
-        return
     action = assignment_checkmark(d.nodes(), title)
     print('Phone: visible daily card names this task and taskdoer',flush=True)
     tap(d,action)  # Exactly once. Never replay a tap even if the Web readback times out.
@@ -117,6 +114,12 @@ def paired(env, scratch, apk, direct=False, stock_host=None):
                 raise RuntimeError('missing owner readback or visitor denial')
             if stock_host: return result
             print(json.dumps({**result, 'client':'1.2.16-local','stockQualified':False}),flush=True)
+    except RuntimeError:
+        if stock_host:
+            try: check_android_origin(env,stock_host)
+            except (OSError,ValueError,RuntimeError): print('Direct guest HTTPS control refused after journey failure.',flush=True)
+            else: print('Direct guest HTTPS control still verified after journey failure.',flush=True)
+        raise
     finally:
         if web.stdin and not web.stdin.closed: web.stdin.close()
         try: web.wait(timeout=8)
@@ -134,22 +137,41 @@ def check_stock_receipt(result):
         raise RuntimeError('missing one-day due-date advance')
 
 
-def stock_pair(image, scratch, apk):
+def stock_pair(image, scratch, apk, expected_sha256, *, datamancy_direct=False):
+    if not scratch.is_dir() or scratch.stat().st_uid != os.getuid() or scratch.stat().st_mode & 0o077:
+        raise ValueError('operator-owned private scratch required')
+    if not re.fullmatch('[a-f0-9]{64}', expected_sha256):
+        raise ValueError('expected an independently recorded direct image SHA-256')
+    def check_image():
+        with image.open('rb') as f:
+            if hashlib.file_digest(f, 'sha256').hexdigest() != expected_sha256:
+                raise ValueError('DoneTick direct image pin mismatch')
+    check_image()
     verify(apk,'stock')
-    with image.open('rb') as f: image_hash=hashlib.file_digest(f,'sha256').hexdigest()
     receipts=[]
+    fixture_options={'managed_direct_leaf':True} if datamancy_direct else {}
     for number in (1,2):
-        with fixture(image,scratch,'donetick-stock') as env:
-            host=stock.cutover_host((Path(env['PW_SITE'])/'chore-origin').read_text())
+        check_image()
+        with fixture(image,scratch,'donetick-stock',**fixture_options) as env:
+            site = Path(env['PW_SITE'])
+            host=stock.cutover_host((site/'chore-origin').read_text())
+            if datamancy_direct and host != 'donetick-native.datamancy.net':
+                raise RuntimeError('wrong managed DoneTick serving authority')
+            record=(site/'chore-site-id').read_text()
+            identity=uuid.UUID(record.strip())
+            if identity.version != 4 or record != str(identity)+'\n' or any(r['siteId']==str(identity) for r in receipts):
+                raise RuntimeError('expected a distinct guest-issued UUID before dispatch')
             check_android_origin(env,host)
             result=paired(env,scratch,apk,True,host)
             check_stock_receipt(result)
             if receipts and (result['task']==receipts[0]['task'] or host!=receipts[0]['host']):
                 raise RuntimeError('expected a different assignment at the same generated hostname')
-            receipts.append({**result,'site':number,'host':host})
-    # Emit a stock pair only after both sites' browser and phone fixtures have exited cleanly.
-    print(json.dumps({'client':'1.2.0-publisher','package':PKG,'apkSha256':PINS['stock'][0],
-                      'signerSha256':PINS['stock'][1],'imageSha256':image_hash,'stockSites':receipts}),flush=True)
+        receipts.append({**result,'site':number,'siteId':str(identity),'host':host,'lifecycle':'clean'})
+    # This scoped driver uses a private network forward, not public DNS or Internet ingress.
+    check_image()
+    print(json.dumps({'tier':'private-forward-stock-direct','client':'1.2.0-publisher','package':PKG,
+                      'apkSha256':PINS['stock'][0],'signerSha256':PINS['stock'][1],
+                      'imageSha256':expected_sha256,'stockSites':receipts}),flush=True)
 
 
 if __name__ == '__main__':
@@ -158,10 +180,14 @@ if __name__ == '__main__':
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--stock',action='store_true',help='publisher 1.2.0; two fresh generated direct sites, Android system trust only')
     mode.add_argument('--direct',action='store_true',help='test the generated native-only stack (still the local APK)')
-    args = parser.parse_args(); apk=args.apk.resolve(strict=True); scratch=args.scratch.resolve(strict=True)
-    image=args.image.resolve(strict=True)
+    parser.add_argument('--sha256', help='required independently verified image SHA-256 for --stock')
+    parser.add_argument('--datamancy-direct', action='store_true', help='use the managed direct leaf on the private forward; not public ingress')
+    args = parser.parse_args()
+    if args.stock != (args.sha256 is not None): parser.error('--stock and --sha256 must be supplied together')
+    if args.datamancy_direct and not args.stock: parser.error('--datamancy-direct requires --stock')
+    apk=args.apk.resolve(strict=True); scratch=args.scratch.resolve(strict=True); image=args.image.resolve(strict=True)
     if args.stock:
-        stock_pair(image,scratch,apk)
+        stock_pair(image,scratch,apk,args.sha256,datamancy_direct=args.datamancy_direct)
     else:
         verify(apk,'local')
         with fixture(image,scratch,'donetick-direct' if args.direct else 'donetick') as env:

@@ -1,10 +1,11 @@
 'use strict';
 // Follow the actual Element client. Keep codes, state and cookies inside the fresh browser.
 const assert=require('node:assert/strict'),fs=require('node:fs');
-const {credential}=require('../seafile/browser.cjs');
+const {credential,issuer:auth,origin}=require('../../journey_core/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
+const {mailbox}=require('../../journey_core/fixtures.cjs');
 const {chat,hs,statePath,login,mxid,note}=require('./client.cjs');
-const auth='https://auth.p0.home.arpa',mas='https://matrix-auth.p0.home.arpa';
+const mas=origin('matrix-auth');
 const upstream='/upstream/callback/01HFVBY12TMNTYTBV8W921M5FA';
 function witness(){
   let request=false,returned=false,pkce=false;
@@ -27,7 +28,7 @@ async function returning(b){
   const recoveryKey=await require('./device-key.cjs').create(p);await p.context().close();
   note('warm issuer using separate account-console client');const c=await b.newContext();
   const state=JSON.parse(fs.readFileSync(statePath(role),'utf8')),id=credential(role,'issuer');
-  const account=await accountPage(c,id,state,false,{role,email:id.user+'@p0.home.arpa'});
+  const account=await accountPage(c,id,state,false,{role,email:mailbox(id.user)});
   assert.equal(account.subject,fs.readFileSync(require('node:path').join(process.env.PW_SITE,'element-sub'),'utf8').trim());
   assert.equal((await c.cookies([chat,mas,'https://'+hs])).length,0,'expected no destination or MAS session');
   note('fresh Element and MAS return without credentials');const page=await login(b,role,{context:c,observe:warm.observe,warm:true,recoveryKey});warm.check();

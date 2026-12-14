@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Datamancy SSO certificate twice daily
+
+[Timer]
+OnCalendar=*-*-* 04,16:00:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

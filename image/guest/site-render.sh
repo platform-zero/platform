@@ -97,9 +97,27 @@ if present "$site/commission.policy"; then
     fi
     mail=$("$policy_helper" value "$site" owner-mail)
     localmail=$("$policy_helper" value "$site" localmail-roster)
-    if grep -Fxq full-stack-sso-roster "$bundle/site-policy.list"; then
-        [[ $mail == private-delivery && $("$policy_helper" value "$site" full-stack-sso-roster) == enrolled ]] || die 'missing full-stack SSO enrollment'
-        full_dir=$bundle/site-full-sso-templates
+    bao=off
+    if grep -Eq '^openbao-(human|parity)-roster$' "$bundle/site-policy.list"; then
+        bao=$("$policy_helper" value "$site" openbao-profile)
+        [[ $mail == private-delivery && ( $bao == human || $bao == parity ) ]] &&
+            grep -Fxq "openbao-$bao-roster" "$bundle/site-policy.list" || die 'missing private Bao enrollment'
+    fi
+    if [[ -f $site/commission.policy ]] && grep -Fxq P0-COMMISSION-LANEREVIEW1 "$site/commission.policy"; then
+        grep -Fxq lane-review-roster "$bundle/site-policy.list" || die 'lane review site cannot change profiles'
+    fi
+    if grep -Exq '(full-stack-sso|lane-review)-roster' "$bundle/site-policy.list"; then
+        if grep -Fxq lane-review-roster "$bundle/site-policy.list"; then
+            [[ $mail == private-delivery && $bao == off && $("$policy_helper" value "$site" lane-review-roster) == enrolled ]] || die 'missing lane review enrollment'
+            ! grep -Fxq full-stack-sso-roster "$bundle/site-policy.list" || die 'mixed review profile'
+            full_dir=$bundle/site-lane-review-templates
+            full_profiles=(element forgejo-sso)
+        else
+            [[ $mail == private-delivery && $("$policy_helper" value "$site" full-stack-sso-roster) == enrolled ]] || die 'missing full-stack SSO enrollment'
+            full_dir=$bundle/site-full-sso-templates
+            full_profiles=(wiki hub prometheus sogo-sso seafile-oidc element forgejo-sso home-sso media-sso social-sso board-sso grafana-sso erp finance chore search transfer-sso)
+            if [[ $bao != off ]]; then full_profiles+=(openbao); fi
+        fi
         [[ -d $full_dir && ! -L $full_dir ]] || die 'missing full-stack templates'
         for name in identity-realm.json identity-runtime.env mail-seed.json mail-users.json; do
             [[ ${source_dir[$name]+present} && -f $full_dir/$name && ! -L $full_dir/$name ]] || die 'incomplete combined issuer/mail roster'
@@ -107,7 +125,6 @@ if present "$site/commission.policy"; then
         done
         # Keep the original scoped source for each product-specific marker. An
         # unchanged copy of the base input (e.g. Hub ingress) is not a writer.
-        full_profiles=(wiki hub prometheus sogo-sso seafile-oidc element forgejo-sso home-sso media-sso social-sso board-sso grafana-sso erp finance chore search)
         for profile in "${full_profiles[@]}"; do
             alternate=$bundle/site-$profile-templates
             [[ -d $alternate && ! -L $alternate ]] || die 'missing compiled SSO roster'
@@ -180,6 +197,7 @@ if present "$site/commission.policy"; then
                         elif [[ $("$policy_helper" value "$site" home-sso-roster) == enrolled ]]; then
                             alternate=$bundle/site-home-sso-templates; alternate_names+=(homeassistant-oidc-subjects.json)
                         elif [[ $("$policy_helper" value "$site" forgejo-sso-roster) == enrolled ]]; then alternate=$bundle/site-forgejo-sso-templates
+                        elif [[ $bao != off ]]; then alternate=$bundle/site-openbao-templates
                         else alternate=$bundle/site-mail-templates; fi;;
                     *) die 'invalid search/finance/chore roster';;
                 esac;;

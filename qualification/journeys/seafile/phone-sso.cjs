@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {connectPhoneTab,credential,issuerStep,files}=require('./browser.cjs');
 const {readFileSync,writeFileSync}=require('node:fs');
 const path=require('node:path');
-const issuer='https://auth.p0.home.arpa',complete=/^\/client-sso\/[a-f0-9]{60}\/complete\/$/;
+const {issuer}=require('../../journey_core/routes.cjs'),complete=/^\/client-sso\/[a-f0-9]{60}\/complete\/$/;
 let stage='connect';
 async function run(){
  const port=Number(process.argv[2]),role=process.argv[3];assert(Number.isInteger(port)&&port>0&&port<65536);

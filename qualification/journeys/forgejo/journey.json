@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "order": 5,
+  "entry": "native_oidc",
+  "fixture": "forgejo-sso",
+  "script": "web.cjs",
+  "seconds": 560,
+  "settings": {
+    "PW_FORGEJO_MODE": "sso"
+  },
+  "direct": {
+    "fixture": "forgejo-direct",
+    "seconds": 300
+  },
+  "clients": {
+    "web": {
+      "behavior": "collaborate",
+      "labels": ["forgejo"],
+      "effects": ["create-repository", "grant", "post"],
+      "witnesses": ["comment-author", "private-repository-denied"]
+    }
+  }
+}

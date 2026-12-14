@@ -1,36 +1,30 @@
 """Stock Companion controls the trigger; a separate browser verifies recorder history."""
-import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import select
 import subprocess as sp
 import time
 
-from android_vm import device, IMAGE, stop
+from android_device import device, stop
+from signed_android import verify_apk
 
 HERE = Path(__file__).resolve().parent
 PKG = 'io.homeassistant.companion.android.minimal'
-URL = 'https://home-native.p0.home.arpa'
-SSO_URL = 'https://home.p0.home.arpa'
+LAUNCHERS = {'com.android.launcher3','com.google.android.apps.nexuslauncher'}
+from journey_routes import origin
+URL = origin('home-native')
+SSO_URL = origin('home')
 APK = '0e8b7adc7430d3ff414b711d5ad25881c94df442fbce5952b70e580c7f208783'
 SIGNER = '11194ba809b42ddf0e1a7dec6842a59c7ff1119c5482e95febffd5c6014daa5a'
 
 
 def check_apk(apk):
-    sdk = Path(os.environ['ANDROID_HOME'])
-    if hashlib.sha256(apk.read_bytes()).hexdigest() != APK:
-        raise ValueError('not the Home Assistant 2026.10.1 minimal release')
-    info = sp.check_output([sdk/'build-tools/36.0.0/apksigner','verify','--print-certs',apk], text=True)
-    if re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$', info, re.M) != [SIGNER]:
-        raise ValueError('unexpected Companion signer')
-    if not (sdk/IMAGE/'system.img').is_file():
-        raise ValueError('missing compatible AVD image')
+    verify_apk(apk, APK, SIGNER)
 
 
 def labels(n):
-    return {s.replace('\u00a0', ' ').strip().casefold() for k in ('text','content-desc') if (s := n.get(k))}
+    return {' '.join(s.split()).casefold() for k in ('text','content-desc') if (s := n.get(k))}
 
 
 def labelled(nodes, *texts):
@@ -48,17 +42,51 @@ def tap(d,n):
 
 
 def launch(d):
-    d.shell('am','start','-n',PKG+'/io.homeassistant.companion.android.launch.LaunchActivity')
+    status=d.shell('am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER',
+                   '-n',PKG+'/io.homeassistant.companion.android.launch.LaunchActivity')
+    if not re.search(rb'(?m)^Status: ok\r?$',status):
+        raise RuntimeError('Companion launcher activity refused')
 
 
-def onboard(d,member,approve=None):
-    launch(d)
-    stage = 'welcome'; end = time.monotonic()+130
+def welcome_blocker(d,nodes):
+    # Interpret only fixed system facts; never emit a dumpsys or UI tree.
+    try: window=d.shell('dumpsys','window','policy')[:32768]
+    except RuntimeError: window=b''
+    if re.search(rb'\b(?:mShowingLockscreen|mKeyguardShowing|isStatusBarKeyguard|showingAndNotOccluded)=true\b',window):
+        return 'welcome-keyguard'
+    packages={n.get('package') for n in nodes}
+    if packages & LAUNCHERS: return 'welcome-launcher'
+    if packages & {'com.android.permissioncontroller','com.google.android.permissioncontroller'}: return 'welcome-permission'
+    if 'com.android.systemui' in packages: return 'welcome-system-ui'
+    return 'welcome-other-activity'
+
+
+def sidebar_button(nodes):
+    # The shipped frontend localizes ui.sidebar.sidebar_toggle as “Sidebar toggle”.
+    button=labelled(nodes,'Sidebar toggle')
+    return button if button is not None else labelled(nodes,'Open sidebar','Open menu')
+
+
+def onboard(d,member,approve=None,*,mark=lambda _:None):
+    mark('welcome-launch');launch(d)
+    mark('welcome'); stage = previous = 'welcome'; started=time.monotonic(); end=started+130
+    nodes=[]; saw_tree=False; reopened=False
     while time.monotonic()<end:
-        nodes=d.nodes(); editors=[n for n in nodes if n.get('class')=='android.widget.EditText' and n.get('enabled')=='true']
+        if stage!=previous: mark(stage);previous=stage
+        try: nodes=d.nodes()
+        except RuntimeError as err:
+            if str(err)!='Android accessibility tree unavailable': raise
+            continue  # Wait for a fresh tree through stock activity transitions.
+        saw_tree=True
+        app=[n for n in nodes if n.get('package')==PKG]
+        editors=[n for n in app if n.get('class')=='android.widget.EditText' and n.get('enabled')=='true']
         if stage=='welcome':
-            n=labelled(nodes,'Connect to my Home Assistant server')
+            n=labelled(app,'Connect to my Home Assistant server')
             if n is not None: tap(d,n);stage='discovery'
+            elif not reopened and not app and time.monotonic()-started>=5 and {n.get('package') for n in nodes}&LAUNCHERS:
+                # Launcher can regain focus after am reports a successful cold
+                # start. Re-open only the stock activity, before any app input.
+                mark('welcome-foreground-relaunch');reopened=True;launch(d);mark('welcome')
         elif stage=='discovery':
             n=labelled(nodes,'Enter address manually');
             if n is not None: tap(d,n);stage='address'
@@ -76,52 +104,99 @@ def onboard(d,member,approve=None):
                 d.type(member['password']);d.shell('input','keyevent',66);stage='registration'
             elif approve and any(SSO_URL+'/auth/oidc/device' in labels(n) for n in nodes):
                 codes={s for n in nodes for s in labels(n) if re.fullmatch(r'\d{6}',s)}
-                if len(codes)==1: approve(codes.pop());stage='registration';end=time.monotonic()+75
+                if len(codes)==1:
+                    mark('device-confirmation');approve(codes.pop());stage='registration';end=time.monotonic()+75
             elif stage=='connect':
                 n=labelled(nodes,'Connect')
                 if n is not None:tap(d,n);stage='authorize'
         elif stage=='registration':
-            if labelled(nodes,'Overview','Open sidebar','Open menu') is not None: return
+            if labelled(app,'Overview') is not None or sidebar_button(app) is not None: return
             n=labelled(nodes,'Save','Got it','Do not share my location','Do not allow','Continue','Finish','Next','Done',"Don’t allow","Don't allow")
             if n is not None: tap(d,n)
         time.sleep(.3)
+    if stage=='welcome':
+        if not saw_tree: mark('welcome-no-tree')
+        elif not any(n.get('package')==PKG for n in nodes): mark(welcome_blocker(d,nodes))
+        else: mark('welcome-no-button')
     raise RuntimeError('Companion did not complete '+stage)
 
 
-def check_resident(d, title='House resident'):
-    d.shell('am','start','-a','android.intent.action.VIEW','-d','homeassistant://navigate/profile','-p',PKG)
-    end=time.monotonic()+30
+def check_resident(d, title='House resident', *, mark=lambda _:None):
+    # Keep the just-authorized WebView. The sidebar displays the resident too,
+    # but only the actual profile contains both the name and Log out.
+    started=time.monotonic();end=started+55
+    linked=sidebar=selected=False
+    issue='profile-no-tree';previous=None
     while time.monotonic()<end:
-        nodes=d.nodes()
-        if labelled(nodes,title) is not None and labelled(nodes,'Log out') is not None:
+        if issue!=previous:
+            mark(issue);previous=issue
+        try:
+            nodes=[n for n in d.nodes() if n.get('package')==PKG]
+        except RuntimeError as err:
+            if str(err)!='Android accessibility tree unavailable':raise
+            continue
+        member=labelled(nodes,title)
+        signed_in=labelled(nodes,'Log out') is not None
+        if member is not None and signed_in:
             return
+        menu=sidebar_button(nodes)
+        dashboard=labelled(nodes,'Overview','Hall switch','Phone house controls','House controls')
+        if signed_in:
+            issue='profile-unconfirmed-member'
+        elif member is not None:
+            issue='profile-no-signout'
+            if sidebar and not selected:
+                tap(d,member);selected=True
+        elif not nodes:
+            issue='profile-not-foreground'
+        elif menu is not None or dashboard is not None:
+            issue='profile-dashboard-retained'
+            if not sidebar and not linked and menu is not None:
+                tap(d,menu);sidebar=True
+            elif not linked and not selected and time.monotonic()-started>=10:
+                # One supported navigation fallback, only from a known dashboard.
+                mark('profile-navigation')
+                status=d.shell('am','start','-W','-a','android.intent.action.VIEW','-d','homeassistant://navigate/profile','-p',PKG)
+                if not re.search(rb'(?m)^Status: ok\r?$',status):
+                    raise RuntimeError('Companion profile navigation refused')
+                linked=True;mark('member-profile')
+        elif labelled(nodes,'Unable to connect','Error','Retry','Could not connect') is not None:
+            issue='profile-connection-error'
+        elif any(n.get('class')=='android.webkit.WebView' for n in nodes):
+            issue='profile-webview'
+        else:
+            issue='profile-other-view'
         time.sleep(.3)
+    mark(issue)
     raise RuntimeError('commissioned resident profile not visible in Companion')
 
 
-def trigger(d, dashboard_path='house-controls', dashboard_title='House controls'):
-    # Supported Companion navigation URI opens the dashboard inside the stock app.
-    d.shell('am','start','-a','android.intent.action.VIEW','-d','homeassistant://navigate/'+dashboard_path+'/hall','-p',PKG)
+def trigger(d, dashboard_path='house-controls', dashboard_title='House controls', *, mark=lambda _:None):
+    # Choose the exact dashboard: the Web and phone fixtures deliberately
+    # share their row labels. Never tap a switch on the default Overview.
     start=time.monotonic(); end=start+60
-    opened_sidebar=selected_dashboard=False; nodes=[]; row=[]
+    opened_sidebar=selected_dashboard=linked=False; nodes=[]; row=[]
     while time.monotonic()<end:
         nodes=[n for n in d.nodes() if n.get('package')==PKG]
         n=labelled(nodes,'Hall switch');lamp=labelled(nodes,'Porch lamp')
-        if n is not None and lamp is not None:
+        if (selected_dashboard or linked) and labelled(nodes,'House controls') is not None and n is not None and lamp is not None:
             _,y,_,b=bounds(n); row=[s for s in nodes if s.get('checkable')=='true' and y<=(bounds(s)[1]+bounds(s)[3])//2<=b]
-            if len(row)==1 and row[0].get('checked')=='false':tap(d,row[0]);break
-        elif not selected_dashboard and time.monotonic()-start>=8:
-            # After a profile view, the existing WebView may retain that route.
-            # Navigate through the stock sidebar if the deep link did not land.
+            if len(row)==1 and row[0].get('checked')=='false':
+                mark('phone-trigger');tap(d,row[0]);break
+        elif not selected_dashboard and not linked:
             dashboard=labelled(nodes,dashboard_title) if opened_sidebar else None
-            menu=labelled(nodes,'Open sidebar','Open menu')
+            menu=sidebar_button(nodes)
             if dashboard is not None:
-                tap(d,dashboard);selected_dashboard=True
+                mark('dashboard-controls');tap(d,dashboard);selected_dashboard=True
             elif menu is not None and not opened_sidebar:
-                tap(d,menu);opened_sidebar=True
+                mark('dashboard-sidebar');tap(d,menu);opened_sidebar=True
+            elif time.monotonic()-start>=10 and labelled(nodes,'Log out','Overview','Phone house controls','Web house controls') is not None:
+                mark('dashboard-navigation')
+                d.shell('am','start','-a','android.intent.action.VIEW','-d','homeassistant://navigate/'+dashboard_path+'/hall','-p',PKG)
+                linked=True
         time.sleep(.3)
     else:
-        visible=('Hall switch','Porch lamp','House controls','Open sidebar','Open menu','Overview','Log out')
+        visible=('Hall switch','Porch lamp','House controls','Sidebar toggle','Open sidebar','Open menu','Overview','Log out')
         print('Companion dashboard observation:',{
             'controls':[s for s in visible if labelled(nodes,s) is not None],
             'hallRowControls':len(row),'openedSidebar':opened_sidebar,'selectedDashboard':selected_dashboard,
@@ -145,7 +220,8 @@ def trigger(d, dashboard_path='house-controls', dashboard_title='House controls'
             d.shell('input','keyevent',3);launch(d)
 
 
-def paired(env,scratch,apk):
+def paired(env,scratch,apk,*,mark=lambda _:None):
+    mark('paired-browser')
     sso=env.get('PW_HA_MODE')=='sso'
     separate=sso and env.get('PW_CASE_ROSTER')=='home-phone'
     proc=sp.Popen(['node',HERE/('paired-sso.cjs' if sso else 'paired.cjs')],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
@@ -160,12 +236,16 @@ def paired(env,scratch,apk):
         member=None
         if not sso:
             f=Path(env['PW_SITE'])/'resident-login.json'; member=json.loads(f.read_text());f.unlink()
+        mark('emulator-start')
         with device(env,scratch,apk,'homeassistant-sso' if sso else 'homeassistant') as d:
-            onboard(d,member,approve if sso else None);del member
-            if sso: check_resident(d,'House phone resident' if separate else 'House resident')
-            if separate: trigger(d,'phone-controls','Phone house controls')
-            else: trigger(d)
-            out,_=proc.communicate('phone-toggled\n',timeout=75)
+            onboard(d,member,approve if sso else None,mark=mark);del member
+            mark('member-profile')
+            if sso: check_resident(d,'House phone resident' if separate else 'House resident',mark=mark)
+            mark('dashboard-navigation')
+            if separate: trigger(d,'phone-controls','Phone house controls',mark=mark)
+            else: trigger(d,mark=mark)
+            d.review(PKG)
+            mark('browser-readback');out,_=proc.communicate('phone-toggled\n',timeout=75)
             if proc.returncode or json.loads(out).get('journey')!='homeassistant-companion-to-web-history':
                 raise RuntimeError('browser did not observe phone-triggered recorder transition')
             print(out.strip(),flush=True)

@@ -2,9 +2,9 @@
 // Shipped importer, manual CSV only. Do not print request URLs or OAuth state.
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
-const {launch} = require('../seafile/browser.cjs');
+const {launch,origin:route} = require('../../journey_core/browser.cjs');
 const {origin,issuer,login,onboard,visit,createWallet,balance,shownLink,peerDenial} = require('./web.cjs');
-const importer='https://firefly-importer.p0.home.arpa';
+const importer=route('firefly-importer');
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 let stage='start';
 async function consent(ledger){
@@ -107,6 +107,7 @@ async function run(){
     stage='repeat file';await p.goto(importer+'/');const repeatJob=await upload();assert.notEqual(job,repeatJob);
     await submit(repeatJob);
     await p.getByText(/duplicate/i).filter({visible:true}).first().waitFor();
+    await require('../../journey_core/review.cjs')(p,importer);
     let logoutEvidence={};
     if(process.env.PW_FINANCE_CONTROLS==='1'){
       stage='live importer and ledger logout';logoutEvidence=await require('./sso-controls.cjs').importerExit(p,job,first.account);

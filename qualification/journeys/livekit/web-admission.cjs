@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const {createRequire} = require('node:module');
 const {chromium} = createRequire(require.resolve('../seafile/package.json'))('playwright-core');
 const {hs, login, create, invite, accept, denied, fresh} = require('../element/client.cjs');
-const focus = 'https://matrix-rtc.p0.home.arpa';
+const {host,origin,resolverRules}=require('../../journey_core/browser.cjs');
+const focus = origin('matrix-rtc');
 
 function match(response, origin, path) {
   const url = new URL(response.url());
@@ -15,7 +16,7 @@ async function main() {
   const port = Number(process.env.PW_WEB_PORT);
   assert(Number.isInteger(port) && port > 0 && port < 65536);
   const hosts = ['chat', 'matrix', 'matrix-rtc', 'matrix-auth', 'keycloak-auth', 'auth'];
-  const rules = hosts.map(name => `MAP ${name}.p0.home.arpa 127.0.0.1:${port}`).concat('MAP * ~NOTFOUND');
+  const rules = resolverRules(hosts.map(host),port);
   const browser = await chromium.launch({executablePath: '/usr/bin/chromium', chromiumSandbox: true,
     args: ['--no-proxy-server', '--disable-quic', '--use-fake-device-for-media-stream',
       '--use-fake-ui-for-media-stream', '--host-resolver-rules=' + rules.join(',')]});

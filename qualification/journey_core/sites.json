@@ -1,0 +1,5 @@
+{
+  "disposable": {"zone": "datamancy.net", "nativeZone": "p0.home.arpa"},
+  "scoped-arpa": {"zone": "p0.home.arpa", "nativeZone": "p0.home.arpa"},
+  "isolated-test": {"zone": "journey.test", "nativeZone": "native.journey.test"}
+}

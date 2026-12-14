@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "order": 3,
+  "entry": "gateway_plus_subject_bound_oidc",
+  "fixture": "erpnext-sso",
+  "script": "web.cjs",
+  "seconds": 480,
+  "settings": {
+    "ERP_SUITE": "erpnext-sso"
+  },
+  "direct": {
+    "fixture": "erpnext-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "create-customer",
+      "labels": ["erp"],
+      "effects": ["create-customer"],
+      "witnesses": ["record-author", "restricted-writer-denied"]
+    }
+  }
+}

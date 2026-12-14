@@ -61,8 +61,7 @@ until systemctl is-active --quiet p0-appliance.service; do
 done
 rm -rf -- "$probe_dir"
 trap - EXIT
-grep -Fxq full-stack-sso-roster /usr/share/p0/site-policy.list
-[[ $(/usr/libexec/p0/site-commission value "$site" full-stack-sso-roster) == enrolled && $(/usr/libexec/p0/site-commission value "$site" qbt-fixture) == off ]]
+@FULL_PROFILE_CHECK@
 id=$(<"$site/site-id"); [[ $id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]
 printf 'FULL-SITE %s\n' "$id" >&3
 # The build-time host adapter appends the immutable observer and calls below.
@@ -82,6 +81,39 @@ next_case() {
             homeassistant-sso:92) outcome=ha-image;;
             homeassistant-sso:93) outcome=ha-native-providers;;
             homeassistant-sso:94) outcome=ha-subject-store;;
+            homeassistant-sso:95) outcome=ha-prerequisites;;
+            homeassistant-sso:96) outcome=ha-private-endpoint;;
+            homeassistant-sso:97) outcome=ha-actor-offer;;
+            homeassistant-sso:98) outcome=ha-export-custody;;
+            homeassistant-sso:99) outcome=ha-wire;;
+            homeassistant-sso:106) outcome=ha-image-inventory;;
+            homeassistant-sso:107) outcome=ha-image-inspect;;
+            homeassistant-sso:108) outcome=ha-image-format;;
+            homeassistant-sso:109) outcome=ha-image-mismatch;;
+            homeassistant-sso:110) outcome=ha-service-inactive;;
+            homeassistant-sso:111) outcome=ha-container-missing;;
+            homeassistant-sso:112) outcome=ha-inspect-access;;
+            homeassistant-sso:113) outcome=ha-inspect-resource;;
+            homeassistant-sso:114) outcome=ha-service-oom;;
+            homeassistant-sso:115) outcome=ha-service-signal;;
+            homeassistant-sso:116) outcome=ha-service-exit;;
+            homeassistant-sso:117) outcome=ha-service-timeout;;
+            homeassistant-sso:118) outcome=ha-service-dependency;;
+            homeassistant-sso:119) outcome=ha-service-clean-exit;;
+            homeassistant-sso:120) outcome=ha-container-runtime;;
+            homeassistant-sso:121) outcome=ha-container-entrypoint;;
+            homeassistant-sso:122) outcome=ha-service-disk;;
+            homeassistant-sso:123) outcome=ha-service-db;;
+            homeassistant-sso:124) outcome=ha-service-permission;;
+            homeassistant-sso:125) outcome=ha-service-tls;;
+            homeassistant-sso:126) outcome=ha-service-memory;;
+            homeassistant-sso:127) outcome=ha-service-config;;
+            qbt-terminal:100) outcome=qbt-policy;;
+            qbt-terminal:101) outcome=qbt-guest-nic;;
+            qbt-terminal:102) outcome=qbt-custody;;
+            qbt-terminal:103) outcome=qbt-guest-edge;;
+            qbt-terminal:104) outcome=qbt-guest-mail;;
+            qbt-terminal:105) outcome=qbt-wire;;
             *) outcome=failed;;
         esac
     fi

@@ -1,0 +1,19 @@
+HostKey /work/ssh/host
+TrustedUserCAKeys /work/ssh/user_ca.pub
+AuthorizedPrincipalsFile /run/workplace/principals/%u
+AuthorizedKeysFile none
+AuthenticationMethods publickey
+PubkeyAcceptedAlgorithms ssh-ed25519-cert-v01@openssh.com
+AllowGroups workplace
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM yes
+DisableForwarding yes
+PermitTunnel no
+PermitUserEnvironment no
+PermitUserRC no
+X11Forwarding no
+ForceCommand /usr/local/bin/worklane --ssh
+MaxAuthTries 3
+LoginGraceTime 30

@@ -1,9 +1,10 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {credential,issuerStep} = require('../seafile/browser.cjs');
-const origin = 'https://groupware.p0.home.arpa';
+const {credential,issuerStep,origin:route,issuer} = require('../../journey_core/browser.cjs');
+const origin = route('groupware');
+const {fixture,mailActors}=require('../../journey_core/fixtures.cjs');
 
-const issuer='https://auth.p0.home.arpa', profiles={};
+const profiles={};
 async function ssoLogin(browser,role,{context,warm=false}={}) {
   const c=context||await browser.newContext({serviceWorkers:'block',viewport:{width:1540,height:950}});
   if(!context)await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
@@ -15,7 +16,8 @@ async function ssoLogin(browser,role,{context,warm=false}={}) {
     if(r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password')) posts++;});
   p.on('response',r=>{const u=new URL(r.url());if(u.origin===origin&&u.pathname==='/p0/groupware/callback'&&u.searchParams.has('code'))callback=r.status();});
   await p.goto(origin+'/SOGo/');await p.getByRole('link',{name:'Sign in with Keycloak',exact:true}).click();
-  const actor=process.env.PW_SOGO_DELIVERY==='shared' ? {owner:'postwriter',reader:'postreader',outsider:'postvisitor'}[role] : process.env.PW_SOGO_DELIVERY==='sso' ? {owner:'alice',reader:'bob',outsider:'outsider'}[role] : role==='owner'?'groupwriter':'groupvisitor';
+  const actor=(process.env.PW_SOGO_DELIVERY?mailActors():fixture('sogo','drafts'))[role];
+  assert(role==='nonmember'||actor,'unbound mailbox role');
   for(let i=0;i<175;i++){
     const u=new URL(p.url());
     if(u.origin===issuer)await issuerStep(p,role,id,profile,origin);
@@ -57,9 +59,9 @@ async function compose(p,to,subject,body,filename,bytes) {
   await p.locator('#fileInput').setInputFiles({name:filename,mimeType:'application/octet-stream',buffer:bytes});
   assert((await upload).ok());
 }
-async function download(p,action) {
+async function download(p,action,observe=()=>{}) {
   await p.getByRole('button',{name:'More mail options',exact:true}).click();
   const [dl]=await Promise.all([p.waitForEvent('download'),p.getByText(action,{exact:true}).click()]);
-  assert.equal(await dl.failure(),null); return await dl.path();
+  assert.equal(await dl.failure(),null); const filename=await dl.path(); observe(dl.url()); return filename;
 }
 module.exports={origin,login,compose,download};

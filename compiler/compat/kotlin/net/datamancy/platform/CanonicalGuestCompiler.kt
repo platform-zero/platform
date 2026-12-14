@@ -19,13 +19,21 @@ internal object CanonicalGuestCompiler {
         val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false,
         val disposableElementChat: Boolean = false, val disposableGrafanaRoster: Boolean = false,
         val disposableQbittorrentPeer: Boolean = false, val disposableErpRoster: Boolean = false,
-        val disposableSearchRoster: Boolean = false, val disposableFinanceRoster: Boolean = false,
+        val disposableSearchRoster: Boolean = false, val disposableWebSearch: Boolean = false,
+        val disposableSearchClient: Boolean = false,
+        val disposableSearchLanes: Boolean = false,
+        val disposableFinanceRoster: Boolean = false,
+        val disposableFinanceTokens: Boolean = false,
         val disposableChoreRoster: Boolean = false, val disposableLocalMail: Boolean = false,
         val disposableForgejoRoster: Boolean = false, val disposableHomeRoster: Boolean = false,
         val disposableMediaRoster: Boolean = false,
         val disposableSocialRoster: Boolean = false,
+        val disposableWikiTokens: Boolean = false,
+        val disposableGrafanaTokens: Boolean = false,
         val disposableBoardRoster: Boolean = false,
-        val fullStack: Boolean = false, val authMode: String? = null)
+        val disposableOpenBao: String? = null,
+        val fullStack: Boolean = false, val authMode: String? = null,
+        val disposableLaneReview: Boolean = false)
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
@@ -49,10 +57,33 @@ internal object CanonicalGuestCompiler {
 
     fun compile(selectionFile: Path, ociDir: Path, output: Path, skopeo: String) {
         val request = Json.decodeFromString<Selection>(Files.readString(selectionFile))
+        if (request.disposableWebSearch || request.disposableSearchClient || request.disposableSearchLanes) require(
+            request == Selection(2, listOf("v3/searxng/r1"), disposableSearchRoster = true,
+                disposableWebSearch = true, authMode = "sso", disposableSearchLanes = request.disposableSearchLanes,
+                disposableSearchClient = request.disposableSearchClient || request.disposableSearchLanes)) {
+            "Web search diagnostic requires the isolated generated SSO search roster"
+        }
+        if (request.disposableFinanceTokens) require(request == Selection(2, listOf("v3/firefly-iii/r5"),
+            disposableFinanceTokens = true, disposableFinanceRoster = true, authMode = "direct")) {
+            "Personal tokens require the isolated disposable Firefly direct profile"
+        }
+        if (request.disposableGrafanaTokens) require(request == Selection(2, listOf("v3/grafana/r3"),
+            disposableGrafanaTokens = true, disposableGrafanaRoster = true, authMode = "direct")) {
+            "Service tokens require the isolated disposable Grafana direct profile"
+        }
+        if (request.disposableWikiTokens) require(request == Selection(2, listOf("v3/wikijs/r1"),
+            disposableWikiTokens = true, authMode = "sso")) { "Wiki token diagnostics require isolated Wiki SSO" }
+        val bao = request.disposableOpenBao
+        if (bao != null) require(request == Selection(2, request.fragments, disposableOpenBao = bao,
+            fullStack = request.fullStack, authMode = "sso")) { "No mixed disposable Bao overrides" }
         // The qualification profile is fixed, not a mix-and-match production roster.
         // In particular, it never opts in to torrent peers or to SMTP submission for draft actors.
-        val selected = if (!request.fullStack) request else {
-            require(request == Selection(request.schemaVersion, request.fragments, fullStack = true, authMode = request.authMode)) {
+        val selected = if (request.disposableLaneReview) {
+            require(request == Selection(2, listOf("v3/element/r2", "v2/forgejo/r5"), authMode = "sso",
+                disposableLaneReview = true)) { "Lane review requires only the pinned Element and Forgejo SSO roots" }
+            request.copy(disposableElementChat = true, disposableForgejoRoster = true)
+        } else if (!request.fullStack) request else {
+            require(request == Selection(request.schemaVersion, request.fragments, disposableOpenBao = bao, fullStack = true, authMode = request.authMode)) {
                 "Full-stack qualification cannot be combined with individual commissioning overrides"
             }
             request.copy(disposableElementChat = true, disposableGrafanaRoster = true, disposableErpRoster = true,
@@ -64,7 +95,7 @@ internal object CanonicalGuestCompiler {
             selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
         val cache = mutableMapOf<String, Definition>()
         fun definition(ref: String) = cache.getOrPut(ref) { load(ref) }
-        val auth = GuestAuthGraph.resolve(selected.schemaVersion, selected.authMode, selected.fragments, selected.fullStack) { definition(it).fragment }
+        val auth = GuestAuthGraph.resolve(selected.schemaVersion, selected.authMode, selected.fragments, selected.fullStack, bao) { definition(it).fragment }
         if (auth != null) require(selected.imageFileCapabilities.isEmpty()) { "Capabilities belong to the resolved module" }
         val capabilities = auth?.report?.capabilities ?: selected.imageFileCapabilities
         val source = auth?.definitions?.map { (ref, fragment) -> definition(ref).copy(fragment = fragment) }
@@ -109,7 +140,7 @@ internal object CanonicalGuestCompiler {
         require(!selected.disposableSearchRoster || (GuestOwnerMail.available(boot) &&
             boot.any { it.id == "private-searxng" && it.revision == 1 } && boot.any { it.id == "private-caddy" && it.revision == 3 } &&
             boot.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 })) { "Search roster requires the private search, ingress, issuer and mail closure" }
-        require(selected.fullStack || disposableProfiles.count { it } <= 1) { "Select at most one disposable commissioning profile" }
+        require(selected.fullStack || selected.disposableLaneReview || disposableProfiles.count { it } <= 1) { "Select at most one disposable commissioning profile" }
         require(!selected.disposableQbittorrentPeer || (GuestOwnerMail.available(boot) &&
             boot.any { it.id == "private-qbittorrent" && it.revision == 1 })) {
             "Disposable qBittorrent peer requires qBittorrent r1 and canonical private owner mail"
@@ -138,7 +169,13 @@ internal object CanonicalGuestCompiler {
                 val archive = Files.copy(source, images.resolve("$artifact.oci"), NOFOLLOW_LINKS)
                 acquired(artifact, archive, skopeo)
             }
+            if (bao != null) require(GuestOwnerMail.available(boot) && verified.single { it.product == "openbao" }.matchesGuestPin(
+                "2c755623159d92d5249a3553583ac48c3ebf53e2f4bf0c887384ae8c940df83e",
+                "b9418c63e2185157d8ee8689a8a93265d5aadad677d6320156172bd42ad3b10b")) { "Expected private Bao 2.7.3 and verification mail" }
             val wiki3 = auth != null && verified.any(GuestWikiV3::matches)
+            require(!selected.disposableWikiTokens || (wiki3 && boot.any(GuestWiki::bound))) {
+                "Wiki token diagnostics require the pinned subject-bound candidate"
+            }
             if (boot.any(GuestWiki::selected)) require(wiki3 || verified.single { it.product == "wikijs" }.imageId == GuestWiki.imageId) {
                 "Wiki.js archive differs from the reviewed linux/amd64 candidates for this profile"
             }
@@ -165,10 +202,12 @@ internal object CanonicalGuestCompiler {
             }
             if (boot.any { it.product == "jellyfin" }) {
                 val media = verified.single { it.product == "jellyfin" }
-                if (boot.any(GuestMediaAuth::wired)) require(media.os == "linux" && media.architecture == "amd64" &&
-                    media.selectedManifestDigest == "sha256:46729bbf48280456df04164ac3e64654aef1cedee8bb59572603662601a7bef9" &&
-                    media.imageId == "53ce948c63c3fffab681fac9ff6bf24fb553264df1b0fc8c3a0418de747446f8") { "Wrong Jellyfin SSO image" }
-                else GuestJellyfinPlayback.requireCandidate(media)
+                if (boot.any(GuestMediaAuth::wired)) {
+                    val (config, manifest) = if (selected.fullStack)
+                        "d7770624addca31d82d7509f28ca12c494fde0511fed6ece8ebc952398b99ce0" to "cf102548a5c48f0e2e84bec8facc9f5cb707fab41a8df4157503a9eaa1c266a2"
+                    else "53ce948c63c3fffab681fac9ff6bf24fb553264df1b0fc8c3a0418de747446f8" to "46729bbf48280456df04164ac3e64654aef1cedee8bb59572603662601a7bef9"
+                    require(media.matchesGuestPin(config, manifest)) { "Wrong Jellyfin SSO image" }
+                } else GuestJellyfinPlayback.requireCandidate(media)
             }
             if (boot.any { GuestChoreAuth.wired(it) }) {
                 val chore = verified.single { it.product == "donetick" }
@@ -203,6 +242,8 @@ internal object CanonicalGuestCompiler {
             val seafilePathInputs = setOf("seafile-app.env", "seafile-migration.env", "seafile-schema.py",
                 "seafile-seafile-web.py", "seafile-nginx.conf")
             fun inputText(name: String, content: String) = when {
+                selected.disposableWebSearch && name == "searxng-settings.yml" -> GuestWebSearch.settings(content)
+                selected.disposableWebSearch && name == "searxng-seed.py" -> GuestWebSearch.noCorpus
                 name in seafilePathInputs -> seafilePath(content)
                 officeVendorUser && name == "onlyoffice-office-nginx.conf" -> OfficeRuntime.withGuestAssets(content)
                 officeVendorUser && name == "seafile-seahub-settings.py" -> OfficeRuntime.withGuestCallbackDiagnostics(content)
@@ -327,13 +368,22 @@ internal object CanonicalGuestCompiler {
                 require(releaseInputs.add(name) && name !in freshEnvs) { "Duplicate artifact-derived release input: $name" }
                 Files.writeString(assets.resolve(name), text)
             }
-            val rendered = GuestSiteRender.plan(deployedBoot, grafanaRoster = selected.disposableGrafanaRoster, erpRoster = selected.disposableErpRoster,
+            val rendered = GuestSiteRender.plan(deployedBoot, grafanaTokens = selected.disposableGrafanaTokens,
+                financeTokens = selected.disposableFinanceTokens, laneReview = selected.disposableLaneReview,
+                grafanaRoster = selected.disposableGrafanaRoster, erpRoster = selected.disposableErpRoster,
                 searchRoster = selected.disposableSearchRoster, financeRoster = selected.disposableFinanceRoster, choreRoster = selected.disposableChoreRoster, localMail = selected.disposableLocalMail, fullStack = selected.fullStack, auth = auth, homeRoster = selected.disposableHomeRoster, mediaRoster = selected.disposableMediaRoster, socialRoster = selected.disposableSocialRoster, boardRoster = selected.disposableBoardRoster)
             val siteRendered = mutableListOf<GuestSiteRender.File>()
             for (original in rendered) {
                 val text = if (wiki3 && auth?.mode == GuestAuthGraph.Mode.sso && original.name == "identity-realm.json")
                     GuestWikiV3.issuerRealm(original.text) else inputText(original.name, original.text)
-                val file = original.copy(text = text)
+                val file = if (selected.disposableSearchClient && original.name == "caddy.json") {
+                    original.copy(text = GuestSearchClient.ingress(text))
+                } else if (selected.disposableSearchClient && original.name == "auth-gateway.env") {
+                    original.copy(text = GuestSearchClient.gateway(text))
+                } else if (selected.disposableWikiTokens && original.name == "wikijs-init.env") {
+                    require("P0_WIKI_PERSONAL_API" !in text && "P0_WIKI_PHASE=init\n" in text)
+                    original.copy(text = text.trimEnd('\n') + "\nP0_WIKI_PERSONAL_API=disposable-v1\n")
+                } else original.copy(text = text)
                 require(file.name !in releaseInputs && file.name !in freshEnvs) { "Conflicting payload sources for ${file.name}" }
                 if ("{{p0:" !in file.text && file.name.substringAfterLast('.') in setOf("js","cjs","php","sh","py","rb")) {
                     releaseInputs += file.name; Files.writeString(assets.resolve(file.name),file.text)
@@ -341,6 +391,8 @@ internal object CanonicalGuestCompiler {
                     siteRendered += file; Files.writeString(templates.resolve(file.name),file.text)
                 }
             }
+            if (selected.disposableWikiTokens) require(siteRendered.single { it.name == "wikijs-init.env" }.text
+                .endsWith("P0_WIKI_PERSONAL_API=disposable-v1\n"))
             if (forgejoRoster && !forgeSso) {
                 val dir = Files.createDirectory(stage.resolve("site-forgejo-templates"))
                 val env = siteRendered.single { it.name == "forgejo-migration.env" }.text
@@ -384,7 +436,12 @@ internal object CanonicalGuestCompiler {
             }
             if (GuestOwnerMail.available(boot)) {
                 val alternates = Files.createDirectory(stage.resolve("site-mail-templates"))
-                val delivery = GuestOwnerMail.templates(contents)
+                val ownerDelivery = GuestOwnerMail.templates(contents)
+                val delivery = if (bao == null) ownerDelivery else GuestOpenBaoAuth.clients(ownerDelivery, bao)
+                if (bao != null) {
+                    val team = Files.createDirectory(stage.resolve("site-openbao-templates"))
+                    for ((name, text) in GuestOpenBaoAuth.roster(delivery)) Files.writeString(team.resolve(name), text)
+                }
                 if (boot.any(GuestGroupwareAuth::wired)) {
                     val roster = Files.createDirectory(stage.resolve("site-sogo-sso-templates"))
                     for ((name, text) in GuestGroupwareAuth.roster(delivery, contents, selected.disposableLocalMail, selected.fullStack)) Files.writeString(roster.resolve(name), text)
@@ -401,7 +458,7 @@ internal object CanonicalGuestCompiler {
                 }
                 if (selected.disposableMediaRoster) {
                     val team = Files.createDirectory(stage.resolve("site-media-sso-templates"))
-                    for ((name, text) in GuestMediaAuth.roster(delivery)) {
+                    for ((name, text) in GuestMediaAuth.roster(delivery, selected.fullStack)) {
                         require(name in contents); Files.writeString(team.resolve(name), text)
                     }
                 }
@@ -430,6 +487,13 @@ internal object CanonicalGuestCompiler {
                         require(name in contents); Files.writeString(team.resolve(name), text)
                     }
                 }
+                if (selected.fullStack) {
+                    require(boot.any(GuestTransferAuth::wired))
+                    val dir = Files.createDirectory(stage.resolve("site-transfer-sso-templates"))
+                    for ((name, text) in GuestTransferAuth.caseActors(delivery)) {
+                        require(name in contents); Files.writeString(dir.resolve(name), text)
+                    }
+                }
                 if (selected.disposableChoreRoster) {
                     val dir = Files.createDirectory(stage.resolve("site-chore-templates"))
                     val roles = choreRoles.map { it.first } + listOfNotNull("lead".takeIf { selected.fullStack })
@@ -451,10 +515,13 @@ internal object CanonicalGuestCompiler {
                 }
                 if (selected.disposableSearchRoster) {
                     val dir = Files.createDirectory(stage.resolve("site-search-templates"))
+                    val access = if (selected.disposableSearchClient) "/search-readers" else "/agents"
                     val people = listOf("reader", "excluded").map { role -> val key = "search-$role"
-                        GuestRosterPrincipal(key, "search$role", "$key-issuer", "$key-mailbox", "/agents".takeIf { role == "reader" }) }
+                        GuestRosterPrincipal(key, "search$role", "$key-issuer", "$key-mailbox", access.takeIf { role == "reader" }) }
                     for ((name, text) in guestRosterTemplates(delivery, "p0v3-edge", people)) {
-                        require(name in contents); Files.writeString(dir.resolve(name), text)
+                        require(name in contents)
+                        Files.writeString(dir.resolve(name), if (selected.disposableSearchClient && name == "identity-realm.json")
+                            GuestSearchClient.realm(text, selected.disposableSearchLanes) else text)
                     }
                 }
                 if (GuestAlertmanagerRoster.available(boot)) {
@@ -558,9 +625,10 @@ internal object CanonicalGuestCompiler {
                 "Disposable qBittorrent peer requires the native legal notice without a Planka commissioning workflow"
             }
             lines("site-policy.list", policyFields + listOfNotNull(
+                bao?.let { "openbao-$it-roster" },
                 "full-stack-sso-roster".takeIf { selected.fullStack }, "disjoint-case-actors".takeIf { selected.fullStack }, "disjoint-files-actors".takeIf { selected.fullStack }, "disjoint-social-actors".takeIf { selected.fullStack }, "disjoint-importer-actors".takeIf { selected.fullStack }, "disjoint-operator-actors".takeIf { selected.fullStack }, "board-project-lead".takeIf { selected.fullStack }, "desk-customer-writer".takeIf { selected.fullStack }, "chore-circle-lead".takeIf { selected.fullStack },
                 "grafana-native-roster".takeIf { nativeGrafana }, "grafana-sso-roster".takeIf { grafanaSso && selected.disposableGrafanaRoster },
-                "home-sso-roster".takeIf { selected.disposableHomeRoster }, "home-case-actors".takeIf { selected.fullStack }, "hub-notebook-allocation".takeIf { selected.fullStack },
+                "home-sso-roster".takeIf { selected.disposableHomeRoster }, "home-case-actors".takeIf { selected.fullStack }, "hub-notebook-allocation".takeIf { selected.fullStack }, "qbt-terminal-case".takeIf { selected.fullStack }, "media-case-actors".takeIf { selected.fullStack },
                 "media-sso-roster".takeIf { selected.disposableMediaRoster },
                 "social-sso-roster".takeIf { selected.disposableSocialRoster },
                 "board-sso-roster".takeIf { selected.disposableBoardRoster },
@@ -572,6 +640,7 @@ internal object CanonicalGuestCompiler {
                 "hub-native-roster".takeIf { auth?.report?.routeLabels?.get("jupyterhub") == "native" },
                 "hub-sso-roster".takeIf { boot.any(GuestHubRoster::oidc) },
                 (if (forgeSso) "forgejo-sso-roster" else "forgejo-native-roster").takeIf { selected.disposableForgejoRoster },
+                "lane-review-roster".takeIf { selected.disposableLaneReview },
                 "mas-roster".takeIf { selected.disposableMasChat }, "element-roster".takeIf { selected.disposableElementChat },
                 "qbt-private-peer".takeIf { selected.disposableQbittorrentPeer }, (if (nativeErp) "erp-native-roster" else "erp-roster").takeIf { selected.disposableErpRoster },
                 (if (nativeFinance) "finance-native-roster" else if (auth?.mode == GuestAuthGraph.Mode.sso) "finance-sso-roster" else "finance-roster").takeIf { selected.disposableFinanceRoster }, (if (nativeChores) "chore-native-roster" else "chore-roster").takeIf { selected.disposableChoreRoster }))

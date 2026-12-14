@@ -1,7 +1,5 @@
 """Use Jellyfin's stock player controls; compare its displayed stop time to a new Web session."""
-import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import select
@@ -9,27 +7,23 @@ import struct
 import subprocess as sp
 import time
 
-from android_vm import IMAGE, device, stop
+from android_device import device, stop
+from signed_android import verify_apk
 
 HERE = Path(__file__).resolve().parent
 PKG = 'org.jellyfin.mobile'
-ORIGIN = 'https://jellyfin.p0.home.arpa'
+from journey_routes import origin
+ORIGIN = origin('jellyfin')
 DIGEST = 'f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f'
 SIGNER = 'd881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131'
 
 
 def check_apk(apk):
-    sdk = Path(os.environ['ANDROID_HOME']); tools = sdk/'build-tools/36.0.0'
-    if hashlib.sha256(apk.read_bytes()).hexdigest() != DIGEST:
-        raise ValueError('not the upstream 2.7.3 libre release')
-    sign = sp.check_output([tools/'apksigner','verify','--print-certs',apk],text=True)
-    if re.findall(r'^Signer #\d+ certificate SHA-256 digest: (\w+)$',sign,re.M) != [SIGNER]:
-        raise ValueError('unexpected Jellyfin signer')
-    if not (sdk/IMAGE/'system.img').is_file(): raise ValueError('missing stock AVD system image')
+    verify_apk(apk, DIGEST, SIGNER)
 
 
 def label(n):
-    return {n.get('text','').strip().casefold(), n.get('content-desc','').strip().casefold()}
+    return {' '.join(n.get(key,'').split()).casefold() for key in ('text','content-desc')}
 
 
 def find(nodes, *names):
@@ -38,6 +32,23 @@ def find(nodes, *names):
 
 def tap(d,n):
     x,y,r,b = map(int,re.findall(r'-?\d+',n.get('bounds'))); d.shell('input','tap',(x+r)//2,(y+b)//2)
+
+
+def app_editors(nodes):
+    return [n for n in nodes if n.get('package')==PKG and n.get('class')=='android.widget.EditText' and n.get('enabled')=='true']
+
+
+def submit_server(d, field, mark):
+    mark('phone-server-field');tap(d,field);d.type(ORIGIN)
+    nodes=[n for n in d.nodes() if n.get('package')==PKG]
+    # Observe the literal address from the stock field without sending its text
+    # to the host log. Some Compose layouts expose the hint on its own line.
+    if not any(ORIGIN in n.get('text','').split() for n in app_editors(nodes)):
+        mark('phone-server-address');raise RuntimeError('stock server field did not retain the exact HTTPS origin')
+    mark('phone-server-submit')
+    button=find(nodes,'connect')
+    if button is not None: tap(d,button)
+    else: d.shell('input','keyevent',66)  # Pinned client's IME Go/Enter action.
 
 
 def colors(d):
@@ -82,22 +93,29 @@ def button(nodes, action):
     return n
 
 
-def play(d,person,approve=None):
-    d.shell('am','start','-n',PKG+'/.MainActivity'); phase='connect'; end=time.monotonic()+150
-    manual=False
+def play(d,person,approve=None,*,mark=lambda _:None):
+    mark('phone-connect')
+    launched=d.shell('am','start','-W','-n',PKG+'/.MainActivity')
+    if not re.search(rb'(?m)^Status: ok\r?$',launched):raise RuntimeError('Jellyfin launcher activity refused')
+    phase='connect'; end=time.monotonic()+150
+    manual=False; nodes=[]
     while time.monotonic()<end:
         if phase=='player' and colors(d)[0]>.65: break
-        nodes=d.nodes(); edits=[n for n in nodes if n.get('class')=='android.widget.EditText' and n.get('enabled')=='true']
+        try: nodes=d.nodes()
+        except RuntimeError as err:
+            if str(err)!='Android accessibility tree unavailable':raise
+            continue  # The newly launched/transitioning activity may be between trees.
+        edits=app_editors(nodes)
         if phase=='connect' and len(edits)==1:
-            tap(d,edits[0]);d.type(ORIGIN);d.shell('input','keyevent',66);phase='sign in'
+            submit_server(d,edits[0],mark);phase='sign in'
         elif phase=='sign in' and approve is not None and (choice:=next((n for n in nodes if n.get('enabled')=='true' and any(re.fullmatch(r'(?:(?:sign|log) in with |use )?quick connect',s) for s in label(n))),None)) is not None:
-            tap(d,choice);phase='device code'
+            mark('quick-connect');tap(d,choice);phase='device code'
         elif phase=='sign in' and approve is not None and not manual and (choice:=find(nodes,'manual login')) is not None:
-            tap(d,choice);manual=True
+            mark('phone-server-signin');tap(d,choice);manual=True
         elif phase=='device code':
             codes={m[1] for n in nodes for s in label(n) if (m:=re.fullmatch(r'(?:enter code )?([0-9]{6})(?: to (?:login|sign in))?[.!]?',s))}
             if len(codes)==1:
-                approve(codes.pop());phase='library';end=time.monotonic()+120
+                mark('issuer-approval');approve(codes.pop());mark('phone-library');phase='library';end=time.monotonic()+120
         elif phase=='sign in' and approve is None and any(n.get('password')=='true' for n in edits):
             username=next((n for n in edits if n.get('password')!='true'), None)
             if username is not None:
@@ -111,7 +129,7 @@ def play(d,person,approve=None):
         elif phase=='library' and (item:=find(nodes,'field clock')) is not None:
             tap(d,item);phase='detail'
         elif phase=='detail' and (go:=find(nodes,'play','play from start')) is not None:
-            tap(d,go);phase='player'
+            mark('decoded-playback');tap(d,go);phase='player'
         else:
             # User may decline optional nearby-device and notification permissions.
             n=find(nodes,"don't allow",'don’t allow','do not allow','got it','continue')
@@ -121,13 +139,21 @@ def play(d,person,approve=None):
         if approve is not None:
             names=('manual login','sign in','quick connect','sign in with quick connect','use quick connect','connect','unable to connect')
             witnessed=sorted({s for n in nodes for s in label(n) if s in names})
+            if phase=='sign in':
+                texts={s for n in nodes if n.get('package')==PKG for s in label(n)}
+                if any(any(reason in s for reason in ('unable to reach','unable to connect','could not connect','unreachable')) for s in texts):
+                    mark('phone-server-unreachable')
+                elif app_editors(nodes):mark('phone-server-still-entry')
+                elif any(n.get('package')==PKG for n in nodes):mark('phone-server-no-signin-controls')
             print('Phone navigation:',json.dumps({'phase':phase,'controls':witnessed,'manual':manual,'editors':sum(n.get('class')=='android.widget.EditText' for n in nodes)}),flush=True)
         raise RuntimeError('Jellyfin did not reach decoded red: '+phase)
+    mark('player-pause')
     nodes=controls(d)
     if position(nodes,'exo_duration')!=420 or position(nodes)>=60: raise RuntimeError('unexpected phone clip or start')
     tap(d,button(nodes,'pause')); paused=controls(d); button(paused,'play'); before=position(paused)
     time.sleep(2); paused=controls(d)
     if position(paused)!=before: raise RuntimeError('phone did not pause')
+    mark('player-seek')
     slider=control(paused,'exo_progress'); l,t,r,b=map(int,re.findall(r'\d+',slider.get('bounds')))
     y=(t+b)//2
     d.shell('input','swipe',l+int((r-l)*max(.02,before/420)),y,l+int((r-l)*.36),y,500)
@@ -143,6 +169,8 @@ def play(d,person,approve=None):
     time.sleep(2.5); running=controls(d)
     if position(running)<after+2: raise RuntimeError('phone did not resume advancing')
     tap(d,button(running,'pause')); final=controls(d);button(final,'play');stopped=position(final)
+    d.review(PKG)
+    mark('player-stop')
     d.shell('input','keyevent',4)
     for _ in range(12):
         if colors(d)[1]<.1:break
@@ -152,7 +180,8 @@ def play(d,person,approve=None):
     return stopped
 
 
-def paired(env,scratch,apk):
+def paired(env,scratch,apk,*,mark=lambda _:None):
+    mark('paired-browser')
     sso=env.get('PW_JELLYFIN_MODE')=='sso'
     proc=sp.Popen(['node',HERE/('paired-sso.cjs' if sso else 'paired.cjs')],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
     def approve(code):
@@ -165,9 +194,15 @@ def paired(env,scratch,apk):
         person=None
         if not sso:
             f=Path(env['PW_SITE'])/'mobile-member'; person=json.loads(f.read_text());f.unlink()
+        mark('emulator-start')
         with device(env,scratch,apk,'jellyfin') as d:
-            stopped=play(d,person,approve if sso else None);del person
+            stopped=play(d,person,approve if sso else None,mark=mark);del person
+            mark('web-resume')
             out,_=proc.communicate(f'stopped:{stopped}\n',timeout=90)
-            if proc.returncode or json.loads(out).get('journey')!='jellyfin-stock-phone-to-web':raise RuntimeError('fresh browser resume failed')
+            if proc.returncode:
+                mark({71:'web-resume-identity',72:'web-resume-control',73:'web-resume-clock',
+                      74:'web-resume-decode',75:'web-resume-denial'}.get(proc.returncode,'web-resume'))
+                raise RuntimeError('fresh browser resume failed')
+            if json.loads(out).get('journey')!='jellyfin-stock-phone-to-web':raise RuntimeError('fresh browser resume failed')
             print(out.strip(),flush=True)
     finally:stop(proc)

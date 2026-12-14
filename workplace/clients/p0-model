@@ -1,0 +1,28 @@
+#!/usr/bin/python3 -IB
+"""Start stock Pi with an externally minted, account-specific Bedrock session."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+
+def environment(path, now):
+    data=json.loads(path.read_bytes())
+    if (set(data)!={'provider','region','expires','bearer'} or data['provider']!='amazon-bedrock'
+            or type(data['expires']) is not int or not now+15<data['expires']<=now+3600
+            or not re.fullmatch(r'[a-z]{2}-[a-z]+-[1-9]',data['region'])
+            or not re.fullmatch(r'ABSK[A-Za-z0-9+/=_-]{32,16384}',data['bearer'])):
+        raise ValueError('missing or invalid lease')
+    return {'AWS_BEARER_TOKEN_BEDROCK':data['bearer'],'AWS_REGION':data['region'],
+            'AWS_EC2_METADATA_DISABLED':'true'}
+
+
+if __name__=='__main__':
+    try:
+        settings=environment(Path('/etc/workplace-providers/bedrock.json'),int(time.time()))
+    except Exception:
+        raise SystemExit('no current model lease') from None
+    env={k:v for k,v in os.environ.items() if not k.startswith('AWS_')}
+    os.execve('/usr/local/bin/pi',['pi','--provider','amazon-bedrock',*sys.argv[1:]],{**env,**settings})

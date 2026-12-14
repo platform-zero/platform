@@ -2,12 +2,11 @@
 """Exercise a synthetic household ledger through the private Firefly browser route."""
 import argparse
 from pathlib import Path
-import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / 'seafile'))
-from vm import fixture
+sys.path.insert(0, str(HERE.parents[1]/'journey_core'))
+from scoped import auth_mode, run_web
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
@@ -18,8 +17,5 @@ if __name__ == '__main__':
     p.add_argument('image', type=Path)
     p.add_argument('scratch', type=Path)
     args = p.parse_args()
-    with fixture(args.image.resolve(strict=True), args.scratch.resolve(strict=True), 'firefly-direct' if args.direct else 'firefly-sso' if args.sso else 'firefly') as env:
-        env['PW_FINANCE_CONTROLS'] = '1' if args.sso else '0'
-        env['PW_FINANCE_MODE'] = 'direct' if args.direct else 'sso'
-        driver = 'importer.cjs' if args.importer else 'web.cjs'
-        subprocess.run(['node', HERE/driver], env=env, check=True, timeout=600 if args.importer else 420)
+    run_web(HERE,args,auth_mode(args),historical='firefly',
+            old_settings={'PW_FINANCE_CONTROLS':'0','PW_FINANCE_MODE':'sso'})

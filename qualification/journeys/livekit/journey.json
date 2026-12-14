@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "order": 22,
+  "entry": "via_element",
+  "fixture": "element",
+  "script": "web.cjs",
+  "seconds": 440,
+  "settings": {
+    "PW_LIVEKIT_MODE": "sso"
+  },
+  "scopedFixture": "livekit",
+  "direct": {
+    "fixture": "livekit-direct"
+  },
+  "clients": {
+    "web": {
+      "behavior": "peer-call",
+      "labels": ["matrix-rtc"],
+      "effects": ["enroll-device", "create-room", "media"],
+      "witnesses": ["both-directions", "remote-mute", "remote-leave", "room-denied", "sfu-denied"]
+    },
+    "stock-android": {
+      "behavior": "phone-call",
+      "labels": ["matrix-rtc"],
+      "effects": ["enroll-device", "create-room", "media"],
+      "witnesses": ["phone-media", "web-media", "remote-leave", "room-denied"],
+      "driver": "phone.py",
+      "apk": "element-hq_element-x-android-v26.10.0-app-fdroid-x86_64-release-signed.apk"
+    }
+  }
+}

@@ -3,8 +3,8 @@
 // from its OAuth redirect or token store is passed to the Web witnessing client.
 const assert=require('node:assert/strict');
 const {writeFileSync,readFileSync,unlinkSync}=require('node:fs'), {join}=require('node:path');
-const {connectPhoneTab,credential,issuerStep}=require('../seafile/browser.cjs');
-const app='https://social.p0.home.arpa', issuer='https://auth.p0.home.arpa';
+const {connectPhoneTab,credential,issuerStep,origin,issuer}=require('../../journey_core/browser.cjs');
+const app=origin('social');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 let step='tab';
 async function run(){

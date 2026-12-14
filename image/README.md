@@ -16,6 +16,8 @@ The [auth catalog](../graph/resources/fragments/guest-auth-catalog.json) pins ea
 
 Use the same build commands below with a schema-2 selection. Inspect `bundle/auth-plan.json` (also `/usr/share/p0/auth-plan.json` in the guest) for the mode, roots, expanded journeys, resolved fragments, selected manifest route labels and image capabilities. Module-owned adapters such as the CrowdSec socket console have their actual bindings in `units/` and `site-templates/caddy.json`. The plan is build provenance, not a runtime switch or qualification receipt. See the [composed direct](../qualification/journeys/crowdsec/stack-direct.json) and [composed SSO](../qualification/journeys/crowdsec/stack-sso.json) examples.
 
+For a separate, disposable **`datamancy.net` SSO build**, see [domain deployment](domain/README.md). It uses a second guest TLS frontend, operator-controlled DNS-01 enrollment and optional source-restricted HTTPS. It does not publish the normal private image or run client journeys.
+
 ## Build
 
 Run from the product checkout with Java 21, Gradle wrapper dependencies, `skopeo`, and the Debian QCOW2 assembly tools (`fakeroot`, `mksquashfs`, GRUB EFI tools, `sfdisk`, `mkfs.fat`, `mtools`, `qemu-img`). Supply the Debian base tar and local `caddy.oci` and `valkey.oci` archives. The [December 11 lock](../release/upstream-refresh-2026-12-11.json) is the canonical Debian upstream baseline; the compiler reads actual image identifiers from the supplied archives. It does not use the host Podman store. To prepare a base separately in a root-capable Debian build environment, use `image/build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT NEW_BASE_TAR`.

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "order": 19,
+  "entry": "gateway_only",
+  "fixture": "searxng",
+  "script": "web.cjs",
+  "seconds": 300,
+  "clients": {
+    "web": {
+      "behavior": "search-local",
+      "labels": ["websearch"],
+      "effects": ["query"],
+      "witnesses": ["ranked-corpus", "zero-results", "outsider-denied"]
+    }
+  }
+}

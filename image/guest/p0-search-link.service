@@ -1,0 +1,18 @@
+[Unit]
+Description=SearXNG private HTTPS link
+BindsTo=p0v3-vm-searxng.service
+After=p0v3-vm-searxng.service
+PartOf=p0v3-vm-searxng.service
+
+[Service]
+ExecCondition=/usr/bin/grep -Fxq "# P0 search: upstream-web-v2" /var/lib/p0/inputs/searxng-settings.yml
+ExecStart=/usr/libexec/p0/search-link
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+MemoryMax=96M
+TasksMax=64
+LimitCORE=0
+StandardOutput=null
+StandardError=null

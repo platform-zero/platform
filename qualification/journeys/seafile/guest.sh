@@ -4,19 +4,66 @@ set -Eeuo pipefail
 umask 077
 exec 3>/dev/ttyS1
 stty -F /dev/ttyS1 raw -echo
-trap 'echo "FAILED line $LINENO" >&3' ERR
+# Only the shared HA observer translates shell errors to bounded handoff
+# categories. Never put a pathname, command, or shell error text on its wire.
+ha_handoff=
+if [[ ${1:-} == homeassistant-sso && ${2:-} == shared-sso ]]; then ha_handoff=95; fi
+trap 'if [[ -n $ha_handoff ]]; then exit "$ha_handoff"; fi; echo "FAILED line $LINENO" >&3' ERR
 printf '\nP0-OBSERVER-STARTED\n' >&3
 site=/var/lib/p0
+if [[ $1 == qbt-terminal ]]; then
+    trap 'exit 100' ERR
+    [[ ${2:-} == shared-sso && ${P0_CASE_ROSTER:-} == qbt-terminal ]]
+    [[ $(/usr/libexec/p0/site-commission value "$site" qbt-terminal-case) == enrolled ]]
+    [[ $(/usr/libexec/p0/site-commission value "$site" qbt-fixture) == off ]]
+    grep -Fq '"v3/qbittorrent/r1":"application_sso"' /usr/share/p0/auth-plan.json
+    systemctl is-active -q p0-appliance.service
+    systemctl is-active -q p0v3-vm-qbittorrent-session.service
+    units=$(systemctl list-unit-files --no-legend --plain)
+    grep -Eq '^p0-appliance\.service[[:space:]]' <<< "$units"
+    if grep -Eq '^p0.*(qbt|qbittorrent).*peer\.' <<< "$units"; then exit 1; fi
+    for iface in /sys/class/net/*; do [[ ! -e $iface/device ]] || exit 101; done
+    trap 'exit 102' ERR
+    dir=$(mktemp -d /run/p0-terminal-qbt.XXXXXXXX); trap 'rm -rf -- "$dir"' EXIT
+    for kind in issuer mailbox; do
+        /usr/libexec/p0/owner-access "qbt-operator-$kind" "$dir/owner-$kind"
+        /usr/libexec/p0/owner-access "qbt-denied-$kind" "$dir/outsider-$kind"
+    done
+    owner=$(/usr/libexec/p0/site-commission value "$site" owner-login)
+    python3 -IB "$CREDENTIALS_DIRECTORY/p0-full-actor-check" "$site/inputs/identity-realm.json" "$dir" "${P0_FULL_CLAIMS:?}" "$owner" "${P0_FULL_ROLES:?}" || { code=$?; case $code in 80|81) exit "$code";; *) exit 102;; esac; }
+    cp "$site/inputs/"{identity,mail}-ca.pem "$dir/"
+    cp "$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt" "$dir/edge-ca.pem"
+    actual=$(find "$dir" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | paste -sd ,)
+    [[ $actual == "${P0_FULL_ITEMS:?}" ]]
+    python3 -IB "$CREDENTIALS_DIRECTORY/p0-qbt-native-guest" "$dir" sso terminal >&3 || exit $?
+    exit 0
+fi
 check_deadline=$((SECONDS+750))
 report_at=$((SECONDS+180))
 until systemctl is-active --quiet p0-appliance.service; do
     if ((SECONDS>=report_at)); then
         pending=$(systemctl list-jobs --no-legend --plain | awk '$2 ~ /^p0[-a-z0-9.]+$/ {print $2}' | head -12 | paste -sd ' ' -)
         printf 'P0-WAIT %s\n' "${pending:-no-jobs}" >&3
+        if [[ $1 == homeassistant-sso && ${2:-} != shared-sso ]]; then
+            # Report only known unit aliases and finite state labels, never journal lines.
+            for role in identity-realm-init identity-db-finalize keycloak caddy auth-gateway homeassistant; do
+                unit=p0v3-vm-$role.service
+                state=$(timeout 3 systemctl show -P SubState "$unit" 2>/dev/null || :)
+                case $state in dead|start-pre|start|start-post|running|exited|failed|auto-restart) ;; *) state=unknown;; esac
+                printf 'P0-HA-JOB %d %s %s\n' "$SECONDS" "$role" "$state" >&3
+            done
+        fi
         report_at=$((SECONDS+60))
     fi
     failed=$(systemctl --failed --no-legend --plain --no-pager | awk '/^p0/{print $1}')
     if [[ -n $failed ]]; then
+        if [[ $failed == *p0v3-vm-donetick-actors-init.service* ]]; then
+            # Never export commands, signup inputs, browser sessions or server output.
+            logs=$(timeout 4 journalctl -b -u p0v3-vm-donetick-actors-init.service --no-pager -o cat -n 60 || :)
+            for stage in guard ready signup login reply stop persist; do
+                if grep -Fq "enrollment stopped at stage $stage;" <<< "$logs"; then failed+=" diag-enrollment-$stage"; fi
+            done
+        fi
         if [[ $failed == *p0v3-vm-caddy.service* ]]; then
             logs=$(journalctl -b -u p0v3-vm-caddy.service --no-pager -o cat -n 100 || :)
             for category in 'unknown field' 'loading module' 'no such file' 'permission denied' 'address already in use' 'invalid configuration' 'certificate' 'timed out' 'connection refused' 'exec format' 'no space left'; do
@@ -133,6 +180,17 @@ until systemctl is-active --quiet p0-appliance.service; do
     sleep 2
 done
 suite=$1
+review_pair=no
+if [[ $suite == element-sso && ${2:-} != shared-sso ]] && grep -Fxq lane-review-roster /usr/share/p0/site-policy.list; then
+    [[ $(/usr/libexec/p0/site-commission value "$site" lane-review-roster) == enrolled ]]
+    review_pair=yes
+fi
+if [[ $suite == forgejo-sso || $review_pair == yes ]]; then
+    grep -Fxq forgejo-sso-roster /usr/share/p0/site-policy.list
+    grep -Fq '"v2/forgejo/r5":"application_sso"' /usr/share/p0/auth-plan.json
+    [[ $(/usr/libexec/p0/site-commission value "$site" forgejo-sso-roster) == enrolled && ! -e $site/volumes/forgejo-bootstrap/forgejo-people ]]
+    for setting in 'ENABLE_INTERNAL_SIGNIN = false' 'ACCOUNT_LINKING = disabled' 'USERNAME = userid'; do grep -Fxq "$setting" "$site/inputs/forgejo-runtime.ini"; done
+fi
 if [[ $suite == donetick-stock ]]; then suite=donetick-direct; fi
 if [[ $suite == element-sso ]]; then
     grep -Fq '"mode":"sso"' /usr/share/p0/auth-plan.json
@@ -147,11 +205,7 @@ case $suite in
         [[ $(/usr/libexec/p0/site-commission value "$site" prometheus-roster) == enrolled ]]
         systemctl is-active --quiet p0v3-vm-node-exporter.service;;
     seafile|ntfy|element|forgejo|prometheus|grafana|alertmanager) [[ $(/usr/libexec/p0/site-commission value "$site" "$suite-roster") == enrolled ]];;
-    forgejo-sso)
-        grep -Fxq forgejo-sso-roster /usr/share/p0/site-policy.list
-        grep -Fq '"v2/forgejo/r5":"application_sso"' /usr/share/p0/auth-plan.json
-        [[ $(/usr/libexec/p0/site-commission value "$site" forgejo-sso-roster) == enrolled && ! -e $site/volumes/forgejo-bootstrap/forgejo-people ]]
-        for setting in 'ENABLE_INTERNAL_SIGNIN = false' 'ACCOUNT_LINKING = disabled' 'USERNAME = userid'; do grep -Fxq "$setting" "$site/inputs/forgejo-runtime.ini"; done;;
+    forgejo-sso) :;;
     grafana-sso)
         grep -Fxq grafana-sso-roster /usr/share/p0/site-policy.list
         grep -Fq '"v3/grafana/r3":"application_sso"' /usr/share/p0/auth-plan.json
@@ -171,7 +225,7 @@ case $suite in
         grep -Fq '"mode":"direct"' /usr/share/p0/auth-plan.json
         grep -Fq '"v3/element/r2":"native"' /usr/share/p0/auth-plan.json
         [[ ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]]
-        ! grep -Eq 'upstream_oauth2|client_id: matrix-mas$|https://auth\.p0\.home\.arpa/' "$site/inputs/mas.yaml" || exit 1
+        ! grep -Eq 'upstream_oauth2|client_id: matrix-mas$|https://auth\.datamancy\.net/' "$site/inputs/mas.yaml" || exit 1
         grep -Fxq '  password_registration_enabled: false' "$site/inputs/mas.yaml";;
     crowdsec) [[ $(/usr/libexec/p0/site-commission value "$site" prometheus-roster) == enrolled ]]
         systemctl is-active --quiet p0v3-vm-guard-decisions.service;;
@@ -180,6 +234,12 @@ case $suite in
         grep -Fq '"v3/kopia/r1":"scoped_operator_sso"' /usr/share/p0/auth-plan.json
         systemctl is-active --quiet p0-kopia-op.service
         [[ -S /run/p0-kopia-op/operator.sock && ! -e /run/p0-kopia-custody ]];;
+    jellyfin-case-sso)
+        grep -Fq '"v3/jellyfin/r1":"application_sso"' /usr/share/p0/auth-plan.json
+        [[ $(/usr/libexec/p0/site-commission value "$site" media-case-actors) == enrolled ]]
+        image=$(awk -F '\t' '$1=="jellyfin.oci" {print $2}' /usr/share/p0/images.tsv)
+        [[ $image =~ ^[a-f0-9]{64}$ && $(podman inspect --format '{{.Image}}' p0v3-vm-jellyfin) == "$image" ]]
+        [[ -s $site/volumes/jellyfin-config/config/p0-media-links.json ]];;
     jellyfin-sso)
         grep -Fq '"v3/jellyfin/r1":"application_sso"' /usr/share/p0/auth-plan.json
         [[ $(/usr/libexec/p0/site-commission value "$site" media-sso-roster) == enrolled && $(podman inspect --format '{{.Image}}' p0v3-vm-jellyfin) == 53ce948c63c3fffab681fac9ff6bf24fb553264df1b0fc8c3a0418de747446f8 ]]
@@ -235,6 +295,7 @@ case $suite in
         fi;;
     donetick-sso) [[ $(/usr/libexec/p0/site-commission value "$site" chore-roster) == enrolled ]]
         case $(podman inspect --format '{{.Image}}' p0v3-vm-donetick) in
+            7e292545d35f3b80b2b8bc8cdfde4d2304b1b260e7b73aa7f6eb32f556f1edb2) [[ -c /dev/virtio-ports/net.datamancy.leaf ]];;
             b23a379c9f68f5684a85c97b643f9a7efd7d12b6a1d8fe8197ae336697cc48fc|78bee2dc23c79d1f70e1df0d8b510e34f67ae360d74c757ed96d86a4a9fd9629) ;;
             *) false;;
         esac
@@ -280,10 +341,52 @@ case $suite in
         grep -Fq '"homeassistant":"application_sso"' /usr/share/p0/auth-plan.json || exit 90
         grep -Fxq home-sso-roster /usr/share/p0/site-policy.list || exit 91
         [[ $(/usr/libexec/p0/site-commission value "$site" home-sso-roster) == enrolled ]] || exit 91
-        case $(podman inspect --format '{{.Image}}' p0v3-vm-homeassistant) in
-            180d77ee010a796a29e9b412b2e23b31efe5bc421f08b207dbc439856f4f15e5|ed7927c1a2eb387662c33f99233c8361d95c6d277526da5c1cbf1cf3ba0d9b69) ;;
-            *) exit 92;;
-        esac
+        expected_ha=$(awk -F '\t' '$1=="homeassistant.oci" {print $2; count++} END {if(count!=1) exit 1}' /usr/share/p0/images.tsv) || exit 106
+        [[ $expected_ha =~ ^[0-9a-f]{64}$ ]] || exit 106
+        ha_error=$(mktemp /run/p0-ha-inspect.XXXXXXXX) || exit 107
+        if ! actual_ha=$(podman container inspect --format '{{.Image}}' p0v3-vm-homeassistant 2>"$ha_error"); then
+            # Keep all Podman text in the guest; never include it in the receipt.
+            diagnostic=$(head -c 4096 -- "$ha_error") || diagnostic=
+            rm -f -- "$ha_error"
+            if ! systemctl is-active --quiet p0v3-vm-homeassistant.service; then
+                result=$(systemctl show -P Result p0v3-vm-homeassistant.service) || exit 110
+                status=$(systemctl show -P ExecMainStatus p0v3-vm-homeassistant.service) || exit 110
+                case $result:$status in
+                    oom-kill:*) exit 114;;
+                    signal:*|exit-code:137) exit 115;;
+                    exit-code:125) exit 120;;
+                    exit-code:126|exit-code:127) exit 121;;
+                    exit-code:*)
+                        # Classify bounded entries in-place; never expose a journal line or value.
+                        history=$(timeout 4 journalctl -b -u p0v3-vm-homeassistant.service -n 120 -o cat --no-pager 2>/dev/null | head -c 32768 || :)
+                        case ${history,,} in
+                            *'no space left on device'*) exit 122;;
+                            *'database is locked'*|*'disk i/o error'*) exit 123;;
+                            *'permissionerror:'*|*'permission denied'*) exit 124;;
+                            *'certificate verify failed'*|*'unable to get local issuer certificate'*) exit 125;;
+                            *'cannot allocate memory'*|*'out of memory'*) exit 126;;
+                            *'configuration is invalid'*|*'invalid config for'*) exit 127;;
+                            *) exit 116;;
+                        esac;;
+                    timeout:*) exit 117;;
+                    dependency:*) exit 118;;
+                    success:0) exit 119;;
+                    *) exit 110;;
+                esac
+            fi
+            case ${diagnostic,,} in
+                *'no such container'*|*'no container with name or id'*|*'no such object'*) exit 111;;
+                *'permission denied'*|*'operation not permitted'*) exit 112;;
+                *'out of memory'*|*'cannot allocate memory'*|*'resource temporarily unavailable'*) exit 113;;
+                *) exit 107;;
+            esac
+        fi
+        rm -f -- "$ha_error"
+        # Podman may serialize an image ID as a digest or bare hex. Compare
+        # the immutable ID to the compiler-verified archive, never a tag.
+        actual_ha=${actual_ha#sha256:}
+        [[ $actual_ha =~ ^[0-9a-f]{64}$ ]] || exit 108
+        [[ $actual_ha == "$expected_ha" ]] || exit 109
         grep -Fxq '  auth_providers: []' "$site/volumes/homeassistant-config/configuration.yaml" || exit 93;;
     homeassistant-direct)
         grep -Fq '"home-native":"native"' /usr/share/p0/auth-plan.json
@@ -291,6 +394,7 @@ case $suite in
     homeassistant) [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == private-delivery ]];;
     *) exit 1;;
 esac
+if [[ -n $ha_handoff ]]; then ha_handoff=96; fi
 # Only the MAC assigned by vm.py, on QEMU's restricted user network. No default route.
 for addr in /sys/class/net/*/address; do
     if [[ $(<"$addr") == 52:54:00:70:00:01 ]]; then nic=${addr%/address}; nic=${nic##*/}; break; fi
@@ -313,6 +417,8 @@ if [[ $variant != original ]]; then
             [[ $(/usr/libexec/p0/site-commission value "$site" disjoint-files-actors) == enrolled ]];;
         jupyter-notebook-sso:hub-notebook)
             [[ $(/usr/libexec/p0/site-commission value "$site" home-case-actors) == enrolled ]];;
+        jellyfin-case-sso:media-web|jellyfin-case-sso:media-phone)
+            [[ $(/usr/libexec/p0/site-commission value "$site" media-case-actors) == enrolled ]];;
         homeassistant-sso:home-web|homeassistant-sso:home-phone)
             [[ $(/usr/libexec/p0/site-commission value "$site" home-case-actors) == enrolled ]];;
         donetick-sso:chore-circle-lead)
@@ -330,7 +436,18 @@ if [[ $variant != original ]]; then
         grafana-sso:dash-excluded) :;; *) exit 1;;
     esac
 fi
-if [[ $shared == no || ! -e /run/p0-full-sso-network ]]; then
+managed_direct=no
+if [[ -c /dev/virtio-ports/net.datamancy.leaf ]]; then
+    if [[ $shared == yes ]]; then
+        # The public edge assigned this restricted NIC before client handoff.
+        busybox ip addr show dev "$nic" | grep -Fq 'inet 10.0.2.15/24 '
+    else
+        test "$1" = donetick-stock
+        python3 -IB -c 'import json; from pathlib import Path; assert json.loads(Path("/usr/share/p0/domain.json").read_text())["profile"] == "datamancy-direct-v1"'
+        # domain-link owns this interface and exposes only the verified TLS frontend.
+        managed_direct=yes
+    fi
+elif [[ $shared == no || ! -e /run/p0-full-sso-network ]]; then
     busybox ip addr add 10.0.2.15/24 dev "$nic"
 else
     busybox ip addr show dev "$nic" | grep -Fq 'inet 10.0.2.15/24 '
@@ -353,7 +470,7 @@ if [[ $suite == donetick-direct ]]; then
     [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == off ]]
     [[ ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]]
     grep -Fq '"mode":"direct"' /usr/share/p0/auth-plan.json
-    proxy donetick-web caddy 443
+    if [[ $managed_direct == no ]]; then proxy donetick-web caddy 443; fi
 elif [[ ( $suite == sogo || $suite == localmail || $suite == localmail-direct ) ]] && grep -Fqs '"mode":"direct"' /usr/share/p0/auth-plan.json; then
     [[ ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]]
     proxy sogo-web caddy 443
@@ -372,6 +489,19 @@ elif [[ $suite == firefly-direct ]]; then proxy firefly-web caddy 443
 elif [[ $suite == erpnext-direct ]]; then proxy erp-web caddy 443
 elif [[ $suite == element-direct ]]; then proxy element-web caddy 443
 else proxy identity-web caddy 443; fi
+if [[ ( $suite == searxng || $suite == planka-sso ) && $shared == no && -f ${CREDENTIALS_DIRECTORY:?}/p0-workplace-peer ]]; then
+    # Disposable sibling VM only. No TAP, LAN uplink, default route or mail forwarding.
+    grep -Fxq link-v1 "$CREDENTIALS_DIRECTORY/p0-workplace-peer"
+    peer=
+    for addr in /sys/class/net/*/address; do
+        if [[ $(<"$addr") == 52:54:00:50:00:03 ]]; then peer=${addr%/address}; peer=${peer##*/}; break; fi
+    done
+    busybox ip link set "${peer:?missing private peer NIC}" up
+    busybox ip addr add 10.77.0.1/30 dev "$peer"
+    peer_edge=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy)
+    [[ $peer_edge =~ ^10\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    systemd-run --quiet --unit=pw-workplace-edge /usr/bin/systemd-socket-activate -l 10.77.0.1:443 /usr/lib/systemd/systemd-socket-proxyd "$peer_edge:443"
+fi
 case $suite in homeassistant-direct|grafana-direct|forgejo|forgejo-direct|sogo|localmail|localmail-direct|wiki-direct|jellyfin|jellyfin-direct|jupyterhub-direct|planka|mastodon|mastodon-direct|seafile-direct|onlyoffice-direct|donetick-direct|element-direct|erpnext-direct|firefly-direct) mail=no;; *) mail=yes;; esac
 if [[ $mail == yes ]]; then proxy identity-mail mail 2993; fi
 if [[ $shared == yes ]]; then : > /run/p0-full-sso-network; fi
@@ -386,7 +516,38 @@ seed_jellyfin_media() {
         -vf "drawbox=w=iw:h=ih:color=blue:t=fill:enable='between(t,90,255)'" \
         -c:v libx264 -preset ultrafast -g 10 -pix_fmt yuv420p -c:a aac -movflags +faststart '/media/field-clips/Field Clock.mp4'
 }
-if [[ $suite == jellyfin || $suite == jellyfin-direct || $suite == jellyfin-sso ]]; then
+if [[ $suite == jellyfin-case-sso ]]; then
+    cast=${variant#media-}
+    [[ $cast == web || $cast == phone ]]
+    for pair in reader:viewer outsider:visitor nonmember:excluded; do
+        role=${pair#*:}; login=$(/usr/libexec/p0/site-commission value "$site" "media-$cast-$role")
+        for kind in issuer mailbox; do
+            f=$site/site-render/slots/media-$cast-$role-$kind
+            [[ -f $f && ! -L $f && $(stat -c '%u:%g:%a:%h:%s' "$f") == 0:0:400:1:32 ]]
+            who=$login; [[ $kind != mailbox ]] || who+=@p0.home.arpa
+            { printf 'login=%s\ninitial-password=' "$who"; od -An -v -tx1 "$f" | tr -d '[:space:]'; echo; } > "$dir/${pair%:*}-$kind"
+        done
+    done
+    python3 -IB - "$site" "$cast" > "$dir/media-subjects" <<'PY'
+import json,pathlib,sys,uuid
+s=pathlib.Path(sys.argv[1]); cast=sys.argv[2]; assert cast in ('web','phone')
+realm=json.loads((s/'inputs/identity-realm.json').read_bytes())['users']
+subjects=json.loads((s/'inputs/jellyfin-oidc-subjects.json').read_bytes())
+links=json.loads((s/'volumes/jellyfin-config/config/p0-media-links.json').read_bytes())
+expected_roles={'owner',*(f'{c}-{r}' for c in ('web','phone') for r in ('viewer','visitor'))}
+assert set(subjects)==expected_roles and set(subjects.values())==set(links)
+assert len({uuid.UUID(i) for i in links.values()})==len(links)==5
+out={}
+for role in ('viewer','visitor','excluded'):
+    u,=[u for u in realm if u['username']==f'media{cast}{role}' and u['groups']==[]]; sub=str(uuid.UUID(u['id']))
+    out[role]=sub
+    if role=='excluded': assert sub not in links
+    else:
+        assert subjects[f'{cast}-{role}']==sub
+        out[role+'Native']=str(uuid.UUID(links[sub]))
+print(json.dumps(out))
+PY
+elif [[ $suite == jellyfin || $suite == jellyfin-direct || $suite == jellyfin-sso ]]; then
     if [[ $suite == jellyfin-sso ]]; then
         /usr/libexec/p0/owner-access keycloak "$dir/owner-issuer"
         /usr/libexec/p0/owner-access mail "$dir/owner-mailbox"
@@ -483,6 +644,21 @@ elif [[ $suite == localmail* ]]; then
         local ip
         ip=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-mail-data"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
         python3 -IB "$CREDENTIALS_DIRECTORY/p0-mail-envelope-test" "$ip" "$site/inputs/mail-ca.pem" "$envelope" "${envelope_args[@]}" > "$dir/envelope-result"
+        if [[ $suite == localmail-sso && $shared == no && -f $CREDENTIALS_DIRECTORY/p0-native-delivery ]]; then
+            # Separate opt-in scoped diagnostic only. The envelope control still never issues DATA.
+            (
+                local private_mail
+                private_mail=$(mktemp -d /run/p0-native-mail.XXXXXXXX)
+                trap 'rm -rf "$private_mail"' EXIT
+                /usr/libexec/p0/owner-access localmail-bob "$private_mail/reader"
+                /usr/libexec/p0/owner-access localmail-outsider "$private_mail/visitor"
+                local phase
+                phase=$(python3 -IB "$CREDENTIALS_DIRECTORY/p0-native-delivery" "$ip" "$site/inputs/mail-ca.pem" "$envelope" "$private_mail" 2>&1 >> "$dir/envelope-result") || {
+                    [[ $phase =~ ^(input|baseline|submit|receipt|queued|unread|exclusion)-[a-z]{1,20}-[0-9]{1,4}$ ]] || phase=unknown
+                    echo "FAILED p0-mail-$phase" >&3; exit 1
+                }
+            )
+        fi
         if [[ $suite == localmail-sso ]]; then rm -f -- "$envelope"; fi
     }
 elif [[ $suite == sogo-sso ]]; then
@@ -500,17 +676,7 @@ elif [[ $suite == sogo-sso ]]; then
 elif [[ $suite == sogo ]]; then
     for role in owner outsider; do /usr/libexec/p0/owner-access "sogo-$role" "$dir/$role-native"; done
     cp "$site/inputs/sogo-ca.pem" "$dir/"
-elif [[ $suite == forgejo-sso ]]; then
-    for actor in owner:fjowner reader:fjcollab outsider:fjvisitor nonmember:fjexcluded; do
-        for kind in issuer mailbox; do /usr/libexec/p0/owner-access "forgejo-${actor#*:}-$kind" "$dir/${actor%:*}-$kind"; done
-    done
-    python3 -IB - "$site/inputs/identity-realm.json" > "$dir/forgejo-subs" <<'PY'
-import json,sys,uuid
-users=json.load(open(sys.argv[1]))['users']; result={}
-for who in ('fjowner','fjcollab','fjvisitor','fjexcluded'):
-    u,=[u for u in users if u['username']==who]; assert u['groups']==([] if who=='fjexcluded' else ['/developers']); result[who]=str(uuid.UUID(u['id']))
-assert len(set(result.values()))==4; print(json.dumps(result))
-PY
+elif [[ $suite == forgejo-sso ]]; then : # Shared Forgejo handoff below.
 elif [[ $suite == forgejo || $suite == forgejo-direct ]]; then
     for role in owner collaborator nonmember; do
         /usr/libexec/p0/owner-access "forgejo-$role-initial" "$dir/$role-initial"
@@ -563,7 +729,7 @@ else:
         assert suite == 'erpnext-sso'
         site = root.parent.parent
         links = json.loads((root.parent/'erp-config/p0-desk-links.json').read_bytes())
-        assert links['issuer'] == 'https://auth.p0.home.arpa/realms/p0v3'
+        assert links['issuer'] == 'https://auth.datamancy.net/realms/p0v3'
         actors = json.loads((site/'inputs/identity-realm.json').read_bytes())['users']
         roster = {u['username']:str(uuid.UUID(u['id'])) for u in actors}
         admitted = {roster[owner]:expected, roster['deskwriter']:'deskwriter@p0.home.arpa', roster['deskvisitor']:'deskvisitor@p0.home.arpa'}
@@ -620,6 +786,15 @@ PY
         hash=$(sha256sum "$site/commission.policy" | cut -c1-64)
         /usr/libexec/p0/grafana-people first-use "$hash" > "$dir/.people"
         mapfile -t people < "$dir/.people"; rm "$dir/.people"; [[ ${#people[@]} == 10 ]]
+        if [[ $suite == grafana-direct && $shared == no && -f $CREDENTIALS_DIRECTORY/p0-dashboard-grants ]]; then
+            python3 -IB "$CREDENTIALS_DIRECTORY/p0-dashboard-grants" > "$dir/dashboard-grants" || {
+                case $? in
+                    21) phase=read;; 22) phase=issue;; 23) phase=retire;;
+                    24) phase=inspect;; 25) phase=io;; *) phase=validation;;
+                esac
+                echo "FAILED p0-dashboard-$phase" >&3; exit 1
+            }
+        fi
     fi
     for i in 0 1; do
         if [[ $i == 0 ]]; then role=maintainer; actor=owner; else role=viewer; actor=reader; fi
@@ -690,6 +865,18 @@ elif [[ $suite == firefly ]]; then
     cp "$site/inputs/finance-ingress-ca.pem" "$dir/"
     for kind in issuer mailbox; do /usr/libexec/p0/owner-access "finance-peer-$kind" "$dir/outsider-$kind"; done
 elif [[ $suite == searxng ]]; then
+    if [[ $shared == no && -f $CREDENTIALS_DIRECTORY/p0-search-grants ]]; then
+        if [[ -f $CREDENTIALS_DIRECTORY/p0-workplace-peer ]]; then
+            [[ -c /dev/virtio-ports/net.p0.search-grants ]]
+            paired_search=yes
+        else
+            phase=$(python3 -IB "$CREDENTIALS_DIRECTORY/p0-search-grants" 2>&1 > "$dir/search-grants") || {
+                case $phase in registration|exchange|lifetime|identity|expiry|audience|membership|tls|io|schema|validation) ;;
+                    *) phase=unknown;; esac
+                echo "FAILED p0-search-grants-$phase" >&3; exit 1
+            }
+        fi
+    fi
     for kind in issuer mailbox; do
         /usr/libexec/p0/owner-access "search-reader-$kind" "$dir/reader-$kind"
         /usr/libexec/p0/owner-access "search-excluded-$kind" "$dir/outsider-$kind"
@@ -708,6 +895,7 @@ elif [[ $suite == homeassistant-direct ]]; then
     # The stock onboarding flow creates the first owner and native resident on this fresh site.
     systemctl is-active --quiet p0v3-vm-homeassistant.service
 elif [[ $suite == homeassistant-sso ]]; then
+    if [[ -n $ha_handoff ]]; then ha_handoff=97; fi
     cast=original
     case $variant in
         home-web|home-phone) cast=${variant#home-}; pairs=("owner:$cast-observer" "reader:$cast-resident" "outsider:$cast-excluded");;
@@ -727,16 +915,27 @@ elif [[ $suite == homeassistant-sso ]]; then
         done
     done
     # Export public IDs only; the browser must identify these exact native users after sign-in.
-    python3 -IB - "$site" "$cast" > "$dir/home-ids" <<'PY' || exit 94
+    ha_ids_failed() {
+        if [[ $shared == no ]]; then printf 'FAILED p0-home-ids\n' >&3; fi
+        exit 94
+    }
+    python3 -IB - "$site" "$cast" > "$dir/home-ids" <<'PY' || ha_ids_failed
 import hashlib,json,pathlib,re,sys,uuid
 s=pathlib.Path(sys.argv[1]); users=json.loads((s/'inputs/identity-realm.json').read_bytes())['users']; auth=json.loads((s/'volumes/homeassistant-config/.storage/auth').read_bytes())['data']; out={}
 cast=sys.argv[2]; assert cast in ('original','web','phone')
+# Select the expected issuer from the immutable image profile, not the credential being checked.
+domain=pathlib.Path('/usr/share/p0/domain.json')
+issuer='https://auth.p0.home.arpa/realms/p0v3'
+if domain.exists():
+    profile=json.loads(domain.read_bytes())
+    assert profile['profile']=='datamancy-sso-v1' and profile['issuer']=='https://auth.datamancy.net/realms/p0v3'
+    issuer=profile['issuer']
 roles = [('labowner','owner','House owner','system-admin'),('homeresident','reader','House resident','system-users'),('homeexcluded','outsider',None,None)] if cast=='original' else [
     (f'home{cast}observer','owner',f'House {cast} observer','system-users'),
     (f'home{cast}resident','reader',f'House {cast} resident','system-users'),
     (f'home{cast}excluded','outsider',None,None)]
 for name,role,title,group in roles:
-    u,=[v for v in users if v['username']==name]; sub=str(uuid.UUID(u['id'])); key=hashlib.sha256(('https://auth.p0.home.arpa/realms/p0v3.'+sub).encode()).hexdigest(); out[role]={'sub':sub}
+    u,=[v for v in users if v['username']==name]; sub=str(uuid.UUID(u['id'])); key=hashlib.sha256(f'{issuer}.{sub}'.encode('ascii')).hexdigest(); out[role]={'sub':sub}
     matches=[v for v in auth['credentials'] if v['auth_provider_type']=='auth_oidc' and v['auth_provider_id']=='default' and v['data']=={'sub':key}]
     if title is None:
         assert not matches; continue
@@ -794,15 +993,37 @@ done
 cp "$site/inputs/seafile-ca.pem" "$dir/"
 if [[ $suite == onlyoffice || $suite == onlyoffice-direct || $suite == onlyoffice-sso ]]; then cp "$site/inputs/onlyoffice-office-ca.pem" "$dir/"; fi
 fi
+if [[ -n $ha_handoff ]]; then ha_handoff=98; fi
+if [[ $suite == forgejo-sso || $review_pair == yes ]]; then
+    prefix=''
+    if [[ $review_pair == yes ]]; then prefix=fj-; fi
+    for actor in owner:fjowner reader:fjcollab outsider:fjvisitor nonmember:fjexcluded; do
+        for kind in issuer mailbox; do /usr/libexec/p0/owner-access "forgejo-${actor#*:}-$kind" "$dir/$prefix${actor%:*}-$kind"; done
+    done
+    python3 -IB - "$site/inputs/identity-realm.json" > "$dir/forgejo-subs" <<'PY'
+import json,sys,uuid
+users=json.load(open(sys.argv[1]))['users']; result={}
+for who in ('fjowner','fjcollab','fjvisitor','fjexcluded'):
+    u,=[u for u in users if u['username']==who]; assert u['groups']==([] if who=='fjexcluded' else ['/developers']); result[who]=str(uuid.UUID(u['id']))
+assert len(set(result.values()))==4; print(json.dumps(result))
+PY
+fi
 if [[ $mail == yes ]]; then cp "$site"/inputs/{identity,mail}-ca.pem "$dir/"; fi
 if [[ $1 == donetick-stock ]]; then
-    # Observe the application's actual serving origin. Never rewrite ingress or import a CA.
+    # Observe the serving origin and this commissioned disk's identity. Never import a CA.
     awk '$1=="public_host:" && NF==2 {print $2; count++} END {if(count!=1) exit 1}' "$site/inputs/donetick-selfhosted.yaml" > "$dir/chore-origin"
+    site_id=$(<"$site/site-id")
+    [[ $site_id =~ ^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$ ]]
+    printf '%s\n' "$site_id" > "$dir/chore-site-id"
 else cp "$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt" "$dir/edge-ca.pem"; fi
 if [[ $shared == yes ]]; then
     # Reserve the entire immutable roster before fixture-side actions or any ITEM.
     owner=$(/usr/libexec/p0/site-commission value "$site" owner-login)
-    if python3 -IB "$CREDENTIALS_DIRECTORY/p0-full-actor-check" "$site/inputs/identity-realm.json" "$dir" "${P0_FULL_CLAIMS:?}" "$owner" "${P0_FULL_ROLES:?}"; then :; else exit $?; fi
+    if python3 -IB "$CREDENTIALS_DIRECTORY/p0-full-actor-check" "$site/inputs/identity-realm.json" "$dir" "${P0_FULL_CLAIMS:?}" "$owner" "${P0_FULL_ROLES:?}"; then :; else
+        result=$?
+        if [[ -n $ha_handoff && $result == 1 ]]; then exit 98; fi
+        exit "$result"
+    fi
 fi
 case $suite in jellyfin|jellyfin-direct|jellyfin-sso) seed_jellyfin_media;; localmail*) check_envelope;; esac
 if [[ $suite == grafana && ${2:-} == metrics ]]; then
@@ -851,8 +1072,32 @@ if [[ $shared == yes ]]; then
      [[ ${files[*]} == "${P0_FULL_ITEMS:?}" ]]
      for f in "${files[@]}"; do [[ -f $f && ! -L $f ]]; done)
 fi
+if [[ -n $ha_handoff ]]; then ha_handoff=99; fi
 for file in "$dir"/*; do printf 'ITEM %s ' "${file##*/}" >&3; base64 -w0 "$file" >&3; echo >&3; done
+if [[ $suite == planka-sso && $shared == yes ]]; then board_since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ); fi
 echo READY >&3
+if [[ ${paired_search:-no} == yes && $suite == searxng && $shared == no ]]; then
+    python3 -IB "$CREDENTIALS_DIRECTORY/p0-search-grants" --paired </dev/null >/dev/null 2>&1 3>&-
+fi
+ha_handoff=
+if [[ $suite == planka-sso && $shared == yes ]]; then
+    # FD 3 is deliberately write-only. Read the single host ACK using a
+    # dedicated read descriptor, as the terminal qBittorrent guest does.
+    IFS= read -r -t 640 finished </dev/ttyS1
+    [[ $finished == done ]]
+    # Only the first fixed refusal category can cross the wire. No log line,
+    # user identity, callback query, or issuer response is exported.
+    board_result=$(timeout 5 podman logs --since "$board_since" --tail 80 p0v3-vm-planka 2>&1 | awk '
+        /^BOARD-OIDC callback (authority|cookie|state|transaction|code)$/ {if (!first) first="callback-" $3}
+        /^BOARD-OIDC issuer [A-Za-z0-9_-]+$/ {if (!first) first="issuer"}
+        /^BOARD-OIDC (binding-query [A-Za-z0-9_-]+|callback unbound-subject)$/ {if (!first) first="binding"}
+        /^BOARD-OIDC (account-read [A-Za-z0-9_-]+|callback native-account)$/ {if (!first) first="account"}
+        /^BOARD-OIDC native-session [A-Za-z0-9_-]+$/ {if (!first) first="session"}
+        /^BOARD-OIDC (native-notice [A-Za-z0-9_-]+|callback native-notice)$/ {if (!first) first="notice"}
+        END {if (first) print first}' || :)
+    if [[ -n $board_result ]]; then printf 'BOARD-SETUP %s\n' "$board_result" >&3; fi
+    exit 0
+fi
 if [[ $suite == onlyoffice-* && ${2:-} == trace ]]; then
     # Keep native server output inside the disposable guest. In particular,
     # errors can include signed download URLs and must never be copied out.
@@ -949,8 +1194,13 @@ rescue StandardError => e
   puts 'SOCIAL-ERROR native-feed ' + (parts + kinds).join(' ')
 end
 RB
+fi
+if [[ $suite == mastodon-* && ${2:-} == trace && $shared == no ]]; then
     for ((i=0;i<90;i++)); do
         info=$(podman logs --tail 100 p0v3-vm-mastodon 2>&1 || :)
+        if [[ $suite == mastodon-sso ]] && ! grep -Eiq '500 Internal|status.{0,4}500' <<< "$info"; then
+            sleep 2; continue
+        fi
         bridge=$(podman logs --tail 100 p0v3-vm-mastodon-redis-bridge 2>&1 || :)
         causes=$(grep -E '^BRIDGE-DIAG (type|errno|reason|verb) [A-Za-z0-9 -]{1,72}$' <<< "$bridge" | tail -5 | paste -sd ' ' - || :)
         if grep -Eiq 'NoMethodError|NameError|ArgumentError|TypeError|LoadError|Redis(Client|::)|PG::|500 Internal|unknown command|ConnectionError|RuntimeError|status.{0,4}500' <<< "$info"; then
@@ -971,7 +1221,7 @@ if [[ $suite == kopia-sso ]]; then
     printf 'KOPIA-VERIFIED %s %s\n' "$receipt" "$pin" >&3
     exit 0
 fi
-if [[ $1 == forgejo-sso ]]; then
+if [[ $1 == forgejo-sso || $review_pair == yes ]]; then
     # Forgejo alone may create/update the user. Read only the commissioned sub's
     # native ID and last-login counter; the source config contains a secret and is never read.
     sub=$(python3 -IB -c 'import json,sys,uuid; print(uuid.UUID(json.load(open(sys.argv[1]))["fjcollab"]))' "$dir/forgejo-subs")
@@ -986,12 +1236,13 @@ if [[ $1 == forgejo-sso ]]; then
             if [[ -z $first_id && $login_at != 0 ]]; then first_id=$id; first_login=$login_at
             elif [[ -n $first_id ]]; then
                 [[ $first_id == "$id" ]]
-                if (( login_at > first_login )); then printf 'FORGEJO-RETURNED %s\n' "$id" >&3; exit 0; fi
+                if (( login_at > first_login )); then printf 'FORGEJO-RETURNED %s\n' "$id" >&3; break; fi
             fi
         fi
         sleep 2
     done
-    exit 1
+    (( i < 300 )) || exit 1
+    if [[ $review_pair == no ]]; then exit 0; fi
 fi
 if [[ $1 == element-sso ]]; then
     # Read-only witness on the isolated local socket. MAS, not this fixture, must create the link.

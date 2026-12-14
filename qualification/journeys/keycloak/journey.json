@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "order": 11,
+  "entry": "issuer",
+  "fixture": "prometheus",
+  "script": "web.cjs",
+  "seconds": 340,
+  "settings": {
+    "PW_ISSUER_GENERATED": "1"
+  },
+  "idle": {
+    "behavior": "return-after-idle",
+    "driver": "idle.cjs",
+    "seconds": 1300,
+    "waitSeconds": 1030,
+    "labels": ["auth"],
+    "effects": ["enroll", "login", "idle-expiry", "logout"],
+    "witnesses": ["issuer-session-before-idle", "password-totp", "same-subject", "no-reenrollment"]
+  },
+  "clients": {
+    "web": {
+      "behavior": "return-to-consumer",
+      "labels": ["prometheus"],
+      "effects": ["enroll", "login", "logout"],
+      "witnesses": ["same-subject", "password-totp", "warm-callback", "consumer-query", "outsider-403", "issuer-reprompt"]
+    }
+  }
+}

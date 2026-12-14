@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "order": 1,
+  "entry": "gateway_plus_subject_bound_oidc",
+  "fixture": "donetick-sso",
+  "script": "web.cjs",
+  "seconds": 420,
+  "args": ["--sso"],
+  "direct": {
+    "fixture": "donetick-direct",
+    "args": ["--direct"],
+    "labels": ["donetick-native"]
+  },
+  "clients": {
+    "web": {
+      "behavior": "complete-task",
+      "labels": ["donetick"],
+      "effects": ["invite", "assign", "complete"],
+      "ssoOnly": ["password-403", "separate-logout"],
+      "witnesses": ["member-attribution", "next-due", "visitor-404", "password-403", "separate-logout"]
+    }
+  },
+  "directPhone": {
+    "behavior": "phone-complete",
+    "fixture": "donetick-stock",
+    "driver": "paired.py",
+    "effects": ["pair-device", "complete"],
+    "witnesses": ["signed-phone-action", "web-attribution", "next-due", "visitor-detail-404", "visitor-edit-404"]
+  },
+  "repeat": {
+    "setup": "complete-once",
+    "effect": "fixture-write",
+    "read": "read-assignment",
+    "witnesses": ["exact-title", "assignee", "daily-due"]
+  }
+}
