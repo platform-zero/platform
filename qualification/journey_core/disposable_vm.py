@@ -36,6 +36,7 @@ DIRECT_IMAGES = frozenset({
 # Explicit private diagnostics only. Neither this list nor DIRECT_IMAGES is
 # authorization to publish a gateway or select a production release.
 PRIVATE_SSO_IMAGES = frozenset({
+    '4e0fe26ef5462a1e3b7be9e094e58372295f296af1ddc7c483683eb438bb54cc',  # reviewed OWNER1 Developer + Editor rehearsal only
     '65a8134d1ebef6082af6a9e89a9f1bd2ba1d771bcefc90a574797bdf3b05ae43',
     '6cce2431dd07fd72d4bb07bfc0bfdac0bf0f11f1d380059ed40f4765854d9b8e',  # PostgreSQL, Recorder admission, p0_corpus, atomic importer
     '6d64414e26d280aef3f1dcdefea9c3c4fbfd8227c571def263a3888f15d0ec80',  # private dual-profile rehearsal, 722 embedded members reviewed

@@ -59,6 +59,21 @@ operator-only routes and services, including no qBittorrent test peer. These
 are remaining implementation and acceptance checks, not proof that the
 current bundle can commission production.
 
+### Check application grants separately from issuer login
+
+The reviewed `OWNER1` projection preserves the original human's `/operators` and `/users` memberships. It does **not** assign every application role to that account. In the inspected `640c9d0a…` package:
+
+- Forgejo's OIDC source requires `developers` (`GuestForgejoAuth.kt`). The separately initialized local `p0v3-bootstrap` administrator is not an issuer membership or a substitute for owner SSO.
+- Private Grafana requires `grafana-editors` or `grafana-viewers` with strict role mapping (`GuestGrafanaAuth.kt`). Access to the private network alone does not supply either grant.
+
+On 17 December 2026 `owner-trial9` confirmed both denials on a new synthetic `OWNER1` installation of `6d64414e…`. All 16 pre-login checks passed. After private verification, password change, sign-out and fresh TOTP login, Chromium completed S256 OIDC callbacks with the same issuer session and no further password submissions. Grafana returned 401 for `/api/user` and issued no `grafana_session`. Forgejo showed “Account is suspended” and redirected settings to login. Both routes were witnessed over TLS. Shutdown, disk inventory and telemetry passed. Private result SHA-256: `e6c68e0535bfc9ffce40db098e37ffade8ddb50d95643ea5579944033d31da16`.
+
+The operator subsequently approved Forgejo Developer and Grafana Editor for new `OWNER1` installations. Package `d81f61d9f2c7f6a955b85ac790934e74668d0f0e2d7330d1df754fff4375c16c` changes only the operator realm and its projection manifest among the 722 package entries. The guest checker also changed to pin the revised projection and require exactly the two additional memberships. The lab roster did not change.
+
+On 17 December 2026 `owner-trial11` verified private rehearsal image `4e0fe26ef5462a1e3b7be9e094e58372295f296af1ddc7c483683eb438bb54cc`. All 16 pre-login checks passed, including the exact four Keycloak groups. After enrollment, sign-out and fresh password/TOTP login, Chromium used the same issuer subject for both apps. Grafana reported one organization role, `Editor`, and no server administration. Forgejo showed the original subject in settings, opened the repository creation form without submitting it, and denied `/admin`. The test required an explicit completion marker after sign-out; do not count trial 10, whose diagnostic exit code could wrap to zero. Clean disk and telemetry checks passed. Result SHA-256: `3b86f45a1049c784ea03739b9efa265566f564c222218fe6e1edc87cd6c26d6d`.
+
+This does not update existing accounts or qualify the revised image. Earlier image replay, notebook restoration and 32/32 private results remain evidence for the previous bytes only.
+
 ## Rollback
 
 1. Withdraw the new ingress first: close existing relay connections, stop the production listener, and remove only newly created forwarding/firewall rules (restore saved definitions if an approved rule was changed). Do not remove unrelated 443 rules. Check the public socket is no longer reachable from the independent verifier.

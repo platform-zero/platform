@@ -5,6 +5,18 @@ import kotlinx.serialization.json.*
 /** Deliberately separate from the lab override chain. A caller must review
  *  and pin a complete emitted map before it can be selected at first use. */
 internal object GuestOperatorSiteInputs {
+    // Only the fresh OWNER1 projection gets these memberships. Never mutate the
+    // common owner, the disposable roster, or an already commissioned realm.
+    internal fun applicationGrants(owner: JsonObject, groups: JsonArray): JsonObject {
+        val original = listOf("/operators", "/users")
+        require(owner["groups"] == JsonArray(original.map(::JsonPrimitive)))
+        val approved = original + listOf("/developers", "/${GuestGrafanaAuth.editors}")
+        for (path in approved) {
+            require(groups.count { it.jsonObject["name"] == JsonPrimitive(path.drop(1)) } == 1)
+        }
+        return JsonObject(owner + ("groups" to JsonArray(approved.map(::JsonPrimitive))))
+    }
+
     private fun operatorSearch(settings: String): String {
         val marker = "  instance_name: Platform Zero private search fixture\n"
         require(settings.split(marker).size == 2 && "    engine: p0_corpus\n" in settings)
@@ -22,6 +34,7 @@ internal object GuestOperatorSiteInputs {
         require(full.getValue("clients").jsonArray.size==19 &&
             full.getValue("users").jsonArray.filter { it.jsonObject["id"]==owner["id"] }==listOf(owner) &&
             full["smtpServer"] == identity["smtpServer"])
+        val operator = applicationGrants(owner, full.getValue("groups").jsonArray)
         val ha = "homeassistant-configuration.yaml"
         val fullCases = requireNotNull(javaClass.getResource("/fragments/v3/homeassistant/r1/full-cases.yaml")).readText()
         val config = base.getValue(ha)
@@ -35,7 +48,7 @@ internal object GuestOperatorSiteInputs {
             GuestSogoRoster.operatorTemplates(base,ownerDelivery) + GuestBoardAuth.operatorTemplates(base) +
             GuestFilesAuth.operatorTemplates(base) + GuestChoreAuth.operatorBootstrap(base) +
             GuestMediaAuth.operatorBootstrap(base) + GuestWiki.operatorBootstrap(base) + mapOf(
-                "identity-realm.json" to JsonObject(full + ("users" to JsonArray(listOf(owner)))).toString(),
+                "identity-realm.json" to JsonObject(full + ("users" to JsonArray(listOf(operator)))).toString(),
                 "identity-runtime.env" to ownerDelivery.getValue("identity-runtime.env"),
                 "mas.yaml" to GuestMasRoster.operatorTemplate(base.getValue("mas.yaml")),
                 mail to (mailEnvironment + "P0_MAIL_PROFILE=operator-private-drafts-v1\n"),

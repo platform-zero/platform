@@ -46,6 +46,7 @@ rows=[line.split('\t')[0] for line in (bundle/'site-render.tsv').read_text().spl
 assert len(rows)==len(set(rows))==143 and all((inputs/name).stat().st_size for name in rows)
 owner,=data('identity-realm.json')['users'];sub=owner['id']
 assert owner['username']=='scopeowner' and owner['emailVerified'] is False
+assert owner['groups']==['/operators','/users','/developers','/grafana-editors']
 assert data('planka-oidc-subjects.json')==dict(owner=dict(email=owner['email'],subject=sub),people=[],profile='operator-only-v1')
 assert data('jupyterhub-hub-settings.json')['hubOidc']['subjects']=={'p0-notebook-owner':sub}
 assert data('seafile-oidc.json')['subjects']=={sub:owner['email']}

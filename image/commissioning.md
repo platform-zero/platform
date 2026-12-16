@@ -36,6 +36,13 @@ owns the application bindings. The verification mailbox, verification sender and
 SOGo drafts account have separate credentials and rights. ERP setup is deliberately
 pending real company details. A disposable site cannot be converted to this mode.
 
+On a new `OWNER1` site the owner's exact memberships are `/operators`, `/users`,
+`/developers` (Forgejo) and `/grafana-editors` (Grafana Editor). Neither application
+requires an administrator grant. This is an initial issuer import, not a group
+update for existing installations. Do not reimport the realm on return. The
+ordinary two-group commissioning readback is not an `OWNER1` acceptance check;
+verify all four memberships and the original subject before enrollment.
+
 ### Other fresh-site profiles
 
 **Optional private verification mail (fresh full site only).** `--private-owner-mail` requests a V2 record with `owner-mail=private-delivery`. It requires the commissioned address to be `LOGIN@p0.invalid` and the login to differ from `p0verify`. The default V1 record selects no mailbox, regardless of the address or notice text. This is not a migration switch for an existing site.

@@ -100,6 +100,10 @@ including all 45 embedded OCI archives, both template sets and the executable Ko
 The 143 operator templates matched an independent reconstruction (24 substitutions).
 This was a **scratch-only** assembler, not an admitted release or deployment approval.
 
+On 17 December, a clean Git export of `c827847` reproduced the rendered bundle but not the compiler JAR's ZIP permissions. The 3,899 entry names, order and contents matched. After setting explicit file and directory modes on the root JAR task, two isolated offline builds with different input modes each passed 149 tests and produced the same JAR (`12e42f3b88442bec51bf60e4e5461adc50910b1908bf05c1d17fcacc58a30ea5`). Distribution launcher modes were not changed.
+
+The new compiler reproduced the 577-entry domain manifest and all 143 independently checked operator templates. The merged package again matched the 722-entry digest above. A private assembler copy with just the previously inspected package/image pair pinned accepted the build. `owner-image2` matched `owner-image1` by SHA-256 (`6d64414e26d280aef3f1dcdefea9c3c4fbfd8227c571def263a3888f15d0ec80`) and byte comparison. This is a replay from pinned local inputs, including prebuilt adapters and OCI archives. It does not establish upstream reproducibility or change the checkout's empty release lock.
+
 The first synthetic, NIC-free `OWNER1` boot of `6d64414e…` reached database readiness,
 including an empty corpus, then **failed** three of 16 pre-login checks. It stopped
 cleanly (13,579 application files of at least 100 bytes; Jellyfin was the only SQLite
@@ -130,6 +134,10 @@ On 17 December 2026 a **different fresh synthetic OWNER1 site** (`owner-trial7`,
 The browser followed the actual private verification link, changed the initial password, enrolled TOTP and matched the verified account to the commissioned subject. After sign-out a fresh context used the new password and TOTP. JupyterHub then accepted that session via S256 PKCE without a second login, showed the assigned `p0-notebook-owner`, opened JupyterLab and acknowledged worker shutdown. The VM stopped cleanly; telemetry and the stopped inventory (13,587 files, Jellyfin SQLite only) passed. Private result SHA-256: `d1432fa582ed50aae26b3b9bb9963870913164138bd77f4b7f76123b85530555`.
 
 This was a disposable site with private routing for genuine domain names. It did not exercise post-enrollment disk recovery, all application permissions, real owner custody, ordinary LAN/WAN access or release qualification.
+
+A subsequent fresh `owner-trial8` tested **recovery after use** on the same private image. After the 16 pre-login checks and first-use enrollment, Chromium opened the assigned JupyterLab worker, executed one uniquely marked calculation (`43 × 79 = 3397`), saved it, stopped the worker and reopened it. A fresh contents GET and the rendered output both matched before shutdown. The controller retained only the synthetic returning password and TOTP state in a sealed anonymous memory file for the duration of the exercise, not a browser session or the initial handoff.
+
+The stopped disk was hashed, compressed and encrypted. With original paths hidden, the isolated decoder restored a different sparse disk with the same byte digest, logical size and filesystem UUID. Fresh firmware booted that disk without a commissioning input or credential export. The observer verified the original claim, site and subject, non-admin notebook assignment and saved file before login. A new browser authenticated with the changed password and TOTP, followed the Hub SSO flow and verified the original source, execution count **1**, exact stdout and visible output without re-executing the cell. Both boots stopped cleanly with verified telemetry. Inventories (13,568 and 13,612 files) found Jellyfin and the two private notebook SQLite stores only. Cut receipt SHA-256 `a6790e02f8d7c75d8489140019e32515934536a3c48b94d1bc20fc12f5966721`; restored readback `0c9d8ea42702edc725d2c63889187c49932a664c29d67f13c33cfb084a8790d2`. This demonstrates same-host recovery of that synthetic account and notebook, not recovery of a lost authenticator, every application, or a production site.
 
 ## Infrastructure-only checks
 

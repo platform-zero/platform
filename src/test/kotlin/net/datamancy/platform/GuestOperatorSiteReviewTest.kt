@@ -4,6 +4,21 @@ import kotlin.test.*
 import kotlinx.serialization.json.*
 
 class GuestOperatorSiteReviewTest {
+    @Test fun freshOwnerAddsOnlyDeveloperAndEditor() {
+        val owner = Json.parseToJsonElement("""{"id":"original","groups":["/operators","/users"]}""").jsonObject
+        val names = listOf("operators", "users", "developers", "grafana-editors", "admins", "grafana-viewers")
+        fun groups(values: List<String>) = JsonArray(values.map { buildJsonObject { put("name", it) } })
+        val granted = GuestOperatorSiteInputs.applicationGrants(owner, groups(names))
+        assertEquals(listOf("/operators", "/users", "/developers", "/grafana-editors"),
+            granted.getValue("groups").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(owner - "groups", granted - "groups")
+        assertEquals(2, owner.getValue("groups").jsonArray.size)
+        for (bad in listOf(names - "developers", names - "grafana-editors", names + "developers")) {
+            assertFailsWith<IllegalArgumentException> { GuestOperatorSiteInputs.applicationGrants(owner, groups(bad)) }
+        }
+        assertFailsWith<IllegalArgumentException> { GuestOperatorSiteInputs.applicationGrants(granted, groups(names)) }
+    }
+
     @Test fun matrixRequiresOriginalSubjectNotRecycledLogin() {
         val base = "template: '{{ user.preferred_username }}'\non_conflict: fail\n" +
             "registration:\n      allowed_usernames:\n        literals: []\n"

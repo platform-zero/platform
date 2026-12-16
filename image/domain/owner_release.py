@@ -26,7 +26,7 @@ POLICY_SLOT=re.compile(rb'\{\{p0:policy:([a-z][a-z0-9-]{0,63})\}\}')
 # Independently reconstructed from the reviewed 143-file domain base and
 # 24 substitutions. Cover unchanged members too (including transport, DB
 # authentication and service settings). This is not an image release lock.
-REVIEWED_PROJECTION = '46ccc45cb600d4e5d9fb871d751b5f4cbd960279de603332dd0f879bad63a2be'
+REVIEWED_PROJECTION = 'a1f4954e11c46f0eb3aea262565c57278c4ddfce8c7d0ceecd61abf2470ce20f'
 
 
 def bytes_at(path,limit=1048576):
@@ -90,7 +90,10 @@ def check_bundle(bundle):
     require(hashlib.sha256(raw).hexdigest()=='b8349424d8274b5dcd1f6937911799e2d88a7bca7a7ea20ef4f99b8a93407b46',
             'wrong full issuer contract')
     full=json.loads(raw,object_pairs_hook=read_object)
-    require([u for u in full['users'] if u['id']==owner['id']]==[owner], 'owner permissions or enrollment changed')
+    original_owner, = [u for u in full['users'] if u['id']==owner['id']]
+    require(original_owner['groups']==['/operators','/users'] and
+            owner==dict(original_owner, groups=['/operators','/users','/developers','/grafana-editors']),
+            'owner permissions or enrollment changed')
     require({k:v for k,v in full.items() if k!='users'}=={k:v for k,v in realm.items() if k!='users'},
             'operator projection changed issuer clients or realm policies')
     require([line for line in by_name['mail-bootstrap.env'].splitlines() if line.startswith(b'P0_MAIL_PROFILE=')]

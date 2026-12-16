@@ -52,6 +52,12 @@ tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEac
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
+// ZIP external attributes otherwise inherit the checkout's umask. Only normalize
+// the compiler JAR: distribution archives also contain executable launchers.
+tasks.jar {
+    filePermissions { unix("0644") }
+    dirPermissions { unix("0755") }
+}
 // Unit imports may create local Python caches; these are not runtime source artifacts.
 tasks.processResources {
     exclude("**/__pycache__/**", "**/*.pyc")
