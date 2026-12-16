@@ -5,7 +5,7 @@ import pwd
 import subprocess as sp
 import sys
 
-from actions import APKS
+from actions import APKS, timed_out_step
 from catalog import JOURNEYS
 from failure_steps import known_step, step_case, step_exit
 
@@ -32,6 +32,17 @@ def admitted_apk(name, apk_dir):
     return apk
 
 
+def livekit_web(env, mark):
+    # Only read the last case-local marker. A child exit code, stderr or URL
+    # cannot supply a stage, and a lost call receipt never triggers another run.
+    mark('launch')
+    try:
+        sp.run(['node',JOURNEYS/'livekit/web.cjs'],env=env,check=True,timeout=440)
+    except (sp.CalledProcessError, sp.TimeoutExpired):
+        mark(timed_out_step(env, ('livekit','web')))
+        raise
+
+
 def main(name, client, scratch, apk_dir, *, mark=lambda _:None):
     if name not in APKS or not (client=='stock-android' or (name,client)==('livekit','web')):
         raise ValueError('unknown bound client')
@@ -48,8 +59,7 @@ def main(name, client, scratch, apk_dir, *, mark=lambda _:None):
         from run import sources
         sources(Path(env['PW_SITE']))
         if client=='web':
-            sp.run(['node',JOURNEYS/'livekit/web.cjs'],env=env,check=True,timeout=440)
-            return
+            return livekit_web(env, mark)
     if name=='jellyfin': mark('media-inputs')
     if name=='seafile': mark('apk-admission')
     apk = admitted_apk(name,apk_dir)
@@ -77,7 +87,7 @@ if __name__=='__main__':
         name=sys.argv[2]
         if name not in APKS: raise ValueError('unknown Android case')
         load_paths(name); admitted_apk(name,sys.argv[3])
-    elif sys.argv[2:3]==['stock-android'] and step_case(tuple(sys.argv[1:3])):
+    elif (sys.argv[2:3]==['stock-android'] or sys.argv[1:3]==['livekit','web']) and step_case(tuple(sys.argv[1:3])):
         steps=[]; case=tuple(sys.argv[1:3])
         def mark(stage):
             steps.append(stage)

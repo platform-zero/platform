@@ -7,7 +7,7 @@ import re
 import subprocess
 
 # Only application entrances. Never accept names supplied by container processes.
-APPLICATIONS=frozenset('auth keycloak-auth matrix matrix-auth chat social groupware planka donetick wiki files forgejo notebooks websearch grafana firefly home jellyfin'.split())
+APPLICATIONS=frozenset('auth keycloak-auth matrix matrix-auth chat social groupware mail planka donetick donetick-native wiki files forgejo notebooks websearch grafana firefly home jellyfin'.split())
 DEFAULT={'domain':'p0.home.arpa','services':['auth','websearch','planka'],'internet':None}
 # IPv4 only. Include local, shared, link-local, benchmarking, documentation, reserved and multicast.
 DENY=tuple(map(IPv4Network,('0.0.0.0/8','10.0.0.0/8','100.64.0.0/10','127.0.0.0/8','169.254.0.0/16',
@@ -27,12 +27,17 @@ def render(profile):
             and re.fullmatch('[a-z]{2,63}',domain.split('.')[-1]))
     require(isinstance(services,list) and 'auth' in services and len(set(services))==len(services)
             and set(services)<=APPLICATIONS)
-    options=[f'--add-host={name}.{domain}:10.77.0.1' for name in services]
+    options=[f'--add-host={name}.{domain}:10.77.0.1' for name in services if name!='mail']
+    if 'mail' in services:
+        # Stalwart's private leaf has the single DNS SAN "mail".
+        options.append('--add-host=mail:10.77.0.1')
     # SSH uses the separate access NIC, not the Services link or the optional uplink.
     rules=['table inet workplace {', ' chain ingress {', '  type filter hook input priority 0; policy accept;',
            '  ct state established,related accept', '  ip daddr 10.77.0.2 drop', '  iifname "wp-out" drop', ' }',
            ' chain egress {','  type filter hook output priority 0; policy accept;',
            '  meta skuid 10000-19999 ip daddr 10.77.0.1 tcp dport 443 accept']
+    if 'mail' in services:
+        rules.append('  meta skuid 10000-19999 ip daddr 10.77.0.1 tcp dport { 2465, 2993 } accept')
     if wan is not None:
         require(set(wan)=={'resolver','infrastructure'} and isinstance(wan['resolver'],str))
         dns=IPv4Address(wan['resolver'])

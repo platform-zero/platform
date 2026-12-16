@@ -243,15 +243,15 @@ internal object OfficeRuntime {
             LOGGING['handlers']['office_null']={'class':'logging.NullHandler'}
             LOGGING['loggers']['onlyoffice']={'handlers':['office_null'],'propagate':False,'level':'CRITICAL'}
         """.trimIndent() + "\n"
-        files["schema.py"] = files.getValue("schema.py") + """
-            import sqlite3
-            ledger=sqlite3.connect(state/'office-callbacks.sqlite3')
-            ledger.execute('PRAGMA synchronous=FULL')
-            ledger.execute("CREATE TABLE callbacks(key TEXT PRIMARY KEY, expires INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','done')))")
-            ledger.commit();ledger.close()
-            os.chmod(state/'office-callbacks.sqlite3',0o600)
-            os.sync()
-        """.trimIndent() + "\n"
+        // Create the replay ledger with the existing Seahub schema grant. The serving
+        // callback uses a separate connection so Django request rollback cannot undo an intent.
+        val schema = files.getValue("schema.py")
+        val commit = "    conn.commit();conn.close()"
+        require(schema.split(commit).size == 2)
+        files["schema.py"] = schema.replace(commit,
+            "    if name == 'seahub_db':\n" +
+            "        with conn.cursor() as cursor:\n" +
+            "            cursor.execute(\"CREATE TABLE p0_office_callbacks(operation_key VARCHAR(83) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, expires BIGINT NOT NULL, state ENUM('pending','done') NOT NULL) ENGINE=InnoDB\")\n" + commit)
         files["office-callback-guard.py"] = resource("office-callback-guard.py")
         return files
     }

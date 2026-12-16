@@ -33,7 +33,11 @@ internal object GuestAuthGraph {
     }
     @Serializable data class Report(val mode: String, val roots: List<String>, val journeys: Map<String,String>,
         val fragments: List<String>, val routeLabels: Map<String,String>, val capabilities: Map<String,List<String>>)
-    data class Plan(val mode: Mode, val definitions: Map<String,GraphFragment>, val report: Report) {
+    val workplaceRoots = listOf("v3/planka/r2", "v3/element/r2", "v2/forgejo/r5", "v3/wikijs/r1", "v3/seafile/r2", "v3/onlyoffice/r1",
+        "v3/mailserver/r1", "v3/sogo/r2", "v3/donetick/r3", "v3/searxng/r1", "v3/grafana/r3",
+        "v3/jupyterhub/r1", "v3/firefly-iii/r5", "v3/homeassistant/r1", "v3/jellyfin/r1", "v3/mastodon/r5")
+    private val workplaceDirect = setOf("v3/mailserver/r1", "v3/sogo/r2", "v3/donetick/r3", "v3/grafana/r3", "v3/firefly-iii/r5")
+    data class Plan(val mode: Mode, val definitions: Map<String,GraphFragment>, val report: Report, val workplace: Boolean = false) {
         /** Desk serves native credentials at the same authority on a separately generated stack.
          * Change only this pinned browser route, never turn an arbitrary group route into APP. */
         fun endpoint(route: CanonicalIngressRoute): CanonicalIngressRoute {
@@ -73,7 +77,7 @@ internal object GuestAuthGraph {
                     process="grafana", network="grafana-web", port=3000, special="grafana", groups="admins|operators"))
                 return route.copy(policy="APP", special="grafana-oidc", groups=null)
             }
-            if (mode != Mode.direct || report.routeLabels[route.label] != "native") return route
+            if ((mode != Mode.direct && !workplace) || report.routeLabels[route.label] != "native") return route
             if (route.label in setOf("firefly", "firefly-importer")) {
                 val ledger = route.label == "firefly"; val app = route.label
                 require(route == CanonicalIngressRoute(label=app, host="$app.datamancy.net", policy="APP", process="$app-sso",
@@ -114,7 +118,13 @@ internal object GuestAuthGraph {
     fun resolve(version: Int, choice: String?, roots: List<String>, fullStack: Boolean, load: (String) -> GraphFragment): Plan? =
         resolve(version, choice, roots, fullStack, null, load)
 
-    fun resolve(version: Int, choice: String?, roots: List<String>, fullStack: Boolean, bao: String?, load: (String) -> GraphFragment): Plan? {
+    fun resolve(version: Int, choice: String?, roots: List<String>, fullStack: Boolean, bao: String?, load: (String) -> GraphFragment): Plan? =
+        resolve(version, choice, roots, fullStack, bao, false, load)
+
+    fun resolve(version: Int, choice: String?, roots: List<String>, fullStack: Boolean, bao: String?, workplace: Boolean, load: (String) -> GraphFragment): Plan? {
+        require(!workplace || (version == 2 && choice == "sso" && !fullStack && bao == null && roots == workplaceRoots)) {
+            "Workplace requires the fixed disposable native client selection"
+        }
         if (bao != null) require(version == 2 && choice == "sso" && bao in setOf("human", "parity") &&
             (fullStack || roots == listOf(GuestOpenBaoAuth.ref))) { "Invalid disposable Bao selection" }
         if (fullStack) require(version == 2 && choice == "sso" && roots.toSet() == catalog.keys) {
@@ -138,12 +148,13 @@ internal object GuestAuthGraph {
                 needed += ref
                 return
             }
-            val entry = requireNotNull(if (mode == Mode.sso) module.sso else module.direct) { "$ref has no $mode user entry (${module.kind})" }
+            val direct = mode == Mode.direct || (workplace && ref in workplaceDirect)
+            val entry = requireNotNull(if (!direct) module.sso else module.direct) { "$ref has no $mode user entry (${module.kind})" }
             if (ref in journeys) return
             module.parent?.let { journey(pins.getValue(it), visiting + ref) }
             val tier = when {
                 module.kind == Kind.parent -> "via:${module.parent}"
-                mode == Mode.direct -> "native"
+                direct -> "native"
                 module.kind == Kind.gate -> "keycloak_gate"
                 module.kind == Kind.issuer -> "issuer"
                 module.kind == Kind.operator -> "scoped_operator_sso"
@@ -171,14 +182,15 @@ internal object GuestAuthGraph {
             val module = catalog.getValue(ref); val raw = load(ref)
             require(pins[raw.product] == ref && ref.endsWith("/r${raw.revision}")) { "Unexpected fragment at $ref" }
             require(mode != Mode.direct || raw.product !in setOf("keycloak", "keycloak-auth-gateway")) { "$ref requires identity infrastructure in direct mode" }
+            val appMode = if (workplace && ref in workplaceDirect) Mode.direct else mode
             val f = when (module.projection) {
                 Projection.unchanged -> if (bao != null && ref == GuestOpenBaoAuth.ref) GuestOpenBaoAuth.project(raw) else raw
                 Projection.edge -> GuestIngressWiring.authEdge(raw, mode)
                 Projection.mas -> GuestElementAuth.project(raw, mode)
-                Projection.chores -> GuestChoreAuth.project(raw, mode, fullStack)
+                Projection.chores -> GuestChoreAuth.project(raw, appMode, fullStack)
                 Projection.desk -> GuestDeskAuth.project(raw, mode)
                 Projection.forgejo -> GuestForgejoAuth.project(raw, mode)
-                Projection.grafana -> GuestGrafanaAuth.project(raw, mode)
+                Projection.grafana -> GuestGrafanaAuth.project(raw, appMode)
                 Projection.home -> GuestHomeAuth.project(raw, mode)
                 Projection.media -> GuestMediaAuth.project(raw, mode, fullStack)
                 Projection.hub -> GuestHubRoster.project(raw, mode, fullStack)
@@ -186,7 +198,7 @@ internal object GuestAuthGraph {
                 Projection.files -> GuestFilesAuth.project(raw, mode)
                 Projection.board -> GuestBoardAuth.project(raw, mode)
                 Projection.transfer -> GuestTransferAuth.project(raw, mode)
-                Projection.groupware -> GuestGroupwareAuth.project(raw, mode)
+                Projection.groupware -> GuestGroupwareAuth.project(raw, appMode)
                 Projection.wiki -> GuestWiki.project(raw, mode)
                 Projection.rtc -> if (mode == Mode.sso) raw else {
                     require(raw.id == "private-livekit-matrix-rtc" && raw.revision == 1)
@@ -196,10 +208,12 @@ internal object GuestAuthGraph {
                             p.copy(files=p.files.filterNot { it.file=="identity-ca.pem" }) },
                         install=phase(raw.install), restore=phase(raw.restore)).validate()
                 }
-                Projection.finance -> GuestFireflyImporterWiring.auth(raw, mode)
+                Projection.finance -> GuestFireflyImporterWiring.auth(raw, appMode)
                 Projection.decisions -> GuestCrowdsecAuth.project(raw, mode)
             }
             definitions[ref] = f // Product network edges can be mutual; process dependencies are validated after wiring.
+            // Database projection runs after native/SSO wiring. Resolve its provider even for a direct-only site.
+            if (GuestPostgres.required(f.product)) include(pins.getValue("postgres"))
             for ((id, grants) in module.capabilities) require(f.processes.any { it.id == id } && caps.put(id, grants) == null)
             for (provider in f.providers.sorted()) include(requireNotNull(pins[provider]) { "Unpinned provider $provider required by $ref" })
         }
@@ -208,7 +222,7 @@ internal object GuestAuthGraph {
             val parent = definitions.getValue(pins.getValue(requireNotNull(catalog.getValue(ref).parent)))
             require(parent.processes.any { it.artifact == ref.split('/')[1] && !it.oneShot }) { "Parent does not ship the worker for $ref" }
         }
-        return Plan(mode, definitions, Report(mode.name, journeyRoots.sorted(), journeys, definitions.keys.toList(), labels, caps))
+        return Plan(mode, definitions, Report(mode.name, journeyRoots.sorted(), journeys, definitions.keys.toList(), labels, caps), workplace)
     }
     private fun errorMode(): Nothing = throw IllegalArgumentException("schema 2 requires stack authMode sso or direct")
 }

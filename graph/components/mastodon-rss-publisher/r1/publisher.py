@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import re
 import signal
-import sqlite3
+import psycopg2
 import ssl
 import stat
 import sys
@@ -102,27 +102,32 @@ def database(initialize=False):
     s = ROOT.lstat()
     require(stat.S_ISDIR(s.st_mode) and s.st_uid == os.geteuid() and stat.S_IMODE(s.st_mode) == 0o700,
             'expected publisher-owned 0700 state volume')
-    path = ROOT / 'state.sqlite3'
-    with contextlib.suppress(FileNotFoundError):
-        s = path.lstat()
-        require(stat.S_ISREG(s.st_mode) and s.st_uid == os.geteuid() and s.st_nlink == 1 and not s.st_mode & 0o077,
-                'unsafe publisher state file')
-    db = sqlite3.connect(path.as_uri() + ('?mode=rwc' if initialize else '?mode=rw'), uri=True)
-    db.execute('PRAGMA synchronous=FULL')
-    if initialize and db.execute('PRAGMA application_id').fetchone() == (0,):
-        require(not db.execute('SELECT name FROM sqlite_master').fetchall(), 'foreign database')
-        db.executescript(f'''BEGIN IMMEDIATE;
-            CREATE TABLE custody (slot INTEGER PRIMARY KEY CHECK(slot = 1), fingerprint TEXT NOT NULL);
-            CREATE TABLE baseline (account TEXT PRIMARY KEY);
-            CREATE TABLE seen (account TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(account, item));
-            CREATE TABLE delivery (account TEXT NOT NULL, item TEXT NOT NULL, key TEXT NOT NULL,
-                remote_id TEXT, PRIMARY KEY(account, item));
-            PRAGMA application_id={APP_ID};
-            PRAGMA user_version=1;
-            COMMIT;''')
-    require(db.execute('PRAGMA application_id').fetchone() == (APP_ID,)
-            and db.execute('PRAGMA user_version').fetchone() == (1,), 'unsupported publisher state')
-    return db
+    db = psycopg2.connect(host='postgres', dbname='rss', user='rss', connect_timeout=5,
+                           sslmode='verify-full', sslrootcert='/run/secrets/postgres-ca.pem',
+                           options='-c synchronous_commit=on -c statement_timeout=10000')
+    try:
+        db.autocommit = True  # No transaction across HTTP calls. `with db` explicitly starts one.
+        with db.cursor() as cur:
+            cur.execute('SELECT pg_try_advisory_lock(%s)', (APP_ID,))
+            require(cur.fetchone() == (True,), 'publisher already active')
+            cur.execute('SELECT EXISTS(SELECT FROM custody) OR EXISTS(SELECT FROM baseline) '
+                        'OR EXISTS(SELECT FROM seen) OR EXISTS(SELECT FROM delivery)')
+            if initialize:
+                require(cur.fetchone() == (False,), 'publisher state is not fresh')
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
+def one(db, sql, args=()):
+    with db.cursor() as cur:
+        cur.execute(sql, args)
+        return cur.fetchone()
+
+
+def held(db):
+    return one(db, 'SELECT 1 FROM delivery WHERE remote_id IS NULL LIMIT 1') is not None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -148,7 +153,7 @@ def request(url, context, limit, token=None, form=None, key=None):
 
 def enroll(db, cfg, tokens, ctx, key):
     require(cfg['mode'] == 'disabled', 'enroll only with publication disabled')
-    existing = db.execute('SELECT fingerprint FROM custody WHERE slot=1').fetchone()
+    existing = one(db, 'SELECT fingerprint FROM custody WHERE slot=1')
     require(existing in (None, (key,)), 'custody changed; never replace an enrolled ledger')
     for name, row in sorted(tokens.items()):
         obj = decode(request(cfg['origin'] + '/api/v1/accounts/verify_credentials', ctx, 131072, row['token']))
@@ -157,8 +162,9 @@ def enroll(db, cfg, tokens, ctx, key):
             require(obj.get('bot') is False and obj.get('following_count', 0) >= 47, 'observer lacks expected profile')
         else:
             require(obj.get('bot') is True and obj.get('locked') is True, 'publisher token is not a locked bot')
-    with db:
-        db.execute('INSERT OR IGNORE INTO custody VALUES (1, ?)', (key,))
+    if existing is None:
+        with db, db.cursor() as cur:
+            cur.execute('INSERT INTO custody VALUES (1, %s)', (key,))
     print('RSS enrollment: verified 47 distinct bots and one distinct observer', flush=True)
 
 
@@ -199,22 +205,21 @@ def feed_entries(data):
 
 def stage(db, account, items):
     """Commit the seen window and a held intent BEFORE any status request."""
-    with db:
-        db.execute('BEGIN IMMEDIATE')
-        if db.execute('SELECT 1 FROM delivery WHERE remote_id IS NULL LIMIT 1').fetchone():
+    with db, db.cursor() as cur:
+        if held(db):
             raise Refused('an uncertain delivery is held; no further publication')
-        previous = db.execute('SELECT 1 FROM baseline WHERE account=?', (account,)).fetchone()
+        previous = one(db, 'SELECT 1 FROM baseline WHERE account=%s', (account,))
         ordered = list(items)
-        known = {item for item in ordered if db.execute('SELECT 1 FROM seen WHERE account=? AND item=?',
-                                                        (account, item)).fetchone()}
-        db.executemany('INSERT OR IGNORE INTO seen VALUES (?, ?)', [(account, item) for item in ordered])
-        db.execute('INSERT OR IGNORE INTO baseline VALUES (?)', (account,))
+        cur.execute('SELECT item FROM seen WHERE account=%s AND item=ANY(%s)', (account, ordered))
+        known = {row[0] for row in cur}
+        cur.execute('INSERT INTO seen SELECT %s, unnest(%s::text[]) ON CONFLICT DO NOTHING', (account, ordered))
+        cur.execute('INSERT INTO baseline VALUES (%s) ON CONFLICT DO NOTHING', (account,))
         # If the window rolls over without overlap, rebaseline silently; do not backfill old items.
         if not previous or not known or ordered[0] in known:
             return None
         item = ordered[0]
         key = digest(('p0-rss-v1\0' + account + '\0' + item).encode())
-        db.execute('INSERT INTO delivery VALUES (?, ?, ?, NULL)', (account, item, key))
+        cur.execute('INSERT INTO delivery VALUES (%s, %s, %s, NULL)', (account, item, key))
         return item, key
 
 
@@ -231,13 +236,14 @@ def publish(db, origin, ctx, account, token, items):
     require(isinstance(remote, str) and re.fullmatch(r'[1-9][0-9]{0,31}', remote)
             and ack.get('visibility') == 'direct' and ack.get('account', {}).get('id') == token['accountId'],
             'unconfirmed native Mastodon acknowledgement')
-    with db:
-        db.execute('UPDATE delivery SET remote_id=? WHERE account=? AND item=? AND remote_id IS NULL',
-                   (remote, account, item))
+    with db, db.cursor() as cur:
+        cur.execute('UPDATE delivery SET remote_id=%s WHERE account=%s AND item=%s AND remote_id IS NULL',
+                    (remote, account, item))
+        require(cur.rowcount == 1, 'missing held intent')
 
 
 def serve(db, cfg, feeds, tokens, ctx, key, force_disabled):
-    require(db.execute('SELECT fingerprint FROM custody WHERE slot=1').fetchone() == (key,),
+    require(one(db, 'SELECT fingerprint FROM custody WHERE slot=1') == (key,),
             'missing or changed enrollment receipt')
     require(not force_disabled or cfg['mode'] == 'disabled', 'restore requires a closed gate')
     next_poll = 0
@@ -245,7 +251,7 @@ def serve(db, cfg, feeds, tokens, ctx, key, force_disabled):
     while True:
         HEARTBEAT.touch()
         if public_ca and time.monotonic() >= next_poll:
-            if db.execute('SELECT 1 FROM delivery WHERE remote_id IS NULL LIMIT 1').fetchone():
+            if held(db):
                 print('RSS delivery held; operator review required', file=sys.stderr, flush=True)
             else:
                 for account in cfg['feeds']:
@@ -256,7 +262,7 @@ def serve(db, cfg, feeds, tokens, ctx, key, force_disabled):
                     except (ValueError, ElementTree.ParseError, OSError) as exc:
                         # URLs, responses, status text and credentials must never reach logs.
                         print(f'RSS tick refused for {account}: {type(exc).__name__}', file=sys.stderr, flush=True)
-                        if db.execute('SELECT 1 FROM delivery WHERE remote_id IS NULL LIMIT 1').fetchone():
+                        if held(db):
                             break
             next_poll = time.monotonic() + INTERVAL
         time.sleep(3)
@@ -286,6 +292,6 @@ if __name__ == '__main__':
     try:
         main(sys.argv[1:])
     except Exception as error:
-        # Never serialize exception strings from HTTP, JSON or SQLite.
+        # Never serialize exception strings from HTTP, JSON or PostgreSQL.
         print(f'RSS operation refused: {type(error).__name__}', file=sys.stderr, flush=True)
         sys.exit(1)

@@ -4,7 +4,7 @@ const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
 const {rootShares,soleReadOnlyShare}=require('../journeys/seafile/share-readback.cjs');
-const {exportPath,readDraftExport}=require('../journeys/sogo/draft-export.cjs');
+const {exportPath,readDraftExport,draftUID}=require('../journeys/sogo/draft-export.cjs');
 
 async function main(){
   const files='https://files.p0.home.arpa';
@@ -31,10 +31,13 @@ async function main(){
   const view=origin+prefix+'view?_nonce=ignored#router-state';
   const downloaded=origin+prefix+'export?_nonce=discarded';
   assert.equal(exportPath(view,downloaded,origin),prefix+'export');
+  for(const uid of ['314',314]) assert.equal(draftUID(view,origin,uid),'314');
+  for(const uid of ['0314',315,0,'-1',[],null,4294967296]) assert.throws(()=>draftUID(view,origin,uid));
   assert.throws(()=>exportPath(view,downloaded.replace('314','315'),origin));
   assert.throws(()=>exportPath(view,downloaded.replace('export','view'),origin));
   for(const invalid of [view.replace('groupwriter','groupvisitor'),view.replace('folderDrafts','folderINBOX'),view.replace('https:', 'http:'),view.replace('314','not-a-number')]) {
     assert.throws(()=>exportPath(invalid,downloaded,origin));
+    assert.throws(()=>draftUID(invalid,origin,314));
   }
   const scratch=await fs.mkdtemp(path.join(os.tmpdir(),'p0-draft-check-'));
   try {

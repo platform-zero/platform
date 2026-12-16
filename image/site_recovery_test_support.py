@@ -147,8 +147,10 @@ def provision_recovery(store, work, site):
     require(re.fullmatch(UUID,site.encode('ascii')), 'invalid recovery site UUID')
     store=recovery_store(store,work)
     intent=work/'recovery-intent.json'
+    binding=work/'recovery-binding.json'
     fresh=absent(intent)
     if fresh:
+        require(absent(binding), 'existing recovery binding without original intent')
         private_file(intent,record({'schemaVersion':2,'siteUuid':site,'claimNonce':secrets.token_hex(32)}))
     expected=private_read(intent)
     claim=json.loads(expected)
@@ -172,16 +174,27 @@ def provision_recovery(store, work, site):
         require(private_read(store_claim)==expected, 'original recovery claim does not match')
         if fresh:
             pending=entry/'identity.pending'
+            require(absent(key) and absent(pending), 'recovery identity already exists')
             quiet(['/usr/bin/age-keygen','-o',pending], 'recovery key generation failed')
             pending.chmod(0o400)
             with pending.open('rb') as stream: os.fsync(stream.fileno())
-            require(absent(key), 'recovery identity already exists')
-            pending.rename(key)
+            # Publish without overwriting an intervening claim. An interruption
+            # leaving two links fails the single-link identity check on retry.
+            os.link(pending,key,follow_symlinks=False)
+            pending.unlink()
             os.fsync(fd)
         recipient=recovery_recipient(key)
         payload={'schemaVersion':1,'siteUuid':site,'recipient':recipient,'recipientSha256':sha(recipient.encode('ascii'))}
-        binding=work/'recovery-binding.json'
-        if absent(binding):
+        # The intent predates key generation. It cannot identify a substituted
+        # key if writing the public binding failed. Commit the original public
+        # recipient in custody first; never infer a missing commitment on retry.
+        committed=entry/'recipient.json'
+        if fresh:
+            private_file(committed,record(payload))
+        publish = absent(binding)
+        if publish or not absent(committed):
+            require(private_read(committed)==record(payload), 'original recovery binding changed')
+        if publish:
             private_file(binding,record(payload))
         require(private_read(binding)==record(payload), 'original recovery binding changed')
         return payload
@@ -189,7 +202,9 @@ def provision_recovery(store, work, site):
         os.close(fd)
 
 
-def restore_site_archive(store, binding, archive, restored, timeout):
+def restore_site_archive(store, binding, archive, restored, timeout, *, expected_source):
+    require(isinstance(expected_source, str) and re.fullmatch('[0-9a-f]{64}',expected_source),
+            'need an independent stopped-source digest')
     site, recipient=binding['siteUuid'],binding['recipient']
     require(re.fullmatch(UUID,site.encode('ascii')) and RECIPIENT.fullmatch(recipient.encode('ascii')) and
             binding['recipientSha256']==sha(recipient.encode('ascii')), 'invalid original recovery binding')
@@ -200,7 +215,8 @@ def restore_site_archive(store, binding, archive, restored, timeout):
             'unsafe original recovery claim')
     key=entry/'identity.agekey'
     require(recovery_recipient(key)==recipient, 'original recovery identity does not match the site')
-    cold_command(['restore',archive,key,restored], 'authenticated no-clobber cold restore failed',timeout)
+    cold_command(['restore',archive,key,restored,'--expected-source-sha256',expected_source,
+                  '--expected-site-uuid',site], 'authenticated no-clobber cold restore failed',timeout)
 
 
 def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None):
@@ -224,7 +240,7 @@ def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None):
     source_hash = digest(source) if expected_cut is None else expected_sha
     backup = ['backup', source, recipient, archive, '--expected-source-sha256', source_hash]
     cold_command(backup, 'encrypted cold backup failed', timeout)
-    restore_site_archive(store,binding,archive,restored,timeout)
+    restore_site_archive(store,binding,archive,restored,timeout,expected_source=source_hash)
     st = restored.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid() and
             stat.S_IMODE(st.st_mode) == 0o600 and not source.samefile(restored) and

@@ -13,8 +13,11 @@ p0v3-vm-bao.service
 p0v3-vm-bob.service
 p0v3-vm-notelab.service
 p0v3-vm-caddy.service
+p0v3-vm-corpus-db-init.service
+p0v3-vm-crowdsec-db-init.service
 p0v3-vm-crowdsec-guard-init.service
 p0v3-vm-donetick-actors-init.service
+p0v3-vm-donetick-db-init.service
 p0v3-vm-donetick.service
 p0v3-vm-element-web.service
 p0v3-vm-erp-maria-cutover.service
@@ -39,6 +42,7 @@ p0v3-vm-forgejo-db-init.service
 p0v3-vm-forgejo-migrate.service
 p0v3-vm-forgejo-owner-init.service
 p0v3-vm-forgejo.service
+p0v3-vm-grafana-db-init.service
 p0v3-vm-grafana.service
 p0v3-vm-groupware.service
 p0v3-vm-guard-decisions.service
@@ -47,6 +51,7 @@ p0v3-vm-homeassistant-config-init.service
 p0v3-vm-homeassistant.service
 p0v3-vm-hub-controller.service
 p0v3-vm-hub.service
+p0v3-vm-jupyterhub-db-init.service
 p0v3-vm-identity-db-finalize.service
 p0v3-vm-identity-db-init.service
 p0v3-vm-identity-realm-init.service
@@ -99,6 +104,8 @@ p0v3-vm-seafile-files.service
 p0v3-vm-seafile-schema-init.service
 p0v3-vm-seafile-server.service
 p0v3-vm-seafile-users-init.service
+p0v3-vm-recorder-db-init.service
+p0v3-vm-rss-db-init.service
 p0v3-vm-searxng-corpus-init.service
 p0v3-vm-searxng-web.service
 p0v3-vm-searxng.service

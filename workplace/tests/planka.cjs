@@ -15,7 +15,15 @@ async function main(){
   let paired;
   try {
     stage='owner SSO';
-    const owner=await login(b,'owner');
+    const firstUse={};
+    const owner=await login(b,'owner',{firstUse});
+    if(process.env.PW_WORKPLACE_OWNER==='enroll'){
+      assert.equal(process.env.PW_BOARD_LANES,'paired-disposable');
+      const {password,secret,lastCode}=firstUse;
+      assert(password&&secret&&lastCode);
+      require('node:fs').writeFileSync(require('node:path').join(process.env.PW_SITE,'owner-return'),
+        JSON.stringify({password,secret,lastCode}),{mode:0o600,flag:'wx'});
+    }
     const setup=async (url,body,method)=>owner.p.evaluate(async({url,body,method})=>{
       const auth=document.cookie.split('; ').find(c=>c.startsWith('accessToken='));
       if(!auth) throw Error('no administrative session');

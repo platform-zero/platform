@@ -117,5 +117,15 @@ next_case() {
             *) outcome=failed;;
         esac
     fi
+    if [[ $suite == sogo-sso && $outcome == ok ]]; then
+        # The browser must finish successfully before one read-only IMAPS
+        # observation. No address, message or credential comes from the host.
+        IFS= read -r -t 640 ack <&3
+        case $ack in
+            done) timeout 40 python3 -IB "$CREDENTIALS_DIRECTORY/p0-sogo-drafts" </dev/null >&3 2>/dev/null || outcome=failed ;;
+            skip) : ;;
+            *) return 1 ;;
+        esac
+    fi
     printf 'FULL-END %s %s\n' "$id" "$outcome" >&3
 }

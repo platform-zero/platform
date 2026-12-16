@@ -195,7 +195,7 @@ class RealClientEntryDenialTest(unittest.TestCase):
             foreign = Path(temporary) / 'office-callbacks.sqlite3'
             foreign.write_bytes(b'foreign')
             with self.assertRaises(ValueError):
-                _guard.CallbackLedger(str(foreign)).observe_readonly('office-callback-v2:' + 'a' * 64)
+                _guard.CallbackLedger().observe_readonly(str(foreign))
             with self.assertRaises(ValueError):
                 _guard.CallbackLedger().observe_readonly('office-callback-v2:foreign')
 

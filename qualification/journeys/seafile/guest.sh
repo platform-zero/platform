@@ -2,8 +2,16 @@
 # Transient observer on a newly commissioned disposable VM only. No upstream listener or ACL is changed.
 set -Eeuo pipefail
 umask 077
-exec 3>/dev/ttyS1
-stty -F /dev/ttyS1 raw -echo
+workplace_case=no
+if [[ ${2:-} == workplace-case ]]; then
+    grep -Fxq workplace-roster /usr/share/p0/site-policy.list
+    [[ -c /dev/virtio-ports/net.p0.workplace-cases && -f $CREDENTIALS_DIRECTORY/p0-workplace-peer ]]
+    [[ $(/usr/libexec/p0/site-commission value /var/lib/p0 workplace-roster) == enrolled ]]
+    workplace_case=yes # inherit the private bidirectional FD 3 from the parent
+else
+    exec 3>/dev/ttyS1
+    stty -F /dev/ttyS1 raw -echo
+fi
 # Only the shared HA observer translates shell errors to bounded handoff
 # categories. Never put a pathname, command, or shell error text on its wire.
 ha_handoff=
@@ -39,10 +47,14 @@ if [[ $1 == qbt-terminal ]]; then
     exit 0
 fi
 check_deadline=$((SECONDS+750))
+if [[ $1 == searxng ]] && grep -Fxq workplace-roster /usr/share/p0/site-policy.list; then
+    check_deadline=$((SECONDS+1950))
+fi
 report_at=$((SECONDS+180))
 until systemctl is-active --quiet p0-appliance.service; do
     if ((SECONDS>=report_at)); then
-        pending=$(systemctl list-jobs --no-legend --plain | awk '$2 ~ /^p0[-a-z0-9.]+$/ {print $2}' | head -12 | paste -sd ' ' -)
+        # Drain all jobs under pipefail; head can close a busy installation's pipe early.
+        pending=$(systemctl list-jobs --no-legend --plain | awk '$2 ~ /^p0[-a-z0-9.]+$/ && ++seen<=12 {print $2}' | paste -sd ' ' -)
         printf 'P0-WAIT %s\n' "${pending:-no-jobs}" >&3
         if [[ $1 == homeassistant-sso && ${2:-} != shared-sso ]]; then
             # Report only known unit aliases and finite state labels, never journal lines.
@@ -191,7 +203,12 @@ if [[ $suite == forgejo-sso || $review_pair == yes ]]; then
     [[ $(/usr/libexec/p0/site-commission value "$site" forgejo-sso-roster) == enrolled && ! -e $site/volumes/forgejo-bootstrap/forgejo-people ]]
     for setting in 'ENABLE_INTERNAL_SIGNIN = false' 'ACCOUNT_LINKING = disabled' 'USERNAME = userid'; do grep -Fxq "$setting" "$site/inputs/forgejo-runtime.ini"; done
 fi
-if [[ $suite == donetick-stock ]]; then suite=donetick-direct; fi
+if [[ $suite == donetick-stock ]]; then
+    grep -Fxq chore-native-roster /usr/share/p0/site-policy.list
+    [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == off ]]
+    python3 -IB "$CREDENTIALS_DIRECTORY/p0-direct-database" direct >/dev/null 2>&1
+    suite=donetick-direct
+fi
 if [[ $suite == element-sso ]]; then
     grep -Fq '"mode":"sso"' /usr/share/p0/auth-plan.json
     grep -Fq '"v3/element/r2":"application_sso"' /usr/share/p0/auth-plan.json
@@ -214,7 +231,11 @@ case $suite in
     grafana-direct)
         grep -Fq '"v3/grafana/r3":"native"' /usr/share/p0/auth-plan.json
         grep -Fxq grafana-native-roster /usr/share/p0/site-policy.list
-        [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == off && ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]];;
+        if [[ $workplace_case == yes ]]; then
+            [[ ! -e $site/inputs/grafana-oidc.env && -f $site/inputs/grafana-runtime.env ]]
+        else
+            [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == off && ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]]
+        fi;;
     forgejo-direct)
         grep -Fxq 'forgejo-native-roster' /usr/share/p0/site-policy.list
         grep -Fq '"v2/forgejo/r5":"native"' /usr/share/p0/auth-plan.json
@@ -295,21 +316,24 @@ case $suite in
         fi;;
     donetick-sso) [[ $(/usr/libexec/p0/site-commission value "$site" chore-roster) == enrolled ]]
         case $(podman inspect --format '{{.Image}}' p0v3-vm-donetick) in
-            7e292545d35f3b80b2b8bc8cdfde4d2304b1b260e7b73aa7f6eb32f556f1edb2) [[ -c /dev/virtio-ports/net.datamancy.leaf ]];;
-            b23a379c9f68f5684a85c97b643f9a7efd7d12b6a1d8fe8197ae336697cc48fc|78bee2dc23c79d1f70e1df0d8b510e34f67ae360d74c757ed96d86a4a9fd9629) ;;
+            b52f6f64c93d26289e92e181d16a8d85b101828dd3beeb717f4b2adc4284fff0) [[ -c /dev/virtio-ports/net.datamancy.leaf ]];;
+            26d144d78b833bd45f396510eeab43788b6917d40013efbeefb60374b5f97d05) ;;
             *) false;;
         esac
+        grep -Fxq '  type: postgres' "$site/inputs/donetick-selfhosted.yaml"
         grep -Fq '"donetick":"gated_application_sso"' /usr/share/p0/auth-plan.json
         grep -Fxq 'disable_password_auth: true' "$site/inputs/donetick-selfhosted.yaml";;
     donetick|donetick-direct) [[ $(/usr/libexec/p0/site-commission value "$site" chore-roster) == enrolled ]]
-        case $(podman inspect --format '{{.Image}}' p0v3-vm-donetick) in
-            9d1f549a3f2104f547878237de9f62295227313a951f7afb5ce0711b9554b7c4|0cb1bbc5eac6ff0bf8f4b023c7b4660dc00507cb9f75b838d219c3e49aec95da) ;;
-            *) false;;
-        esac;;
+        [[ $(podman inspect --format '{{.Image}}' p0v3-vm-donetick) == 6555694885b06a6b77a1cd138adaab16f222eef4f39cc0e6202df2f1f0df16a0 ]]
+        grep -Fxq '  type: postgres' "$site/inputs/donetick-selfhosted.yaml";;
     firefly-direct)
         grep -Fq '"v3/firefly-iii/r5":"native"' /usr/share/p0/auth-plan.json
-        [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == off && $(/usr/libexec/p0/site-commission value "$site" finance-roster) == enrolled ]]
-        for id in keycloak auth-gateway firefly-sso firefly-importer-sso; do [[ ! -e /etc/containers/systemd/p0v3-vm-$id.container ]]; done
+        [[ $(/usr/libexec/p0/site-commission value "$site" finance-roster) == enrolled ]]
+        if [[ $workplace_case == no ]]; then
+            [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == off ]]
+            for id in keycloak auth-gateway; do [[ ! -e /etc/containers/systemd/p0v3-vm-$id.container ]]; done
+        fi
+        for id in firefly-sso firefly-importer-sso; do [[ ! -e /etc/containers/systemd/p0v3-vm-$id.container ]]; done
         grep -Fxq AUTHENTICATION_GUARD=web "$site/inputs/firefly-runtime.env";;
     firefly-sso) grep -Fq '"v3/firefly-iii/r5":"application_sso"' /usr/share/p0/auth-plan.json
         [[ $(/usr/libexec/p0/site-commission value "$site" finance-excluded) == ledgerdenied ]];;
@@ -326,10 +350,8 @@ case $suite in
     jupyterhub-sso|jupyter-notebook-sso)
         grep -Fq '"v3/jupyterhub/r1":"application_sso"' /usr/share/p0/auth-plan.json
         [[ $(/usr/libexec/p0/site-commission value "$site" hub-roster) == enrolled ]]
-        case $(podman inspect --format '{{.Image}}' p0v3-vm-hub-controller) in
-            213e3b59baeaad8129c63ee5e86e5408b9aa501a051dc40670ef6a558cd868ab|a53da4c3898e5a6fe2632e09b37e9b946d83cb7065c2f1b8fa794780864092d2) ;;
-            *) exit 1;;
-        esac;;
+        [[ $(podman inspect --format '{{.Image}}' p0v3-vm-hub-controller) == 99442803567d293e43a5373dc2152992dc06bb1f2e057a7b4436cc13b8f2192f ]]
+        grep -q '^P0_HUB_DB_URL=postgresql+psycopg2://' "$site/inputs/jupyterhub-hub.env";;
     jupyterhub-direct)
         grep -Fq '"v3/jupyterhub/r1":"native"' /usr/share/p0/auth-plan.json
         [[ $(/usr/libexec/p0/site-commission value "$site" hub-native-roster) == enrolled && ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]];;
@@ -447,6 +469,9 @@ if [[ -c /dev/virtio-ports/net.datamancy.leaf ]]; then
         # domain-link owns this interface and exposes only the verified TLS frontend.
         managed_direct=yes
     fi
+elif [[ $workplace_case == yes ]]; then
+    busybox ip addr show dev "$nic" | grep -Fq 'inet 10.0.2.15/24 '
+    systemctl is-active --quiet pw-caddy.service pw-mail.service pw-workplace-edge.service
 elif [[ $shared == no || ! -e /run/p0-full-sso-network ]]; then
     busybox ip addr add 10.0.2.15/24 dev "$nic"
 else
@@ -460,13 +485,15 @@ proxy() {
     else
         [[ $address =~ ^10\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
     fi
-    if [[ $shared == yes && -e /run/p0-full-sso-network ]]; then
+    if [[ $workplace_case == yes || ( $shared == yes && -e /run/p0-full-sso-network ) ]]; then
         systemctl is-active --quiet "pw-$2.service"
         return
     fi
     systemd-run --quiet --unit="pw-$2" /usr/bin/systemd-socket-activate -l "10.0.2.15:$3" /usr/lib/systemd/systemd-socket-proxyd "$address:$3"
 }
-if [[ $suite == donetick-direct ]]; then
+if [[ $workplace_case == yes ]]; then
+    proxy identity-web caddy 443
+elif [[ $suite == donetick-direct ]]; then
     [[ $(/usr/libexec/p0/site-commission value "$site" owner-mail) == off ]]
     [[ ! -e /etc/containers/systemd/p0v3-vm-keycloak.container && ! -e /etc/containers/systemd/p0v3-vm-auth-gateway.container ]]
     grep -Fq '"mode":"direct"' /usr/share/p0/auth-plan.json
@@ -489,7 +516,7 @@ elif [[ $suite == firefly-direct ]]; then proxy firefly-web caddy 443
 elif [[ $suite == erpnext-direct ]]; then proxy erp-web caddy 443
 elif [[ $suite == element-direct ]]; then proxy element-web caddy 443
 else proxy identity-web caddy 443; fi
-if [[ ( $suite == searxng || $suite == planka-sso ) && $shared == no && -f ${CREDENTIALS_DIRECTORY:?}/p0-workplace-peer ]]; then
+if [[ ( $suite == searxng || $suite == planka-sso ) && $workplace_case == no && $shared == no && -f ${CREDENTIALS_DIRECTORY:?}/p0-workplace-peer ]]; then
     # Disposable sibling VM only. No TAP, LAN uplink, default route or mail forwarding.
     grep -Fxq link-v1 "$CREDENTIALS_DIRECTORY/p0-workplace-peer"
     peer=
@@ -501,6 +528,18 @@ if [[ ( $suite == searxng || $suite == planka-sso ) && $shared == no && -f ${CRE
     peer_edge=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-identity-web"}}{{.IPAddress}}{{end}}' p0v3-vm-caddy)
     [[ $peer_edge =~ ^10\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
     systemd-run --quiet --unit=pw-workplace-edge /usr/bin/systemd-socket-activate -l 10.77.0.1:443 /usr/lib/systemd/systemd-socket-proxyd "$peer_edge:443"
+    if [[ -c /dev/virtio-ports/net.p0.workplace-cases ]]; then
+        [[ $suite == searxng && $(/usr/libexec/p0/site-commission value "$site" workplace-roster) == enrolled ]]
+        python3 -IB - workplace >&3 2>/dev/null <<'END_PUBLIC_DATABASE_PROBE' || exit 1
+raise SystemExit(1)  # @DATABASE_PROBE@
+END_PUBLIC_DATABASE_PROBE
+        printf 'P0-WORKPLACE-DATABASES\n' >&3
+        mail_peer=$(podman inspect --format '{{with index .NetworkSettings.Networks "p0v3-vm-net-mail-data"}}{{.IPAddress}}{{end}}' p0v3-vm-mail)
+        [[ $mail_peer =~ ^10\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        for port in 2465 2993; do
+            systemd-run --quiet --unit="pw-workplace-$port" /usr/bin/systemd-socket-activate -l "10.77.0.1:$port" /usr/lib/systemd/systemd-socket-proxyd "$mail_peer:$port"
+        done
+    fi
 fi
 case $suite in homeassistant-direct|grafana-direct|forgejo|forgejo-direct|sogo|localmail|localmail-direct|wiki-direct|jellyfin|jellyfin-direct|jupyterhub-direct|planka|mastodon|mastodon-direct|seafile-direct|onlyoffice-direct|donetick-direct|element-direct|erpnext-direct|firefly-direct) mail=no;; *) mail=yes;; esac
 if [[ $mail == yes ]]; then proxy identity-mail mail 2993; fi
@@ -620,6 +659,7 @@ elif [[ $suite == planka ]]; then
     /usr/libexec/p0/owner-access planka "$dir/owner-native"
 elif [[ $suite == localmail* ]]; then
     envelope="$dir/owner-native"; envelope_args=()
+    if [[ $workplace_case == yes ]]; then envelope_args=(--disjoint); fi
     if [[ $suite == localmail-sso && $shared == yes ]]; then
         for actor in owner:sender reader:receiver outsider:other nonmember:postdenied; do
             for kind in issuer mailbox; do /usr/libexec/p0/owner-access "sogo-oidc-${actor#*:}-$kind" "$dir/${actor%:*}-$kind"; done
@@ -1073,11 +1113,26 @@ if [[ $shared == yes ]]; then
      for f in "${files[@]}"; do [[ -f $f && ! -L $f ]]; done)
 fi
 if [[ -n $ha_handoff ]]; then ha_handoff=99; fi
+if [[ $suite == searxng && -c /dev/virtio-ports/net.p0.workplace-cases ]]; then
+    cp "$site/inputs/"{sogo,seafile,finance-ingress}-ca.pem "$dir/"
+fi
 for file in "$dir"/*; do printf 'ITEM %s ' "${file##*/}" >&3; base64 -w0 "$file" >&3; echo >&3; done
 if [[ $suite == planka-sso && $shared == yes ]]; then board_since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ); fi
 echo READY >&3
 if [[ ${paired_search:-no} == yes && $suite == searxng && $shared == no ]]; then
     python3 -IB "$CREDENTIALS_DIRECTORY/p0-search-grants" --paired </dev/null >/dev/null 2>&1 3>&-
+    if [[ -c /dev/virtio-ports/net.p0.workplace-cases ]]; then
+        exec 3<>/dev/virtio-ports/net.p0.workplace-cases
+        index=0
+        for task in planka-sso forgejo-sso element-sso wikijs seafile-sso localmail-direct donetick-direct grafana-direct jupyterhub-sso firefly-direct homeassistant-sso jellyfin-sso mastodon-sso; do
+            ((++index)); echo "FULL-CASE $index" >&3
+            IFS= read -r -t 900 decision <&3
+            case $decision in skip) continue;; run) :;; *) exit 1;; esac
+            if /bin/bash "$0" "$task" workplace-case </dev/null >/dev/null 2>&1; then outcome=ok; else outcome=failed; fi
+            echo "FULL-END $index $outcome" >&3
+        done
+        exit 0
+    fi
 fi
 ha_handoff=
 if [[ $suite == planka-sso && $shared == yes ]]; then
@@ -1105,10 +1160,13 @@ if [[ $suite == onlyoffice-* && ${2:-} == trace ]]; then
     for ((i=0;i<190;i++)); do
         if ((i % 5 == 0)); then
             summary=$(podman exec -i p0v3-vm-seafile-backend python3 -IB - 2>/dev/null <<'PY' || :
-import sqlite3
-with sqlite3.connect('file:/state/office-callbacks.sqlite3?mode=ro', uri=True, timeout=1) as db:
-    db.execute('PRAGMA query_only=ON')
-    states = dict(db.execute('SELECT state, count(*) FROM callbacks GROUP BY state'))
+import runpy
+from contextlib import closing
+ledger = runpy.run_path('/run/secrets/office_callback_guard.py')['CallbackLedger']()
+with closing(ledger.connect()) as db, db.cursor() as cur:
+    cur.execute('START TRANSACTION READ ONLY')
+    cur.execute('SELECT state, count(*) FROM p0_office_callbacks GROUP BY state')
+    states = dict(cur.fetchall())
     print('pending-%d done-%d' % tuple(min(999, states.get(k, 0)) for k in ('pending', 'done')))
 PY
             )

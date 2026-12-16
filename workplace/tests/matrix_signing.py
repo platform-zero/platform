@@ -71,11 +71,17 @@ async def enroll(post,account,user,device,private):
     return {'signed':True}
 
 
-async def commission(site,actor,ctx):
+async def commission(site,actor,ctx,*,lane=False):
+    from pathlib import Path
     from messaging import Device
     require(actor['origin']=='https://matrix.p0.home.arpa' and actor['username']=='@chatbob:matrix.p0.home.arpa')
-    require(site.parent.as_posix()=='/dev/shm' and re.fullmatch('p0-pw-[a-z0-9_-]+',site.name))
-    async with Device(site/'device',actor['origin'],actor['username'],actor['device'],actor['token'],actor['key'],ssl=ctx) as d:
+    require(site.parent==Path('/run' if lane else '/dev/shm') and re.fullmatch('p0-pw-[a-z0-9_-]+',site.name))
+    if lane:
+        require(any(line.split()[4]=='/run' and ' - tmpfs ' in line
+                    for line in Path('/proc/self/mountinfo').read_text().splitlines()))
+        require(not site.is_symlink() and site.stat().st_uid==os.getuid() and not site.stat().st_mode & 0o077)
+    store=Path.home()/'.local/share/p0/matrix' if lane else site/'device'
+    async with Device(store,actor['origin'],actor['username'],actor['device'],actor['token'],actor['key'],ssl=ctx) as d:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20),trust_env=False) as session:
             async def post(path,body):
                 async with session.post(actor['origin']+'/_matrix/client/v3/'+path,json=body,ssl=ctx,

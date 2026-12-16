@@ -24,12 +24,15 @@ def run(*args, timeout=90, **kwargs):
     return sp.run(list(map(str, args)), check=True, timeout=timeout, **kwargs)
 
 
-def seed(policy=None, peer_ca=None):
+def seed(policy=None, peer_ca=None, *, native_services=False):
     ssh = Path('seed/ssh')
     ssh.mkdir(parents=True)
     if peer_ca:
         Path('seed/peer').mkdir(mode=0o755)
         shutil.copyfile(peer_ca, 'seed/peer/ca.pem')
+        if native_services:
+            names='auth websearch planka matrix social groupware mail donetick-native wiki files forgejo notebooks grafana firefly home jellyfin'
+            Path('seed/peer/network.json').write_text(json.dumps(dict(domain='p0.home.arpa',services=names.split(),internet=None)))
     for target in ('ca', 'alice', 'bob', 'excluded', ssh/'host'):
         run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'disposable', '-f', target)
     shutil.copyfile('ca.pub', ssh/'user_ca.pub')
@@ -38,6 +41,8 @@ def seed(policy=None, peer_ca=None):
     if policy:
         shutil.copyfile('ca', ssh/'disposable_ca')
         (ssh/'policy.json').write_text(json.dumps(policy))
+    else:
+        (ssh/'initial-homes').write_bytes(b'disposable-static\n')
     for uid, name in enumerate(() if policy else ('alice', 'bob', 'excluded'), 10000):
         issuer = 'https://issuer.invalid/realms/fixture'
         subject = 'disposable-' + name
@@ -159,7 +164,8 @@ def exercise(phase, peer=False, access=None):
             raise RuntimeError('retired lane visible')
 
 
-def boot(image, phase, access=None, peer=None, *, board=None):
+def boot(image, phase, access=None, peer=None, *, board=None, native=False):
+    if native and board is None: raise ValueError('missing native controller')
     if board is not None and (not access or peer is None or phase!='install'):
         raise ValueError('board exercise requires a paired installation')
     qmp = Path(phase+'.qmp')
@@ -185,8 +191,8 @@ def boot(image, phase, access=None, peer=None, *, board=None):
     if access:
         from bound_ssh import link_args
         control, remote=socket.socketpair()
-        control.settimeout(60)
-        args.extend(link_args(remote.fileno(),board=board is not None))
+        control.settimeout(200 if native else 60)
+        args.extend(link_args(remote.fileno(),board=board is not None,native=native))
         fds.append(remote.fileno())
     vm = sp.Popen(args, pass_fds=fds, stdin=sp.DEVNULL)
     guest.close()

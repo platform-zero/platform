@@ -7,6 +7,7 @@ const {launch,origin}=require('../../qualification/journey_core/browser.cjs');
 const {suite}=require('../../qualification/journeys/forgejo/sso.cjs');
 const {readComment}=require('../../qualification/journeys/forgejo/readback.cjs');
 const native=require('./native.cjs')('forgejo');
+const witness=require('./native.cjs')('forgejo',{witness:true});
 const app=origin('forgejo'), settings=app+'/user/settings/applications';
 let stage='admission';
 function mark(s){stage=s;console.log('Forgejo native:',s);}
@@ -75,7 +76,7 @@ async function main(){
     const token=await issue(peer,id,'write'),other=await issue(outsider,id,'read');
     mark('authorized issue and denied outsider');
     assert.equal((await native(token,'issue',...resource)).result?.title,title);
-    assert.equal((await native(other,'issue',...resource)).status,404);
+    assert.equal((await witness(other,'issue',...resource)).status,404);
     mark('post one comment');
     const reply=await native(token,'comment',...resource,comment);
     assert.equal(reply.result?.user.login,s.names.collaborator);

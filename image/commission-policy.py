@@ -19,6 +19,7 @@ def main():
     decision.add_argument('--decline-qbittorrent-notice', action='store_true', help='do not apply a standing acceptance to this site')
     p.add_argument('--private-owner-mail', action='store_true', help='fresh site: provision LOGIN@p0.invalid for native verification delivery only')
     rosters = p.add_mutually_exclusive_group()
+    rosters.add_argument('--operator-only-sso', action='store_true', help='dedicated owner-only profile; requires an admitted image, private mail and an explicit qBittorrent notice decision')
     rosters.add_argument('--full-stack-sso', action='store_true', help='fixed private disposable SSO qualification roster; no peers or site reset')
     rosters.add_argument('--full-stack-sso-mail', action='store_true', help='fixed shared SSO profile with separate draft and local-delivery accounts; no peers or relay')
     rosters.add_argument('--full-stack-sso-cases', action='store_true', help='disjoint Matrix case actors and a nonstaff Grafana exclusion, with separate local mail and no peers')
@@ -41,6 +42,7 @@ def main():
     rosters.add_argument('--hub-native-roster', action='store_true', help='fresh issuer-free Hub with two fixed slots and one unallocated account')
     rosters.add_argument('--hub-sso-roster', action='store_true', help='fresh subject-bound Hub roster with private verification mail')
     rosters.add_argument('--hub-roster', action='store_true', help='fresh disposable Hub: private mail, two fixed slots and one unallocated person')
+    rosters.add_argument('--workplace-roster',action='store_true',help='fixed disposable Worklane native client site only')
     rosters.add_argument('--lane-review-roster',action='store_true',help='disposable paired Element and Forgejo reference review only')
     rosters.add_argument('--element-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh Element chat: three Matrix accounts; the third must not be admitted to the room')
     rosters.add_argument('--mas-roster', nargs=3, metavar=('MEMBER_A','MEMBER_B','NONMEMBER'), help='fresh chat site: two MAS members and one upstream-only identity; private verification delivery required')
@@ -83,6 +85,15 @@ def main():
     if not terms.strip() or len(terms) > 49152 or re.search(rb'[\x00-\x09\x0b-\x1f\x7f<>]', terms):
         p.error('supply bounded nonempty plain-text notice without HTML')
     terms.decode('utf-8', errors='strict')
+    if a.operator_only_sso:
+        if not a.private_owner_mail or not 4 <= len(a.owner_login) <= 20 or a.owner_login in {'groupoperator','labowner'} or a.disposable_openbao:
+            p.error('owner-only SSO requires a distinct private owner and no disposable profile')
+        if not (a.accept_qbittorrent_notice or a.decline_qbittorrent_notice):
+            p.error('owner-only SSO requires an explicit qBittorrent notice decision')
+        if len(terms)>2048 or terms.strip()==b'Disposable browser test site.' or b'\xef\xbf\xbd' in terms:
+            p.error('use an original operator notice of at most 2048 bytes')
+        if re.search(rb'(?m)^(?:P0-COMMISSION-|[A-Za-z0-9-]+=)', terms):
+            p.error('mixed owner policy fields')
     if a.full_stack_sso or a.full_stack_sso_mail or a.full_stack_sso_cases or a.full_stack_sso_files or a.full_stack_sso_social or a.full_stack_sso_importer or a.full_stack_sso_operators or a.full_stack_sso_board or a.full_stack_sso_desk or a.full_stack_sso_chore or a.full_stack_sso_home or a.full_stack_sso_transfer or a.full_stack_sso_media:
         if (a.owner_login != 'labowner' or not a.private_owner_mail or terms != b'Disposable browser test site.\n'
                 or a.decline_qbittorrent_notice or a.accept_qbittorrent_notice or not qbt_notice.saved('5.3.1')):
@@ -93,7 +104,7 @@ def main():
     legal = 'accept-notice' if accepted else 'not-accepted'
     if a.private_owner_mail and (a.owner_email != a.owner_login + '@p0.invalid' or a.owner_login == 'p0verify'):
         p.error('private owner mail requires LOGIN@p0.invalid and a distinct sender')
-    version = 'V2' if a.private_owner_mail else 'V1'
+    version = 'OWNER1' if a.operator_only_sso else 'V2' if a.private_owner_mail else 'V1'
     mail = 'owner-mail=private-delivery\n' if a.private_owner_mail else ''
     if a.wiki_roster or a.seafile_roster or a.ntfy_roster or a.mas_roster or a.element_roster or a.grafana_sso_roster or a.grafana_roster or a.grafana_native_roster or a.erp_roster or a.erp_native_roster or a.search_roster or a.alertmanager_excluded is not None or a.finance_peer is not None or a.finance_native_roster or a.finance_sso_roster or a.donetick_roster or a.donetick_native_roster:
         if a.erp_roster or a.erp_native_roster:
@@ -264,12 +275,12 @@ def main():
     if a.full_stack_sso_media:
         version = 'FULLSSO13'
         mail += 'full-stack=private-sso-media-case-actors-local-mail-no-peers-v13\n'
-    if a.lane_review_roster:
+    if a.lane_review_roster or a.workplace_roster:
         if (version!='V2' or a.owner_login!='labowner' or not a.decline_qbittorrent_notice
                 or terms!=b'Disposable browser test site.\n'):
             p.error('lane review requires the fixed disposable owner, private mail, notice and explicit decline')
-        version='LANEREVIEW1'
-        mail+='lane-review=element-forgejo-v1\n'
+        version='WORKPLACE1' if a.workplace_roster else 'LANEREVIEW1'
+        mail+='workplace=native-clients-v1\n' if a.workplace_roster else 'lane-review=element-forgejo-v1\n'
     if a.disposable_openbao:
         if (version not in ('V2','FULLSSO13') or a.owner_login != 'labowner' or not a.private_owner_mail
                 or terms != b'Disposable browser test site.\n' or (version == 'V2' and accepted)):

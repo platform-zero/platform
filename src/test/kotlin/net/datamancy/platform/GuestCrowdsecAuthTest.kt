@@ -9,7 +9,7 @@ class GuestCrowdsecAuthTest {
     })
 
     @Test fun directIsAnIndependentPrivateCliGraph() {
-        val p = plan("direct"); assertEquals(listOf(ref), p.report.fragments)
+        val p = plan("direct"); assertEquals(listOf("v2/postgres/r1", ref), p.report.fragments)
         val f = p.definitions.getValue(ref)
         assertTrue(f.providers.isEmpty()); assertTrue(f.providerNetworks.isEmpty())
         assertEquals(setOf("crowdsec-guard-init", "guard"), f.install.processes.toSet())

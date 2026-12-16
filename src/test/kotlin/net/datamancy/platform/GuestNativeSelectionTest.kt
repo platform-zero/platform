@@ -58,6 +58,14 @@ class GuestNativeSelectionTest {
                 assertEquals(reason, error.message)
                 assertFalse(Files.exists(output))
             }
+            val workplace = Json.parseToJsonElement(Files.readString(Path.of("workplace/tests/stack-workplace.json"))).jsonObject
+            val roots = workplace.getValue("fragments").jsonArray
+            assertEquals(GuestAuthGraph.workplaceRoots, roots.map { it.jsonPrimitive.content })
+            for ((key,value) in mapOf("fullStack" to JsonPrimitive(true), "authMode" to JsonPrimitive("direct"),
+                "disposableLaneReview" to JsonPrimitive(true), "schemaVersion" to JsonPrimitive(1),
+                "fragments" to JsonArray(roots.dropLast(1)))) {
+                reject(JsonObject(workplace + (key to value)), "Workplace requires the fixed disposable native client selection")
+            }
             val review = Json.parseToJsonElement(Files.readString(Path.of("workplace/tests/stack-review-sso.json"))).jsonObject
             for ((key, value) in mapOf("authMode" to JsonPrimitive("direct"), "fullStack" to JsonPrimitive(true),
                 "schemaVersion" to JsonPrimitive(1), "disposableElementChat" to JsonPrimitive(true),

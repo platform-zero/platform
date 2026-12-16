@@ -11,12 +11,11 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from accounts import provision, run, validate
-from admission import allocate, authenticate, nonce, save_roster, sign
+from accounts import provision, read_roster, run, save_roster
+from admission import allocate, authenticate, nonce, sign
 
 
 def process(operation, request):
-    roster = Path('/work/accounts.json')
     state = Path('/run/workplace/challenges')
     state.mkdir(exist_ok=True, mode=0o700)
     now = int(time.time())
@@ -34,12 +33,14 @@ def process(operation, request):
         with (state/challenge).open('x') as out:
             out.write(request['key'])
         return {'challenge':challenge, 'nonce':digest}
-    rows = validate(json.loads(roster.read_bytes()))
+    rows = read_roster()
     if operation == 'suspend':
         row, = [r for r in rows if r['issuer']==request['issuer'] and r['sub']==request['sub']]
         row['enabled'] = False
-        save_roster(roster, rows)
-        provision(row)
+        save_roster(rows)
+        # Revocation must not depend on a healthy home or container store.
+        (Path('/run/workplace/principals') / row['name']).unlink(missing_ok=True)
+        (Path('/run/workplace/providers') / str(row['uid']) / 'bedrock.json').unlink(missing_ok=True)
         run('loginctl', 'disable-linger', row['name'])
         run('loginctl', 'terminate-user', row['name'])
         return {'suspended':row['name']}
@@ -58,8 +59,8 @@ def process(operation, request):
     issuer, subject, deadline = authenticate(policy, request['id_token'], key, challenge)
     row, new = allocate(rows, issuer, subject)
     if new:
-        save_roster(roster, rows+[row])
-    provision(row)
+        save_roster(rows+[row])
+    provision(row, create=new)
     return {'account':row['name'], 'certificate':sign('/work/ssh/disposable_ca', row, key, deadline)}
 
 

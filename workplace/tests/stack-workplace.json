@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 2,
+  "authMode": "sso",
+  "disposableWorkplace": true,
+  "fragments": [
+    "v3/planka/r2", "v3/element/r2", "v2/forgejo/r5", "v3/wikijs/r1", "v3/seafile/r2", "v3/onlyoffice/r1",
+    "v3/mailserver/r1", "v3/sogo/r2", "v3/donetick/r3", "v3/searxng/r1", "v3/grafana/r3",
+    "v3/jupyterhub/r1", "v3/firefly-iii/r5", "v3/homeassistant/r1", "v3/jellyfin/r1", "v3/mastodon/r5"
+  ]
+}

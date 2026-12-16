@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict');
 const {createInterface}=require('node:readline');
 const {launch,home,credential,issuerStep,issuer}=require('../../journey_core/browser.cjs');
-const {context,enter,provision,lamp,evidence,states,observe,roles,record,cast,hall,porch}=require('./sso.cjs');
+const {context,enter,provision,lamp,transition,evidence,states,observe,roles,record,cast,hall,porch}=require('./sso.cjs');
 const devicePath='/auth/oidc/device', confirmPath=devicePath+'/confirm';
 const emit=line=>process.stdout.write(line+'\n');
 // Keep this channel strictly bounded: control messages and the final receipt.
@@ -50,7 +50,13 @@ async function main(){
     stage='device confirmation';const req=(await lines.next()).value;
     if(!/^pair \d{6}$/.test(req||''))throw Error('missing device challenge');
     const controls=await approve(b,req.slice(5));emit('CONFIRMED device');
-    stage='phone action';assert.equal((await lines.next()).value,'phone-toggled');
+    stage='phone action';const action=(await lines.next()).value;
+    if(action==='phone-uncertain'){
+      // Read only in the existing observer session. No new sign-in, device
+      // grant, control tap or successful journey receipt on this path.
+      await transition(p,before);emit('RECORDED transition');return;
+    }
+    assert.equal(action,'phone-toggled');
     stage='independent recorder and denial';const e=await evidence(p,before);
     if(cast){
       const outside=await context(b);try{const q=await enter(outside,'outsider');assert.equal(await q.evaluate(async()=>(await fetch('/api/')).status),401);}

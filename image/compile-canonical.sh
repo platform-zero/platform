@@ -8,11 +8,9 @@ oci=$(realpath -e -- "$2")
 # Resolve the parent, not the final component (an existing symlink is not a new output).
 output=$(realpath -e -- "$(dirname -- "$3")")/$(basename -- "$3")
 skopeo=${SKOPEO:-skopeo}
-cached=${HOME}/.local/state/p0-smoke/expand.5vipS0xW/tools/usr/bin/skopeo
-if [[ -z ${SKOPEO:-} ]] && ! command -v skopeo >/dev/null && [[ -x $cached ]]; then
-    skopeo=$cached
-fi
-skopeo=$(realpath -e -- "$(command -v -- "$skopeo")")
+# Never select a historical smoke-test extraction from the builder's home.
+resolved=$(command -v -- "$skopeo") || { echo 'supply SKOPEO or install skopeo on PATH' >&2; exit 2; }
+skopeo=$(realpath -e -- "$resolved")
 cd -- "$repo"
 # The JavaExec task reads class directories, not an immutable jar. A second
 # image build must not invalidate them while this compiler is running.

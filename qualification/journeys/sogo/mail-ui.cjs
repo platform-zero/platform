@@ -55,9 +55,19 @@ async function compose(p,to,subject,body,filename,bytes) {
   await recipient.fill(to); await recipient.press('Enter');
   await p.locator('input[ng-model="editor.message.editable.subject"]').fill(subject);
   await p.locator('textarea[name=content]').fill(body);
-  const upload=p.waitForResponse(r=>r.request().method()==='POST'&&/\/save(?:\?|$)/.test(r.url()));
-  await p.locator('#fileInput').setInputFiles({name:filename,mimeType:'application/octet-stream',buffer:bytes});
-  assert((await upload).ok());
+  // Both the attachment and explicit Save use /save. Wait for the upload
+  // callback to bind the returned attachment link before the next action.
+  const [upload]=await Promise.all([p.waitForResponse(r=>{
+    const u=new URL(r.url());
+    return u.origin===origin&&u.pathname.endsWith('/save')&&r.request().method()==='POST'&&
+      /^multipart\/form-data;/i.test(r.request().headers()['content-type']);
+  }),p.locator('#fileInput').setInputFiles({name:filename,mimeType:'application/octet-stream',buffer:bytes})]);
+  assert(upload.ok());
+  const {lastAttachmentAttrs:attrs}=await upload.json();
+  assert(Array.isArray(attrs)&&attrs.length===1&&attrs[0].filename===filename);
+  const chip=p.locator('.sg-mail-editor-attachments').getByRole('link',{name:filename,exact:true});
+  await chip.waitFor();
+  assert.equal(await chip.getAttribute('href'),attrs[0].url);
 }
 async function download(p,action,observe=()=>{}) {
   await p.getByRole('button',{name:'More mail options',exact:true}).click();

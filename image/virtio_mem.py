@@ -52,6 +52,10 @@ class GrowOnly:
         return 'grow', size
 
 
+class TelemetryEOF(RuntimeError):
+    """Guest disconnected between records, not a malformed or partial sample."""
+
+
 class Trial:
     """Fixed-purpose control channel; no arbitrary guest command or QMP passthrough."""
     def __init__(self, policy=GrowOnly()):
@@ -122,6 +126,8 @@ class Trial:
                 raise RuntimeError('memory observer deadline')
             self.wire.settimeout(left)
             data = self.wire.recv(256)
+            if not data and not self.rx:
+                raise TelemetryEOF('memory observer disconnected')
             if not data or len(self.rx) + len(data) > 384:
                 raise RuntimeError('invalid memory observer stream')
             self.rx += data

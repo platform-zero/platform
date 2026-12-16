@@ -70,7 +70,19 @@ internal object GuestBusinessSiteInputs {
         return base + mapOf("identity-realm.json" to JsonObject(realm + ("users" to JsonArray(users.map { u ->
             if (u.jsonObject["username"] != writerLogin) u else JsonObject(u.jsonObject + ("clientRoles" to self))
         }))).toString(), "erp-site-bootstrap.env" to base.getValue("erp-site-bootstrap.env") +
-            "ERP_CUSTOMER_WRITER_SUB={{p0:uuid:erp-writer-sub}}\n")
+            "ERP_SITE_PROFILE=workshop-with-writer-v1\nERP_CUSTOMER_WRITER_SUB={{p0:uuid:erp-writer-sub}}\n")
+    }
+
+    fun erpOperator(files: Map<String,String>): Map<String,String> {
+        val bootstrap = files.getValue("erp-site-bootstrap.env")
+        require("erp-oidc.json" in files && bootstrap.endsWith("\n"))
+        val keys = bootstrap.lineSequence().filter(String::isNotEmpty).map {
+            require('=' in it); it.substringBefore('=')
+        }.toList()
+        require(keys.size == keys.toSet().size && keys.toSet() == setOf("ERP_MIGRATION_PASSWORD",
+            "ERP_RUNTIME_PASSWORD", "ERP_ADMIN_PASSWORD", "ERP_GENERATION", "ERP_OWNER_LOGIN",
+            "ERP_OWNER_EMAIL", "ERP_OWNER_PASSWORD", "ERP_OWNER_SUB", "PYTHONDONTWRITEBYTECODE"))
+        return mapOf("erp-site-bootstrap.env" to bootstrap + "ERP_SITE_PROFILE=operator-pending-setup-v1\n")
     }
 
     fun erpWorkshop(files: Map<String,String>): Map<String,String> {

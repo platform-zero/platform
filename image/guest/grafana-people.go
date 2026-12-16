@@ -173,13 +173,20 @@ func enroll(req request, op account, names [2]string, seed func() string, intent
 	}
 	return result
 }
+func peoplePolicy(policy []byte) bool {
+	const workplace = "P0-COMMISSION-WORKPLACE1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n" +
+		"qbittorrent=not-accepted\nowner-mail=private-delivery\nworkplace=native-clients-v1\nDisposable browser test site.\n"
+	return bytes.HasPrefix(policy, []byte("P0-COMMISSION-GRAFANA1\n")) ||
+		bytes.HasPrefix(policy, []byte("P0-COMMISSION-GRAFANANATIVE1\n")) || string(policy) == workplace
+}
+
 func run() {
 	need(os.Geteuid() == 0 && len(os.Args) == 3)
 	phase, pol := os.Args[1], os.Args[2]
 	first := phase == "first-use"
 	need((first || phase == "restore" || phase == "reboot") && token.MatchString(pol))
 	policy := read(site + "/commission.policy")
-	need(hash(policy) == pol && (bytes.HasPrefix(policy, []byte("P0-COMMISSION-GRAFANA1\n")) || bytes.HasPrefix(policy, []byte("P0-COMMISSION-GRAFANANATIVE1\n"))))
+	need(hash(policy) == pol && peoplePolicy(policy))
 	sid := strings.TrimSpace(string(read(site + "/site-id")))
 	need(uuid.MatchString(sid))
 	names := [2]string{}

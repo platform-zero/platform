@@ -7,7 +7,7 @@ const {markClient} = require('../../full_stack/client-stage.cjs');
 const steps = require('../../full_stack/failure-steps.json').donetick;
 const {origin}=require('../../journey_core/routes.cjs');
 const {fixture}=require('../../journey_core/fixtures.cjs');
-const {readTask,nextAssignment,verifyAssignment}=require('./readback.cjs');
+const {readTask,nextAssignment,verifyAssignment,completionDigest}=require('./readback.cjs');
 function journey({site,direct=false,sso=null,stockHost=null,actors=fixture('donetick')}) {
 assert(!(sso && direct));
 assert.match(actors.assignee,/^[a-z0-9-]+$/);assert.match(actors.owner,/^[a-z0-9-]+$/);
@@ -292,6 +292,7 @@ async function web(phone=false,native=null,createDaily=null){
     assert.equal(unchanged.nextDueDate,after.nextDueDate); assert.equal(unchanged.assignedTo,before.assignedTo);
     at('session boundaries'); const session=sso ? await sso.finish(owner) : {};
     console.log(JSON.stringify({...session,journey:native?'donetick-native-to-web':phone?'donetick-phone-to-web':direct?'donetick-direct-web':sso?'donetick-sso-web':'donetick-web',role:actors.assignee,task:task.title,previousDue:before.nextDueDate,nextDue:after.nextDueDate,denied:denial.status(),editFormDenied:editDenial.status()}));
+    if(native)return completionDigest(task,before,after,rows[0],actors.assignee);
   }finally{await b.close();}
 }
 return {web,prepareReadback,get stage(){return stage;}};

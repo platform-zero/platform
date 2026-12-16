@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Inputs must be trusted and frozen. Output is a new, standalone, site-neutral guest.
 set -euo pipefail
-[[ $# == 4 && $EUID == 0 && ! -e $4 ]] || { echo 'usage (root): build-vm.sh BASE.tar LANE_DIR EPOCH NEW.qcow2' >&2; exit 2; }
+[[ $# == 4 && ! -e $4 && ! -L $4 ]] || { echo 'usage: build-vm.sh BASE.tar LANE_DIR EPOCH NEW.qcow2' >&2; exit 2; }
+if (( EUID != 0 )); then
+    exec fakeroot -- bash "$0" "$@"
+fi
 export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
 here=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +13,7 @@ work=$(mktemp -d --tmpdir="$(dirname "$4")" .workplace.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 root=$work/root
 mkdir "$root" "$work/live"
-tar --numeric-owner --xattrs --acls -C "$root" -xf "$1"
+tar --numeric-owner --same-permissions --xattrs -C "$root" -xf "$1"
 rm -f "$root"/etc/ssh/ssh_host_* "$root/etc/machine-id" "$root/var/lib/dbus/machine-id" "$root/etc/resolv.conf" "$root/var/lib/systemd/random-seed"
 : >"$root/etc/machine-id"
 : >"$root/etc/resolv.conf"
@@ -25,7 +28,10 @@ install -m 644 "$here/guest/projection.py" "$here/guest/replacement.py" "$here/a
 install -m 700 "$here/guest/workload.py" "$here/guest/provider.py" "$here/guest/enroll.py" "$here/guest/network.py" "$here/guest/peer" "$root/usr/local/lib/workplace/"
 install -D -m 755 "$repo/qualification/full_stack/elastic_guest.py" "$root/usr/local/lib/workplace/memory.py"
 install -m 644 "$here/guest/sshd_config" "$root/etc/ssh/sshd_config"
-chroot "$root" groupadd --system workplace
+# Run the host tool on offline files. A chroot loses fakeroot's inode
+# bookkeeping when groupadd replaces gshadow, leaking its mode to another file.
+groupadd --prefix "$(realpath -e "$root")" --system workplace
+[[ $(stat -c '%u:%g:%a' "$root/etc/gshadow") == 0:42:640 ]]
 printf 'LABEL=P0WORK /work ext4 defaults,nosuid,nodev,prjquota 0 2\n' >"$root/etc/fstab"
 # No generic public network defaults. These MACs are for the isolated diagnostic links.
 for entry in 'access 52:54:00:50:00:01 10.0.2.15/24' 'services 52:54:00:50:00:02 10.77.0.2/30'; do

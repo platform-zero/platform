@@ -11,6 +11,7 @@ from xml.etree.ElementTree import Element, SubElement
 
 from paired import PKG, assignment_checkmark, check_stock_receipt, stock_pair
 from stock import cutover_host, open_assigned_card, save, visible
+from disposable_vm import direct_image
 
 
 class CardTest(unittest.TestCase):
@@ -68,7 +69,7 @@ class StockTest(unittest.TestCase):
             actions=[]
             class Phone:
                 def shell(self,*args):
-                    if args[0]=='sh': return b'shown\n' if shown else b''
+                    if args[0]=='sh': return b'shown\n' if shown and not actions else b''
                     actions.append(args)
                 def nodes(self): return [node]
                 def find(self,key,timeout): actions.append(('find',key))
@@ -119,16 +120,34 @@ class StockTest(unittest.TestCase):
                          {'nextDue':'2026-12-08T12:59:59Z'}):
             with self.assertRaises(RuntimeError): check_stock_receipt(self.receipt(1)|override)
 
+    def test_direct_leaf_requires_crl_and_exact_readonly_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp); image=p/'fake'; image.write_bytes(b'unit test')
+            pin=hashlib.sha256(b'unit test').hexdigest()
+            with self.assertRaisesRegex(ValueError,'signed CRL'):
+                stock_pair(image,p,p/'apk',pin,datamancy_direct=True)
+            with self.assertRaisesRegex(ValueError,'unreviewed'), direct_image(image,pin): pass
+            with patch('disposable_vm.DIRECT_IMAGES',{pin}):
+                with self.assertRaisesRegex(ValueError,'immutable'), direct_image(image,pin): pass
+                image.chmod(0o400)
+                link=p/'alias';link.symlink_to(image)
+                with self.assertRaises(OSError), direct_image(link,pin): pass
+                with direct_image(image,pin) as fd:
+                    self.assertTrue(Path(f'/proc/self/fd/{fd}').samefile(image))
+                image.chmod(0o600);image.write_bytes(b'changed');image.chmod(0o400)
+                with self.assertRaisesRegex(ValueError,'immutable'), direct_image(image,pin): pass
+
     def test_managed_direct_rejects_other_origin_before_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp); image=p/'fake'; image.write_bytes(b'unit test')
+            image.chmod(0o400)
             (p/'chore-origin').write_text('https://donetick-native.chores.unit.org\n')
             pin=hashlib.sha256(b'unit test').hexdigest()
             with patch('paired.verify'), patch('paired.fixture', return_value=contextlib.nullcontext({'PW_SITE':tmp})) as vm, \
                     patch('paired.check_android_origin') as control, patch('paired.paired') as journey:
                 with self.assertRaisesRegex(RuntimeError, 'wrong managed'):
-                    stock_pair(image,p,p/'apk',pin,datamancy_direct=True)
-                vm.assert_called_once_with(image,p,'donetick-stock',managed_direct_leaf=True)
+                    stock_pair(image,p,p/'apk',pin,datamancy_direct=True,direct_crl=p/'direct.der')
+                vm.assert_called_once_with(image,p,'donetick-stock',managed_direct_leaf=True,direct_crl=p/'direct.der',direct_pin=pin)
                 control.assert_not_called(); journey.assert_not_called()
 
     def test_two_site_gate(self):

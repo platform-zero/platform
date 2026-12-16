@@ -75,8 +75,36 @@ def emulator_slot():
         os.close(fd)
 
 
+def wait_adb(home, launcher, deadline):
+    # All three launchers publish their own PID after starting private ADB.
+    # Never run an adb client against a partially initialized server or use a
+    # file-provided process ID as an arbitrary nsenter target.
+    while time.monotonic()<deadline and launcher.poll() is None:
+        try:
+            fd=os.open(home/'ns.pid',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        except FileNotFoundError:
+            value=b''
+        except OSError as exc:
+            raise RuntimeError('unsafe private ADB marker') from exc
+        else:
+            try:
+                meta=os.fstat(fd)
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_nlink!=1 or
+                        stat.S_IMODE(meta.st_mode)!=0o600 or meta.st_size>32):
+                    raise RuntimeError('unsafe private ADB marker')
+                value=os.read(fd,32)
+            finally:
+                os.close(fd)
+        if value:
+            if value!=f'{launcher.pid}\n'.encode() or launcher.poll() is not None:
+                raise RuntimeError('unexpected private ADB launcher')
+            return str(launcher.pid)
+        time.sleep(.2)
+    raise RuntimeError('private ADB launcher not ready')
+
+
 @contextmanager
-def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=150, stock_host=None):
+def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=150, stock_host=None, mark=lambda _:None):
     if (stock_host is not None) != (suite=='donetick-stock') or (stock_host is not None and not re.fullmatch(r'donetick-native\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}',stock_host)):
         raise ValueError('invalid stock fixture hostname')
     if suite not in DEVICE and suite!='donetick-stock': raise ValueError('unknown device fixture')
@@ -98,7 +126,9 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
             wire=site/'android.sock'; host=sp.Popen([sys.executable,HERE/'android_wire.py','host',wire,env['PW_WEB_PORT']]);stack.callback(stop,host)
         childenv={'PATH':os.environ['PATH'],'HOME':s,'ANDROID_HOME':str(sdk),'ANDROID_SDK_ROOT':str(sdk),'ANDROID_EMULATOR_HOME':str(avd.parent),'ANDROID_AVD_HOME':str(avd),'TMPDIR':s,'P0_AVD_NAME':avd_name}
         childenv['PW_JOURNEY_SITE']=env.get('PW_JOURNEY_SITE','disposable')
-        if suite in ('element','livekit') and env.get('PW_REAL_DOMAIN')=='yes' and (crl:=env.get('PW_DOMAIN_CRL')):
+        if suite in ('element','livekit','donetick-stock') and env.get('PW_REAL_DOMAIN')=='yes' and (crl:=env.get('PW_DOMAIN_CRL')):
+            if suite=='donetick-stock' and (stock_host!='donetick-native.datamancy.net' or Path(crl)!=site/'issuer-crl.json'):
+                raise ValueError('unexpected direct Android revocation source')
             childenv['P0_ANDROID_CRL']=crl
         if ordinary:
             if suite=='livekit':childenv.update(media_env or {})
@@ -113,16 +143,20 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
         # Keep launcher diagnostics ephemeral. On boot failure emit a bounded category only.
         observe_boot = suite in ('livekit', 'jellyfin', 'donetick', 'donetick-stock', 'homeassistant', 'homeassistant-sso', 'mastodon-direct', 'mastodon-sso')
         startup=stack.enter_context(tempfile.TemporaryFile()) if observe_boot else sp.DEVNULL
+        mark('emulator-adb')
         ns=sp.Popen(cmd,env=childenv,stdout=startup,stderr=startup,start_new_session=True)
+        d=None
         def shutdown():
             if ns.poll() is None:
-                try: d.cmd('emu','kill',timeout=4);ns.wait(timeout=15)
-                except (RuntimeError,sp.TimeoutExpired,NameError):
+                if d is not None:
+                    try: d.cmd('emu','kill',timeout=4);ns.wait(timeout=15);return
+                    except (RuntimeError,sp.TimeoutExpired): pass
+                if ns.poll() is None:
                     os.killpg(ns.pid,signal.SIGTERM);ns.wait(timeout=15)
         stack.callback(shutdown)
         end=time.monotonic()+boot_timeout
-        while not (home/'ns.pid').exists() and time.monotonic()<end and ns.poll() is None: time.sleep(.2)
-        pid=(home/'ns.pid').read_text().strip()
+        pid=wait_adb(home,ns,end)
+        mark('emulator-boot')
         prefix=[] if ordinary or suite=='livekit' else ['nsenter','--preserve-credentials','-t',pid,'-U','-n']
         d=Device([*prefix,'env','-i','PATH='+os.environ['PATH'],'HOME='+s])
         while time.monotonic()<end and ns.poll() is None:
@@ -131,6 +165,7 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
             except RuntimeError: pass
             time.sleep(1)
         else:
+            if ns.poll() is not None:mark('emulator-exited')
             category='no boot completion'
             if observe_boot:
                 startup.seek(0); bootlog=startup.read(262144).lower()
@@ -146,6 +181,7 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
                             category += ': ' + component
                             break
             raise RuntimeError('emulator failed to boot in isolated namespace: '+category)
+        mark('emulator-settings')
         d.shell('input','keyevent',82);d.shell('settings','put','system','screen_off_timeout',1800000)
         if not ordinary:d.shell('settings','put','global','private_dns_mode','off')
         d.shell('svc','wifi','enable')
@@ -160,5 +196,6 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
             # app launch hidden behind a lock that no trust setup will dismiss.
             d.shell('input','keyevent','KEYCODE_WAKEUP')
             d.shell('wm','dismiss-keyguard')
+        mark('emulator-install')
         if b'Success' not in d.cmd('install',str(apk)): raise RuntimeError('stock APK installation failed')
         yield d

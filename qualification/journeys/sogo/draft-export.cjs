@@ -21,6 +21,15 @@ function draftPath(address, origin, action) {
   return match[1];
 }
 
+function draftUID(view, origin, saved) {
+  assert(typeof saved==='string'||Number.isInteger(saved));
+  const uid=String(saved);
+  assert(/^[1-9][0-9]{0,9}$/.test(uid)&&Number(uid)<2**32);
+  assert(draftPath(view,origin,'view')===`${mailboxRoot}Mail/0/folderDrafts/${uid}/`,
+    'draft did not match the native save');
+  return uid;
+}
+
 function exportPath(view, downloaded, origin) {
   const resource = draftPath(downloaded, origin, 'export');
   assert.equal(draftPath(view, origin, 'view'), resource, 'stock export must identify the exact viewed draft');
@@ -69,4 +78,4 @@ async function readDraftExport(page, view, downloaded, origin, scratch, check, c
   } finally { await fs.rm(work,{recursive:true,force:true}); }
 }
 
-module.exports = {exportPath,readDraftExport,mailboxRoot,matchesDraft};
+module.exports = {exportPath,readDraftExport,mailboxRoot,matchesDraft,draftUID};

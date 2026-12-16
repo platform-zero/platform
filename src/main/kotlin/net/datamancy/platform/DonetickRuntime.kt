@@ -201,9 +201,8 @@ internal object DonetickRuntime {
     }
 
     fun guestSiteInputs(origin: String, androidClient: Boolean = false): Map<String, String> {
-        val serving = servingInputs(origin, "{{p0:hex:donetick-jwt}}")
-        val config = serving.getValue("selfhosted.yaml")
-        val environment = serving.getValue("donetick-runtime.env")
+        fun config(android: Boolean) = servingInputs(origin, "{{p0:hex:donetick-jwt}}", android, postgres = true).getValue("selfhosted.yaml")
+        val environment = "DT_ENV=selfhosted\n"
         val signup = buildJsonObject {
             put("username", "{{p0:policy:owner-login}}")
             put("email", "{{p0:policy:owner-email}}")
@@ -214,10 +213,9 @@ internal object DonetickRuntime {
             "donetick-runtime.env" to environment,
             // Only the serving app on the opt-in CHORE1 image needs Capacitor's Android origin.
             // Leave the signup initializer, realtime origins and ordinary guests unchanged.
-            "donetick-selfhosted.yaml" to if (androidClient) servingInputs(origin, "{{p0:hex:donetick-jwt}}",
-                androidClient = true).getValue("selfhosted.yaml") else config,
+            "donetick-selfhosted.yaml" to config(androidClient),
             "donetick-actor-enroll.env" to environment + "P0V3_GENERATION=q-{{p0:hex12:site-generation}}\n",
-            "donetick-actor-enroll.yaml" to config.replace("is_user_creation_disabled: true\n", "is_user_creation_disabled: false\n"),
+            "donetick-actor-enroll.yaml" to config(false).replace("is_user_creation_disabled: true\n", "is_user_creation_disabled: false\n"),
             "donetick-owner-signup.json" to "$signup\n",
             // Keep the graph's two historical mounts. An array cannot bind to Donetick's
             // signup object; these are disabled inputs, not alternative actor grants.
@@ -240,10 +238,10 @@ internal object DonetickRuntime {
         root=/donetick-data
         owner=/run/secrets/donetick-owner-signup.json
         test -d "${'$'}root" && test ! -L "${'$'}root" && test -s "${'$'}owner" || fail
-        set -- "${'$'}owner"${if (separateLead) "\n        test \"\${P0_CHORE_ROSTER:-off}\" = four-private-circles-v1 || fail" else ""}
+        set -- "${'$'}owner"${if (separateLead) "\n        case \"\${P0_CHORE_ROSTER:-off}\" in four-private-circles-v1|owner-only-v1) ;; *) fail;; esac" else ""}
         for peer in /run/secrets/donetick-outsider-signup.json /run/secrets/donetick-app-nonmember-signup.json${if (separateLead) " /run/secrets/donetick-circle-lead-signup.json" else ""}; do
             case ${'$'}{P0_CHORE_ROSTER:-off} in
-                off) test "${'$'}(busybox cat "${'$'}peer")" = '[]' || fail;;
+                ${if (separateLead) "owner-only-v1" else "off"}) test "${'$'}(busybox cat "${'$'}peer")" = '[]' || fail;;
                 ${if (separateLead) "four-private-circles-v1" else "three-private-circles-v1"}) test -s "${'$'}peer" && test "${'$'}(busybox head -c 1 "${'$'}peer")" = '{' || fail; set -- "${'$'}@" "${'$'}peer";;
                 *) fail;;
             esac
@@ -286,18 +284,18 @@ internal object DonetickRuntime {
         wait "${'$'}server" || status=${'$'}?
         trap - EXIT HUP INT TERM
         case ${'$'}status in 0|143) ;; *) fail;; esac
-        stage=persist; test -s "${'$'}root/donetick.db" || fail
+        stage=persist; test ! -e "${'$'}root/donetick.db" && test ! -L "${'$'}root/donetick.db" || fail
         sync
     """.trimIndent() + "\n"
 
-    private fun servingInputs(origin: String, signingKey: String, androidClient: Boolean = false): Map<String, String> =
-        mapOf("donetick-runtime.env" to "DT_ENV=selfhosted\nDT_SQLITE_PATH=/donetick-data/donetick.db\n",
+    private fun servingInputs(origin: String, signingKey: String, androidClient: Boolean = false, postgres: Boolean = false): Map<String, String> =
+        mapOf("donetick-runtime.env" to if (postgres) "DT_ENV=selfhosted\n" else "DT_ENV=selfhosted\nDT_SQLITE_PATH=/donetick-data/donetick.db\n",
             "selfhosted.yaml" to """
                 name: selfhosted
                 is_done_tick_dot_com: false
                 is_user_creation_disabled: true
                 database:
-                  type: sqlite
+                  type: ${if (postgres) "postgres" else "sqlite"}
                   migration: true
                 jwt:
                   secret: $signingKey

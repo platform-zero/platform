@@ -1,9 +1,15 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
-const {launch, credential, issuerStep, origin:endpoint, issuer} = require('../../journey_core/browser.cjs');
+const {launch, credential, issuerStep, returningStep, origin:endpoint, issuer} = require('../../journey_core/browser.cjs');
+const {clientMarker}=require('../../full_stack/client-stage.cjs');
+const labels=new Map(require('../../full_stack/failure-steps.json')['firefly-iii']);
+const mark=clientMarker('firefly-iii');
 const origin = endpoint('firefly');
 let stage = 'start';
+function at(name){
+  assert(labels.has(name));stage=name;mark(labels.get(name));
+}
 
 async function login(browser, role, enrollment, {importer=false}={}) {
   const context = await browser.newContext({serviceWorkers:'block', viewport:{width:1480,height:960}});
@@ -23,7 +29,11 @@ async function login(browser, role, enrollment, {importer=false}={}) {
     assert([302,303].includes(post.status()));
     await p.waitForURL(u=>u.origin===origin&&u.pathname!=='/login');return p;
   }
-  const id = credential(role,'issuer'); let callback, doc, sawIssuer=false;
+  const returning=Object.hasOwn(enrollment,'user');
+  if(returning)assert(enrollment.role===role&&enrollment.user&&enrollment.password&&enrollment.secret);
+  const id=returning?{user:enrollment.user}:credential(role,'issuer');
+  if(!returning)Object.assign(enrollment,{user:id.user,role});
+  let callback, doc, sawIssuer=false;
   const steps=[];
   const route=u=>{if(u.origin===issuer)return 'issuer';if(u.origin!==origin)return u.protocol==='http:'?'non-TLS':'other';return ['/', '/oauth2/start','/oauth2/callback','/new-user','/login'].includes(u.pathname)?u.pathname:'application';};
   p.on('response', r=>{const u=new URL(r.url());if(!r.request().isNavigationRequest())return;
@@ -36,7 +46,11 @@ async function login(browser, role, enrollment, {importer=false}={}) {
   await p.goto(origin+'/');
   for(let i=0;i<150;i++){
     const u=new URL(p.url());
-    if(u.origin===issuer){sawIssuer=true;await issuerStep(p,role,id,enrollment,origin);}
+    if(u.origin===issuer){
+      sawIssuer=true;
+      if(returning)await returningStep(p,id.user,enrollment);
+      else await issuerStep(p,role,id,enrollment,origin);
+    }
     else if(u.origin===origin && u.pathname==='/oauth2/callback' && callback && String(callback).startsWith('403'))break;
     else if(u.origin===origin && sawIssuer && [302,303].includes(callback) && doc===200 && !u.pathname.startsWith('/oauth2/'))return p;
     await p.waitForTimeout(200);
@@ -92,7 +106,7 @@ async function createWallet(p,wallet){
   await cur.selectOption(await eur.getAttribute('value'));
   await form.locator('input[name=opening_balance]').fill('100.00');
   await form.locator('[name=opening_balance_date]').fill(new Date().toISOString().slice(0,10));
-  stage='submit wallet';
+  at('submit wallet');
   const [stored]=await Promise.all([p.waitForResponse(r=>new URL(r.url()).pathname==='/accounts/store'&&r.request().method()==='POST'),form.locator('button[type=submit]').click()]);
   assert([302,303].includes(stored.status()));
   const target=new URL(stored.headers().location,origin);assert.equal(target.origin,origin);
@@ -101,50 +115,64 @@ async function createWallet(p,wallet){
     await form.waitFor();const invalid=await form.locator('.is-invalid,[aria-invalid=true],.has-error input,.has-error select').evaluateAll(es=>es.map(e=>e.name).filter(n=>['name','role','account_role','currency_id','opening_balance','opening_balance_date','account_number','iban','account_type'].includes(n)));
     console.error('Wallet form returned to creation:',JSON.stringify(invalid));throw Error('Wallet was not stored');
   }
-  stage='opening balance';await balance(p,wallet,'100.00');
+  at('opening balance');await balance(p,wallet,'100.00');
 }
 async function enterExpense(p,wallet,note,merchant){
-  await visit(p,'/transactions/create/withdrawal');
+  at('expense form');await visit(p,'/transactions/create/withdrawal');
+  // The currency loader focuses the first field asynchronously. Autocomplete
+  // binds separately; wait for both before typing into the stock form.
+  await p.locator('label[for="amount_0"]').filter({hasText:/\S/}).waitFor();
   const src=p.locator('#source_0[aria-controls]');await src.waitFor();
-  await p.locator('.ac-description:visible').fill(note);await src.fill(wallet);
+  const description=p.locator('.ac-description[aria-controls]:visible');
+  await description.fill(note);at('expense source');await src.fill(wallet);
   const list=await src.getAttribute('aria-controls');assert(/^[a-zA-Z0-9_-]+$/.test(list));
   await p.locator('#'+list).getByText(wallet,{exact:false}).first().click();
-  const dest=p.locator('#dest_0');await dest.fill(merchant);await dest.press('Tab');
-  await p.locator('[x-model="transaction.amount"]:visible').fill('12.34');
+  at('expense details');
+  const dest=p.locator('#dest_0[aria-controls]');await dest.fill(merchant);await dest.press('Tab');
+  const amount=p.locator('[x-model="transaction.amount"]:visible');await amount.fill('12.34');
+  assert.deepEqual(await Promise.all([description,src,dest,amount].map(field=>field.inputValue())),[note,wallet,merchant,'12.34']);
   const submit=p.locator('button.btn-success:visible').filter({hasText:/submit/i});
-  const [stored]=await Promise.all([p.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/transactions'&&r.request().method()==='POST'),submit.click()]);
+  at('submit expense');
+  const [stored]=await Promise.all([p.waitForResponse(r=>{
+    const url=new URL(r.url());
+    return url.origin===origin&&url.pathname==='/api/v1/transactions'&&r.request().method()==='POST';
+  }),submit.click()]);
   if(![200,201].includes(stored.status()))throw Error(`expense submission HTTP ${stored.status()}`);
-  await p.waitForURL(u=>u.origin===origin && !u.pathname.startsWith('/transactions/create/'));
+  at('expense redirect');await p.waitForURL(u=>u.origin===origin && !u.pathname.startsWith('/transactions/create/'));
 }
 async function register(p,note,merchant){await visit(p,'/transactions/withdrawal/all');const row=p.locator('tr').filter({has:p.getByRole('link',{name:note,exact:true})});await row.waitFor();const text=await row.innerText();assert(text.includes(merchant));assert(/€\s*12\.34/.test(text));return shownLink(row,note,'transactions');}
 async function run(){
   const b=await launch(origin),tag=randomBytes(6).toString('hex'),wallet='Household '+tag,note='Market visit '+tag,merchant='Produce stall '+tag;
   try{
-    const ownerState={},peerState={};stage='owner sign-in';const owner=await login(b,'owner',ownerState);
-    stage='owner first use';await onboard(owner,'Starter '+tag);
-    stage='peer sign-in';const peer=await login(b,'outsider',peerState);const peerWallet='Separate '+tag;
-    stage='peer first use';await onboard(peer,peerWallet);
-    stage='open wallet';await createWallet(owner,wallet); stage='record expense';await enterExpense(owner,wallet,note,merchant);
-    const originalAccount=await balance(owner,wallet,'87.66'),originalExpense=await register(owner,note,merchant);
-    await owner.context().close();stage='fresh owner login';
+    const ownerState={},peerState={};at('owner sign-in');const owner=await login(b,'owner',ownerState);
+    at('owner first use');await onboard(owner,'Starter '+tag);
+    at('peer sign-in');const peer=await login(b,'outsider',peerState);const peerWallet='Separate '+tag;
+    at('peer first use');await onboard(peer,peerWallet);
+    at('open wallet');await createWallet(owner,wallet);await enterExpense(owner,wallet,note,merchant);
+    at('original balance');const originalAccount=await balance(owner,wallet,'87.66');
+    at('original register');const originalExpense=await register(owner,note,merchant);
+    await owner.context().close();at('fresh owner login');
     const controls=process.env.PW_FINANCE_CONTROLS==='1'?require('./sso-controls.cjs'):null;
-    const returned=controls?await controls.returning(b,ownerState):null;
+    const returned=controls?await controls.returning(b,ownerState,at):null;
     const fresh=returned?returned.p:await login(b,'owner',ownerState);
-    stage='read balance';const accountPath=await balance(fresh,wallet,'87.66');stage='read register';const expensePath=await register(fresh,note,merchant);
+    at('read balance');const accountPath=await balance(fresh,wallet,'87.66');at('read register');const expensePath=await register(fresh,note,merchant);
     await require('../../journey_core/review.cjs')(fresh,origin);
     assert.deepEqual([accountPath,expensePath],[originalAccount,originalExpense]);
-    stage='independent administration';await assets(peer);await accountRow(peer,peerWallet).waitFor();assert.equal(await accountRow(peer,wallet).count(),0);
+    at('independent administration');await assets(peer);await accountRow(peer,peerWallet).waitFor();assert.equal(await accountRow(peer,wallet).count(),0);
     await visit(peer,'/transactions/withdrawal/all');assert.equal(await peer.getByRole('link',{name:note,exact:true}).count(),0);
-    stage='peer wallet link';const peerAccount=await peerDenial(peer,accountPath);
-    stage='peer expense link';const peerExpense=await peerDenial(peer,expensePath);
-    assert.equal(await balance(fresh,wallet,'87.66'),accountPath);assert.equal(await register(fresh,note,merchant),expensePath);
+    at('peer wallet link');const peerAccount=await peerDenial(peer,accountPath);
+    at('peer expense link');const peerExpense=await peerDenial(peer,expensePath);
+    at('owner recheck');assert.equal(await balance(fresh,wallet,'87.66'),accountPath);assert.equal(await register(fresh,note,merchant),expensePath);
     let controlEvidence={};
-    if(controls){stage='excluded issuer member';const excludedSubject=await controls.exclusion(b);
-      stage='finance sign-out';controlEvidence=await controls.finish(fresh,returned.account,accountPath);
+    if(controls){at('excluded issuer member');const excludedSubject=await controls.exclusion(b);
+      at('finance sign-out');controlEvidence=await controls.finish(fresh,returned.account,accountPath);
       assert.notEqual(controlEvidence.issuerSubject,excludedSubject);controlEvidence.excludedLedger=403;controlEvidence.excludedImporter=403;
     }
     console.log(JSON.stringify({journey:'firefly-household-ledger',...controlEvidence,mode:process.env.PW_FINANCE_MODE||'sso',accountPath,expensePath,wallet,note,currency:'EUR',opening:'100.00',expense:'12.34',balance:'87.66',otherAdministrationHasOwnAccount:true,peerAccount,peerExpense}));
   }finally{await b.close();}
 }
 module.exports={origin,issuer,login,visit,onboard,assets,balance,peerDenial,createWallet,enterExpense,register,shownLink};
-if(require.main===module)run().catch(e=>{console.error('Firefly failed:',stage,e.message.startsWith('login incomplete')||/^(asset list|expense submission) HTTP \d+$/.test(e.message)?e.message:e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+if(require.main===module)run().catch(()=>{
+  console.error('Firefly failed:',stage);
+  process.exitCode=require('../../full_stack/failure-step.cjs')('firefly-iii',stage);
+});

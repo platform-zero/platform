@@ -20,7 +20,11 @@ def main():
         # Keep the original command budget separate from bounded RTC observations.
         commands=0
         clocks=0
-        for _ in range(34):
+        native_budget=128 if Path(__file__).with_name('wp-matrix-signing').is_file() else 0
+        # The integrated run executes the seven PLANKA probes after search,
+        # including the final membership denial. Do not spend SSH slots on them.
+        paired_budget={'board-test':7,'search-test':5} if native_budget else {}
+        for _ in range(34+native_budget+sum(paired_budget.values())):
             while b'\n' not in data:
                 chunk=channel.read(4096)
                 if not chunk or len(data)+len(chunk)>65536:
@@ -32,8 +36,26 @@ def main():
                 clocks+=1
                 channel.write(json.dumps(int(time.time())).encode()+b'\n')
                 continue
-            commands+=1
-            if commands>26: return
+            if op=='native-test' and native_budget:
+                import runpy
+                native_budget-=1
+                try:
+                    native=runpy.run_path(str(Path(__file__).with_name('wp-board-probe')))['native']
+                    response=native(args)
+                except Exception as exc:
+                    response={'failure':type(exc).__name__}
+                view=memoryview(json.dumps(response).encode()+b'\n')
+                while view:
+                    n=channel.write(view)
+                    if not n: return
+                    view=view[n:]
+                continue
+            if op in paired_budget:
+                if not paired_budget[op]: return
+                paired_budget[op]-=1
+            else:
+                commands+=1
+                if commands>26: return
             if op in ('limits-test','prepare-interruption','verify-interruption') and op not in probes:
                 import runpy
                 probes.add(op)

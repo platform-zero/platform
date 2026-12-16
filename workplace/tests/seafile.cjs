@@ -4,6 +4,7 @@ const {randomBytes}=require('node:crypto');
 const {launch,files,session,openNewLibrary,openLibraryShare,removeLibraryShare,fileAddress}=require('../../qualification/journeys/seafile/browser.cjs');
 const {verifyFile,hash}=require('../../qualification/journeys/seafile/readback.cjs');
 const native=require('./native.cjs')('seafile');
+const witness=require('./native.cjs')('seafile',{witness:true});
 const {rootShares,soleReadOnlyShare}=require('../../qualification/journeys/seafile/share-readback.cjs');
 const link=(page,name)=>page.getByRole('link',{name,exact:true});
 const button=(page,name)=>page.getByRole('button',{name,exact:true});
@@ -35,7 +36,9 @@ async function main(){
   assert.equal(process.env.PW_JOURNEY_SITE,'scoped-arpa');assert.equal(process.env.PW_FILES_MODE,'sso');
   const b=await launch(files);
   try{
-    mark('owner SSO');const writer=await session(b,'owner',{});
+    // In a paired run the independent third Files user owns the new library,
+    // never the appliance operator. The recipient remains the read-only reader.
+    mark('writer SSO');const writer=await session(b,process.env.P0_NATIVE_LANE_FD?'outsider':'owner',{});
     mark('owner client authorization');const token=await authorize(writer.context);
     const tag=randomBytes(8).toString('hex'),library='Review '+tag,filename='draft-'+tag+'.txt';
     const text='Private review draft '+tag+'\n';
@@ -52,7 +55,7 @@ async function main(){
     assert.equal(listed.result.filter(x=>x.name===filename&&x.id===saved.result.id).length,1);
     mark('reader SSO and client authorization');const reader=await session(b,'reader',{});
     const other=await authorize(reader.context);assert(other!==token);
-    mark('before share');const refusal=await native(other,'files',repo);assert([403,404].includes(refusal.status));
+    mark('before share');const refusal=await witness(other,'files',repo);assert([403,404].includes(refusal.status));
     mark('owner reopens uploaded draft');await p.goto(files+'/my-libs/');
     await link(p,library).click();await link(p,filename).waitFor();
     assert.equal(new URL(p.url()).pathname.split('/')[2],repo);
@@ -76,14 +79,14 @@ async function main(){
     const grant=panel.locator('.share-list-container tr').filter({has:p.getByText(nickname,{exact:true})});
     await grant.getByText('Read-Only',{exact:true}).waitFor();
     mark('independent readback');const q=reader.page;
-    assert((await native(other,'files',repo)).result.some(x=>x.id===saved.result.id));
+    assert((await witness(other,'files',repo)).result.some(x=>x.id===saved.result.id));
     await q.reload();if(!await link(q,'Shared with me').isVisible())await q.getByLabel('Unfold',{exact:true}).first().click();
     await link(q,'Shared with me').click();await link(q,library).click();await link(q,filename).waitFor();
     await verifyFile(q,filename,hash(Buffer.from(text)));
     await require('../../qualification/journey_core/review.cjs')(q,files);
     mark('membership removal');await removeLibraryShare(grant);
-    const after=await native(other,'files',repo);assert.equal(after.status,refusal.status);
-    assert(Array.isArray((await native(other,'libraries')).result));
+    const after=await witness(other,'files',repo);assert.equal(after.status,refusal.status);
+    assert(Array.isArray((await witness(other,'libraries')).result));
     console.log(JSON.stringify({journey:'seafile.native-draft',download:true,denied:refusal.status,removed:after.status}));
   }finally{await b.close();}
 }

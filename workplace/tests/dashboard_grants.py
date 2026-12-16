@@ -56,7 +56,9 @@ def create(call):
 
 def main():
     policy=(SITE/'commission.policy').read_bytes()
-    require(os.geteuid()==0 and policy.startswith(b'P0-COMMISSION-GRAFANANATIVE1\n'))
+    require(os.geteuid()==0 and (policy.startswith(b'P0-COMMISSION-GRAFANANATIVE1\n') or policy==(
+        b'P0-COMMISSION-WORKPLACE1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+        b'qbittorrent=not-accepted\nowner-mail=private-delivery\nworkplace=native-clients-v1\nDisposable browser test site.\n')))
     require((Path(os.environ['CREDENTIALS_DIRECTORY'])/'p0-commission-v1').read_bytes()==policy)
     require('dashboard_token' in (SITE/'inputs/caddy.json').read_text())
     env=dict(line.split('=',1) for line in (SITE/'inputs/grafana-runtime.env').read_text().splitlines() if line)

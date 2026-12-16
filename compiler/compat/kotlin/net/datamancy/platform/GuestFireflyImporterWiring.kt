@@ -52,6 +52,21 @@ internal object GuestFireflyImporterWiring {
                 files = it.files + RuntimeFile(config, "/etc/nginx/nginx.conf")) }).validate()
     }
 
+    /** Keep the original owner check, job encoding and read path. Change only
+     * the local save operation in the generated Debian repository. */
+    fun bindJobFile(source: String): String {
+        require(ReleaseLocks.sha256(source.encodeToByteArray()) ==
+            "a59aed1d67ea0f01a7abda64dc7d1ee5d6ce59db3b898437205ff64586e7fda6")
+        val start = source.indexOf("        if (\$disk->exists(\$path)) {", source.indexOf("public function saveToDisk("))
+        val end = source.indexOf("\n    }", start)
+        require(start > 0 && end > start && source.substring(start, end).endsWith("\$disk->put(\$path, \$importJob->toString());"))
+        val helper = requireNotNull(javaClass.getResourceAsStream("/fragments/v3/firefly-iii/r5/guest-job-file.php"))
+            .use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
+        require(helper.startsWith("<?php\nnamespace P0\\Finance;"))
+        return source.replaceRange(start, end, "        \\P0\\Finance\\GuestJobFile::save(\$disk->path(\$path), \$importJob);") +
+            "\n" + helper.removePrefix("<?php\n")
+    }
+
     fun bindLaravelKey(source: String): String {
         val hook = "\u0024app->afterResolving(Kernel::class,"
         require(source.split(hook).size == 2)

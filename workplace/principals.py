@@ -1,50 +1,24 @@
-"""Local application account receipts, not an ACL or credential store.
+"""Private commissioning receipts, not a shared account service, ACL or credential store.
 
-Use only from a trusted controller with an independently verified principal and
-an approved site. Commit intent before the one external account creation call.
-An uncertain response leaves a pending record for operator reconciliation.
+A trusted controller reserves an independently verified principal before the one
+external create call. A missing response leaves the reservation for reconciliation.
 """
-from contextlib import contextmanager, closing
+from contextlib import contextmanager
+import fcntl
+import json
 import os
 from pathlib import Path
 import re
-import sqlite3
+import secrets
 import stat
 from urllib.parse import urlsplit
+
+FILE='principals.json'
+LIMIT=1024*1024
 
 
 def require(ok):
     if not ok: raise PermissionError('invalid application binding')
-
-
-def location(directory):
-    root=Path(directory)
-    meta=root.lstat()
-    require(stat.S_ISDIR(meta.st_mode) and meta.st_uid==os.geteuid() and not meta.st_mode&0o077)
-    return root/'principals.sqlite'
-
-
-def initialize(directory):
-    """First installation only. No implicit creation on a returning site."""
-    path=location(directory)
-    os.close(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600))
-    with database(directory) as db:
-        db.execute('''CREATE TABLE account (
-            service TEXT NOT NULL, origin TEXT NOT NULL, issuer TEXT NOT NULL,
-            subject TEXT NOT NULL, native TEXT,
-            PRIMARY KEY (service,origin,issuer,subject), UNIQUE (service,origin,native)
-        ) WITHOUT ROWID''')
-
-
-@contextmanager
-def database(directory):
-    path=location(directory)
-    meta=path.lstat()
-    require(stat.S_ISREG(meta.st_mode) and meta.st_nlink==1 and meta.st_uid==os.geteuid()
-            and stat.S_IMODE(meta.st_mode)==0o600)
-    with closing(sqlite3.connect(path.absolute().as_uri()+'?mode=rw',uri=True)) as db:
-        db.execute('PRAGMA synchronous=FULL')
-        with db: yield db
 
 
 def key(service,origin,principal):
@@ -58,24 +32,86 @@ def key(service,origin,principal):
     return service,origin,issuer,subject
 
 
-MATCH='service=? AND origin=? AND issuer=? AND subject=?'
+def encode(rows):
+    ids=set()
+    for (service,origin,issuer,subject),native in rows.items():
+        key(service,origin,{'issuer':issuer,'sub':subject})
+        if native is not None:
+            require(isinstance(native,str) and re.fullmatch(r'[A-Za-z0-9@_.:+-]{1,255}',native))
+            identity=(service,origin,native)
+            require(identity not in ids)
+            ids.add(identity)
+    raw=json.dumps([list(k)+[rows[k]] for k in sorted(rows)],separators=(',',':')).encode()+b'\n'
+    require(len(raw)<=LIMIT)
+    return raw
+
+
+@contextmanager
+def locked(directory,*,write):
+    # Lock the directory, not the snapshot inode which changes on publication.
+    fd=os.open(Path(directory),os.O_DIRECTORY|os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        meta=os.fstat(fd)
+        require(meta.st_uid==os.geteuid() and stat.S_IMODE(meta.st_mode)==0o700)
+        fcntl.flock(fd,fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def load(fd):
+    with os.fdopen(os.open(FILE,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd),'rb') as stream:
+        meta=os.fstat(stream.fileno())
+        require(stat.S_ISREG(meta.st_mode) and meta.st_nlink==1 and meta.st_uid==os.geteuid()
+                and stat.S_IMODE(meta.st_mode)==0o600 and 0<meta.st_size<=LIMIT)
+        raw=stream.read(LIMIT+1)
+    rows={tuple(row[:4]):row[4] for row in json.loads(raw)}
+    require(encode(rows)==raw)  # includes duplicate, extra-field and truncated record rejection
+    return rows
+
+
+def publish(fd,rows,*,initial=False):
+    raw=encode(rows)
+    name=FILE if initial else '.pending-'+secrets.token_hex(16)
+    with os.fdopen(os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd),'wb') as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    if not initial:os.replace(name,FILE,src_dir_fd=fd,dst_dir_fd=fd)
+    os.fsync(fd)
+
+
+def initialize(directory):
+    """First installation only. No implicit creation on a returning site."""
+    with locked(directory,write=True) as fd: publish(fd,{},initial=True)
+
+
+def records(directory):
+    with locked(directory,write=False) as fd:
+        return [(*fields,value) for fields,value in load(fd).items()]
 
 
 def provision(directory,service,origin,principal,create):
     """create() must independently read back a newly created native immutable ID."""
     fields=key(service,origin,principal)
-    with database(directory) as db:
-        db.execute('INSERT INTO account VALUES (?,?,?,?,NULL)',fields)
+    with locked(directory,write=True) as fd:
+        rows=load(fd)
+        require(fields not in rows)
+        rows[fields]=None
+        publish(fd,rows)
     native=create()
-    require(isinstance(native,str) and re.fullmatch(r'[A-Za-z0-9@_.:+-]{1,255}',native))
-    with database(directory) as db:
-        require(db.execute('UPDATE account SET native=? WHERE native IS NULL AND '+MATCH,(native,*fields)).rowcount==1)
+    require(native is not None)
+    with locked(directory,write=True) as fd:
+        rows=load(fd)
+        require(fields in rows and rows[fields] is None)
+        rows[fields]=native
+        publish(fd,rows)
     return native
 
 
 def lookup(directory,service,origin,principal):
     fields=key(service,origin,principal)
-    with database(directory) as db:
-        row=db.execute('SELECT native FROM account WHERE '+MATCH,fields).fetchone()
-        require(row and row[0] is not None)
-        return row[0]
+    with locked(directory,write=False) as fd:
+        value=load(fd).get(fields)
+        require(value is not None)
+        return value

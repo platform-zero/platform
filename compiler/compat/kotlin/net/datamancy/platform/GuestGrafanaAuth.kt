@@ -12,7 +12,7 @@ internal object GuestGrafanaAuth {
     private const val ca = "identity-ca.pem"
     const val editors = "grafana-editors"
     const val viewers = "grafana-viewers"
-    fun wired(f: GraphFragment?) = f?.product == "grafana" && f.processes.single().environmentFile == env
+    fun wired(f: GraphFragment?) = f?.product == "grafana" && f.processes.single { it.id == "grafana" }.environmentFile == env
     fun client() = JsonObject(IdentityRuntime.browserClient(clientId, origin, secret, callback, groups=true) +
         ("optionalClientScopes" to JsonArray(listOf("email", "groups").map(::JsonPrimitive))))
 

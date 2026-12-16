@@ -1,5 +1,6 @@
 """Finalize one compiler-produced full-stack qualification bundle; no site state."""
 import argparse
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -36,6 +37,40 @@ def pack(bundle):
     publish(bundle,combined,'site-full-sso-templates')
 
 
+def pack_workplace(bundle):
+    """Merge disposable SSO rosters and distinct local SMTP/IMAP principals."""
+    bundle=Path(bundle)
+    expected=('board-sso-roster chore-native-roster element-roster finance-native-roster forgejo-sso-roster '
+              'grafana-native-roster home-sso-roster hub-sso-roster media-sso-roster owner-email owner-login '
+              'planka-terms social-sso-roster sogo-local-roster wiki-bound-roster workplace-roster').split()
+    need(sorted((bundle/'site-policy.list').read_text().splitlines())==expected,'wrong workplace policy')
+    plan=obj((bundle/'auth-plan.json').read_text())
+    need(plan['mode']=='sso' and all(plan['routeLabels'].get(key)=='native' for key in
+        ('sogo','donetick-native','grafana','firefly')), 'wrong native endpoints')
+    profiles=('wiki','hub','seafile-oidc','element','forgejo-sso','home-sso','media-sso','social-sso','board-sso','search')
+    combined=compose(bundle,profiles,workplace=True)
+    need(combined.keys()==SHARED|{key for key,owner in APP_INPUTS.items() if owner in profiles},
+         'changed workplace template coverage')
+    seed=obj(combined['mail-seed.json']); users=obj(combined['mail-users.json'])
+    local=bundle/'site-localmail-templates'
+    native=obj((local/'mail-seed.json').read_text()); passwords=obj((local/'mail-users.json').read_text())
+    need(native[:-1]==obj((bundle/'site-templates/mail-seed.json').read_text()) and native[-1]['method']=='x:Account/set',
+         'changed local mail bootstrap')
+    create=native[-1]['arguments']['create']
+    need(create.keys()==passwords.keys()=={'alice','bob','outsider'} and users.keys().isdisjoint(create),
+         'local delivery principals overlap issuer mail')
+    need(passwords=={key:'{{p0:hex:localmail-'+key+'}}' for key in create},'wrong mail credential slot')
+    need({key:entry['name'] for key,entry in create.items()}==
+         {'alice':'postwriter','bob':'postreader','outsider':'postvisitor'},'local mail overlaps Hub logins')
+    users.update(passwords); seed[-1]['arguments']['create'].update(create)
+    names=[entry['name'] for entry in seed[-1]['arguments']['create'].values()]
+    need(len(set(names))==len(names),'shared mail login')
+    need(len(set(users.values()))==len(users),'shared native password slot')
+    for key,value in [('mail-seed.json',seed),('mail-users.json',users)]:
+        combined[key]=json.dumps(value,sort_keys=True,separators=(',',':'))
+    publish(bundle,combined,'site-workplace-templates')
+
+
 def pack_review(bundle):
     """Separate fixed roster. This must not opt into full-stack qualification."""
     bundle=Path(bundle)
@@ -60,6 +95,8 @@ def publish(bundle,combined,name):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('bundle',type=Path)
-    p.add_argument('--lane-review',action='store_true')
+    group=p.add_mutually_exclusive_group()
+    group.add_argument('--lane-review',action='store_true')
+    group.add_argument('--workplace',action='store_true')
     args=p.parse_args()
-    (pack_review if args.lane_review else pack)(args.bundle)
+    (pack_workplace if args.workplace else pack_review if args.lane_review else pack)(args.bundle)

@@ -1,5 +1,15 @@
 # Firefly III: generated finance stacks
 
+## Fresh Debian importer checks (16 December 2026)
+
+In the private PostgreSQL `human11` diagnostic the first submission screen showed both a created withdrawal and an HTTP 500. The ledger readback succeeded. This is **not** evidence of a clean import or of a failed ledger write. Never resubmit an uncertain job. `human12` on the same image showed a single successful withdrawal without the visible error. Neither run used the changes described below.
+
+The pinned 2.3.5 UI polls status while the application saves the job. Its local disk writes in place with an exclusive lock, but readers do not take a matching lock. A concurrent synthetic control with the packaged PHP CLI, the rendered repository and a minimal local storage adapter reproduced empty/partial reads during 80 writes. This is a demonstrated race, not proof that a particular failed request in `human11` hit it. Fresh Debian packaging now preserves the owner check and job format but serializes stale-instance checks and uses a private, synchronized file and same-directory rename for publication. It does not make the ledger transaction and the importer job one transaction.
+
+Run `php image/tests/test-importer-job.php` with `pcntl` as a non-root user in private scratch (use an absolute script path outside the checkout). The test uses synthetic job data, not credentials or an existing importer store. `node --test qualification/journeys/firefly-iii/test-ledger.cjs` checks the one-click browser guard: require one matching start receipt, a completed status response, no pending polls and no conflicting failure before accepting the independent readback. The stock UI schedules more polls before processing its current answer. The driver observes these without initiating any requests or repeating Start. A distinct duplicate-detection job is allowed only after the first succeeds.
+
+A separate isolated Chromium control used the shipped polling logic with a synthetic page and in-memory responses. It accepted a completed job and a delayed final poll, and refused both a trailing HTTP 500 and a different job identifier. Each case issued one start. On a fresh private `human14` site the stronger browser checks also passed against the actual importer: checkpoint 07 showed one EUR 4.56 withdrawal with no visible submission error. That image still contained the old writer. Neither result proves the new job-file writer in a rebuilt guest.
+
 ## Qualified SSO pair evidence
 
 [SSO selection](stack-sso.json), Debian SHA-256 `93ad89fc299c603894ef89a7678a3c097a0a5716f40f61324b4388a0e8c2148a`. The corresponding [direct ledger](#direct-ledger-receipts) and [direct importer](#repeated-file-importer-receipts) receipts use the issuer-free direct image, not this one.

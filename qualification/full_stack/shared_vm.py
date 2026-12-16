@@ -10,6 +10,7 @@ import select
 import shutil
 import socket
 import ssl
+import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -25,8 +26,9 @@ from boot_progress import DIAG, UNITS, Timeline
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(JOURNEYS/'seafile'))
-from disposable_vm import (FIRMWARE, IMAGE, accept_item, diagnostics, expected_handoff, fixture_inputs,
-                install_site_trust, observe_boot, stop_vm, unused_port, vm_slot)
+from disposable_vm import (FIRMWARE, IMAGE, accept_item, diagnostics, embed_database_probe, expected_handoff, fixture_inputs,
+                install_site_trust, observe_boot, stop_vm, stopped_site, unused_port, vm_slot,
+                PRIVATE_SSO_IMAGES, reviewed_leaf_image)
 
 RAM = 32768  # MiB, without modifying any unit's memory limit
 MIN_HOST_AVAILABLE_MIB = RAM + 8 * 1024  # Guest allocation plus host/client overhead.
@@ -64,20 +66,45 @@ def verify_private_lan():
             raise RuntimeError('unexpected uplink route')
 
 
-def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain_direct=False):
+def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain_direct=False, owner_empty=False):
     scoped = (JOURNEYS/'seafile/guest.sh').read_text()
     text = (HERE/'observer.sh').read_text()
     if text.count('@FULL_BOOT_UNITS@') != 1 or text.count('@FULL_PROFILE_CHECK@') != 1:
         raise ValueError('missing boot observation vocabulary')
-    if domain_direct:
+    if type(owner_empty) is not bool:
+        raise ValueError('invalid owner observer choice')
+    if owner_empty:
+        if suites or any((domain_direct, disjoint, files, social, importer, operators, board, desk, chore, home, terminal, media)):
+            raise ValueError('owner observer cannot dispatch or select fixtures')
+        mode = 'owner-empty'
+        policy = ('[[ $(/usr/libexec/p0/site-commission profile "$site" /usr/share/p0/site-policy.list) '
+                  '== operator-only-sso-v1 ]] || exit 1')
+    elif domain_direct:
+        mode = 'direct'
         if suites: raise ValueError('DoneTick direct boot cannot dispatch SSO suites')
         policy = ('grep -Fxq chore-native-roster /usr/share/p0/site-policy.list\n'
                   '[[ $(/usr/libexec/p0/site-commission value "$site" chore-roster) == enrolled && '
                   '$(/usr/libexec/p0/site-commission value "$site" owner-mail) == off ]]')
     else:
+        mode = 'sso'
         policy = ('grep -Fxq full-stack-sso-roster /usr/share/p0/site-policy.list\n'
                   '[[ $(/usr/libexec/p0/site-commission value "$site" full-stack-sso-roster) == enrolled && '
                   '$(/usr/libexec/p0/site-commission value "$site" qbt-fixture) == off ]]')
+    extra = ''
+    if owner_empty:
+        # Pre-login witnesses use the same read-only psql helper, but never
+        # ship in a lab, Direct or Workplace observer.
+        extra = (HERE/'owner_prelogin.py').read_text()
+        if 'END_PUBLIC_DATABASE_PROBE' in extra or 'def prelogin(' not in extra:
+            raise ValueError('invalid owner witness framing')
+        extra += """
+refused = prelogin(postgres, Path('/var/lib/p0'))
+if refused:
+    print('FULL-FAIL '+refused, flush=True)
+    sys.exit(1)
+"""
+    policy += embed_database_probe(f"\npython3 -IB - {mode} >&3 2>/dev/null <<'END_PUBLIC_DATABASE_PROBE' || exit 1\n"
+                                   f"raise SystemExit(1)  # @DATABASE_PROBE@\n{extra}END_PUBLIC_DATABASE_PROBE")
     text = text.replace('@FULL_BOOT_UNITS@',' '.join(UNITS)).replace('@FULL_PROFILE_CHECK@', policy)
     probe = (HERE/'grafana_probe.py').read_text()
     if ('END_PUBLIC_GRAFANA_SAMPLE' in probe or text.count('@FULL_GRAFANA_INDEX@') != 1 or
@@ -106,6 +133,34 @@ def observer(path, suites, *, disjoint=False, files=False, social=False, importe
         variant = case_roster(case,disjoint,files,social,importer,operators,board,desk,chore,home,terminal,media)
         text += f"P0_CASE_ROSTER='{variant}' P0_FULL_ROLES='{','.join(roles)}' P0_FULL_ITEMS='{','.join(items)}' next_case {i} {suite}\n"
     path.write_text(text+"printf 'FULL-COMPLETE\\n' >&3\n")
+
+
+def observer_credentials(suites, terminal, rtc):
+    credentials = {'p0-full-actor-check': (HERE/'actor_guard.py').read_bytes()} if suites else {}
+    if 'sogo-sso' in suites.values():
+        credentials['p0-sogo-drafts'] = (JOURNEYS/'sogo/draft_inventory.py').read_bytes()
+    if 'localmail-sso' in suites.values():
+        credentials['p0-mail-envelope-test'] = (JOURNEYS/'mailserver/envelope.py').read_bytes()
+    if terminal and suites:
+        for key,name in [('p0-qbt-bridge','bridge.py'),('p0-qbt-native-guest','native-guest.py')]:
+            credentials[key]=(JOURNEYS/'qbittorrent'/name).read_bytes()
+    imports = tuple(credentials)
+    if rtc:
+        credentials['p0-rtc-lan-v1'] = b'v1 02:00:00:52:54:02 172.31.251.2/30\n'
+    return credentials, imports
+
+
+def matches_receipt(path, expected):
+    """Compare a short, private browser receipt without following a replacement."""
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+            before = os.fstat(f.fileno())
+            return (stat.S_ISREG(before.st_mode) and stat.S_IMODE(before.st_mode) == 0o600 and
+                    before.st_uid == os.getuid() and before.st_nlink == 1 and before.st_size == len(expected) and
+                    f.read(len(expected)+1) == expected and os.path.samestat(before, path.lstat()) and
+                    before.st_ctime_ns == os.fstat(f.fileno()).st_ctime_ns)
+    except OSError:
+        return False
 
 
 class Session:
@@ -161,7 +216,10 @@ class Session:
             else: break
         if line.startswith(b'FULL-FAIL '):
             value=line.removeprefix(b'FULL-FAIL ').decode('ascii',errors='replace')
-            category=value if value in UNITS or value in ('observer','startup-timeout') else 'unclassified'
+            from database_probe import DATABASES
+            database_failures = {'database-'+db for db in (*DATABASES, 'office', 'valkey')}
+            reasons = ('observer', 'startup-timeout', 'owner-subject', 'owner-hub', 'owner-social')
+            category=value if value in UNITS or value in reasons or value in database_failures else 'unclassified'
             if self.timeline is not None: self.timeline.event('guest-failed',unit_or_reason=category)
             print('FULL-FAIL',category,flush=True)
             raise RuntimeError('guest not ready')
@@ -216,12 +274,13 @@ class Session:
             yield
 
     @contextmanager
-    def handoff(self,index,suite):
+    def handoff(self,index,suite,*,workplace=False):
         self.advance(index,True)
         # Case-local path is outside evidence, on tmpfs; only exact original
         # human credential files and named public readback inputs are accepted.
         with tempfile.TemporaryDirectory(dir=self.private) as path:
             directory=Path(path); expected=expected_handoff(suite)
+            if workplace and suite=='grafana-direct': expected.add('dashboard-grants')
             deadline=time.monotonic()+600; total=0; guest_failed=False; offered=False
             while True:
                 line=self.line(deadline); total+=len(line)
@@ -244,7 +303,10 @@ class Session:
                                 if line == f'FULL-END {index} {step}'.encode():
                                     raise CaseFailure('fixture-handoff',step)
                     raise RuntimeError('guest fixture failed before handoff')
-                elif line.startswith(b'FAILED '): guest_failed=True  # never include the payload in evidence
+                elif line.startswith(b'FAILED '):
+                    guest_failed=True  # never include arbitrary guest payloads in evidence
+                    if workplace and (match:=re.fullmatch(rb'FAILED line ([1-9][0-9]{0,3})',line)):
+                        print('Workplace observer stopped at line',int(match[1]),flush=True)
                 elif line not in (b'',b'P0-OBSERVER-STARTED'): raise RuntimeError('unexpected fixture phase')
             if guest_failed or expected: raise RuntimeError('incomplete guest fixture')
             # Public-origin clients use system roots. Only the explicit private
@@ -261,16 +323,23 @@ class Session:
                     env['PW_ORDINARY_HAIRPIN']='1'
                 elif suite in ('element-sso','element'):
                     env['PW_DOMAIN_CRL']=str(self.domain_crl)
+            draft = suite == 'sogo-sso' and not workplace
+            env.pop('PW_DRAFT_WITNESS', None)
+            if draft: env['PW_DRAFT_WITNESS'] = '1'
             client_failure = None
+            completed = False
             try:
                 yield env
+                completed = True
             except CaseFailure as exc:
                 # Drain and validate the end frame before reporting a result.
                 client_failure = exc
             finally:
-                if suite in ('qbt-terminal','planka-sso'): self.ack(b'done\n')
+                if suite in ('qbt-terminal','planka-sso') and not workplace: self.ack(b'done\n')
+                if draft: self.ack(b'done\n' if completed else b'skip\n')
+                needs_witness = suite in ('forgejo-sso','element-sso','kopia-sso') or (draft and completed)
                 until=time.monotonic()+660
-                ok=False; witnessed=False; board_step=None
+                ok=False; witnessed=False; board_step=None; draft_state=None
                 while True:
                     line=self.line(until)
                     if line.startswith(b'FULL-END '):
@@ -286,20 +355,34 @@ class Session:
                         if board_step is None: raise RuntimeError('unrecognized board diagnostic')
                         continue
                     if witnessed: raise RuntimeError('duplicate guest witness')
-                    if suite=='forgejo-sso' and re.fullmatch(rb'FORGEJO-RETURNED [1-9][0-9]{0,18}',line): witnessed=True
+                    if draft and completed:
+                        match = re.fullmatch(rb'SOGO-DRAFT ([1-9][0-9]{0,9}) (single|deleted-unseen|deleted-seen)', line)
+                        if not match or int(match[1]) >= 2**32:
+                            raise RuntimeError('invalid draft observation')
+                        # A well-framed mismatch still needs its FULL-END. Never
+                        # log either UID or let a later case consume this frame.
+                        if matches_receipt(directory/'draft.uid', match[1]):
+                            draft_state = match[2].decode('ascii')
+                        witnessed=True
+                    elif suite=='forgejo-sso' and re.fullmatch(rb'FORGEJO-RETURNED [1-9][0-9]{0,18}',line): witnessed=True
                     elif suite=='element-sso' and line==b'MAS-LINKED': witnessed=True
                     elif suite=='kopia-sso' and re.fullmatch(rb'KOPIA-VERIFIED [a-f0-9]{32} [a-f0-9]{64}',line):
-                        if line.split()[1] != (directory/'kopia-receipt-id').read_bytes().strip():
+                        if not matches_receipt(directory/'kopia-receipt-id', line.split()[1]+b'\n'):
                             raise RuntimeError('missing independent guest readback')
                         witnessed=True
                     else: raise RuntimeError('unrecognized observer result')
-                if guest_failed or not ok or (suite in ('forgejo-sso','element-sso','kopia-sso') and not witnessed):
+                if guest_failed or not ok or (needs_witness and not witnessed):
                     if client_failure is not None:
                         # A failed client is not credited even when we know its pre-witness stage.
                         raise client_failure from None
-                    if not witnessed and suite in ('forgejo-sso','element-sso','kopia-sso'):
+                    if not witnessed and needs_witness:
                         raise CaseFailure('handoff-close','missing-guest-witness') from None
                     raise RuntimeError('missing independent guest readback')
+                if draft and completed:
+                    if draft_state is None:
+                        raise CaseFailure('handoff-close','draft-uid-mismatch')
+                    if self.timeline is not None:
+                        self.timeline.event('sogo-draft-inventory', state=draft_state)
             if client_failure is not None:
                 if board_step and client_failure.args==('client-exit','setup-callback'):
                     raise CaseFailure('client-exit','setup-'+board_step) from None
@@ -307,7 +390,7 @@ class Session:
 
 
 @contextmanager
-def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False):
+def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None):
     # Infrastructure-only leaf delivery is separate from the scored domain route.
     if domain_direct and (domain_link is None or suites or rtc or legacy_boot or any(
             (disjoint, files, social, importer, operators, board, desk, chore, home, terminal, media))):
@@ -320,6 +403,10 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
     if elastic_base_gib is not None and (not media or (not rtc and not domain_media_boot) or legacy_boot):
         raise ValueError('elastic memory requires the cumulative media profile and its reviewed transport')
     if domain != (crl is not None): raise ValueError('real-domain fixture requires one signed leaf CRL')
+    if domain and gateway is None:
+        if private_pin not in PRIVATE_SSO_IMAGES: raise ValueError('unreviewed private SSO recipient')
+    elif private_pin is not None:
+        raise ValueError('private SSO image pin outside private diagnostic')
     if domain and not (rtc and media and terminal and not legacy_boot):
         raise ValueError('real-domain suite requires the cumulative RTC and terminal profile')
     if gateway is not None and not domain: raise ValueError('public gateway requires the domain profile')
@@ -348,13 +435,17 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
             from certificates import verified_leaf
             from leaf_link import exchange, provision
             from verify import verify_edge
+            if gateway is None:
+                image_fd = leaf.enter_context(reviewed_leaf_image(image,private_pin,profile='sso'))
+                image = Path(f'/proc/self/fd/{image_fd}')
+                leaf_fds = (image_fd,)
             chain, key, expected_fingerprint=verified_leaf()
             del key
             revocation=checked_snapshot(Path(private),chain,crl)
             del chain
             leaf_host,leaf_guest=map(leaf.enter_context,socket.socketpair())
             leaf_host.settimeout(120)
-            leaf_fds=(leaf_guest.fileno(),)
+            leaf_fds+=(leaf_guest.fileno(),)
             leaf_args=['-device','virtio-serial-pci','-chardev',f'socket,id=leaf,fd={leaf_guest.fileno()}',
                        '-device','virtserialport,chardev=leaf,name=net.datamancy.leaf']
         w,p=Path(work),Path(private); disk=w/'site.raw'; qmp=p/'qmp'; vf=w/'vars.fd'
@@ -407,13 +498,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                 lan_args = ['-device','virtio-serial-pci',
                             '-chardev',f'socket,id=leaf,fd={domain_link.fileno()}',
                             '-device','virtserialport,chardev=leaf,name=net.datamancy.leaf']
-            credentials = {'p0-full-actor-check': (HERE/'actor_guard.py').read_bytes()} if suites else {}
-            if 'localmail-sso' in suites.values():
-                credentials['p0-mail-envelope-test'] = (JOURNEYS/'mailserver/envelope.py').read_bytes()
-            if terminal and suites:
-                for key,name in [('p0-qbt-bridge','bridge.py'),('p0-qbt-native-guest','native-guest.py')]:
-                    credentials[key]=(JOURNEYS/'qbittorrent'/name).read_bytes()
-            imports = tuple(credentials)
+            credentials, imports = observer_credentials(suites, terminal, rtc)
             if rtc:
                 verify_private_lan()
                 lan_args = ['-netdev','tap,id=rtclan,ifname=rtcpeer,script=no,downscript=no',
@@ -421,7 +506,6 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                 if terminal:
                     lan_args = ['-device','pcie-root-port,id=p0rtcport,chassis=2',*lan_args[:-1],
                                 lan_args[-1]+f',bus=p0rtcport,id={RTC}']
-                credentials['p0-rtc-lan-v1'] = b'v1 02:00:00:52:54:02 172.31.251.2/30\n'
             args=['qemu-system-x86_64','-nodefaults','-machine','q35,accel=kvm','-cpu','host',
                   '-smp','6',*ram_args,'-display','none','-monitor','none','-serial','stdio',
                   '-chardev',f'socket,id=wire,fd={guest.fileno()}','-serial','chardev:wire',
@@ -455,6 +539,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                 session=Session(host,p,web,mail,timeline)
                 try:
                     session.ready()
+                    timeline.event('database-bindings-verified',profile='direct' if domain_direct else 'sso')
                     if memory is not None:memory.check()
                 except Exception:
                     timeline.event('readiness-not-reached'); raise
@@ -506,19 +591,11 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                 finally: failure=stop_vm(proc,qmp,timeout=260)
                 reader.join(timeout=5)
                 if not reader.is_alive(): proc.stdout.close()
-                if failure is None and gateway is not None:
-                    # Before discarding a fresh real-domain site, independently
-                    # check the raw disk after QEMU has released it. Warm overlay
-                    # diagnostics have no qualifying disk and cannot use this path.
-                    check = runpy.run_path(str(IMAGE/'cold-site.py'))['check_site']
+                if failure is None and (domain or domain_link is not None):
                     try:
-                        fd = os.open(disk, os.O_RDONLY | os.O_NOFOLLOW)
-                        try: check(fd)
-                        finally: os.close(fd)
+                        stopped_site(disk, timeline, audit=complete, direct=domain_direct)
                     except Exception:
-                        failure = 'stopped P0SITE is not clean'
-                    else:
-                        timeline.event('site-disk-clean')
+                        failure = 'stopped P0SITE filesystem or application inventory rejected'
                 timeline.event('shutdown-failed' if failure else 'shutdown-clean',console_phases=sorted(phases.copy()))
                 if failure: raise RuntimeError('unclean full-site shutdown: '+failure)
                 print(f'Site {number}: clean ACPI shutdown',flush=True)

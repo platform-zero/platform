@@ -16,14 +16,15 @@ from adapters import BASES, digest, require
 from policy import BINDING, CADDY_ID, EDGE, ISSUER, LINK, NETWORK, PRIVATE, ZONE, edge_config, manifest, verify
 
 ADAPTERS = {
-    'sogo-session': 'b6a6b6343ef1901b756049a2faa8e927f62ba51aba68312dee366b9738180880',
+    'sogo-session': '9728ddf8336c96311fa4bfb6e7a5a5ce6317185b7b289623196e70957255c748',
     'qbittorrent-session': '9abd4e507137d7cd820ac73f53c8ccd581002047d8d17a672a776921e2d20522',
-    'donetick': '51c90529d8822dc01a5160aa1c185fd83d8bd16ebda742f19d2aed232afc9fde',
-    'jellyfin': '1615c3d07bbb836c3b583b37d366144acb52afe927682a85c909d6b15c93abcf',
+    'donetick': '54165d4d46ab5e9358e1dd8c1cd0b9d76cf77113e82d1999ebc745b3d1f9e323',
+    'jellyfin': 'c7abe9c3a9f9dac52eb4dd465988cd614398d377eb39157754f8bcff6e96c7eb',
 }
 LOCK = {
     'auth-plan.json': 'bc2030fc63bfb5e2138147d8d59e3146d87318f564ee4f64e352c68aabf7d3ca',
-    'site-full-sso-templates/identity-realm.json': '7865aa667eb8b47dbee33a39f80ac31b0148a1a3390573d3b46fe46c300a97c7',
+    # FULLSSO13: separate web/phone media actors and two terminal actors.
+    'site-full-sso-templates/identity-realm.json': '31ff0b7d492875488f056e94ef7ba20c48cfd70cbef2b972c33d2fc108d5644c',
     'site-erp-templates/caddy.json': '72db6f2ed1e04b07e347a61ff5a483eedb3eee45e6a20b26adb4f0e9b32251be',
 }
 

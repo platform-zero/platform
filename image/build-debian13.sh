@@ -12,12 +12,17 @@ fi
 export LC_ALL=C TZ=UTC
 umask 022
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python3 -IB "$here/check-databases.py" "$bundle"
 mapfile -t services < "$bundle/services.list"
 for service in "${services[@]}"; do
     [[ $service =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.service$ ]] || { echo 'invalid service name in bundle' >&2; exit 2; }
     test -f "$bundle/units/${service%.service}.container"
 done
 shopt -s nullglob
+operator=("$bundle"/site-operator-*)
+if (( ${#operator[@]} )); then
+    [[ -f $bundle/domain.json && -f $bundle/domain-edge.json ]] || { echo 'operator package requires the domain graph' >&2; exit 2; }
+fi
 networks=("$bundle"/units/*.network)
 units=("$bundle"/units/*.container "${networks[@]}")
 images=("$bundle"/images/*.oci)
@@ -87,7 +92,7 @@ done < "$bundle/inputs.tsv"
 if grep -Fxq full-stack-sso-roster "$bundle/site-policy.list"; then
     [[ -d $bundle/site-full-sso-templates && ! -L $bundle/site-full-sso-templates ]] || { echo 'missing compiled full-stack roster' >&2; exit 2; }
 fi
-for alternate in site-mail-templates site-openbao-templates site-lane-review-templates site-full-sso-templates site-wiki-templates site-seafile-templates site-seafile-native-templates site-seafile-oidc-templates site-ntfy-templates site-search-templates site-finance-templates site-finance-native-templates site-chore-templates site-chore-native-templates site-alertmanager-templates site-forgejo-templates site-forgejo-sso-templates site-home-sso-templates site-media-sso-templates site-social-sso-templates site-board-sso-templates site-sogo-sso-templates site-sogo-templates site-localmail-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates site-grafana-sso-templates site-erp-templates site-erp-native-templates site-transfer-sso-templates; do
+for alternate in site-mail-templates site-openbao-templates site-workplace-templates site-lane-review-templates site-full-sso-templates site-wiki-templates site-seafile-templates site-seafile-native-templates site-seafile-oidc-templates site-ntfy-templates site-search-templates site-finance-templates site-finance-native-templates site-chore-templates site-chore-native-templates site-alertmanager-templates site-forgejo-templates site-forgejo-sso-templates site-home-sso-templates site-media-sso-templates site-social-sso-templates site-board-sso-templates site-sogo-sso-templates site-sogo-templates site-localmail-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates site-grafana-sso-templates site-erp-templates site-erp-native-templates site-transfer-sso-templates; do
     [[ -d $bundle/$alternate ]] || continue
     [[ ! -L $bundle/$alternate ]]
     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
@@ -178,6 +183,13 @@ if grep -Fqs -- '--collector.textfile.directory=/run/p0-metrics' "$bundle/units/
         '[Container]' 'Volume=/run/p0-metrics:/run/p0-metrics:ro,rprivate' \
         > "$root/etc/containers/systemd/p0v3-vm-node-exporter.container.d/20-vm-metrics.conf"
 fi
+if [[ -f $bundle/units/p0v3-vm-homeassistant.container ]]; then
+    # Site preparation owns the fresh vs returning decision. It is never
+    # inferred from the existence of a user-writable application file.
+    drop=$root/etc/containers/systemd/p0v3-vm-homeassistant.container.d
+    install -d -m 0755 "$drop"
+    printf '[Container]\nVolume=/run/p0-recorder-boot:/run/secrets/recorder-boot:ro,rprivate\n' > "$drop/20-recorder.conf"
+fi
 if [[ -f $bundle/units/p0v3-vm-rtc-authorizer.container ]]; then
     install -D -m0755 "$here/guest/rtc-edge-ca.py" "$root/usr/libexec/p0/rtc-edge-ca"
     drop="$root/etc/containers/systemd/p0v3-vm-rtc-authorizer.container.d"
@@ -241,8 +253,14 @@ cpus=${P0_SQUASHFS_CPUS:-1}
 env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$live/filesystem.squashfs" -noappend -comp gzip -processors "$cpus" \
     -exit-on-error -mkfs-time "$epoch" -all-time "$epoch" -e boot
 rm -r -- "$root"
+# For an operator package the final byte check must precede publication,
+# including when this assembler is called directly rather than via build.sh.
 if (( $(stat -c %s "$live/filesystem.squashfs") < 4294967296 )); then
-    "$here/make-uefi-qcow2.sh" "$live" "$epoch" "$output"
+    if (( ! ${#operator[@]} )); then
+        "$here/make-uefi-qcow2.sh" "$live" "$epoch" "$output"
+        exit 0
+    fi
+    "$here/make-uefi-qcow2.sh" "$live" "$epoch" "$work/result.qcow2"
 else
     # Full selections exceed FAT32's individual file size limit. Keep only the
     # EFI executable on FAT and put the live tree on a labeled ext4 partition.
@@ -252,7 +270,7 @@ else
     # $root is a GRUB variable.
     # shellcheck disable=SC2016
     printf '%s\n' 'search --no-floppy --label P0ROOT --set=root' 'set prefix=($root)/EFI/BOOT' > "$work/early.cfg"
-    grub-mkimage -O x86_64-efi -p /EFI/BOOT -c "$work/early.cfg" -o "$work/esp/EFI/BOOT/BOOTX64.EFI" \
+    SOURCE_DATE_EPOCH=$epoch grub-mkimage -O x86_64-efi -p /EFI/BOOT -c "$work/early.cfg" -o "$work/esp/EFI/BOOT/BOOTX64.EFI" \
         part_gpt fat ext2 normal search search_label linux boot
     find "$work/media" "$work/esp" -exec touch -h -d "@$epoch" {} +
     mib=$((1024 * 1024)); esp_mib=64
@@ -261,11 +279,9 @@ else
     truncate -s "$((esp_mib * mib))" "$work/esp.fat"
     TZ=UTC mkfs.fat --invariant -F 32 -h 2048 -n P0ESP "$work/esp.fat"
     SOURCE_DATE_EPOCH=$epoch mcopy -i "$work/esp.fat" -sm "$work/esp/EFI" ::/
-    truncate -s "$((media_mib * mib))" "$work/media.ext4"
-    E2FSPROGS_FAKE_TIME=$epoch mke2fs -q -F -t ext4 -m 0 -L P0ROOT \
-        -U b04321fd-6cc4-4f8b-b500-31bb8e2f36c8 \
-        -E lazy_itable_init=0,lazy_journal_init=0,hash_seed=b04321fd-6cc4-4f8b-b500-31bb8e2f36c8 \
-        -O ^has_journal,^metadata_csum_seed,^orphan_file -d "$work/media" "$work/media.ext4"
+    # shellcheck source=image/boot-media.sh
+    source "$here/boot-media.sh"
+    make_boot_ext4 "$work/media" "$epoch" "$((media_mib * mib))" "$work/media.ext4"
     rm -r -- "${work:?}/media"
     media_start=$((esp_mib + 1))
     truncate -s "$(((media_start + media_mib + 1) * mib))" "$work/root.raw"
@@ -276,7 +292,14 @@ else
     dd if="$work/media.ext4" of="$work/root.raw" bs=1M seek="$media_start" conv=notrunc,sparse status=none
     rm -- "$work/media.ext4" "$work/esp.fat"
     qemu-img convert -m 1 -f raw -O qcow2 -o compat=1.1,cluster_size=65536,lazy_refcounts=off "$work/root.raw" "$work/result.qcow2"
-    chmod 0644 "$work/result.qcow2"
-    ln -T -- "$work/result.qcow2" "$output"
-    sha256sum -- "$output"
 fi
+if (( ${#operator[@]} )); then
+    chmod 0400 "$work/result.qcow2"
+    python3 -B "$here/domain/install.py" --check-image "$bundle" "$work/result.qcow2"
+else
+    chmod 0644 "$work/result.qcow2"
+fi
+sync -- "$work/result.qcow2"
+ln -T -- "$work/result.qcow2" "$output"
+sync -- "$(dirname -- "$output")"
+sha256sum -- "$output"

@@ -8,12 +8,10 @@ import ipaddress
 from pathlib import Path
 import re
 import socket
-import stat
 import subprocess
 
 
 UNIT = 'p0v3-vm-grafana'
-DATA = Path('/var/lib/p0/volumes/grafana/grafana.db')
 
 
 def engine(*args, stderr=subprocess.DEVNULL):
@@ -88,8 +86,8 @@ def classify_addresses(raw):
             return []
         if ip not in ips:
             ips.append(ip)
-    # The generated unit has exactly two private network attachments.
-    return ips if len(ips) <= 2 else []
+    # Metrics, web, and the dedicated PostgreSQL network.
+    return ips if len(ips) <= 3 else []
 
 
 PRIVATE = tuple(ipaddress.ip_network(v) for v in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
@@ -102,14 +100,13 @@ def sample():
     ips = classify_addresses(layout[1]) if len(layout) == 2 else []
     results = [native(ip) for ip in ips]
     health = 'no-address' if not results else results[0] if len(set(results)) == 1 else 'mixed'
-    try:
-        meta = DATA.lstat()
-        db = 'nonempty' if stat.S_ISREG(meta.st_mode) and meta.st_size > 0 else 'empty-or-other'
-    except FileNotFoundError:
-        db = 'absent'
-    except OSError:
-        db = 'unknown'
-    stage = phase(engine('logs', '--tail', '80', UNIT, stderr=subprocess.STDOUT))
+    log = engine('logs', '--tail', '80', UNIT, stderr=subprocess.STDOUT)
+    db = 'unknown'
+    for line in log.splitlines():
+        if b'logger=sqlstore ' in line and b'msg="Connecting to DB"' in line:
+            if b'dbtype=postgres' in line.split(): db = 'postgres'
+            elif b'dbtype=sqlite3' in line.split(): db = 'unexpected-sqlite'
+    stage = phase(log)
     return f'{stage} {db} {listen} {health}'
 
 

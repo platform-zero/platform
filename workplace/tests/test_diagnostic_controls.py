@@ -32,6 +32,46 @@ class Controls(unittest.TestCase):
         self.assertIn('nonmember-issuer',chat)
         with self.assertRaises(ValueError): expected_handoff('element-direct',lane_review=True)
 
+    def test_integrated_selection(self):
+        import json
+        import re
+        from workplace_plan import NATIVE,SCOPED,inventory
+        from board_link import ORIGINS
+        self.assertEqual(set(ORIGINS)|{'searxng','planka','stalwart','sogo'},set(NATIVE))
+        self.assertEqual(len(inventory()),15)
+        core=HERE.parents[1]/'qualification'
+        guest=(core/'journeys/seafile/guest.sh').read_text()
+        tasks,=re.findall(r'for task in (planka-sso [^;]+); do',guest)
+        expected={SCOPED[k] for k in NATIVE if k not in ('sogo','stalwart','searxng')}|{'localmail-direct'}
+        self.assertEqual(set(tasks.split()),expected)
+        self.assertEqual(len(tasks.split()),len(expected))
+        profile=json.loads((HERE/'stack-workplace.json').read_text())
+        self.assertEqual(set(profile),{'schemaVersion','authMode','disposableWorkplace','fragments'})
+        self.assertTrue(profile['disposableWorkplace'])
+        self.assertNotIn('openbao',' '.join(profile['fragments']))
+
+    def test_integrated_probe_budget(self):
+        import io,json
+        from unittest.mock import patch
+        import admission_link
+        # Twenty ordinary commands, five search queries and seven board actions
+        # must still leave a slot for the first native client and SSH renewal.
+        ops=['begin']*20+['search-test']*5+['board-test']*7+['native-test','begin','complete']
+        class Channel(io.BytesIO):
+            replies=[]
+            def write(self,data):
+                self.replies.append(bytes(data))
+                return len(data)
+        channel=Channel(b''.join(json.dumps([op,{}]).encode()+b'\n' for op in ops))
+        def reply(*args,**kwargs): return {'result':True}
+        with patch.object(Path,'exists',return_value=True), patch.object(Path,'is_dir',return_value=True), \
+             patch.object(Path,'is_file',return_value=True), patch.object(Path,'open',return_value=channel), \
+             patch('runpy.run_path',return_value={'execute':reply,'native':reply}), \
+             patch.object(subprocess,'run',return_value=subprocess.CompletedProcess([],0,b'{}\n')):
+            admission_link.main()
+        self.assertEqual(len(channel.replies),1+len(ops))
+        self.assertEqual(json.loads(channel.replies[-3]),{'result':True})
+
     def test_private_ext4_seed(self):
         # Exercise the same non-root UID mapping that rejected chown(0) in pair5.
         with tempfile.TemporaryDirectory() as work:
@@ -40,7 +80,7 @@ class Controls(unittest.TestCase):
                             sys.executable,'-IB',str(Path(__file__).resolve()),'seed'],
                            check=True,cwd=work,timeout=60,stdout=subprocess.DEVNULL)
             self.assertEqual((Path(work)/'work.raw').stat().st_uid,os.getuid())
-            for name in ('ssh/host','ssh/disposable_ca','ssh/policy.json','peer/ca.pem','accounts.json'):
+            for name in ('ssh/host','ssh/disposable_ca','ssh/policy.json','peer/ca.pem','peer/network.json','accounts.json'):
                 result=subprocess.check_output(['/usr/sbin/debugfs','-R','stat /'+name,'work.raw'],
                                                cwd=work,stderr=subprocess.DEVNULL)
                 self.assertRegex(result,rb'User:\s+0\s+Group:\s+0\s+')
@@ -52,6 +92,6 @@ if __name__=='__main__':
         from diagnostic import seed
         os.umask(0o077)
         Path('fixture.pem').write_text('fixture')
-        seed({'test':True},Path('fixture.pem'))
+        seed({'test':True},Path('fixture.pem'),native_services=True)
     else:
         unittest.main()

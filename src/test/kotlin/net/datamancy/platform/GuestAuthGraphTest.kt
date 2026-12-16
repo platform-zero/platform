@@ -28,6 +28,48 @@ class GuestAuthGraphTest {
             assertFailsWith<IllegalArgumentException> { GuestAuthGraph.resolve(2, mode, fragments, true, load) }
         }
     }
+    @Test fun donetickOperatorScopeChangesOnlyBootstrapAndRequiresAnExplicitMode() {
+        val base = GuestChoreAuth.ssoInputs(DonetickRuntime.guestSiteInputs(GuestChoreAuth.origin), separateLead = true)
+        val environment = "donetick-actor-enroll.env"
+        val peers = listOf("donetick-outsider-signup.json", "donetick-app-nonmember-signup.json", GuestChoreAuth.leadSignup)
+        val delta = GuestChoreAuth.operatorBootstrap(base)
+        assertEquals(setOf(GuestChoreAuth.leadSignup, environment), delta.keys)
+        peers.forEach { assertEquals("[]\n", (base + delta)[it]) }
+        assertEquals(base.getValue(environment) + "P0_CHORE_ROSTER=owner-only-v1\n", delta[environment])
+        assertFailsWith<IllegalArgumentException> { GuestChoreAuth.operatorBootstrap(base + delta) }
+        for (name in peers + "donetick-owner-signup.json") {
+            assertFailsWith<IllegalArgumentException> { GuestChoreAuth.operatorBootstrap(base + (name to "{}\n")) }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GuestChoreAuth.operatorBootstrap(base + (environment to "P0_CHORE_ROSTER=four-private-circles-v1\n"))
+        }
+        assertFalse("owner-only-v1" in DonetickRuntime.guestActorEnrollmentSource())
+        assertContains(DonetickRuntime.guestActorEnrollmentSource(separateLead = true), "four-private-circles-v1|owner-only-v1)")
+    }
+    @Test fun mediaOperatorBootstrapKeepsNativeSeedAndDeclinesFixtureMedia() {
+        val plan = GuestMediaAuth.project(load("v3/jellyfin/r1"), GuestAuthGraph.Mode.sso, separateCases = true)
+        val initializer = plan.processes.single { it.id == "jellyfin-media-init" }
+        val profile = "jellyfin-full-case-profile"
+        assertEquals(listOf("jellyfin", initializer.id), plan.inputs.single { it.name == profile }.consumers)
+        assertContains(initializer.files.map { it.file }, profile)
+        val command = initializer.command.last()
+        val owner = command.substringAfter("media-owner-v1.0)").substringBefore(";;")
+        assertContains(owner, "--mode SeedSystem")
+        assertFalse("lavfi" in owner || "/media/" in owner || "Field Clock" in owner)
+        assertContains(command.substringAfter("media-full-v1.0)").substringBefore(";;"), "Field Clock")
+        val people = buildJsonObject {
+            put("owner", GuestIdentitySiteInputs.OWNER_SUBJECT)
+            for (client in listOf("web","phone")) for (role in listOf("viewer","visitor")) {
+                put("$client-$role", "{{p0:uuid:media-$client-$role-sub}}")
+            }
+        }.toString() + "\n"
+        val base = mapOf(profile to "media-full-v1.0\n", GuestMediaAuth.subjects to
+            buildJsonObject { put("owner", GuestIdentitySiteInputs.OWNER_SUBJECT) }.toString() + "\n")
+        val delta = GuestMediaAuth.operatorBootstrap(base)
+        assertEquals(mapOf(profile to "media-owner-v1.0\n"), delta)
+        assertFailsWith<IllegalArgumentException> { GuestMediaAuth.operatorBootstrap(base + delta) }
+        assertFailsWith<IllegalArgumentException> { GuestMediaAuth.operatorBootstrap(base + (GuestMediaAuth.subjects to people)) }
+    }
     @Test fun rejectInvalidPolicyBeforeLoadingAnyGraph() {
         val roots = listOf("v3/crowdsec/r1")
         for (mode in listOf(null, "both", "SSO", "keycloak_gate")) assertFailsWith<IllegalArgumentException> {
@@ -104,7 +146,7 @@ class GuestAuthGraphTest {
     }
     @Test fun grafanaChoosesOneLoginWithoutGrantingPublicMetricsRoutes() {
         val ref = "v3/grafana/r3"; val direct = plan("direct",ref); val sso = plan("sso",ref)
-        assertEquals(setOf(ref,"v3/caddy/r3","v3/prometheus/r3","v3/node-exporter/r2"),direct.definitions.keys)
+        assertEquals(setOf(ref,"v3/caddy/r3","v3/prometheus/r3","v3/node-exporter/r2","v2/postgres/r1"),direct.definitions.keys)
         assertEquals(mapOf("grafana" to "native"),direct.report.routeLabels)
         assertFalse("auth-gateway:" in routeText(direct)); assertFalse(GuestGrafanaAuth.wired(direct.definitions[ref]))
         assertEquals("application_sso",sso.report.routeLabels["grafana"]); assertFalse("prometheus" in sso.report.routeLabels)
@@ -117,7 +159,7 @@ class GuestAuthGraphTest {
     }
     @Test fun homeSsoKeepsCoreInChargeOfTheClientSession() {
         val ref = "v3/homeassistant/r1"; val direct = plan("direct",ref); val sso = plan("sso",ref)
-        assertEquals(setOf(ref,"v3/caddy/r3"),direct.definitions.keys)
+        assertEquals(setOf(ref,"v3/caddy/r3","v2/postgres/r1"),direct.definitions.keys)
         assertEquals(mapOf("home-native" to "native"),direct.report.routeLabels)
         assertFalse(GuestHomeAuth.wired(direct.definitions[ref]))
         assertTrue(GuestHomeAuth.wired(sso.definitions[ref]))
@@ -176,6 +218,28 @@ class GuestAuthGraphTest {
             if (mode == "direct") assertFalse("auth-gateway:" in routes)
         }
     }
+    @Test fun operatorHubHasOneBoundWorkerAndNoLabPrincipals() {
+        val base = JupyterHubRuntime.guestSiteInputs("notebooks.p0.home.arpa", separateNotebook = true) { "a".repeat(64) }
+        val template = GuestHubRoster.operatorTemplates(base)
+        val user = GuestHubRoster.operatorNotebook
+        val path = "jupyterhub-hub-settings.json"
+        val settings = Json.parseToJsonElement(template.getValue(path)).jsonObject
+        val notebook = settings.getValue("servers").jsonObject
+        assertEquals(setOf(user),notebook.keys)
+        assertEquals(Json.parseToJsonElement(base.getValue(path)).jsonObject.getValue("servers").jsonObject.getValue("notelab"), notebook.getValue(user))
+        val binding = settings.getValue("hubOidc").jsonObject
+        assertEquals(GuestIdentitySiteInputs.OWNER_SUBJECT, binding.getValue("subjects").jsonObject.getValue(user).jsonPrimitive.content)
+        assertTrue(settings.getValue("passwords").jsonObject.isEmpty())
+        val worker = template.getValue("jupyterhub-notelab.env")
+        for (part in listOf("JUPYTERHUB_USER=$user", "/users/$user/", "/user/$user/",
+            "jupyterhub-user-$user", "servers!server=$user/", "servers!user=$user")) assertContains(worker,part)
+        for (part in listOf("JUPYTERHUB_USER=notelab", "/users/notelab/", "/user/notelab/", "!user=notelab", "!server=notelab/")) assertFalse(part in worker)
+        assertFailsWith<IllegalArgumentException> { GuestHubRoster.operatorTemplates(base + template) }
+        val config = GuestHubRoster.oidcInputs(base,separateNotebook = true).getValue("jupyterhub-hub-config.py")
+        assertEquals(2, Regex("worker_hosts\\[self.user.name]").findAll(config).count())
+        assertContains(config,"if self.user.name not in self.assignments or self.name:")
+        assertContains(config,"'strict_aud':True")
+    }
     @Test fun nativeDeskKeepsThePrivateTlsFrontendWithoutTheIssuer() {
         val ref = "v3/erpnext/r1"
         val p = plan("direct",ref)
@@ -188,7 +252,7 @@ class GuestAuthGraphTest {
     @Test fun directChoresExposeOnlyTheNativeOrigin() {
         val ref = "v3/donetick/r3"
         val p = plan("direct",ref)
-        assertEquals(setOf(ref,"v3/caddy/r3"),p.definitions.keys)
+        assertEquals(setOf(ref,"v3/caddy/r3","v2/postgres/r1"),p.definitions.keys)
         assertEquals(mapOf("donetick-native" to "native"),p.report.routeLabels)
         val routes = routeText(p); assertContains(routes,"donetick-native.p0.home.arpa")
         assertFalse("donetick.p0.home.arpa" in routes); assertFalse("auth-gateway:" in routes)

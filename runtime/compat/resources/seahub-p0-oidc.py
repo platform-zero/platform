@@ -51,11 +51,16 @@ def _response(status, redirect=None):
     return result
 
 
-def _settings():
-    with open('/run/secrets/seafile-oidc.json', encoding='ascii') as stream:
-        value = json.load(stream)
+def validate_site_bindings(value):
+    if type(value) is not dict or type(value.get('subjects')) is not dict or type(value.get('secret')) is not str:
+        raise ValueError('invalid OIDC site configuration')
     people = value['subjects']
-    if DISJOINT_FILES:
+    owner_only = DISJOINT_FILES and set(value) == {'secret','subjects','profile'} and value['profile']=='operator-only-v1'
+    if owner_only:
+        size_ok = len(people) == 1
+    elif set(value) != {'secret','subjects'}:
+        raise ValueError('unknown OIDC site profile')
+    elif DISJOINT_FILES:
         names = {'fileswriter','filesreader','filesoutsider','officewriter','officereader','officeoutsider',
                  'phonefileswriter','phonefilesreader','phonefilesoutsider'}
         expected = {'labowner@p0.invalid'} | {n+'@p0.home.arpa' for n in names}
@@ -64,10 +69,18 @@ def _settings():
         size_ok = 1 <= len(people) <= 3
     if not re.fullmatch('[a-f0-9]{64}', value['secret']) or not size_ok or len(set(people.values())) != len(people):
         raise ValueError('invalid OIDC site binding')
+    email_rule = (r'[a-z][a-z0-9]{3,19}@p0\.invalid' if owner_only
+                  else r'[a-z][a-z0-9]{2,23}@p0\.(home\.arpa|invalid)')
     for sub, email in people.items():
-        if not UUID.fullmatch(sub) or not re.fullmatch('[a-z][a-z0-9]{2,23}@p0\\.(home\\.arpa|invalid)', email):
+        if (not UUID.fullmatch(sub) or not isinstance(email,str) or len(email)>128
+                or not re.fullmatch(email_rule,email)):
             raise ValueError('invalid OIDC subject binding')
     return value
+
+
+def _settings():
+    with open('/run/secrets/seafile-oidc.json', encoding='ascii') as stream:
+        return validate_site_bindings(json.load(stream))
 
 
 @require_GET

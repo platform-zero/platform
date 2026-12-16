@@ -8,6 +8,7 @@ import subprocess as sp
 import time
 
 from android_device import device, stop
+from android_ui import node_bounds
 from signed_android import verify_apk
 
 HERE = Path(__file__).resolve().parent
@@ -39,16 +40,51 @@ def app_editors(nodes):
 
 
 def submit_server(d, field, mark):
-    mark('phone-server-field');tap(d,field);d.type(ORIGIN)
-    nodes=[n for n in d.nodes() if n.get('package')==PKG]
-    # Observe the literal address from the stock field without sending its text
-    # to the host log. Some Compose layouts expose the hint on its own line.
-    if not any(ORIGIN in n.get('text','').split() for n in app_editors(nodes)):
-        mark('phone-server-address');raise RuntimeError('stock server field did not retain the exact HTTPS origin')
+    mark('phone-server-field')
+    node_bounds(field)
+    if field.get('focused')!='true':tap(d,field)
+    d.type(ORIGIN)
+    mark('phone-server-address')
+    previous=None
+    for _ in range(2):
+        nodes=[n for n in d.nodes() if n.get('package')==PKG]
+        editors=app_editors(nodes)
+        # Compose can include a hint on its own line. Never accept a partial
+        # authority or an additional URL in the field, or log the typed value.
+        if len(editors)!=1:raise RuntimeError('ambiguous stock server field')
+        lines=editors[0].get('text','').splitlines()
+        if lines.count(ORIGIN)!=1 or sum(line.count('://') for line in lines)!=1:
+            raise RuntimeError('stock server field did not retain the exact HTTPS origin')
+        buttons=[n for n in nodes if 'connect' in label(n)]
+        if len(buttons)>1 or (not buttons and editors[0].get('focused')!='true'):
+            raise RuntimeError('ambiguous stock server submission')
+        target=(node_bounds(editors[0]),node_bounds(buttons[0]) if buttons else None)
+        if previous is not None and previous!=target:raise RuntimeError('moving stock server control')
+        previous=target
     mark('phone-server-submit')
-    button=find(nodes,'connect')
-    if button is not None: tap(d,button)
-    else: d.shell('input','keyevent',66)  # Pinned client's IME Go/Enter action.
+    if buttons:tap(d,buttons[0])
+    else:d.shell('input','keyevent',66)  # Pinned client's IME Go/Enter action.
+
+
+def server_refusal(nodes):
+    # Classify only visible app errors, never adb logs, addresses or codes.
+    text=' '.join(s for n in nodes if n.get('package')==PKG for s in label(n))
+    for category,words in (
+            ('dns',('unable to resolve host','unknownhostexception','no address associated with hostname')),
+            ('tls',('certificate','sslhandshakeexception','sslpeerunverifiedexception')),
+            ('timeout',('timed out','sockettimeoutexception')),
+            ('unreachable',('unable to reach','unable to connect','could not connect','unreachable'))):
+        if any(word in text for word in words):return 'phone-server-'+category
+    return None
+
+
+def quick_connect(nodes):
+    choices=[n for n in nodes if n.get('package')==PKG and n.get('enabled')=='true'
+             and any(re.fullmatch(r'(?:(?:sign|log) in with |use )?quick connect',s) for s in label(n))]
+    if not choices:return None
+    if len(choices)!=1:raise RuntimeError('ambiguous Quick Connect control')
+    node_bounds(choices[0])
+    return choices[0]
 
 
 def colors(d):
@@ -98,24 +134,28 @@ def play(d,person,approve=None,*,mark=lambda _:None):
     launched=d.shell('am','start','-W','-n',PKG+'/.MainActivity')
     if not re.search(rb'(?m)^Status: ok\r?$',launched):raise RuntimeError('Jellyfin launcher activity refused')
     phase='connect'; end=time.monotonic()+150
-    manual=False; nodes=[]
+    manual=False; nodes=[]; dismissed=set()
     while time.monotonic()<end:
         if phase=='player' and colors(d)[0]>.65: break
         try: nodes=d.nodes()
         except RuntimeError as err:
             if str(err)!='Android accessibility tree unavailable':raise
             continue  # The newly launched/transitioning activity may be between trees.
-        edits=app_editors(nodes)
+        app=[n for n in nodes if n.get('package')==PKG]
+        edits=app_editors(app)
         if phase=='connect' and len(edits)==1:
             submit_server(d,edits[0],mark);phase='sign in'
-        elif phase=='sign in' and approve is not None and (choice:=next((n for n in nodes if n.get('enabled')=='true' and any(re.fullmatch(r'(?:(?:sign|log) in with |use )?quick connect',s) for s in label(n))),None)) is not None:
+        elif phase=='sign in' and (reason:=server_refusal(app)):
+            mark(reason);raise RuntimeError('stock client refused the server')
+        elif phase=='sign in' and approve is not None and (choice:=quick_connect(app)) is not None:
             mark('quick-connect');tap(d,choice);phase='device code'
-        elif phase=='sign in' and approve is not None and not manual and (choice:=find(nodes,'manual login')) is not None:
+        elif phase=='sign in' and approve is not None and not manual and (choice:=find(app,'manual login')) is not None:
             mark('phone-server-signin');tap(d,choice);manual=True
         elif phase=='device code':
-            codes={m[1] for n in nodes for s in label(n) if (m:=re.fullmatch(r'(?:enter code )?([0-9]{6})(?: to (?:login|sign in))?[.!]?',s))}
-            if len(codes)==1:
-                mark('issuer-approval');approve(codes.pop());mark('phone-library');phase='library';end=time.monotonic()+120
+            codes=[m[1] for n in app for s in label(n) if (m:=re.fullmatch(r'(?:enter code )?([0-9]{6})(?: to (?:login|sign in))?[.!]?',s))]
+            if len(codes)>1:raise RuntimeError('ambiguous device challenge')
+            if codes:
+                mark('issuer-approval');approve(codes[0]);mark('phone-library');phase='library';end=time.monotonic()+120
         elif phase=='sign in' and approve is None and any(n.get('password')=='true' for n in edits):
             username=next((n for n in edits if n.get('password')!='true'), None)
             if username is not None:
@@ -124,26 +164,28 @@ def play(d,person,approve=None,*,mark=lambda _:None):
                 tap(d,next(n for n in edits if n.get('password')=='true'))
             if not any(n.get('focused')=='true' and n.get('password')=='true' and n.get('package')==PKG for n in d.nodes()): raise RuntimeError('password field not focused')
             d.type(person['Pw']);d.shell('input','keyevent',66);phase='library'
-        elif phase=='sign in' and approve is None and (choice:=find(nodes,person['Username'].casefold(),'manual login')) is not None:
-            tap(d,choice)
-        elif phase=='library' and (item:=find(nodes,'field clock')) is not None:
+        elif phase=='sign in' and approve is None and not manual and (choice:=find(app,person['Username'].casefold(),'manual login')) is not None:
+            tap(d,choice);manual=True
+        elif phase=='library' and (item:=find(app,'field clock')) is not None:
             tap(d,item);phase='detail'
-        elif phase=='detail' and (go:=find(nodes,'play','play from start')) is not None:
+        elif phase=='detail' and (go:=find(app,'play','play from start')) is not None:
             mark('decoded-playback');tap(d,go);phase='player'
         else:
             # User may decline optional nearby-device and notification permissions.
-            n=find(nodes,"don't allow",'don’t allow','do not allow','got it','continue')
-            if n is not None:tap(d,n)
+            prompts=[n for n in nodes if n.get('package') in ('com.android.permissioncontroller','com.google.android.permissioncontroller')]
+            n=find(prompts,"don't allow",'don’t allow','do not allow')
+            if n is None:n=find(app,'got it','continue')
+            if n is not None:
+                key=(n.get('package'),n.get('resource-id'),frozenset(label(n)))
+                if key in dismissed:raise RuntimeError('repeated phone prompt')
+                dismissed.add(key);tap(d,n)
         time.sleep(.35)
     else:
         if approve is not None:
             names=('manual login','sign in','quick connect','sign in with quick connect','use quick connect','connect','unable to connect')
             witnessed=sorted({s for n in nodes for s in label(n) if s in names})
             if phase=='sign in':
-                texts={s for n in nodes if n.get('package')==PKG for s in label(n)}
-                if any(any(reason in s for reason in ('unable to reach','unable to connect','could not connect','unreachable')) for s in texts):
-                    mark('phone-server-unreachable')
-                elif app_editors(nodes):mark('phone-server-still-entry')
+                if app_editors(nodes):mark('phone-server-still-entry')
                 elif any(n.get('package')==PKG for n in nodes):mark('phone-server-no-signin-controls')
             print('Phone navigation:',json.dumps({'phase':phase,'controls':witnessed,'manual':manual,'editors':sum(n.get('class')=='android.widget.EditText' for n in nodes)}),flush=True)
         raise RuntimeError('Jellyfin did not reach decoded red: '+phase)

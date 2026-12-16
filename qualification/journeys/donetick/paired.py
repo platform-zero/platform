@@ -137,19 +137,23 @@ def check_stock_receipt(result):
         raise RuntimeError('missing one-day due-date advance')
 
 
-def stock_pair(image, scratch, apk, expected_sha256, *, datamancy_direct=False):
+def stock_pair(image, scratch, apk, expected_sha256, *, datamancy_direct=False, direct_crl=None):
+    if datamancy_direct != (direct_crl is not None):
+        raise ValueError('managed direct stock requires its own signed CRL')
     if not scratch.is_dir() or scratch.stat().st_uid != os.getuid() or scratch.stat().st_mode & 0o077:
         raise ValueError('operator-owned private scratch required')
     if not re.fullmatch('[a-f0-9]{64}', expected_sha256):
         raise ValueError('expected an independently recorded direct image SHA-256')
     def check_image():
+        if datamancy_direct and (image.is_symlink() or not image.is_file() or image.stat().st_mode & 0o222):
+            raise ValueError('managed direct stock requires a read-only regular image')
         with image.open('rb') as f:
             if hashlib.file_digest(f, 'sha256').hexdigest() != expected_sha256:
                 raise ValueError('DoneTick direct image pin mismatch')
     check_image()
     verify(apk,'stock')
     receipts=[]
-    fixture_options={'managed_direct_leaf':True} if datamancy_direct else {}
+    fixture_options={'managed_direct_leaf':True,'direct_pin':expected_sha256,'direct_crl':direct_crl} if datamancy_direct else {}
     for number in (1,2):
         check_image()
         with fixture(image,scratch,'donetick-stock',**fixture_options) as env:
@@ -182,12 +186,14 @@ if __name__ == '__main__':
     mode.add_argument('--direct',action='store_true',help='test the generated native-only stack (still the local APK)')
     parser.add_argument('--sha256', help='required independently verified image SHA-256 for --stock')
     parser.add_argument('--datamancy-direct', action='store_true', help='use the managed direct leaf on the private forward; not public ingress')
+    parser.add_argument('--direct-crl',type=Path,help='current CA-signed DER CRL for the separate managed direct leaf')
     args = parser.parse_args()
     if args.stock != (args.sha256 is not None): parser.error('--stock and --sha256 must be supplied together')
     if args.datamancy_direct and not args.stock: parser.error('--datamancy-direct requires --stock')
-    apk=args.apk.resolve(strict=True); scratch=args.scratch.resolve(strict=True); image=args.image.resolve(strict=True)
+    if args.datamancy_direct != (args.direct_crl is not None): parser.error('--datamancy-direct and --direct-crl must be supplied together')
+    apk=args.apk.resolve(strict=True); scratch=args.scratch.resolve(strict=True); image=args.image.absolute()
     if args.stock:
-        stock_pair(image,scratch,apk,args.sha256,datamancy_direct=args.datamancy_direct)
+        stock_pair(image,scratch,apk,args.sha256,datamancy_direct=args.datamancy_direct,direct_crl=args.direct_crl)
     else:
         verify(apk,'local')
         with fixture(image,scratch,'donetick-direct' if args.direct else 'donetick') as env:

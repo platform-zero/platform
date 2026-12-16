@@ -65,6 +65,38 @@ test('returning login has no initial credential, consent, verification or setup 
   assert.match(input[3][1],/^\d{6}$/);assert.deepEqual(input[4],['submit']);
 });
 
+test('issuer forms cannot repeat on stale documents or after an uncertain click',async()=>{
+  const {issuerStep}=require('./identity.cjs');
+  const id={user:'member',password:'synthetic'};
+  for(const fields of [['#username','#password'],['input[name=otp]'],['#password-new'],['#mode-manual']]){
+    const input=[],page=pageFor(fields,input),state={secret:'ABCDABCDABCDABCD'};
+    const step=()=>issuerStep(page,'owner',id,state,files);
+    await step();const n=input.length;assert(n>0);
+    await assert.rejects(step(),/already submitted/);assert.equal(input.length,n);
+  }
+  const input=[],page=pageFor(['#username','#password'],input);
+  const locate=page.locator;
+  page.locator=s=>s!=='form'?locate(s):{filter(){return this;},locator(){return this;},first(){return this;},
+    click(){input.push(['uncertain']);throw Error('disconnected');}};
+  const step=()=>issuerStep(page,'owner',id,{},files);
+  await assert.rejects(step(),/disconnected/);
+  await assert.rejects(step(),/already submitted/);
+  assert.equal(input.length,3);
+  await returningStep(pageFor(['#username','#password'],input),id.user,{password:'changed',secret:'ABCDABCDABCDABCD'});
+  assert.equal(input.length,6);
+});
+
+test('a returning owner cannot resubmit a rejected password or OTP',async()=>{
+  const input=[],state={password:'synthetic',secret:'ABCDABCDABCDABCD',singleLogin:true};
+  for(const fields of [['#username','#password'],['input[name=otp]']]){
+    const page=pageFor(fields,input);
+    await returningStep(page,'labowner',state);
+    const count=input.length;
+    await assert.rejects(returningStep(page,'labowner',state),/already submitted/);
+    assert.equal(input.length,count);
+  }
+});
+
 test('shared Files/Office byte witness is repeatable, checks the exact file and always discards the download',async()=>{
   const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'dry-file-'));
   const filename='sample.txt',file=path.join(tmp,filename),data=Buffer.from('non-secret proof');

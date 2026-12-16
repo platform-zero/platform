@@ -26,10 +26,12 @@ async function enter(c,site,status,entry='/'){
   const end=await p.goto(site+entry);assert.equal(end.status(),status);assert.equal(new URL(p.url()).origin,site);
   assert(auth&&returned&&passwordPosts===0,'Expected a fresh finance S256 callback without another password');return p;
 }
-async function returning(b,state){
-  const c=await context(b),id=credential('owner','issuer');
+async function returning(b,state,at){
+  const c=await context(b),id={user:state.user};
+  assert(id.user&&state.password&&state.secret);
   const account=await accountPage(c,id,state,false,{role:'owner',email:mailbox(id.user)});
   const expected=fs.readFileSync(path.join(process.env.PW_SITE,'finance-sub'),'utf8').trim();assert.equal(account.subject,expected);
+  at('warm ledger');
   const p=await enter(c,ledger,200);return {p,account};
 }
 async function exclusion(b){

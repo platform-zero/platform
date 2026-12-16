@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import patch
 
 from actions import action, timed_out_step
-from failure_steps import step_exit
+from bound_client import livekit_web
+from failure_steps import client_step, step_exit
 from pair import CaseFailure, FixtureConflict
 
 
@@ -16,7 +17,7 @@ class ActionPhases(unittest.TestCase):
     def attempt(self, before=None, child=None, after=None, case=('sogo','web')):
         @contextmanager
         def handoff(index, suite):
-            self.assertEqual(suite, case[0]+'-sso')
+            self.assertEqual(suite, {'firefly-iii':'firefly-sso','livekit':'element'}.get(case[0],case[0]+'-sso'))
             if before:
                 raise before
             try:
@@ -26,7 +27,7 @@ class ActionPhases(unittest.TestCase):
                     raise after
         events=[]
         timeline=SimpleNamespace(event=lambda kind,**fields:events.append((kind,fields)))
-        site = SimpleNamespace(handoff=handoff, disjoint=True, files=True, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False,timeline=timeline)
+        site = SimpleNamespace(handoff=handoff, disjoint=True, files=True, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, rtc=True,timeline=timeline)
         with patch('actions.subprocess.run', side_effect=child) as run:
             try:
                 action(site, case, '/unused', '/unused')
@@ -80,6 +81,55 @@ class ActionPhases(unittest.TestCase):
             self.assertEqual(timed_out_step({'PW_SITE':directory},case),step)
             phase.write_bytes(b'warm-exchange\nprivate\n')
             self.assertIsNone(timed_out_step({'PW_SITE':directory},case))
+
+    def test_office_checkpoint_does_not_imply_saved_document_or_revocation(self):
+        case=('onlyoffice','web')
+        stages=('checkpoint','close-editors','open-library','saved-download','saved-document',
+                'verify-coedits','close-collaborator','reopen-share','revoke',
+                'returning-collaborator','verify-revocation','browser-close')
+        codes=[step_exit(case,stage) for stage in stages]
+        self.assertEqual(len(set(codes)),len(stages))
+        for code,stage in zip(codes,stages):
+            self.assertIn(code,range(40,72))
+            with self.assertRaises(CaseFailure) as caught:
+                self.attempt(child=CalledProcessError(code,['private'],stderr=b'private'),case=case)
+            self.assertEqual(caught.exception.args,('client-exit',stage))
+
+    def test_firefly_ledger_never_attributes_its_failures_to_the_importer(self):
+        case=('firefly-iii','web')
+        for label in ('expense-source','submit-expense','expense-redirect','fresh-owner-login','warm-ledger'):
+            code=step_exit(case,label)
+            self.assertIsNone(client_step(('firefly-iii','web-importer'),code))
+            with self.assertRaises(CaseFailure) as caught:
+                self.attempt(child=CalledProcessError(code,['private'],stderr=b'private'),case=case)
+            self.assertEqual(caught.exception.args,('client-exit',label))
+
+    def test_call_web_reports_only_its_own_last_marker_and_never_relaunches(self):
+        case=('livekit','web')
+        with tempfile.TemporaryDirectory() as directory:
+            marker=Path(directory)/'client-phase';env={'PW_SITE':directory}
+            for raw,step in [('caller-signin\n','caller-signin'),('callee-admission\n','callee-admission'),
+                             ('caller-menu\n','caller-menu'),('caller-choice\n','caller-choice'),
+                             ('caller-widget\n','caller-widget'),('callee-open\n','callee-open'),
+                             ('callee-widget\n','callee-widget'),('peer-lobby\n',None),
+                             ('remote-mute\n','remote-mute'),('phone-signin\n',None),('private\n',None),
+                             ('room-invite\nprivate\n',None),('room-denial',None)]:
+                for fault in (TimeoutExpired(['private'],1),CalledProcessError(41,['private'],stderr=b'private')):
+                    with self.subTest(raw=raw,fault=type(fault).__name__):
+                        marker.write_text(raw);stages=[]
+                        with patch('bound_client.sp.run',side_effect=fault) as run,self.assertRaises(type(fault)):
+                            livekit_web(env,stages.append)
+                        run.assert_called_once();self.assertEqual(stages,['launch',step])
+                        code=step_exit(case,stages[-1]);self.assertEqual(client_step(case,code),step)
+                        with self.assertRaises(CaseFailure) as caught:
+                            self.attempt(child=CalledProcessError(code,['private']),case=case)
+                        self.assertEqual(caught.exception.args,('client-exit',step) if step else ('client-exit',))
+
+    def test_call_phone_distinguishes_invitation_from_browser_lobby_and_admission(self):
+        case=('livekit','stock-android')
+        for step in ('phone-invitation','phone-accept','peer-lobby','peer-admission'):
+            self.assertEqual(client_step(case,step_exit(case,step)),step)
+            self.assertEqual(step_exit(('livekit','web'),step),1)
 
     def test_planka_preserves_legacy_stage_and_tags_independent_signouts(self):
         case=('planka','web')

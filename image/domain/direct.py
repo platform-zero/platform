@@ -12,13 +12,16 @@ from policy import BINDING, DIRECT_HOST, DIRECT_UNITS, LINK, NETWORK, edge_confi
 
 PRIVATE_HOST = 'donetick-native.p0.home.arpa'
 LOCK = {
-    'auth-plan.json': '856b21c7a4eadbf982dc37e159a3f40756a8f99aa5b4b3dcfac72206e2ba0c1f',
-    'images.tsv': '2763ac09958ae96f105e06d23fbafcbdac25007a4c99305afd78854f9c3d15a4',
+    'auth-plan.json': '18c396b9e3dc9b295e88a34979724c6624d6363572bab598f165458987e720cf',
+    'images.tsv': '39d42ec413eba27195cad809b14ff12845c8cf5fa78062cfd9714716d90ed211',
     'images/caddy.oci': '72ca2422baa91dd64f1fd2aa060d29a616cbaa2b8d3967c76273718bb01dc23b',
-    'images/donetick.oci': 'c9a4655e6a6e55228b60b9d60837a2343fa31b7ac214ef39fe21889ae7630f97',
+    'images/donetick.oci': '92e1dba58e7fb439918f725c1015a74b5eafde947c1909866f2a128bdf806cdc',
+    'images/postgres-timescale.oci': '73431224f20e75c4ec2727fdb7668edb05fe17504829494e3a26439ea2044fca',
+    'site-templates/donetick-db-setup.sql': '78dcfe16f96f3099bb719a8363d3efbbfa33b059e8cbd614c7248e901bed952f',
+    'site-templates/postgres-hba.conf': '17243643c28329f3177e00dff8695f5ec771d65a0b06397160b985f5f3858da9',
     'site-templates/caddy.json': 'd275392ef8652784938fdf5438c20494d6351c4cc9a392d18a308804a3ce833e',
-    'site-templates/donetick-selfhosted.yaml': 'd212dbf1987b3266b7e2203e625c863e729b36f4847e714c121270ec41f4ab34',
-    'site-templates/donetick-actor-enroll.yaml': 'a37655b9cd891d1f16b79d865d317a92610ae25f565ff4e864eef6d32d645319',
+    'site-templates/donetick-selfhosted.yaml': '555f88b93d28fbba4e6bfe5fee6fab22706125d6adbe621a408646e291e68478',
+    'site-templates/donetick-actor-enroll.yaml': 'a54c08ed30c8d56355965453b6cacd7da71c624a31f901aa529837f0c0f4b18f',
 }
 
 
@@ -29,7 +32,7 @@ def project(base, output):
     for file, expected in LOCK.items():
         require(digest(base/file)==expected, 'not the reviewed DoneTick direct inputs: '+file)
     require({p.name for p in (base/'units').glob('*.container')} == DIRECT_UNITS and
-            {p.name for p in (base/'images').iterdir()} == {'caddy.oci','donetick.oci'} and
+            {p.name for p in (base/'images').iterdir()} == {'caddy.oci','donetick.oci','postgres-timescale.oci'} and
             set((base/'site-policy.list').read_text().splitlines()) == {'owner-email','owner-login','chore-native-roster'},
             'not an isolated DoneTick closure')
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:

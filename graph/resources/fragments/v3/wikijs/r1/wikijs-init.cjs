@@ -65,7 +65,10 @@ async function main () {
         VALUES ('keycloak','keycloak','Member sign-in',1,true,'{}',$1,'{"v":[]}', $2)`, [!bound, JSON.stringify({ v: [group.rows[0].id] })]);
       if(bound){
         const entries=Object.entries(JSON.parse(fs.readFileSync('/run/secrets/wikijs-members.json','ascii')));
-        if(entries.length!==2||new Set(entries.map(([,id])=>id)).size!==2||entries.some(([name,id])=>!['handbookalice','handbookbob'].includes(name)||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)))throw Error('invalid handbook bindings');
+        const operator=entries.length===1&&entries[0][0]==='p0-operator';
+        const lab=entries.length===2&&entries.every(([name])=>['handbookalice','handbookbob'].includes(name));
+        if((!operator&&!lab)||new Set(entries.map(([,id])=>id)).size!==entries.length||entries.some(([,id])=>
+            typeof id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)))throw Error('invalid handbook bindings');
         for(const [name,id] of entries){
           const row=await db.query(`INSERT INTO users(email,name,"providerKey","providerId","localeCode","defaultEditor","isActive","isVerified","createdAt","updatedAt")
             VALUES($1,$2,'keycloak',$3,'en','markdown',true,true,$4,$4) RETURNING id`,[name+'@p0.home.arpa',name,id,new Date().toISOString()]);

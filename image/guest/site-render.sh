@@ -87,9 +87,19 @@ register_slot() {
 }
 libexec=$(dirname -- "$0")
 policy_helper=$libexec/site-commission; [[ -x $policy_helper ]] || policy_helper=$libexec/site-commission.sh
+selected_profile=original
+if present "$site/commission.policy"; then
+    selected_profile=$("$policy_helper" profile "$site" "$bundle/site-policy.list") || die 'invalid commissioned profile'
+fi
+case $selected_profile in
+    original) ;;
+    operator-only-sso-v1) templates=$bundle/site-operator-sso-templates ;;
+    *) die 'unrecognized commissioned profile' ;;
+esac
+[[ ! -L $templates && -d $templates ]] || die 'selected template directory is not safe'
 declare -A source_dir
 for name in "${names[@]}"; do source_dir[$name]=$templates; done
-if present "$site/commission.policy"; then
+if present "$site/commission.policy" && [[ $selected_profile == original ]]; then
     if [[ $("$policy_helper" value "$site" forgejo-roster) == enrolled ]]; then
         name=forgejo-migration.env; alternate=$bundle/site-forgejo-templates
         [[ ${purposes[$name]-} == BOOTSTRAP && -d $alternate && ! -L $alternate ]] || die 'missing original Forgejo bootstrap binding'
@@ -106,8 +116,16 @@ if present "$site/commission.policy"; then
     if [[ -f $site/commission.policy ]] && grep -Fxq P0-COMMISSION-LANEREVIEW1 "$site/commission.policy"; then
         grep -Fxq lane-review-roster "$bundle/site-policy.list" || die 'lane review site cannot change profiles'
     fi
-    if grep -Exq '(full-stack-sso|lane-review)-roster' "$bundle/site-policy.list"; then
-        if grep -Fxq lane-review-roster "$bundle/site-policy.list"; then
+    if [[ -f $site/commission.policy ]] && grep -Fxq P0-COMMISSION-WORKPLACE1 "$site/commission.policy"; then
+        grep -Fxq workplace-roster "$bundle/site-policy.list" || die 'workplace site cannot change profiles'
+    fi
+    if grep -Exq '(full-stack-sso|lane-review|workplace)-roster' "$bundle/site-policy.list"; then
+        if grep -Fxq workplace-roster "$bundle/site-policy.list"; then
+            [[ $mail == private-delivery && $bao == off && $localmail == enrolled && $("$policy_helper" value "$site" workplace-roster) == enrolled ]] || die 'missing workplace enrollment'
+            ! grep -Exq '(full-stack-sso|lane-review)-roster' "$bundle/site-policy.list" || die 'mixed workplace profile'
+            full_dir=$bundle/site-workplace-templates
+            full_profiles=(wiki hub seafile-oidc element forgejo-sso home-sso media-sso social-sso board-sso search localmail finance-native chore-native)
+        elif grep -Fxq lane-review-roster "$bundle/site-policy.list"; then
             [[ $mail == private-delivery && $bao == off && $("$policy_helper" value "$site" lane-review-roster) == enrolled ]] || die 'missing lane review enrollment'
             ! grep -Fxq full-stack-sso-roster "$bundle/site-policy.list" || die 'mixed review profile'
             full_dir=$bundle/site-lane-review-templates
@@ -283,6 +301,8 @@ walk_template() {
                 if [[ $phase == collect ]]; then policy_refs[$slot]=1; else "$policy_helper" value "$site" "$slot"; fi
             elif [[ $format == qbt-pbkdf || $format == bcrypt ]]; then
                 [[ $slot == qbt-native && ( $format:$name == qbt-pbkdf:qbittorrent-qbittorrent.conf || $format:$name == bcrypt:caddy.json ) ]] ||
+                    [[ $format:$name:$slot == bcrypt:sogo-setup.sql:sogo-site-operator &&
+                       ${source_dir[$name]} == "$bundle/site-operator-sso-templates" ]] ||
                     [[ $format:$name == bcrypt:sogo-setup.sql && ( ${source_dir[$name]} == "$bundle/site-sogo-templates" || ${source_dir[$name]} == "$bundle/site-sogo-sso-templates" ) &&
                         ( $slot == sogo-owner || $slot == sogo-outsider ) ]] ||
                     [[ $format:$name == bcrypt:sogo-setup.sql && ( ${source_dir[$name]} == "$bundle/site-localmail-templates" || ( ${source_dir[$name]} == "$bundle/site-sogo-sso-templates" && $("$policy_helper" value "$site" sogo-sso-roster) == delivery ) ) &&

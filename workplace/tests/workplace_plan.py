@@ -7,9 +7,6 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[2]
 WORKPLACE=ROOT/'workplace'
-sys.path[:0]=[str(ROOT/'qualification/journey_core'),str(WORKPLACE/'clients')]
-from plan import digest, runner_digest
-from services import READS
 
 PROCESS={
     'access':['first-login','issuer-subject','mfa','nonmember','session-revocation','new-login-denied'],
@@ -24,61 +21,62 @@ NATIVE={
     'searxng':'real-search','grafana':'author-dashboard','jupyterhub':'execute-notebook',
     'firefly-iii':'record-expense','homeassistant':'virtual-control','jellyfin':'play-resume','mastodon':'private-mention',
 }
-COLLAB={
-    'human-research':['planka','searxng','wikijs','seafile','matrix'],
-    'lane-review':['forgejo','matrix'],
-}
 SCOPED={'planka':'planka-sso','matrix':'element-sso','forgejo':'forgejo-sso','stalwart':'localmail-sso','seafile':'seafile-sso',
         'homeassistant':'homeassistant-sso','jupyterhub':'jupyterhub-sso','sogo':'sogo','mastodon':'mastodon-sso','jellyfin':'jellyfin-sso','wikijs':'wikijs','grafana':'grafana-direct','searxng':'searxng',
         'firefly-iii':'firefly-direct','donetick':'donetick-direct'}
 
 
+def _runner_paths():
+    for path in (ROOT/'qualification/journey_core',WORKPLACE/'clients'):
+        if str(path) not in sys.path:sys.path.insert(0,str(path))
+
+
 def source_digest():
+    _runner_paths()
+    from plan import digest, runner_digest
     files={}
     for directory in (WORKPLACE, WORKPLACE/'guest',WORKPLACE/'tests',WORKPLACE/'clients'):
         for p in directory.iterdir():
             if p.name.startswith('.') or p.suffix=='.md' or p.is_dir(): continue
             if not p.is_file() or p.is_symlink(): raise ValueError('unsafe runner input')
             files[str(p.relative_to(ROOT))]=hashlib.sha256(p.read_bytes()).hexdigest()
-    for p in (ROOT/'image/virtio_mem.py',ROOT/'image/search_link.py',ROOT/'image/make-uefi-qcow2.sh'):
+    for p in (ROOT/'image/virtio_mem.py',ROOT/'image/search_link.py',ROOT/'image/make-uefi-qcow2.sh',
+              ROOT/'image/cold-site.py',ROOT/'qualification/integrity/generation.py',ROOT/'qualification/integrity/chat.py'):
         files[str(p.relative_to(ROOT))]=hashlib.sha256(p.read_bytes()).hexdigest()
     return digest({'workplace':files,'services':runner_digest()})
 
 
 def inventory():
-    if set(NATIVE)!=set(READS)|{'stalwart','sogo','searxng'} or (len(PROCESS),len(NATIVE),len(COLLAB))!=(5,15,2):
-        raise ValueError('unexpected client inventory')
+    if set(SCOPED)!=set(NATIVE) or len(NATIVE)!=15:raise ValueError('unexpected client inventory')
     rows=[]
-    for name,checks in PROCESS.items():
-        rows.append(dict(id='workplace.'+name,group='workplace',requires=checks,
-                         controls=['diagnostic.py']+(['paired.py'] if name=='isolation' else [])))
     for name,action in NATIVE.items():
-        controls=[]
-        if name in SCOPED:
-            if not (WORKPLACE/'tests'/(name+'.cjs')).is_file(): raise ValueError('missing client driver')
-            controls=['native.py '+name+(' IMAGE --real-search' if name=='searxng' else '')]
-            if name=='searxng':
-                controls.extend(['native.py searxng SEARCH_LANES_IMAGE --real-search --workload-accounts',
-                                 'paired.py SEARCH_LANES_IMAGE WORKPLACE_IMAGE KEYCLOAK_HOME --real-search'])
-            elif name=='planka':
-                controls.append('paired.py PLANKA_SSO_IMAGE WORKPLACE_IMAGE KEYCLOAK_HOME')
-        rows.append(dict(id=name+'.'+action,group='native',controls=controls,
-                         requires=['independent-grant',action,'lane-attribution','human-readback','outsider-denial',
-                                   'credential-replacement','revocation','persistent-state']))
-    for name,apps in COLLAB.items():
-        if not set(apps)<=NATIVE.keys(): raise ValueError('unknown collaboration application')
-        procedure={'human-research':'research','lane-review':'lane-review'}[name]
-        for path in (procedure+'.cjs','test-'+procedure+'.cjs'):
-            if not (WORKPLACE/'tests'/path).is_file(): raise ValueError('missing collaboration procedure')
-        rows.append(dict(id='collaboration.'+name,group='collaboration',controls=[],requires=apps,
-                         offline=['node --test test-'+procedure+'.cjs'],procedure=procedure+'.cjs'))
-    if len({r['id'] for r in rows})!=22: raise ValueError('duplicate journey')
+        controls=['native.py '+name+(' IMAGE --real-search' if name=='searxng' else '')]
+        if name=='searxng':
+            controls.extend(['native.py searxng SEARCH_LANES_IMAGE --real-search --workload-accounts',
+                             'paired.py SEARCH_LANES_IMAGE WORKPLACE_IMAGE KEYCLOAK_HOME --real-search'])
+        elif name=='planka':
+            controls.append('paired.py PLANKA_SSO_IMAGE WORKPLACE_IMAGE KEYCLOAK_HOME')
+        rows.append(dict(id=name+'.'+action,group='native',diagnostics=controls,
+                         requires=['own-account',action,'independent-witness','authorization']))
+    if len({r['id'] for r in rows})!=len(NATIVE): raise ValueError('duplicate journey')
     return rows
 
 
+def contract(runner):
+    """Pure public plan, also checked when sealing or inspecting a stopped pair."""
+    return dict(schema=2,planOnly=True,production=False,releaseCredit=False,profile='workplace-development',
+                deployment='single-services-workplace-pair',sharedChecks=PROCESS,
+                selected=inventory(),scopedControls=SCOPED,runnerSha256=runner)
+
+
 def manifest():
-    result=dict(schema=1,planOnly=True,production=False,releaseCredit=False,profile='workplace-development',
-                selected=inventory(),scopedControls=SCOPED,runnerSha256=source_digest())
+    _runner_paths()
+    from plan import digest
+    from services import READS
+    if set(NATIVE)!=set(READS)|{'stalwart','sogo','searxng'}:raise ValueError('unexpected client inventory')
+    if any(not (WORKPLACE/'tests'/(name+'.cjs')).is_file() for name in NATIVE):
+        raise ValueError('missing client driver')
+    result=contract(source_digest())
     return {**result,'planSha256':digest(result)}
 
 

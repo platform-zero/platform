@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from accounts import validate
+from accounts import read_roster
 from actor import bind, identify
 
 
@@ -26,7 +26,7 @@ def main():
         raise ValueError('unexpected delivery')
     with open('/run/workplace/control.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        rows=validate(json.loads(Path('/work/accounts.json').read_bytes()))
+        rows=read_roster()
         owner=data['owner']
         row,=[r for r in rows if r['enabled'] and owner=={'issuer':r['issuer'],'sub':r['sub']}]
         policy=json.loads(Path('/work/ssh/policy.json').read_bytes())

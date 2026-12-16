@@ -93,15 +93,16 @@ async function main(){const b=await launch(origin);try{
  await require('../../journey_core/review.cjs')(reader,origin);
  const denial=await exclude(b,post,tag);const controls=sso?await ssoControls(b,post.id):{};console.log(JSON.stringify({journey:'mastodon-private-mention',mode:process.env.PW_SOCIAL_MODE,status:post.id,author:post.account.acct,recipient:partner,attachment:media.id,acceptedRequest,nonrecipient:denial.status,...controls}));
  }finally{await b.close();}}
-async function receive(b,post,tag,observe){
- at('recipient conversations');const reader=await login(b,'reader',partner,observe);at('recipient inbox discovery');await reader.goto(origin+'/conversations');let acceptedRequest=false;
+async function receive(b,post,tag,observe,{reverse=false}={}){
+ const sender=reverse?partner:principal;
+ at('recipient conversations');const reader=await login(b,reverse?'owner':'reader',reverse?principal:partner,observe);at('recipient inbox discovery');await reader.goto(origin+'/conversations');let acceptedRequest=false;
  for(let i=0;i<24;i++){
    const conv=await api(reader,'/api/v1/conversations');assert.equal(conv.status,200);
    if(conv.data.some(c=>c.last_status?.id===post.id))break;
    if(!acceptedRequest){const requests=await api(reader,'/api/v1/notifications/requests');assert.equal(requests.status,200);
      const request=requests.data.find(r=>r.account?.id===post.account.id);
      if(request){at('recipient reviews filtered sender');await reader.goto(origin+'/notifications/requests');
-       await reader.locator('.notification-request__link').filter({hasText:'@'+principal}).click();
+       await reader.locator('.notification-request__link').filter({hasText:'@'+sender}).click();
        await reader.waitForURL(origin+'/notifications/requests/'+request.id);
        const [accepted]=await Promise.all([reader.waitForResponse(r=>new URL(r.url()).pathname===`/api/v1/notifications/requests/${request.id}/accept`),reader.getByRole('button',{name:'Accept',exact:true}).click()]);assert(accepted.ok());acceptedRequest=true;await reader.goto(origin+'/conversations');}}
    await reader.waitForTimeout(1500);

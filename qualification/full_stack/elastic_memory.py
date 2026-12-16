@@ -1,13 +1,15 @@
 """Grow-only memory controller; never decides whether a journey qualifies."""
 import base64
 import json
+import math
+import os
 from pathlib import Path
 import select
 import socket
 import threading
 import time
 
-from virtio_mem import GIB, MIB, GrowOnly, Trial
+from virtio_mem import GIB, MIB, GrowOnly, TelemetryEOF, Trial
 
 HERE=Path(__file__).resolve().parent
 START=b'P0MEM1\n'
@@ -19,7 +21,80 @@ def full_policy(base_gib):
     return GrowOnly(base=base_gib*GIB, ceiling=32*GIB, step=2*GIB, low=2*GIB, reserve=8*GIB)
 
 
-def guest_args(fd):
+def profile(policy):
+    return dict(baseMiB=policy.base//MIB, ceilingMiB=policy.ceiling//MIB,
+                lowMiB=policy.low//MIB, stepMiB=policy.step//MIB, hostReserveMiB=policy.reserve//MIB)
+
+
+def verify_telemetry(data, policy, *, cut):
+    """Check the whole recorded sequence, independently of the controller flags."""
+    def need(ok):
+        if not ok:raise RuntimeError('invalid workload memory evidence')
+
+    need(0<len(data)<=MIB and data.endswith(b'\n'))
+    lines=data.splitlines(keepends=True)
+    need(len(lines)>=4)
+    elapsed=0
+    online=0
+    pending=None
+    previous=None
+    fields={'action','totalKiB','availableKiB','oomKills','swapUsedKiB','heldMiB'}
+    for i,line in enumerate(lines):
+        need(len(line)<=512)
+        try:
+            row=json.loads(line)
+            need(type(row) is dict and (json.dumps(row,sort_keys=True,allow_nan=False)+'\n').encode()==line)
+        except (ValueError,RecursionError):
+            raise RuntimeError('invalid workload memory evidence') from None
+        event=row.pop('event',None)
+        at=row.pop('elapsedSeconds',None)
+        need(type(at) in (int,float) and 0<=elapsed<=at<=86400)
+        elapsed=at
+        if i==0:
+            need(event=='profile' and row==profile(policy) and all(type(v) is int for v in row.values()))
+            continue
+        if i==len(lines)-1:
+            need(not row and previous=='window-low' and pending is None and
+                 event==('controller-cut' if cut else 'controller-stopped'))
+            continue
+        need(row.get('action')=='sample' and fields<=row.keys())
+        need(all(type(v) is int and v>=0 for k,v in row.items() if k not in ('action','seconds')))
+        need(row['oomKills']==row['swapUsedKiB']==row['heldMiB']==0)
+        total=row['totalKiB']*1024
+        available=row['availableKiB']*1024
+        need(0<available<=total<=policy.ceiling)
+        if i==1:
+            need(event=='initial' and set(row)==fields and policy.base-256*MIB<=total<=policy.base)
+            initial=window_floor=total
+            last_window=at
+        elif event=='window-low':
+            # A minimum can predate a completed addition in this same window.
+            limit=online if pending is None else pending[0]
+            need(set(row)==fields and window_floor<=total<=initial+limit and at-last_window<=30)
+            last_window=at
+            window_floor=initial+max(0,online-256*MIB)
+        elif event=='onlined':
+            need(pending is not None and set(row)==fields|{'seconds','addedMiB'})
+            target,requested=pending
+            seconds=row['seconds']
+            need(type(seconds) in (float,int) and 0<=seconds<=25 and math.isclose(at-requested,seconds,abs_tol=.01))
+            need(row['addedMiB']*MIB==target and target-256*MIB<=total-initial<=target)
+            online=target
+            pending=None
+        else:
+            need(event in ('requested','host-reserve','ceiling') and pending is None)
+            need(set(row)==fields|{'hostAvailableMiB'}|({'addedMiB'} if event=='requested' else set()))
+            need(max(0,online-256*MIB)<=total-initial<=online)
+            decision,target=policy.next(available,online,online,row['hostAvailableMiB']*MIB)
+            if event=='requested':
+                need(decision=='grow' and row['addedMiB']*MIB==target)
+                pending=target,at
+            else:
+                need(decision==event and available>=GIB)
+        previous=event
+
+
+def guest_args(fd, *, maintenance=False):
     # Start before volume import. The regular observer/commissioning wire stays separate.
     values={
         'p0-full-memory-agent': (HERE/'elastic_guest.py').read_bytes(),
@@ -39,6 +114,12 @@ StandardError=null
 ''',
         'systemd.unit-dropin.p0-site-prepare.service': b'[Unit]\nRequires=p0-full-memory-agent.service\nAfter=p0-full-memory-agent.service\n',
     }
+    if maintenance:
+        # Disposable migration diagnostics only. Keep the mandatory oneshot
+        # pending for longer than its timeout. Never run the real preparation
+        # command, or signal readiness to a dependent application.
+        values['systemd.unit-dropin.p0-site-prepare.service'] += (
+            b'[Service]\nExecStart=\nExecStart=/usr/bin/sleep 3600\nTimeoutStartSec=1800\n')
     args=['-device','virtio-serial-pci','-chardev',f'socket,id=fullmem,fd={fd}',
           '-device','virtserialport,chardev=fullmem,name=net.p0.full-memory']
     for key,value in values.items():
@@ -53,6 +134,7 @@ class Controller:
         self.trial.attach(qmp,wire)
         self.wire=wire; self.on_failure=on_failure; self.path=path
         self.done=threading.Event();self.working=threading.Event();self.finished=threading.Event()
+        self.cutting=threading.Event()
         self.failure=None;self.started=time.monotonic()
         self.worker=threading.Thread(target=self._run,daemon=True)
 
@@ -65,6 +147,14 @@ class Controller:
         if not self.working.is_set():
             raise RuntimeError('full-stack memory observer did not start before readiness')
 
+    def expect_guest_loss(self):
+        # Only for a deliberate destructive diagnostic after its receipt.
+        # Do not block the fault for another sample or a controller join.
+        self.check()
+        if self.done.is_set():raise RuntimeError('memory observation already ended')
+        self.cutting.set()
+        self.done.set()
+
     def stop(self):
         self.done.set()
         if self.worker.ident is None:return
@@ -76,10 +166,14 @@ class Controller:
         self.worker.join(7)
         if self.worker.is_alive():raise RuntimeError('full memory controller did not close')
 
-    def check_finished(self):
+    def check_finished(self, *, cut=False):
         self.check()
-        if not self.finished.is_set():
+        if not self.finished.is_set() or self.worker.is_alive():
             raise RuntimeError('missing completed workload memory evidence')
+        current=self.path.lstat()
+        if (cut!=self.cutting.is_set() or not os.path.samestat(self.logged,current) or
+                current.st_ctime_ns!=self.logged.st_ctime_ns):
+            raise RuntimeError('changed workload memory evidence')
 
     def _hello(self):
         data=b'';end=time.monotonic()+180
@@ -95,17 +189,19 @@ class Controller:
     def _run(self):
         stage='telemetry open'
         try:
-            with self.path.open('x',buffering=1) as log:
-                def record(event,**extra):
-                    log.write(json.dumps(dict(event=event,elapsedSeconds=round(time.monotonic()-self.started,3),**extra),sort_keys=True)+'\n')
+            with self.path.open('x+',buffering=1,encoding='ascii') as log:
+                def record(event,*,at=None,**extra):
+                    elapsed=(time.monotonic() if at is None else at)-self.started
+                    log.write(json.dumps(dict(event=event,elapsedSeconds=round(elapsed,3),**extra),sort_keys=True)+'\n')
                 try:
                     stage='early guest handshake'
-                    record('profile',baseMiB=self.policy.base//MIB,ceilingMiB=self.policy.ceiling//MIB,
-                           lowMiB=self.policy.low//MIB,stepMiB=self.policy.step//MIB,hostReserveMiB=self.policy.reserve//MIB)
+                    record('profile',**profile(self.policy))
                     self._hello()
                     if self.done.is_set():return
                     stage='initial telemetry'
                     initial=self.trial.sample()
+                    if self.trial.rx or initial['oomKills'] or initial['swapUsedKiB']:
+                        raise RuntimeError('unsafe initial memory telemetry')
                     if initial['heldMiB'] or initial['action']!='sample' or initial['totalKiB']*1024 > self.policy.base or self.policy.base-initial['totalKiB']*1024>256*MIB:
                         raise RuntimeError('wrong boot memory base')
                     if self.trial.sizes()!=(0,0):raise RuntimeError('boot region already expanded')
@@ -115,8 +211,15 @@ class Controller:
                     last_decision=None
                     while not self.done.is_set() or goal is not None:
                         stage='guest sample'
-                        sample=self.trial.sample()
-                        if sample['heldMiB'] or sample['action']!='sample':raise RuntimeError('not telemetry-only')
+                        try:
+                            sample=self.trial.sample()
+                        except (TelemetryEOF, BrokenPipeError, ConnectionResetError):
+                            if not self.cutting.is_set() or goal is not None or self.trial.rx:raise
+                            break
+                        # Exactly one answer per request. Never discard a torn or
+                        # unsolicited next frame when a stop or guest cut races us.
+                        if self.trial.rx or sample['heldMiB'] or sample['action']!='sample':
+                            raise RuntimeError('not one telemetry sample')
                         if sample['availableKiB']<low['availableKiB']:low=sample
                         if sample['oomKills']:
                             stage='guest OOM observed';raise RuntimeError('guest OOM')
@@ -126,17 +229,18 @@ class Controller:
                             stage='memory add did not online'
                             online,requested=self.trial.sizes()
                             gain=(sample['totalKiB']-initial['totalKiB'])*1024
+                            now=time.monotonic()
+                            delay=now-pending_at
+                            if delay>25:raise RuntimeError('memory online deadline')
                             if online==requested==goal and goal-256*MIB<=gain<=goal:
-                                record('onlined',addedMiB=goal//MIB,seconds=round(time.monotonic()-pending_at,3),**sample)
+                                record('onlined',at=now,addedMiB=goal//MIB,seconds=round(delay,3),**sample)
                                 goal=None
-                            elif time.monotonic()-pending_at>25:
-                                raise RuntimeError('memory online deadline')
                         elif not self.done.is_set() and sample['availableKiB']*1024 < self.policy.low:
                             stage='growth decision'
                             decision,target,host=self.trial.consider(sample['availableKiB']*1024)
                             if target is not None:
                                 goal=target;pending_at=time.monotonic()
-                                record('requested',addedMiB=target//MIB,hostAvailableMiB=host//MIB,**sample)
+                                record('requested',at=pending_at,addedMiB=target//MIB,hostAvailableMiB=host//MIB,**sample)
                             if decision!=last_decision and decision in ('host-reserve','ceiling'):
                                 record(decision,hostAvailableMiB=host//MIB,**sample)
                             if decision in ('host-reserve','ceiling') and sample['availableKiB']<1024**2:
@@ -146,11 +250,15 @@ class Controller:
                             record('window-low',**low);low=sample;last_emit=time.monotonic()
                         if self.done.wait(.5) and goal is not None:time.sleep(.1)
                     record('window-low',**low)
-                    record('controller-stopped')
-                    self.finished.set()
+                    record('controller-cut' if self.cutting.is_set() else 'controller-stopped')
+                    stage='telemetry verification'
+                    log.seek(0)
+                    self.logged=os.fstat(log.fileno())
+                    verify_telemetry(log.read(MIB+1).encode('ascii'),self.policy,cut=self.cutting.is_set())
                 except Exception:
                     if not self.done.is_set():record('controller-failed',stage=stage)
                     raise
+            self.finished.set()
         except Exception:
             if not self.done.is_set():
                 self.failure=stage

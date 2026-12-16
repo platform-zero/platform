@@ -13,19 +13,21 @@ internal object GuestSiteRender {
         searchRoster: Boolean = false, financeRoster: Boolean = false, choreRoster: Boolean = false, localMail: Boolean = false,
         auth: GuestAuthGraph.Plan? = null, homeRoster: Boolean = false, mediaRoster: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false, fullStack: Boolean = false,
         grafanaTokens: Boolean = false, financeTokens: Boolean = false, laneReview: Boolean = false): List<File> {
-        require(!financeTokens || (financeRoster && !grafanaTokens && !fullStack && auth?.mode == GuestAuthGraph.Mode.direct))
-        require(!grafanaTokens || (grafanaRoster && !fullStack && auth?.mode == GuestAuthGraph.Mode.direct))
+        val workplace = auth?.workplace == true
+        require(!financeTokens || (financeRoster && !fullStack && (workplace || (!grafanaTokens && auth?.mode == GuestAuthGraph.Mode.direct))))
+        require(!grafanaTokens || (grafanaRoster && !fullStack && (workplace || auth?.mode == GuestAuthGraph.Mode.direct)))
         val inputs = fragments.flatMap { it.inputs }.groupBy { it.name }
         val processes = fragments.flatMap { it.processes }
         val outputs = mutableMapOf<String,String>()
         for (producer in listOf(GuestDatabaseInputs::forSelection, GuestCoreSiteInputs::forSelection,
                 { fs -> GuestAppSiteInputs.forSelection(fs, auth?.report?.routeLabels?.get("jupyterhub") == "native", fullStack) }, GuestGrafanaAuth::inputs, { fs -> GuestFederationSiteInputs.forSelection(fs, grafanaRoster, erpRoster, searchRoster, financeRoster, choreRoster, localMail, homeRoster, mediaRoster,
-                    kopiaOperator = auth?.report?.journeys?.get("v3/kopia/r1") == "scoped_operator_sso", socialRoster = socialRoster, boardRoster = boardRoster, fullStack = fullStack, laneReview = laneReview) }, GuestIdentitySiteInputs::forSelection,
-                { fs -> GuestBusinessSiteInputs.forSelection(fs, fullStack) }, { fs -> GuestSocialSiteInputs.forSelection(fs, auth != null, fullStack) }, { fs -> GuestLocalSiteInputs.forSelection(fs, choreRoster, auth?.mode == GuestAuthGraph.Mode.direct, fullStack) })) {
+                    kopiaOperator = auth?.report?.journeys?.get("v3/kopia/r1") == "scoped_operator_sso", socialRoster = socialRoster, boardRoster = boardRoster, fullStack = fullStack, laneReview = laneReview, workplace = workplace) }, GuestIdentitySiteInputs::forSelection,
+                { fs -> GuestBusinessSiteInputs.forSelection(fs, fullStack) }, { fs -> GuestSocialSiteInputs.forSelection(fs, auth != null, fullStack) }, { fs -> GuestLocalSiteInputs.forSelection(fs, choreRoster, workplace || auth?.mode == GuestAuthGraph.Mode.direct, fullStack) })) {
             for ((name,text) in producer(fragments)) {
                 require(outputs.put(name,text) == null) { "Duplicate site renderer: $name" }
             }
         }
+        GuestPostgres.render(fragments, outputs)
         if (fragments.any { it.id == "private-caddy" && it.revision == 3 }) {
             for ((name, text) in GuestIngressInputs.forSelection(fragments, auth, grafanaTokens, financeTokens)) require(outputs.put(name, text) == null)
         }

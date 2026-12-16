@@ -113,6 +113,14 @@ async function authorize(){
 }
 async function native(g,action,fields={}){
   mark(action);
+  if(process.env.P0_NATIVE_LANE_FD){
+    const {peer={user:'@chatalice:matrix.p0.home.arpa'},...body}=fields;
+    assert.equal(peer.user,'@chatalice:matrix.p0.home.arpa');
+    const grant={username:'@chatbob:matrix.p0.home.arpa',device:g.device,token:g.token,key:g.key,peer};
+    const answer=await require('./native.cjs')('matrix')(grant,action==='restore'?'read':action,body);
+    assert(answer.result,'missing encrypted lane response');
+    return action==='restore'?{restored:answer.result.text===body.expected}:answer.result;
+  }
   const child=spawn(process.env.P0_NATIVE_PYTHON,['-IB',path.join(__dirname,'matrix.py'),'--client'],{stdio:['pipe','pipe','ignore','pipe'],timeout:90000});
   const chunks=[];child.stdout.on('data',x=>chunks.push(x));
   const closed=once(child,'close');

@@ -1,8 +1,9 @@
-"""Keep native search QEMU, browser and token handling in a loopback-only namespace.
+"""Confine QEMU, browser and tokens to a namespace with no external interfaces.
 Only the existing image/search_link.py catalog connector runs outside it.
 """
 import contextlib
 import fcntl
+import json
 import os
 from pathlib import Path
 import socket
@@ -21,10 +22,26 @@ def admission():
         raise SystemExit('insufficient host headroom for real search')
 
 
-def host(channel):
+def isolated(local_link=False):
+    names={n for _,n in socket.if_nameindex()}
+    if not local_link: return names=={'lo'}
+    # DoneTick checks navigator.onLine. Both veth ends must be here, no routes.
+    if names!={'lo','client','localpeer'}: return False
+    def ip(*args): return json.loads(subprocess.check_output(['/usr/sbin/ip','-j',*args]))
+    links={x['ifname']:x for x in ip('-d','link','show')}
+    for name,peer in [('client','localpeer'),('localpeer','client')]:
+        x=links[name]
+        if (x.get('link')!=peer or 'link_netnsid' in x or 'master' in x or
+                x.get('linkinfo',{}).get('info_kind')!='veth'): return False
+    addresses=[(x['ifname'],a['local'],a['prefixlen']) for x in ip('addr','show')
+               if x['ifname']!='lo' for a in x['addr_info']]
+    return addresses==[('client','192.0.2.6',30)] and not ip('-4','route') and not ip('-6','route')
+
+
+def host(channel,*,integrated=False):
     sys.path.insert(0,str(HERE.parents[1]/'image'))
     from search_link import diagnostic
-    channel.settimeout(2400)
+    channel.settimeout(5400 if integrated else 2400)
     name,fds,flags,_=socket.recv_fds(channel,128,1)
     if not name and not fds: return  # e.g. VM admission refused
     if flags or len(fds)!=1: raise ValueError('missing private search socket')
@@ -43,13 +60,13 @@ def host(channel):
         channel.sendall(b'.')
 
 
-def connector(fd):
+def connector(fd,*,integrated=False):
     channel=socket.socket(fileno=fd)
     channel.set_inheritable(False);channel.settimeout(15)
     @contextlib.contextmanager
     def connect(peer,directory):
         with channel:
-            if [n for _,n in socket.if_nameindex()]!=['lo']:
+            if not isolated(integrated):
                 raise RuntimeError('expected isolated search clients')
             name=os.fsencode(directory)
             if socket.send_fds(channel,[name],[peer.fileno()])!=len(name): raise RuntimeError('short handoff')
@@ -62,23 +79,28 @@ def connector(fd):
     return connect
 
 
-def launch(args):
+def launch(args,*,integrated=False):
     if not os.getuid(): raise PermissionError('unprivileged search only')
     with contextlib.ExitStack() as stack:
         left,right=map(stack.enter_context,socket.socketpair())
         cmd=['unshare','--user','--map-current-user','--net','--keep-caps','--',sys.executable,'-IB',
-             str(HERE/'search_isolation.py'),'--loopback',str(right.fileno()),*args]
+             str(HERE/'search_isolation.py'),'--local-link' if integrated else '--loopback',
+             os.readlink('/proc/self/ns/net'),str(right.fileno()),*args]
         with subprocess.Popen(cmd,pass_fds=(right.fileno(),)) as proc:
             right.close()
-            try: host(left)
+            try: host(left,integrated=integrated)
             finally: left.close()
             if proc.wait(timeout=320): raise RuntimeError('isolated search worker failed')
 
 
 if __name__=='__main__':
-    if sys.argv[1]!='--loopback' or not os.getuid() or [n for _,n in socket.if_nameindex()]!=['lo']:
+    if sys.argv[1] not in ('--loopback','--local-link') or not os.getuid() or not isolated() or os.readlink('/proc/self/ns/net')==sys.argv[2]:
         raise SystemExit('requires a private network namespace')
-    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
-        fcntl.ioctl(sock,0x8914,struct.pack('16sH22x',b'lo',1))  # SIOCSIFFLAGS, IFF_UP
+    if sys.argv[1]=='--local-link':
+        subprocess.run(['bash',HERE/'task_network.sh','--local-link',sys.argv[2]],check=True)
+        if not isolated(True): raise SystemExit('unexpected local link')
+    else:
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+            fcntl.ioctl(sock,0x8914,struct.pack('16sH22x',b'lo',1))  # SIOCSIFFLAGS, IFF_UP
     os.execvp('setpriv',['setpriv','--no-new-privs','--ambient-caps=-all','--inh-caps=-all',
-                         sys.executable,'-IB',*sys.argv[3:],'--isolated-search',sys.argv[2]])
+                         sys.executable,'-IB',*sys.argv[4:],'--isolated-search',sys.argv[3]])

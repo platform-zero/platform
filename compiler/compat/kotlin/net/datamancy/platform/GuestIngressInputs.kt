@@ -14,9 +14,9 @@ internal object GuestIngressInputs {
 
     fun forSelection(fragments: List<GraphFragment>, auth: GuestAuthGraph.Plan? = null,
                      grafanaTokens: Boolean = false, financeTokens: Boolean = false): Map<String, String> {
-        require(!financeTokens || (!grafanaTokens && auth?.mode == GuestAuthGraph.Mode.direct &&
+        require(!financeTokens || (((!grafanaTokens && auth?.mode == GuestAuthGraph.Mode.direct) || auth?.workplace == true) &&
             fragments.any { it.product == "firefly-iii" && it.revision == 5 }))
-        require(!grafanaTokens || (auth?.mode == GuestAuthGraph.Mode.direct && auth.report.routeLabels["grafana"] == "native"))
+        require(!grafanaTokens || ((auth?.mode == GuestAuthGraph.Mode.direct || auth?.workplace == true) && auth.report.routeLabels["grafana"] == "native"))
         val caddy = fragments.singleOrNull { it.product == "caddy" }
         if (caddy == null) {
             require(fragments.none { it.product == "caddy" }) { "Duplicate Caddy fragments" }
@@ -113,7 +113,7 @@ internal object GuestIngressInputs {
                     listOf(respond(503))
                 }
                 "finance-direct", "finance-importer-direct" -> {
-                    require(auth?.mode == GuestAuthGraph.Mode.direct && route.policy == "APP" && dial == "${route.label}:8080")
+                    require((auth?.mode == GuestAuthGraph.Mode.direct || auth?.workplace == true) && route.policy == "APP" && dial == "${route.label}:8080")
                     val ledger = route.special == "finance-direct"
                     val deny = if (ledger) listOf("/register", "/register/*", "/password/*", "/forgot-password", "/reset-password*",
                         "/oauth/clients*", "/oauth/personal-access-tokens*", "/api/v1/cron*") else emptyList()
@@ -162,7 +162,7 @@ internal object GuestIngressInputs {
                         rule(null, strip("Authorization"), proxy(requireNotNull(dial))))
                 }
                 "grafana-direct" -> {
-                    require(auth?.mode == GuestAuthGraph.Mode.direct && route.policy == "APP" && dial == "grafana:3000")
+                    require((auth?.mode == GuestAuthGraph.Mode.direct || auth?.workplace == true) && route.policy == "APP" && dial == "grafana:3000")
                     val fallback = rule(null, strip("Authorization"), proxy(requireNotNull(dial)))
                     if (!grafanaTokens) listOf(fallback) else {
                         // Only Grafana authenticates these tokens. Do not forward a browser cookie,

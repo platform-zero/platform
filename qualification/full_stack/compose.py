@@ -98,7 +98,7 @@ def mail(base, variants):
 SHARED = {'identity-realm.json','identity-runtime.env','mail-seed.json','mail-users.json'}
 
 
-def compose(bundle, profiles):
+def compose(bundle, profiles, *, workplace=False):
     """Return recipe texts. Caller selects explicit profiles; never discover by glob."""
     bundle = Path(bundle)
     def templates(path):
@@ -135,6 +135,17 @@ def compose(bundle, profiles):
     seed = mail(*docs('mail-seed.json'))
     need(keys.keys() == seed[-1]['arguments']['create'].keys(), 'mail seed and credential roster differ')
     need(len(set(keys.values())) == len(keys), 'fixture mailbox credential reuse')
-    merged = {'identity-realm.json':realm(*docs('identity-realm.json')),'mail-users.json':keys,'mail-seed.json':seed}
+    issuer, variants = docs('identity-realm.json')
+    if workplace:
+        # Only the search recipe may introduce these three relying parties.
+        search=variants[profiles.index('search')]
+        known=unique(issuer['clients'],'clientId')
+        extras_by_id={k:v for k,v in unique(search['clients'],'clientId').items() if k not in known}
+        need(extras_by_id.keys()=={'p0-search-native','p0-search-research','p0-search-parked'}, 'wrong search clients')
+        for variant in [issuer,*variants]:
+            if variant is search: continue
+            need(unique(variant['clients'],'clientId').keys()==known.keys(), 'unexpected client producer')
+            variant['clients'].extend(extras_by_id.values())
+    merged = {'identity-realm.json':realm(issuer,variants),'mail-users.json':keys,'mail-seed.json':seed}
     return {**extras, **{k:json.dumps(v, separators=(',',':'),sort_keys=True) for k,v in merged.items()},
             'identity-runtime.env':base['identity-runtime.env']}

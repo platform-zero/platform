@@ -3,6 +3,7 @@ import re
 import time
 
 from inspect_transport import PKG, bounds, server_settings, tap
+from android_ui import hide_keyboard
 
 
 def cutover_host(record):
@@ -12,13 +13,6 @@ def cutover_host(record):
     if not m or len(m[1]) > 253 or m[1].endswith(('.arpa','.invalid','.test','.example','.localhost','.local','.internal','.onion')):
         raise ValueError('stock Android requires a real-domain DoneTick direct image with an Android-trusted certificate')
     return m[1]
-
-
-def hide_keyboard(d):
-    # The stock settings field autofocuses even on the second visit. Save can
-    # appear in the accessibility tree while its bounds lie behind the IME.
-    if d.shell('sh','-c',"dumpsys input_method | grep -q 'mInputShown=true' && echo shown || :").strip() == b'shown':
-        d.shell('input','keyevent',4)
 
 
 def save(d):

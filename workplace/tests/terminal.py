@@ -142,7 +142,7 @@ def check(ssh_command, lane_id, restart=False, *, peer=False, dev=False, access=
             session.wait('private link configuration', 'peer-lane')
             session.send('u=https://auth.p0.home.arpa/realms/p0v3; test "$(curl -fsS --max-time 12 --cacert /etc/workplace-peer.pem "$u/.well-known/openid-configuration" | jq -er .issuer)" = "$u" && echo discovery-$(id -un)')
             session.wait('verified Services discovery', 'discovery-lane')
-            session.send("timeout 4 bash -c 'exec 3<>/dev/tcp/10.77.0.1/2993' 2>/dev/null; case $? in 1|124) echo restricted-$(id -un);; esac")
+            session.send("port=2993; if grep -Eq '^10[.]77[.]0[.]1[[:space:]]+mail$' /etc/hosts; then port=25; fi; timeout 4 bash -c \"exec 3<>/dev/tcp/10.77.0.1/$port\" 2>/dev/null; case $? in 1|124) echo restricted-$(id -un);; esac")
             session.wait('private mail not exposed', 'restricted-lane')
             print('lane read issuer discovery over verified private HTTPS',flush=True)
         session.send('pi --version && echo stock-$(id -un)')

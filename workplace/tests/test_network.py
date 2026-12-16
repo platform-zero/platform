@@ -18,6 +18,14 @@ class Egress(unittest.TestCase):
         self.assertIn('ip daddr 10.77.0.2 drop',rules)
         self.assertTrue(rules.endswith('meta skuid 10000-19999 drop\n }\n}\n'))
 
+    def test_explicit_mail(self):
+        self.assertNotIn('2993',render(DEFAULT)[0])
+        rules,args=render(dict(DEFAULT,services=['auth','mail','donetick-native']))
+        self.assertIn('10.77.0.1 tcp dport { 2465, 2993 } accept',rules)
+        self.assertIn('--add-host=mail:10.77.0.1',args.splitlines())
+        self.assertNotIn('mail.p0.',args)
+        self.assertNotIn(' 25 ',rules)
+
     def test_portable_allowlist(self):
         wan=dict(resolver='9.9.9.9',infrastructure=['93.184.216.34/32'])
         rules,args=render(dict(domain='journey.test',services=['auth','wiki'],internet=wan))

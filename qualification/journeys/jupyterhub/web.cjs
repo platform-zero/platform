@@ -30,11 +30,15 @@ async function home(b,role){if(process.env.PW_HUB_MODE==='sso')return ssoHome(b,
  await p.locator('input[name=username]').fill(id.user);await p.locator('input[name=password]').fill(id.password);await p.locator('form button[type=submit],form input[type=submit]').click();
  await p.waitForURL(u=>u.origin===origin&&u.pathname==='/hub/home');await p.getByText(id.user,{exact:true}).first().waitFor();return p;}
 async function submitSpawn(p){await p.getByRole('button',{name:/start my server/i}).click();await p.getByText('Start your assigned notebook server.').waitFor();await p.locator('form#spawn_form [type=submit],form#spawn_form button').first().click();}
-async function start(p,user){const nav=[];p.on('response',r=>{const u=new URL(r.url());if(r.request().isNavigationRequest()&&u.origin===origin&&/^\/(hub|user)\/[a-zA-Z0-9_/-]+$/.test(u.pathname))nav.push([u.pathname,r.status()]);});
+async function start(p,user){const nav=[];let authorized=false;p.on('response',r=>{const u=new URL(r.url());if(r.request().isNavigationRequest()&&u.origin===origin&&/^\/(hub|user)\/[a-zA-Z0-9_/-]+$/.test(u.pathname))nav.push([u.pathname,r.status()]);});
  await submitSpawn(p);try{for(let i=0;i<120;i++){
    if(new URL(p.url()).pathname.startsWith('/user/'+user+'/lab'))break;
    if(new URL(p.url()).pathname==='/hub/api/oauth2/authorize'){
-     const consent=p.getByRole('button',{name:/authorize/i});if(await consent.isVisible())await consent.click();
+     const consent=p.getByRole('button',{name:/authorize/i});
+     if(!authorized&&await consent.isVisible()){
+       assert.equal(new URL(p.url()).origin,origin);
+       authorized=true;await consent.click();
+     }
    }
    await p.waitForTimeout(750);
  }assert(new URL(p.url()).pathname.startsWith('/user/'+user+'/lab'));await p.locator('.jp-DirListing-content').waitFor({timeout:65000});

@@ -79,12 +79,13 @@ def powerdown(path, *, deadline=None):
 
 
 def diagnostics(phase, observer, seconds=60, observe_mount=False, *, observer_args=(),
-                independent=False, public_credentials=None, import_credentials=(), observer_uart=False):
+                independent=False, public_credentials=None, import_credentials=(), observer_uart=False,
+                hold_prepare=False):
     arguments = (phase, *map(str, observer_args))
     need(all(re.fullmatch(r'[a-zA-Z0-9_-]+', arg) for arg in arguments), 'invalid observer argument')
     public_credentials = public_credentials or {}
     # Only public, disposable test data may be encoded into QEMU argv/SMBIOS.
-    need(all(re.fullmatch(r'p0-[a-z0-9-]+', key) and key != 'p0-cold-script'
+    need(all(re.fullmatch(r'p0-[a-z0-9-]+', key) and key not in ('p0-cold-script', 'p0-cold-body')
              for key in (*public_credentials, *import_credentials)), 'invalid test credential name')
     imports = ''.join(f'ImportCredential={key}\n' for key in import_credentials)
     if independent:
@@ -110,6 +111,12 @@ TimeoutStartSec={seconds}
     values = {'systemd.extra-unit.p0-cold-observe.service': unit.encode(),
               'systemd.unit-dropin.multi-user.target': b'[Unit]\nWants=p0-cold-observe.service\n',
               'p0-cold-script': observer.read_bytes(), **public_credentials}
+    if hold_prepare:
+        # Component-only smoke on an empty, uncommissioned disk. Never satisfy
+        # the readiness dependency of the regular application graph.
+        need(independent and not public_credentials and not import_credentials, 'not an isolated component smoke')
+        values['systemd.unit-dropin.p0-site-prepare.service'] = (
+            b'[Service]\nExecStart=\nExecStart=/usr/bin/sleep 3600\nTimeoutStartSec=1800\n')
     # QEMU combines the strings into a single SMBIOS type 11 structure. Sizing
     # each credential independently misses a failed early boot on multi-helper cases.
     def oem_strings():
@@ -126,15 +133,17 @@ TimeoutStartSec={seconds}
         # Compact only the *public observer*, not policy or handoff bytes. Unpack
         # fully and check the original hash before invoking Bash with the original argv.
         raw = values['p0-cold-script']
-        payload = base64.b64encode(gzip.compress(raw, mtime=0)).decode('ascii')
+        # Keep the gzip stream in its own binary credential so it crosses
+        # SMBIOS base64-encoded once, not twice inside a shell heredoc.
+        values['p0-cold-body'] = gzip.compress(raw, mtime=0)
+        values['systemd.extra-unit.p0-cold-observe.service'] = unit.replace(
+            'LoadCredential=p0-cold-script\n', 'LoadCredential=p0-cold-script\nLoadCredential=p0-cold-body\n').encode()
         values['p0-cold-script'] = f'''#!/bin/bash
 set -euo pipefail
 umask 077
 d=$(/usr/bin/mktemp -d)
 trap '/usr/bin/rm -rf -- "$d"' EXIT
-/usr/bin/base64 -d <<'P0_GZIP' | /usr/bin/gzip -dc > "$d/observer"
-{payload}
-P0_GZIP
+/usr/bin/gzip -dc < "$CREDENTIALS_DIRECTORY/p0-cold-body" > "$d/observer"
 (cd "$d" && /usr/bin/sha256sum --check --status <<'P0_SHA'
 {hashlib.sha256(raw).hexdigest()}  observer
 P0_SHA
@@ -314,10 +323,12 @@ def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_sec
 def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
          boot_seconds=150, observe_mount=False, *, cpus=2, observer_seconds=60, observer_args=(),
          independent=False, public_credentials=None, import_credentials=(), serial_project=None,
-         shutdown_seconds=35, site_format='raw', observer_uart=False):
+         shutdown_seconds=35, site_format='raw', observer_uart=False, hold_prepare=False):
     # Report-only experiments may use a new private qcow2 overlay above an image-only cache.
     # Blank-disk and independent cold-restore witnesses always use standalone raw P0SITE.
     need(site_format in ('raw', 'qcow2'), 'unsupported disposable site format')
+    if hold_prepare:
+        need(phase and observer and site_format == 'raw' and not while_running, 'invalid component smoke')
     if observer_uart:
         need(phase and observer and serial_project and not while_running, 'invalid dedicated observer boot')
         need(re.fullmatch(r'[a-z][a-z0-9-]{0,39}', name) and
@@ -340,7 +351,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
     if phase:
         args += diagnostics(phase, observer, observer_seconds, observe_mount, observer_args=observer_args,
                             independent=independent, public_credentials=public_credentials,
-                            import_credentials=import_credentials, observer_uart=observer_uart)
+                            import_credentials=import_credentials, observer_uart=observer_uart, hold_prepare=hold_prepare)
     need(not (serial_project and while_running), 'filtered boot does not support a live callback')
     recorded = ['='.join(arg.split('=', 3)[:3]) + '=<omitted>'
                 if serial_project and arg.startswith('type=11,value=io.systemd.credential.')

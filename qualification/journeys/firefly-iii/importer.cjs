@@ -67,6 +67,70 @@ async function convert(p,job){
   } catch(e){console.error('Conversion responses:',JSON.stringify(steps));throw e;}
   finally {p.off('response',response);p.off('requestfailed',failed);}
 }
+// The stock page can show both a completed job and a failed status poll.
+// A valid ledger entry alone cannot authorize another file submission.
+async function submitOnce(p,job,readback){
+  const url=importer+'/submit-data/'+job;
+  assert(uuid.test(job)&&p.url()===url,'unexpected importer job');
+  let failed=false,starts=0,completed=false,activity=0;
+  const pending=new Set();
+  function endpoint(request){
+    const target=request.url();
+    if(target===url+'/start')return 'start';
+    if(target===url+'/status')return 'status';
+    if(/^\/submit-data\/[^/]+\/(start|status)\/?$/.test(new URL(target).pathname))failed=true;
+  }
+  function begin(request){
+    const step=endpoint(request);if(!step)return;
+    activity++;pending.add(request);
+    if(step==='start')starts++;
+    if(request.method()!==(step==='start'?'POST':'GET'))failed=true;
+  }
+  function lost(request){if(endpoint(request))failed=true;}
+  async function response(r){
+    const request=r.request(),step=endpoint(request);if(!step)return;
+    try{
+      if(r.status()!==200)failed=true;
+      else if(step==='status'){
+        const {status}=await r.json();
+        if(status==='submission_done'&&starts===1&&pending.has(request))completed=true;
+        if(!['waiting_to_start','submission_running','submission_done'].includes(status))failed=true;
+      }
+    }catch{failed=true;}
+    finally{activity++;pending.delete(request);}
+  }
+  const done=p.getByText(/submission routine has finished/i).first();
+  async function check(){
+    const error=p.getByText(/the submission could not be started|AxiosError:/i).filter({visible:true});
+    assert(await done.isVisible()&&await error.count()===0&&!failed&&starts===1&&completed&&
+      !pending.size&&p.url()===url,'unconfirmed importer submission');
+  }
+  p.on('request',begin);p.on('response',response);p.on('requestfailed',lost);
+  try{
+    // The status poll can finish before the start response is delivered.
+    const [start]=await Promise.all([
+      p.waitForResponse(r=>r.url()===url+'/start'&&r.request().method()==='POST'),
+      p.getByRole('button',{name:/^start job/i}).click()
+    ]);
+    assert(start.status()===200,'importer start refused');
+    const receipt=await start.json();
+    assert(receipt.identifier===job&&receipt.status==='submission_running','wrong importer receipt');
+    await done.waitFor();
+    // The stock UI schedules the next poll 1 s *before* processing the
+    // current response. Observe the trailing polls without issuing our own.
+    let quiet=false;
+    for(let i=0;i<8&&!failed&&!quiet;i++){
+      const previous=activity;
+      await p.waitForTimeout(1250);
+      quiet=previous===activity&&!pending.size;
+    }
+    assert(quiet,'unsettled importer submission');
+    await check();
+    const result=await readback();
+    await check();
+    return result;
+  }finally{p.off('request',begin);p.off('response',response);p.off('requestfailed',lost);}
+}
 async function freshRead(p,note,merchant,wallet){
   await visit(p,'/transactions/withdrawal/all');
   const row=p.locator('tr').filter({has:p.getByRole('link',{name:note,exact:true})});await row.waitFor();
@@ -92,7 +156,7 @@ async function run(){
     const job=await upload();
     stage='independent importer consent';const {p:visitor}=await consent(other);
     stage='job denial';const refused=await visitor.goto(importer+'/configure-import/'+job);assert.equal(refused.status(),404);assert.equal(new URL(visitor.url()).pathname,'/configure-import/'+job);
-    async function submit(job){
+    async function submit(job,readback){
     stage='configure CSV';await p.reload();await p.locator('#duplicate_detection_method').selectOption('classic');await p.locator('#default_account').selectOption({label:wallet});await p.locator('#headers').check();await p.locator('#delimiter').selectOption('comma');await p.locator('input[name=date]').fill('Y-m-d');
     for(const id of ['rules','webhooks','map_all_data']){const box=p.locator('#'+id);if(await box.count())await box.uncheck();}
     await p.getByRole('button',{name:/^submit/i}).click();await action(p,'configure-roles',job);
@@ -100,14 +164,15 @@ async function run(){
       await p.locator('#roles_'+i).selectOption(role);const map=p.locator('#do_mapping_'+i);if(await map.isVisible())await map.uncheck();}
     await p.getByRole('button',{name:/^submit/i}).click();await action(p,'data-conversion',job);
     stage='convert';await convert(p,job);
-    stage='submit';await p.getByRole('button',{name:/^start job/i}).click();await p.getByText(/submission routine has finished/i).first().waitFor();
+    stage='submit';return submitOnce(p,job,readback);
     }
-    await submit(job);
-    const first=await freshRead(member,note,merchant,wallet);
+    const first=await submit(job,async()=>{
+      const record=await freshRead(member,note,merchant,wallet);
+      await require('../../journey_core/review.cjs')(p,importer);
+      return record;
+    });
     stage='repeat file';await p.goto(importer+'/');const repeatJob=await upload();assert.notEqual(job,repeatJob);
-    await submit(repeatJob);
-    await p.getByText(/duplicate/i).filter({visible:true}).first().waitFor();
-    await require('../../journey_core/review.cjs')(p,importer);
+    await submit(repeatJob,()=>p.getByText(/duplicate/i).filter({visible:true}).first().waitFor());
     let logoutEvidence={};
     if(process.env.PW_FINANCE_CONTROLS==='1'){
       stage='live importer and ledger logout';logoutEvidence=await require('./sso-controls.cjs').importerExit(p,job,first.account);
@@ -119,4 +184,5 @@ async function run(){
     console.log(JSON.stringify({journey:'firefly-manual-import',...logoutEvidence,job,repeatJob,identicalFileSubmissions:2,matchingWithdrawals:1,wallet,note,account,tx,amount:'4.56',balance:'95.44',mode:process.env.PW_FINANCE_MODE||'sso',importerOidcS256:process.env.PW_FINANCE_MODE!=='direct',passportConsentS256:true,peerJob:refused.status(),peerAccount,peerExpense}));
   }finally{await b.close();}
 }
+module.exports={submitOnce};
 if(require.main===module)run().catch(e=>{console.error('Importer failed:',stage,e.name,String(e.stack).match(/(?:importer|web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

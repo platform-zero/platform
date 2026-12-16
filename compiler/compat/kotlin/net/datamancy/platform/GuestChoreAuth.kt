@@ -39,6 +39,20 @@ internal object GuestChoreAuth {
         }))).toString())
     }
 
+    // The projection starts from unselected full-domain templates, never the
+    // lab overlays. Keep PostgreSQL credentials and the original owner signup.
+    fun operatorBootstrap(base: Map<String,String>): Map<String,String> {
+        val env = "donetick-actor-enroll.env"
+        val source = base.getValue(env)
+        require(source.endsWith("\n") && "P0_CHORE_ROSTER=" !in source)
+        val expected = ssoInputs(DonetickRuntime.guestSiteInputs(origin), separateLead = true)
+        for (key in listOf("donetick-owner-signup.json", "donetick-outsider-signup.json",
+                "donetick-app-nonmember-signup.json", leadSignup)) {
+            require(Json.parseToJsonElement(base.getValue(key)) == Json.parseToJsonElement(expected.getValue(key)))
+        }
+        return mapOf(leadSignup to "[]\n", env to source + "P0_CHORE_ROSTER=owner-only-v1\n")
+    }
+
     fun ssoInputs(original: Map<String,String>, separateLead: Boolean = false): Map<String,String> {
         val endpoint = GuestIdentitySiteInputs.ISSUER + "/protocol/openid-connect"
         val name = "donetick-owner-signup.json"; val signup = Json.parseToJsonElement(original.getValue(name)).jsonObject

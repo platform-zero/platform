@@ -4,7 +4,6 @@ No access token forwarding, browser sessions, user name matching or shell argume
 import base64
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import secrets
@@ -77,20 +76,6 @@ def allocate(roster, issuer, subject):
                issuer=issuer, sub=subject, enabled=True)
     validate(rows + [row])
     return row, True
-
-
-def save_roster(path, rows):
-    validate(rows)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as out:
-        json.dump(rows, out)
-        out.flush()
-        os.fsync(out.fileno())
-    os.replace(out.name, path)
-    directory = os.open(path.parent, os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
 
 
 def sign(ca_file, row, key, deadline):

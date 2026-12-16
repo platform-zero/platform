@@ -6,6 +6,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { authentication as strategiesTable, users as usersTable } from './db/schema.ts'
 
 const LOGIN = ['handbookalice', 'handbookbob'] as const
+const OPERATOR = 'p0-operator'
 const ISSUER = 'https://auth.p0.home.arpa/realms/p0v3'
 const HOST = 'wiki.p0.home.arpa'
 const STRATEGY = '926366d4-050c-4e44-a945-31589a860e55'
@@ -47,13 +48,22 @@ export async function verifyDatabase(db: any) {
   }
 }
 
-function roster(): Record<string, string> {
-  const value = JSON.parse(readFileSync('/run/secrets/wikijs-members.json', 'utf8'))
-  if (!value || Object.keys(value).sort().join(',') !== [...LOGIN].sort().join(',') ||
-      !LOGIN.every(name => typeof value[name] === 'string' && uuid.test(value[name])) || value[LOGIN[0]] === value[LOGIN[1]]) {
+export function decodeRoster(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid sealed Wiki member roster')
+  const entries = Object.entries(value)
+  const names = entries.map(([name]) => name).sort()
+  const operator = names.length === 1 && names[0] === OPERATOR
+  const lab = names.length === LOGIN.length && LOGIN.every((name, i) => name === names[i])
+  if ((!operator && !lab) ||
+      entries.some(([,subject]) => typeof subject !== 'string' || !uuid.test(subject)) ||
+      new Set(entries.map(([,subject]) => subject)).size !== entries.length) {
     throw Error('Invalid sealed Wiki member roster')
   }
-  return value
+  return Object.fromEntries(entries)
+}
+
+function roster(): Record<string, string> {
+  return decodeRoster(JSON.parse(readFileSync('/run/secrets/wikijs-members.json', 'utf8')))
 }
 
 export async function provision(wiki: any) {
@@ -83,7 +93,7 @@ export async function provision(wiki: any) {
       displayName: 'Member sign-in', isEnabled: true, registration: false, config })
     if (inserted.rowCount !== 1) throw Error('Cannot seal Wiki issuer strategy')
     await authentication.activateStrategies()
-    for (const name of LOGIN) {
+    for (const name of Object.keys(members).sort()) {
       const id = await users.createUser({ name, email: `${name}@p0.home.arpa`, groups: [handbook] })
       const changed = await wiki.db.update(usersTable).set({ auth: { [strategy]: { id: members[name]!, p0Issuer: ISSUER } } }).where(eq(usersTable.id, id))
       if (changed.rowCount !== 1) throw Error('Cannot seal Wiki subject')

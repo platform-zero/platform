@@ -52,9 +52,14 @@ def realm(users):
 
 
 @contextlib.contextmanager
-def fixture(runtime, *, actors=False):
-    if [name for _,name in socket.if_nameindex()] != ['lo'] or os.geteuid()==0:
-        raise RuntimeError('require disposable loopback-only namespace')
+def fixture(runtime, *, actors=False,local_link=False):
+    if local_link:
+        from search_isolation import isolated
+        private=actors and isolated(True)
+    else:
+        private=[name for _,name in socket.if_nameindex()]==['lo']
+    if not private or os.geteuid()==0:
+        raise RuntimeError('require disposable isolated namespace')
     with tempfile.TemporaryDirectory(dir='/dev/shm',prefix='wp-login-') as tmp:
         home = Path(tmp)
         kc = home/'keycloak'

@@ -23,6 +23,8 @@ class ProductionStorage(unittest.TestCase):
         self.image.write_bytes(b'synthetic pin test; not a VM')
         self.image.chmod(0o400)
         self.pin = hashlib.sha256(self.image.read_bytes()).hexdigest()
+        self.package = hashlib.sha256(b'synthetic package; not a release').hexdigest()
+        self.enterContext(patch.object(storage.install, 'OPERATOR_RELEASE_LOCK', frozenset({(self.package,self.pin)})))
         self.receipt = self.root/'test-receipt.json'
         self.receipt.write_text(json.dumps(synthetic_receipt() | {'imageSha256': self.pin}))
         self.target = self.root/'new-site'
@@ -51,6 +53,7 @@ class ProductionStorage(unittest.TestCase):
         status=json.loads((self.target/'storage.json').read_text())
         self.assertEqual(status['state'],'uncommissioned')
         self.assertEqual(status['sha256'],self.pin)
+        self.assertEqual(status['operatorPackageSha256'],self.package)
         self.assertFalse((self.target/'commission.policy').exists())
         binding=json.loads((self.target/status['recoveryBinding']).read_text())
         self.assertEqual(binding['siteUuid'],status['diskUuid'])
@@ -60,10 +63,61 @@ class ProductionStorage(unittest.TestCase):
         restore_dir=self.root/'restore'; restore_dir.mkdir(mode=0o700)
         archive=archive_dir/'site.age'; restored=restore_dir/'restored.raw'; digest=storage.sha256(disk)
         cold_command(['backup',disk,binding['recipient'],archive,'--expected-source-sha256',digest], 'test backup failed',30)
-        restore_site_archive(self.custody,binding,archive,restored,30)
+        restore_site_archive(self.custody,binding,archive,restored,30,expected_source=digest)
         self.assertEqual(storage.sha256(restored),digest)
         with self.assertRaisesRegex(ValueError,'already exists'): self.prepare()
         self.assertEqual(json.loads((self.target/'storage.json').read_text()),status)
+
+    def test_pair_cannot_supply_its_own_package_pin(self):
+        data = json.loads(self.receipt.read_bytes())
+        data['operatorPackageSha256'] = self.package
+        self.receipt.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'not a passed real-domain SSO pair'):
+            self.prepare()
+        self.assertFalse(self.target.exists())
+        self.assertFalse(list(self.custody.iterdir()))
+
+    def test_passed_pair_cannot_admit_an_unlocked_or_ambiguous_image(self):
+        for lock in (set(), {(self.package, '0'*64)}, {(self.package,self.pin),('0'*64,self.pin)}):
+            with patch.object(storage.install, 'OPERATOR_RELEASE_LOCK', frozenset(lock)), \
+                    self.assertRaisesRegex(ValueError, 'no unique admitted operator package'):
+                self.prepare()
+            self.assertFalse(self.target.exists())
+            self.assertFalse(list(self.custody.iterdir()))
+
+    def test_linked_image_or_replacement_during_hash_claims_nothing(self):
+        alias = self.root/'alias'
+        alias.symlink_to(self.image)
+        with self.assertRaisesRegex(ValueError,'direct image'):
+            storage.prepare(alias,self.receipt,self.pin,self.target,self.custody)
+        alias.unlink()
+        alias.hardlink_to(self.image)
+        with self.assertRaisesRegex(ValueError,'single-link'): self.prepare()
+        alias.unlink()
+        def replace(image):
+            alias.write_bytes(image.read_bytes())
+            alias.chmod(0o400)
+            alias.replace(image)
+            return self.pin
+        with patch.object(storage,'sha256',side_effect=replace), self.assertRaisesRegex(ValueError,'image changed'):
+            self.prepare()
+        self.assertFalse(self.target.exists())
+        self.assertFalse(list(self.custody.iterdir()))
+
+    def test_partial_receipt_never_appears_and_existing_name_is_preserved(self):
+        self.target.mkdir(mode=0o700)
+        receipt=self.target/'storage.json'
+        write=os.write
+        def short(fd,data):
+            self.assertFalse(receipt.exists())
+            return write(fd,data[:2])
+        with patch.object(storage.os,'write',side_effect=short), self.assertRaisesRegex(OSError,'short storage'):
+            storage.publish_receipt(self.target,{'schema':1})
+        self.assertFalse(list(self.target.iterdir()))
+        receipt.write_bytes(b'original')
+        with self.assertRaisesRegex(ValueError,'already exists'):
+            storage.publish_receipt(self.target,{'schema':1})
+        self.assertEqual(receipt.read_bytes(),b'original')
 
     def test_no_storage_for_failed_receipt_wrong_pin_or_disk_shortfall(self):
         self.receipt.write_text(json.dumps(synthetic_receipt() | {'imageSha256': self.pin, 'status':'incomplete'}))

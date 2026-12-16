@@ -35,5 +35,7 @@ printf 'label: gpt\nlabel-id: 817e8e19-a141-4dbf-b346-c22e997e1171\n\nstart=%s,s
 dd if="$esp" of="$raw" bs=1M seek=1 conv=notrunc,sparse status=none
 qemu-img convert -m 1 -f raw -O qcow2 -o compat=1.1,cluster_size=65536,lazy_refcounts=off "$raw" "$qcow2_temp"
 chmod 0644 "$qcow2_temp"
+sync -- "$qcow2_temp"
 ln -T -- "$qcow2_temp" "$output"
+sync -- "$(dirname -- "$output")"
 sha256sum -- "$output"

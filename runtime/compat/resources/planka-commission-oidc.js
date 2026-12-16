@@ -23,17 +23,19 @@ async function initializeDisposableBoard(db, notice) {
 function validate(bindings){
  const {owner,people}=bindings;
  const fields=(v,keys)=>v && typeof v==='object' && !Array.isArray(v) && Object.keys(v).sort().join(',')===keys;
+ const operatorMode=PROJECT_LEAD && fields(bindings,'owner,people,profile') && bindings.profile==='operator-only-v1';
  const names=['boardeditor','boardviewer','boardoutsider']; if(PROJECT_LEAD) names.push('boardlead');
- if(!fields(bindings,'owner,people') || !fields(owner,'email,subject') || typeof owner.subject!=='string' || !uuid.test(owner.subject) ||
-    typeof owner.email!=='string' || !/^[a-z0-9][a-z0-9._+-]*@p0\.invalid$/.test(owner.email) ||
-    !Array.isArray(people) || !(people.length===names.length || (!PROJECT_LEAD && people.length===0)) ||
+ const email=operatorMode ? /^[a-z][a-z0-9]{3,19}@p0\.invalid$/ : /^[a-z0-9][a-z0-9._+-]*@p0\.invalid$/;
+ if(!(operatorMode || fields(bindings,'owner,people')) || !fields(owner,'email,subject') ||
+    typeof owner.subject!=='string' || !uuid.test(owner.subject) || typeof owner.email!=='string' || !email.test(owner.email) ||
+    !Array.isArray(people) || !(operatorMode ? people.length===0 : (people.length===names.length || (!PROJECT_LEAD && people.length===0))) ||
     people.some(p=>!fields(p,'subject,username') || typeof p.subject!=='string' || !uuid.test(p.subject) || !names.includes(p.username) || owner.email===p.username+'@p0.invalid') ||
     new Set([owner.subject,...people.map(p=>p.subject)]).size!==people.length+1 ||
     new Set(people.map(p=>p.username)).size!==people.length) throw Error('commissioned board roster invalid');
- return {owner,people:people.map(p=>({...p,role:PROJECT_LEAD && p.username==='boardlead'?'projectOwner':'boardUser'}))};
+ return {owner,people:people.map(p=>({...p,role:PROJECT_LEAD && p.username==='boardlead'?'projectOwner':'boardUser'})),operatorMode};
 }
 async function main(){
- const {owner,people}=validate(JSON.parse(fs.readFileSync('/run/secrets/planka-oidc-subjects.json','utf8')));
+ const {owner,people,operatorMode}=validate(JSON.parse(fs.readFileSync('/run/secrets/planka-oidc-subjects.json','utf8')));
  const bcrypt = require('/app/node_modules/bcrypt');
  const knex = require('/app/node_modules/knex');
  execFileSync('/usr/local/bin/node',['db/init.js'],{cwd:'/app',stdio:'inherit'});
@@ -65,7 +67,7 @@ async function main(){
      if(role!==expectedRole) throw Error('unexpected board role');
      await t('p0_board_subject').insert({issuer,subject,user_id:id,role});
    }
-   if (PROJECT_LEAD) await initializeDisposableBoard(t, fs.readFileSync('/app/terms/custom/en-US.md','utf8'));
+   if (PROJECT_LEAD && !operatorMode) await initializeDisposableBoard(t, fs.readFileSync('/app/terms/custom/en-US.md','utf8'));
  });}finally{await db.destroy();}
 }
 module.exports={validate,initializeDisposableBoard};

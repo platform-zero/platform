@@ -19,6 +19,25 @@ image/build-profile.sh policy --owner-login "$login" --owner-email "$email" \
 
 **Reviewed qBittorrent versions.** The 5.3.0 decision stays at `qbittorrent-notice`. To record acknowledgment of the unchanged notice for 5.3.1 separately, run `python3 image/qbt_notice.py --remember-acceptance --version 5.3.1`. It writes `qbittorrent-notice-5.3.1` in the same operator configuration directory. The existing default remains 5.3.0; a record for either version does not acknowledge the other or any future version.
 
+### Operator-only SSO
+
+`--operator-only-sso` requests `P0-COMMISSION-OWNER1`, not V2 or a reduced
+`FULLSSO13` roster. It requires a fresh site, `--private-owner-mail`, a distinct
+4–20 character lowercase alphanumeric login starting with a letter, its exact
+`LOGIN@p0.invalid` mailbox, the site's own Planka notice and an explicit
+qBittorrent notice decision. A graph requiring qBittorrent refuses commissioning
+if the operator declines. Do not accept on someone else's behalf.
+
+Only an [admitted dual-profile image](domain/README.md#operator-package-review-not-an-admitted-release)
+can select these templates. The original claim selects the same profile on return;
+missing or inconsistent claims, checker, template members or secret slots require
+inspection and restoration, not fallback or enrollment. One original issuer subject
+owns the application bindings. The verification mailbox, verification sender and
+SOGo drafts account have separate credentials and rights. ERP setup is deliberately
+pending real company details. A disposable site cannot be converted to this mode.
+
+### Other fresh-site profiles
+
 **Optional private verification mail (fresh full site only).** `--private-owner-mail` requests a V2 record with `owner-mail=private-delivery`. It requires the commissioned address to be `LOGIN@p0.invalid` and the login to differ from `p0verify`. The default V1 record selects no mailbox, regardless of the address or notice text. This is not a migration switch for an existing site.
 
 On a V2 site, Keycloak still imports the owner with `emailVerified=false`. It submits the native verification message over authenticated TLS to `mail:2465` on a private Keycloak/mail network. Stalwart does not accept `p0.invalid` as a managed domain. Instead one exact envelope mapping delivers mail from `p0verify@p0.home.arpa` to `LOGIN@p0.invalid` into `LOGIN@p0.home.arpa` on the existing mail domain. It does not rewrite the owner's Keycloak profile or message headers. SMTP requires authentication and a matching sender; relaying remains off. IMAPS at `mail:2993` uses the site's mail CA. `owner-access mail` returns the **mailbox reader** login and original password only; it cannot export the SMTP sender or recovery administrator. This does not add a public endpoint.

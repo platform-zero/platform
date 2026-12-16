@@ -54,8 +54,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         assert data['visibility'] == ['direct'] and data['status'][0].startswith('@rss_observer ')
         message = data['status'][0]
         assert message.count('@') == 1
-        with contextlib.closing(p['database']()) as db:
-            record = db.execute('SELECT remote_id FROM delivery WHERE key = ?', (self.headers['Idempotency-Key'],)).fetchone()
+        # Independent read-only witness, never a second publisher / advisory lock.
+        with contextlib.closing(p['psycopg2'].connect(options='-c default_transaction_read_only=on',connect_timeout=5)) as db:
+            record = p['one'](db, 'SELECT remote_id FROM delivery WHERE key = %s', (self.headers['Idempotency-Key'],))
             assert record == (None,), 'POST preceded durable intent'
         observed.append('post:' + row['account'])
         if 'lost acknowledgement' not in message:
@@ -99,14 +100,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         assert len(observed) == 96
         tick(new)
         tick(new)
-        assert len(observed) == 97 and db.execute('SELECT remote_id FROM delivery').fetchone() == ('200',)
+        assert len(observed) == 97 and p['one'](db, 'SELECT remote_id FROM delivery') == ('200',)
         try:
             tick(lost)
         except OSError:
             pass
         else:
             raise AssertionError('expected lost acknowledgement')
-        assert len(observed) == 98 and db.execute('SELECT count(*) FROM delivery WHERE remote_id IS NULL').fetchone() == (1,)
+        assert len(observed) == 98 and p['one'](db, 'SELECT count(*) FROM delivery WHERE remote_id IS NULL') == (1,)
     with contextlib.closing(p['database']()) as reopened:
         try:
             p['publish'](reopened, origin, context, row['account'], row, window(lost))

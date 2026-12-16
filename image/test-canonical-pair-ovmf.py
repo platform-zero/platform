@@ -56,11 +56,12 @@ def run(root, work):
     need(observe(source, "source-reboot") == (original, "absent"), "original write did not survive reboot")
     call(["e2fsck", "-fn", source])
     source_hash = digest(source)
-    call(backup, timeout=300)
+    pin = ['--expected-source-sha256', source_hash]
+    call([*backup, *pin], timeout=300)
     print(f"cold source SHA-256: {source_hash}\nencrypted archive SHA-256: {digest(archive)}", flush=True)
     call([tool, "restore", archive, wrong_identity, restored], failure="age failed", timeout=300)
     need(not restored.exists(), "wrong identity published a restored site")
-    call([tool, "restore", archive, identity, restored], timeout=300)
+    call([tool, "restore", archive, identity, restored, *pin], timeout=300)
     need(not source.samefile(restored) and restored.stat().st_nlink == 1 and digest(restored) == source_hash,
          "restore is not an independent byte-exact site")
     call(["e2fsck", "-fn", restored])
@@ -74,7 +75,7 @@ def run(root, work):
     # Exercise refusal only on a third disposable disk. Never damage either write witness or
     # infer identity continuity from an ext4 UUID. Do not open the site ID or private input bytes.
     lost = work / "lost-id.raw"
-    call([tool, "restore", archive, identity, lost], timeout=300)
+    call([tool, "restore", archive, identity, lost, *pin], timeout=300)
     need(digest(lost) == source_hash and not lost.samefile(source), "not an independent test copy")
     call(["debugfs", "-w", "-R", "rm /site-id", lost])
     marker = "P0-IDENTITY-LOSS refused-original-missing"

@@ -249,6 +249,9 @@ func bindings(get func(string) string) (map[string][2]string, error) {
 		}
 	case "local-delivery":
 		users = map[string]string{"OWNER": "alice", "READER": "bob", "VISITOR": "outsider"}
+	case "operator-private-drafts-v1":
+		// Never bind the private verification inbox or its service-only sender.
+		users = map[string]string{"OWNER": "groupoperator"}
 	case "shared-site":
 		// Five distinct UUID/password pairs; a draft writer cannot become a sender.
 		users = map[string]string{"WRITER": "groupwriter", "GUEST": "groupvisitor", "SENDER": "postwriter", "RECEIVER": "postreader", "OTHER": "postvisitor"}

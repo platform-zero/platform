@@ -101,6 +101,60 @@ class TargetedTests(TestCase):
             self.assertEqual(result['selection'],'all-cases')
             self.assertFalse((root/'evidence').exists())
 
+    def test_private_leaf_refuses_unreviewed_or_changed_bytes_before_boot(self):
+        reviewed='6d64414e26d280aef3f1dcdefea9c3c4fbfd8227c571def263a3888f15d0ec80'
+        import disposable_vm as vm
+        self.assertIn(reviewed, run.PRIVATE_SSO_IMAGES)
+        self.assertNotIn(reviewed, vm.DIRECT_IMAGES)
+        self.assertNotIn('640c9d0ab1c850ef0a113fe196c0b3992ef0bfa9c7130d3dac072ec6dcc06e1d',run.PRIVATE_SSO_IMAGES)
+        self.assertNotIn('0ceaa7e1895e55b8b560b8e22c92eeaf0ed0a26b37976aa8c235ee2a741bdc1a',run.PRIVATE_SSO_IMAGES)
+        with tempfile.TemporaryDirectory() as tmp:
+            image=Path(tmp)/'image'; image.write_bytes(b'not a reviewed image')
+            for mode,pin,message in [(0o600,reviewed,'reviewed read-only image'),
+                                     (0o400,hashlib.sha256(image.read_bytes()).hexdigest(),'reviewed read-only image'),
+                                     (0o400,reviewed,'does not match')]:
+                image.chmod(mode)
+                argv=['run.py','--rtc','--media-actors','--targeted-diagnostic','--case','seafile.share-revoke',
+                      '--private-crl','unused','--sha256',pin,str(image),tmp]
+                with patch.object(sys,'argv',argv), patch('sys.stderr') as err, patch.object(run,'fresh') as boot, \
+                     patch.object(run,'verify_private_lan'), self.assertRaises(SystemExit):
+                    run.main()
+                boot.assert_not_called()
+                self.assertIn(message,str(err.write.call_args_list))
+
+    def test_private_receiver_uses_exact_leased_descriptor_and_separate_profiles(self):
+        import os, signal
+        import disposable_vm as vm
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp)/'image'
+            image.write_bytes(b'synthetic SSO recipient')
+            pin = hashlib.sha256(image.read_bytes()).hexdigest()
+            original = signal.getsignal(signal.SIGIO)
+            with patch.object(vm, 'PRIVATE_SSO_IMAGES', {pin}):
+                with self.assertRaisesRegex(ValueError, 'unreviewed'), vm.direct_image(image,pin):pass
+                with image.open('r+b'):
+                    image.chmod(0o400)
+                    with self.assertRaises(BlockingIOError), vm.reviewed_leaf_image(image,pin,profile='sso'):pass
+                with self.assertRaisesRegex(ValueError,'changed'):
+                    with vm.reviewed_leaf_image(image,pin,profile='sso') as fd:
+                        replacement = Path(tmp)/'replacement'
+                        replacement.write_bytes(b'unreviewed')
+                        replacement.replace(image)
+                        self.assertEqual(os.pread(fd,64,0),b'synthetic SSO recipient')
+                self.assertEqual(signal.getsignal(signal.SIGIO),original)
+
+    def test_private_receiver_cannot_be_activated_with_a_caller_pin(self):
+        import shared_vm
+        with patch.object(shared_vm,'vm_slot') as slot:
+            for pin in [None,'0'*64]:
+                with self.assertRaisesRegex(ValueError,'unreviewed private SSO'):
+                    with shared_vm.fresh(Path('unused'),1,Path('.'),{},domain=True,crl='unused',private_pin=pin):
+                        self.fail('unexpected boot')
+            with self.assertRaisesRegex(ValueError,'outside private diagnostic'):
+                with shared_vm.fresh(Path('unused'),1,Path('.'),{},private_pin=next(iter(run.PRIVATE_SSO_IMAGES))):
+                    self.fail('unexpected boot')
+            slot.assert_not_called()
+
     def test_reject_bad_selection_before_issuing_a_fixture(self):
         for options in (['--ordinary-hairpin'],['--ordinary-hairpin','--targeted-diagnostic','--all-cases'],
                         ['--ordinary-hairpin','--targeted-diagnostic','--all-cases','--public-domain','10.0.0.2','192.0.2.1','10.0.0.1','--public-crl','file'],

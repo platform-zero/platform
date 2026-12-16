@@ -66,7 +66,11 @@ internal object GuestCoreSiteInputs {
                 rule.replace(passwordField, ">${hex("valkey-mastodon-back")} ")
             } else ""
         return mapOf(
-            "valkey.conf" to "bind 0.0.0.0\nprotected-mode yes\nport 6379\ndir /data\nappendonly yes\nappendfsync everysec\naclfile /etc/valkey/users.acl\n",
+            // The shared store carries job queues as well as expendable cache
+            // entries. Do not acknowledge a write while waiting for a 1s timer
+            // or silently discard an incomplete tail on recovery.
+            "valkey.conf" to "bind 0.0.0.0\nprotected-mode yes\nport 6379\ndir /data\nappendonly yes\n" +
+                "appendfsync always\nno-appendfsync-on-rewrite no\naof-load-truncated no\naclfile /etc/valkey/users.acl\n",
             "valkey-health.env" to "VALKEY_HEALTH_PASSWORD=$health\n",
             "valkey.acl" to "user default off\nuser health on >$health -@all +ping\n" +
                 (if (("private-seafile" to 2) in consumers) CanonicalCachePrincipal("seafile", hex("valkey-seafile")).aclRule() else "") +

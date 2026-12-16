@@ -1,6 +1,7 @@
 #!/bin/sh
 # The AVD uses its default networking and DNS, sharing the isolated LAN with Chromium.
 set -eu
+umask 077
 [ "$(id -u)" != 0 ]
 [ "$(ip -o -4 addr show dev rtcpeer | awk '{print $4}')" = '172.31.251.1/30' ]
 [ -z "$(ip route show default)" ]
@@ -14,9 +15,9 @@ if [ "$1" = livekit ]; then
 else
     set -- -no-audio
 fi
-printf '%s\n' $$ >"$HOME/ns.pid"
 adb=$ANDROID_HOME/platform-tools/adb
 trap '"$adb" kill-server 2>/dev/null || :' EXIT
 "$adb" start-server
+printf '%s\n' "$$" >"$HOME/ns.pid"
 "$ANDROID_HOME/emulator/emulator" -avd "$P0_AVD_NAME" -port 5554 -no-window -no-boot-anim \
     -no-snapshot -no-metrics -gpu software -accel on "$@"

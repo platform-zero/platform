@@ -36,16 +36,32 @@ async function run(){const b=await launch(files,true),owner={},reader={};try{
  stage='owner editor';const one=await openEditor(oc,resource);
  stage='collaborator editor';const {context:rc}=await session(b,'reader',reader,files,true);const two=await openEditor(rc,resource);
  stage='owner edits';await append(one,a);await one.page.waitForTimeout(3500);stage='collaborator edits';await append(two,bob);await two.page.waitForTimeout(3500);
- await require('../../journey_core/review.cjs')(two.page,files);
- await two.page.close();await one.page.close();
- stage='independent Seafile download';const check=await oc.newPage();let digest;for(let n=0;n<14;n++){await check.goto(library);const saved=await readDownload(check,filename,f=>doc('read',f).toString());if([original,a,bob].every(x=>saved.observation.includes(x))){digest=saved.digest;break;}await check.waitForTimeout(3000);}assert(digest,'missing co-edits');
- stage='reopen share management';await rc.close();await check.close();await p.bringToFront();
+ stage='checkpoint';await require('../../journey_core/review.cjs')(two.page,files);
+ stage='close editors';await two.page.close();await one.page.close();
+ stage='open library';const check=await oc.newPage();let digest;
+ // The last editor closing starts the asynchronous Seafile callback.
+ // Allow a minute of polling delays, never another edit or save.
+ for(let n=0;n<=20;n++){
+  stage='open library';await check.goto(library);
+  stage='independent Seafile download';
+  const saved=await readDownload(check,filename,f=>{
+   stage='read saved document';return doc('read',f).toString();
+  });
+  stage='verify co-edits';
+  if([original,a,bob].every(x=>saved.observation.includes(x))){digest=saved.digest;break;}
+  if(n<20)await check.waitForTimeout(3000);
+ }
+ assert(digest,'missing co-edits');
+ stage='close collaborator';await rc.close();await check.close();
+ stage='reopen share management';await p.bringToFront();
  await p.goto(files+'/my-libs/');await openLibraryShare(p,lib);await text(grant,'Read-Write').waitFor();
  stage='revoke';const statuses=new Set();
  const observe=r=>{if(new URL(r.url()).origin===files&&r.request().method()==='DELETE'&&statuses.size<4)statuses.add(r.status());};
  p.on('response',observe);
  try{await removeLibraryShare(grant);}catch(e){console.error('ONLYOFFICE revoke HTTP statuses',[...statuses]);throw e;}finally{p.off('response',observe);}
- stage='verify revoked resource';const {page:denied}=await session(b,'reader',reader,files,true);await denied.goto(resource);await text(denied,'Unable to view file').waitFor();assert.equal(denied.url(),resource);assert.equal(denied.frames().filter(f=>f.url().startsWith(office+'/')).length,0);
+ stage='returning collaborator';const {page:denied}=await session(b,'reader',reader,files,true);
+ stage='verify revoked resource';await denied.goto(resource);await text(denied,'Unable to view file').waitFor();assert.equal(denied.url(),resource);assert.equal(denied.frames().filter(f=>f.url().startsWith(office+'/')).length,0);
  console.log(JSON.stringify({journey:'onlyoffice-coedit',filename,digest,verifiedMarkers:3,revoked:'Unable to view file'}));
+ stage='browser close';
  }finally{await b.close();}}
-run().catch(e=>{console.error('ONLYOFFICE failed:',stage,e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+run().catch(e=>{console.error('ONLYOFFICE failed:',stage,e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('onlyoffice',stage);});

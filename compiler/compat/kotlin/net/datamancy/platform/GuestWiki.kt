@@ -34,6 +34,11 @@ internal object GuestWiki {
             (if(bound) mapOf(bindings to "{\"handbookalice\":\"{{p0:uuid:wiki-member-a-sub}}\",\"handbookbob\":\"{{p0:uuid:wiki-member-b-sub}}\"}\n") else emptyMap())
     }
 
+    fun operatorBootstrap(base: Map<String,String>): Map<String,String> {
+        require(base.getValue(bindings) == inputs(bound = true).getValue(bindings))
+        return mapOf(bindings to buildJsonObject { put("p0-operator", GuestIdentitySiteInputs.OWNER_SUBJECT) }.toString() + "\n")
+    }
+
     fun client(): JsonObject {
         val client = IdentityRuntime.browserClient("wikijs", origin, "{{p0:hex:oidc-wikijs}}", "/login/keycloak/callback")
         return JsonObject(client + mapOf("defaultClientScopes" to JsonArray(listOf(JsonPrimitive("groups"))),

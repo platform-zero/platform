@@ -31,7 +31,11 @@ def host_set(value, allowed):
 
 def check(receipt, pin):
     require(re.fullmatch('[a-f0-9]{64}',pin), 'independent image SHA-256 required')
-    require(isinstance(receipt,dict) and type(receipt.get('schema')) is int and receipt['schema']==1 and
+    # Match only the success shape emitted by full_stack/pair.py. In particular,
+    # changing a status must not hide a failed phase or diagnostic transport.
+    require(isinstance(receipt,dict) and
+            receipt.keys()=={'schema','status','imageSha256','authMode','tier','offLan','sites'} and
+            type(receipt['schema']) is int and receipt['schema']==1 and
             receipt.get('status')=='passed' and
             receipt.get('imageSha256')==pin and receipt.get('authMode')=='sso' and
             receipt.get('tier')=='datamancy-sso-same-link' and receipt.get('offLan') is False,
@@ -42,7 +46,8 @@ def check(receipt, pin):
     require(len(wanted)==32 and wanted[-1]==('qbittorrent','web'), 'unexpected reviewed case inventory')
     seen=set()
     for number,site in enumerate(sites,1):
-        require(isinstance(site,dict) and type(site.get('number')) is int and site['number']==number and
+        require(isinstance(site,dict) and site.keys()=={'number','siteId','lifecycle','cases'} and
+                type(site['number']) is int and site['number']==number and
                 site.get('lifecycle')=='clean',
                 'site is not serial and cleanly stopped')
         value=site.get('siteId')
@@ -55,8 +60,11 @@ def check(receipt, pin):
         for row,case in zip(rows,wanted,strict=True):
             require(isinstance(row,dict) and (row.get('journey'),row.get('client'))==case and row.get('status')=='observed',
                     'site has an unobserved or misordered case')
-            if case==('qbittorrent','web'):
-                require(row.get('terminalPrivate') is True and not row.get('publicTlsHosts') and not row.get('privateTlsHosts'),
+            terminal=case==('qbittorrent','web')
+            transport={'terminalPrivate'} if terminal else {'publicTlsHosts','privateTlsHosts'}
+            require(row.keys()=={'journey','client','status'} | transport, 'unexpected case evidence')
+            if terminal:
+                require(row['terminalPrivate'] is True,
                         'terminal NIC-free evidence missing')
             else:
                 public=host_set(row.get('publicTlsHosts'),PUBLIC)

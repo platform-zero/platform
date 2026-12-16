@@ -10,6 +10,22 @@ internal object GuestMasRoster {
         fs.any { it.id == "private-element" && it.revision == 2 } &&
         fs.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }
 
+    // First real upstream login links the original issuer subject. Never trust a
+    // recycled username or email, even if it matches an allowed localpart.
+    private fun registration(baseMas: String, allowed: Map<String,String>): String {
+        val empty = "registration:\n      allowed_usernames:\n        literals: []"
+        val prefer = "template: '{{ user.preferred_username }}'"
+        require(baseMas.split(empty).size == 2 && baseMas.split(prefer).size == 2 && "on_conflict: fail" in baseMas)
+        val names = allowed.keys.joinToString(", ") { "'{{p0:policy:$it}}'" }
+        val bySub = allowed.entries.joinToString("") { (field, subject) ->
+            "\"{{p0:policy:$field}}\" if user.sub == \"$subject\" else "
+        }
+        val linked = "template: '{{ $bySub\"mas_not_enrolled\" }}'"
+        return baseMas.replace(prefer, linked).replace(empty, empty.removeSuffix("[]") + "[$names]")
+    }
+
+    fun operatorTemplate(baseMas: String) = registration(baseMas, mapOf("owner-login" to GuestIdentitySiteInputs.OWNER_SUBJECT))
+
     fun templates(delivery: Map<String,String>, baseMas: String, elementChat: Boolean = false, consoleReturn: Boolean = false, disjointCases: Boolean = false): Map<String,String> {
         val roles = listOf("member-a", "member-b", "nonmember")
         val name = if (elementChat) "element" else "mas"
@@ -29,20 +45,8 @@ internal object GuestMasRoster {
             "optionalClientScopes" !in client)
         val revised = JsonObject(client + mapOf("fullScopeAllowed" to JsonPrimitive(false),
             "optionalClientScopes" to JsonArray(listOf("profile", "email").map(::JsonPrimitive))))
-        // Do not synthesize MAS rows. First real upstream login links the original issuer sub.
-        val empty = "registration:\n      allowed_usernames:\n        literals: []"
-        require(baseMas.split(empty).size == 2)
         // Element's nonmember is denied by the room, not by registration.
         val allowed = if (elementChat) keys else keys.take(2)
-        val names = allowed.joinToString(", ") { "'{{p0:policy:$it}}'" }
-        val prefer = "template: '{{ user.preferred_username }}'"
-        require(baseMas.split(prefer).size == 2 && "on_conflict: fail" in baseMas)
-        // The validated upstream provider fixes the issuer. A different sub with a
-        // recycled username/email must not obtain either allowed Matrix localpart.
-        val bySub = allowed.joinToString("") {
-            "\"{{p0:policy:$it}}\" if user.sub == \"{{p0:uuid:$it-sub}}\" else "
-        }
-        val linked = "template: '{{ $bySub\"mas_not_enrolled\" }}'"
         val scopedRealm = if (!consoleReturn) realm else {
             // Keycloak import assigns no default account role. The returning member
             // may read their own account as a separate client, not manage the realm.
@@ -54,6 +58,6 @@ internal object GuestMasRoster {
         }
         return alternate + mapOf("identity-realm.json" to JsonObject(scopedRealm + ("clients" to
             JsonArray(clients.map { if (it == client) revised else it }))).toString(),
-            "mas.yaml" to baseMas.replace(prefer, linked).replace(empty, empty.removeSuffix("[]") + "[$names]"))
+            "mas.yaml" to registration(baseMas, allowed.associateWith { "{{p0:uuid:$it-sub}}" }))
     }
 }

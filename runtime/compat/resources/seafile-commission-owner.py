@@ -34,6 +34,12 @@ def _fields(person):
 
 def accounts(config):
     if DISJOINT_FILES:
+        if (type(config) is dict and config.keys() == {'schema','owner'} and
+                config['schema'] == 'p0-seafile-operator-only-v1'):
+            owner = _fields(config['owner'])
+            if not re.fullmatch(r'[a-z][a-z0-9]{3,19}@p0\.invalid', owner[0]):
+                raise SystemExit('Operator mailbox must be local')
+            return [owner]
         if type(config) is not dict or config.keys() != {'schema', *CASE_LOGINS} or config['schema'] != 'p0-seafile-case-actors-v1':
             raise SystemExit('Invalid case-specific Files roster')
         people = [_fields(config[k]) for k in CASE_LOGINS]

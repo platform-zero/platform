@@ -14,6 +14,7 @@ flock -nx "$site_lock" || die 'site preparation is already running'
 # shellcheck source=image/guest/site-identity.sh
 source /usr/libexec/p0/site-identity
 initialized=$(site_identity_status "$site")
+if [[ $initialized == yes ]]; then site_require_storage "$site" "$bundle/volumes.tsv"; fi
 
 private_dir() {
     [[ ! -L $1 ]] || die "unexpected symlink: $1"
@@ -109,7 +110,9 @@ protected-mode yes
 port 6379
 dir /data
 appendonly yes
-appendfsync everysec
+appendfsync always
+no-appendfsync-on-rewrite no
+aof-load-truncated no
 save ""
 aclfile /etc/valkey/users.acl
 EOF
@@ -142,9 +145,11 @@ if [[ -s $bundle/site-policy.list ]]; then
         [[ -f $provided && ! -L $provided ]] || die 'unsafe commissioning policy credential'
         /usr/libexec/p0/site-commission enroll "$site" "$bundle/site-policy.list" < "$provided"
     fi
-    /usr/libexec/p0/site-commission verify "$site"
+    selected_profile=$(/usr/libexec/p0/site-commission profile "$site" "$bundle/site-policy.list")
+    active_requirements=$bundle/site-policy.list
+    if [[ $selected_profile == operator-only-sso-v1 ]]; then active_requirements=$bundle/site-operator-policy.list; fi
     for profile in mas-roster element-roster; do
-        if grep -Fxq "$profile" "$bundle/site-policy.list"; then
+        if grep -Fxq "$profile" "$active_requirements"; then
             [[ $(/usr/libexec/p0/site-commission value "$site" "$profile") == enrolled ]] || die 'chat image requires its original enrollment'
         fi
     done
@@ -197,6 +202,15 @@ if [[ $ntfy_roster:$initialized == enrolled:no ]]; then
 fi
 site_identity_commit "$site" "$initialized"
 sync -f "$site"
+if [[ -f /etc/containers/systemd/p0v3-vm-homeassistant.container ]]; then
+    # Non-secret, root-owned and volatile. A returning site never obtains
+    # first-start permission just because an application file disappeared.
+    case $initialized in
+        yes) printf 'return\n' ;;
+        no) printf 'install\n' ;;
+        *) die 'invalid recorder startup phase' ;;
+    esac | install -o 0 -g 0 -m 0444 /dev/stdin /run/p0-recorder-boot
+fi
 
 # Quadlet uses exact config IDs; do not re-import an image already present
 # at the recorded ID on reboot or a whole-site restore.

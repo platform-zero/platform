@@ -4,15 +4,18 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import stat
 import subprocess
 import sys
 
+import install
 from release_receipt import check, require, sha256, unique_keys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from site_recovery_test_support import TransportError, provision_recovery, recovery_store, site_disk_uuid
+from site_recovery_test_support import (COLD_TOOL, TransportError, provision_recovery, recovery_store,
+                                        site_disk_uuid, sync_directory)
 
 GIB = 1024**3
 DISK_BYTES = 160 * GIB
@@ -27,13 +30,28 @@ def verify_receipt(receipt, pin):
     check(json.loads(data, object_pairs_hook=unique_keys), pin)
 
 
-def create_file(path, mode='wb'):
-    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), mode)
+def create_file(path):
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb')
+
+
+def publish_receipt(target, manifest):
+    # The incomplete directory is an exclusive claim, not a storage receipt.
+    # Flush all earlier names before exposing even a single byte of the receipt.
+    sync_directory(target)
+    sync_directory(target.parent)
+    cold = runpy.run_path(str(COLD_TOOL))
+    try:
+        with cold['new_output'](target/'storage.json') as fd:
+            data = (json.dumps(manifest, sort_keys=True)+'\n').encode('ascii')
+            if os.write(fd, data) != len(data): raise OSError('short storage receipt')
+    except cold['Refused']:
+        raise ValueError('storage receipt already exists; do not reuse this target') from None
 
 
 def prepare(image, receipt, pin, target, custody):
     require(os.geteuid() != 0, 'storage must be prepared by its non-root operator')
-    image = image.resolve(strict=True)
+    require(image.absolute() == image.resolve(strict=True), 'expected a direct image path')
+    image = image.absolute()
     parent = target.parent.resolve(strict=True)
     target = parent / target.name
     require(target.name not in ('', '.', '..') and not any(c in str(image)+str(target) for c in ',\n\r'),
@@ -41,13 +59,24 @@ def prepare(image, receipt, pin, target, custody):
     meta = parent.stat()
     require(stat.S_ISDIR(meta.st_mode) and meta.st_uid == os.getuid() and not meta.st_mode & 0o077,
             'require a pre-existing private parent owned by the operator')
-    image_meta = image.stat()
-    require(stat.S_ISREG(image_meta.st_mode) and not image_meta.st_mode & 0o222,
-            'release image must be a read-only regular file')
+    image_meta = image.lstat()
+    require(stat.S_ISREG(image_meta.st_mode) and not image_meta.st_mode & 0o222 and
+            image_meta.st_uid == os.geteuid() and image_meta.st_nlink == 1,
+            'release image must be an owned single-link read-only regular file')
+
+    def check_image():
+        current = image.lstat()
+        require(os.path.samestat(image_meta, current) and image_meta.st_ctime_ns == current.st_ctime_ns,
+                'release image changed during preparation')
     require(VARS.is_file() and not os.path.lexists(target), 'missing OVMF vars template or target already exists')
     store = recovery_store(custody, target)
     verify_receipt(receipt, pin)
+    # A lab-only root can pass both disposable sites. The lock, not a
+    # self-declared receipt field, binds this exact image to operator support.
+    packages = [package for package, root in install.OPERATOR_RELEASE_LOCK if root == pin]
+    require(len(packages) == 1, 'no unique admitted operator package for this image')
     require(sha256(image) == pin, 'image bytes differ from the reviewed pin')
+    check_image()
     # Reserve rather than overcommit a production disk. No part of this check
     # depends on host RAM, a running VM, or a qualification workspace lease.
     space = os.statvfs(parent)
@@ -72,17 +101,11 @@ def prepare(image, receipt, pin, target, custody):
         provision_recovery(store, target, disk_uuid)
         # Written last; this is a storage receipt, never permission to boot or expose a site.
         manifest = dict(schema=1, state='uncommissioned', image=str(image), sha256=pin,
+                        operatorPackageSha256=packages[0],
                         disk='site.raw', diskBytes=DISK_BYTES, diskUuid=disk_uuid,
                         firmwareVars='ovmf-vars.fd', recoveryBinding='recovery-binding.json')
-        with create_file(target/'storage.json', 'w') as handle:
-            json.dump(manifest, handle, sort_keys=True)
-            handle.write('\n')
-            handle.flush()
-            os.fsync(handle.fileno())
-        for directory in (target, parent):
-            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try: os.fsync(fd)
-            finally: os.close(fd)
+        check_image()
+        publish_receipt(target, manifest)
     except (OSError, subprocess.SubprocessError, TransportError):
         raise ValueError('storage preparation incomplete; do not boot or reuse this target') from None
 

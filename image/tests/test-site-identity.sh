@@ -11,6 +11,12 @@ refuse() { if ( "$@" ) >"$w/reason" 2>&1; then echo 'unexpected issuance or veri
 [[ $(site_identity_status "$s") == no ]]; site_identity_commit "$s" no
 cp -a "$s" "$w/restored"; original=$(< "$s/site-id"); [[ ${#original} == 36 && $(site_identity_status "$w/restored") == yes ]]
 site_identity_commit "$w/restored" yes; diff -qr "$s" "$w/restored"
+printf 'postgres\t999\t999\n' > "$w/plan"
+site_require_storage "$s" "$w/plan"
+rmdir "$s/volumes/postgres"; refuse site_require_storage "$s" "$w/plan"
+[[ ! -e $s/volumes/postgres ]]
+ln -s "$w/restored/volumes/postgres" "$s/volumes/postgres"; refuse site_require_storage "$s" "$w/plan"
+rm "$s/volumes/postgres"; mkdir "$s/volumes/postgres"
 # A protected pre-claim site is ratcheted in place, never reissued just because the old image lacked a claim.
 rm "$w/restored/.site-id.sha256"; site_identity_commit "$w/restored" yes; diff -qr "$s" "$w/restored"
 rm "$s/site-id"; refuse site_identity_status "$s"; refuse site_identity_commit "$s" no; [[ ! -e $s/site-id ]]

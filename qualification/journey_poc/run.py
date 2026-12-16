@@ -91,7 +91,7 @@ def run(args):
     with image.open('rb') as f: pin=hashlib.file_digest(f,'sha256').hexdigest()
     if pin!=args.sha256: raise ValueError('image pin mismatch')
     if args.profile=='integrated-sso' and (pin!='65a8134d1ebef6082af6a9e89a9f1bd2ba1d771bcefc90a574797bdf3b05ae43'
-            or image.stat().st_mode & 0o222 or args.crl is None):
+            or args.image.is_symlink() or image.stat().st_mode & 0o222 or args.crl is None):
         raise ValueError('managed leaf only for the reviewed read-only disposable image and signed CRL')
     if args.profile=='small-direct' and args.crl is not None: raise ValueError('unexpected CRL')
     # No uplink; even browser setup cannot reach a production host.
@@ -123,7 +123,7 @@ def run(args):
         casts={row['service']:row['prepareOnce']['roster'] for row in selection['selected']}
         # The approved DoneTick SSO image requires the managed TLS leaf device.
         # No public gateway: domain_mux connects only to the restricted VM forwards.
-        with fresh(image,1,scratch,selected,domain=True,crl=args.crl,elastic_base_gib=8,**flags) as site, ExitStack() as children:
+        with fresh(image,1,scratch,selected,domain=True,crl=args.crl,private_pin=pin,elastic_base_gib=8,**flags) as site, ExitStack() as children:
             report['siteId']=site.site_id;save(); workers={}
             for i,case in enumerate(required_cases(True)):
                 if case not in selected: site.advance(i,False);continue

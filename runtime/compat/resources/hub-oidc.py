@@ -132,12 +132,25 @@ SEPARATE_NOTEBOOK = False
 
 def configure_oidc(c, settings):
     binding=settings['hubOidc']; people=binding['subjects']
-    servers={'alice','bob'} | ({'notelab'} if SEPARATE_NOTEBOOK else set())
-    approved=servers | {'outsider'} | ({'notevisitor'} if SEPARATE_NOTEBOOK else set())
-    if (set(people) != approved or len(set(people.values()))!=len(approved)
-        or not all(SUB.fullmatch(s) for s in people.values()) or not re.fullmatch('[a-f0-9]{64}',binding['secret'])
-        or settings['passwords'] or set(settings['servers'])!=servers):
+    if set(binding)=={'secret','subjects','profile'} and binding['profile']=='operator-one-notebook-v1' and SEPARATE_NOTEBOOK:
+        approved={'p0-notebook-owner'}
+        worker_hosts={'p0-notebook-owner':'notelab'}
+    elif set(binding)=={'secret','subjects'}:
+        servers={'alice','bob'} | ({'notelab'} if SEPARATE_NOTEBOOK else set())
+        approved=servers | {'outsider'} | ({'notevisitor'} if SEPARATE_NOTEBOOK else set())
+        worker_hosts={n:n for n in servers}
+    else:
+        raise ValueError('unknown commissioned Hub profile')
+    if (not isinstance(people,dict) or set(people) != approved or len(set(people.values()))!=len(approved)
+        or not all(isinstance(s,str) and SUB.fullmatch(s) for s in people.values())
+        or not re.fullmatch('[a-f0-9]{64}',binding['secret'])
+        or settings['passwords'] or set(settings['servers'])!=set(worker_hosts)):
         raise ValueError('invalid commissioned Hub OIDC binding')
+    if any(not isinstance(entry,dict) or set(entry)!={'controlKey','serverToken'} or
+           not all(isinstance(v,str) and re.fullmatch('[a-f0-9]{64}',v) for v in entry.values())
+           for entry in settings['servers'].values()):
+        raise ValueError('invalid commissioned Hub worker binding')
+    FixedContainerSpawner.worker_hosts=worker_hosts
     HubOidcAuthenticator.subjects={s:n for n,s in people.items()}
     HubOidcAuthenticator.client_secret=binding['secret']
     c.JupyterHub.authenticator_class=HubOidcAuthenticator

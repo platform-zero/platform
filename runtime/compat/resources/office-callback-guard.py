@@ -7,9 +7,9 @@ import hmac
 import json
 import logging
 import re
-import sqlite3
+import os
 import time
-from pathlib import Path
+from contextlib import closing
 from urllib.parse import unquote, urlsplit
 
 
@@ -69,57 +69,57 @@ def validate_callback(header,body,secret,now):
 
 
 class CallbackLedger:
-    def __init__(self,path='/state/office-callbacks.sqlite3'):self.path=Path(path)
     def connect(self):
-        if self.path.is_symlink() or not self.path.is_file():raise ValueError('Callback ledger missing or foreign')
-        conn=sqlite3.connect(self.path.as_uri()+'?mode=rw',uri=True,timeout=5)
-        try:
-            conn.execute('PRAGMA synchronous=FULL');conn.execute('PRAGMA trusted_schema=OFF')
-            # Old token-keyed entries cannot be safely mapped to semantic operations.
-            # Preserve them for explicit offline reconciliation, never bypass on upgrade.
-            if conn.execute("SELECT 1 FROM callbacks WHERE key LIKE 'office-callback:%' LIMIT 1").fetchone():
-                raise ValueError('Legacy callback ledger requires reconciliation')
-            return conn
-        except BaseException:
-            conn.close()
-            raise
-    def observe_readonly(self,key):
-        # This is the EXACT deployed guard's operation key and native SQLite file,
-        # never an acceptance-supplied path, SQL statement or caller-declared state.
-        if not isinstance(key,str) or not re.fullmatch('office-callback-v2:[a-f0-9]{64}',key):
+        import pymysql
+        return pymysql.connect(host='mariadb', port=3306, database='seahub_db', user='seafile_runtime',
+                               password=os.environ['SEAFILE_MYSQL_DB_PASSWORD'], autocommit=False,
+                               ssl_ca='/run/secrets/mariadb-ca.pem', ssl_verify_cert=True, ssl_verify_identity=True,
+                               connect_timeout=3, read_timeout=5, write_timeout=5)
+
+    @staticmethod
+    def check(key):
+        if not isinstance(key, str) or not re.fullmatch('office-callback-v2:[a-f0-9]{64}', key):
             raise ValueError('Foreign Office callback operation')
-        path=Path('/state/office-callbacks.sqlite3')
-        if self.path!=path or path.is_symlink() or not path.is_file() or path.stat().st_size>134217728:
-            raise ValueError('Foreign or unbounded native Office callback ledger')
-        conn=sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=3)
-        try:
-            conn.execute('PRAGMA query_only=ON');conn.execute('PRAGMA trusted_schema=OFF')
-            if conn.execute("SELECT 1 FROM callbacks WHERE key LIKE 'office-callback:%' LIMIT 1").fetchone():
-                raise ValueError('Legacy uncertain Office callbacks require reconciliation')
-            completed=conn.execute("SELECT COUNT(*) FROM callbacks WHERE state='done' AND key LIKE 'office-callback-v2:%'").fetchone()[0]
-            state=conn.execute('SELECT state FROM callbacks WHERE key=?',(key,)).fetchone()
-            if type(completed) is not int or completed>100000 or state is not None and state[0] not in ('pending','done'):
+
+    def observe_readonly(self, key):
+        self.check(key)
+        with closing(self.connect()) as db, db.cursor() as cur:
+            cur.execute('START TRANSACTION READ ONLY')
+            cur.execute("SELECT COUNT(*) FROM p0_office_callbacks WHERE state='done'")
+            completed = cur.fetchone()[0]
+            cur.execute('SELECT state FROM p0_office_callbacks WHERE operation_key=%s', (key,))
+            state = cur.fetchone()
+            if type(completed) is not int or completed > 100000 or state is not None and state[0] not in ('pending', 'done'):
                 raise ValueError('Unbounded or foreign Office callback ledger state')
-            return {'schemaVersion':1,'completedCount':completed,'operationKey':key,
-                    'state':None if state is None else state[0],
-                    'replayAdmission':'deny' if state is not None else 'new-only'}
-        finally:conn.close()
-    def reserve(self,key,expires):
-        conn=self.connect()
-        try:
-            conn.execute('BEGIN IMMEDIATE')
-            inserted=conn.execute("INSERT OR IGNORE INTO callbacks(key,expires,state) VALUES (?,?,'pending')",(key,expires)).rowcount
-            state=conn.execute('SELECT state FROM callbacks WHERE key=?',(key,)).fetchone()[0]
-            conn.commit()
-            return 'new' if inserted else state
-        finally:conn.close()
-    def complete(self,key):
-        conn=self.connect()
-        try:
-            changed=conn.execute("UPDATE callbacks SET state='done' WHERE key=? AND state='pending'",(key,)).rowcount
-            if changed!=1:raise ValueError('Callback reservation missing or already completed')
-            conn.commit()
-        finally:conn.close()
+            return {'schemaVersion': 1, 'completedCount': completed, 'operationKey': key,
+                    'state': None if state is None else state[0],
+                    'replayAdmission': 'deny' if state is not None else 'new-only'}
+
+    def reserve(self, key, expires):
+        self.check(key)
+        from pymysql.err import IntegrityError
+        with closing(self.connect()) as db, db.cursor() as cur:
+            try:
+                cur.execute("INSERT INTO p0_office_callbacks(operation_key,expires,state) VALUES (%s,%s,'pending')", (key, expires))
+            except IntegrityError as error:
+                if error.args[0] != 1062:  # Only a duplicate primary key can be a previous request.
+                    raise
+            else:
+                db.commit()  # Must return before the middleware can perform the native save.
+                return 'new'
+            cur.execute('SELECT state FROM p0_office_callbacks WHERE operation_key=%s', (key,))
+            state, = cur.fetchone()
+            if state not in ('pending', 'done'):
+                raise ValueError('Invalid callback reservation')
+            return state
+
+    def complete(self, key):
+        self.check(key)
+        with closing(self.connect()) as db, db.cursor() as cur:
+            changed = cur.execute("UPDATE p0_office_callbacks SET state='done' WHERE operation_key=%s AND state='pending'", (key,))
+            if changed != 1:
+                raise ValueError('Callback reservation missing or already completed')
+            db.commit()
 
 
 class OfficeNativeDiagnostic(logging.Handler):

@@ -57,7 +57,7 @@ Start with PLANKA for request/response operations and Matrix for persistent encr
 
 Use the existing `bao` CLI separately. Defer ERPNext. No direct Prometheus client or search ingestion service.
 
-Share documented protocol clients across a scriptable CLI, thin stock Pi extensions and optional MCP. Supply site settings at runtime and load reviewed `SKILL.md` guides on demand. Clients must also work outside Workplace. Applications own collaboration state; incoming events do not authorize action.
+Expose the Python `p0` CLI through a thin typed Pi extension. Keep authentication and protocol logic in the clients; no MCP server or additional daemon is required. Supply site settings at runtime and load reviewed `SKILL.md` guides on demand. Clients must also work outside Workplace. Applications own collaboration state; incoming events do not authorize action.
 
 Use an existing Matrix SDK for encrypted messages, replies, reactions and attachments. Persist device and encryption state. Calls remain a human feature. Humans edit documents in ONLYOFFICE; lanes use Seafile and document libraries, returning a separate draft when formatting or concurrent edits are at risk.
 
@@ -66,23 +66,17 @@ Use an existing Matrix SDK for encrypted messages, replies, reactions and attach
 Implement Workplace and its tests together in phases 1–5. Run focused checks as each component becomes available. Once the system is assembled, use this development loop:
 
 1. Inventory every new or modified journey, including affected Services tests. Pin the VM images, runner and plans for each attempt.
-2. Run the integrated journeys on a fresh disposable Services + Workplace installation. Use separate disposable runs where a journey requires a different profile, build or custody arrangement.
+2. Run all 15 native client journeys on one fresh disposable Services + Workplace installation. Separate scoped runs can diagnose problems but cannot supply missing integrated results.
 3. Diagnose failures, fix the responsible component, rebuild affected images and rerun focused cases. Keep the original assertions and independent witnesses. Never replay uncertain writes.
 4. Rerun each complete affected suite from a clean start on its final pinned inputs. Verify screenshots and shutdown. Finish only when every required journey passes; a blocked or skipped case is not a pass. Do not combine partial attempts or count these development runs as release qualification.
 
-Plan **22 journeys** using the [shared journey framework](../qualification/journey_core/README.md). Report each assertion separately. Start with access, lifecycle, isolation, PLANKA and Matrix.
-
-| Suite | Journeys | Scope |
-| --- | ---: | --- |
-| Workplace | 5 | Access, lifecycle, isolation, persistence and agent operation |
-| Native clients | 15 | One per integration above, with independent readback, attribution and denial checks |
-| Collaboration | 2 | Human to Worklane and Worklane to Worklane |
+Use the [shared journey framework](../qualification/journey_core/README.md) and existing application witnesses. Human browser and Android access are covered separately. Prove that each native client runs in a Worklane with its own account, using supported SSO or an application credential. Exercise grant replacement, expiry or revocation where supported in the application procedure. No separate collaboration workflow, credential suite or second scorecard is required.
 
 The key checks across these journeys are:
 
 1. Sign in two people through SSH. Verify first-login provisioning, isolation, aggregate quotas and revocation, including an already connected session.
 2. Disconnect, reboot and replace a container. Verify lane identity, files and device state survive; stopped lanes stay stopped. Verify unattended work without a desktop.
-3. Have a human assign Research a card. Independently verify in PLANKA that two processes using Research credentials act as Research, not Alice. Deny an unrelated lane, then revoke Research’s membership and verify denial again.
+3. Verify that PLANKA attributes native actions to the assigned lane rather than its owner. Deny an unrelated lane, remove membership and verify denial again.
 4. Exercise native clients deterministically before adding model-driven tests. Verify account-bound provider access without exposing durable credentials to lanes.
 5. Confirm application access over the private link, denial of infrastructure access and continued Services operation with Workplace offline.
 
@@ -92,7 +86,7 @@ For a review run, plan a deliberate, safe screenshot checkpoint for each journey
 
 ### Services tests to oversee during this phase
 
-The Workplace lead will oversee the following runs directly, check their prerequisites and independently review the results, denials, safe screenshots and cleanup. Report what actually ran, including failures and blockers. Keep these results separate from the 22 above and from historical Services scores.
+The Workplace lead will oversee the following runs directly, check their prerequisites and independently review the results, denials, safe screenshots and cleanup. Report what actually ran, including failures and blockers. Keep these results separate from the native integrations and from historical Services scores.
 
 - [OpenBao](../qualification/docs/openbao-journey-plan.md): verify private Web SSO, browser-assisted native CLI SSO and independent workload authorization against the same group policy. Check access removal and token revocation. Require authorized independent custody and unseal; report blocked if unavailable. Only a safe synthetic version-history view may be captured, never values or CLI output.
 - [SearXNG](../qualification/journeys/searxng/REAL-SEARCH.md): keep the [offline fixture](../qualification/journeys/searxng/README.md) distinct from real upstream search. Verify authenticated HTML and JSON results against fresh upstream traffic, outsider denial and the full-resolution results screenshot. Report any authorized specialty searches separately; configured engines are not proof of successful queries.

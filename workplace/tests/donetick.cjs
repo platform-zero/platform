@@ -6,6 +6,7 @@ const {journey}=require('../../qualification/journeys/donetick/web.cjs');
 const {nextAssignment,verifyAssignment}=require('../../qualification/journeys/donetick/readback.cjs');
 const request=require('./client-link.cjs');
 const native=require('./native.cjs')('donetick');
+const fixture=require('./native.cjs')('donetick',{witness:true});
 const site=origin('donetick-native');
 const driver=journey({direct:true,site});
 async function session(role,operation){
@@ -28,14 +29,14 @@ async function createDaily(member){
   const due=new Date().toISOString().split('.')[0]+'Z';
   let id;
   await session('owner',async token=>{
-    const answer=await native(token,'daily',String(member),{title,due});
+    const answer=await fixture(token,'daily',String(member),{title,due});
     id=answer.result?.res;assert(Number.isSafeInteger(id)&&id>0);
   });
   return {title,id};
 }
 async function complete(task,before){
   const id=String(task.id);
-  await session('outsider',async token=>assert.equal((await native(token,'show',id)).status,404));
+  await session('outsider',async token=>assert.equal((await fixture(token,'show',id)).status,404));
   await session('reader',async token=>{
     const read=async()=>{
       const row=(await native(token,'show',id)).result.res;
@@ -50,6 +51,11 @@ async function complete(task,before){
 }
 async function main(){
   assert.equal(process.env.PW_JOURNEY_SITE,'scoped-arpa');assert.equal(site,'https://donetick-native.p0.home.arpa');
-  await driver.web(false,complete,createDaily);
+  const completion=await driver.web(false,complete,createDaily);
+  if(process.env.P0_NATIVE_LANE_FD){
+    // Only the integrated harness supplies a lane FD and a fresh run directory.
+    assert.match(completion,/^[0-9a-f]{64}$/);
+    require('node:fs').writeFileSync('donetick.sha256',completion,{flag:'wx',mode:0o600,flush:true});
+  }
 }
 main().catch(e=>{console.error('Tasks native failed:',driver.stage,e.name,String(e.stack).match(/(?:donetick|web|readback|client-link)\.cjs:\d+/g));process.exitCode=1;});

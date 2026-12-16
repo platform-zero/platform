@@ -8,7 +8,13 @@ import os
 from pathlib import Path
 import pwd
 import re
+import stat
 import subprocess
+import tempfile
+
+
+ROSTER = Path('/work/accounts.json')
+MAX_ROSTER = 16 * 1024 * 1024
 
 
 def principal(issuer, subject):
@@ -17,21 +23,73 @@ def principal(issuer, subject):
 
 def validate(rows):
     names, ids, subjects = set(), set(), set()
-    if not isinstance(rows, list):
+    if not isinstance(rows, list) or len(rows) > 10000:
         raise ValueError('not a roster')
     for row in rows:
+        if (not isinstance(row, dict) or set(row) != {'name', 'uid', 'issuer', 'sub', 'enabled'}
+                or not all(isinstance(row[key], str) for key in ('name', 'issuer', 'sub'))):
+            raise ValueError('invalid account fields')
         name, uid = row['name'], row['uid']
         issuer, subject = row['issuer'], row['sub']
         if not (re.fullmatch('[a-z][a-z0-9_-]{0,30}', name) and type(uid) is int
                 and 10000 <= uid < 20000 and re.fullmatch(r'https://[^\s\x00]+', issuer)
                 and re.fullmatch(r'[^\s\x00]{1,255}', subject) and type(row['enabled']) is bool):
             raise ValueError('invalid account')
+        # An escaped unpaired surrogate must not be persisted and later fail
+        # when deriving the UTF-8 SSH principal on another boot.
+        principal(issuer, subject)
         if name in names or uid in ids or (issuer, subject) in subjects:
             raise ValueError('ambiguous binding')
         names.add(name)
         ids.add(uid)
         subjects.add((issuer, subject))
     return rows
+
+
+def _unique_fields(pairs):
+    row = dict(pairs)
+    if len(row) != len(pairs):
+        raise ValueError('duplicate account field')
+    return row
+
+
+def read_roster(path=ROSTER):
+    # Boot, suspension, enrollment and both delivery helpers must agree on
+    # the same private file. Read the checked descriptor, never reopen by name.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= MAX_ROSTER):
+            raise PermissionError('unsafe roster')
+        data = stream.read(info.st_size + 1)
+        if (len(data) != info.st_size or os.fstat(fd).st_ctime_ns != info.st_ctime_ns
+                or not os.path.samestat(info, path.lstat())):
+            raise RuntimeError('roster changed during read')
+    return validate(json.loads(data.decode('utf-8'), object_pairs_hook=_unique_fields))
+
+
+def save_roster(rows, path=ROSTER):
+    # Caller holds control.lock. Never publish a roster we cannot read on boot.
+    data = json.dumps(validate(rows)).encode('ascii')
+    if len(data) > MAX_ROSTER:
+        raise ValueError('roster too large')
+    out = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with out:
+            os.fchmod(out.fileno(), 0o600)
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(out.name, path)
+    except BaseException:
+        Path(out.name).unlink(missing_ok=True)
+        raise
+    directory = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def run(*command):
@@ -77,9 +135,19 @@ def storage(home, uid, fresh):
         os.close(fd)
 
 
-def provision(row):
+def require_home(home, create):
+    if home.parent.is_symlink() or home.is_symlink():
+        raise RuntimeError('unsafe home path')
+    if create and home.exists():
+        raise RuntimeError('first admission cannot adopt existing home')
+    if not create and not home.is_dir():
+        raise RuntimeError('returning home missing; restore before login')
+
+
+def provision(row, *, create=False):
     name, uid = row['name'], row['uid']
     home = Path('/work/home') / name
+    require_home(home, create)
     # No subuid overlap, including after a disabled principal is restored.
     lo = 100000 + (uid - 10000) * 65536
     span = f'{lo}-{lo + 65535}'
@@ -93,11 +161,10 @@ def provision(row):
         user = pwd.getpwnam(name)
     if (user.pw_uid, user.pw_gid, user.pw_dir) != (uid, uid, str(home)):
         raise RuntimeError('account conflict')
-    fresh = not home.exists()
-    if fresh:
+    if create:
         home.mkdir(mode=0o700)
-    storage(home, uid, fresh)
-    if fresh:
+    storage(home, uid, create)
+    if create:
         os.chown(home, uid, uid)
     if home.is_symlink() or home.stat().st_uid != uid or home.stat().st_mode & 0o077:
         raise RuntimeError('unsafe home')
@@ -120,8 +187,18 @@ if __name__ == '__main__':
         raise SystemExit('missing work disk or privilege')
     for directory in ('/run/workplace', '/run/workplace/principals', '/work/home'):
         Path(directory).mkdir(mode=0o755, exist_ok=True)
-    path = Path('/work/accounts.json')
-    if path.is_symlink() or path.stat().st_uid or path.stat().st_mode & 0o077:
-        raise SystemExit('unsafe roster')
-    for record in validate(json.loads(path.read_bytes())):
-        provision(record)
+    rows = read_roster()
+    # Only the certificate-only fixture begins with preallocated accounts.
+    # Consume its one-shot marker before creation; absence is never bootstrap.
+    marker = Path('/work/ssh/initial-homes')
+    initial = marker.exists()
+    if initial:
+        if (marker.is_symlink() or marker.stat().st_uid or marker.read_bytes() != b'disposable-static\n'
+                or Path('/work/ssh/policy.json').exists() or any(Path('/work/home').iterdir())):
+            raise SystemExit('invalid first-home claim')
+        marker.unlink()
+        run('sync', '-f', '/work/ssh')
+    for record in rows:
+        require_home(Path('/work/home') / record['name'], initial)
+    for record in rows:
+        provision(record, create=initial)

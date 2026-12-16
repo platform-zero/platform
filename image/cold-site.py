@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 from contextlib import contextmanager
+from uuid import UUID
 
 class Refused(Exception):
     pass
@@ -64,8 +65,9 @@ def cold_lease(fd):
         signal.signal(signal.SIGIO, previous)
 
 
-def check_site(fd):
-    """Check the partitionless ext4 envelope and clean/unmounted markers, not an fsck."""
+def check_site(fd, *, label=b'P0SITE'):
+    """Check the ext4 envelope and clean markers, returning its UUID. Not an fsck."""
+    require(label in (b'P0SITE', b'P0WORK'), 'unknown appliance disk')
     size = os.fstat(fd).st_size
     sb = os.pread(fd, 1024, 1024)
     require(len(sb) == 1024, "missing ext4 superblock")
@@ -77,19 +79,55 @@ def check_site(fd):
         return struct.unpack_from("<I", sb, offset)[0]
 
     compat, incompat = u32(0x5C), u32(0x60)
-    require(u16(0x38) == 0xEF53 and sb[0x78:0x88].rstrip(b"\0") == b"P0SITE"
+    require(u16(0x38) == 0xEF53 and sb[0x78:0x88].rstrip(b"\0") == label
             and compat & 0x4 and incompat & 0x40 and not incompat & 0x8 and u32(0xE0) != 0,
-            "expected a partitionless ext4 P0SITE filesystem with its own journal")
-    require(u16(0x3A) == 1 and not incompat & 0x4, "P0SITE is not clean; shut down and unmount it cleanly")
+            f"expected a partitionless ext4 {label.decode()} filesystem with its own journal")
+    require(u16(0x3A) == 1 and not incompat & 0x4, f"{label.decode()} is not clean; shut down and unmount it cleanly")
     blocks = u32(0x04) | ((u32(0x150) << 32) if incompat & 0x80 else 0)
     shift = u32(0x18)
     require(shift <= 6 and (blocks << (10 + shift)) <= size, "ext4 filesystem extends past the raw disk")
+    return UUID(bytes=sb[0x68:0x78])
 
 
 def age(arguments, *, source, target, pass_fds=()):
     result = subprocess.run(["age", *arguments], stdin=source, stdout=target, stderr=subprocess.DEVNULL,
                             pass_fds=pass_fds, check=False)
     require(result.returncode == 0, "age failed (wrong identity, invalid archive/recipient, or I/O error)")
+
+
+def compressed_stream(source, target, *, recipient=None, identity=None, size=None):
+    """Pipe zstd through age or the reverse, without a named plaintext staging file."""
+    if recipient is not None:
+        require(identity is None and size is None, 'invalid encryption parameters')
+        first = ['zstd', '-q', '-1', '-T2', '-c']
+        second = ['age', '-e', '-r', recipient]
+        keys = ()
+    else:
+        require(identity is not None and type(size) is int and 0 < size < 2**63,
+                'expected original logical size')
+        first = ['age', '-d', '-i', f'/proc/self/fd/{identity}']
+        # Bound expansion even for a valid age recipient and a hostile archive.
+        # Apply the limit only to the decompressor, not the parent or key reader.
+        second = ['prlimit', '--core=0:0', f'--fsize={size}:{size}', '--',
+                  'zstd', '-q', '-d', '--sparse', '-c']
+        keys = (identity,)
+    with subprocess.Popen(first, stdin=source, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, pass_fds=keys) as producer:
+        try:
+            with subprocess.Popen(second, stdin=producer.stdout, stdout=target,
+                                  stderr=subprocess.DEVNULL) as consumer:
+                try:
+                    producer.stdout.close()
+                    require(consumer.wait(timeout=5400) == 0 and producer.wait(timeout=60) == 0,
+                            'authenticated archive pipeline failed')
+                except BaseException:
+                    consumer.kill()
+                    raise
+        except BaseException:
+            producer.kill()
+            raise
+    if size is not None:
+        require(os.fstat(target).st_size == size, 'restored logical size differs')
 
 
 def link_output(fd, parent, name):
@@ -118,32 +156,57 @@ def new_output(path):
             os.fsync(parent)
 
 
-def backup(source, recipient, output, *, expected_source=None):
-    if expected_source is not None:
-        require(re.fullmatch(r'[0-9a-f]{64}', expected_source), 'invalid stopped-source digest')
+def validate_pin(expected):
+    if expected is not None:
+        require(re.fullmatch(r'[0-9a-f]{64}', expected), 'invalid stopped-source digest')
+
+
+def check_cut(fd, expected):
+    # Hash this descriptor, not a path that may have been exchanged. Age
+    # consumes the backup source at offset zero and leaves a restore at EOF.
+    if expected is not None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        with os.fdopen(os.dup(fd), 'rb') as stream:
+            observed = hashlib.file_digest(stream, 'sha256').hexdigest()
+        require(observed == expected, 'site differs from the pinned cut')
+        os.lseek(fd, 0, os.SEEK_SET)
+
+
+def backup(source, recipient, output, *, expected_source=None, zstd=False):
+    validate_pin(expected_source)
+    require(not zstd or expected_source is not None, 'compressed backup requires a stopped-source digest')
     with opened(source, os.O_RDWR | os.O_NONBLOCK) as raw:
         check_file(raw)
         with new_output(output) as target:
             with cold_lease(raw):
                 check_site(raw)
-                if expected_source is not None:
-                    # Compare the leased inode, not a path reopened outside the lease.
-                    with os.fdopen(os.dup(raw), 'rb') as stream:
-                        observed = hashlib.file_digest(stream, 'sha256').hexdigest()
-                    require(observed == expected_source, 'stopped source differs from the pinned cut')
-                    os.lseek(raw, 0, os.SEEK_SET)
-                age(["--encrypt", "--recipient", recipient], source=raw, target=target)
+                check_cut(raw, expected_source)
+                if zstd:
+                    compressed_stream(raw, target, recipient=recipient)
+                else:
+                    age(["--encrypt", "--recipient", recipient], source=raw, target=target)
                 require(fcntl.fcntl(raw, fcntl.F_GETLEASE) == fcntl.F_WRLCK, "cold lease was broken")
 
 
-def restore(archive, identity, output):
+def restore(archive, identity, output, *, expected_source=None, expected_site=None, zstd_size=None):
+    validate_pin(expected_source)
+    require(zstd_size is None or (expected_source is not None and expected_site is not None),
+            'compressed restore requires a stopped-source digest and site UUID')
     read_only = os.O_RDONLY | os.O_NONBLOCK
     with opened(archive, read_only) as encrypted, opened(identity, read_only) as key:
         check_file(encrypted)
         check_file(key)
         with new_output(output) as target:
-            age(["--decrypt", "--identity", f"/proc/self/fd/{key}"], source=encrypted, target=target, pass_fds=(key,))
-            check_site(target)
+            if zstd_size is not None:
+                compressed_stream(encrypted, target, identity=key, size=zstd_size)
+            else:
+                age(["--decrypt", "--identity", f"/proc/self/fd/{key}"], source=encrypted, target=target, pass_fds=(key,))
+            # A different site or an older valid backup can authenticate to
+            # the same key. Reject either before linking the unnamed inode.
+            site = check_site(target)
+            require(expected_site is None or (site.int and str(site) == expected_site),
+                    'restored filesystem UUID differs from site binding')
+            check_cut(target, expected_source)
 
 
 def main():
@@ -154,17 +217,26 @@ def main():
     encrypt.add_argument("recipient")
     encrypt.add_argument("output", type=Path)
     encrypt.add_argument("--expected-source-sha256", help="verify the stopped source cut under the exclusive lease")
+    encrypt.add_argument('--zstd', action='store_true', help='compress before encryption; requires stopped-source digest')
     decrypt = modes.add_parser("restore", help="authenticate and publish a new standalone raw P0SITE")
     decrypt.add_argument("archive", type=Path)
     decrypt.add_argument("identity", type=Path)
     decrypt.add_argument("output", type=Path)
+    decrypt.add_argument("--expected-source-sha256", help="verify the stopped disk digest before publishing the restore")
+    decrypt.add_argument("--expected-site-uuid", help="require the filesystem UUID of the original recovery binding")
+    decrypt.add_argument('--zstd-size', type=int, metavar='BYTES', help='restore compressed archive; require exact original logical length')
     args = parser.parse_args()
     os.umask(0o077)
     try:
         if args.mode == "backup":
-            backup(args.source, args.recipient, args.output, expected_source=args.expected_source_sha256)
+            backup(args.source, args.recipient, args.output, expected_source=args.expected_source_sha256,
+                   zstd=args.zstd)
         else:
-            restore(args.archive, args.identity, args.output)
+            restore(args.archive, args.identity, args.output, expected_source=args.expected_source_sha256,
+                    expected_site=args.expected_site_uuid, zstd_size=args.zstd_size)
+    except subprocess.TimeoutExpired:
+        print('cold-site: archive pipeline timed out', file=sys.stderr)
+        return 1
     except (Refused, OSError) as error:
         print(f"cold-site: {error}", file=sys.stderr)
         return 1

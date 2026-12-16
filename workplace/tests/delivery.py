@@ -36,31 +36,37 @@ def main(addr,ca,handoff,private_mail):
             raise ValueError('unexpected endpoint')
         return connect((addr,endpoint[1]),*args,**kwargs)
     socket.create_connection=private
-    tag=secrets.token_hex(8)
     def inbox(name,mid=None):
         return module['inbox']('mail',2993,name+'@p0.home.arpa',passwords[name],context,mid)['result']
+    def submit(**fields):
+        return module['submit']('mail',2465,'alice@p0.home.arpa',match[1],context,**fields)
+    print(json.dumps(deliver(inbox,submit,'outsider')))
+
+
+def deliver(inbox,submit,other,reader='bob'):
+    global phase
+    tag=secrets.token_hex(8)
     phase='baseline'
-    initial=inbox('bob')
+    initial=inbox(reader)
     phase='submit'
-    receipt=module['submit']('mail',2465,'alice@p0.home.arpa',match[1],context,
-                             'bob@p0.home.arpa','Research handoff '+tag,'Meeting confirmed '+tag)
+    receipt=submit(recipient=reader+'@p0.home.arpa',subject='Research handoff '+tag,text='Meeting confirmed '+tag)
     mid=receipt['result']['messageId']
     phase='receipt'
     # SMTP acceptance can precede local queue delivery. Do not submit again.
     deadline=time.monotonic()+60
     for attempt in range(31):
-        status=inbox('bob',mid)
+        status=inbox(reader,mid)
         if status['matched']: break
         if attempt==30 or time.monotonic()>=deadline:
             if status['messages']==initial['messages']: phase='queued'
             raise RuntimeError('delivery not observed')
         time.sleep(2)
     phase='unread'
-    if inbox('bob')!={k:v+1 for k,v in initial.items()}:
+    if inbox(reader)!={k:v+1 for k,v in initial.items()}:
         raise RuntimeError('unexpected mailbox state')
     phase='exclusion'
-    if inbox('outsider',mid)['matched']: raise RuntimeError('unexpected visitor receipt')
-    print(json.dumps({'tag':tag,**receipt['result'],'unseen':True,'otherAbsent':True}))
+    if inbox(other,mid)['matched']: raise RuntimeError('unexpected other mailbox receipt')
+    return {'tag':tag,**receipt['result'],'unseen':True,'otherAbsent':True}
 
 
 if __name__=='__main__':

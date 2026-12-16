@@ -51,14 +51,14 @@ def publish(folder, uid, value):
 def main():
     import fcntl
     sys.path.insert(0,str(Path(__file__).resolve().parent))
-    from accounts import validate
+    from accounts import read_roster
     os.umask(0o077)
     if os.geteuid() or not os.path.ismount('/work') or not os.path.ismount('/run'):
         raise PermissionError('invalid guest')
     request=json.loads(sys.stdin.buffer.read(32769))
     with open('/run/workplace/control.lock','a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        rows=validate(json.loads(Path('/work/accounts.json').read_bytes()))
+        rows=read_roster()
         row,=[r for r in rows if (r['issuer'],r['sub'])==(request['issuer'],request['subject'])]
         folder=prepare(Path('/run/workplace/providers'),row['uid'])
         if request=={'issuer':row['issuer'],'subject':row['sub'],'revoke':'amazon-bedrock'}:

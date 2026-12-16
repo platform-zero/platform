@@ -25,8 +25,10 @@ def read_crl(path):
         return body
 
 
-def checked_snapshot(root, chain, incoming):
+def checked_snapshot(root, chain, incoming, *, profile='sso'):
     """Verify signature, time, revocation status and hostname with the real served chain."""
+    names={'sso':'matrix.datamancy.net','direct':'donetick-native.datamancy.net'}
+    if profile not in names:raise ValueError('unreviewed revocation profile')
     body=read_crl(incoming)
     leaf,sep,rest=chain.partition(b'-----END CERTIFICATE-----')
     if not sep or not rest.strip():raise ValueError('expected full production chain')
@@ -44,7 +46,7 @@ def checked_snapshot(root, chain, incoming):
         if match is None:raise ValueError('expected exactly one reviewed leaf CRL endpoint')
         openssl('crl','-inform','DER','-in','der','-out','crl')
         openssl('verify','-CAfile','/etc/ssl/certs/ca-certificates.crt','-untrusted','chain','-CRLfile','crl',
-                '-crl_check','-purpose','sslserver','-verify_hostname','matrix.datamancy.net','leaf')
+                '-crl_check','-purpose','sslserver','-verify_hostname',names[profile],'leaf')
     (root/'issuer-crl.der').write_bytes(body)
     (root/'issuer-crl.json').write_text(json.dumps(match.groupdict()))
     return root/'issuer-crl.json'

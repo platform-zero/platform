@@ -251,7 +251,23 @@ internal object ErpNextRuntime {
         require(!subjectSso || siteOwner)
         require(!deskWriter || subjectSso)
         val writerFunction = if (!deskWriter) "" else requireNotNull(javaClass.getResource("/runtime/erpnext_desk_writer.py")).readText().trimEnd()
-        val enrollWriter = if (!deskWriter) "" else "people.append(commission_customer_writer(frappe, require, people))"
+        val enrollWriter = if (!deskWriter) "" else """
+            if visitor:
+                people.append(commission_customer_writer(frappe, require, people))
+            else:
+                require(not frappe.is_setup_complete() and not frappe.db.count('Company'),
+                    'Operator ERP setup must remain pending until supervised first use')
+        """.trimIndent().replace("\n", "\n            ")
+        val deskSelection = if (!deskWriter) "" else """
+            profile = os.environ.get('ERP_SITE_PROFILE')
+            workshop = {'ERP_DESK_FIXTURE', 'ERP_VISITOR_LOGIN', 'ERP_VISITOR_PASSWORD',
+                'ERP_VISITOR_SUB', 'ERP_CUSTOMER_WRITER_SUB'}
+            if profile == 'workshop-with-writer-v1':
+                require(visitor == 'workshop-v1' and workshop <= set(os.environ), 'Incomplete ERP workshop profile')
+            else:
+                require(profile == 'operator-pending-setup-v1' and not workshop & set(os.environ),
+                    'Unknown or mixed ERP site profile')
+        """.trimIndent().replace("\n", "\n            ")
         val bindSubjects = if (!subjectSso) "" else """
             people = [(os.environ['ERP_OWNER_SUB'], owner_email)]
             if visitor:
@@ -283,6 +299,7 @@ internal object ErpNextRuntime {
         """.trimIndent()
         val visitorInput = if (!siteOwner) "" else """
             visitor = os.environ.get('ERP_DESK_FIXTURE')
+            $deskSelection
             if visitor is not None:
                 require(visitor == 'workshop-v1', 'Foreign ERP fixture')
                 login = os.environ['ERP_VISITOR_LOGIN']; secret = os.environ['ERP_VISITOR_PASSWORD']
@@ -462,12 +479,13 @@ ${ownerBinding.prependIndent("            ")}
             passwords = (migration, runtime, admin, owner_password${if (siteOwner) "" else ", outsider_password"})
 ${visitorInput.prependIndent("            ")}
 ${if (siteOwner) """
-            # Frappe 16 refuses .invalid for ordinary users. Keep the private
-            # mailbox policy address intact; only the disposable workshop uses
-            # a local Desk address. SSO still binds the commissioned subject.
-            if refreshed and visitor == 'workshop-v1' and owner_email == assert_owner + '@p0.invalid':
+            # Frappe 16 refuses the private verification mailbox's .invalid
+            # domain. Project only the original site's exact owner mailbox to
+            # its local Desk address; the issuer binds the original subject.
+            if refreshed and (visitor == 'workshop-v1'${if (deskWriter) " or profile == 'operator-pending-setup-v1'" else ""}) and owner_email == assert_owner + '@p0.invalid':
                 owner_email = assert_owner + '@p0.home.arpa'
-                require(owner_email != visitor_email, 'ERP fixture actor identities overlap')
+                if visitor:
+                    require(owner_email != visitor_email, 'ERP fixture actor identities overlap')
 """.trimIndent().prependIndent("            ") else ""}
             require(all(re.fullmatch(r'[a-f0-9]{64}', s) for s in passwords) and
                 len(set(passwords)) == len(passwords) and

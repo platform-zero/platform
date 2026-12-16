@@ -68,6 +68,23 @@ class Controls(unittest.TestCase):
         self.assertEqual(len({r.id for r in self.api.users.values()}), 10)
         self.assertTrue(all((r.is_staff, r.is_active) == (0, 1) for r in self.api.users.values()))
 
+    def test_full_build_accepts_an_explicit_operator_and_no_mixed_roster(self):
+        from unittest.mock import patch
+        owner={**self.cfg['owner'],'email':'testowner@p0.invalid'}
+        profile=dict(schema='p0-seafile-operator-only-v1',owner=owner)
+        with self.assertRaises(SystemExit):
+            candidate.initialize(self.api, profile)
+        with patch.object(candidate,'DISJOINT_FILES',True):
+            for invalid in (owner, {**profile,'reader':self.cfg['reader']},
+                            {**profile,'owner':{**owner,'staff':True}}, {**profile,'schema':'unknown'},
+                            {**profile,'owner':{**owner,'email':'site-owner@example.invalid'}}):
+                with self.assertRaises(SystemExit):
+                    candidate.initialize(self.api,invalid)
+                self.assertFalse(self.api.calls)
+            candidate.initialize(self.api,profile)
+        self.assertEqual(set(self.api.users),{owner['email']})
+        self.assertEqual(self.api.users[owner['email']].is_staff,0)
+
     def test_legacy_single_owner_shape_alone_keeps_original_email_rules(self):
         owner = {**self.cfg['owner'], 'email':'local-owner@example.invalid'}
         candidate.initialize(self.api, owner)

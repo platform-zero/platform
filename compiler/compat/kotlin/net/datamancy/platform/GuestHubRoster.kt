@@ -57,9 +57,47 @@ internal object GuestHubRoster {
         require(raw.split(marker).size == 2)
         val append = if (separateNotebook) raw.replace(marker,"SEPARATE_NOTEBOOK = True") else raw
         val configure = "    configure_people(c, settings)"
-        require(config.split(configure).size == 2)
-        return files + (cfg to config.replace("def configure(c, settings):", "$append\n\ndef configure(c, settings):").replace(configure,"    configure_oidc(c, settings)"))
+        val host = "'https://' + self.user.name + ':"
+        require(config.split(configure).size == 2 &&
+            config.split("'https://' + self.user.name + ':8444/'").size == 2 &&
+            config.split("'https://' + self.user.name + ':8888'").size == 2)
+        return files + (cfg to config.replace("def configure(c, settings):", "$append\n\ndef configure(c, settings):")
+            .replace(configure,"    configure_oidc(c, settings)")
+            .replace(host, "'https://' + self.worker_hosts[self.user.name] + ':"))
     }
+
+    // Public Hub username and fixed TLS-authenticated worker host are different
+    // identifiers. The chosen empty worker is not allocated to any lab actor.
+    const val operatorNotebook = "p0-notebook-owner"
+    fun operatorTemplates(files: Map<String,String>): Map<String,String> {
+        val cfg = "jupyterhub-hub-settings.json"
+        val name = "jupyterhub-$notebookUser.env"
+        val settings = Json.parseToJsonElement(files.getValue(cfg)).jsonObject
+        val servers = settings.getValue("servers").jsonObject
+        require(settings.keys == setOf("proxyToken", "passwords", "servers") &&
+            settings.getValue("passwords").jsonObject.isEmpty() && servers.keys == setOf("alice", "bob", notebookUser))
+        val assignment = servers.getValue(notebookUser).jsonObject
+        require(assignment.keys == setOf("serverToken", "controlKey"))
+        val binding = buildJsonObject {
+            put("profile", "operator-one-notebook-v1")
+            put("secret", secret)
+            putJsonObject("subjects") { put(operatorNotebook, "{{p0:uuid:site-owner-sub}}") }
+        }
+        val worker = files.getValue(name)
+        require(worker.lineSequence().count { it == "JUPYTERHUB_USER=$notebookUser" } == 1)
+        // Leave intentionally private backend hostnames, tokens and certificate
+        // names untouched while replacing only user-path and OAuth identifiers.
+        val changed = worker.replace("JUPYTERHUB_USER=$notebookUser\n", "JUPYTERHUB_USER=$operatorNotebook\n")
+            .replace("/users/$notebookUser/", "/users/$operatorNotebook/")
+            .replace("/user/$notebookUser/", "/user/$operatorNotebook/")
+            .replace("jupyterhub-user-$notebookUser", "jupyterhub-user-$operatorNotebook")
+            .replace("servers!server=$notebookUser/", "servers!server=$operatorNotebook/")
+            .replace("servers!user=$notebookUser\"", "servers!user=$operatorNotebook\"")
+        return mapOf(cfg to JsonObject(settings + mapOf("servers" to buildJsonObject {
+            put(operatorNotebook, assignment)
+        }, "hubOidc" to binding)).toString(), name to changed)
+    }
+
     fun oidcTemplates(delivery: Map<String,String>, files: Map<String,String>, separateNotebook: Boolean = false): Map<String,String> {
         val roles = listOf("alice","bob","outsider") + if (separateNotebook) listOf(notebookUser,notebookDenied) else emptyList()
         val servers = setOf("alice","bob") + listOfNotNull(notebookUser.takeIf { separateNotebook })

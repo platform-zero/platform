@@ -57,6 +57,11 @@ const sessionCookie = (res,token) => {
   const flags={secure:true,sameSite:'strict',path:'/',expires:new Date(exp*1000)};
   res.cookie('accessToken',token,flags); res.cookie('accessTokenVersion','1',flags);
 };
+function termsApprovedForDisplay(terms, operatorNotice) {
+  if (terms?.language!=='en-US' || typeof terms.content!=='string' || !/^[0-9a-f]{64}$/.test(terms.signature||'')) return false;
+  return operatorNotice === null ? terms.content.trim()==='Disposable browser test site.' :
+    terms.content===operatorNotice && terms.signature===createHash('sha256').update(operatorNotice,'utf8').digest('hex');
+}
 const clean = res => res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
 const refuse = (res,reason) => {
   if(reason) console.warn(`BOARD-OIDC callback ${reason}`);
@@ -83,6 +88,11 @@ module.exports = sails => {
   const ca = fs.readFileSync('/run/secrets/identity-ca.pem');
   const secret = process.env.P0_BOARD_OIDC_SECRET;
   if(!/^[0-9a-f]{64}$/.test(secret||'') || sails.config.custom.baseUrl !== origin) throw Error('Invalid board issuer configuration');
+  const siteMode=process.env.P0_BOARD_SITE_MODE;
+  if (siteMode!==undefined && siteMode!=='operator-only-v1') throw Error('Invalid board site mode');
+  const notice=siteMode==='operator-only-v1' ? fs.readFileSync('/app/terms/custom/en-US.md','utf8') : null;
+  if (notice!==null && (!notice.trim() || Buffer.byteLength(notice,'utf8')>2048 || /[<>\x00-\x09\x0b-\x1f\x7f\ufffd]/u.test(notice) ||
+      notice.trim()==='Disposable browser test site.')) throw Error('Invalid board operator notice');
   return {routes:{before:{
     'GET /': {fn(req,res,next) {
       if(req.isSocket || req.cookies?.accessToken) return next();
@@ -128,7 +138,7 @@ module.exports = sails => {
         if(pending){
           stage='native-notice';
           const terms=await sails.hooks.terms.getPayload('en-US');
-          if(terms.content.trim()!=='Disposable browser test site.' || terms.language!=='en-US') return refuse(res,'native-notice');
+          if(!termsApprovedForDisplay(terms,notice)) return refuse(res,'native-notice');
           return termsPage(res,terms,pending);
         }
         sessionCookie(res,result.item);

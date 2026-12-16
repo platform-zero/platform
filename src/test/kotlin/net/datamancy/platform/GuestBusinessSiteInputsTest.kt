@@ -121,6 +121,24 @@ class GuestBusinessSiteInputsTest {
         assertContains(site.getValue("finance-importersubjects.php"), "!== (\$provider === 'file')")
     }
 
+    @Test fun `importer saves retain subject checks and publish complete native job files`() {
+        val ref = "v3/firefly-iii/r5"
+        val original = load(ref)
+        val source = Files.readString(Path.of("graph/resources/fragments/$ref/importjobrepository.php"))
+        assertFailsWith<IllegalArgumentException> { GuestFireflyImporterWiring.bindJobFile(source + "\n") }
+        for (mode in GuestAuthGraph.Mode.entries) {
+            val guest = GuestFireflyImporterWiring.project(GuestFireflyImporterWiring.auth(original, mode))
+            val rendered = GuestReleaseInputs.forFragment(ref, guest).getValue("finance-importjobrepository.php")
+            assertEquals(source.substringBefore("public function saveToDisk("), rendered.substringBefore("public function saveToDisk("))
+            val save = rendered.substringAfter("public function saveToDisk(").substringBefore("public function markAs(")
+            assertContains(save, "ImporterSubjects::assertOwner(\$importJob->identifier);")
+            assertContains(save, "GuestJobFile::save(\$disk->path(\$path), \$importJob);")
+            assertFalse("\$disk->put(" in save)
+            assertContains(rendered, "rename(\$temp, \$path)")
+            assertContains(rendered, "fsync(\$dir)")
+        }
+    }
+
     @Test fun `office templates match provider grants and keep script and source evidence separate`() {
         val site = outputs()
         val books = site.getValue("bookstack-runtime.env")
@@ -246,6 +264,70 @@ class GuestBusinessSiteInputsTest {
         assertContains(branch, "get_single_value('Global Defaults','default_company') == company")
         assertContains(source, "'Customer': ('read', 'create')")
         assertTrue(source.indexOf("exclusive(INTENT,") in 0 until source.indexOf("outcome = setup_complete("))
+    }
+
+    @Test fun `desk writer bootstrap admits only explicit disjoint workshop or pending operator setup`() {
+        val scope = outputs()
+        val bootstrap = scope.getValue("erp-site-bootstrap.env") + "ERP_OWNER_SUB=$ownerSub\n"
+        val files = mapOf("erp-site-bootstrap.env" to bootstrap, "erp-oidc.json" to "{}")
+        val operator = env(GuestBusinessSiteInputs.erpOperator(files).getValue("erp-site-bootstrap.env"))
+        assertEquals(env(bootstrap) + ("ERP_SITE_PROFILE" to "operator-pending-setup-v1"), operator)
+        for (unsafe in listOf("ERP_DESK_FIXTURE=workshop-v1", "ERP_VISITOR_SUB=$ownerSub",
+                "ERP_OWNER_SUB=$ownerSub", "ERP_SITE_PROFILE=workshop-with-writer-v1")) {
+            assertFailsWith<IllegalArgumentException> {
+                GuestBusinessSiteInputs.erpOperator(files + ("erp-site-bootstrap.env" to "$bootstrap$unsafe\n"))
+            }
+        }
+        val source = ErpNextRuntime.guestInputs("https://erp.p0.home.arpa", "db", "client", "provider",
+            subjectSso = true, deskWriter = true).getValue("erp-native-site-install.py")
+        val process = ProcessBuilder("/usr/bin/python3", "-IB", "-c", """
+            import ast, sys, types
+            tree = ast.parse(sys.stdin.read())
+            main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
+            def key(node):
+                return node.targets[0].id if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) else ''
+            start = next(i for i,n in enumerate(main.body) if key(n) == 'visitor')
+            assert [key(n) for n in main.body[start:start+3]] == ['visitor','profile','workshop']
+            select = compile(ast.Module(body=main.body[start:start+4], type_ignores=[]),'erp-choice','exec')
+            def require(condition, reason):
+                if not condition: raise ValueError(reason)
+            pref = 'ERP_SITE_PROFILE'
+            workshop = dict(ERP_DESK_FIXTURE='workshop-v1', ERP_VISITOR_LOGIN='erpvisitor',
+                ERP_VISITOR_PASSWORD='synthetic', ERP_VISITOR_SUB='synthetic', ERP_CUSTOMER_WRITER_SUB='synthetic')
+            owner = {pref:'operator-pending-setup-v1'}
+            test = {pref:'workshop-with-writer-v1', **workshop}
+            for settings in (owner, test):
+                scope = dict(os=types.SimpleNamespace(environ=settings), require=require)
+                exec(select,scope)
+                assert scope['visitor'] == settings.get('ERP_DESK_FIXTURE')
+            for settings in ({}, workshop, {pref:'bogus'}, {**owner,**workshop},
+                {pref:test[pref]}, {k:v for k,v in test.items() if k!='ERP_VISITOR_SUB'},
+                *({**owner, k:v} for k,v in workshop.items())):
+                try: exec(select,dict(os=types.SimpleNamespace(environ=settings), require=require))
+                except ValueError: pass
+                else: raise AssertionError('mixed or partial ERP profile accepted')
+            assert 'Operator ERP setup must remain pending until supervised first use' in ast.unparse(main)
+            map_owner, = [n for n in main.body if isinstance(n, ast.If) and
+                any(isinstance(x, ast.Constant) and x.value=='@p0.home.arpa' for x in ast.walk(n)) and
+                isinstance(n.body[0],ast.Assign) and key(n.body[0])=='owner_email']
+            alias = compile(ast.Module(body=[map_owner], type_ignores=[]),'erp-desk-address','exec')
+            mailbox='caseowner@p0.invalid'
+            def mapped(profile_name,visitor=None,visitor_email=None,owner_email=mailbox,refreshed=True):
+                ctx=dict(assert_owner='caseowner',profile=profile_name,visitor=visitor,refreshed=refreshed,
+                         owner_email=owner_email,visitor_email=visitor_email,require=require)
+                exec(alias,ctx)
+                return ctx['owner_email']
+            assert mapped(owner[pref])=='caseowner@p0.home.arpa'
+            assert mapped(test[pref],'workshop-v1','visitor@p0.home.arpa')=='caseowner@p0.home.arpa'
+            assert mapped('foreign')==mailbox and mapped(owner[pref],owner_email='other@p0.invalid')=='other@p0.invalid'
+            assert mapped(owner[pref],refreshed=False)==mailbox
+            try: mapped(test[pref],'workshop-v1','caseowner@p0.home.arpa')
+            except ValueError: pass
+            else: raise AssertionError('lab owner alias overlaps another native actor')
+        """.trimIndent()).redirectErrorStream(true).start()
+        process.outputStream.bufferedWriter().use { it.write(source) }
+        assertTrue(process.waitFor(20, TimeUnit.SECONDS))
+        assertEquals(0, process.exitValue(), process.inputStream.bufferedReader().readText())
     }
 
     @Test fun `erp guest bootstrap scopes native assets eviction and uses the public permission ABI`() {

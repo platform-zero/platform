@@ -3,14 +3,23 @@ const assert=require('node:assert/strict'),{execFileSync}=require('node:child_pr
 const {launch,issuer}=require('../../journey_core/browser.cjs');
 const {origin,login,compose,download}=require('./mail-ui.cjs');
 const {fixture,mailbox}=require('../../journey_core/fixtures.cjs');
-const {readDraftExport,mailboxRoot,matchesDraft}=require('./draft-export.cjs');let stage='start';
+const {readDraftExport,mailboxRoot,matchesDraft,draftUID}=require('./draft-export.cjs');let stage='start';
 async function run(){const b=await launch(origin);try{
  const tag=randomBytes(6).toString('hex'),subj='Field note '+tag,body='Unsent private note '+tag,file='field-'+tag+'.bin',bytes=randomBytes(149),to=mailbox(fixture('sogo','drafts').outsider);
  stage='writer login';const p=await login(b,'owner');stage='compose and attach';await compose(p,to,subj,body,file,bytes);
- stage='save';const save=p.waitForResponse(r=>r.request().method()==='POST'&&/\/save(?:\?|$)/.test(r.url()));await p.locator('[ng-click="editor.save()"]').click();assert((await save).ok());await p.context().close();
+ stage='save';
+ const [save]=await Promise.all([p.waitForResponse(r=>{
+   const u=new URL(r.url());
+   return u.origin===origin&&u.pathname.startsWith(mailboxRoot+'Mail/0/')&&u.pathname.endsWith('/save')&&
+     r.request().method()==='POST'&&!/^multipart\//i.test(r.request().headers()['content-type']);
+ }),p.locator('[ng-click="editor.save()"]').click()]);
+ assert(save.ok());const saved=await save.json();await p.context().close();
  stage='return to drafts';const fresh=await login(b,'owner');await fresh.getByText('Drafts',{exact:true}).first().click();const item=fresh.locator('md-list-item.sg-message-list-item').filter({hasText:subj});await item.waitFor();
- let known;fresh.on('response',r=>{const u=new URL(r.url());if(r.ok()&&matchesDraft(u,origin,'view'))known=r.url();});await item.click();
+ const [view]=await Promise.all([fresh.waitForResponse(r=>r.ok()&&matchesDraft(new URL(r.url()),origin,'view')),item.click()]);
+ const known=view.url();
  stage='read draft';await fresh.getByRole('heading',{name:subj,exact:true}).waitFor();
+ const uid=draftUID(known,origin,saved.uid);
+ assert.equal(await fresh.locator('md-list-item.sg-message-list-item:visible').count(),1);
  await require('../../journey_core/review.cjs')(fresh,origin);
  stage='download message';const message=await download(fresh,'Download message');
  const sha256=createHash('sha256').update(bytes).digest('hex');
@@ -78,6 +87,10 @@ async function run(){const b=await launch(origin);try{
   stage='fresh issuer challenge';const next=await oc.newPage();await next.goto(origin+'/p0/groupware/sign-in');
   await next.locator('#password').waitFor();assert.equal(new URL(next.url()).origin,issuer);
   oidc={native:password,unbound:403,warmPasswordPosts:0,separateLogout:true};
+ }
+ if(process.env.PW_DRAFT_WITNESS==='1'){
+   assert(oidc);
+   await require('node:fs/promises').writeFile(path.join(process.env.PW_SITE,'draft.uid'),uid,{flag:'wx',mode:0o600});
  }
  console.log(JSON.stringify({journey:'sogo-private-draft',subject:subj,bytes:bytes.length,sha256,denied,oidc}));
  }finally{await b.close();}}

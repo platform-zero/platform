@@ -5,9 +5,32 @@ const {execFileSync}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path');
 const {issuer,files}=require('./routes.cjs');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const returningOwners=new WeakMap();
+// A polling loop may see the previous document again after a submission.
+// Fence before touching the form, including when a click or navigation throws.
+// A new, deliberate sign-in uses a fresh Page, not a reset of this marker.
+const attempts=new WeakMap();
+function claim(page,action){
+  const seen=attempts.get(page)??new Set();
+  if(seen.has(action))throw Error('issuer action already submitted');
+  seen.add(action);attempts.set(page,seen);
+}
 function credential(role,kind){
   assert(['owner','reader','outsider','subscriber','visitor','member-a','member-b','nonmember'].includes(role));
   assert(['native','issuer'].includes(kind));
+  if(process.env.PW_WORKPLACE_OWNER==='return'&&role==='owner'&&kind==='issuer'){
+    assert.equal(process.env.PW_JOURNEY_SITE,'scoped-arpa');
+    const file=path.join(process.env.PW_SITE,'owner-issuer');
+    const info=fs.lstatSync(file);
+    assert(info.isFile()&&info.uid===process.getuid()&&!(info.mode&0o077)&&info.size<1024);
+    const state=JSON.parse(fs.readFileSync(file,'utf8'));
+    assert(state.password&&state.secret&&state.lastCode);
+    // A previous independent browser may have consumed this TOTP window.
+    state.lastCode=totp(state.secret);
+    const id={user:'labowner'};
+    returningOwners.set(id,state);
+    return id;
+  }
   const m=/^login=([^\n]+)\ninitial-password=([a-f0-9]{64})\n$/.exec(fs.readFileSync(path.join(process.env.PW_SITE,`${role}-${kind}`),'utf8'));
   if(!m)throw Error('Invalid VM credential');
   return {user:m[1],password:m[2]};
@@ -34,10 +57,20 @@ function controls(page,androidDom){
 }
 async function credentialsStep(page,user,password,state,{visible,submit}){
   if(await visible('#username')){
+    claim(page,'login');
+    if(state.singleLogin){
+      if(state.submitted)throw Error('returning login already submitted');
+      state.submitted=true;
+    }
     await page.locator('#username').fill(user);
     if(await visible('#password'))await page.locator('#password').fill(password);
     await submit();
   }else if(await visible('input[name=otp]')){
+    claim(page,'otp');
+    if(state.singleLogin){
+      if(state.otpSubmitted)throw Error('returning OTP already submitted');
+      state.otpSubmitted=true;
+    }
     let code=totp(state.secret);
     while(state.lastCode===code){await pause(250);code=totp(state.secret);}
     state.lastCode=code;
@@ -47,33 +80,45 @@ async function credentialsStep(page,user,password,state,{visible,submit}){
 }
 // An enrolled disposable user only. No role, initial password, inbox, consent,
 // or other setup capability is passed to this path.
-async function returningStep(page,user,state){
+async function returningStep(page,user,state,{androidDom=false}={}){
   assert(user&&state.password&&state.secret,'missing returning account');
-  const ctl=controls(page,false);
+  const ctl=controls(page,androidDom);
   if(await ctl.visible('#password-new,#mode-manual,#kc-totp-secret-key,input[name=firstName],#kc-oauth')||
      await page.getByText(/verify your email|email verification|terms and conditions/i).first().isVisible())
     throw Error('unexpected first use');
   await credentialsStep(page,user,state.password,state,ctl);
 }
 async function issuerStep(page,role,id,enrolled,app,{androidDom=false}={}){
+  if(returningOwners.has(id)){
+    assert(role==='owner'&&!androidDom&&['home','jellyfin','social'].some(host=>app===`https://${host}.p0.home.arpa`));
+    const state=returningOwners.get(id);
+    state.singleLogin=true;
+    return returningStep(page,id.user,state);
+  }
   const ctl=controls(page,androidDom),{visible,click,submit}=ctl;
   if(await credentialsStep(page,id.user,enrolled.password||id.password,enrolled,ctl))return;
   if(await visible('#password-new')){
+    claim(page,'rotate');
     enrolled.password=randomBytes(32).toString('base64url')+'Ab1!';
     await page.locator('#password-new').fill(enrolled.password);await page.locator('#password-confirm').fill(enrolled.password);await submit();
   }else if(await visible('#mode-manual')){
+    claim(page,'manual');
     await click(page.locator('#mode-manual'));
   }else if(await visible('#kc-totp-secret-key')){
+    claim(page,'enroll');
     enrolled.secret=await page.locator('#kc-totp-secret-key').innerText();enrolled.lastCode=totp(enrolled.secret);
     await page.locator('#totp').fill(enrolled.lastCode);
     if(await visible('#userLabel'))await page.locator('#userLabel').fill('Disposable Chromium');
     await submit();
   }else if(await page.getByText(/verify your email|email verification/i).first().isVisible()){
+    claim(page,'verify');
     const link=execFileSync('python3',[path.join(__dirname,'mail.py'),role],{encoding:'utf8',timeout:60000}).trim();
     assert.equal(new URL(link).origin,issuer);await page.goto(link);
   }else if(await page.getByRole('link',{name:/back to application|click here to proceed/i}).first().isVisible()){
+    claim(page,'continue');
     await page.getByRole('link',{name:/back to application|click here to proceed/i}).first().click();
   }else if(await visible('input[name=firstName]')){
+    claim(page,'profile');
     await page.locator('input[name=firstName]').fill(app===files?'Files':'Notify');await page.locator('input[name=lastName]').fill(role);await submit();
   }
 }

@@ -9,6 +9,19 @@ async function run(){
   const port=Number(process.argv[2]);assert.ok(Number.isInteger(port)&&port>0&&port<65536);
   const b=await connectPhoneTab(port);
   const direct=process.argv.includes('--direct');
+  const attempted=new Set();
+  async function advance(p){
+    assert.equal(new URL(p.url()).origin,mas);
+    for(const label of ['Skip','Allow','Continue']){
+      const button=p.getByRole('button',{name:label,exact:true});
+      if(!await button.isVisible())continue;
+      if(attempted.has(label)||!await button.isEnabled())return;
+      assert.equal(new URL(p.url()).origin,mas);
+      attempted.add(label);
+      await button.click({noWaitAfter:true,timeout:10000});
+      return label;
+    }
+  }
   phase='tab-authority';let tabs=[];
   for(let i=0;i<40;i++){
     tabs=b.contexts().flatMap(c=>c.pages()).filter(p=>new URL(p.url()).origin===(direct?mas:issuer));
@@ -28,11 +41,7 @@ async function run(){
         await user.fill(id.user);await password.fill(id.password);assert.equal(new URL(p.url()).origin,mas);
         submitted=true;await password.press('Enter');
       }else if(!await password.isVisible()){
-        const next=p.getByRole('button',{name:/^(Skip|Continue|Allow)$/}).first();
-        if(await next.isVisible()&&await next.isEnabled()){
-          try {await next.click({noWaitAfter:true,timeout:10000});}
-          catch(e){if(!consentPost && e.name!=='TimeoutError')throw e;}
-        }
+        await advance(p);
       }
       await new Promise(r=>setTimeout(r,220));
     }
@@ -49,10 +58,9 @@ async function run(){
       if(await p.locator('#username').isVisible())submitted=true;
       await issuerStep(p,'member-b',id,state,chat);
     }else if(u.origin===mas){
-      phase='tab-consent';const skip=p.getByRole('button',{name:'Skip',exact:true}),go=p.getByRole('button',{name:'Continue',exact:true}),allow=p.getByRole('button',{name:'Allow',exact:true});
-      if(await skip.isVisible())await skip.click();
-      else if(await allow.isVisible()){approved=true;await allow.click();}
-      else if(await go.isVisible()){approved=true;await go.click();}
+      phase='tab-consent';
+      const action=await advance(p);
+      if(action==='Allow'||action==='Continue')approved=true;
     }else if(approved)break;else throw Error('unexpected tab origin');
     await new Promise(r=>setTimeout(r,200));
   }

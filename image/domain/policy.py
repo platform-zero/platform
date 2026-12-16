@@ -10,7 +10,8 @@ EDGE = frozenset('''auth keycloak-auth home jellyfin groupware files office note
     websearch wiki donetick erp firefly firefly-importer'''.split())
 HOSTS = tuple(sorted(f'{name}.{ZONE}' for name in EDGE))
 DIRECT_HOST = 'donetick-native.' + ZONE
-DIRECT_UNITS = frozenset('p0v3-vm-'+name+'.container' for name in ('caddy', 'donetick', 'donetick-actors-init'))
+DIRECT_UNITS = frozenset('p0v3-vm-'+name+'.container' for name in (
+    'caddy', 'donetick', 'donetick-actors-init', 'donetick-db-init', 'postgres-init', 'postgres'))
 PROFILES = ('sso', 'direct')
 
 

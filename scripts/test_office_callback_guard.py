@@ -7,9 +7,7 @@ import logging
 from pathlib import Path
 import types
 import unittest
-import sqlite3
-import tempfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 # Execute source without importing into the resource tree or generating packaged bytecode.
 g=types.ModuleType('office_callback_guard');exec(compile((Path(__file__).parents[1]/'src/main/resources/runtime/office-callback-guard.py').read_text(),'office-callback-guard.py','exec'),g.__dict__)
@@ -99,17 +97,25 @@ class CallbackGuardTest(unittest.TestCase):
             body={**PAYLOAD,'url':url}
             with self.subTest(url=url),self.assertRaises(ValueError):g.validate_callback(token(body),json.dumps(body).encode(),SECRET,1100)
 
-    def test_missing_completion_and_legacy_ledger_fail_closed(self):
-        with tempfile.TemporaryDirectory() as root:
-            path=Path(root)/'ledger.sqlite3'
-            conn=sqlite3.connect(path);conn.execute('CREATE TABLE callbacks(key TEXT PRIMARY KEY,expires INTEGER NOT NULL,state TEXT NOT NULL)');conn.commit();conn.close()
-            ledger=g.CallbackLedger(path)
-            with self.assertRaises(ValueError):ledger.complete('absent')
-            conn=sqlite3.connect(path);conn.execute("INSERT INTO callbacks VALUES ('office-callback:old',1300,'pending')");conn.commit();conn.close()
-            with self.assertRaises(ValueError):ledger.reserve('office-callback-v2:new',1400)
-            conn=sqlite3.connect(path)
-            self.assertEqual(conn.execute('SELECT state FROM callbacks').fetchall(),[('pending',)])
-            conn.close()
+    def test_missing_completion_and_foreign_operations_fail_closed(self):
+        db=MagicMock()
+        db.cursor.return_value.__enter__.return_value.execute.return_value=0
+        with patch.object(g.CallbackLedger,'connect',return_value=db) as connect:
+            with self.assertRaises(ValueError):g.CallbackLedger().complete('office-callback:old')
+            connect.assert_not_called()
+            with self.assertRaises(ValueError):g.CallbackLedger().complete('office-callback-v2:'+'a'*64)
+            db.commit.assert_not_called()
+            db.close.assert_called_once()
+
+    def test_verified_backend_and_fixed_schema(self):
+        driver=MagicMock()
+        with patch.dict('sys.modules',{'pymysql':driver}),patch.dict('os.environ',SEAFILE_MYSQL_DB_PASSWORD='fixture'):
+            g.CallbackLedger().connect()
+        args=driver.connect.call_args.kwargs
+        self.assertEqual((args['host'],args['database'],args['user']),('mariadb','seahub_db','seafile_runtime'))
+        self.assertEqual(args['ssl_ca'],'/run/secrets/mariadb-ca.pem')
+        self.assertTrue(args['ssl_verify_cert'] and args['ssl_verify_identity'])
+        self.assertFalse(args['autocommit'])
 
     def test_uncertain_ledger_ack_and_boolean_native_success_are_not_acknowledged(self):
         class Ledger:
@@ -123,18 +129,21 @@ class CallbackGuardTest(unittest.TestCase):
             self.assertEqual(g.OfficeCallbackGuard(lambda r:Response({'error':0}))(request).status_code,503)
             self.assertEqual(g.OfficeCallbackGuard(lambda r:Response({'error':False}))(request).status_code,502)
 
-    def test_durable_ledger_survives_reopen_and_refuses_missing_or_linked_state(self):
-        with tempfile.TemporaryDirectory() as root:
-            path=Path(root)/'ledger.sqlite3'
-            with self.assertRaises(ValueError):g.CallbackLedger(path).reserve('key',1300)
-            conn=sqlite3.connect(path);conn.execute('CREATE TABLE callbacks(key TEXT PRIMARY KEY,expires INTEGER NOT NULL,state TEXT NOT NULL)');conn.commit();conn.close()
-            self.assertEqual(g.CallbackLedger(path).reserve('key',1300),'new')
-            self.assertEqual(g.CallbackLedger(path).reserve('key',1300),'pending')
-            g.CallbackLedger(path).complete('key')
-            self.assertEqual(g.CallbackLedger(path).reserve('key',1300),'done')
-            self.assertEqual(g.CallbackLedger(path).reserve('uncertain',1300),'new')
-            self.assertEqual(g.CallbackLedger(path).reserve('uncertain',1300),'pending')
-            link=Path(root)/'alias';link.symlink_to(path)
-            with self.assertRaises(ValueError):g.CallbackLedger(link).reserve('key',1300)
+    def test_duplicate_never_grants_another_save_and_uncertain_commits_refuse(self):
+        class IntegrityError(Exception):pass
+        db=MagicMock();cur=db.cursor.return_value.__enter__.return_value
+        key='office-callback-v2:'+'a'*64
+        with patch.dict('sys.modules',{'pymysql.err':types.SimpleNamespace(IntegrityError=IntegrityError)}), \
+             patch.object(g.CallbackLedger,'connect',return_value=db):
+            cur.execute.side_effect=[1,IntegrityError(1062),1,IntegrityError(1062),1,IntegrityError(1452),1]
+            cur.fetchone.side_effect=[('pending',),('done',)]
+            self.assertEqual(g.CallbackLedger().reserve(key,1300),'new')
+            db.commit.assert_called_once()
+            self.assertEqual(g.CallbackLedger().reserve(key,1300),'pending')
+            self.assertEqual(g.CallbackLedger().reserve(key,1300),'done')
+            with self.assertRaises(IntegrityError):g.CallbackLedger().reserve(key,1300)
+            db.commit.assert_called_once()
+            db.commit.side_effect=OSError('commit outcome unknown')
+            with self.assertRaises(OSError):g.CallbackLedger().reserve(key,1300)
 
 if __name__=='__main__':unittest.main()

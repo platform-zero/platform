@@ -6,6 +6,14 @@ import (
 	"testing"
 )
 
+func TestWorkplacePolicy(t *testing.T) {
+	const header = "P0-COMMISSION-WORKPLACE1\n"
+	const policy = header + "owner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=not-accepted\nowner-mail=private-delivery\nworkplace=native-clients-v1\nDisposable browser test site.\n"
+	if !peoplePolicy([]byte(policy)) || peoplePolicy([]byte(header)) || peoplePolicy([]byte(policy+"extra\n")) {
+		t.Fatal("expected only complete disposable workplace policy")
+	}
+}
+
 func TestNativeEndpoint(t *testing.T) {
 	old := "6afa1ab7f6e662c739a45a1d458598d7eb6ab70fc7c0ab45af64864e1503d4b6"
 	current := "3b3c2137b369800528bd8085ff938dc16c7f7e1966c005bdc67e6cfa09a1ba2f"

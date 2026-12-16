@@ -43,7 +43,9 @@ internal object MailRuntime {
         erpRosterCapable: Boolean = false, searchRosterCapable: Boolean = false, financeRosterCapable: Boolean = false,
         choreRosterCapable: Boolean = false, localMailCapable: Boolean = false, financeSsoRoster: Boolean = false, forgeSsoRoster: Boolean = false,
         homeSsoRoster: Boolean = false, mediaSsoRoster: Boolean = false, socialSsoRoster: Boolean = false,
-        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false, fullStack: Boolean = false, laneReview: Boolean = false): String {
+        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false, fullStack: Boolean = false, laneReview: Boolean = false, workplace: Boolean = false): String {
+        require(!workplace || (!laneReview && !fullStack && localMailCapable && !sogoSsoRoster &&
+            forgeSsoRoster && masRosterCapable && searchRosterCapable && boardSsoRoster && mediaSsoRoster && homeSsoRoster && socialSsoRoster))
         require(!laneReview || (forgeSsoRoster && masRosterCapable && !fullStack && !localMailCapable))
         require(!(forgeSsoRoster || homeSsoRoster || mediaSsoRoster || socialSsoRoster || boardSsoRoster || sogoSsoRoster) || ownerMailCapable)
         require(!financeSsoRoster || financeRosterCapable)
@@ -96,15 +98,44 @@ internal object MailRuntime {
                 "backupoperator backupdenied guardoperator guarddenied metricsvisitor searchreader searchexcluded grafanaexcluded seafilewriter officewriter officereader officeoutsider " +
                 "filesphonewriter filesphonereader filesphoneoutsider qbtoperator qbtdenied").split(' ') +
                 listOf("chatphone", "callweb", "callphone").flatMap { case -> listOf("membera", "memberb", "nonmember").map { case + it } }
-            val refused = if (laneReview) {
+            val refused = if (workplace) {
+                val ids = ("mailbox sender alice bob outsider boardeditor boardexcluded boardoutsider boardviewer " +
+                    "elementmembera elementmemberb elementnonmember fjcollab fjexcluded fjowner fjvisitor " +
+                    "membera memberb nonmember fileoutsider filereader searchexcluded searchreader hubalice hubbob huboutsider " +
+                    "homeexcluded homeresident mediaexcluded mediaviewer mediavisitor socialexcluded socialreader socialvisitor").split(' ')
+                "set(users) != {${ids.joinToString(", ") { "'$it'" }}} or len(set(users.values())) != len(users)"
+            } else if (laneReview) {
                 "set(users) != {'mailbox', 'sender', 'elementmembera', 'elementmemberb', 'elementnonmember', " +
                     "'fjowner', 'fjcollab', 'fjvisitor', 'fjexcluded'} or len(set(users.values())) != len(users)"
             } else if (fullStack) {
                 require(ownerMailCapable && sogoSsoRoster && !localMailCapable)
                 "set(users) != {${fullIds.joinToString(", ") { "'$it'" }}} or len(set(users.values())) != len(users)"
             } else "users != {} and (set(users) not in [${allowed.joinToString(", ")}] or len(set(users.values())) != len(users))"
-            return before + start + "    if $refused:\n" +
-                "        raise RuntimeError('Unexpected private mail principals')\n" + hashing.replace(historical, "") + end + after
+            val guard = if (fullStack) """
+                profile = os.environ.get('P0_MAIL_PROFILE')
+                if profile == 'operator-private-drafts-v1':
+                    expected = {'mailbox', 'sender', 'groupoperator'}
+                    if type(users) is not dict or frozenset(users) != expected or len(set(users.values())) != len(users):
+                        raise RuntimeError('Unexpected operator mail principals')
+                    matches = [s['arguments']['create'] for s in json.loads(seed) if s['method'] == 'x:Account/set']
+                    if len(matches) != 1 or set(matches[0]) != expected:
+                        raise RuntimeError('Unexpected operator mail account recipe')
+                    accounts = matches[0]
+                    permissions = {k: a['permissions']['enabledPermissions'] for k,a in accounts.items()}
+                    if (len({a['name'] for a in accounts.values()}) != 3 or accounts['sender']['name'] != 'p0verify' or
+                            accounts['groupoperator']['name'] != 'groupoperator' or any(a['roles'] != {'@type': 'User'} or
+                            a['domainId'] != '#domain' or a['permissions']['@type'] != 'Replace' or
+                            a['credentials'] != {'0': {'@type': 'Password', 'secret': '@password:'+k}}
+                            for k,a in accounts.items()) or permissions['sender'] != {'authenticate':True,'emailSend':True} or
+                            permissions['mailbox'] != dict.fromkeys(('authenticate','emailReceive','imapAuthenticate',
+                                'imapCapability','imapExamine','imapSearch','imapFetch'), True) or
+                            {'emailSend','emailReceive'} & permissions['groupoperator'].keys()):
+                        raise RuntimeError('Operator verification and draft mail are not isolated')
+                elif profile is not None or $refused:
+                    raise RuntimeError('Unexpected private mail principals')
+            """.trimIndent().prependIndent("    ") + "\n" else
+                "    if $refused:\n        raise RuntimeError('Unexpected private mail principals')\n"
+            return before + start + guard + hashing.replace(historical, "") + end + after
         }
         return before + "    if json.loads((configuration / 'users.json').read_text()) != {}:\n" +
             "        raise RuntimeError('Site mail initializer requires an empty account directory')\n" +

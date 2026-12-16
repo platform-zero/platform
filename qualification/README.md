@@ -1,5 +1,7 @@
 # Qualification
 
+[Same-host cold integrity](integrity/README.md) covers disposable paired storage, isolated return, interrupted migration and rollback. It is separate from application scores, release qualification and production deployment.
+
 Seafile has a [browser-only Playwright journey](journeys/seafile/README.md) and a [paired Playwright / stock SeaDroid journey](journeys/seafile/ANDROID.md). Both run against freshly commissioned scoped VMs, independently of the native manifest. Neither approves a release. See the [service outline](docs/user-journey-suite-outline.md) and [pilot plan](docs/seafile-pilot-plan.md) for scope.
 
 Use the [DRY journey registry](journey_core/README.md) to plan scoped, integrated or diagnostic cases offline. The [DoneTick / Prometheus Web pilot](journey_poc/README.md) runs two reads after one disposable setup. Live execution is disabled. The [DRY journey audit](docs/dry-journey-audit.md) records the original assessment; the [rollout plan](docs/dry-journey-rollout.md) explains the coverage and focused-check policy.

@@ -2,6 +2,10 @@
 
 This is the recurring chore journey, not a Debian release or deployment approval. The [original CHORE1 results](README.md) used a different stack. The two generated selections never enable each other's entrance.
 
+## Fresh PostgreSQL builds
+
+For a new Debian installation the [direct selection](stack-direct.json) has two application roots. The compiler adds PostgreSQL, its initializer and a dedicated `donetick-db-init` job. Only the three native accounts are enrolled. The SSO variant uses the same storage policy with a different application binary and a separate issuer path. See [database bindings](../../../image/databases.md). The receipts below predate PostgreSQL and are not acceptance for a new build.
+
 ## Direct browser receipts
 
 [Direct selection](stack-direct.json): DoneTick r3 and Caddy r3 only. The auth plan grants `donetick-native` and no other route. `CHORENATIVE1` enrolls three independent native accounts in separate circles, without issuer users or mailboxes. The clean browser can resolve only `donetick-native.p0.home.arpa` and verifies that fresh site's edge CA. The API enables neither public signup nor circle membership by default.
@@ -34,13 +38,26 @@ PATH="/usr/sbin:$PATH" ANDROID_HOME="$sdk" python3 -B qualification/journeys/don
 ```
 
 For the [Datamancy direct image](../../../image/domain/README.md#separate-donetick-direct-image),
-add `--datamancy-direct`. The fixture supplies the installed one-name public leaf through the guest's
-restricted runtime channel. It does not publish that fixture or use public DNS; its receipt is labeled
-`private-forward-stock-direct`, not Internet ingress evidence.
+add `--datamancy-direct --direct-crl "$direct_der_crl"`. This requires an independently reviewed, allowlisted,
+read-only image and the current signed CRL for the **direct** certificate, not the SSO certificate.
+The fixture checks the application database before handoff, supplies the installed one-name leaf through
+the guest's restricted runtime channel, and checks the clean stopped filesystem for SQLite signatures.
+It does not publish that fixture or use public DNS; the receipt is `private-forward-stock-direct`, not Internet ingress evidence.
 
 One invocation provisions two independent sites with distinct guest-issued UUIDs and two clean devices. Each stock phone must save and reopen the intended server, sign in as `taskdoer`, open the unique assignment and select **Mark as done** once. Web must confirm exactly one attributed completion, a one-day advance, and both visitor denials. Only after the second clean exit does the driver emit `stockSites` with both receipts. An offline driver test or a pre-cutover refusal is not a stock pass. The earlier `.home.arpa` run refused before launching either client and has no scored stock action.
 
-### Datamancy native direct pair
+### Datamancy native direct pair — PostgreSQL
+
+On 15 December 2026 the publisher-signed 1.2.0 (22) app passed on two fresh sites in one invocation, image `46335f33b56b892e004ec88fadca7b39724d2d3d14d6dff704cc6875cadf185b`. The guest served `donetick-native.datamancy.net` on the private forward with the managed one-name leaf and a checked direct CRL. The PostgreSQL role, table and TLS checks preceded each handoff. The independent browser saw exactly one completion by `taskdoer` and the due date advance from 15 to 16 December at 12:59:59 UTC. Both visitor checks returned 404 on both sites.
+
+| Fresh site UUID | Phone action | Stopped site |
+|---|---|---|
+| `d93ce320-fb6a-4084-8a5c-f63f721f2eaa` | Water basil `f7ee4a0edf` | Clean ext4, 0 SQLite signatures in 1,248 application-volume files ≥100 bytes |
+| `3f016e2f-5e8b-423e-8cda-f5f3114ea030` | Water basil `4245d41436` | Clean ext4, 0 SQLite signatures in 1,248 application-volume files ≥100 bytes |
+
+Both guests stopped cleanly with no recorded swap or OOM kill. This is `private-forward-stock-direct` evidence only. It does not qualify DoneTick SSO, Internet access or an existing installation.
+
+### Historical direct pair before PostgreSQL
 
 Stock publisher APK 1.2.0 (22) passed on two fresh sites, serially, from `2dc321e0467fbe0848f095a9ac2a541053b5af7bf1e8b220cef1acc7445213e1`. Both used `https://donetick-native.datamancy.net` with its managed production-trusted leaf, without installing a test CA. The phone saved and reopened the site setting, signed in as the native assignee, and completed its unique task. A separate owner browser observed one attributed completion and the due date change from 2026-12-13 12:59:59 UTC to 2026-12-14 12:59:59 UTC. Both visitor checks returned 404 on each site.
 

@@ -25,4 +25,4 @@ if __name__=='__main__':
     except Exception:
         raise SystemExit('no current model lease') from None
     env={k:v for k,v in os.environ.items() if not k.startswith('AWS_')}
-    os.execve('/usr/local/bin/pi',['pi','--provider','amazon-bedrock',*sys.argv[1:]],{**env,**settings})
+    os.execve('/usr/local/bin/pi',['pi','-e','/opt/p0/workplace.ts','--provider','amazon-bedrock',*sys.argv[1:]],{**env,**settings})

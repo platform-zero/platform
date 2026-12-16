@@ -3,7 +3,10 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from contextlib import nullcontext
+from unittest.mock import Mock, patch
+
+from failure_steps import client_step, step_exit
 
 ROOT=Path(__file__).resolve().parents[1]/'journeys'
 sys.path.insert(0,str(ROOT.parent/'journey_core'))
@@ -25,7 +28,9 @@ class Phone:
         self.trees=iter(trees);self.calls=[]
 
     def nodes(self):
-        return next(self.trees,[widget('com.android.systemui','')])
+        tree=next(self.trees,[widget('com.android.systemui','')])
+        if isinstance(tree,Exception):raise tree
+        return tree
 
     def shell(self,*args):
         self.calls.append(args)
@@ -72,14 +77,77 @@ class Welcome(unittest.TestCase):
             return dict(widget(client.PKG,text),bounds=f'[0,{top}][80,{top+40}]',**attrs)
         menu=item('Sidebar toggle',10)
         dashboard=[item('House controls',110),item('Hall switch',200),item('Porch lamp',300)]
-        off=item('',200,checkable='true',checked='false')
-        on=item('',300,checkable='true',checked='true')
-        d=Phone([[menu,*dashboard,off],[item('Web house controls',40),item('Phone house controls',90)],
-                 [*dashboard,off],[*dashboard,on],[*dashboard,on]])
+        off=[*dashboard,*(item('',y,checkable='true',checked='false') for y in (200,300))]
+        on=[*dashboard,*(item('',y,checkable='true',checked='true') for y in (200,300))]
+        moving=[*off[:-2],dict(off[-2],bounds='[0,201][80,239]'),off[-1]]
+        missing=RuntimeError('Android accessibility tree unavailable')
+        d=Phone([[menu,*off],[item('Web house controls',40),item('Phone house controls',90)],
+                 moving,off,missing,off,off,[*off[:-1],on[-1]],missing,on,missing,on])
+        stages=[]
         with patch.object(client.time,'sleep'):
-            client.trigger(d,'phone-controls','Phone house controls')
+            client.trigger(d,'phone-controls','Phone house controls',mark=stages.append)
+        self.assertEqual(stages[-3:],['phone-trigger','phone-transition','phone-resume'])
+        self.assertIsNone(next(d.trees,None))
         self.assertEqual([args for args in d.calls if args[:2]==('input','tap')],
                          [('input','tap',40,30),('input','tap',40,110),('input','tap',40,220)])
+
+    def test_missing_transition_or_uncertain_tap_never_replays_the_switch(self):
+        def row(text,top):
+            label=dict(widget(client.PKG,text),bounds=f'[0,{top}][100,{top+40}]')
+            return [label,dict(label,text='',checkable='true',checked='false')]
+        off=[widget(client.PKG,'House controls'),*row('Hall switch',200),*row('Porch lamp',300)]
+        on=[dict(n,checked='true') for n in off]
+        menu=[widget(client.PKG,'Sidebar toggle')]
+        dashboard=[widget(client.PKG,'Phone house controls')]
+        for failure in ('phone-trigger','phone-transition','phone-resume'):
+            elements=[menu,dashboard,off,off]
+            if failure=='phone-resume':elements.append(on)
+            d=Phone([*elements,[dict(n,package='other') for n in on],on[:-1]])
+            original=d.shell
+            def shell(*args):
+                result=original(*args)
+                if args==('input','tap',50,220) and failure=='phone-trigger':raise RuntimeError('no adb receipt')
+                return result
+            d.shell=shell
+            stages=[];uncertain=Mock()
+            with self.subTest(failure=failure),patch.object(client.time,'sleep'), \
+                 patch.object(client.time,'monotonic',side_effect=range(0,200,3)),self.assertRaises(RuntimeError):
+                client.trigger(d,'phone-controls','Phone house controls',mark=stages.append,uncertain=uncertain)
+            self.assertEqual(d.calls.count(('input','tap',50,220)),1)
+            uncertain.assert_called_once_with();self.assertEqual(stages[-1],failure)
+        case=('homeassistant','stock-android')
+        for step in ('phone-trigger','phone-transition','phone-resume','phone-recorded','dashboard-controls'):
+            code=step_exit(case,step);self.assertIn(code,range(40,72));self.assertEqual(client_step(case,code),step)
+
+    def test_sso_lost_phone_response_requests_only_readback_and_never_passes(self):
+        def failed_trigger(*_,uncertain,**kwargs):
+            uncertain()
+            raise RuntimeError('uncertain switch')
+        for result,expected in [('RECORDED transition\n','phone-recorded'),('','dashboard-navigation')]:
+            stages=[];phone=Mock();proc=Mock(returncode=0)
+            proc.stdout.readline.return_value='READY resident\n';proc.communicate.return_value=(result,None)
+            with patch.object(client.sp,'Popen',return_value=proc),patch.object(client.select,'select',return_value=([1],[],[])), \
+                 patch.object(client,'onboard'),patch.object(client,'check_resident'),patch.object(client,'stop'), \
+                 patch.object(client,'device',return_value=nullcontext(phone)),patch.object(client,'trigger',side_effect=failed_trigger) as trigger, \
+                 self.assertRaisesRegex(RuntimeError,'uncertain switch'):
+                client.paired({'PW_HA_MODE':'sso','PW_CASE_ROSTER':'home-phone'},None,None,mark=stages.append)
+            trigger.assert_called_once();phone.review.assert_not_called()
+            proc.communicate.assert_called_once_with('phone-uncertain\n',timeout=75)
+            self.assertEqual(stages[-1],expected)
+
+    def test_ambiguous_or_unsettled_rows_never_authorize_a_switch(self):
+        def row(text,top):
+            label=dict(widget(client.PKG,text),bounds=f'[0,{top}][100,{top+40}]')
+            return [label,dict(label,text='',checkable='true',checked='false')]
+        off=[widget(client.PKG,'House controls'),*row('Hall switch',200),*row('Porch lamp',300)]
+        for extra in ([off[-1]],[off[1]],[off[2]]):self.assertIsNone(client.controls(off+extra))
+        d=Phone([[widget(client.PKG,'Sidebar toggle')],[widget(client.PKG,'Phone house controls')],
+                 off,[*off[:-1],dict(off[-1],checked='true')],off,[*off,off[2]]])
+        uncertain=Mock()
+        with patch.object(client.time,'sleep'),patch.object(client.time,'monotonic',side_effect=range(0,200,3)), \
+             self.assertRaisesRegex(RuntimeError,'settled unchecked'):
+            client.trigger(d,'phone-controls','Phone house controls',uncertain=uncertain)
+        self.assertEqual(len(d.calls),2);uncertain.assert_not_called()
 
     def test_profile_does_not_accept_wrong_member_or_foreign_ui_or_tap_signout(self):
         for pkg,title,issue in [(client.PKG,'House observer','profile-unconfirmed-member'),

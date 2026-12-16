@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import runpy
 import tarfile
 
 BASE = 'docker.io/library/python@sha256:1284ed9f6807edb3fb05db99bce501971395b964ea445bc6d19d4eb5712ffeb6'
@@ -51,7 +52,7 @@ def catalog():
     return encode(sorted(feeds, key=lambda row: row['account']))
 
 
-def build(base, out):
+def build(base, wheel, out):
     def blob(expected):
         key = expected['digest'].removeprefix('sha256:')
         data = (base / 'blobs/sha256' / key).read_bytes()
@@ -72,6 +73,8 @@ def build(base, out):
     with tarfile.open(fileobj=payload, mode='w', format=tarfile.USTAR_FORMAT) as tar:
         add(tar, 'usr/local/libexec/p0-rss/publisher.py', (HERE / 'publisher.py').read_bytes())
         add(tar, 'usr/local/libexec/p0-rss/feeds.json', catalog())
+        driver = runpy.run_path(str(HERE.parents[1] / 'postgres-clients/driver.py'))
+        driver['install']('mastodon-rss-publisher', wheel, tar, add)
     raw = payload.getvalue()
     layer = gzip.compress(raw, compresslevel=9, mtime=0)
     config['rootfs']['diff_ids'].append('sha256:' + digest(raw))
@@ -110,6 +113,7 @@ def build(base, out):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('base_layout', type=Path)
+    parser.add_argument('wheel', type=Path)
     parser.add_argument('new_archive', type=Path)
     args = parser.parse_args()
-    build(args.base_layout, args.new_archive)
+    build(args.base_layout, args.wheel, args.new_archive)

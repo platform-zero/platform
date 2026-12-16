@@ -26,7 +26,7 @@ def lane_bindings(access):
     return bindings
 
 
-def exercise(access, env):
+def exercise(access, env, *, integrated=False):
     from review import collect
     from principals import initialize,provision,lookup
     root=Path.cwd()
@@ -37,7 +37,7 @@ def exercise(access, env):
               ('research','show'),('research','show'),('research','show')]
     # Setup is the only phase allowed to create a registry or a board account.
     registry=root/'bindings'
-    initialize(registry)
+    if not integrated: initialize(registry)
     origin='https://planka.p0.home.arpa'
     host,client=socket.socketpair()
     with host,client:
@@ -78,6 +78,6 @@ def exercise(access, env):
         finally:
             if proc.poll() is None:
                 proc.kill();proc.wait()
-    collect(site,('planka','lane'),0,env['PW_SITE'])
+    collect(site,('planka','lane'),int(integrated),env['PW_SITE'])
     if not site.review_image: raise RuntimeError('missing independent viewer screenshot')
     print(site.review_image,flush=True)

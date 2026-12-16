@@ -63,6 +63,35 @@ class Recovery(unittest.TestCase):
             tr.provision_recovery(self.store,run,site)
         self.assertFalse(key.exists())
 
+    def test_lost_ack_cannot_adopt_a_substituted_key(self):
+        run, _, site = self.site('lost')
+        write = tr.private_file
+        def lost(path, data):
+            if path.name == 'recovery-binding.json':
+                raise OSError('injected acknowledgment failure')
+            write(path, data)
+        with patch.object(tr, 'private_file', side_effect=lost), self.assertRaises(OSError):
+            tr.provision_recovery(self.store,run,site)
+        other, _, foreign = self.site('other')
+        tr.provision_recovery(self.store,other,foreign)
+        (self.store/foreign/'identity.agekey').replace(self.store/site/'identity.agekey')
+        with self.assertRaisesRegex(tr.TransportError,'original recovery binding changed'):
+            tr.provision_recovery(self.store,run,site)
+        (self.store/site/'recipient.json').unlink()
+        with self.assertRaises(FileNotFoundError):
+            tr.provision_recovery(self.store,run,site)
+        self.assertFalse((run/'recovery-binding.json').exists())
+
+    def test_missing_intent_does_not_create_a_new_claim(self):
+        run, _, site = self.site('site')
+        tr.provision_recovery(self.store,run,site)
+        (run/'recovery-intent.json').unlink()
+        empty = self.directory('empty-store')
+        with self.assertRaisesRegex(tr.TransportError,'without original intent'):
+            tr.provision_recovery(empty,run,site)
+        self.assertFalse(list(empty.iterdir()))
+        self.assertFalse((run/'recovery-intent.json').exists())
+
     def test_interrupted_unpublished_identity_never_regenerates(self):
         run, _, site = self.site('interrupted')
         def lose(argv, *args, **kwargs):
@@ -117,15 +146,18 @@ class Recovery(unittest.TestCase):
         run.rename(self.root/'offline-original')
         self.assertFalse(run.exists())
         with self.assertRaises(OSError):
-            tr.restore_site_archive(self.store,bound,archive,target,30)
+            tr.restore_site_archive(self.store,bound,archive,target,30,expected_source=expected)
         self.assertFalse(target.exists())
         offline.rename(self.store)
         other,_,foreign = self.site('wrong')
         wrong = tr.provision_recovery(self.store,other,foreign)
         with self.assertRaisesRegex(tr.TransportError,'authenticated no-clobber'):
-            tr.restore_site_archive(self.store,wrong,archive,target,30)
+            tr.restore_site_archive(self.store,wrong,archive,target,30,expected_source=expected)
         self.assertFalse(target.exists())
-        tr.restore_site_archive(self.store,bound,archive,target,30)
+        with self.assertRaisesRegex(tr.TransportError,'authenticated no-clobber'):
+            tr.restore_site_archive(self.store,bound,archive,target,30,expected_source='0'*64)
+        self.assertFalse(target.exists())
+        tr.restore_site_archive(self.store,bound,archive,target,30,expected_source=expected)
         self.assertEqual(tr.digest(target),expected)
         self.assertEqual(tr.site_disk_uuid(target),site)
         tr.fsck(target)

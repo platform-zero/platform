@@ -64,4 +64,4 @@ async function finish({page:p,account}){
     const go=p.getByRole('button',{name:'Continue',exact:true});if(origin===chat&&await go.isVisible())await go.click();await p.waitForTimeout(200);
   }throw Error('signed-out Element did not require a fresh issuer login');
 }
-module.exports={returning,finish};
+module.exports={returning,finish,who};

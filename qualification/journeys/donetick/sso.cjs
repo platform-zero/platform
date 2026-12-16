@@ -43,25 +43,48 @@ async function actor(browser,role,at=()=>{}){
   const p=await c.newPage();p.setDefaultTimeout(20000);let gateReturn=false;
   p.on('response',r=>{const u=new URL(r.url());if(u.origin===gate&&u.pathname==='/oauth2/callback'&&[302,303].includes(r.status()))gateReturn=true;});
   at('owner warm exchange');
-  await p.goto(app+'/login');assert.equal(await enter(p,role),id);assert(gateReturn);
-  // The callback's API responses may arrive before the browser commits its
-  // authenticated application document. Anchor the single denial probe there.
-  at('owner post-auth document');
+  await p.goto(app+'/login');
+  // Test the password entrance where a user would actually encounter it:
+  // after the gateway has admitted the owner, before any DoneTick session.
+  await p.getByRole('button',{name:/site account/i}).waitFor({state:'visible'});
+  assert(gateReturn);
+  at('password denial');
+  await passwordDenial(p,at);
+  at('owner warm exchange');
+  assert.equal(await enter(p,role),id);
   await p.waitForURL(u=>u.origin===app && !['/login','/auth/oauth2'].includes(u.pathname),
     {waitUntil:'domcontentloaded',timeout:15000});
-  at('password denial');
-  // The pinned UI still paints a password form. Prove the serving backend
-  // rejects the password endpoint, not merely that the test didn't use it.
-  let status;
+  ownerSession={account,id};return p;
+}
+async function passwordDenial(p,at){
+  const url=new URL(p.url());
+  assert.equal(url.origin,app);assert.equal(url.pathname,'/login');
+  const names=(await p.context().cookies(app)).map(cookie=>cookie.name);
+  assert(names.includes('_p0v3_edge')&&!names.includes('refresh_token'));
+  // One empty request. Only the pinned application refusal counts, not a
+  // gateway denial, throttling or a replaced document. Never export the body.
+  let result;
   try {
-    status=await p.evaluate(async()=> (await fetch('/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:'{}',redirect:'manual',signal:AbortSignal.timeout(10000)})).status);
+    result=await p.evaluate(async expected=>{
+      if(location.origin!==expected || location.pathname!=='/login')throw Error('login document replaced');
+      const response=await fetch('/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:'{}',redirect:'manual',signal:AbortSignal.timeout(10000)});
+      const status=response.status;
+      if(status!==403)return {status,native:false};
+      const body=await response.json().catch(()=>null);
+      return {status,native:body?.error==='Password authentication is disabled on this instance. Please sign in with SSO.'};
+    },app);
   } catch(e) {
-    at(/execution context was destroyed|cannot find context/i.test(e.message)?'password denial page replaced':'password denial request failed');
-    throw e;
+    at(/execution context was destroyed|cannot find context|login document replaced/i.test(e.message)?'password denial page replaced':'password denial request failed');
+    throw Error('native password refusal not observed');
   }
-  if(status!==403)at(status===0?'password denial redirected':'password denial other response');
-  assert.equal(status,403);ownerSession={account,id};return p;
+  if(!result.native){
+    const {status}=result;
+    at(status===0?'password denial redirected':status===403?'password denial foreign':
+      status===429?'password denial throttled':status===502?'password denial bad gateway':
+      status>=500?'password denial server error':'password denial other response');
+    throw Error('native password refusal not verified');
+  }
 }
 async function finish(owner){
   const {account,id}=ownerSession,c=owner.context();
@@ -75,4 +98,4 @@ async function finish(owner){
   await owner.goto(app+'/');await owner.locator('#username').waitFor();assert.equal(new URL(owner.url()).origin,auth);
   return {issuerSubject:account.subject,applicationUser:id,warmCallback:true,passwordRefused:403,reprompt:true};
 }
-module.exports={actor,finish};
+module.exports={actor,finish,passwordDenial};

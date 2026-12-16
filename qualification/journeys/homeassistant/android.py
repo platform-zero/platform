@@ -155,15 +155,13 @@ def check_resident(d, title='House resident', *, mark=lambda _:None):
                 tap(d,menu);sidebar=True
             elif not linked and not selected and time.monotonic()-started>=10:
                 # One supported navigation fallback, only from a known dashboard.
-                mark('profile-navigation')
+                mark('profile-dashboard-retained')
                 status=d.shell('am','start','-W','-a','android.intent.action.VIEW','-d','homeassistant://navigate/profile','-p',PKG)
                 if not re.search(rb'(?m)^Status: ok\r?$',status):
                     raise RuntimeError('Companion profile navigation refused')
-                linked=True;mark('member-profile')
+                linked=True
         elif labelled(nodes,'Unable to connect','Error','Retry','Could not connect') is not None:
             issue='profile-connection-error'
-        elif any(n.get('class')=='android.webkit.WebView' for n in nodes):
-            issue='profile-webview'
         else:
             issue='profile-other-view'
         time.sleep(.3)
@@ -171,53 +169,78 @@ def check_resident(d, title='House resident', *, mark=lambda _:None):
     raise RuntimeError('commissioned resident profile not visible in Companion')
 
 
-def trigger(d, dashboard_path='house-controls', dashboard_title='House controls', *, mark=lambda _:None):
+def controls(nodes):
+    """Both rows must have one distinct, visible switch in the Companion card."""
+    if labelled(nodes,'House controls') is None:return None
+    rows=[]
+    for name in ('Hall switch','Porch lamp'):
+        labels_=[n for n in nodes if labelled([n],name) is not None]
+        if len(labels_)!=1:return None
+        _,top,_,bottom=bounds(labels_[0])
+        switches=[s for s in nodes if s.get('checkable')=='true' and s.get('enabled')=='true'
+                  and top<=(bounds(s)[1]+bounds(s)[3])//2<=bottom]
+        if len(switches)!=1:return None
+        switch=switches[0]
+        left,y,right,b=bounds(switch)
+        if not (0<=left<right<=720 and 0<=y<b<=1280):return None
+        rows.append(switch)
+    if bounds(rows[0])[3]>bounds(rows[1])[1]:return None
+    return rows
+
+
+def trigger(d, dashboard_path='house-controls', dashboard_title='House controls', *, mark=lambda _:None,
+            uncertain=lambda:None):
     # Choose the exact dashboard: the Web and phone fixtures deliberately
     # share their row labels. Never tap a switch on the default Overview.
     start=time.monotonic(); end=start+60
-    opened_sidebar=selected_dashboard=linked=False; nodes=[]; row=[]
+    opened_sidebar=selected_dashboard=linked=False; previous=None
+    def foreground():
+        try:return [n for n in d.nodes() if n.get('package')==PKG]
+        except RuntimeError as err:
+            if str(err)!='Android accessibility tree unavailable':raise
+            return []
     while time.monotonic()<end:
-        nodes=[n for n in d.nodes() if n.get('package')==PKG]
-        n=labelled(nodes,'Hall switch');lamp=labelled(nodes,'Porch lamp')
-        if (selected_dashboard or linked) and labelled(nodes,'House controls') is not None and n is not None and lamp is not None:
-            _,y,_,b=bounds(n); row=[s for s in nodes if s.get('checkable')=='true' and y<=(bounds(s)[1]+bounds(s)[3])//2<=b]
-            if len(row)==1 and row[0].get('checked')=='false':
-                mark('phone-trigger');tap(d,row[0]);break
-        elif not selected_dashboard and not linked:
+        nodes=foreground()
+        if selected_dashboard or linked:
+            # While the drawer is closing the right control can already be in
+            # the tree with transient coordinates. Require two settled reads.
+            rows=controls(nodes)
+            if rows and all(s.get('checked')=='false' for s in rows):
+                current=tuple(map(bounds,rows))
+                if current==previous:break
+                previous=current
+            else:previous=None
+        else:
             dashboard=labelled(nodes,dashboard_title) if opened_sidebar else None
             menu=sidebar_button(nodes)
             if dashboard is not None:
                 mark('dashboard-controls');tap(d,dashboard);selected_dashboard=True
             elif menu is not None and not opened_sidebar:
-                mark('dashboard-sidebar');tap(d,menu);opened_sidebar=True
+                mark('dashboard-navigation');tap(d,menu);opened_sidebar=True
             elif time.monotonic()-start>=10 and labelled(nodes,'Log out','Overview','Phone house controls','Web house controls') is not None:
                 mark('dashboard-navigation')
                 d.shell('am','start','-a','android.intent.action.VIEW','-d','homeassistant://navigate/'+dashboard_path+'/hall','-p',PKG)
                 linked=True
         time.sleep(.3)
     else:
-        visible=('Hall switch','Porch lamp','House controls','Sidebar toggle','Open sidebar','Open menu','Overview','Log out')
-        print('Companion dashboard observation:',{
-            'controls':[s for s in visible if labelled(nodes,s) is not None],
-            'hallRowControls':len(row),'openedSidebar':opened_sidebar,'selectedDashboard':selected_dashboard,
-        },flush=True)
-        raise RuntimeError('unchecked hall control not visible in Companion')
-    def lamp_on():
-        nodes=d.nodes();n=labelled(nodes,'Porch lamp')
-        if n is None:return False
-        _,y,_,b=bounds(n)
-        return any(s.get('checked')=='true' and y<=(bounds(s)[1]+bounds(s)[3])//2<=b for s in nodes)
-
-    # Let the stock WebView observe the state update before backgrounding it;
-    # the only action is the single tap above. Independent recorder readback follows.
-    for stage in ('before backgrounding','after Companion resumed'):
-        end=time.monotonic()+30
-        while time.monotonic()<end:
-            if lamp_on():break
-            time.sleep(.3)
-        else:raise RuntimeError('automated result not shown '+stage)
-        if stage=='before backgrounding':
-            d.shell('input','keyevent',3);launch(d)
+        raise RuntimeError('settled unchecked controls not visible in Companion')
+    mark('phone-trigger')
+    try:
+        tap(d,rows[0])  # The only switch action. Even a lost adb receipt is final.
+        for stage in ('phone-transition','phone-resume'):
+            mark(stage)
+            if stage=='phone-resume':
+                d.shell('input','keyevent',3);launch(d)
+            end=time.monotonic()+30
+            while time.monotonic()<end:
+                current=controls(foreground())
+                if current and all(s.get('checked')=='true' for s in current):break
+                time.sleep(.3)
+            else:raise RuntimeError('automated result not shown: '+stage)
+    except (RuntimeError,sp.TimeoutExpired):
+        # A recorded write can diagnose a UI failure, never turn it into a pass.
+        uncertain()
+        raise
 
 
 def paired(env,scratch,apk,*,mark=lambda _:None):
@@ -231,6 +254,12 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
     def approve(code):
         # This is the visible pairing challenge, not an OIDC/HA authorization code.
         proc.stdin.write('pair '+code+'\n');proc.stdin.flush();expect('CONFIRMED device')
+    def uncertain():
+        if not sso:return
+        try:
+            out,_=proc.communicate('phone-uncertain\n',timeout=75)
+            if proc.returncode==0 and out=='RECORDED transition\n':mark('phone-recorded')
+        except (OSError,sp.TimeoutExpired):pass
     try:
         expect('READY resident')
         member=None
@@ -239,11 +268,10 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
         mark('emulator-start')
         with device(env,scratch,apk,'homeassistant-sso' if sso else 'homeassistant') as d:
             onboard(d,member,approve if sso else None,mark=mark);del member
-            mark('member-profile')
             if sso: check_resident(d,'House phone resident' if separate else 'House resident',mark=mark)
             mark('dashboard-navigation')
-            if separate: trigger(d,'phone-controls','Phone house controls',mark=mark)
-            else: trigger(d,mark=mark)
+            if separate: trigger(d,'phone-controls','Phone house controls',mark=mark,uncertain=uncertain)
+            else: trigger(d,mark=mark,uncertain=uncertain)
             d.review(PKG)
             mark('browser-readback');out,_=proc.communicate('phone-toggled\n',timeout=75)
             if proc.returncode or json.loads(out).get('journey')!='homeassistant-companion-to-web-history':

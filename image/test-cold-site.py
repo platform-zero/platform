@@ -87,6 +87,55 @@ class ColdSiteTest(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), changed)
         self.assertEqual(self.raw.read_bytes(), changed)
 
+    def test_authenticated_old_snapshot_and_wrong_site_refused_before_link(self):
+        self.backup()
+        site = subprocess.check_output(['blkid', '-p', '-s', 'UUID', '-o', 'value', self.raw], text=True).strip()
+        old = hashlib.sha256(self.raw.read_bytes()).hexdigest()
+        with self.raw.open('r+b') as disk:
+            disk.write(b'different stopped cut with the same filesystem UUID')
+        newer = hashlib.sha256(self.raw.read_bytes()).hexdigest()
+        self.assertNotEqual(old, newer)
+        before = set(self.root.iterdir())
+        def restore(pin, expected_site, **kwargs):
+            self.call('restore', self.archive, self.identity, self.target, '--expected-source-sha256', pin,
+                      '--expected-site-uuid', expected_site, **kwargs)
+        for pin, expected_site, error in ((old[:-1], site, 'invalid stopped-source digest'),
+                (newer, site, 'differs from the pinned cut'), (old, '00000000-0000-0000-0000-000000000000', 'UUID differs')):
+            restore(pin, expected_site, error=error)
+            self.assertEqual(set(self.root.iterdir()), before)
+        restore(old, site)
+        self.assertEqual(hashlib.sha256(self.target.read_bytes()).hexdigest(), old)
+
+    def test_compressed_sparse_restore_binds_cut_site_size_and_both_exit_codes(self):
+        size = 32 * 1024**2
+        with self.raw.open('r+b') as disk:
+            disk.truncate(size)
+            disk.seek(-1, os.SEEK_END)
+            disk.write(b'!')
+        pin = hashlib.sha256(self.raw.read_bytes()).hexdigest()
+        site = subprocess.check_output(['blkid','-p','-s','UUID','-o','value',self.raw], text=True).strip()
+        backup = ('backup', self.raw, self.recipient, self.archive, '--zstd')
+        self.call(*backup, error='requires a stopped-source digest')
+        self.call(*backup, '--expected-source-sha256', pin)
+        self.assertLess(self.archive.stat().st_size, size//2)
+        def restore(length, **kw):
+            return self.call('restore', self.archive, self.identity, self.target, '--zstd-size', length,
+                             '--expected-source-sha256', pin, '--expected-site-uuid', site, **kw)
+        self.call('restore', self.archive, self.identity, self.target, '--zstd-size', size, error='requires a stopped-source')
+        restore(-1, error='expected original logical size')
+        restore(size-1, error='pipeline failed')
+        restore(size+1, error='logical size differs')
+        self.assertFalse(self.target.exists())
+        data = self.archive.read_bytes()
+        self.archive.write_bytes(data[:-1])
+        restore(size, error='pipeline failed')
+        self.assertFalse(self.target.exists())
+        self.archive.write_bytes(data)
+        restore(size)
+        self.assertEqual(self.target.read_bytes(), self.raw.read_bytes())
+        self.assertLess(self.target.stat().st_blocks*512, size//2)
+        restore(size, error='output already exists')
+
     def test_wrong_identity_and_late_tamper_publish_nothing(self):
         self.backup()
         wrong = self.root / "wrong.txt"

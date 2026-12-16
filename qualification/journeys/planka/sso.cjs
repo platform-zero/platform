@@ -7,11 +7,12 @@ const path='/p0/board/callback',entry='/p0/board/sign-in';
 const notice='Disposable browser test site.';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const states=new Map();
-async function login(browser,role,{context,blocked=false,warm=false,checkpoint=()=>{}}={}){
+async function login(browser,role,{context,blocked=false,warm=false,checkpoint=()=>{},firstUse}={}){
  const c=context||await browser.newContext({serviceWorkers:'block',viewport:{width:1500,height:950},locale:'en-US'});
  if(!context)await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
  const p=await c.newPage();p.setDefaultTimeout(14000);p.setDefaultNavigationTimeout(45000);
- const state=states.get(role)||{};states.set(role,state);
+ if(firstUse)assert(!states.has(role)&&!warm&&!blocked&&!Object.keys(firstUse).length);
+ const state=states.get(role)||firstUse||{};states.set(role,state);
  let pkce=false,post=0,callback=0,accepted=false;
  p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;if(u.origin!==issuer)return;
   if(u.pathname.endsWith('/openid-connect/auth'))pkce||=q.get('client_id')==='planka-web'&&q.get('redirect_uri')===origin+path&&q.get('code_challenge_method')==='S256'&&!!q.get('nonce')&&!!q.get('state');

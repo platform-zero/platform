@@ -8,31 +8,83 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def wait_chrome(d, authorities, *, strict=False):
+def control_bounds(nodes, package, label):
+    """Bind a single tap to the same tree that established its meaning."""
+    hits = [n for n in nodes if n.get('package') == package and label in (n.get('text'), n.get('content-desc'))]
+    if len(hits) != 1:
+        raise RuntimeError('expected one enabled Android control')
+    return node_bounds(hits[0])
+
+
+def node_bounds(node):
+    """Check one already-selected node before issuing a gesture."""
+    if node.get('enabled') != 'true':
+        raise RuntimeError('expected one enabled Android control')
+    box = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+    if not box:
+        raise RuntimeError('missing Android control bounds')
+    x, y, r, b = map(int, box.groups())
+    if not (0 <= x < r <= 720 and 0 <= y < b <= 1280):
+        raise RuntimeError('control outside the disposable display')
+    return x, y, r, b
+
+
+def hide_keyboard(d):
+    # Never send Back to the activity when there's no keyboard. A control
+    # can appear in the accessibility tree while still behind the IME.
+    def shown():
+        command = "dumpsys input_method | grep -q 'mInputShown=true' && echo shown || :"
+        return d.shell('sh','-c',command).strip() == b'shown'
+    if shown():
+        d.shell('input','keyevent',4)
+        end=time.monotonic()+6
+        while shown():
+            if time.monotonic()>=end:raise RuntimeError('Android keyboard still visible')
+            time.sleep(.2)
+
+
+class ChromeRefusal(RuntimeError):
+    def __init__(self, stage, message):
+        super().__init__(message)
+        self.stage=stage
+
+
+def wait_chrome(d, authorities, *, strict=False, source=None):
     """Wait out Chrome's first-run activity. The tab driver verifies origin and TLS."""
     end=time.monotonic()+65
+    attempted=set()
+    stage='chrome-no-tree'
     while time.monotonic()<end:
         try: nodes=d.nodes()
         except RuntimeError as err:
             if str(err)!='Android accessibility tree unavailable':raise
+            stage='chrome-no-tree'
             continue
         chrome=[n for n in nodes if n.get('package')=='com.android.chrome']
         labels={v for n in chrome for v in (n.get('text'),n.get('content-desc')) if v}
         if any('connection is not private' in s.casefold() or 'privacy error' in s.casefold() for s in labels):
-            raise RuntimeError('Chrome refused HTTPS')
-        choice=next((key for key in ('Use without an account','Continue without an account') if key in labels),None)
-        if choice:
-            d.tap(choice)
-        elif labels.intersection(authorities) and 'Connection is secure' in labels:
+            raise ChromeRefusal('chrome-trust','Chrome refused HTTPS')
+        stage='chrome-native' if source and any(n.get('package')==source for n in nodes) else 'chrome-no-tab'
+        # Do not treat page content as a Chrome first-run prompt. Once a
+        # tab is visible, only the origin-checking driver may act on it.
+        if labels.intersection(authorities) and 'Connection is secure' in labels:
             return
-        elif not strict and (labels.intersection(authorities) or
-                             labels.intersection({'Connection is secure','View site information'}) or
-                             any(n.get('class')=='android.webkit.WebView' for n in chrome)):
-            return
-        elif not strict and (choice:=next((s for s in ('No thanks','Not now') if s in labels),None)):
-            d.tap(choice)
+        if (labels.intersection(authorities) or
+                labels.intersection({'Connection is secure','View site information'}) or
+                any(n.get('class')=='android.webkit.WebView' for n in chrome)):
+            if not strict:return
+        else:
+            choices=('Use without an account','Continue without an account')
+            if not strict:choices+=('No thanks','Not now')
+            choice=next((s for s in choices if s in labels),None)
+            if choice:
+                stage='chrome-setup'
+                action='account' if choice.endswith('without an account') else choice
+                if action not in attempted:
+                    attempted.add(action)
+                    d.tap(choice)
         time.sleep(.3)
-    raise RuntimeError('stock Chrome did not show the application tab')
+    raise ChromeRefusal(stage,'stock Chrome did not show the application tab')
 
 
 class Device:

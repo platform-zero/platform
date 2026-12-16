@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Duende.IdentityModel.Client;
 using Duende.IdentityModel.OidcClient;
@@ -12,8 +14,32 @@ using P0.Media.Sso;
 // Tests the validator on fresh test-only keys. No network or server identities.
 internal static class IssuerChecks
 {
+    private static void OperatorRoster()
+    {
+        var owner = Guid.NewGuid();
+        var mode = Roster.DecodeProfile("media-owner-v1.0\n");
+        var full = Roster.DecodeProfile("media-full-v1.0\n");
+        if (mode != Roster.Mode.Operator || full != Roster.Mode.Full) throw new InvalidOperationException("wrong profile");
+        void Check(Dictionary<string,Guid> input, Roster.Mode profile, bool expected)
+        {
+            using var data = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(input));
+            bool accepted;
+            try { accepted = Roster.DecodeRoster(data,profile)["owner"] == owner; }
+            catch (InvalidOperationException) { accepted = false; }
+            if (accepted != expected) throw new InvalidOperationException("roster mode boundary refused");
+        }
+        var one = new Dictionary<string,Guid> { ["owner"] = owner };
+        var scoped = new Dictionary<string,Guid>(one) { ["viewer"] = Guid.NewGuid(), ["visitor"] = Guid.NewGuid() };
+        var cases = new Dictionary<string,Guid>(one) { ["web-viewer"] = Guid.NewGuid(), ["web-visitor"] = Guid.NewGuid(),
+            ["phone-viewer"] = Guid.NewGuid(), ["phone-visitor"] = Guid.NewGuid() };
+        Check(one, mode, true); Check(one, full, false); Check(scoped, mode, false); Check(cases, mode, false);
+        Check(scoped, Roster.Mode.Scoped, true); Check(cases, full, true);
+        Console.WriteLine("PASS media roster: operator profile accepts one owner and rejects scoped and case actors");
+    }
+
     public static async Task Main()
     {
+        OperatorRoster();
         using var rsa = RSA.Create(2048);
         using var other = RSA.Create(2048);
         var signing = new RsaSecurityKey(rsa) { KeyId = "disposable" };

@@ -30,12 +30,19 @@ internal object GuestReleaseInputs {
                 require(put(name, bytes) == null) { "Duplicate release producer for $name" }
             }
             for (template in literals.filterNot { it.output in siteBound }) {
-                val text = requireNotNull(javaClass.getResourceAsStream(base + template.resource)) {
-                    "Missing template resource: $ref/${template.resource}"
+                // Retain the digest-locked historical graph template, but never package
+                // its local Recorder check in a PostgreSQL-backed guest.
+                val resource = if (ref == "v3/homeassistant/r1" && template.output == "homeassistant-recovery-guard.py" &&
+                    GuestPostgres.enabled(fragment)) "recovery-postgres.py" else template.resource
+                val text = requireNotNull(javaClass.getResourceAsStream(base + resource)) {
+                    "Missing template resource: $ref/$resource"
                 }.use { it.readAllBytes().decodeToString(throwOnInvalidSequence = true) }
                 val bytes = FragmentTemplates.render(template, text, emptyMap())
-                addOutput(template.output, if (ref == "v3/firefly-iii/r5" && template.output == "finance-bootstrap-app.php")
-                    GuestFireflyImporterWiring.bindLaravelKey(bytes) else bytes)
+                addOutput(template.output, if (ref != "v3/firefly-iii/r5") bytes else when (template.output) {
+                    "finance-bootstrap-app.php" -> GuestFireflyImporterWiring.bindLaravelKey(bytes)
+                    "finance-importjobrepository.php" -> GuestFireflyImporterWiring.bindJobFile(bytes)
+                    else -> bytes
+                })
             }
             if (ref == "v3/wikijs/r1" && !GuestWikiV3.projected(fragment)) {
                 // Upstream i18next interpolation is application data, not P0 template syntax.
@@ -50,8 +57,10 @@ internal object GuestReleaseInputs {
             if (ref == "v3/donetick/r3") addOutput("donetick-actor-enroll.sh", DonetickRuntime.guestActorEnrollmentSource(fragment.inputs.any { it.name == GuestChoreAuth.leadSignup }))
             for ((name, bytes) in GuestPortalWiring.releaseInputs(fragment)) addOutput(name, bytes)
             for (provider in listOf(GuestStaticCore::inputs, GuestStaticApps::inputs, GuestStaticFederation::inputs)) {
-                for ((name, bytes) in provider(fragment.product, fragment.revision)) addOutput(name,
-                    if (name == "mas-runtime.env" && GuestElementAuth.native(fragment)) "RUST_LOG=mas=warn\n" else bytes)
+                for ((name, bytes) in provider(fragment.product, fragment.revision)) {
+                    if (GuestPostgres.enabled(fragment) && name in setOf("jupyterhub-hub.env", "searxng-searxng.env")) continue
+                    addOutput(name, if (name == "mas-runtime.env" && GuestElementAuth.native(fragment)) "RUST_LOG=mas=warn\n" else bytes)
+                }
             }
         }
     }

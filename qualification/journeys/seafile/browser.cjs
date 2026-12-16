@@ -2,7 +2,7 @@
 // Files UI, including the editor parent. Other apps use journey_core directly.
 const assert=require('node:assert/strict');
 const browserKit=require('../../journey_core/browser.cjs');
-const {files,ntfy,issuer,hostsFor,credential,issuerStep}=browserKit;
+const {files,ntfy,issuer,hostsFor,credential,issuerStep,returningStep}=browserKit;
 function fileAddress(role){
   if(process.env.PW_FILES_MODE!=='sso')return credential(role,'native').user;
   assert(['reader','outsider'].includes(role));
@@ -103,13 +103,15 @@ async function session(browser,role,enrolled,app=files,office=false,reuse=null){
   const filesSso=app===files&&process.env.PW_FILES_MODE==='sso';
   const {status,staticFailures}=observeEntry(page,filesSso);
   await page.goto(filesSso?app+'/oauth/login/':app);
-  const id=app===files&&process.env.PW_FILES_MODE==='direct'?null:credential(role,'issuer');
+  const returning=filesSso&&enrolled.returning===true;
+  const id=returning||app===files&&process.env.PW_FILES_MODE==='direct'?null:credential(role,'issuer');
   const native=app===files&&!filesSso?credential(role,'native'):null;
   const login=page.locator('input[name=login]');let openedLibrary=false;
   for(let i=0;i<120;i++){
     const origin=new URL(page.url()).origin;
     if(origin===issuer){
-      assert(id,'native stack entered an issuer');await issuerStep(page,role,id,enrolled,app);
+      if(returning)await returningStep(page,enrolled.user,enrolled);
+      else{assert(id,'native stack entered an issuer');await issuerStep(page,role,id,enrolled,app);}
     }else if(origin===ntfy&&app===ntfy){
       if(await page.getByRole('heading',{name:'Private notifications',exact:true}).isVisible())return {context,page};
     }else if(origin===files&&app===files){
@@ -121,7 +123,11 @@ async function session(browser,role,enrolled,app=files,office=false,reuse=null){
       }
       if(new URL(page.url()).pathname==='/my-libs/'&&await libraryTitle(page).isVisible()){
         const {pkce,callback,passwordPosts}=status;
-        if(filesSso){assert(pkce&&[302,303].includes(callback));console.error('Seahub OIDC',role,JSON.stringify({pkce,callback,passwordPosts}));}
+        if(filesSso){
+          assert(pkce&&[302,303].includes(callback));
+          if(!returning)enrolled.user=id.user;
+          console.error('Seahub OIDC',role,JSON.stringify({pkce,callback,passwordPosts}));
+        }
         return {context,page,oidc:filesSso?{pkce,callback,passwordPosts}:null};
       }
       if(!openedLibrary&&new URL(page.url()).pathname!=='/my-libs/'&&!await login.first().isVisible()&&

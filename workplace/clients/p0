@@ -58,7 +58,10 @@ def invoke(args, grant):
         raise ValueError('invalid credential')
     if args.service=='forgejo' and args.action=='head':
         from repository import head
-        return {'result':head(url,grant['username'],token,args.owner,args.repo)}
+        options={}
+        if os.environ.get('SSL_CERT_FILE')=='/etc/workplace-peer.pem':
+            options['ca']='/etc/workplace-peer.pem'
+        return {'result':head(url,grant['username'],token,args.owner,args.repo,**options)}
     context=ssl.create_default_context()
     if args.service=='matrix' and args.action in ('init','join','read','reply','send','attach','react','subscribe','poll'):
         import asyncio
@@ -147,17 +150,30 @@ def invoke(args, grant):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--grant-fd',default=3,type=int)
+    source_group=parser.add_mutually_exclusive_group()
+    source_group.add_argument('--grant-fd',default=3,type=int)
+    source_group.add_argument('--lane',action='store_true',help='use this Worklane’s volatile operation grant')
     commands(parser)
     args=parser.parse_args()
     try:
-        if args.grant_fd < 3:
-            raise ValueError('reserved fd')
-        with os.fdopen(args.grant_fd,'rb') as source:
-            raw=source.read(32769)
-        if len(raw)>32768:
-            raise ValueError('grant limit')
-        result=invoke(args,json.loads(raw))
+        if args.lane:
+            from lane import lease, display
+            try:
+                grant=lease(args.service,args.action)
+            except Exception:
+                print(json.dumps({'error':'lane-grant-unavailable'}))
+                return 1
+            if Path('/etc/workplace-peer.pem').is_file():
+                os.environ['SSL_CERT_FILE']='/etc/workplace-peer.pem'
+            result=display(invoke(args,grant),grant)
+        else:
+            if args.grant_fd < 3:
+                raise ValueError('reserved fd')
+            with os.fdopen(args.grant_fd,'rb') as source:
+                raw=source.read(32769)
+            if len(raw)>32768:
+                raise ValueError('grant limit')
+            result=invoke(args,json.loads(raw))
     except Exception:
         # SDK exception messages can include private request URLs and credentials.
         action=getattr(args,'action',None)

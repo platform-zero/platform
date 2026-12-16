@@ -54,7 +54,8 @@ class GuestLocalSiteInputsTest {
         val signingKey = "42".repeat(32) // Test vector, not emitted.
         val native = DonetickRuntime.canonicalInputs { signingKey }.getValue("selfhosted.yaml")
         val donetick = outputs.getValue("donetick-selfhosted.yaml")
-        assertEquals(native.replace("donetick.datamancy.net", "donetick.p0.home.arpa"),
+        assertContains(donetick, "database:\n  type: postgres\n")
+        assertEquals(native.replace("donetick.datamancy.net", "donetick.p0.home.arpa").replace("type: sqlite", "type: postgres"),
             donetick.replace("{{p0:hex:donetick-jwt}}", signingKey))
         assertContains(donetick, "is_user_creation_disabled: true")
         assertEquals(donetick.replace("is_user_creation_disabled: true", "is_user_creation_disabled: false"),

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from actions import suites
 from catalog import JOURNEYS, case_roster, required_cases
-from shared_vm import observer
+from shared_vm import diagnostics, observer, observer_credentials
 
 
 class CaseRosters(unittest.TestCase):
@@ -50,6 +50,29 @@ class CaseRosters(unittest.TestCase):
             rows=[s for s in path.read_text().splitlines() if s.startswith(("P0_CASE_ROSTER='media-web'","P0_CASE_ROSTER='media-phone'"))]
             self.assertEqual(len(rows),2)
             self.assertTrue(all(s.endswith(' jellyfin-case-sso') and "P0_FULL_ROLES='reader,outsider,nonmember'" in s and 'owner-' not in s for s in rows))
+
+    def test_cumulative_observer_fits_with_elastic_memory_and_policy(self):
+        import base64, gzip
+        from elastic_memory import guest_args
+        plan=suites(True)
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'observer'
+            observer(path,plan,disjoint=True,files=True,social=True,importer=True,operators=True,
+                     board=True,desk=True,chore=True,home=True,terminal=True,media=True)
+            credentials,imports=observer_credentials(plan,True,True)
+            self.assertEqual(len(imports),5)
+            self.assertIn('p0-sogo-drafts', imports)
+            self.assertNotIn('p0-sogo-drafts', observer_credentials({},False,False)[0])
+            encoded=diagnostics('full-sso',path,86400,independent=True,observer_uart=True,
+                                public_credentials=credentials,import_credentials=imports)
+            values={item.partition(':')[2].partition('=')[0]:base64.b64decode(item.split('=',3)[-1],validate=True)
+                    for item in encoded[1::2]}
+            self.assertEqual(gzip.decompress(values['p0-cold-body']),path.read_bytes())
+            self.assertIn(b'LoadCredential=p0-cold-body\n',values['systemd.extra-unit.p0-cold-observe.service'])
+            # Reserve 4 KiB beyond the script and all the helpers for the
+            # separate non-secret commissioning policy. Also checked at boot.
+            total=sum(len(v.encode())+1 for v in encoded+guest_args(10) if v.startswith('type=11,'))
+            self.assertLessEqual(total+4096,65525)
 
     def test_transfer_case_is_last_and_has_exact_scoped_handoff(self):
         original=required_cases(); ordered=required_cases(True)

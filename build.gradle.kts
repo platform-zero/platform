@@ -38,6 +38,15 @@ tasks.register<JavaExec>("compileCanonicalGuest") {
         .map { providers.gradleProperty(it) } + providers.gradleProperty("canonicalSkopeo").orElse("skopeo")
     doFirst { setArgs(arguments.map { it.get() }) }
 }
+tasks.register<JavaExec>("exportOperatorProfile") {
+    group = "distribution"
+    description = "Export a separate review-only owner projection from a full domain bundle"
+    mainClass.set("net.datamancy.platform.ExportOperatorProfile")
+    classpath = sourceSets.main.get().runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    val arguments = listOf("operatorReviewBundle", "operatorReviewOutput").map { providers.gradleProperty(it) }
+    doFirst { setArgs(arguments.map { it.get() }) }
+}
 // Keep archive metadata/order from changing the candidate identity on an unchanged rebuild.
 tasks.withType<org.gradle.api.tasks.bundling.AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false

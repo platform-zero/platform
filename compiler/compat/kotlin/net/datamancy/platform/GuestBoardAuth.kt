@@ -65,6 +65,16 @@ internal object GuestBoardAuth {
                 }
             }
     }
+    fun operatorTemplates(files: Map<String,String>): Map<String,String> {
+        val profile = Json.parseToJsonElement(files.getValue(bindings)).jsonObject
+        require(profile==Json.parseToJsonElement(bindingFile(false)).jsonObject)
+        val key = "planka-runtime.env"
+        val env = files.getValue(key)
+        require("P0_BOARD_SITE_MODE=" !in env && env.endsWith("\n"))
+        return mapOf(bindings to JsonObject(profile + ("profile" to JsonPrimitive("operator-only-v1"))).toString(),
+            key to (env + "P0_BOARD_SITE_MODE=operator-only-v1\n"))
+    }
+
     fun roster(delivery: Map<String,String>, projectLead: Boolean = false): Map<String,String> {
         val people = (nativeRoles(projectLead) + "excluded").map { role -> val field = "board-$role"
             GuestRosterPrincipal(field, "board$role", "$field-issuer", "$field-mailbox", null) }

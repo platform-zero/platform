@@ -1,16 +1,17 @@
 """Host adapter contract tests using a local socketpair; never VM receipts."""
 from contextlib import redirect_stdout
 from io import StringIO
+import os
 from pathlib import Path
 import socket
 import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
-from failure_steps import HA_HANDOFF
+from failure_steps import HA_HANDOFF, known_handoff_step
 from pair import CaseFailure, FixtureConflict
 from shared_vm import Session, admit, expected_handoff, verify_private_lan
 
@@ -34,6 +35,9 @@ class AdmissionTests(unittest.TestCase):
 
 class WireTests(unittest.TestCase):
     def setUp(self):
+        self.connect()
+
+    def connect(self):
         host, guest = socket.socketpair()
         self.enterContext(host)
         self.guest = self.enterContext(guest)
@@ -151,6 +155,77 @@ class WireTests(unittest.TestCase):
         self.assertEqual(caught.exception.args,('fixture-handoff','qbt-guest-nic'))
         self.assertEqual(self.guest.recv(4,socket.MSG_WAITALL),b'run\n')
 
+    def receipt(self, env, value=b'21', name='draft.uid'):
+        path = Path(env['PW_SITE'])/name
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as out:
+            out.write(value)
+        return path
+
+    def test_draft_readback_compares_only_the_exact_saved_uid(self):
+        for state in ('single','deleted-unseen','deleted-seen'):
+            self.session.timeline=Mock()
+            self.offer('sogo-sso',f'SOGO-DRAFT 21 {state}\n'.encode())
+            with patch('shared_vm.install_site_trust'), self.session.handoff(0,'sogo-sso') as env:
+                self.assertEqual(env['PW_DRAFT_WITNESS'],'1')
+                self.receipt(env)
+            self.assertEqual(self.guest.recv(9,socket.MSG_WAITALL),b'run\ndone\n')
+            self.session.timeline.event.assert_called_once_with('sogo-draft-inventory',state=state)
+        self.offer('sogo-sso',b'')
+        with patch('shared_vm.install_site_trust'), self.assertRaises(CaseFailure):
+            with self.session.handoff(0,'sogo-sso'):raise CaseFailure('client-exit','save')
+        self.assertEqual(self.guest.recv(9,socket.MSG_WAITALL),b'run\nskip\n')
+
+    def test_draft_readback_refuses_mismatch_and_unknown_flags(self):
+        self.offer('sogo-sso', b'SOGO-DRAFT 22 single\n')
+        with patch('shared_vm.install_site_trust'), self.assertRaises(CaseFailure) as failure:
+            with self.session.handoff(0,'sogo-sso') as env: self.receipt(env)
+        self.assertEqual(failure.exception.args, ('handoff-close', 'draft-uid-mismatch'))
+        for step in ('draft-uid-mismatch', 'missing-guest-witness'):
+            self.assertTrue(known_handoff_step(('sogo','web'),step,'handoff-close'))
+            self.assertFalse(known_handoff_step(('sogo','web'),step))
+        self.guest.sendall(b'FULL-CASE 1\n')
+        self.session.advance(1,False)
+        self.assertEqual(self.guest.recv(14,socket.MSG_WAITALL),b'run\ndone\nskip\n')
+        for line in (b'SOGO-DRAFT 21 private\n',b'SOGO-DRAFT 4294967296 single\n'):
+            self.connect()
+            self.offer('sogo-sso',line)
+            with patch('shared_vm.install_site_trust'), self.assertRaisesRegex(RuntimeError,'draft'):
+                with self.session.handoff(0,'sogo-sso') as env:
+                    self.receipt(env)
+
+    def test_draft_readback_requires_a_single_private_receipt(self):
+        for problem in ('missing', 'linked', 'symlink', 'permissions', 'fifo', 'extra'):
+            with self.subTest(problem=problem):
+                self.connect()
+                self.offer('sogo-sso', b'SOGO-DRAFT 21 single\n')
+                with patch('shared_vm.install_site_trust'), self.assertRaisesRegex(CaseFailure, 'draft-uid-mismatch'):
+                    with self.session.handoff(0,'sogo-sso') as env:
+                        path = Path(env['PW_SITE'])/'draft.uid'
+                        if problem == 'fifo': os.mkfifo(path, 0o600)
+                        elif problem != 'missing':
+                            self.receipt(env, b'21\n' if problem == 'extra' else b'21')
+                            if problem == 'linked': (path.parent/'alias').hardlink_to(path)
+                            if problem == 'symlink': path.symlink_to(path.rename(path.parent/'original'))
+                            if problem == 'permissions': path.chmod(0o644)
+
+    def test_no_success_event_before_complete_draft_readback(self):
+        good = b'SOGO-DRAFT 21 single\n'
+        for trailer, error in [(good*2, RuntimeError), (b'', CaseFailure),
+                               (good+b'FAILED line 1\n', RuntimeError), (b'OTHER\n', RuntimeError)]:
+            self.connect()
+            self.session.timeline = Mock()
+            self.offer('sogo-sso', trailer)
+            with patch('shared_vm.install_site_trust'), self.assertRaises(error):
+                with self.session.handoff(0,'sogo-sso') as env: self.receipt(env)
+            self.session.timeline.event.assert_not_called()
+
+    def test_workplace_never_requests_shared_draft_witness(self):
+        self.offer('sogo-sso', b'')
+        with patch.dict(os.environ, PW_DRAFT_WITNESS='1'), patch('shared_vm.install_site_trust'), \
+                self.session.handoff(0, 'sogo-sso', workplace=True) as env:
+            self.assertNotIn('PW_DRAFT_WITNESS',env)
+        self.assertEqual(self.guest.recv(16),b'run\n')
+
     def test_forgejo_requires_native_witness(self):
         self.offer('forgejo-sso', b'')
         with patch('shared_vm.install_site_trust'), self.assertRaises(CaseFailure) as failure:
@@ -163,18 +238,24 @@ class WireTests(unittest.TestCase):
         self.offer('kopia-sso', b'KOPIA-VERIFIED '+b'a'*32+b' '+b'c'*64+b'\n')
         with patch('shared_vm.install_site_trust'), self.assertRaisesRegex(RuntimeError, 'independent guest readback'):
             with self.session.handoff(0, 'kopia-sso') as env:
-                (Path(env['PW_SITE'])/'kopia-receipt-id').write_bytes(b'b'*32)
+                self.receipt(env,b'b'*32+b'\n','kopia-receipt-id')
+        self.connect()  # The mismatched observation ended that exchange.
+        self.offer('kopia-sso', b'KOPIA-VERIFIED '+b'a'*32+b' '+b'c'*64+b'\n')
+        with patch('shared_vm.install_site_trust'), self.session.handoff(0,'kopia-sso') as env:
+            self.receipt(env,b'a'*32+b'\n','kopia-receipt-id')
         self.assertEqual(list(self.private.iterdir()), [])
 
     def test_public_crl_is_only_handed_to_matrix_and_call_suites(self):
         self.session.public_edge=10444;self.session.domain_port=10445
         self.session.domain_crl=self.private/'issuer-crl.json'
-        for suite, witness, expect in [('element-sso',b'MAS-LINKED\n',True),('element',b'',True),('sogo-sso',b'',False)]:
+        for suite, witness, expect in [('element-sso',b'MAS-LINKED\n',True),('element',b'',True),('sogo-sso',b'SOGO-DRAFT 3 single\n',False)]:
             self.offer(suite,witness)
             with self.session.handoff(0,suite) as env:
                 self.assertEqual(env['PW_REAL_DOMAIN'],'yes')
                 self.assertEqual(env.get('PW_DOMAIN_CRL'),str(self.session.domain_crl) if expect else None)
+                if suite=='sogo-sso': self.receipt(env,b'3')
             self.assertEqual(self.guest.recv(4,socket.MSG_WAITALL),b'run\n')
+            if suite=='sogo-sso': self.assertEqual(self.guest.recv(5,socket.MSG_WAITALL),b'done\n')
 
     def test_explicit_failure_is_not_overridden_by_ok(self):
         self.offer('element-sso', b'FAILED line 12\nMAS-LINKED\n')

@@ -10,7 +10,7 @@ async function run(){
   try{
     const p=await C.login(browser,'member-a',{direct:process.env.PW_LIVEKIT_MODE==='direct'}),name=C.fresh('Private call'),room=await C.create(p,name);
     await C.invite(p,room,'member-b');emit({phase:'invited',name,room});await wait('joined');
-    await observe(p);await join(p);emit({phase:'calling',room});await wait('answered');
+    await observe(p);await join(p,()=>emit({phase:'lobby',room}));emit({phase:'calling',room});await wait('answered');
     const received=await media(p,'alice');emit({phase:'decoded',received});await wait('hung-up');
     let left=false;for(let i=0;i<45;i++){await p.waitForTimeout(400);const r=await measure(p);if(!widget(p)||!r.rgb){left=true;break}}
     assert(left,'phone video still received after hang-up');emit({phase:'ended',room});

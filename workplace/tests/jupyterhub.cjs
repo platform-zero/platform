@@ -48,7 +48,7 @@ async function main(){
     mark('one native execution');const result=await native(first.token,'execute',{code:source});
     assert.equal(result.result.executionCount,1);const name=result.result.path;
     assert.match(name,/^Untitled[0-9]*\.ipynb$/);
-    const {fresh}=await reopen(p,{worker,name,source,expected},mark);
+    const {fresh}=await reopen(p,{worker,name,source,expected,withoutKernel:true},mark);
     mark('renew and revoke');const next=await issue(settings);assert(next.token!==first.token);
     const denied=await revoke(settings,first);assert.equal((await native(next.token,'whoami')).result.name,worker);
     assert.equal(await revoke(settings,next),denied);await settings.close();

@@ -18,7 +18,7 @@ from scoped import auth_mode, suite_for
 from journey_routes import host, origin
 from signed_android import IMAGE, verify_apk
 from android_device import device, emulator_slot, stop
-from android_ui import wait_chrome
+from android_ui import ChromeRefusal, hide_keyboard, wait_chrome
 from seadroid import login, upload, PKG, SERVER
 
 # Digest published in haiwen/seadroid GitHub release v4.0.14, asset seafile_4.0.14.apk.
@@ -50,6 +50,34 @@ def refused_request(d,name,server=SERVER):
     raise RuntimeError('no file-specific server refusal for the uncached item')
 
 
+def stable_next(d, expected):
+    """Confirm the final form and coordinates together after the IME closes."""
+    previous=None
+    end=time.monotonic()+25
+    while time.monotonic()<end:
+        try: nodes=d.nodes()
+        except RuntimeError as err:
+            if str(err)!='Android accessibility tree unavailable':raise
+            previous=None
+            continue
+        def controls(name):
+            return [n for n in nodes if n.get('package')==PKG and n.get('enabled')=='true'
+                    and n.get('resource-id','').endswith('/'+name)]
+        fields,buttons=controls('server_edit_text'),controls('next_btn')
+        if len(fields)>1 or len(buttons)>1:raise RuntimeError('ambiguous SeaDroid form')
+        if fields and fields[0].get('text')!=expected:raise RuntimeError('SeaDroid address changed')
+        bounds=None
+        if fields and buttons:
+            coords=tuple(map(int,re.findall(r'-?\d+',buttons[0].get('bounds',''))))
+            if len(coords)==4:
+                x,y,r,b=coords
+                if 0<=x<r<=720 and 0<=y<b<=1280:bounds=coords
+        if bounds and previous==bounds:return (x+r)//2,(y+b)//2
+        previous=bounds
+        time.sleep(.25)
+    raise RuntimeError('SeaDroid form did not settle')
+
+
 def account_form(d, *, mark=lambda _:None):
     # Changing users destroys both activities. Wait for fresh, enabled stock
     # controls, not a stale tree from the task that Android is closing.
@@ -71,9 +99,12 @@ def account_form(d, *, mark=lambda _:None):
             time.sleep(.25)
         raise RuntimeError('SeaDroid account control not ready')
 
-    mark('reset')
-    for package in (PKG,'com.android.chrome'):
-        if d.shell('pm','clear',package).strip()!=b'Success':
+    # Run each package-manager operation directly, not through a shell
+    # reading stdin. Allow time for process teardown and data removal;
+    # a timeout or incomplete acknowledgment must never trigger another clear.
+    for package,stage in ((PKG,'seadroid-reset'),('com.android.chrome','chrome-reset')):
+        mark(stage)
+        if d.cmd('shell','-T','pm','clear',package,timeout=60).strip()!=b'Success':
             raise RuntimeError('disposable Android account isolation failed')
     mark('open')
     status=d.shell('am','start','-W','-n',PKG+'/.ui.SplashActivity')
@@ -86,16 +117,17 @@ def account_form(d, *, mark=lambda _:None):
     d.shell('input','keyevent','KEYCODE_MOVE_END')
     d.type(host('files') if node.get('text')=='https://' else origin('files'))
     control('server_edit_text',expected=origin('files'))
-    d.shell('input','keyevent',4)
-    return control('next_btn')
+    hide_keyboard(d)
+    return stable_next(d,origin('files'))
 
 
 def sso_login(d, env, role, *, mark=lambda _:None):
-    next_button=account_form(d,mark=mark)
-    x,y,r,b=map(int,re.findall(r'-?\d+',next_button.get('bounds')))
+    point=account_form(d,mark=mark)
     mark('chrome')
-    d.shell('input','tap',(x+r)//2,(y+b)//2)
-    wait_chrome(d,{host('files'),host('auth')})
+    # This tap starts native SSO. After it, only observe or drive the stock
+    # browser it opened; never re-tap Next or launch a replacement activity.
+    d.shell('input','tap',*point)
+    wait_chrome(d,{host('files'),host('auth')},source=PKG)
     mark('issuer')
     port=int(d.cmd('forward','tcp:0','localabstract:chrome_devtools_remote'))
     try:
@@ -107,11 +139,23 @@ def sso_login(d, env, role, *, mark=lambda _:None):
     d.shell('input','keyevent','KEYCODE_APP_SWITCH')
     time.sleep(.35)
     d.shell('input','keyevent','KEYCODE_APP_SWITCH')
-    until=time.monotonic()+70
+    until=time.monotonic()+90
+    allowed=False
+    nodes=[]
     while time.monotonic()<until:
-        nodes=d.nodes()
-        if any(n.get('resource-id','').endswith('/permission_allow_button') for n in nodes): d.tap('permission_allow_button')
-        if any(n.get('resource-id','').endswith('/tabs_library') for n in nodes): return
+        try: nodes=d.nodes()
+        except RuntimeError as err:
+            if str(err)!='Android accessibility tree unavailable':raise
+            # Overview can briefly expose no tree. Observe again without
+            # repeating the switch, permission, SSO or account reset.
+            nodes=[]
+            time.sleep(.5)
+            continue
+        if any(n.get('resource-id','').endswith('/permission_allow_button') for n in nodes):
+            if not allowed:
+                allowed=True
+                d.tap('permission_allow_button')
+        elif any(n.get('package')==PKG and n.get('resource-id','').endswith('/tabs_library') for n in nodes): return
         time.sleep(.5)
     visible={n.get('package') for n in nodes}
     known={'Single Sign-On','Add Account','Continue','Cancel','Loading','Use without an account'}
@@ -127,13 +171,32 @@ def sso_login(d, env, role, *, mark=lambda _:None):
     raise RuntimeError('stock SeaDroid did not finish its native SSO poll')
 
 
+def outsider_listing(d, data):
+    # Observe only. Never relaunch or refresh the account if this times out.
+    until=time.monotonic()+30
+    while time.monotonic()<until:
+        try: nodes=d.nodes()
+        except RuntimeError as err:
+            if str(err)!='Android accessibility tree unavailable':raise
+            continue
+        labels={n.get('text') for n in nodes if n.get('package')==PKG}
+        if data['down'] in labels or data['up'] in labels:raise RuntimeError('outsider sees a private library')
+        if 'You have no libraries yet' in labels or 'My Own Libraries' in labels:return
+        time.sleep(.4)
+    raise RuntimeError('outsider listing did not load')
+
+
 def paired(env,scratch,apk,suite='seafile',*,mark=lambda _:None):
     mark('emulator-start')
     site=Path(env['PW_SITE']); started=time.monotonic()
     server=SERVER if suite=='seafile' else host('files')
     with device(env,scratch,apk,suite,boot_timeout=210) as d:
         def enter(role):
-            if suite=='seafile-sso': sso_login(d,env,role,mark=lambda stage:mark(role+'-'+stage))
+            if suite=='seafile-sso':
+                try: sso_login(d,env,role,mark=lambda stage:mark(stage if stage in ('seadroid-reset','chrome-reset') else role+'-'+stage))
+                except ChromeRefusal as exc:
+                    if exc.stage!='chrome-no-tab':mark(exc.stage)
+                    raise
             else: login(d,site,role,server)
         mark('paired-browser')
         web=sp.Popen(['node',HERE/'paired-web.cjs'],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
@@ -145,14 +208,10 @@ def paired(env,scratch,apk,suite='seafile',*,mark=lambda _:None):
             return json.loads(line)
         try:
             mark('share-fixture');data=ask('prepare'); print('Web writer shared two private libraries',flush=True)
-            mark('outsider-login');enter('outsider');mark('outsider-denial')
-            for _ in range(8):
-                labels={n.get('text') for n in d.nodes()}
-                if data['down'] in labels or data['up'] in labels: raise RuntimeError('outsider sees a private library')
-                if 'You have no libraries yet' in labels or 'My Own Libraries' in labels: break
-            else: raise RuntimeError('outsider listing did not load')
-            ask('outsider')
-            mark('reader-login');enter('reader');mark('phone-download');d.tap(data['down']);d.find(data['file']);d.tap('More options')
+            enter('outsider');mark('outsider-listing');outsider_listing(d,data)
+            mark('outsider-denial')
+            if ask('outsider')!={'denied':True,'unchanged':True}:raise RuntimeError('missing independent outsider denial')
+            enter('reader');mark('phone-download');d.tap(data['down']);d.find(data['file']);d.tap('More options')
             if d.find('Upload file').get('enabled')!='false': raise RuntimeError('reader has upload control')
             d.shell('input','keyevent',4);d.tap(data['file'])
             for _ in range(25):
@@ -165,11 +224,11 @@ def paired(env,scratch,apk,suite='seafile',*,mark=lambda _:None):
             mark('uncached-revocation');d.find(data['uncached']); ask('revoke');d.tap(data['uncached']);d.find('Error when loading the folder.\n Tap to refresh')
             code=refused_request(d,data['uncached'],server)
             if transferred(d,data['uncached']): raise RuntimeError('unexpected post-revocation download')
-            mark('owner-login');enter('owner');mark('phone-upload');digest2=upload(d,site,data);d.find(data['upload'],timeout=40)
+            enter('owner');mark('phone-upload');digest2=upload(d,site,data);d.find(data['upload'],timeout=40)
             d.review(PKG)
             mark('browser-digest')
             if ask('verify')['sha256']!=digest2: raise RuntimeError('Android to web: bytes changed')
-            mark('browser-close');web.stdin.close()
+            web.stdin.close()
             if web.wait(timeout=10): raise RuntimeError('browser shutdown failed')
             print(json.dumps({'journey':'seafile-stock-android-handoffs','result':'pass','version':'4.0.14','android':d.shell('getprop','ro.build.fingerprint').decode().strip(),'webToAndroid':digest,'androidToWeb':digest2,'revokedStatus':code,'seconds':round(time.monotonic()-started,1)}),flush=True)
         finally: stop(web)

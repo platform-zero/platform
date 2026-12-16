@@ -58,14 +58,14 @@ class Timeline:
 
     def grafana(self, payload):
         vocab = (('unknown','database-connect','migrating','migrations-complete','http-start'),
-                 ('unknown','absent','empty-or-other','nonempty'),
+                 ('unknown','postgres','unexpected-sqlite'),
                  ('unknown','not-listening','listening'),
                  ('no-address','no-status','http-200','http-1xx','http-2xx','http-3xx','http-4xx','http-5xx',
                   'mixed','refused','network-error','timed-out','unavailable'))
         fields = payload.decode('ascii',errors='replace').split(' ')
         if len(fields)!=4 or not all(v in allowed for v,allowed in zip(fields,vocab)):
             raise RuntimeError('invalid Grafana observation')
-        self.event('grafana-probe', log_phase=fields[0], database_file=fields[1],
+        self.event('grafana-probe', log_phase=fields[0], database_driver=fields[1],
                    namespace_listener=fields[2], native_http=fields[3])
 
     def waiting(self):

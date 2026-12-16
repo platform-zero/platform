@@ -55,7 +55,7 @@ function observe(p){
 }
 async function enter(c,role,{warm=false}={}){
   const p=await c.newPage(),id=credential(role,'issuer');assert.equal(id.user,roles[role]);p.setDefaultTimeout(16000);
-  const witness=observe(p);let onboarded=false;
+  const witness=observe(p);let onboarded=false,selected=false;
   await p.goto(home+(!cast&&role==='owner'?'/':dash),{waitUntil:'domcontentloaded'});
   for(let i=0;i<320;i++){
     const u=new URL(p.url());
@@ -65,8 +65,12 @@ async function enter(c,role,{warm=false}={}){
       if(role==='outsider'&&callbackStatus===403)break;
       if(await p.locator('input[type=password]:visible').count())throw Error('native password form at SSO destination');
       if(!cast&&role==='owner'&&callbackStatus===302&&u.pathname==='/onboarding.html'&&!onboarded){await ownerWizard(p);onboarded=true;}
-      if(callbackStatus&&await member(p))break;
-      if(u.pathname==='/auth/authorize')await selectSiteAccount(p);
+      if(callbackStatus){
+        // The callback redirect may replace the JS context between reading
+        // the URL and observing the signed-in user. Only repeat this read.
+        try{if(await member(p))break;}
+        catch(e){if(!/execution context was destroyed|cannot find context/i.test(e.message))throw e;}
+      }else if(!selected&&u.pathname==='/auth/authorize')selected=await selectSiteAccount(p);
     }else throw Error('unexpected authorization origin');
     await delay(250);
   }
@@ -105,14 +109,21 @@ async function provision(browser){
   }finally{await c.close();}
 }
 async function lamp(p){return p.evaluate(([hall,porch])=>{const s=document.querySelector('home-assistant').hass.states;return {hall:s[hall]?.state,lamp:s[porch]?.state,at:s[porch]?.last_changed};},[hall,porch]);}
-async function evidence(p,before,mark=()=>{}){
+async function transition(p,before,mark=()=>{}){
   mark('live-transition');await p.waitForFunction(ids=>ids.every(id=>document.querySelector('home-assistant')?.hass?.states[id]?.state==='on'),[hall,porch]);const after=await lamp(p);assert(Date.parse(after.at)>Date.parse(before.at));
   mark('recorder-readback');await historyReadback(await p.context().newPage(),porch)(home,after.at);
+  return after;
+}
+async function evidence(p,before,mark=()=>{}){
+  const after=await transition(p,before,mark);
   mark('native-denial');const code=await p.evaluate(async()=>{const h=document.querySelector('home-assistant').hass;try{await h.callWS({type:'config/auth/list'});return 'allowed';}catch(e){return e.code;}});assert.equal(code,'unauthorized');return {at:after.at,userList:code};}
 async function controls(browser,at,mark=()=>{}){
   const c=await context(browser);try{
     mark('reader-account');const a=await accountPage(c,credential('reader','issuer'),states.reader,false,{role:'reader',email:mailbox(roles.reader)});assert.equal(a.subject,record.reader.sub);
-    mark('warm-readback');const p=await enter(c,'reader',{warm:true});await p.getByText('Hall switch',{exact:true}).first().waitFor();assert.equal((await lamp(p)).at,at);
+    mark('warm-readback');const p=await enter(c,'reader',{warm:true});
+    mark('warm-dashboard');await p.getByText('Hall switch',{exact:true}).first().waitFor();
+    mark('warm-state');await p.waitForFunction(ids=>ids.every(id=>document.querySelector('home-assistant')?.hass?.states[id]?.state==='on'),[hall,porch]);
+    mark('warm-timestamp');assert.equal((await lamp(p)).at,at);
     mark('excluded-account');const ex=await context(browser);try{const outsider=await accountPage(ex,credential('outsider','issuer'),states.outsider,true,{role:'outsider',email:mailbox(roles.outsider)});assert.equal(outsider.subject,record.outsider.sub);mark('excluded-callback');const refused=await enter(ex,'outsider',{warm:true});
       assert.equal(await refused.evaluate(async()=>(await fetch('/api/')).status),401);
       const providers=await refused.evaluate(async()=>{const r=await fetch('/auth/providers');const v=await r.json();return [r.status,v.providers.map(p=>p.type)];});assert.deepEqual(providers,[200,[]]);
@@ -141,9 +152,9 @@ async function run(){let stage;const mark=step=>{stage=step;markClient('homeassi
     console.error('HA SSO failed:',stage,e.name,(e.stack||'').match(/(?:sso|browser|web|history)\.cjs:\d+/)?.[0]||'');
     const phases=['setup','resident-signin','initial-dashboard','trigger','observer-signin','live-transition','recorder-readback','native-denial','reader-account','warm-readback','excluded-account','excluded-callback','separate-signouts',
       'issuer-signout','native-session-retention','open-native-signout','confirm-native-signout','native-session-ended','fresh-issuer-prompt',
-      'reopen-dashboard','check-signed-out-dashboard','choose-site-account'];
+      'reopen-dashboard','check-signed-out-dashboard','choose-site-account','warm-dashboard','warm-state','warm-timestamp'];
     const at=phases.indexOf(stage);
     process.exitCode=process.env.PW_FULL_FAILURE_STEP==='homeassistant'&&at>=0?40+at:1;
   }finally{await browser.close();}}
-module.exports={context,enter,provision,lamp,evidence,record,states,member,observe,roles,cast,hall,porch};
+module.exports={context,enter,provision,lamp,transition,evidence,record,states,member,observe,roles,cast,hall,porch};
 if(require.main===module)run().catch(e=>{console.error('HA SSO launch failed:',e.name);process.exitCode=1;});

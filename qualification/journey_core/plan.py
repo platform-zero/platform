@@ -35,6 +35,13 @@ def runner_digest():
             if path.is_symlink() or not path.is_file():
                 raise ValueError('invalid runner input')
             files[str(path.relative_to(HERE.parent))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    # The OVMF observer and the stopped-site checks live outside the
+    # application procedure trees but directly affect their evidence.
+    for name in ('qualification/integrity/sqlite_audit.py', 'image/ovmf_test.py', 'image/cold-site.py', 'image/virtio_mem.py'):
+        path = HERE.parents[1]/name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('invalid runner dependency')
+        files[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     return digest(files)
 
 

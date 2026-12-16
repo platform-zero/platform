@@ -52,6 +52,18 @@ internal object GuestFilesAuth {
             "AUTHENTICATION_BACKENDS=['seahub.oauth.backends.OauthRemoteUserBackend']\nMIDDLEWARE=['seahub_custom_functions.private_client_sso_logs']+list(MIDDLEWARE)\n",
             config to bindings(false))
     }
+    fun operatorTemplates(files: Map<String,String>): Map<String,String> {
+        val users = "seafile-users.json"
+        val owner = Json.parseToJsonElement(files.getValue(users)).jsonObject
+        require(owner.keys==setOf("email","password") && owner.getValue("email").jsonPrimitive.content=="{{p0:policy:owner-email}}" &&
+            owner.getValue("password").jsonPrimitive.content=="{{p0:hex:seafile-owner-password}}")
+        val oidc = Json.parseToJsonElement(files.getValue(config)).jsonObject
+        require(oidc==Json.parseToJsonElement(bindings(false)).jsonObject)
+        return mapOf(users to buildJsonObject {
+            put("schema","p0-seafile-operator-only-v1"); put("owner",owner)
+        }.toString(), config to JsonObject(oidc + ("profile" to JsonPrimitive("operator-only-v1"))).toString())
+    }
+
     fun roster(delivery: Map<String,String>, files: Map<String,String>, full: Boolean = false): Map<String,String> {
         val people = listOf("reader","outsider").map { r ->
             val key = "seafile-$r"

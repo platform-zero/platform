@@ -1,0 +1,9 @@
+// Use only the supplied local Maven repository, including Gradle plugin resolution.
+def vendor = new File(System.getenv('P0_MAVEN_INPUT')).toURI()
+settingsEvaluated { settings ->
+    settings.pluginManagement.repositories.clear()
+    settings.pluginManagement.repositories.maven { url = vendor }
+}
+allprojects {
+    repositories.maven { url = vendor }
+}

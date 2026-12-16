@@ -31,6 +31,13 @@ HISTORY_PHASES = {'commissioned': 'fresh', 'reboot': 'reboot', 'restored': 'rest
 QUERY = OBSERVER.parents[2] / 'src/test/resources/actors/keycloak-commission-readback.sql'
 POLICY_PREFIX = b'P0-COMMISSION-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=accept-notice\n'
 DISK_BYTES = 96 * 1024**3
+# release/p0-canonical-full.json (schema 1), not the separate 119-unit
+# FULLSSO13 journey profile. Keep the historical observer contracts explicit.
+CANONICAL_UNITS = 118
+WIKI_PROFILES = (CANONICAL_UNITS, 111, 115)
+FULL_PROFILES = (*WIKI_PROFILES, 135)
+DATABASE_INITIALIZERS = {f'p0v3-vm-{name}-db-init.service' for name in
+                         ('donetick', 'grafana', 'recorder', 'jupyterhub', 'crowdsec', 'rss', 'corpus')}
 MARK = 'P0-COMMISSION '
 UUID = r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 PHASE = r'(?:unclaimed|commissioned|reboot|restored|standalone|report)'
@@ -156,17 +163,21 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
              and len(units) == args.expect_units + 2 and {'p0-site-prepare.service', 'p0-appliance.service'} <= units.keys(),
              f'{phase}: incomplete or mismatched evidence; see {output}')
         if outcome == 'ready':
-            if args.expect_units in (111, 115, 135) or 'p0v3-vm-valkey.service' in units:
+            if args.expect_units == CANONICAL_UNITS:
+                state = 'completed' if phase == 'commissioned' else 'prior-completion'
+                need(int(plans[0][1]) == 59 and all(units.get(u) == state for u in DATABASE_INITIALIZERS),
+                     f'{phase}: missing database initializer evidence')
+            if args.expect_units in FULL_PROFILES or 'p0v3-vm-valkey.service' in units:
                 need([row for row in rows if row.startswith(MARK + 'native valkey-acl ')] ==
                      [MARK + 'native valkey-acl verified'], f'{phase}: missing or inconsistent Valkey ACL evidence')
             need(MARK + 'check units ready' in rows and set(units.values()) <= {'ready', 'completed', 'prior-completion'}
                  and initializer_continuity(units, int(plans[0][1]), phase)
                  and set(files.values()) <= {'ok', 'retired'}
-                 and (args.expect_units not in (111, 115, 135) or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
+                 and (args.expect_units not in FULL_PROFILES or {MARK + 'check kopia manual', MARK + 'custody rss native-disabled', MARK + 'native owner-db verified',
                       MARK + 'native issuer-https verified', MARK + 'native anonymous-denial verified',
                       MARK + 'native qbittorrent-session verified', MARK + 'native erp-serving-cutover verified'} <= set(rows))
                  and (args.expect_units != 135 or {MARK + 'native bookstack-grant verified', MARK + 'native portal-login-redirect verified'} <= set(rows))
-                 and (args.expect_units not in (111, 115) or (MARK + 'native wiki-serving verified' in rows and 'p0v3-vm-wikijs.service' in units)),
+                 and (args.expect_units not in WIKI_PROFILES or (MARK + 'native wiki-serving verified' in rows and 'p0v3-vm-wikijs.service' in units)),
                  f'{phase}: inconsistent readiness evidence; see {output}')
         else:
             need(units['p0-site-prepare.service'] == 'failed' and MARK + 'check commissioning ok' in rows,
@@ -225,12 +236,13 @@ def run_checks(args, root, run, policy):
         call(['age-keygen', '-o', key], capture=True)
         recipient = call(['age-keygen', '-y', key], capture=True).strip()
         tool = Path(__file__).with_name('cold-site.py')
-        call([tool, 'backup', disk, recipient, archive], timeout=7200)
+        pin = ['--expected-source-sha256', original]
+        call([tool, 'backup', disk, recipient, archive, *pin], timeout=7200)
         wrong_key = output / 'wrong-test-age-key'
         call(['age-keygen', '-o', wrong_key], capture=True)
         call([tool, 'restore', archive, wrong_key, restored], failure='age failed', timeout=300)
         need(not restored.exists(), 'wrong identity published a restored site')
-        call([tool, 'restore', archive, key, restored], timeout=7200)
+        call([tool, 'restore', archive, key, restored, *pin, '--expected-site-uuid', uuid], timeout=7200)
         call([tool, 'restore', archive, key, restored], failure='output already exists', timeout=300)
         need(not disk.samefile(restored) and restored.stat().st_nlink == 1 and digest(restored) == original,
              'restore is not independent and byte-exact')
@@ -259,7 +271,7 @@ def main():
                         help='require the partial Prometheus history check on a new full commissioning, reboot and cold restore')
     parser.add_argument('--report-only', action='store_true',
                         help='boot an existing run disk with a read-only observer, without policy injection (normal services still run)')
-    parser.add_argument('--expect-units', type=int, default=111, help='exact selected service count (current full: 111; historical full: 115 or 135)')
+    parser.add_argument('--expect-units', type=int, default=CANONICAL_UNITS, help='exact selected service count (current full: 118; historical full: 111, 115 or 135)')
     parser.add_argument('--without-commission', action='store_true', help='only for smaller profiles that do not select a commissioning policy')
     parser.add_argument('--seconds', type=int, default=1800, help='guest observation budget per boot; unclaimed capped at 120s')
     parser.add_argument('--shutdown-seconds', type=int, default=180, help='ACPI shutdown budget per boot')
@@ -269,10 +281,10 @@ def main():
     if not (1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 32768 and 1 <= args.seconds <= 86400
             and 1 <= args.shutdown_seconds <= 3600 and 1 <= args.expect_units <= 135):
         parser.error('out-of-range CPU, memory, time or unit count')
-    if args.prometheus_history and (args.expect_units not in (111, 115, 135) or not args.reboot or not args.cold_restore
+    if args.prometheus_history and (args.expect_units not in FULL_PROFILES or not args.reboot or not args.cold_restore
                                     or args.report_only or args.without_commission):
         parser.error('--prometheus-history requires a new full commissioning with --reboot and --cold-restore')
-    if args.without_commission and args.expect_units in (111, 115, 135):
+    if args.without_commission and args.expect_units in FULL_PROFILES:
         parser.error('full profile requires commissioning')
     if args.report_only and args.reboot:
         parser.error('--report-only already selects a single credential-free reboot')
@@ -328,6 +340,27 @@ class WitnessTests(unittest.TestCase):
         self.assertIn(b'After=var-lib-p0.mount\n', unit)
         self.assertIn(b'Environment=P0_OBSERVER_UART=1\nStandardOutput=null\nStandardError=null\n', unit)
         self.assertNotIn(':' + CREDENTIAL + '=', ''.join(diagnostics('report', OBSERVER, import_credentials=(CREDENTIAL,))))
+
+    def test_large_public_observer_round_trip_and_corruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root/'test.sh'
+            script.write_bytes(b'# padding\n'*2000 + b'printf "%s" "$1"\n')
+            rows = diagnostics('sample', script)
+            for item in rows[1::2]:
+                name = item.partition(':')[2].partition('=')[0]
+                (root/name).write_bytes(base64.b64decode(item.split('=',3)[-1],validate=True))
+            def invoke():
+                return subprocess.run(['/bin/bash',root/'p0-cold-script','sample'], capture_output=True,
+                                      env={'CREDENTIALS_DIRECTORY':tmp,'TMPDIR':tmp}, timeout=10)
+            self.assertEqual(invoke().stdout,b'sample')
+            import gzip
+            (root/'p0-cold-body').write_bytes(gzip.compress(b'echo unexpected'))
+            result=invoke()
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(result.stdout,b'')
+            with self.assertRaisesRegex(RuntimeError,'invalid test credential'):
+                diagnostics('sample',script,public_credentials={'p0-cold-body': b'replace'})
 
     def test_duplicate_evidence_and_initializer_replay_cannot_count_as_ready(self):
         line = MARK + 'unit p0v3-vm-fake.service completed'
@@ -562,17 +595,31 @@ source "$1"; site=/fixture; scenario=$2
 edge_get() {
     [[ $1 == wiki.p0.home.arpa && $2 == /fixture/volumes/caddy-data/caddy/pki/authorities/local/root.crt && $# == 3 ]] || return 1
     case $3 in
-        /healthz) [[ $scenario != bad-cert ]] || return 1
-            printf 'HTTP/1.0 200 OK\r\n\r\n'; if [[ $scenario == static ]]; then printf 'setup'; else printf '{"ok":true}'; fi;;
+        /healthz|/_ready)
+            [[ $scenario != bad-cert && $3 == "$expected" ]] || return 1
+            printf 'HTTP/1.0 200 OK\r\n\r\n'
+            if [[ $scenario == static ]]; then printf 'setup'
+            elif [[ $3 == /_ready && $scenario != opposite || $3 == /healthz && $scenario == opposite ]]; then
+                printf '{"status":"ready"}'
+            else printf '{"ok":true}'; fi;;
         /finalize) if [[ $scenario == open ]]; then printf 'HTTP/1.0 200 OK'; else printf 'HTTP/1.0 403 Forbidden'; fi;;
         *) return 1;;
     esac
 }
-wiki_serving
+expected=$3
+wiki_serving "$4"
 '''
-        for scenario in ('ok', 'static', 'open', 'bad-cert'):
-            result = subprocess.run(['bash', '-c', program, 'bash', OBSERVER, scenario], capture_output=True)
-            self.assertEqual((result.returncode, result.stdout, result.stderr), (int(scenario != 'ok'), b'', b''))
+        v2 = 'wikijs-no-setup.js\twikijs\tRUNTIME\twikijs\trelease\n'
+        v3 = 'wikijs-v3-index.ts\twikijs\tRUNTIME\twikijs,wikijs-init\trelease\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = Path(tmp)/'inputs.tsv'
+            for binding, endpoint in [(v2, '/healthz'), (v3, '/_ready'), (v2+v3, '/healthz'),
+                                      (v3+v3, '/_ready'), ('', '/healthz'), (v3.replace('release','site'), '/_ready')]:
+                inputs.write_text(binding)
+                for scenario in ('ok', 'static', 'opposite', 'open', 'bad-cert'):
+                    result = subprocess.run(['bash', '-c', program, 'bash', OBSERVER, scenario, endpoint, inputs], capture_output=True)
+                    valid = scenario == 'ok' and binding in (v2, v3)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (int(not valid), b'', b''))
 
     def test_portal_login_redirect_requires_private_pkce_issuer(self):
         program = r'''

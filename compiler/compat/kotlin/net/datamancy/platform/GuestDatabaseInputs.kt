@@ -53,7 +53,7 @@ internal object GuestDatabaseInputs {
         Triple("matrix-authentication-service", "mas", listOf("mas")),
         Triple("mastodon", "mastodon", listOf("mastodon_runtime", "mastodon_migration")),
         Triple("sogo", "sogo", listOf("sogo")),
-        Triple("wikijs", "wikijs", listOf("wikijs_migrate", "wikijs")))
+        Triple("wikijs", "wikijs", listOf("wikijs_migrate", "wikijs"))) + GuestPostgres.audit
 
     private fun postgresRoles(fragments: List<GraphFragment>): Map<String, List<String>> = buildMap {
         val selected = fragments.associateBy { it.product }

@@ -233,9 +233,17 @@ verify_issuer() {
     [[ $reply =~ ^HTTP/1\.[01]\ 200 && $reply == *'"issuer":"https://auth.p0.home.arpa/realms/p0v3"'* ]]
 }
 wiki_serving() {
-    local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt reply
-    reply=$(edge_get wiki.p0.home.arpa "$ca" /healthz) || return 1
-    [[ $reply =~ ^HTTP/1\.[01]\ 200[[:space:]] && ${reply#*$'\r\n\r\n'} == '{"ok":true}' ]] || return 1
+    local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt reply binding endpoint body
+    # The v3 overlay replaces the v2 setup module and its health route.
+    # Select from the release, never from a failed HTTP response.
+    binding=$(awk -F '\t' '$1=="wikijs-no-setup.js" || $1=="wikijs-v3-index.ts" {print}' "$1") || return 1
+    case $binding in
+        $'wikijs-no-setup.js\twikijs\tRUNTIME\twikijs\trelease') endpoint=/healthz; body='{"ok":true}';;
+        $'wikijs-v3-index.ts\twikijs\tRUNTIME\twikijs,wikijs-init\trelease') endpoint=/_ready; body='{"status":"ready"}';;
+        *) return 1;;
+    esac
+    reply=$(edge_get wiki.p0.home.arpa "$ca" "$endpoint") || return 1
+    [[ $reply =~ ^HTTP/1\.[01]\ 200[[:space:]] && ${reply#*$'\r\n\r\n'} == "$body" ]] || return 1
     reply=$(edge_get wiki.p0.home.arpa "$ca" /finalize) || return 1
     [[ $reply =~ ^HTTP/1\.[01]\ 403[[:space:]] ]]
 }
@@ -392,7 +400,7 @@ report_native() {
         local ca=$site/volumes/caddy-data/caddy/pki/authorities/local/root.crt reply
         state=not-ready
         if [[ ${active[p0v3-vm-wikijs.service]-} == active && ${active[p0v3-vm-caddy.service]-} == active ]]; then
-            if wiki_serving; then state=verified
+            if wiki_serving "$bundle/inputs.tsv"; then state=verified
             else state=failed; auth_ok=no; fi
         fi
         native_record wiki-serving "$state"
@@ -551,7 +559,7 @@ observe_history() {
 finish_ready() {
     if [[ $auth_ok != yes ]]; then final rejected native-check-failed
     elif [[ -n $history ]] &&
-        ! { [[ $history == prometheus-history && ( $expected == 111 || $expected == 115 || $expected == 135 ) && $require_policy == yes &&
+        ! { [[ $history == prometheus-history && $expected =~ ^(118|111|115|135)$ && $require_policy == yes &&
                $native_complete == yes && $initializers_ok == yes && $rss_ok == yes ]] && observe_history; }; then
         final rejected prometheus-history-failed
     else final ready native-systemd; fi
@@ -616,7 +624,7 @@ main() {
     report_files
     if commission_ok; then policy=yes; check commissioning ok; else check commissioning invalid; fi
     if file_is "$site/site-id" 0:0:400; then identity=yes; check site-id ok; else check site-id invalid; fi
-    if [[ $expected == 111 || $expected == 115 || $expected == 135 ]] || has "$bundle/tasks/kopia.json"; then
+    if [[ $expected =~ ^(118|111|115|135)$ ]] || has "$bundle/tasks/kopia.json"; then
         if manual_kopia_ok; then kopia=yes; check kopia manual; else check kopia invalid; fi
     else kopia=yes; check kopia not-selected; fi
 

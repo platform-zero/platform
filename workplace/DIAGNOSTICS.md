@@ -1,6 +1,44 @@
-# Workplace diagnostic record · 15 December 2026
+# Workplace diagnostic record · 16 December 2026
 
-Private synthetic development tests, **not** a release receipt, an installed site, or a score for the proposed 22. Image hashes below are SHA-256 of the actual QCOW2 files. Each row is separate. Failed attempts are retained separately in the private scratch. The current checkout can be newer than any of these runs.
+Private synthetic development tests, **not** release qualification, production deployment or off-LAN access. Image hashes are SHA-256 of the actual QCOW2 files. Every attempt has its own frozen source and private evidence; do not pool results.
+
+## Completion-bound PostgreSQL pair
+
+`paired3` passed **15/15 behavioral checks**, exit 0. Services `e75db945315f737c79b1bcf68d635bc75e1e034692a7e82142ce0ba345ca988a`, Workplace `f7e8af20b21f6638fdead13dbc2ff9ffef065547248dfd96755626a119529f69`, plan `80bbf2093578048ae5715bd5d7d850e1db3d90a699fc7041fff466f40ee4698d`, runner `c7efa805aaede97ca84f71f1c93231a92d374b7bc9189ab2bd3d0cef0e6b98d7`. Both guests stopped cleanly, with no recorded swap or OOM kills. Services still responded after Workplace stopped.
+
+- Search denied the parked lane, allowed the research lane, rejected the expired grant, and repeated both lane checks after renewal. Matrix verified sender, attachment digest, renewal and revocation. Stalwart's unread delivery and SOGo's private DAV event and contact were separate checks. Jellyfin decoded 31 frames and resumed in the browser. Pi invoked the Mastodon identity tool, not a model.
+- `stopped.json` SHA-256 `58082279b4ae2d908e6c55af0cc17356fdf70d7d52b3796b448a9fd276a69ef3` binds the browser-observed DoneTick completion, sealed Matrix device, both stopped disks and Services inventory. Among 9,053 application files of at least 100 bytes, only Jellyfin, private IPython history and private notebook signatures had SQLite headers. Sealing does not prove a successful restore.
+- All 16 private checkpoint PNGs were distinct and matched their recorded dimensions and digests. **Visual exception:** JupyterLab displayed a kernel picker over the reopened notebook. The saved output and single execution passed independent readback, but the screenshot is not a clean checkpoint. The revised native review chooses **No Kernel** for that document before capture; this run did not exercise that change.
+
+**Fresh visual retest (`paired4`, 16–17 December 2026):** 15/15 behavioral checks passed on the same original roots, exit 0. The new plan `f838d76bbce7c21782ed05ab9ab7719ea09c42f99a15ee18f44b3cecf2e8c802` changed only the Jupyter browser controls and native readback relative to the previous runner. Verified 16 private PNGs. The reopened notebook shows execution `[1]`, `28 × 93 = 2604` and **No Kernel**, with no selector over the cell. The optional news prompt is away from the output. Both memory controllers stopped cleanly (93 Services and 41 Workplace records); Services remained responsive after Workplace shutdown. This was a separate diagnostic without `--cold-cut`, not a replacement for the `paired3` recovery source.
+
+## Earlier PostgreSQL pair
+
+`paired2` passed **15/15** on one installation. Services `fb4a556f4a774daa6d2fef5d91ad8b9ff044b278b090b92ef4a53ccbb73776ee`, Workplace `f7e8af20b21f6638fdead13dbc2ff9ffef065547248dfd96755626a119529f69`, plan `8d390879d43294bd8218b3e4c864a7e213dcba3cdbb7696514925c0cd591c4e7`, runner `d73a90e65fb9531ded72a1be324a1ec8312cbca7289b74622f16244da9b8f6f2`. Both guests stopped cleanly with no observed swap or OOM kill. The run retained 16 distinct checkpoints, a sealed synthetic Matrix device fixture, native-ID receipts and both stopped disks. The first attempt stopped at a stale DoneTick image assertion and does not contribute any rows.
+
+The stopped Services scan found three SQLite headers in 9,050 application-volume files of at least 100 bytes: Jellyfin, a user's IPython history and that user's notebook signatures. This profile uses upstream web search, **not** the private corpus. On 16 December `scan5` independently matched the original receipt, both whole-disk hashes and filesystem UUIDs, both offline filesystem checks and this same Services inventory. Each disk's checks ran through a single read-leased descriptor. This does not add an inventory to the original receipt or turn a stopped-disk check into a reboot. See [fresh database boundaries](../image/databases.md).
+
+New native runs also seal the owner browser's `donetick.sha256` in the stopped-pair receipt. The task ID, history ID, assignee, completed status, daily schedule and exact timestamps must match again in PostgreSQL on return and during migration. `paired2` predates this check; its title and browser readbacks cannot substitute for the new receipt.
+
+A subsequent [integrity diagnostic](../qualification/integrity/README.md) used disposable overlays on these exact stopped bytes. The DoneTick completion and the committed index survived a guest kill after a second, deliberately invalid schema change. The observer verified explicit reversal, absence, reapplication and independent PostgreSQL clean shutdown. Paired return checked the dashboard in Grafana's `resource` table, Hub identity, Recorder history, task, notebook, issuer, memberships, native IDs, lane homes and original-device decryption. Both guests then stopped cleanly. This was **not** a standalone restored installation. The Services pin predates enforced Recorder return admission and Valkey AOF `always`; neither change receives credit from these results.
+
+## Earlier integrated pair before PostgreSQL
+
+- Services `0ba3ce8eec3916627564b51487d1ea196745e147fa8a7eecd5fe2b481d40de07`, Workplace `5335a659a3b17ba06b527a89b133dc1d42ec9c9d86fdc8170487244649c0f8ec`.
+- **`integrated6`: 15/15 native integrations on one fresh pair, exit 0.** Plan `11ce27a3b393330d8c3695c3f455eca20cdc0245662893a429694e4bc04d155d`, runner `fd298903a56027e49adddcaaa32c5166dd049dd8215339e91ad9b3247f17fe43`. The private gallery contains 15 application browser views and one TUIOS terminal render. All 16 originals were checked for distinct SHA-256, dimensions and visible contents. The mail receipt and address book contact are separate. Workplace passed its offline filesystem check, Services still answered after Workplace stopped, and both guests shut down cleanly. Neither memory log recorded swap use or OOM kills.
+- `integrated5`: 15/15 behavioral witnesses, exit 0. Plan `c32adf367dfa5b72957e5b6190cc7a6bfc6871a0a9b939f3f4a16d6e4d371552`, runner `34f409b9def3a3a7935e2a41bc9c3b6a7507ffed6442938634ed80924a58b5c9`. Services remained available after Workplace stopped. Clean shutdown, no observed swap or OOM kills. **Incomplete gallery:** the Stalwart and DAV clients shared a temporary capture slot. The second PNG duplicated the mail witness. Do not count it as a contact view. The harness now rejects stale files and frees the temporary slot only after saving the original.
+- `run20`: separate lifecycle check using the same Workplace bytes and runner as `integrated5`. Two boots on one persistent disk, aggregate limits, independent accounts, interrupted replacement recovery, developer replacement retaining home and UUID, suspension denying the existing certificate and ending an active session within 20 seconds. Both shutdowns and filesystem checks passed, no observed swap or OOM kills. Three terminal-grid renders. Synthetic provider projection only; no model calls.
+
+### What `integrated6` verified
+
+- SearXNG returned 16 native results and 10 after renewal. Expired access returned 401 and the parked lane was denied twice. Read-only registry inspection matched two distinct workload subjects to separate native IDs for both search and PLANKA. The board viewer confirmed the assigned card, author and move. Forgejo verified a private issue comment and Git HEAD. Element decrypted the Matrix reply and attachment, reported no trust warnings twice, and the device survived token renewal.
+- Wiki.js retained two-author history. Seafile verified the downloaded digest and denied access after share removal. Stalwart delivered one local submission with an unread IMAP receipt, independent MIME readback and outsider denial. SOGo confirmed private CalDAV and CardDAV records. DoneTick recorded one assignee completion and advanced the due date.
+- Grafana's Viewer verified the Editor service account's authorship and could not overwrite the dashboard. JupyterHub preserved one cell execution across a worker restart. Firefly III retained the synthetic expense and denied the unrelated ledger. Home Assistant attributed the virtual automation to a resident. Jellyfin decoded 31 frames and resumed in a separate browser. Mastodon delivered a private mention, denied an unrelated account and rejected the revoked grant.
+- The installed Pi `mastodon_whoami` handler called the Worklane CLI. This was not a model call or runtime proof of all 63 tools. The disposable credential transport is not a production issuer.
+
+Earlier attempts: `integrated1` exposed colliding Hub/mail usernames; `integrated2` exhausted the diagnostic channel during the final PLANKA denial. `integrated3` stopped at the Grafana policy guard. `integrated4` identified the read-only Matrix setup directory and a browser trying to enroll the already-rotated Keycloak setup owner again. The HA driver issued 318 password submissions before its timeout. Jellyfin and Mastodon browser workers were stopped to avoid more stale logins. The returning setup path now withholds initial credentials and the mailbox and rejects repeated password or OTP submissions. No owner session is delivered to a lane.
+
+## Earlier scoped diagnostics
 
 | Attempt | Image | What the run actually established |
 | --- | --- | --- |
@@ -101,6 +139,16 @@ Verified three distinct 1920×1080 terminal-grid renders, not browser captures: 
 ## `pair4` · assigned PLANKA work and native identity receipts
 
 Workplace `377f0b7ff148cad52e7c673e53106cc33b3f06ec0f43477915a8b784e891d55d` and PLANKA Services `8ac15fa144187622770c937b5b05afd69e61f28c88a0b91b7c615a938d54393e`, same plan and runner as `run19`. Independently checked two unique PLANKA IDs against both signed workload bindings in the stopped registry. The guest verified its actor mount and authenticated native ID, then checked the card assignment before each write. Research commented and moved the card to Reviewed; parked got 404. Old key 401, replacement read succeeded, membership removal 404. Workplace stopped with clean ext4; Services still answered discovery, then shut down cleanly. Neither guest used swap or recorded an OOM kill. Verified 1500×950 independent browser PNG `9ab05206777293c808ab278e8b90f679530f69db37bf7f8a159dafce60e5f2e5` shows Worklane research and Reviewed; separate 1920×1080 terminal render `c4ad7f34afa0a7044797c35f3ce1f160c97652f60033be74007c6b614fda7773`. Not automatic production issuance or a cross-application workflow.
+
+## `pair8` · Worklane General search
+
+Services `47902cde5aefb337396f0e942a4e61579c01235fa1642ad0fae94f96e2c20fa4`, Workplace `377f0b7ff148cad52e7c673e53106cc33b3f06ec0f43477915a8b784e891d55d`. The private registry matched two distinct signed actors to different search accounts. Parked was denied (403), research saw 11 genuine results, the independent browser saw 11, and natural expiry returned 401. Same-subject renewal gave nine genuine results and another parked denial. Services remained available after Workplace shutdown. Both guests stopped cleanly. Earlier `pair5–7` stopped on namespace ownership, sampling and clock checks respectively, not search successes. This is General only.
+
+## `stalwart5` · scoped SMTP and IMAP
+
+Services `86e98e00d6a6c7cbbe3cd534ebb460da5ddfa85cfeb539378a6f7defe2742caa`. After `stalwart2–4` failed to observe the receipt, the driver checked the exact Message-ID with read-only IMAP and bounded header-only fallback. The new message remained unread, was absent in the unrelated inbox and was independently opened through SOGo with MIME verification. External relay was refused. Guest-side only, not a sibling Worklane. The `LaneSearchMail` gallery keeps these two attempts separate.
+
+`joint1` failed mail initialization and `joint2` was intentionally interrupted. Neither is acceptance evidence. The former two-application collaboration diagnostic is not required for the shared native deployment.
 
 ## `msg11` · first-device cross-signing, encrypted reply and file
 

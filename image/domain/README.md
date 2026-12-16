@@ -42,7 +42,7 @@ dependencies. Include `/usr/sbin` on `PATH`. Use the composed SSO inventory
 The builders check the private base archives, the generated auth plan/realm and
 Caddy template, and each rebuilt adapter's SHA-256. For DoneTick provide the
 v0.1.91 source tar (`ff69bfe0ea3bb3c980ab1372bd23a0714df2a10b6690c8275d68a5521f03f312`)
-and a populated module cache including `github.com/coreos/go-oidc/v3@v3.17.0`.
+and a populated module cache for all three Go programs, including `github.com/coreos/go-oidc/v3@v3.17.0`, `golang.org/x/oauth2@v0.36.0` and `github.com/go-jose/go-jose/v4@v4.1.3`. Use the [PostgreSQL-enabled inventory](../databases.md), not a SQLite-era application archive.
 For Jellyfin use the [pinned SDK and plugin ZIP](../../graph/components/jellyfin/oci/sso/README.md).
 Do not change the pins to accept a mismatch.
 
@@ -64,6 +64,72 @@ rewrite mailbox addresses or widen a user's grants. It adds the separate
 frontend, checks input bindings, builds `domain.qcow2`, runs `qemu-img check` and
 writes `image.sha256`. No site key, Cloudflare credential or public leaf goes in
 the image. Keep the approved image hash independently of the file being booted.
+
+### Operator package review (not an admitted release)
+
+The ordinary build above has only the disposable commissioning path. An explicit
+`image/domain/build.sh --with-operator …` also requests the compiler's complete
+[OWNER1 projection](../commissioning.md#operator-only-sso) of the new domain graph.
+It is **expected to refuse publication while `OPERATOR_RELEASE_LOCK` is empty**.
+Do not use a rehearsal image, change that lock to get a green build, or populate
+it from the candidate's own manifest.
+
+To inspect the compiler output without assembling a disk, run this on a fresh,
+unmodified full-domain bundle from the same sources, in private scratch:
+
+```sh
+./gradlew --offline :exportOperatorProfile \
+  "-PoperatorReviewBundle=$bundle" "-PoperatorReviewOutput=$work/new-export"
+python3 -IB image/domain/owner_release.py "$work/new-export"
+python3 -IB image/tests/test-operator-projection.py "$bundle" "$work/new-export"
+```
+
+The independent template check covers all 143 files, the original full issuer,
+renderer ownership and modes, and actual recipients. The package builder compares
+the shared files before copying only the three operator members into its unpublished
+staging tree. The assembler checks the whole package digest (including actual OCI
+archives, adapters, units and both template sets), then the exact package/image
+pair before publishing. The package digest hashes `sha256sum` lines for all regular
+files with `./` paths in bytewise path order. The image pin also covers the Debian
+base, kernel, boot media and installed helpers. Neither check proves a login,
+a successful reboot or recovery, or authorization to deploy.
+
+In a private rehearsal on 16 December 2026, the extracted root matched the independent
+722-entry package manifest `640c9d0ab1c850ef0a113fe196c0b3992ef0bfa9c7130d3dac072ec6dcc06e1d`,
+including all 45 embedded OCI archives, both template sets and the executable Kopia task.
+The 143 operator templates matched an independent reconstruction (24 substitutions).
+This was a **scratch-only** assembler, not an admitted release or deployment approval.
+
+The first synthetic, NIC-free `OWNER1` boot of `6d64414e…` reached database readiness,
+including an empty corpus, then **failed** three of 16 pre-login checks. It stopped
+cleanly (13,579 application files of at least 100 bytes; Jellyfin was the only SQLite
+store). The launch guard did not proceed to reboot. Inspection of the packaged code
+identified three incorrect test assumptions:
+
+- JupyterHub creates an allowed user at startup. Check one inactive non-admin
+  `p0-notebook-owner` bound to the original subject, not an empty users table.
+- Mastodon has one OIDC owner **and** the [disabled RSS service accounts](../../graph/components/mastodon-rss-publisher/r1/README.md).
+  Verify all 47 catalog bots and their observer, no other users, one matching OIDC
+  identity and no posts. Do not equate 49 local rows with 49 people.
+- Wiki.js v3 serves `/_ready` with `{"status":"ready"}`. Select the exact route and
+  response from the release binding before the request. The v2 `/healthz` probe is
+  not a fallback. Both require verified TLS and denial of `/finalize`.
+
+A second fresh boot passed the Hub check but stopped at `owner-social` before the remaining probes. It shut down cleanly (13,557 files, Jellyfin only). The packaged Mastodon `Account#bot?` is a Ruby predicate; the database has no `accounts.bot` column. The bootstrap's `bot=true` writes `actor_type='Service'`. Check that exact type on each feed and accept only unset or `Person` on the owner and observer. The PostgreSQL test now uses the packaged nullable string column and rejects `Application` even though the Ruby predicate also considers that type automated.
+
+The corrected [pre-login checks](../../qualification/full_stack/owner_prelogin.py)
+are for synthetic, not-yet-used sites. Do not run them as a health policy on an
+active installation or count offline SQL controls as a successful commissioning.
+
+The third synthetic installation (`owner-trial3`, same `6d64414e…` image) passed all 16 checks on commissioning and again on a clean same-disk reboot without supplied policy. Independent review matched the policy, subject, disk UUID, site identity, image and original public recovery binding. Both guests stopped cleanly with complete memory telemetry. The stopped inventories covered 13,560 and 13,589 regular application files of at least 100 bytes respectively; Jellyfin was the only SQLite store. This is pre-login evidence, not a demonstration of operator access, image admission or deployment.
+
+The same stopped synthetic site also passed a separate cold recovery exercise. The 160 GiB logical disk was compressed before age encryption. The decoder had read-only access to the ciphertext, original recovery identity and pinned helper, a new writable destination and no original site path. The restored sparse disk matched the separately retained byte digest, size and filesystem UUID before boot. A new firmware copy and the same inspected root booted it without a commissioning policy. The original subject and site identity, all 16 pre-login checks and clean-stop telemetry matched; only Jellyfin SQLite was present among 13,568 files. The original stopped disk remained unchanged. This is same-host recovery of the unused synthetic site, not recovery of an active operator's work or independent host-loss protection.
+
+On 17 December 2026 a **different fresh synthetic OWNER1 site** (`owner-trial7`, same `6d64414e…` root) passed all 16 pre-login checks and a Chromium first-use exercise. Trial 4 had stopped before commissioning on an image descriptor offset check. Trials 5 and 6 failed during enrollment; trial 6 localized the failure to reading verification mail. The private harness had forwarded port 2993 to the VM without the disposable guest's IMAPS proxy to the mail container. Trial 7 used the existing guest proxy on an isolated network, without changing the image or reusing an attempted enrollment.
+
+The browser followed the actual private verification link, changed the initial password, enrolled TOTP and matched the verified account to the commissioned subject. After sign-out a fresh context used the new password and TOTP. JupyterHub then accepted that session via S256 PKCE without a second login, showed the assigned `p0-notebook-owner`, opened JupyterLab and acknowledged worker shutdown. The VM stopped cleanly; telemetry and the stopped inventory (13,587 files, Jellyfin SQLite only) passed. Private result SHA-256: `d1432fa582ed50aae26b3b9bb9963870913164138bd77f4b7f76123b85530555`.
+
+This was a disposable site with private routing for genuine domain names. It did not exercise post-enrollment disk recovery, all application permissions, real owner custody, ordinary LAN/WAN access or release qualification.
 
 ## Infrastructure-only checks
 
@@ -208,8 +274,9 @@ the original apex, wildcard or mail records.
 
 `build-direct.sh` selects the native-only DoneTick closure and projects
 `donetick-native.datamancy.net`. Use the reviewed v0.1.91 circle-scoped **direct**
-OCI, not the similarly named SSO archive. The projector pins both input archives
-and the relevant compiler outputs. Guest Caddy uses its site-local CA on the
+PostgreSQL OCI, not the similarly named SSO archive. The projector pins Caddy,
+DoneTick, PostgreSQL and the relevant compiler outputs. The database and its
+one-shot initializer are internal only. Guest Caddy uses its site-local CA on the
 internal link. No Keycloak, gateway or mail services are installed; signup is
 disabled in the serving application. The only added CORS origin is the stock
 Android WebView's `https://localhost` (already present in the generated native

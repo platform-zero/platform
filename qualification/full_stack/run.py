@@ -13,7 +13,7 @@ from actions import action, check_stock_inputs, suites
 from pair import CaseFailure, FixtureConflict, FAILURE_PHASES, run_pair, sha256
 from catalog import required_cases
 from failure_steps import known_handoff_step, known_step
-from shared_vm import fresh, verify_private_lan
+from shared_vm import PRIVATE_SSO_IMAGES, fresh, verify_private_lan
 
 
 def rtc_python_ready():
@@ -103,9 +103,11 @@ def main():
     if args.public_domain and (not args.media_actors or not args.rtc or args.boot_only):
         parser.error('public domain journeys require the cumulative media/transfer profile and RTC isolate')
     if bool(args.public_domain) != bool(args.public_crl): parser.error('--public-domain and --public-crl must be supplied together')
-    if args.private_crl and (not selection or args.public_domain or args.image.stat().st_mode & 0o222 or
-            args.sha256!='65a8134d1ebef6082af6a9e89a9f1bd2ba1d771bcefc90a574797bdf3b05ae43'):
-        parser.error('private leaf requires an explicit diagnostic selection and the reviewed read-only image')
+    # Preflight only. The fixture rechecks the exact leased descriptor it
+    # hands to QEMU before opening the private leaf channel.
+    if args.private_crl and (not selection or args.public_domain or args.image.is_symlink() or
+            not args.image.is_file() or args.image.stat().st_mode & 0o222 or args.sha256 not in PRIVATE_SSO_IMAGES):
+        parser.error('private leaf requires an explicit diagnostic selection and a reviewed read-only image')
     terminal = args.terminal_qbt_actors or args.media_actors
     home = args.home_actors or terminal
     chore = args.chore_actors or home
@@ -145,7 +147,8 @@ def main():
             from domain_gateway import gateway
         addresses=tuple(args.public_domain)
         def publication(port,leaf): return gateway(*addresses,port,leaf,scratch)
-    boot = partial(fresh,scratch=scratch,suites=planned,rtc=args.rtc,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=args.media_actors,domain=publication is not None or args.private_crl is not None,gateway=publication,crl=args.private_crl or args.public_crl,elastic_base_gib=args.elastic_base_gib)
+    boot = partial(fresh,scratch=scratch,suites=planned,rtc=args.rtc,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=args.media_actors,domain=publication is not None or args.private_crl is not None,gateway=publication,crl=args.private_crl or args.public_crl,elastic_base_gib=args.elastic_base_gib,
+                   private_pin=args.sha256 if args.private_crl else None)
     dispatch = partial(action,scratch=scratch,apk_dir=apk_dir)
     if args.targeted_diagnostic:
         if not args.rtc or not args.media_actors or args.boot_only:

@@ -31,6 +31,19 @@ site_identity_status() {
     done
     printf no
 }
+# A missing data directory on a returning site must not trigger application
+# first-run setup. New volumes require an explicit offline migration.
+site_require_storage() {
+    local root=$1 plan=$2 name uid gid rest
+    for name in inputs volumes; do
+        [[ -d $root/$name && ! -L $root/$name ]] || die 'missing or unsafe original storage root'
+    done
+    [[ -f $plan && ! -L $plan ]] || die 'missing volume plan'
+    while IFS=$'\t' read -r name uid gid rest || [[ -n $name ]]; do
+        [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ && $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ && ! $rest ]] || die 'invalid volume plan'
+        [[ -d $root/volumes/$name && ! -L $root/volumes/$name ]] || die 'missing or unsafe original volume; restore before boot'
+    done < "$plan"
+}
 site_identity_commit() (
     set -euo pipefail
     local root=$1 prior=$2 tmpdir src

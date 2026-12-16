@@ -1,7 +1,10 @@
 'use strict';
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
-const {origin,principal,partner,login,receive,exclude}=require('../../qualification/journeys/mastodon/web.cjs');
+const social=require('../../qualification/journeys/mastodon/web.cjs');
+const {origin,login,receive,exclude}=social;
+const reverse=!!process.env.P0_NATIVE_LANE_FD;
+const [principal,partner]=reverse?[social.partner,social.principal]:[social.principal,social.partner];
 const request=require('./client-link.cjs');
 const callback=require('./oauth-return.cjs');
 const native=require('./native.cjs')('mastodon');
@@ -43,7 +46,7 @@ async function main(){
     failures.add(category);
   }
   try{
-    mark('poster SSO');const page=await login(browser,'owner',principal,observe);
+    mark('poster SSO');const page=await login(browser,reverse?'reader':'owner',principal,observe);
     const {client_id,client_secret,code_verifier}=await issue(page,redirect_uri,state);
     assert(receiver.code);mark('one exchange');
     const grant=await request(origin,'POST','/oauth/token',{client_id,client_secret,redirect_uri,code_verifier,code:receiver.code,grant_type:'authorization_code'});
@@ -54,7 +57,7 @@ async function main(){
     const post=(await native(token,'direct',{recipient:partner,text:tag})).result;
     assert.match(post.id,/^\d+$/);assert.equal(post.account.id,me.id);assert.equal(post.visibility,'direct');
     assert.deepEqual(post.mentions.map(m=>m.acct),[partner]);
-    mark('recipient readback');const {reader,seen}=await receive(browser,post,tag,observe);
+    mark('recipient readback');const {reader,seen}=await receive(browser,post,tag,observe,{reverse});
     assert(seen.data.content.includes(tag));assert.deepEqual(seen.data.mentions.map(m=>m.acct),[partner]);
     await reader.getByText(tag,{exact:false}).first().waitFor();
     const toast=await reader.getByText(/^5\d\d$/).filter({visible:true}).count();

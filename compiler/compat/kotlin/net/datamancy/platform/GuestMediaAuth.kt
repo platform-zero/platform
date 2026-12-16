@@ -38,15 +38,23 @@ internal object GuestMediaAuth {
                 "-c:v libx264 -preset ultrafast -g 10 -pix_fmt yuv420p -c:a aac -movflags +faststart $file && "
         }.joinToString("")
         val runtimeFiles = listOf(secret, subjects, ca) + listOfNotNull(profile.takeIf { separateCases })
+        val bootstrap = tone.replace("exec /usr/lib/jellyfin-ffmpeg/ffmpeg", "/usr/lib/jellyfin-ffmpeg/ffmpeg") + " && $clips$seed"
+        val nativeOnly = tone.substringBefore("exec /usr/lib/jellyfin-ffmpeg/ffmpeg") + seed
+        val installPlugin = "mkdir -p /config/plugins && test ! -e $plugin && cp -r /opt/p0/jellyfin/P0Media_1.0.0.0 $plugin && "
+        val selectedBootstrap = if (!separateCases) installPlugin + bootstrap else
+            "p0mode=\$(cat /run/secrets/$profile) && p0bytes=\$(wc -c < /run/secrets/$profile) && " +
+            "case \"\$p0mode\" in " +
+            "media-full-v1.0) test \"\$p0bytes\" -eq 16 && $installPlugin$bootstrap;; " +
+            "media-owner-v1.0) test \"\$p0bytes\" -eq 17 && $installPlugin$nativeOnly;; *) exit 1;; esac"
         return f.copy(providers = f.providers + "keycloak", inputs = f.inputs + listOf(
             FragmentInput(secret, app, FragmentInputPurpose.RUNTIME, listOf(app)),
             FragmentInput(subjects, app, FragmentInputPurpose.RUNTIME, listOf(app)),
             FragmentInput(ca, "keycloak", FragmentInputPurpose.RUNTIME, listOf(app))) +
-            listOfNotNull(FragmentInput(profile, app, FragmentInputPurpose.RUNTIME, listOf(app)).takeIf { separateCases }),
+            listOfNotNull(FragmentInput(profile, app, FragmentInputPurpose.RUNTIME, listOf(app, initId)).takeIf { separateCases }),
             processes = f.processes.map { p -> when (p.id) {
                 initId -> p.copy(memoryMiB = 2048, volumes = p.volumes + f.processes.single { it.id == app }.volumes.single { it.target == "/cache" },
-                    command = listOf("-ec", "mkdir -p /config/plugins && test ! -e $plugin && cp -r /opt/p0/jellyfin/P0Media_1.0.0.0 $plugin && " +
-                        tone.replace("exec /usr/lib/jellyfin-ffmpeg/ffmpeg", "/usr/lib/jellyfin-ffmpeg/ffmpeg") + " && $clips$seed"))
+                    files = p.files + listOfNotNull(RuntimeFile(profile, "/run/secrets/$profile").takeIf { separateCases }),
+                    command = listOf("-ec", selectedBootstrap))
                 app -> p.copy(files = p.files + runtimeFiles.map { RuntimeFile(it, "/run/secrets/$it") })
                 else -> error("Unexpected media process")
             } }).validate()
@@ -65,6 +73,11 @@ internal object GuestMediaAuth {
         return source + mapOf(xml to raw.replace(before, "<IsStartupWizardCompleted>true</IsStartupWizardCompleted><EnableRemoteAccess>false</EnableRemoteAccess><EnableUPnP>false</EnableUPnP>"),
             subjects to subjectFile(false), secret to "$slot\n") +
             (if (separateCases) mapOf(profile to "media-full-v1.0\n") else emptyMap())
+    }
+
+    fun operatorBootstrap(base: Map<String,String>): Map<String,String> {
+        require(base.getValue(profile) == "media-full-v1.0\n" && base.getValue(subjects) == subjectFile(false))
+        return mapOf(profile to "media-owner-v1.0\n")
     }
 
     fun roster(delivery: Map<String,String>, separateCases: Boolean = false): Map<String,String> {

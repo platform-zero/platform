@@ -17,7 +17,7 @@ async function login(browser,role,{context=null,observe=null,warm=false,direct=f
   context ??= await browser.newContext();const p=await context.newPage();p.setDefaultTimeout(15000);
   if(observe)observe(p);
   const state=statePath(role), enrolled=fs.existsSync(state)?JSON.parse(fs.readFileSync(state)):{};
-  const id=credential(role,direct?'native':'issuer');assert.equal(id.user,users[role]);let nativeSubmitted=false;
+  const id=credential(role,direct?'native':'issuer');assert.equal(id.user,users[role]);let nativeSubmitted=false,consentSubmitted=false;
   if(direct)await context.route('**/*',r=>[chat,mas,'https://'+hs,...(process.env.PW_LIVEKIT_MODE==='direct'?[route('matrix-rtc')]:[])].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
   await p.goto(chat);const end=Date.now()+120000;while(Date.now()<end){
     const origin=new URL(p.url()).origin;
@@ -30,8 +30,10 @@ async function login(browser,role,{context=null,observe=null,warm=false,direct=f
       if(direct&&await shown(p.locator('input[name=password]'))){
         assert(!nativeSubmitted);await p.locator('input[name=username]').fill(id.user);await p.locator('input[name=password]').fill(id.password);
         await p.locator('form:has(input[name=password]) button[type=submit]').click(); nativeSubmitted=true;
-      }else if(await shown(btn(p,'Allow')))await btn(p,'Allow').click();
-      else if(await shown(btn(p,'Skip')))await btn(p,'Skip').click();
+      }else if(await shown(btn(p,'Allow'))){
+        assert(!consentSubmitted,'MAS consent already submitted');consentSubmitted=true;
+        await btn(p,'Allow').click();
+      }else if(await shown(btn(p,'Skip')))await btn(p,'Skip').click();
       else if(await shown(btn(p,'Continue')))await btn(p,'Continue').click();
     }else if(origin===chat){
       // Independent onboarding tips can cover one another or disappear between

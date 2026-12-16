@@ -32,6 +32,20 @@ class Receipt(unittest.TestCase):
             with self.subTest(delta=delta), self.assertRaises(ValueError):check(doc|delta,PIN)
         with self.assertRaises(ValueError):unique_keys([('status','passed'),('status','incomplete')])
 
+    def test_rejects_contradictory_success_evidence(self):
+        for field, value in (('transport','ordinary-hairpin'), ('diagnostic',True)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check(synthetic_receipt() | {field:value}, PIN)
+        doc=synthetic_receipt()
+        doc['sites'][0]['reason']='observer-wire-unavailable'
+        with self.assertRaises(ValueError):check(doc,PIN)
+        for i,delta in ((0,dict(terminalPrivate=True)), (0,dict(phase='client-timeout')),
+                        (31,dict(publicTlsHosts=False)), (31,dict(attemptedTlsHosts=[])),
+                        (31,dict(reason='private-transport'))):
+            doc=synthetic_receipt()
+            doc['sites'][0]['cases'][i].update(delta)
+            with self.subTest(delta=delta), self.assertRaises(ValueError):check(doc,PIN)
+
     def test_rejects_pooled_or_reused_sites(self):
         doc=synthetic_receipt()
         first,second=doc['sites']

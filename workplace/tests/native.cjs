@@ -5,11 +5,12 @@ const path=require('node:path');
 const {origin}=require('../../qualification/journey_core/browser.cjs');
 
 // No inherited browser session, no grant on the command line, no diagnostic dump on failure.
-module.exports=service=>async (token,...args)=>{
+module.exports=(service,{witness=false}={})=>async (token,...args)=>{
   assert.equal(process.env.PW_JOURNEY_SITE,'scoped-arpa');
   const payload=typeof args.at(-1)==='object'?args.pop():undefined;
-  const child=spawn(['sogo','jupyterhub','jellyfin','wikijs'].includes(service)?process.env.P0_NATIVE_PYTHON:'/usr/bin/python3',['-IB',path.join(__dirname,'native.py'),'--client',service,...args],{
-    stdio:['pipe','pipe','ignore','pipe'],timeout:service==='jupyterhub'?180000:30000});
+  const lane=!witness && process.env.P0_NATIVE_LANE_FD;
+  const child=spawn(!lane && ['sogo','jupyterhub','jellyfin','wikijs'].includes(service)?process.env.P0_NATIVE_PYTHON:'/usr/bin/python3',['-IB',path.join(__dirname,'native.py'),lane?'--lane-client':'--client',service,...args],{
+    stdio:['pipe','pipe','ignore','pipe',...(lane?[Number(lane)]:[])],timeout:service==='jupyterhub'?200000:45000});
   const bytes=[];
   child.stdout.on('data',b=>bytes.push(b));
   const result=new Promise((resolve,reject)=>{
@@ -35,6 +36,7 @@ module.exports=service=>async (token,...args)=>{
     grant.publishSite=token.publishSite;
     grant.token=token.token;
   }
+  if(service==='matrix') Object.assign(grant,token);
   if(service==='jellyfin'){
     grant.device=token.device;
     grant.token=token.token;

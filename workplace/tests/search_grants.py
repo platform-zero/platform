@@ -79,7 +79,9 @@ def issue(realm,request):
 def main():
     require(os.geteuid()==0)
     policy=(SITE/'commission.policy').read_bytes()
-    require(policy.startswith(b'P0-COMMISSION-SEARCH1\n'))
+    require(policy.startswith(b'P0-COMMISSION-SEARCH1\n') or policy==(
+        b'P0-COMMISSION-WORKPLACE1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
+        b'qbittorrent=not-accepted\nowner-mail=private-delivery\nworkplace=native-clients-v1\nDisposable browser test site.\n'))
     require((Path(os.environ['CREDENTIALS_DIRECTORY'])/'p0-commission-v1').read_bytes()==policy)
     realm=json.loads((SITE/'inputs/identity-realm.json').read_bytes())
     if sys.argv[1:]==['--paired']:

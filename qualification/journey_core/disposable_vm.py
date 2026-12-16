@@ -3,10 +3,13 @@
 import base64
 import contextlib
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
+import signal
 import socket
 import ssl
 import stat
@@ -21,6 +24,94 @@ HERE = Path(__file__).resolve().parents[1]/'journeys/seafile'
 IMAGE = HERE.parents[2] / 'image'
 sys.path.insert(0, str(IMAGE))
 from ovmf_test import diagnostics, FIRMWARE, powerdown
+
+
+# PostgreSQL direct images only. Do not admit a new leaf recipient solely
+# because the caller supplied a matching digest for an arbitrary image.
+DIRECT_IMAGES = frozenset({
+    '46335f33b56b892e004ec88fadca7b39724d2d3d14d6dff704cc6875cadf185b',  # PostgreSQL, six-unit native closure
+})
+
+
+# Explicit private diagnostics only. Neither this list nor DIRECT_IMAGES is
+# authorization to publish a gateway or select a production release.
+PRIVATE_SSO_IMAGES = frozenset({
+    '65a8134d1ebef6082af6a9e89a9f1bd2ba1d771bcefc90a574797bdf3b05ae43',
+    '6cce2431dd07fd72d4bb07bfc0bfdac0bf0f11f1d380059ed40f4765854d9b8e',  # PostgreSQL, Recorder admission, p0_corpus, atomic importer
+    '6d64414e26d280aef3f1dcdefea9c3c4fbfd8227c571def263a3888f15d0ec80',  # private dual-profile rehearsal, 722 embedded members reviewed
+})
+
+
+@contextlib.contextmanager
+def reviewed_leaf_image(root, pin, *, profile):
+    allowed = {'direct': DIRECT_IMAGES, 'sso': PRIVATE_SSO_IMAGES}
+    if profile not in allowed or pin not in allowed[profile]:
+        raise ValueError('unreviewed private leaf image')
+
+    def conflict(*_):
+        raise RuntimeError('writer requested access to the private leaf image')
+
+    # QEMU inherits this exact descriptor. A metadata mode check alone does
+    # not fence an opener that already had write access before chmod.
+    previous = signal.signal(signal.SIGIO, conflict)
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as image:
+            meta = os.fstat(fd)
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o222 or meta.st_nlink != 1 or
+                    meta.st_uid != os.getuid()):
+                raise ValueError('expected a reviewed immutable private leaf image')
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+            if hashlib.file_digest(image, 'sha256').hexdigest() != pin:
+                raise ValueError('expected a reviewed immutable private leaf image')
+            yield fd
+            if (os.fstat(fd).st_ctime_ns != meta.st_ctime_ns or not os.path.samestat(root.lstat(), meta) or
+                    fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK):
+                raise ValueError('private leaf image changed')
+    finally:
+        signal.signal(signal.SIGIO, previous)
+
+
+def direct_image(root, pin):
+    return reviewed_leaf_image(root, pin, profile='direct')
+
+
+def embed_database_probe(text):
+    # Share the compressed, hash-checked public observer transport. Never put
+    # application credentials or the commissioning policy inside this body.
+    marker = 'raise SystemExit(1)  # @DATABASE_PROBE@'
+    source = (HERE.parents[1]/'full_stack/database_probe.py').read_text()
+    if (text.count(marker) != 1 or text.count('@DATABASE_PROBE@') != 1 or
+            'END_PUBLIC_DATABASE_PROBE' in source or 'failure = probe(' not in source):
+        raise ValueError('changed database witness framing')
+    return text.replace(marker, source)
+
+
+def workplace_case_inputs():
+    # Public test helpers only. These are not application grants or account data.
+    return {'p0-dashboard-grants': (HERE.parents[2]/'workplace/tests/dashboard_grants.py').read_bytes(),
+            'p0-mail-envelope-test': (HERE.parent/'mailserver/envelope.py').read_bytes()}
+
+
+def stopped_site(disk, timeline=None, *, audit, direct=False):
+    # Only after QEMU has released the standalone raw file, before the
+    # disposable directory goes away. No SQL clients or guest path exports.
+    check = runpy.run_path(str(IMAGE/'cold-site.py'))['check_site']
+    inspector = runpy.run_path(str(HERE.parents[1]/'integrity/sqlite_audit.py'))
+    with inspector['reading'](disk) as fd:
+        check(fd)
+        sp.run(['/usr/sbin/e2fsck', '-fn', f'/proc/self/fd/{fd}'], pass_fds=(fd,), check=True,
+               stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=240)
+        if timeline is not None: timeline.event('site-disk-clean')
+        if not audit: return None
+        report = inspector['scan'](fd)
+    if timeline is not None: timeline.event('application-sqlite-inventory', **report)
+    signatures = report['signatures']
+    if direct and signatures:
+        raise ValueError('unexpected direct application SQLite database')
+    if not direct and ('unreviewed' in signatures or signatures.get('jellyfin-library') != 1):
+        raise ValueError('missing Jellyfin library or unreviewed application SQLite database')
+    return report
 
 
 def unused_port():
@@ -247,9 +338,20 @@ def install_site_trust(directory, cas):
 
 @contextlib.contextmanager
 def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_trace=False, board_trace=False,
-            social_phone_trace=False, managed_direct_leaf=False, memory_trial=None, search_web=False,
+            social_phone_trace=False, managed_direct_leaf=False, direct_crl=None, direct_pin=None, memory_trial=None, search_web=False,
             workplace_peer=None, workplace_client=False, search_connector=None, search_accounts=False, search_channel=None,
-            lane_review=False):
+            lane_review=False, workplace_site=False, workplace_session=None, retain_workplace_site=False):
+    if retain_workplace_site:
+        meta = Path(scratch).lstat()
+        if (not workplace_site or workplace_session is None or meta.st_uid != os.getuid()
+                or not stat.S_ISDIR(meta.st_mode) or meta.st_mode & 0o077
+                or os.path.lexists(Path(scratch)/'services.raw')):
+            raise ValueError('cold retention requires an exclusive private Workplace run')
+    if workplace_session is not None and not (workplace_site and callable(workplace_session) and search_channel is not None
+                                               and workplace_peer is not None):
+        raise ValueError('private paired Workplace session required')
+    if workplace_site and not (search_accounts and search_web and suite=='searxng' and not lane_review):
+        raise ValueError('integrated Workplace requires isolated search and account controls')
     if lane_review and (suite!='element-sso' or not workplace_client or workplace_peer is not None):
         raise ValueError('expected isolated review commissioning diagnostic')
     if search_channel is not None and not (search_accounts and workplace_peer is not None and callable(search_channel)):
@@ -260,7 +362,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
         raise ValueError('search connector outside real search fixture')
     if workplace_client and (suite not in ('planka-sso','element-sso','forgejo-sso','localmail-sso','seafile-sso','homeassistant-sso','jupyterhub-sso','sogo','mastodon-sso','jellyfin-sso','wikijs','grafana-direct','firefly-direct','donetick-direct') or board_trace):
         raise ValueError('expected an isolated native client run')
-    elastic = search_web or workplace_client
+    elastic = search_web or workplace_client or managed_direct_leaf
     if workplace_peer is not None:
         allowed_peer = search_web or (workplace_client and suite=='planka-sso')
         if (not allowed_peer or managed_direct_leaf or not isinstance(workplace_peer, socket.socket)
@@ -273,8 +375,11 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
         from virtio_mem import Trial, host_available
         if suite != 'prometheus' or not isinstance(memory_trial, Trial):
             raise ValueError('virtio-mem is opt-in for the private Prometheus fixture only')
-    if managed_direct_leaf and (suite != 'donetick-stock' or os.environ.get('SSLKEYLOGFILE')):
-        raise ValueError('the managed direct leaf requires the DoneTick stock fixture without TLS key logging')
+    if managed_direct_leaf:
+        if (suite != 'donetick-stock' or os.environ.get('SSLKEYLOGFILE') or direct_crl is None or direct_pin is None):
+            raise ValueError('the managed direct leaf requires pinned DoneTick stock, a CRL and no TLS key logging')
+    elif direct_crl is not None or direct_pin is not None:
+        raise ValueError('unexpected direct leaf inputs')
     if social_trace and suite!='mastodon-direct' and not (suite=='mastodon-sso' and workplace_client):
         raise ValueError('social trace requires generated direct or disposable native Mastodon')
     if social_phone_trace and (social_trace or suite not in ('mastodon-direct','mastodon-sso')):
@@ -284,6 +389,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
     office_trace = suite in ('onlyoffice-direct', 'onlyoffice-sso')
     native_only, roster, cas, roles, kinds = fixture_inputs(suite)
     if lane_review: roster=['--lane-review-roster','--decline-qbittorrent-notice']
+    if workplace_site: roster=['--workplace-roster','--decline-qbittorrent-notice']
     os.umask(0o077)
     with (vm_slot(), tempfile.TemporaryDirectory(prefix='pw-site-', dir=scratch) as work,
           tempfile.TemporaryDirectory(prefix='p0-pw-', dir='/dev/shm') as private, contextlib.ExitStack() as edge):
@@ -294,7 +400,10 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
         probe = HERE/'guest.sh'
         public_credentials = None
         imports = ()
-        if suite.startswith('localmail'):
+        if suite == 'donetick-stock':
+            public_credentials = {'p0-direct-database': (HERE.parents[1]/'full_stack/database_probe.py').read_bytes()}
+            imports = ('p0-direct-database',)
+        elif suite.startswith('localmail'):
             public_credentials = {'p0-mail-envelope-test': (HERE.parent/'mailserver'/'envelope.py').read_bytes()}
             imports = ('p0-mail-envelope-test',)
             if workplace_client:
@@ -358,23 +467,38 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 edge_fds+=(endpoint.fileno(),)
                 edge_args+=['-chardev',f'socket,id=grants,fd={endpoint.fileno()}',
                             '-device','virtserialport,chardev=grants,name=net.p0.search-grants']
+        if workplace_session is not None:
+            cases,case_guest=map(edge.enter_context,socket.socketpair())
+            edge_fds+=(case_guest.fileno(),)
+            edge_args+=['-chardev',f'socket,id=cases,fd={case_guest.fileno()}',
+                        '-device','virtserialport,chardev=cases,name=net.p0.workplace-cases']
+            probe = Path(private)/'workplace-observer'
+            probe.write_text(embed_database_probe((HERE/'guest.sh').read_text()))
+            case_inputs = workplace_case_inputs()
+            public_credentials.update(case_inputs)
+            imports+=tuple(case_inputs)
         if managed_direct_leaf:
+            image_fd = edge.enter_context(direct_image(root, direct_pin))
+            root = Path(f'/proc/self/fd/{image_fd}')
             sys.path.insert(0, str(IMAGE/'domain'))
             from leaf_link import exchange, provision
             from certificates import verified_leaf
             from verify import verify_edge
-            # Do not commission a fresh disk until the enrolled direct leaf passes local checks.
-            verified_leaf(profile='direct')
+            # Validate the specific direct CRL partition before commissioning.
+            chain, key, approved = verified_leaf(profile='direct')
+            del key
+            runpy.run_path(str(HERE/'domain_crl.py'))['checked_snapshot'](Path(private), chain, direct_crl, profile='direct')
+            del chain
             host_end, guest_end = socket.socketpair()
             host_link, guest_link = edge.enter_context(host_end), edge.enter_context(guest_end)
             host_link.settimeout(120)
-            edge_fds = (guest_link.fileno(),)
-            edge_args = ['-device','virtio-serial-pci','-chardev',f'socket,id=leaf,fd={guest_link.fileno()}',
+            edge_fds += (guest_link.fileno(), image_fd)
+            edge_args = ['-chardev',f'socket,id=leaf,fd={guest_link.fileno()}',
                          '-device','virtserialport,chardev=leaf,name=net.datamancy.leaf']
             tls_port = 8443
         disk = Path(work) / 'site.raw'
         with disk.open('xb') as f:
-            f.truncate(48 << 30)
+            f.truncate((128 if workplace_site else 48) << 30)
         sp.run(['/usr/sbin/mke2fs', '-q', '-F', '-m', '0', '-L', 'P0SITE', '-t', 'ext4', disk], check=True)
         p = Path(private)
         (p/'notice').write_text('Disposable browser test site.\n')
@@ -395,7 +519,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 '-drive',f'if=none,id=p0-root,format=qcow2,readonly=on,file={root}',
                 '-device','virtio-blk-pci,drive=p0-root,bootindex=1',
                 '-drive',f'if=virtio,format=raw,file={disk}',
-                '-smbios',(p/'policy').read_text().strip(), *diagnostics(suite, probe, 1200 if memory_trial is not None else 900, independent=True, observer_uart=True,
+                '-smbios',(p/'policy').read_text().strip(), *diagnostics(suite, probe, 5400 if workplace_site else 1200 if memory_trial is not None else 900, independent=True, observer_uart=True,
                     public_credentials=public_credentials, import_credentials=imports,
                     observer_args=('metrics',) if metrics_workload else ('stock-phone-trace',) if social_phone_trace else ('trace',) if social_trace or board_trace or office_trace else ())]
         if suite.startswith('livekit'):
@@ -406,11 +530,14 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 '-device','virtio-net-pci,netdev=rtclan,mac=02:00:00:52:54:02',
                 *diagnostics('element-direct' if native_only else 'element', HERE/'guest.sh', 900, independent=True, observer_uart=True,
                     public_credentials={'p0-rtc-lan-v1': b'v1 02:00:00:52:54:02 172.31.251.2/30\n'})]
+        if sum(len(v.encode())+1 for v in args if v.startswith('type=11,')) > 65525:
+            raise RuntimeError('combined observer inputs exceed SMBIOS capacity')
         started = time.monotonic()
         proc = sp.Popen(args, stdin=sp.DEVNULL, stdout=sp.PIPE, pass_fds=edge_fds)
         controller = None
         if search_web: search_guest.close()
         if search_channel is not None: endpoint.close()
+        if workplace_session is not None: case_guest.close()
         if elastic:
             memory_log = Path(scratch)/(Path(work).name + '.memory.jsonl')
             controller = Controller(8, memory_log, qmp, mem_host, proc.terminate)
@@ -426,7 +553,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
         try:
             if controller is not None: controller.start()
             print(f'Commissioning disposable {suite} VM', flush=True)
-            while time.monotonic()-started < 900 and proc.poll() is None:
+            while time.monotonic()-started < (2100 if workplace_site else 900) and proc.poll() is None:
                 wire = handoff.read_bytes() if handoff.exists() else b''
                 if len(wire) > 65536:
                     raise RuntimeError('oversized VM handoff')
@@ -458,6 +585,11 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             if suite=='grafana-direct' and workplace_client:
                 expected.add('dashboard-grants')
             if search_accounts and search_channel is None: expected.add('search-grants')
+            if workplace_session is not None:
+                if wire.split(b'ITEM ', 1)[0].splitlines().count(b'P0-WORKPLACE-DATABASES') != 1:
+                    raise RuntimeError('missing integrated database readiness witness')
+                print('Workplace database bindings verified', flush=True)
+                expected.update(('seafile-ca.pem','finance-ingress-ca.pem','sogo-ca.pem'))
             # Firmware can write ANSI terminal initialization to the second UART before Linux.
             payload = wire[wire.index(b'ITEM '):]
             for line in payload.splitlines()[:-1]:
@@ -476,6 +608,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             if host_link is not None:
                 exchange(host_link,b'DIRECT1')
                 chain,key,fingerprint = verified_leaf(profile='direct')
+                if fingerprint != approved: raise ValueError('verified direct leaf changed during commissioning')
                 provision(host_link,chain,key)
                 del chain,key
                 verify_edge(web,ssl.create_default_context(cafile='/etc/ssl/certs/ca-certificates.crt'),
@@ -488,6 +621,8 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 memory_trial.attach(qmp, mem_host)
             try:
                 env = {**os.environ, 'HOME':private, 'PW_SITE':private,'PW_WEB_PORT':str(web),'PW_MAIL_PORT':str(mail)}
+                if managed_direct_leaf:
+                    env.update(PW_REAL_DOMAIN='yes', PW_DOMAIN_CRL=str(p/'issuer-crl.json'))
                 if suite.startswith('livekit'): env['PW_LIVEKIT_MODE']='direct' if native_only else 'sso'
                 if suite=='wiki-direct': env['PW_WIKI_MODE']='direct'
                 if suite in ('sogo-sso','localmail-sso'): env['PW_SOGO_MODE']='sso'
@@ -498,6 +633,9 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                     from search_link import diagnostic
                     with (search_connector or diagnostic)(search_host, p):
                         if search_channel is not None: search_channel(broker)
+                        if workplace_session is not None:
+                            from shared_vm import Session
+                            workplace_session(Session(cases,private,web,mail))
                         yield env
                 else:
                     yield env
@@ -565,7 +703,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             try:
                 if controller is not None: controller.stop()
             finally:
-                stop_failure = stop_vm(proc, qmp, timeout=260 if social else 120)
+                stop_failure = stop_vm(proc, qmp, timeout=360 if workplace_site else 260 if social else 120)
             console_reader.join(timeout=5)
             if not console_reader.is_alive():
                 proc.stdout.close()
@@ -576,4 +714,16 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             if stop_failure is not None:
                 raise RuntimeError('disposable VM did not exit cleanly: ' + stop_failure)
             if completed and controller is not None: controller.check_finished()
+            if suite == 'donetick-stock':
+                report = stopped_site(disk, audit=completed, direct=True)
+                if completed:
+                    print('Stopped DoneTick site: clean ext4, SQLite inventory', report, flush=True)
+            if completed and retain_workplace_site:
+                # Keep just the stopped synthetic disk. No credential handoff,
+                # browser profile, volatile socket or OVMF state is transferred.
+                disk.chmod(0o600)
+                with disk.open('rb') as handle:
+                    os.fsync(handle.fileno())
+                os.link(disk, Path(scratch)/'services.raw', follow_symlinks=False)
+                disk.unlink()
             print('VM teardown: clean exit' if completed else 'VM teardown after failure: clean exit', flush=True)
