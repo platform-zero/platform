@@ -12,6 +12,7 @@ import socket
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE.parent/'full_stack'),str(HERE.parents[1]/'image/domain')]
@@ -90,7 +91,9 @@ def run(args):
         raise ValueError('new, empty private scratch as non-root required; no TLS logging')
     with image.open('rb') as f: pin=hashlib.file_digest(f,'sha256').hexdigest()
     if pin!=args.sha256: raise ValueError('image pin mismatch')
-    if args.profile=='integrated-sso' and (pin!='65a8134d1ebef6082af6a9e89a9f1bd2ba1d771bcefc90a574797bdf3b05ae43'
+    reviewed_readers={'65a8134d1ebef6082af6a9e89a9f1bd2ba1d771bcefc90a574797bdf3b05ae43',
+                      '580a8c3cda3bd9091123b83fe0cc5ef0678ba876675cc1794ec9f141b0a87ba0'}
+    if args.profile=='integrated-sso' and (pin not in reviewed_readers
             or args.image.is_symlink() or image.stat().st_mode & 0o222 or args.crl is None):
         raise ValueError('managed leaf only for the reviewed read-only disposable image and signed CRL')
     if args.profile=='small-direct' and args.crl is not None: raise ValueError('unexpected CRL')
@@ -106,12 +109,22 @@ def run(args):
                 status='incomplete',prepared=[],passes=[],production=False)
     def save():
         tmp=scratch/'receipt.tmp'; tmp.write_text(json.dumps(report,indent=2)+'\n');tmp.replace(out)
-    def repeat(workers):
+    def repeat(workers,site=None):
+        def check(request,expected):
+            site.ack(request+b'\n')
+            if site.line(time.monotonic()+30)!=expected:
+                raise RuntimeError('independent reader witness unavailable')
+        if site is not None:
+            check(b'READ-BASELINE',b'READ-BASELINE-OK')
         for n in (1,2):
             row={'number':n,'observed':[]};report['passes'].append(row);save()
             for app,read in workers.items():
                 read(n); row['observed'].append(app);save()
                 print(f'{app}: existing resource read, pass {n}',flush=True)
+            if site is not None:
+                check(f'READ-CHECK-{n}'.encode(),f'READ-UNCHANGED-{n}'.encode())
+                row['independent']=['task-and-history-unchanged','fresh-exporter-scrape']
+                save()
     save()
     if args.profile=='small-direct':
         ((app,_),suite),=selected.items()
@@ -123,7 +136,9 @@ def run(args):
         casts={row['service']:row['prepareOnce']['roster'] for row in selection['selected']}
         # The approved DoneTick SSO image requires the managed TLS leaf device.
         # No public gateway: domain_mux connects only to the restricted VM forwards.
-        with fresh(image,1,scratch,selected,domain=True,crl=args.crl,private_pin=pin,elastic_base_gib=8,**flags) as site, ExitStack() as children:
+        audit=pin=='580a8c3cda3bd9091123b83fe0cc5ef0678ba876675cc1794ec9f141b0a87ba0' and len(selected)==2
+        with fresh(image,1,scratch,selected,domain=True,crl=args.crl,private_pin=pin,elastic_base_gib=8,
+                   reader_witness=audit,**flags) as site, ExitStack() as children:
             report['siteId']=site.site_id;save(); workers={}
             for i,case in enumerate(required_cases(True)):
                 if case not in selected: site.advance(i,False);continue
@@ -131,7 +146,7 @@ def run(args):
                 with site.handoff(i,suite) as env:
                     workers[app]=children.enter_context(worker(args.profile,app,suite,{**env,'PW_CASE_ROSTER':casts[app]}))
                 report['prepared'].append(app);save();print(app+': fixture prepared once',flush=True)
-            repeat(workers)
+            repeat(workers,site if audit else None)
     if selection['runnerSha256']!=runner_digest(): raise RuntimeError('runner changed during diagnostic')
     report.update(status='passed',lifecycle='clean');save()
 

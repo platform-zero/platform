@@ -1,0 +1,24 @@
+[Unit]
+Description=Collect bounded Platform Zero Services evidence
+After=p0-site-prepare.service systemd-tmpfiles-setup.service
+ConditionPathIsMountPoint=/var/lib/p0
+ConditionPathExists=/usr/share/p0/doctor-inventory.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/libexec/p0/doctor/console.py sample
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=45
+TimeoutStopSec=5
+MemoryMax=256M
+TasksMax=128
+StandardOutput=null

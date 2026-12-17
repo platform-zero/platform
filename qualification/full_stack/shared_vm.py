@@ -390,7 +390,7 @@ class Session:
 
 
 @contextmanager
-def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None):
+def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None, reader_witness=False):
     # Infrastructure-only leaf delivery is separate from the scored domain route.
     if domain_direct and (domain_link is None or suites or rtc or legacy_boot or any(
             (disjoint, files, social, importer, operators, board, desk, chore, home, terminal, media))):
@@ -469,6 +469,16 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
         sp.run([IMAGE/'build-profile.sh','policy','--owner-login','labowner','--owner-email','labowner@p0.invalid',
                 '--planka-notice',p/'notice',*commissioning,'--smbios',p/'policy'],check=True)
         observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=media,domain_direct=domain_direct)
+        if reader_witness:
+            if (reader_witness is not True or not domain or gateway is not None or private_pin not in PRIVATE_SSO_IMAGES or
+                    suites!={('donetick','web'):'donetick-sso',('prometheus','web'):'prometheus'}):
+                raise ValueError('read witness requires the private two-reader profile')
+            target=p/'observer'
+            text=target.read_text()
+            end="printf 'FULL-COMPLETE\\n' >&3\n"
+            if not text.endswith(end):
+                raise ValueError('unexpected observer trailer')
+            target.write_text(text[:-len(end)]+(HERE.parent/'journey_poc/read-witness.sh').read_text()+'\n'+end)
         web,mail=unused_port(),unused_port()
         while web==mail: mail=unused_port()
         if domain_link is not None:

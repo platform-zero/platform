@@ -10,7 +10,7 @@ import re
 import stat
 
 from actions import action, check_stock_inputs, suites
-from pair import CaseFailure, FixtureConflict, FAILURE_PHASES, run_pair, sha256
+from pair import CaseFailure, FixtureConflict, FAILURE_PHASES, record_incident, run_pair, sha256
 from catalog import required_cases
 from failure_steps import known_handoff_step, known_step
 from shared_vm import PRIVATE_SSO_IMAGES, fresh, verify_private_lan
@@ -216,6 +216,7 @@ def main():
                 with (scratch/'diagnostic-progress.jsonl').open('a') as progress:
                     progress.write(json.dumps(row,sort_keys=True)+'\n')
                     progress.flush(); os.fsync(progress.fileno())
+                record_incident(site,case,row)
                 if getattr(site,'usable',True) is False:
                     raise RuntimeError('diagnostic case wire lost')
         # Qualification uses a separate two-site receipt and never reads this file.

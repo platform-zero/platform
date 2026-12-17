@@ -149,6 +149,10 @@ def invoke(args, grant):
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:2]==['doctor']:
+        # Local stdin only. This branch has no application grant or network operation.
+        from incident import main as incident
+        return incident(sys.argv[2:],sys.stdin.buffer)
     parser = argparse.ArgumentParser(description=__doc__)
     source_group=parser.add_mutually_exclusive_group()
     source_group.add_argument('--grant-fd',default=3,type=int)
