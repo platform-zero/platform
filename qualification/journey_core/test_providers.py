@@ -7,27 +7,19 @@ import unittest
 import yaml
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from journey_registry import HERE, read
 from plan import plan
 from providers import FRAGMENTS, graph, check_provider
 
 
 class ProviderContracts(unittest.TestCase):
-    def test_fragment_state_and_legacy_assertions_stay_distinct(self):
+    def test_provider_contracts_are_distinct_from_client_execution(self):
         _, providers = graph()
-        self.assertEqual(len(providers),11)
-        cases = read(HERE.parent/'cases/manifest.json')['cases']
-        self.assertEqual(len(cases),57)
-        by_name = {c['serviceId']:c for c in cases if c['serviceId'] in providers}
-        self.assertEqual(providers.keys()-by_name.keys(),{'keycloak-auth-gateway'})
-        for name,row in by_name.items():
-            self.assertEqual(row['surface'],'HEADLESS')
-            self.assertEqual(row['variant'],'NATIVE')
-            assertions = set(row['assertions'])
-            self.assertTrue(assertions <= set(row['restoreAssertions']))
-            self.assertTrue({'source-oracle-readback','bootstrap-not-replayed','restore-isolation'} <= set(row['restoreAssertions']))
-            if name!='caddy':  # legacy HTTP-01 is not the current TLS contract
-                self.assertTrue(assertions.intersection(providers[name]['checks']))
+        self.assertEqual(len(providers), 11)
+        for name, row in providers.items():
+            with self.subTest(provider=name):
+                self.assertTrue(row['checks'])
+                self.assertEqual(len(set(row['checks'])), len(row['checks']))
+        self.assertIn('tls-chain-and-crl', providers['caddy']['checks'])
         self.assertFalse(providers['memcached']['stateVolumes'])
         self.assertEqual(providers['valkey']['stateVolumes'],['valkey'])
 

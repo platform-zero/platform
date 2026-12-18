@@ -28,7 +28,7 @@ HISTORY_SCRIPT = 'p0-observability'
 HISTORY_HELD = 'p0-observability-held'
 HISTORY_ALLOWANCE = 110  # guest timeout 105s + 2s kill grace + final projection
 HISTORY_PHASES = {'commissioned': 'fresh', 'reboot': 'reboot', 'restored': 'restored'}
-QUERY = OBSERVER.parents[2] / 'src/test/resources/actors/keycloak-commission-readback.sql'
+QUERY = OBSERVER.parents[2] / 'compiler/src/test/resources/actors/keycloak-commission-readback.sql'
 POLICY_PREFIX = b'P0-COMMISSION-V1\nowner-login=labowner\nowner-email=labowner@p0.invalid\nqbittorrent=accept-notice\n'
 DISK_BYTES = 96 * 1024**3
 # release/p0-canonical-full.json (schema 1), not the separate 119-unit

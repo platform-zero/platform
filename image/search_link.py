@@ -21,7 +21,7 @@ import time
 
 PORT = 'net.p0.search'
 HERE = Path(__file__).resolve().parent
-RESOURCES = HERE if HERE == Path('/usr/libexec/p0') else HERE.parent/'runtime/compat/resources'
+RESOURCES = HERE if HERE == Path('/usr/libexec/p0') else HERE.parent/'compiler/src/main/resources/runtime'
 CATALOG = json.loads((RESOURCES/'searxng-engines.json').read_bytes())
 SEARCH = frozenset(host for group in CATALOG['tabs'].values() for host in group.values())
 PREVIEWS = frozenset(CATALOG['thumbnails'])

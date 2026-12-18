@@ -8,7 +8,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-SOURCE = Path(__file__).parents[1] / 'src/main/resources/runtime/hub-config.py'
+SOURCE = Path(__file__).parents[1] / 'compiler/src/main/resources/runtime/hub-config.py'
 modules = {name: types.ModuleType(name) for name in ('jupyterhub', 'jupyterhub.auth',
     'jupyterhub.spawner', 'tornado', 'tornado.web')}
 class HTTPError(Exception):

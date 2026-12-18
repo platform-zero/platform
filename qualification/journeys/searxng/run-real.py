@@ -46,7 +46,7 @@ def main():
     parser.add_argument('image', type=Path)
     parser.add_argument('scratch', type=Path, help='existing private directory under /mnt/stack')
     parser.add_argument('output', type=Path, help='new directory under a private parent')
-    catalog = HERE.parents[2]/'runtime/compat/resources/searxng-engines.json'
+    catalog = HERE.parents[2]/'compiler/src/main/resources/runtime/searxng-engines.json'
     tabs = [tab for tab in json.loads(catalog.read_bytes())['tabs'] if tab != 'general']
     parser.add_argument('--showcase', nargs='*', choices=tabs, metavar='TAB',
                         help='extra public queries on selected tabs (no names: all specialty tabs)')

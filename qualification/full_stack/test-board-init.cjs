@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {initializeDisposableBoard}=require('../../runtime/compat/resources/planka-commission-oidc.js');
+const {initializeDisposableBoard}=require('../../compiler/src/main/resources/runtime/planka-commission-oidc.js');
 const notice='Disposable browser test site.\n';
 function fixture({configured=[{id:'1',is_initialized:false}],session,project,changes=1}={}){
   const writes=[];

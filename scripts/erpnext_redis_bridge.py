@@ -10,7 +10,7 @@ import asyncio
 import importlib.util
 from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parent.parent / 'src/main/resources/runtime/erpnext_redis_bridge.py'
+SOURCE = Path(__file__).resolve().parent.parent / 'compiler/src/main/resources/runtime/erpnext_redis_bridge.py'
 SPEC = importlib.util.spec_from_file_location('p0v3_erp_native_redis_source', SOURCE)
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError('Missing fixed packaged ERP bridge source')

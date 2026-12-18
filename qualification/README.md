@@ -6,8 +6,10 @@ Seafile has a [browser-only Playwright journey](journeys/seafile/README.md) and 
 
 Use the [DRY journey registry](journey_core/README.md) to plan scoped, integrated or diagnostic cases offline. The [DoneTick / Prometheus Web pilot](journey_poc/README.md) runs two reads after one disposable setup. Live execution is disabled. The [DRY journey audit](docs/dry-journey-audit.md) records the original assessment; the [rollout plan](docs/dry-journey-rollout.md) explains the coverage and focused-check policy.
 
-## Native checks
+## VM coverage
 
-Run `python3 qualification/scripts/guest-case-inventory.py` from the repository root to compare the full VM selection with `cases/manifest.json` (add `--json` for case details). It checks declared phases and referenced files, not running services. Missing phases do not count as passes. The native runner does not grant client containers a KVM device.
+Run `python3 qualification/scripts/guest-case-inventory.py` from the repository root to join the canonical selection to the integrated SSO journey plan (add `--json` for driver hashes). This lists client journeys and separate provider contracts, not successful executions or restore coverage. Use [the full-stack runner](full_stack/README.md) for live diagnostics and [integrity](integrity/README.md) for paired cold storage evidence.
+
+The host controller, native execution adapters, portable trials and activation commands have been removed. The Kotlin requirements export and receipt checks are offline policy tools only. Historical headless assertions do not grant credit to a VM journey.
 
 Run `./gradlew --offline check` from `qualification/` with Java 21 and cached Gradle dependencies for offline unit and contract checks. These do not qualify an image or grant release approval. Use disposable test inputs, keep credentials outside Git, and see the [VM guide](../image/README.md) for build and boot checks and [cold recovery](../image/cold-recovery.md) for site disks.

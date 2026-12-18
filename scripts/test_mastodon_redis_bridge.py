@@ -11,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-SOURCE = Path(__file__).resolve().parents[1] / 'runtime/compat/resources/mastodon_redis_bridge.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'compiler/src/main/resources/runtime/mastodon_redis_bridge.py'
 spec = importlib.util.spec_from_file_location('mastodon_native_redis_bridge', SOURCE)
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)

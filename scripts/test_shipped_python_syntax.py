@@ -6,11 +6,17 @@ import unittest
 WORKSPACE = Path(__file__).resolve().parents[1]
 SOURCE_DIRS = (
     'scripts',
-    'runtime/compat/resources',
+    'compiler/src/main/resources/runtime',
     'graph/resources/fragments',
-    'image/guest',
-    'qualification/runners',
+    'graph/components',
+    'image',
+    'workplace',
     'qualification/scripts',
+    'qualification/full_stack',
+    'qualification/journey_core',
+    'qualification/journey_poc',
+    'qualification/journeys',
+    'qualification/integrity',
 )
 
 

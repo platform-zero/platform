@@ -12,6 +12,7 @@ data class Inventory(val schemaVersion: Int, val status: String, val products: L
     val ids: Set<String> get() = products.toSet()
 }
 
+@Serializable enum class ExecutionPhase { INSTALL, RESTORE }
 enum class Surface { WEB, ANDROID, HEADLESS }
 @Serializable
 data class Target(val serviceId: String, val surfaces: Set<Surface>)
@@ -88,55 +89,6 @@ object Coverage {
             }
         }
         return errors
-    }
-
-    private val portableBaoInstall = setOf("authorization-denial", "ordinary-boot-sealed", "recovery-unseal-binding",
-        "root-retirement", "scoped-access", "threshold-unseal")
-    private val portableBaoRestore = portableBaoInstall + setOf("source-oracle-readback", "restore-isolation", "bootstrap-not-replayed")
-
-    /** Keep in lockstep with the Platform owner selector. No compatibility fallback for unknown adapters. */
-    internal fun requirePortableExecution(cases: List<FunctionalCase>, phase: ExecutionPhase) {
-        require(cases.size == 1) { "Portable suite contains unsupported adapters" }
-        selectPortableCase(cases, phase, engineering = false)
-    }
-
-    /** Engineering dispatch exercises a real proof path without declaring suite coverage. */
-    internal fun selectPortableCase(cases: List<FunctionalCase>, phase: ExecutionPhase,
-        engineering: Boolean): FunctionalCase {
-        val case = cases.single { it.serviceId == "openbao" && it.journey == "workflow" &&
-            it.surface == Surface.HEADLESS && it.variant == CaseVariant.NATIVE }
-        require(case.serviceId == "openbao" && case.journey == "workflow" && case.surface == Surface.HEADLESS &&
-            case.variant == CaseVariant.NATIVE && case.runner == "scripts/qualified-runner.py" &&
-            case.adapter == "runners/openbao-native.py" && (engineering || phase in case.implementedPhases) &&
-            case.assertions == portableBaoInstall && case.restoreAssertions == portableBaoRestore &&
-            case.runnerFiles.containsAll(setOf("runners/openbao_infra.py", "runners/portable_site.py")) &&
-            (case.url == null || case.url == "https://bao:8200")) { "Unsupported portable adapter, phase or source closure" }
-        return case
-    }
-
-    /** A definition URL is a logical selector, not a deployed site URL. Validate the
-     * owner-selected projection against the exact graph role and unchanged path. */
-    internal fun requirePortableCaseUrl(case: FunctionalCase, site: PortableAcceptanceSite, selected: String?): String? {
-        val template = case.url ?: run {
-            require(selected == null) { "Unexpected portable case route" }
-            return null
-        }
-        val value = requireNotNull(selected) { "Owner did not select a portable case route" }
-        if (template in setOf("https://bao:8200", "https://bao:8200/ui/")) {
-            require(case.serviceId in setOf("openbao", "keykeeper", "human-agent-authorization") && value == template) {
-                "Internal Bao endpoint cannot be changed by site selection"
-            }
-            return value
-        }
-        val original = java.net.URI(template)
-        require(original.scheme == "https" && original.rawUserInfo == null && original.port == -1 &&
-            original.rawQuery == null && original.rawFragment == null && original.rawAuthority == original.host)
-        val role = requireNotNull(original.host).removeSuffix(".datamancy.net")
-        require(original.host == "$role.datamancy.net" && role.matches(Regex("[a-z][a-z0-9-]{0,63}"))) {
-            "Unsupported logical manifest route selector"
-        }
-        require(site.requireRoute(value, role).rawPath == original.rawPath) { "Portable case path differs from its definition" }
-        return value
     }
 
     fun inventory(path: Path): Inventory = json.decodeFromString(Files.readString(path))

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-spec = importlib.util.spec_from_file_location('hub_agent', Path(__file__).parents[1] / 'src/main/resources/runtime/hub-agent.py')
+spec = importlib.util.spec_from_file_location('hub_agent', Path(__file__).parents[1] / 'compiler/src/main/resources/runtime/hub-agent.py')
 agent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent)
 

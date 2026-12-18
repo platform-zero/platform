@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, call, patch
 from uuid import uuid4
 
 
-SOURCE = Path(__file__).resolve().parents[2] / 'runtime/compat/resources/erpnext_desk_writer.py'
+SOURCE = Path(__file__).resolve().parents[2] / 'compiler/src/main/resources/runtime/erpnext_desk_writer.py'
 commission = runpy.run_path(str(SOURCE))['commission_customer_writer']
 ROLE = 'P0v3 Customer Creator'
 EMAIL = 'deskwriter@p0.home.arpa'

@@ -26,7 +26,7 @@ async function start(badInput = false) {
     throw Error('Unexpected module');
   }
   requireMock.main = module;
-  const filename = path.join(__dirname, '../src/main/resources/runtime/huly-kvs-proxy.cjs');
+  const filename = path.join(__dirname, '../compiler/src/main/resources/runtime/huly-kvs-proxy.cjs');
   await vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     Buffer, URL, process, module, require: requireMock, console: { error: text => output.push(text) },
     setTimeout: fn => { const timer = { fn }; timers.push(timer); return timer; }, clearTimeout: timer => { if (timer) timer.cleared = true; }

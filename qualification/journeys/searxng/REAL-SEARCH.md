@@ -34,7 +34,7 @@ results**, never a fallback to synthetic data.
 
 ## Stack search catalog and demonstration
 
-[The shared catalog](../../../runtime/compat/resources/searxng-engines.json)
+[The shared catalog](../../../compiler/src/main/resources/runtime/searxng-engines.json)
 selects **96 SearXNG adapters in 14 tabs**, not 96 independent providers or
 96 proven working services. A normal query goes to the eight General engines,
 not to every specialty site. Each adapter has one primary tab (at most 12 per

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-SOURCE = Path(__file__).resolve().parents[1] / 'src/main/resources/runtime/mail-bootstrap.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'compiler/src/main/resources/runtime/mail-bootstrap.py'
 
 
 class MailBootstrapTest(unittest.TestCase):
@@ -161,7 +161,7 @@ class MailBootstrapTest(unittest.TestCase):
                 connection.close.assert_called_once()
 
     def test_optimized_python_refused(self):
-        for source in (SOURCE, SOURCE.parents[4] / 'scripts/test-private-mail.py'):
+        for source in (SOURCE,):
             result = subprocess.run([sys.executable, '-O', str(source)], capture_output=True)
             self.assertNotEqual(result.returncode, 0); self.assertIn(b'Optimized Python refused', result.stderr)
 

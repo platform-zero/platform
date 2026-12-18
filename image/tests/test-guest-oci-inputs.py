@@ -74,7 +74,7 @@ def fixture(path, layers, env=(), corrupt=None, architecture='amd64'):
 
 def erp_pins():
     # The Kotlin producer obtains this same data through ErpNextRuntime.guestInputs.
-    spec = (ROOT / 'src/main/kotlin/net/datamancy/platform/ErpNextRuntime.kt').read_text()
+    spec = (ROOT / 'compiler/src/main/kotlin/net/datamancy/platform/ErpNextRuntime.kt').read_text()
     block = spec.split('private val sourceHashes = mapOf(', 1)[1].split('private fun releaseSourceAttestationInput', 1)[0]
     hashes = dict(re.findall(r'"([a-z_./]+)" to "([a-f0-9]{64})"', block))
     assert len(hashes) == 18

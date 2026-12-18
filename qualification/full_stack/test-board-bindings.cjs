@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const vm = require('node:vm');
-const src = readFileSync(require.resolve('../../runtime/compat/resources/planka-commission-oidc.js'), 'utf8');
+const src = readFileSync(require.resolve('../../compiler/src/main/resources/runtime/planka-commission-oidc.js'), 'utf8');
 const marker = '\nconst PROJECT_LEAD = false;\n';
 assert.equal(src.split(marker).length, 2);
 function load(full) {

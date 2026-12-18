@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
-const resources = path.join(__dirname, '../src/main/resources/runtime');
+const resources = path.join(__dirname, '../compiler/src/main/resources/runtime');
 const read = name => fs.readFileSync(path.join(resources, name), 'utf8');
 async function bootstrap(options = {}) {
   const requests = [], logs = [], signals = [], child = new EventEmitter(), process = new EventEmitter();

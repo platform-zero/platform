@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {tabs} = require('../../../runtime/compat/resources/searxng-engines.json');
+const {tabs} = require('../../../compiler/src/main/resources/runtime/searxng-engines.json');
 const term = 'Debian documentation';
 const challenge = /captcha|access denied|unusual traffic|verify (?:you|that)|forbidden|security check|something went wrong/i;
 

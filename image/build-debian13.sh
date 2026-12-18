@@ -59,7 +59,7 @@ fi
 # only the SearXNG network namespace and uses a dedicated virtio stream.
 search_settings=$bundle/site-templates/searxng-settings.yml
 if grep -Fxsq '# P0 search: upstream-web-v2' "$search_settings"; then
-    catalog=$here/../runtime/compat/resources/searxng-engines.json
+    catalog=$here/../compiler/src/main/resources/runtime/searxng-engines.json
     digest=$(sha256sum < "$catalog")
     grep -Fxq "# P0 search catalog: ${digest%% *}" "$search_settings"
     install -D -m 0444 "$catalog" "$root/usr/libexec/p0/searxng-engines.json"

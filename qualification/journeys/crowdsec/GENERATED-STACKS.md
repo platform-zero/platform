@@ -1,6 +1,6 @@
 # CrowdSec through the shared stack generator
 
-Both builds used the schema-2 [resolver](../../../compiler/compat/kotlin/net/datamancy/platform/GuestAuthGraph.kt) and [capability catalog](../../../graph/resources/fragments/guest-auth-catalog.json). The companion roots differ deliberately: these cases exercise a native web service and a manual task in direct mode, and an inherited user journey in SSO mode. Only the CrowdSec operator journey is scored here.
+Both builds used the schema-2 [resolver](../../../compiler/src/main/kotlin/net/datamancy/platform/GuestAuthGraph.kt) and [capability catalog](../../../graph/resources/fragments/guest-auth-catalog.json). The companion roots differ deliberately: these cases exercise a native web service and a manual task in direct mode, and an inherited user journey in SSO mode. Only the CrowdSec operator journey is scored here.
 
 | Mode and selection | What the generator composed | QCOW2 SHA-256 |
 |---|---|---|

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import unittest
 
-SCRIPT=Path(__file__).resolve().parents[1]/'src/main/resources/runtime/seafile-web.py'
+SCRIPT=Path(__file__).resolve().parents[1]/'compiler/src/main/resources/runtime/seafile-web.py'
 LOADER="import importlib.util,json,sys; s=importlib.util.spec_from_file_location('supervisor',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); raise SystemExit(m.supervise(json.loads(sys.argv[2]),grace=.5))"
 
 class SeafileSupervisorTests(unittest.TestCase):

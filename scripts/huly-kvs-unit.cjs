@@ -5,8 +5,8 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { bridge, validateConnection, logSink } = require('../src/main/resources/runtime/huly-kvs-proxy.cjs');
-const kafka = require('../src/main/resources/runtime/huly-kafka-bridge.cjs');
+const { bridge, validateConnection, logSink } = require('../compiler/src/main/resources/runtime/huly-kvs-proxy.cjs');
+const kafka = require('../compiler/src/main/resources/runtime/huly-kafka-bridge.cjs');
 class Socket extends EventEmitter {
   constructor() { super(); this.writes = []; this.pipes = []; this.authorized = true; }
   pause() { this.paused = true; }

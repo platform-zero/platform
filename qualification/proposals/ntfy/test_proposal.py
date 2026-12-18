@@ -27,7 +27,7 @@ class Proposals(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         repo = HERE.parents[2]
-        cls.files = {name: (repo / name).read_bytes() for name in ('image/commission-policy.py', 'image/guest/site-commission.sh', 'image/guest/owner-access.sh', 'image/guest/prepare-site.sh', 'image/guest/site-render.sh', 'compiler/compat/kotlin/net/datamancy/platform/GuestNtfyRoster.kt')}
+        cls.files = {name: (repo / name).read_bytes() for name in ('image/commission-policy.py', 'image/guest/site-commission.sh', 'image/guest/owner-access.sh', 'image/guest/prepare-site.sh', 'image/guest/site-render.sh', 'compiler/src/main/kotlin/net/datamancy/platform/GuestNtfyRoster.kt')}
 
     def test_only_scoped_sources(self):
         for path, data in self.files.items():
@@ -60,7 +60,7 @@ class Proposals(unittest.TestCase):
             self.assertIsNone(self.policy(code, invalid))
 
     def test_r3_config(self):
-        path = 'src/main/kotlin/net/datamancy/platform/CanonicalFreshNtfySource.kt'
+        path = 'compiler/src/main/kotlin/net/datamancy/platform/CanonicalFreshNtfySource.kt'
         src = source(GUEST, path)
         self.assertEqual(src, source(BROWSER, path))  # includes historical inputs(grants) and manual reader
         tmpl = re.search(rb'fun closedConfig\(origin: String\): String = """(.*?)"""\.trimIndent\(\) \+ "\\n"', src, re.S)[1]

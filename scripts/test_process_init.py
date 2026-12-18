@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 
-SCRIPT=Path(__file__).resolve().parents[1]/'src/main/resources/runtime/process-init.py'
+SCRIPT=Path(__file__).resolve().parents[1]/'compiler/src/main/resources/runtime/process-init.py'
 
 class ProcessInitTests(unittest.TestCase):
     def test_exit_status_and_configuration_failures(self):

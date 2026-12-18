@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'src/main/resources/runtime/homeassistant-recovery-guard.py'
+SCRIPT = Path(__file__).resolve().parents[1] / 'compiler/src/main/resources/runtime/homeassistant-recovery-guard.py'
 spec = importlib.util.spec_from_file_location('ha_recovery_guard', SCRIPT)
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)

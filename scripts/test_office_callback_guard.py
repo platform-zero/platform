@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 # Execute source without importing into the resource tree or generating packaged bytecode.
-g=types.ModuleType('office_callback_guard');exec(compile((Path(__file__).parents[1]/'src/main/resources/runtime/office-callback-guard.py').read_text(),'office-callback-guard.py','exec'),g.__dict__)
+g=types.ModuleType('office_callback_guard');exec(compile((Path(__file__).parents[1]/'compiler/src/main/resources/runtime/office-callback-guard.py').read_text(),'office-callback-guard.py','exec'),g.__dict__)
 SECRET='a'*64
 PAYLOAD={'key':'fixture-key','status':6,'url':'https://office:8443/cache/files/fixture/output.docx?expires=2000&md5=signature'}
 

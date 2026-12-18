@@ -12,7 +12,7 @@ import runpy
 import stat
 import tarfile
 
-CODE = Path('compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt')
+CODE = Path('compiler/src/main/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt')
 DERIVE = Path('graph/components/jellyfin/oci/sso/derive-full.py')
 SCOPED_CONFIG = '53ce948c63c3fffab681fac9ff6bf24fb553264df1b0fc8c3a0418de747446f8'
 SCOPED_MANIFEST = '46729bbf48280456df04164ac3e64654aef1cedee8bb59572603662601a7bef9'
