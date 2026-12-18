@@ -3,12 +3,14 @@ import ast
 from pathlib import Path
 import unittest
 
-WORKSPACE = Path(__file__).resolve().parents[2]
+WORKSPACE = Path(__file__).resolve().parents[1]
 SOURCE_DIRS = (
-    'platform/scripts',
-    'platform/src/main/resources/runtime',
-    'acceptance/runners',
-    'acceptance/scripts',
+    'scripts',
+    'runtime/compat/resources',
+    'graph/resources/fragments',
+    'image/guest',
+    'qualification/runners',
+    'qualification/scripts',
 )
 
 
@@ -16,9 +18,9 @@ class ShippedPythonSyntaxTest(unittest.TestCase):
     def test_all_shipped_python_parses_before_native_invocation(self):
         seen = set()
         for directory in SOURCE_DIRS:
-            for source in sorted((WORKSPACE / directory).rglob('*.py')):
-                if '__pycache__' in source.parts:
-                    continue
+            sources = sorted(p for p in (WORKSPACE / directory).rglob('*.py') if '__pycache__' not in p.parts)
+            self.assertTrue(sources, f'No Python sources found in {directory}')
+            for source in sources:
                 self.assertNotIn(source, seen)
                 seen.add(source)
                 with self.subTest(source=str(source.relative_to(WORKSPACE))):

@@ -21,24 +21,6 @@ class CaseFailure(Exception):
 FAILURE_PHASES = ('fixture-handoff', 'client-start', 'client-exit', 'client-timeout', 'handoff-close')
 
 
-def record_incident(site, case, row):
-    """Trigger bounded correlation without copying a receipt, TLS hosts or user data."""
-    timeline = getattr(site, 'timeline', None)
-    if timeline is None or row['status'] not in ('failed','blocked'):
-        return
-    if case not in required_cases(True):
-        return  # scoped/older profiles do not inherit the full inventory
-    phase = row.get('phase')
-    fields = dict(journey=case[0], client=case[1], outcome=row['status'])
-    if phase in (*FAILURE_PHASES,'route-witness'):
-        fields['phase'] = phase
-        step = row.get('step')
-        if isinstance(step,str) and ((phase in ('client-exit','client-timeout') and known_step(case,step)) or
-                                     (phase in ('fixture-handoff','handoff-close') and known_handoff_step(case,step,phase))):
-            fields['step'] = step
-    timeline.event('doctor-incident', **fields)
-
-
 def sha256(path):
     with Path(path).open('rb') as f:
         return hashlib.file_digest(f, 'sha256').hexdigest()
@@ -123,7 +105,6 @@ def run_pair(image, output, fresh_site, run_case, *, expected_sha256=None, termi
                         after=site.domain_snapshot()
                         row['attemptedTlsHosts']=sorted(name for name in PUBLIC|LOCAL if after.get(name,0)>before.get(name,0))
                     save()
-                    record_incident(site, case, row)
                     # A lost observer cannot re-offer committed actors or dispatch
                     # the remaining cases. Even clean ACPI exit is not a pass.
                     if getattr(site,'usable',True) is False:

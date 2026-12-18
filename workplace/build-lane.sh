@@ -16,7 +16,6 @@ install -m 644 "$here/Containerfile" "$ctx/Containerfile"
 mkdir "$ctx/pi"
 for part in dist package.json node_modules docs README.md; do cp -a "$5/$part" "$ctx/pi/"; done
 mkdir "$ctx/clients"
-install -m 644 "$here/clients/incident.py" "$ctx/clients/"
 install -m 755 "$here/clients/p0" "$here/clients/p0-model" "$ctx/clients/"
 install -m 644 "$here/clients/workplace.ts" "$here/clients/lane.py" "$here/clients/repository.py" "$here/clients/media.py" "$here/clients/organizer.py" "$here/clients/notebook.py" "$here/clients/files.py" "$here/clients/documents.py" "$here/clients/services.py" "$here/clients/messaging.py" "$here/clients/submission.py" "$ctx/clients/"
 name="localhost/p0-workplace-$profile:v1"

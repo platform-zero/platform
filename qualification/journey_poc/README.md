@@ -29,16 +29,22 @@ Executable profiles: `small-direct` (DoneTick only), `integrated-sso` (both, via
 
 ## Reproduce
 
-Requires a compatible pinned read-only-root Debian image, KVM, OVMF, the [browser prerequisites](../journeys/seafile/README.md), and an empty owner-only SSD scratch directory with 178 GiB free. `integrated-sso` permits only the reviewed read-only `65a8134d…` cumulative image. The pinned DoneTick backend's guest guard requires the real managed guest leaf link, so the fixture verifies the existing exact-SAN chain and its CRL and provisions the leaf through the normal ephemeral channel. No certificate issuance. The fixture uses the existing grow-only 8 GiB memory controller; existing commissioning and fixture ownership rules still apply. The browser cannot reach public DNS or the Internet. The network namespace has no default route. Alongside loopback, the full-stack fixture uses its private tap. The small VM has no RTC NIC, so its namespace uses a local dummy interface with a single documentation address instead. Chromium would otherwise report offline and DoneTick can queue a write locally instead of submitting it. The test requires a real backend response, not an offline save. No leases, external listener, production VM or APKs are used.
+Requires a compatible pinned read-only-root Debian image, KVM, OVMF, the [browser prerequisites](../journeys/seafile/README.md), and an empty owner-only SSD scratch directory with 178 GiB free. `integrated-sso` permits only the reviewed read-only `65a8134d…` cumulative image. The pinned DoneTick backend's guest guard requires the real managed guest leaf link, so the fixture verifies the existing exact-SAN chain and its CRL and provisions the leaf through the normal ephemeral channel. No certificate issuance. The fixture uses the existing grow-only 8 GiB memory controller; existing commissioning and fixture ownership rules still apply. The browser cannot reach public DNS or the Internet. The network namespace has no default route. Alongside loopback, the full-stack fixture uses its private tap. The small VM has no RTC NIC, so its namespace uses a local dummy interface with a single documentation address instead. Chromium would otherwise report offline and DoneTick can queue a write locally instead of submitting it. The test requires a real backend response, not an offline save. No external listener, production VM or APKs are used.
+
+Both profiles require an exclusive disposable VM lifecycle. Reserve both slots nonblockingly and reject active or indeterminate QEMU state **before hashing**. The canonical image must be owned, immutable to ordinary writes and single-link. Hash once under a kernel read lease, rewind and pass that descriptor to QEMU. Check the path, inode, security metadata and retained lease again on exit. The direct pin authenticates bytes only; it cannot authorize leaf custody.
 
 ```sh
 node --test qualification/journey_poc/test-pilot.cjs
-python3 -IB qualification/journey_poc/test_driver.py
+python3 -IB -m unittest discover -s qualification/journey_poc
 # Run serially, with a NEW empty mode-0700 directory for each profile.
-sudo unshare -n -- bash qualification/journey_poc/private-lan.sh integrated-sso "$sso_image" "$sso_scratch" --sha256 "$sso_pin" --crl "$leaf_crl"
-sudo unshare -n -- bash qualification/journey_poc/private-lan.sh small-direct "$direct_image" "$direct_scratch" --sha256 "$direct_pin"
+bash qualification/journey_poc/private-lan.sh integrated-sso "$sso_image" "$sso_scratch" --sha256 "$sso_pin" --crl "$leaf_crl"
+bash qualification/journey_poc/private-lan.sh small-direct "$direct_image" "$direct_scratch" --sha256 "$direct_pin"
 ```
 
+The launcher creates its own user and network namespaces, configures only the private interfaces, then drops capabilities. Never invoke with sudo.
+
 Use `python3 -IB qualification/journey_core/plan.py integrated-sso --reads` for the setup and repeat plan. To select one supported reader, append e.g. `--read prometheus.read-window` to the integrated pilot command. Unknown, duplicate or unsupported IDs are refused before a guest starts. Handles are process-local; a failed read consumes the grant rather than calling setup or retrying.
+
+On integrated SSO, both readers keep only the original gateway cookie; DoneTick also needs its own app storage. The direct profile uses no gateway. Reads stop before the gateway can refresh at one minute. Redirects, cookie replacement, clock reversal or expiry fail the pilot without a new login.
 
 Inspect `<scratch>/poc.json`. `prepared` records successful first-use setup once, `passes` records observed app readbacks by pass. A pass is recorded only after all assertions in that app read finish. Top-level `passed` requires both passes and orderly VM shutdown. It is deliberately not `evidence/result.json` and must not be used by `release_receipt.py`. The existing qualification and Android wrappers remain separate; this pilot does not modify their scores or grant approval to run on production.

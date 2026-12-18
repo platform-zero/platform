@@ -9,6 +9,22 @@ import android_device as device
 
 
 class PrivateBoot(unittest.TestCase):
+    def test_marker_is_private_before_launcher_redirection(self):
+        with tempfile.TemporaryDirectory() as name:
+            home=Path(name); marker=home/'ns.pid'
+            old=os.umask(0)
+            try:
+                device.prepare_adb_marker(home)
+                self.assertEqual(marker.read_bytes(), b'')
+                with self.assertRaises(FileExistsError):
+                    device.prepare_adb_marker(home)
+                marker.write_bytes(b'31415\n')
+            finally:
+                os.umask(old)
+            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+            proc=Mock(pid=31415);proc.poll.return_value=None
+            self.assertEqual(device.wait_adb(home,proc,float('inf')),'31415')
+
     def test_only_ready_live_launcher_can_offer_its_own_namespace(self):
         with tempfile.TemporaryDirectory() as name:
             home=Path(name); marker=home/'ns.pid'

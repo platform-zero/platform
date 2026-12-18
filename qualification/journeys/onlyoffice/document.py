@@ -16,5 +16,11 @@ if sys.argv[1] == 'create':
     sys.stdout.buffer.write(out.getvalue())
 else:
     with zipfile.ZipFile(sys.argv[2]) as z:
-        xml = ET.fromstring(z.read('word/document.xml'))
+        parts = [item for item in z.infolist() if item.filename == 'word/document.xml']
+        if len(parts) != 1 or not 0 < parts[0].file_size <= 4 * 1024**2:
+            raise ValueError('unexpected document size or membership')
+        raw = z.read(parts[0])
+        if b'<!DOCTYPE' in raw or b'<!ENTITY' in raw:
+            raise ValueError('unexpected document declarations')
+        xml = ET.fromstring(raw)
     print('\n'.join(''.join(t.text or '' for t in p.iter(f'{{{W}}}t')) for p in xml.iter(f'{{{W}}}p')))

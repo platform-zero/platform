@@ -4,6 +4,18 @@ const name='process_cpu_seconds_total',labels=Object.freeze({__name__:name,insta
 function expression(end){
   assert(Number.isSafeInteger(end)&&end>0);return `${name}{job="prometheus",instance="prometheus:9090"}[1m] @ ${end}`;
 }
+// The reviewed UI supplies evaluation time and optional statistics. Refuse
+// additional parameters and duplicate keys even when the expression matches.
+function queryAllowed(params,expr){
+  if(params.get('query')!==expr||new Set(params.keys()).size!==params.size)return false;
+  for(const [key,value] of params){
+    if(key==='query')continue;
+    if(key==='time'&&/^\d{10}(?:\.\d{1,9})?$/.test(value))continue;
+    if(key==='stats'&&value==='true')continue;
+    return false;
+  }
+  return true;
+}
 // Pure matrix shape and UI equality shared with the exporter. The owner
 // decides whether it needs historical equality or a strictly newer scrape.
 async function matrix(reply){
@@ -34,4 +46,4 @@ async function readWindow(page,origin,end,expected){
   await visibleMatrix(page,name,r.values,[name,'prometheus:9090','job','instance']);
   if(expected!==undefined)assert.deepEqual(r.values,expected);return r.values;
 }
-module.exports={expression,labels,readWindow,matrix,visibleMatrix};
+module.exports={expression,labels,readWindow,matrix,visibleMatrix,queryAllowed};

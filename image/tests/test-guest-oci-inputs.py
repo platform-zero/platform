@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Host-only tests; set P0_GUEST_OCI_TEST_DIR to run against the local smoke archives."""
+"""Host-only tests. P0_GUEST_OCI_TEST_DIR selects local Debian archives.
+Set P0_GUEST_OCI_TEST_PROFILE=legacy for the previous smoke fixture instead.
+"""
 import gzip
 import hashlib
 import importlib.util
@@ -231,7 +233,17 @@ class ArchiveTest(unittest.TestCase):
 
 @unittest.skipUnless(LOCAL_OCI_DIR, 'set P0_GUEST_OCI_TEST_DIR to the local smoke OCI directory')
 class SelectedArchiveTest(unittest.TestCase):
+    def setUp(self):
+        profile = os.environ.get('P0_GUEST_OCI_TEST_PROFILE', '2026-12-11')
+        self.assertIn(profile, ('legacy', '2026-12-11'))
+        self.legacy = profile == 'legacy'
+
     def identity(self, product, manifest, config):
+        # Select one reviewed cohort for the whole run, never infer pins from the archive.
+        if not self.legacy:
+            lock = json.loads((ROOT / 'release/upstream-refresh-2026-12-11.json').read_bytes())
+            row, = (image for image in lock['images'] if image['product'] == product)
+            return Path(LOCAL_OCI_DIR) / (product + '.oci'), row['selectedManifestDigest'], row['imageId']
         return Path(LOCAL_OCI_DIR) / (product + '.oci'), 'sha256:' + manifest, config
 
     def test_actual_selected_mastodon_and_provider(self):
@@ -240,18 +252,20 @@ class SelectedArchiveTest(unittest.TestCase):
         result = oci.mastodon_scripts(*identity, GENERATION)
         self.assertEqual(result['generation'], GENERATION)
         self.assertEqual(result['imageManifestSha256'], identity[1][7:])
-        self.assertEqual(result['versions'], oci.MASTODON_VERSIONS)
+        expected = ['mastodon-4.7.4', 'sidekiq-8.1.6'] if self.legacy else ['mastodon-5.0.1', 'sidekiq-8.1.8']
+        self.assertEqual(result['versions'], expected + ['sidekiq-unique-jobs-8.1.0', 'sidekiq-scheduler-6.0.2'])
         self.assertEqual(len(result['renderedSha256']), 13)
         self.assertEqual(result['renderedSha256']['09ea119615e60102d6b02154a1aa40a3ad6b0818'],
                          'b36a0cbdda376a1ba522c14b6481338f0088cac0d24976bdc1717b91948dc6e3')
         provider = self.identity('valkey', 'a4d999bf67c51f2b4adef2667f2704ae8a7ada37e6e1eddd594044d8a2aac93f',
                                  'acfb305644a8fa9c07cf6d3a304e8ef90457bdc14e693f341adf7e2ee459bdf3')
-        self.assertEqual(oci.valkey_version(*provider), '7.2.15')
+        self.assertEqual(oci.valkey_version(*provider), '7.2.15' if self.legacy else '9.2.2')
 
     def test_actual_selected_erp(self):
         identity = self.identity('erpnext', '054c7c4ce1d27b6d8540b26e29884566dad9edaa1d181d1e6d2db2d7f472faa9',
                                  '4f81a4ebc448bd8a33890190146b5fe84b24ab5d9ad191793ec83f5e4ca0b78e')
-        expected = erp_pins()
+        profile = ROOT / 'graph/resources/fragments/v3/erpnext/r1/erp16-source-profile.json'
+        expected = erp_pins() if self.legacy else json.loads(profile.read_bytes())
         self.assertEqual(oci.erp_attestation(*identity, expected), expected)
 
 

@@ -20,8 +20,8 @@ module.exports=Object.freeze({
   allow({task},method,u){
     if(method!=='GET'&&method!=='HEAD')return false;
     const p=u.pathname;
-    return p==='/config.js'||p===`/chores/${task.id}`||p===`/api/v1/chores/${task.id}`||
-      p===`/api/v1/chores/${task.id}/details`||p==='/api/v1/users/profile'||
+    return (!u.search&&['/config.js',`/chores/${task.id}`,`/api/v1/chores/${task.id}`,
+      `/api/v1/chores/${task.id}/details`,'/api/v1/users/profile'].includes(p))||
       /^\/(?:assets|locales|icons|fonts)\//.test(p)||/^\/(?:favicon\.ico|manifest\.json)$/.test(p);
   },
 });

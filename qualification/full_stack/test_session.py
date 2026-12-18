@@ -244,6 +244,11 @@ class WireTests(unittest.TestCase):
         with patch('shared_vm.install_site_trust'), self.session.handoff(0,'kopia-sso') as env:
             self.receipt(env,b'a'*32+b'\n','kopia-receipt-id')
         self.assertEqual(list(self.private.iterdir()), [])
+        trailer=b'KOPIA-VERIFIED '+b'a'*32+b' '+b'c'*64+b'\n'
+        for invalid in (trailer+trailer,trailer+b'FAILED line 1\n',trailer[:-12]+b'\n'):
+            self.connect();self.offer('kopia-sso',invalid)
+            with patch('shared_vm.install_site_trust'),self.assertRaises(RuntimeError),self.session.handoff(0,'kopia-sso') as env:
+                self.receipt(env,b'a'*32+b'\n','kopia-receipt-id')
 
     def test_public_crl_is_only_handed_to_matrix_and_call_suites(self):
         self.session.public_edge=10444;self.session.domain_port=10445

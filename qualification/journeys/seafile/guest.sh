@@ -1080,6 +1080,8 @@ if [[ $suite == kopia-sso ]]; then
     # Fixture only: the separate native custodian provisions and arms a synthetic
     # snapshot. The request actor never reads the repository password or source.
     custody=/run/p0-kopia-custody
+    verified=/run/p0-kopia-op/verified
+    [[ ! -e $verified && ! -L $verified ]]
     repo=$site/volumes/kopia-repository
     stage=$site/kopia-staging
     mkdir -m 0700 "$custody"
@@ -1272,9 +1274,15 @@ if [[ $suite == mastodon-* && ${2:-} == trace && $shared == no ]]; then
     exit 0
 fi
 if [[ $suite == kopia-sso ]]; then
-    for ((i=0;i<300;i++)); do [[ ! -s /run/p0-kopia-op/verified ]] || break; sleep 1; done
-    receipt=$(</run/p0-kopia-op/verified)
+    for ((i=0;i<300;i++)); do [[ ! -s $verified ]] || break; sleep 1; done
+    # The native verifier atomically renames its private result before serving
+    # success. Verify ownership and reject a replacement during readback.
+    witness() { stat -c '%u:%g:%a:%h:%s:%Y:%d:%i:%z' -- "$verified"; }
+    original=$(witness)
+    [[ -f $verified && ! -L $verified && $original =~ ^0:0:600:1:33:([1-9][0-9]{9}): ]]
+    receipt=$(<"$verified")
     [[ $receipt =~ ^[a-f0-9]{32}$ && $(snap) == "$kopia_object" && $(repo_pin) == "$kopia_before" ]]
+    [[ $(witness) == "$original" ]]
     pin=$(printf '%s\n' "$kopia_object" "$kopia_before" | sha256sum | cut -d ' ' -f1)
     printf 'KOPIA-VERIFIED %s %s\n' "$receipt" "$pin" >&3
     exit 0

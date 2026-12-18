@@ -126,20 +126,6 @@ class MemoryTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'invalid workload'):verify_telemetry(bad,policy,cut=False)
         with self.assertRaises(RuntimeError):verify_telemetry(data,policy,cut=True)
 
-    def test_long_synthetic_trace_is_not_standard_or_cut_evidence(self):
-        policy=full_policy(8)
-        def row(event,at,**extra):
-            return (json.dumps(dict(event=event,elapsedSeconds=at,**extra),sort_keys=True)+'\n').encode()
-        sample=dict(action='sample',totalKiB=8131088,availableKiB=3900000,oomKills=0,swapUsedKiB=0,heldMiB=0)
-        start=row('profile',0,**profile(policy))+row('initial',3,**sample)
-        end=row('controller-stopped',259200)
-        trace=start+b''.join(row('window-low',n,**sample) for n in range(15,259201,15))+end
-        verify_telemetry(trace,policy,cut=False,doctor_soak=True)
-        with self.assertRaises(RuntimeError):verify_telemetry(trace,policy,cut=False)
-        with self.assertRaises(RuntimeError):verify_telemetry(trace,policy,cut=True,doctor_soak=True)
-        with self.assertRaises(RuntimeError):
-            verify_telemetry(start+row('window-low',15,**sample)+end,policy,cut=False,doctor_soak=True)
-
     def test_reserve_and_ceiling_need_an_actual_low_memory_refusal(self):
         policy=full_policy(30)
         initial=30*1024**2-8192

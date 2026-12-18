@@ -109,8 +109,18 @@ async function provision(browser){
   }finally{await c.close();}
 }
 async function lamp(p){return p.evaluate(([hall,porch])=>{const s=document.querySelector('home-assistant').hass.states;return {hall:s[hall]?.state,lamp:s[porch]?.state,at:s[porch]?.last_changed};},[hall,porch]);}
+async function trigger(p,mark=()=>{}){
+  mark('initial-dashboard');await p.getByText('Hall switch',{exact:true}).first().waitFor();
+  const before=await lamp(p);assert.equal(before.hall,'off');assert.equal(before.lamp,'off');
+  mark('trigger');await p.locator('hui-toggle-entity-row').filter({hasText:'Hall switch'}).locator('ha-switch').click();
+  return before;
+}
+async function liveTransition(p,before,mark=()=>{}){
+  mark('live-transition');await p.waitForFunction(ids=>ids.every(id=>document.querySelector('home-assistant')?.hass?.states[id]?.state==='on'),[hall,porch]);
+  const after=await lamp(p);assert(Date.parse(after.at)>Date.parse(before.at));return after;
+}
 async function transition(p,before,mark=()=>{}){
-  mark('live-transition');await p.waitForFunction(ids=>ids.every(id=>document.querySelector('home-assistant')?.hass?.states[id]?.state==='on'),[hall,porch]);const after=await lamp(p);assert(Date.parse(after.at)>Date.parse(before.at));
+  const after=await liveTransition(p,before,mark);
   mark('recorder-readback');await historyReadback(await p.context().newPage(),porch)(home,after.at);
   return after;
 }
@@ -138,8 +148,7 @@ async function controls(browser,at,mark=()=>{}){
   }finally{await c.close();}
 }
 async function run(){let stage;const mark=step=>{stage=step;markClient('homeassistant',step);};mark('setup');const browser=await launch(home);
-  try{if(!cast)await provision(browser);mark('resident-signin');const c=await context(browser);const p=await enter(c,'reader');mark('initial-dashboard');await p.getByText('Hall switch',{exact:true}).first().waitFor();const before=await lamp(p);assert.equal(before.hall,'off');assert.equal(before.lamp,'off');
-    mark('trigger');await p.locator('hui-toggle-entity-row').filter({hasText:'Hall switch'}).locator('ha-switch').click();
+  try{if(!cast)await provision(browser);mark('resident-signin');const c=await context(browser);const p=await enter(c,'reader');const before=await trigger(p,mark);
     let e;
     if(cast){
       mark('observer-signin');const independent=await context(browser);try{assert.notEqual(record.owner.id,record.reader.id);e=await evidence(await enter(independent,'owner'),before,mark);}

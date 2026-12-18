@@ -50,12 +50,8 @@ async function run(){const b=await launch(app);try{
  const id=credential('owner','issuer'),state={};stage='first-use console';const c=await context(b),first=await accountPage(c,id,state,true,operatorProfile('identity',id));
  await logout(first.page);await c.close();stage='fresh password + TOTP';const d=await context(b),second=await accountPage(d,id,state,false,operatorProfile('identity',id));assert.equal(first.subject,second.subject);
  await require('../../journey_core/review.cjs')(second.page,auth);
- stage='protected app via SSO';const q=await d.newPage();let gatewayCallback=0,issuerPasswordPosts=0;
- q.on('response',r=>{const u=new URL(r.url());if(u.origin===gateway&&u.pathname==='/oauth2/callback'&&u.searchParams.has('code'))gatewayCallback=r.status();});
- q.on('request',r=>{const u=new URL(r.url());if(u.origin===auth&&r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password'))issuerPasswordPosts++;});
- assert(!(await d.cookies(app)).some(c=>c.name==='_p0v3_edge'));
- await q.goto(entry);await q.getByRole('button',{name:'Execute',exact:true}).waitFor();
- assert((await d.cookies(app)).some(c=>c.name==='_p0v3_edge'));assert([302,303].includes(gatewayCallback)&&issuerPasswordPosts===0);
+ stage='protected app via SSO';
+ const {page:q,gatewayCallback,issuerPasswordPosts}=await require('./consumer.cjs').returnToConsumer(d);
  let generated={};if(process.env.PW_ISSUER_GENERATED==='1'){
    stage='real consumer query';const expression='process_cpu_seconds_total{job="prometheus",instance="prometheus:9090"}';
    const url=app+'/api/v1/query?'+new URLSearchParams({query:expression});

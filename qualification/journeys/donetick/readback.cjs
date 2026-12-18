@@ -18,7 +18,8 @@ async function readTask(page,origin,task,expected){
     const u=new URL(r.url());return u.origin===origin&&r.request().method()==='GET'&&
       [path,path+'/details'].some(p=>u.pathname==='/api/v1'+p);
   }),page.goto(origin+path)]);
-  assert.equal(response.status(),200);const {res:row}=await response.json();assert.equal(row.name,task.title);
+  assert.equal(response.status(),200);const {res:row}=await response.json();
+  assert.equal(row.id,task.id);assert.equal(row.name,task.title);
   await page.getByText(task.title,{exact:true}).first().waitFor();
   if(expected)verifyAssignment(row,expected);
   return row;

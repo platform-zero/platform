@@ -11,10 +11,11 @@ NETWORKS = {
     'rtc-authorizer': {'rtc-data', 'synapse-web'},
     'rtc-web': {'rtc-data', 'rtc-web'},
 }
+# Reviewed config IDs from release/upstream-refresh-2026-12-11.json.
 CONFIG_IDS = {
-    'element': 'c1bbbfe33653e37530c2bfdae0d9c10f4c99441c310131106e7c2882f849915d',
-    'livekit': '0e20c255a2c17000c52d0631b79737a4216c06bc51df13878768df01261c8dfd',
-    'matrix-rtc-authorizer': 'c3d6c7b8d255b625f7320a5ebdb693ff68d8ed46c6def5e78eee83a911e8c3ad',
+    'element': 'db2bc5911addcb8a23575e7f6a4556423abde1aaec347346a952185a4d5edd3a',
+    'livekit': 'c172614f81839a5edd5e9aa94d7c826fa0a9f46e301f931c98a0c6f557ea32c1',
+    'matrix-rtc-authorizer': 'f188987fcfc88d9060607d475da248fc96c152d6d1873f253840b6e54d43af16',
 }
 
 
@@ -46,7 +47,12 @@ def check(bundle):
     for name, networks in NETWORKS.items():
         unit = text(f'units/{PREFIX}{name}.container')
         selected = re.findall(r'^Network=(.+)$',unit,re.M)
-        need(len(selected)==len(networks) and set(selected)=={f'{PREFIX}net-{n}.network' for n in networks},
+        expected = {f'{PREFIX}net-{n}.network' for n in networks}
+        if name == 'livekit':
+            peer = PREFIX + 'net-qualification-web.network'
+            expected.remove(peer)
+            expected.add(peer + ':interface_name=rtcice0')
+        need(len(selected)==len(networks) and set(selected)==expected,
              'unexpected network attachments: '+name)
         need(not re.search(r'^(?:PublishPort|ExposeHostPort)\s*=|^PodmanArgs=.*(?:--publish|-p\s)',unit,re.M),
              'unexpected published media port: '+name)
@@ -56,7 +62,8 @@ def check(bundle):
                  'unexpected active SFU config')
     active = text('site-templates/livekit.yaml')
     turn = re.findall(r'^turn:\n  enabled: (.+)$',active,re.M)
-    need(turn==['false'] and '  use_external_ip: false\n' in active and '  turn_servers: []\n' in active and
+    need('rtc:\n  interfaces:\n    includes: [rtcice0]\n' in active and
+         turn==['false'] and '  use_external_ip: false\n' in active and '  turn_servers: []\n' in active and
          '  stun_servers: []\n' in active and 'room:\n  auto_create: false\n' in active,
          'active media policy changed')
     edge = text('release-inputs/rtc-nginx.conf')

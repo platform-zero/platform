@@ -141,7 +141,7 @@ def observer_credentials(suites, terminal, rtc):
         credentials['p0-sogo-drafts'] = (JOURNEYS/'sogo/draft_inventory.py').read_bytes()
     if 'localmail-sso' in suites.values():
         credentials['p0-mail-envelope-test'] = (JOURNEYS/'mailserver/envelope.py').read_bytes()
-    if terminal and suites:
+    if terminal and 'qbt-terminal' in suites.values():
         for key,name in [('p0-qbt-bridge','bridge.py'),('p0-qbt-native-guest','native-guest.py')]:
             credentials[key]=(JOURNEYS/'qbittorrent'/name).read_bytes()
     imports = tuple(credentials)
@@ -390,7 +390,7 @@ class Session:
 
 
 @contextmanager
-def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None, reader_witness=False):
+def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None, exclusive=False):
     # Infrastructure-only leaf delivery is separate from the scored domain route.
     if domain_direct and (domain_link is None or suites or rtc or legacy_boot or any(
             (disjoint, files, social, importer, operators, board, desk, chore, home, terminal, media))):
@@ -425,7 +425,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
     if legacy_boot and disjoint: raise ValueError('incompatible fixed site profiles')
     if legacy_boot and suites:
         raise ValueError('draft-only commissioning is for boot diagnostics only')
-    with (vm_slot(), tempfile.TemporaryDirectory(dir=scratch,prefix=f'full-{number}-') as work,
+    with (vm_slot(exclusive=exclusive), tempfile.TemporaryDirectory(dir=scratch,prefix=f'full-{number}-') as work,
           tempfile.TemporaryDirectory(dir='/dev/shm',prefix='p0-full-') as private, ExitStack() as leaf):
         admit(scratch,elastic=elastic_base_gib is not None)
         leaf_args,leaf_fds,public_edge,leaf_host,leaf_guest=[],(),None,None,None
@@ -457,7 +457,10 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
             telemetry_host,telemetry_guest=map(leaf.enter_context,socket.socketpair())
             telemetry_fds=(telemetry_guest.fileno(),)
             telemetry_args=guest_args(telemetry_guest.fileno())
-        with disk.open('xb') as f: f.truncate(DISK*1048576)
+        # The stopped-site audit requires a private disk even on scratch
+        # volumes whose inherited default ACL supersedes the process umask.
+        with os.fdopen(os.open(disk, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:
+            f.truncate(DISK*1048576)
         sp.run(['/usr/sbin/mke2fs','-q','-F','-m','0','-L','P0SITE','-t','ext4',disk],check=True)
         shutil.copyfile(FIRMWARE/'OVMF_VARS_4M.fd',vf)
         (p/'notice').write_text('Disposable browser test site.\n')
@@ -469,16 +472,6 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
         sp.run([IMAGE/'build-profile.sh','policy','--owner-login','labowner','--owner-email','labowner@p0.invalid',
                 '--planka-notice',p/'notice',*commissioning,'--smbios',p/'policy'],check=True)
         observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=media,domain_direct=domain_direct)
-        if reader_witness:
-            if (reader_witness is not True or not domain or gateway is not None or private_pin not in PRIVATE_SSO_IMAGES or
-                    suites!={('donetick','web'):'donetick-sso',('prometheus','web'):'prometheus'}):
-                raise ValueError('read witness requires the private two-reader profile')
-            target=p/'observer'
-            text=target.read_text()
-            end="printf 'FULL-COMPLETE\\n' >&3\n"
-            if not text.endswith(end):
-                raise ValueError('unexpected observer trailer')
-            target.write_text(text[:-len(end)]+(HERE.parent/'journey_poc/read-witness.sh').read_text()+'\n'+end)
         web,mail=unused_port(),unused_port()
         while web==mail: mail=unused_port()
         if domain_link is not None:

@@ -3,7 +3,8 @@ const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {launch,credential,origin:route}=require('../../journey_core/browser.cjs');
 const {login}=require('../../journey_core/gateway.cjs');
-const origin=route('grafana'),ds={uid:'p0-prometheus',type:'prometheus'},expr='process_cpu_seconds_total{instance="prometheus:9090",job="prometheus"}';
+const origin=route('grafana');
+const {ds,expr}=require('./readback.cjs');
 let stage='start';
 const mode=process.env.PW_GRAFANA_MODE || 'historical';
 const oidc=mode==='sso'?require('./sso.cjs'):null;
@@ -37,12 +38,17 @@ async function user(b,role){if(oidc)return oidc.user(b,role);let p;
   return p;
 }
 function dashboard(uid,title){return {uid,title,schemaVersion:39,tags:['private-journey'],time:{from:'now-5m',to:'now'},timezone:'utc',panels:[{id:1,title:'Self-scrape CPU',type:'table',gridPos:{h:9,w:24,x:0,y:0},datasource:ds,targets:[{refId:'A',datasource:ds,expr,instant:true,range:false,format:'table'}]}]};}
-async function run(){const b=await launch(origin),nonce=randomBytes(6).toString('hex'),uid='scrapes-'+nonce,title='Scrape readings '+nonce;
-try{
+async function create(b){
+ const nonce=randomBytes(6).toString('hex'),uid='scrapes-'+nonce,title='Scrape readings '+nonce;
  stage='personal Editor';const editor=await user(b,'owner');stage='dashboard import';await editor.goto(origin+'/dashboard/import');
  await editor.locator('input[type=file]').setInputFiles({name:'scrapes.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(dashboard(uid,title)))});
  await editor.getByRole('button',{name:'Import',exact:true}).click();await editor.waitForURL(u=>u.pathname.startsWith('/d/'+uid+'/'));
  await editor.getByText('Self-scrape CPU',{exact:true}).first().waitFor();
+ return {editor,uid,title};
+}
+async function run(){const b=await launch(origin);
+try{
+ const {editor,uid,title}=await create(b);
  stage='personal Viewer';const viewer=await user(b,'reader');stage='find saved dashboard';
  const {saved,resource}=await require('./readback.cjs').readDashboard(viewer,{uid,title,ds,expr},label=>{stage=label;});
  await require('../../journey_core/review.cjs')(viewer,origin);

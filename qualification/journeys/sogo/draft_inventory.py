@@ -1,6 +1,7 @@
 """Disposable shared SSO guest only. Observe the writer's unsent drafts once."""
 import imaplib
 import ipaddress
+import os
 from pathlib import Path
 import re
 import socket
@@ -46,14 +47,23 @@ def observe():
         '{{with index .NetworkSettings.Networks "p0v3-vm-net-mail-data"}}{{.IPAddress}}{{end}}',
         'p0v3-vm-mail'], timeout=5).decode('ascii').strip()
     require(ipaddress.IPv4Address(address).is_private)
+    require(not os.environ.get('SSLKEYLOGFILE'))
     context = ssl.create_default_context(cafile=str(inputs/'mail-ca.pem'))
+    require(not context.keylog_filename)
 
     class Mail(imaplib.IMAP4_SSL):
+        def read(self, size):
+            raise ValueError('unexpected literal')
+        def readline(self):
+            line=self.file.readline(4097)
+            require(len(line)<=4096)
+            return line
         def _create_socket(self, timeout):
             return context.wrap_socket(socket.create_connection((address, 2993), timeout), server_hostname='mail')
 
     with Mail('mail', ssl_context=context, timeout=8) as box:
         require(box.login('groupwriter@p0.home.arpa', secret)[0] == 'OK')
+        del secret, lines
         return inventory(box)
 
 

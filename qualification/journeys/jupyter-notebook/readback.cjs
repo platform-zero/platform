@@ -1,6 +1,16 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {origin,start,stop}=require('../jupyterhub/web.cjs');
+
+// Check the persisted cell, not cached UI output.
+function savedOutput(doc,source,expected){
+  const joined=v=>Array.isArray(v)?v.join(''):v;
+  const matches=doc.cells.filter(c=>c.cell_type==='code'&&joined(c.source)===source);
+  assert.equal(matches.length,1);const [savedCell]=matches;
+  assert.equal(savedCell.execution_count,1);assert.equal(savedCell.outputs.length,1);
+  assert.equal(savedCell.outputs[0].output_type,'stream');assert.equal(savedCell.outputs[0].name,'stdout');
+  assert.equal(joined(savedCell.outputs[0].text),expected+'\n');
+  return savedCell;
+}
 
 // Stock reject returns before applying the preference or starting a kernel.
 async function declineKernel(fresh,name,doc){
@@ -19,6 +29,7 @@ async function declineKernel(fresh,name,doc){
 
 // Reopen from a stopped worker, not from the editor's cached model. Never execute the cell again.
 async function reopen(page,{worker,name,source,expected,withoutKernel=false},mark){
+  const {origin,start,stop}=require('../jupyterhub/web.cjs');
   const path='/user/'+worker+'/api/contents/'+name;
   mark('stop worker');await stop(page);
   const fresh=await page.context().newPage();await page.close();
@@ -31,12 +42,7 @@ async function reopen(page,{worker,name,source,expected,withoutKernel=false},mar
   await start(fresh,worker);mark('reopen notebook');
   await fresh.locator('.jp-DirListing-itemText').filter({hasText:name}).dblclick();
   const doc=(await (await readback).json()).content;
-  const joined=v=>Array.isArray(v)?v.join(''):v;
-  const matches=doc.cells.filter(c=>c.cell_type==='code'&&joined(c.source)===source);
-  assert.equal(matches.length,1);const [savedCell]=matches;
-  assert.equal(savedCell.execution_count,1);assert.equal(savedCell.outputs.length,1);
-  assert.equal(savedCell.outputs[0].output_type,'stream');assert.equal(savedCell.outputs[0].name,'stdout');
-  assert.equal(joined(savedCell.outputs[0].text),expected+'\n');
+  const savedCell=savedOutput(doc,source,expected);
   if(withoutKernel)await declineKernel(fresh,name,doc);
   const reopened=fresh.locator('.jp-Notebook .jp-CodeCell').first().locator('.jp-OutputArea-output pre');
   await reopened.waitFor();assert.equal((await reopened.innerText()).trim(),expected);

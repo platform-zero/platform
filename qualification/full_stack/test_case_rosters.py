@@ -62,6 +62,7 @@ class CaseRosters(unittest.TestCase):
             credentials,imports=observer_credentials(plan,True,True)
             self.assertEqual(len(imports),5)
             self.assertIn('p0-sogo-drafts', imports)
+            self.assertTrue({'p0-qbt-bridge','p0-qbt-native-guest'}<=set(imports))
             self.assertNotIn('p0-sogo-drafts', observer_credentials({},False,False)[0])
             encoded=diagnostics('full-sso',path,86400,independent=True,observer_uart=True,
                                 public_credentials=credentials,import_credentials=imports)

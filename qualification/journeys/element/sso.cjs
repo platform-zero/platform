@@ -6,16 +6,7 @@ const {accountPage,logout}=require('../keycloak/web.cjs');
 const {mailbox}=require('../../journey_core/fixtures.cjs');
 const {chat,hs,statePath,login,mxid,note}=require('./client.cjs');
 const mas=origin('matrix-auth');
-const upstream='/upstream/callback/01HFVBY12TMNTYTBV8W921M5FA';
-function witness(){
-  let request=false,returned=false,pkce=false;
-  return {observe:p=>p.on('request',r=>{const u=new URL(r.url());
-    if(u.origin===auth&&u.pathname==='/realms/p0v3/protocol/openid-connect/auth'&&u.searchParams.get('client_id')==='matrix-mas'){
-      request=u.searchParams.get('redirect_uri')===mas+upstream;pkce=u.searchParams.get('code_challenge_method')==='S256'&&!!u.searchParams.get('code_challenge');
-    }
-    if(u.origin===mas&&u.pathname===upstream&&u.searchParams.has('code')&&u.searchParams.has('state'))returned=true;
-  }),check:()=>{assert(request,'missing MAS client request');assert(pkce,'missing upstream PKCE');assert(returned,'missing MAS callback');}};
-}
+const {witness}=require('./mas-receipt.cjs');
 async function who(p){return p.evaluate(async expected=>{
   if(location.origin!==expected)throw Error('unexpected Element origin');
   const sdk=window.mxMatrixClientPeg?.get();if(!sdk?.getDeviceId())throw Error('missing signed-in client');
@@ -32,7 +23,8 @@ async function returning(b){
   assert.equal(account.subject,fs.readFileSync(require('node:path').join(process.env.PW_SITE,'element-sub'),'utf8').trim());
   assert.equal((await c.cookies([chat,mas,'https://'+hs])).length,0,'expected no destination or MAS session');
   note('fresh Element and MAS return without credentials');const page=await login(b,role,{context:c,observe:warm.observe,warm:true,recoveryKey});warm.check();
-  assert.equal(await who(page),original);return {page,account,receipt:{issuerSubject:account.subject,matrixId:original,coldAndWarmMasCallback:true}};
+  assert.equal(await who(page),original);
+  return {page,account,receipt:{issuerSubject:account.subject,matrixId:original,coldAndWarmMasCallback:true}};
 }
 async function finish({page:p,account}){
   const c=p.context();note('end issuer session');await logout(account.page);

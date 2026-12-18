@@ -1,5 +1,5 @@
 'use strict';
-const {readWindow,expression}=require('./readback.cjs');
+const {readWindow,expression,queryAllowed}=require('./readback.cjs');
 module.exports=Object.freeze({
   ...require('../../journey_core/repeat.cjs').definition(__dirname),
   validate({end,first}){
@@ -17,9 +17,9 @@ module.exports=Object.freeze({
   allow({end},method,u,body){
     if(u.pathname==='/api/v1/query'){
       if(method!=='GET'&&method!=='POST')return false;
-      if(method==='POST'&&u.searchParams.has('query'))return false;
+      if(method==='POST'&&u.search)return false;
       const params=method==='GET'?u.searchParams:new URLSearchParams(body);
-      return params.getAll('query').length===1&&params.get('query')===expression(end);
+      return queryAllowed(params,expression(end));
     }
     if(method!=='GET'&&method!=='HEAD')return false;
     return u.pathname==='/query'||u.pathname==='/api/v1/status/buildinfo'||u.pathname==='/api/v1/status/flags'||

@@ -75,6 +75,12 @@ def emulator_slot():
         os.close(fd)
 
 
+def prepare_adb_marker(home):
+    # A default ACL on scratch can override the launcher's umask. Reserve
+    # the empty file with an explicit mode; only the launcher writes its PID.
+    (home/'ns.pid').touch(mode=0o600, exist_ok=False)
+
+
 def wait_adb(home, launcher, deadline):
     # All three launchers publish their own PID after starting private ADB.
     # Never run an adb client against a partially initialized server or use a
@@ -144,6 +150,7 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
         observe_boot = suite in ('livekit', 'jellyfin', 'donetick', 'donetick-stock', 'homeassistant', 'homeassistant-sso', 'mastodon-direct', 'mastodon-sso')
         startup=stack.enter_context(tempfile.TemporaryFile()) if observe_boot else sp.DEVNULL
         mark('emulator-adb')
+        prepare_adb_marker(home)
         ns=sp.Popen(cmd,env=childenv,stdout=startup,stderr=startup,start_new_session=True)
         d=None
         def shutdown():

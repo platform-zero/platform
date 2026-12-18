@@ -24,7 +24,7 @@ install -m 644 "$2/base.oci" "$root/usr/share/workplace/"
 if [[ -f $2/dev.oci ]]; then install -m 644 "$2/dev.oci" "$root/usr/share/workplace/"; fi
 install -D -m 755 "$here/worklane" "$root/usr/local/bin/worklane"
 install -D -m 755 "$here/guest/accounts.py" "$root/usr/local/lib/workplace/accounts.py"
-install -m 644 "$here/guest/health.py" "$here/guest/projection.py" "$here/guest/replacement.py" "$here/actor.py" "$here/guest/admission.py" "$root/usr/local/lib/workplace/"
+install -m 644 "$here/guest/projection.py" "$here/guest/replacement.py" "$here/actor.py" "$here/guest/admission.py" "$root/usr/local/lib/workplace/"
 install -m 700 "$here/guest/workload.py" "$here/guest/provider.py" "$here/guest/enroll.py" "$here/guest/network.py" "$here/guest/peer" "$root/usr/local/lib/workplace/"
 install -D -m 755 "$repo/qualification/full_stack/elastic_guest.py" "$root/usr/local/lib/workplace/memory.py"
 install -m 644 "$here/guest/sshd_config" "$root/etc/ssh/sshd_config"

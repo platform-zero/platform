@@ -26,13 +26,12 @@ def profile(policy):
                 lowMiB=policy.low//MIB, stepMiB=policy.step//MIB, hostReserveMiB=policy.reserve//MIB)
 
 
-def verify_telemetry(data, policy, *, cut, doctor_soak=False):
+def verify_telemetry(data, policy, *, cut):
     """Check the whole recorded sequence, independently of the controller flags."""
     def need(ok):
         if not ok:raise RuntimeError('invalid workload memory evidence')
 
-    need(type(doctor_soak) is bool and not (doctor_soak and cut))
-    need(0<len(data)<=(8*MIB if doctor_soak else MIB) and data.endswith(b'\n'))
+    need(0<len(data)<=MIB and data.endswith(b'\n'))
     lines=data.splitlines(keepends=True)
     need(len(lines)>=4)
     elapsed=0
@@ -49,13 +48,12 @@ def verify_telemetry(data, policy, *, cut, doctor_soak=False):
             raise RuntimeError('invalid workload memory evidence') from None
         event=row.pop('event',None)
         at=row.pop('elapsedSeconds',None)
-        need(type(at) in (int,float) and 0<=elapsed<=at<=(76*3600 if doctor_soak else 86400))
+        need(type(at) in (int,float) and 0<=elapsed<=at<=86400)
         elapsed=at
         if i==0:
             need(event=='profile' and row==profile(policy) and all(type(v) is int for v in row.values()))
             continue
         if i==len(lines)-1:
-            need(not doctor_soak or (previous=='window-low' and last_window>=72*3600 and at-last_window<=1))
             need(not row and previous=='window-low' and pending is None and
                  event==('controller-cut' if cut else 'controller-stopped'))
             continue
@@ -130,10 +128,7 @@ StandardError=null
 
 
 class Controller:
-    def __init__(self, base_gib, path, qmp, wire, on_failure, *, doctor_soak=False):
-        if type(doctor_soak) is not bool:
-            raise ValueError('invalid soak mode')
-        self.doctor_soak=doctor_soak
+    def __init__(self, base_gib, path, qmp, wire, on_failure):
         self.policy=full_policy(base_gib)
         self.trial=Trial(self.policy)
         self.trial.attach(qmp,wire)
@@ -259,9 +254,7 @@ class Controller:
                     stage='telemetry verification'
                     log.seek(0)
                     self.logged=os.fstat(log.fileno())
-                    limit=8*MIB if self.doctor_soak else MIB
-                    verify_telemetry(log.read(limit+1).encode('ascii'),self.policy,cut=self.cutting.is_set(),
-                                     doctor_soak=self.doctor_soak)
+                    verify_telemetry(log.read(MIB+1).encode('ascii'),self.policy,cut=self.cutting.is_set())
                 except Exception:
                     if not self.done.is_set():record('controller-failed',stage=stage)
                     raise

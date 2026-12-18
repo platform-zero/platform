@@ -36,7 +36,6 @@ DIRECT_IMAGES = frozenset({
 # Explicit private diagnostics only. Neither this list nor DIRECT_IMAGES is
 # authorization to publish a gateway or select a production release.
 PRIVATE_SSO_IMAGES = frozenset({
-    '580a8c3cda3bd9091123b83fe0cc5ef0678ba876675cc1794ec9f141b0a87ba0',  # private Doctor timer + dashboard rehearsal
     '4e0fe26ef5462a1e3b7be9e094e58372295f296af1ddc7c483683eb438bb54cc',  # reviewed OWNER1 Developer + Editor rehearsal only
     '65a8134d1ebef6082af6a9e89a9f1bd2ba1d771bcefc90a574797bdf3b05ae43',
     '6cce2431dd07fd72d4bb07bfc0bfdac0bf0f11f1d380059ed40f4765854d9b8e',  # PostgreSQL, Recorder admission, p0_corpus, atomic importer
@@ -49,6 +48,15 @@ def reviewed_leaf_image(root, pin, *, profile):
     allowed = {'direct': DIRECT_IMAGES, 'sso': PRIVATE_SSO_IMAGES}
     if profile not in allowed or pin not in allowed[profile]:
         raise ValueError('unreviewed private leaf image')
+    with _leased_image(root,pin) as fd:
+        yield fd
+
+
+@contextlib.contextmanager
+def _leased_image(root, pin):
+    """Byte identity only. Managed-leaf recipients require the separate allowlist above."""
+    if not re.fullmatch('[0-9a-f]{64}',pin):
+        raise ValueError('expected a pinned image')
 
     def conflict(*_):
         raise RuntimeError('writer requested access to the private leaf image')
@@ -63,12 +71,20 @@ def reviewed_leaf_image(root, pin, *, profile):
             if (not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o222 or meta.st_nlink != 1 or
                     meta.st_uid != os.getuid()):
                 raise ValueError('expected a reviewed immutable private leaf image')
+            def unchanged():
+                # A chmod or link can share the original filesystem clock tick.
+                # Check actual attributes, not just ctime, on both sides of QEMU.
+                current=os.fstat(fd)
+                return (os.path.samestat(root.lstat(),meta) and
+                        all(getattr(current,k)==getattr(meta,k) for k in
+                            ('st_mode','st_uid','st_gid','st_nlink','st_size','st_mtime_ns','st_ctime_ns')) and
+                        fcntl.fcntl(fd,fcntl.F_GETLEASE)==fcntl.F_RDLCK)
             fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
-            if hashlib.file_digest(image, 'sha256').hexdigest() != pin:
+            if hashlib.file_digest(image, 'sha256').hexdigest() != pin or not unchanged():
                 raise ValueError('expected a reviewed immutable private leaf image')
+            os.lseek(fd,0,os.SEEK_SET)
             yield fd
-            if (os.fstat(fd).st_ctime_ns != meta.st_ctime_ns or not os.path.samestat(root.lstat(), meta) or
-                    fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK):
+            if not unchanged():
                 raise ValueError('private leaf image changed')
     finally:
         signal.signal(signal.SIGIO, previous)
@@ -123,7 +139,7 @@ def unused_port():
 
 
 @contextlib.contextmanager
-def vm_slot(*, timeout=1200):
+def vm_slot(*, timeout=1200, exclusive=False):
     # Each guest can grow to 16 GiB and imports cold OCI layers from shared
     # media. Bound only our local fixture concurrency; do not stop other VMs.
     state = Path.home() / '.local/state/p0-qualification'
@@ -137,6 +153,15 @@ def vm_slot(*, timeout=1200):
             if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_nlink != 1 or stat.S_IMODE(meta.st_mode) != 0o600:
                 raise RuntimeError('invalid private VM slot')
             slots.append(fd)
+        if exclusive:
+            # Reserve both slots before even opening a large reader's image.
+            # Never wait holding just one, or join an unrelated running VM.
+            for fd in slots:
+                fcntl.flock(fd,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if sp.run(['pgrep','-x','qemu-system-x86'],stdout=sp.DEVNULL,timeout=5).returncode!=1:
+                raise RuntimeError('need exclusive disposable VM lifecycle')
+            yield
+            return
         deadline = time.monotonic() + timeout
         while True:
             for fd in slots:
@@ -342,7 +367,9 @@ def install_site_trust(directory, cas):
 def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_trace=False, board_trace=False,
             social_phone_trace=False, managed_direct_leaf=False, direct_crl=None, direct_pin=None, memory_trial=None, search_web=False,
             workplace_peer=None, workplace_client=False, search_connector=None, search_accounts=False, search_channel=None,
-            lane_review=False, workplace_site=False, workplace_session=None, retain_workplace_site=False):
+            lane_review=False, workplace_site=False, workplace_session=None, retain_workplace_site=False, reader_pin=None):
+    if reader_pin is not None and (suite!='donetick-direct' or managed_direct_leaf or workplace_client):
+        raise ValueError('the small reader accepts only issuer-free DoneTick without leaf custody')
     if retain_workplace_site:
         meta = Path(scratch).lstat()
         if (not workplace_site or workplace_session is None or meta.st_uid != os.getuid()
@@ -393,7 +420,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
     if lane_review: roster=['--lane-review-roster','--decline-qbittorrent-notice']
     if workplace_site: roster=['--workplace-roster','--decline-qbittorrent-notice']
     os.umask(0o077)
-    with (vm_slot(), tempfile.TemporaryDirectory(prefix='pw-site-', dir=scratch) as work,
+    with (vm_slot(exclusive=reader_pin is not None), tempfile.TemporaryDirectory(prefix='pw-site-', dir=scratch) as work,
           tempfile.TemporaryDirectory(prefix='p0-pw-', dir='/dev/shm') as private, contextlib.ExitStack() as edge):
         tls_port, edge_args, edge_fds = 443, [], ()
         mem_host = mem_guest = None
@@ -479,6 +506,10 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             case_inputs = workplace_case_inputs()
             public_credentials.update(case_inputs)
             imports+=tuple(case_inputs)
+        if reader_pin is not None:
+            image_fd = edge.enter_context(_leased_image(root,reader_pin))
+            root = Path(f'/proc/self/fd/{image_fd}')
+            edge_fds += (image_fd,)
         if managed_direct_leaf:
             image_fd = edge.enter_context(direct_image(root, direct_pin))
             root = Path(f'/proc/self/fd/{image_fd}')

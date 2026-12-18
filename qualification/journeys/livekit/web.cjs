@@ -112,7 +112,7 @@ async function measure(p){const f=widget(p);if(!f)return {};
 async function media(p,actor){const end=Date.now()+45000;let last,samples=0,prev=0;
   while(Date.now()<end){last=await measure(p);const i=actor==='alice'?2:0;const ok=last.ice&&last.audio>0&&last.video>0&&last.frames>prev&&last.rgb?.[i]>180&&last.rgb[2-i]<70&&Math.abs(last.hz-(actor==='alice'?880:440))<35&&last.rms>.005;
     if(ok&&++samples>=2)return last;if(ok)prev=last.frames;await delay(400);}
-  console.log('last remote readback',actor,JSON.stringify(last));throw Error('missing remote media');}
+  throw Error('missing remote media');}
 // The room UI correctly refuses the visitor before it ever opens a widget. Check the
 // independent admission policy too, while the two invited users are actually in the call.
 // Use the visitor's own SDK within its signed-in tab. No member session, OpenID assertion,

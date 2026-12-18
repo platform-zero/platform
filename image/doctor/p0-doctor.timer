@@ -1,7 +1,0 @@
-[Unit]
-Description=Observe Services once per minute when explicitly started
-
-[Timer]
-OnActiveSec=10s
-OnUnitActiveSec=60s
-AccuracySec=1s

@@ -23,17 +23,26 @@ async function openMessage(p,user,folder,subject) {
   await p.getByRole('heading',{name:subject,exact:true}).waitFor();return opened.url();
 }
 
+async function submit(b,tag,bytes){
+  assert.match(tag,/^[a-f0-9]{16}$/);assert(Buffer.isBuffer(bytes)&&bytes.length===2053);
+  const subject='Local delivery '+tag,body='Meet at the fountain. '+tag;
+  const file='route-'+tag+'.bin',sha=createHash('sha256').update(bytes).digest('hex');
+  const smtp=fs.readFileSync(path.join(process.env.PW_SITE,'envelope-result'),'utf8').trim();assert.match(smtp,/^local=250 relay=5\d\d$/);
+  const shared=process.env.PW_SOGO_DELIVERY==='shared', {owner:sender,reader:recipient}=mailActors();
+  stage='sender composes';const alice=await login(b,'owner');await compose(alice,mailbox(recipient),subject,body,file,bytes);
+  stage='Alice sends';const [reply]=await Promise.all([alice.waitForResponse(r=>{
+    const u=new URL(r.url());return u.origin===origin&&r.request().method()==='POST'&&u.pathname.endsWith('/send');
+  }),alice.locator('[ng-click="editor.send()"]').click()]);
+  const ack=await reply.json().catch(()=>({}));assert(reply.ok() && ack.status==='success',`send returned HTTP ${reply.status()}`);
+  stage='Alice reopens Sent';await alice.context().close();
+  return {subject,body,file,bytes,sha,smtp,shared,sender,recipient};
+}
+
 async function run(){
   const b=await launch(origin);
   try{
-    const tag=randomBytes(8).toString('hex'),subject='Local delivery '+tag,body='Meet at the fountain. '+tag;
-    const file='route-'+tag+'.bin',bytes=randomBytes(2053),sha=createHash('sha256').update(bytes).digest('hex');
-    const smtp=fs.readFileSync(path.join(process.env.PW_SITE,'envelope-result'),'utf8').trim();assert.match(smtp,/^local=250 relay=5\d\d$/);
-    const shared=process.env.PW_SOGO_DELIVERY==='shared', {owner:sender,reader:recipient}=mailActors();
-    stage='sender composes';const alice=await login(b,'owner');await compose(alice,mailbox(recipient),subject,body,file,bytes);
-    stage='Alice sends';const [reply]=await Promise.all([alice.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/send')),alice.locator('[ng-click="editor.send()"]').click()]);
-    const ack=await reply.json().catch(()=>({}));assert(reply.ok() && ack.status==='success',`send returned HTTP ${reply.status()}`);
-    stage='Alice reopens Sent';await alice.context().close();const sent=await login(b,'owner');await openMessage(sent,sender,'Sent',subject);
+    const {subject,body,file,bytes,sha,smtp,shared,sender,recipient}=await submit(b,randomBytes(8).toString('hex'),randomBytes(2053));
+    const sent=await login(b,'owner');await openMessage(sent,sender,'Sent',subject);
     const original=await download(sent,'Download message');
     stage='Bob opens Inbox';const bob=await login(b,'reader');const known=await openMessage(bob,recipient,'Inbox',subject);
     await require('../../journey_core/review.cjs')(bob,origin);

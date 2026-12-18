@@ -21,10 +21,11 @@ from domain_mux import required_hosts
 class RegistryTests(unittest.TestCase):
     def test_selected_graph_and_original_client_order(self):
         products, specs=inventory()
-        self.assertEqual(len(products),36)
+        graph=json.loads((JOURNEYS.parents[1]/'release/p0-canonical-full.json').read_bytes())
+        self.assertEqual(list(products),[ref.split('/')[1] for ref in graph['fragments']])
         self.assertEqual(products.keys()-specs.keys(),METADATA.keys())
         cases=required_cases(True)
-        self.assertEqual(len(set(cases)),32)
+        self.assertEqual(len(set(cases)),sum(len(s['clients']) for s in specs.values()))
         self.assertEqual(cases[-1],('qbittorrent','web'))
         self.assertEqual(cases,tuple(suites(True)))
         with (JOURNEYS.parent/'docs/journey-auth-completion.csv').open() as stream:

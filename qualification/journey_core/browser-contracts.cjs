@@ -143,7 +143,7 @@ test('Grafana matches rendered panel, Prometheus result and persisted dashboard 
   const frame={schema:{fields:[{type:'number',labels:{instance:'prometheus:9090',job:'prometheus'}}]},data:{values:[[1]]}};
   await twice('grafana',(url,r)=>{
     if(url==='/dashboards')return `<a href="/d/${uid}/">Test dashboard</a>`;
-    if(url===`/d/${uid}/`)return `<p>Self-scrape CPU</p><p>prometheus:9090</p><script>fetch('/api/ds/query',{method:'POST',body:JSON.stringify(${JSON.stringify({queries:[{datasource:ds,expr}]})})})</script>`;
+    if(url===`/d/${uid}/`)return `<p>Self-scrape CPU</p><p>prometheus:9090</p><script>fetch('/api/ds/query',{method:'POST',body:JSON.stringify(${JSON.stringify({queries:[{refId:'A',datasource:ds,expr}]})})})</script>`;
     if(url==='/api/ds/query'&&r.method()==='POST')return {json:{results:{A:{frames:[frame]}}}};
     if(url.endsWith('/dashboards/'+uid))return {json:{metadata:{name:uid,resourceVersion:'1'},spec:{title}}};
   },async p=>{const result=await readDashboard(p,{uid,title,ds,expr},()=>{});assert.equal(result.saved.metadata.resourceVersion,'1');});

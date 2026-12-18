@@ -182,18 +182,6 @@ if grep -Fqs -- '--collector.textfile.directory=/run/p0-metrics' "$bundle/units/
     printf '%s\n' '[Unit]' 'Wants=p0-vm-metrics.timer' 'After=systemd-tmpfiles-setup.service' \
         '[Container]' 'Volume=/run/p0-metrics:/run/p0-metrics:ro,rprivate' \
         > "$root/etc/containers/systemd/p0v3-vm-node-exporter.container.d/20-vm-metrics.conf"
-    # Full operator-capable images only. No Wants/Install link: admission of
-    # periodic observation is separate from installing the offline console.
-    if (( ${#operator[@]} )); then
-        python3 -IB "$here/doctor/inventory.py" "$bundle" "$root/usr/share/p0/doctor-inventory.json"
-        chmod 0444 "$root/usr/share/p0/doctor-inventory.json"
-        install -d "$root/usr/libexec/p0/doctor" "$root/etc/containers/systemd/p0v3-vm-grafana.container.d"
-        install -m0444 "$here/doctor/"{inventory,observe,history,console}.py "$root/usr/libexec/p0/doctor/"
-        install -m0644 "$here/doctor/p0-doctor."{service,timer} "$root/etc/systemd/system/"
-        install -m0444 "$here/doctor/stack-health.json" "$root/usr/share/p0/stack-health.json"
-        printf '%s\n' '[Container]' 'Volume=/usr/share/p0/stack-health.json:/etc/grafana/p0-dashboards/health.json:ro,rprivate' \
-            > "$root/etc/containers/systemd/p0v3-vm-grafana.container.d/30-doctor.conf"
-    fi
 fi
 if [[ -f $bundle/units/p0v3-vm-homeassistant.container ]]; then
     # Site preparation owns the fresh vs returning decision. It is never
