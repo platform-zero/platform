@@ -14,7 +14,7 @@ class GuestCrowdsecAuthTest {
         assertTrue(f.providers.isEmpty()); assertTrue(f.providerNetworks.isEmpty())
         assertEquals(setOf("crowdsec-guard-init", "guard"), f.install.processes.toSet())
         assertEquals(listOf("guard"), f.restore.processes)
-        CanonicalGuestCompiler.validateClosure(listOf(f))
+        GuestNetworks.validateClosure(listOf(f))
         assertTrue(GuestIngressInputs.forSelection(listOf(f), p).isEmpty())
     }
 
@@ -26,7 +26,7 @@ class GuestCrowdsecAuthTest {
         val worker = guard.processes.single { it.id == GuestCrowdsecAuth.console }
         assertTrue(worker.files.none { it.file.endsWith("key.pem") }); assertEquals(listOf("guard-data"), worker.networks)
         assertEquals(listOf("guard"), guard.install.dependencies[worker.id]); assertEquals(listOf("guard"), guard.restore.dependencies[worker.id])
-        val topology = CanonicalGuestCompiler.validateClosure(wired)
+        val topology = GuestNetworks.validateClosure(wired)
         assertFalse("guard-data" in topology["caddy"].orEmpty())
         val routes = GuestIngressInputs.forSelection(wired, p).getValue("caddy.json")
         assertContains(routes, GuestCrowdsecAuth.host); assertContains(routes, "unix/${GuestCrowdsecAuth.socket}")

@@ -9,7 +9,7 @@ class GuestAuthGraphTest {
     private fun routeText(plan: GuestAuthGraph.Plan): String {
         val boot = plan.definitions.values.filterNot { it.product == "kopia" }
         val wired = GuestIngressWiring.project(GuestOwnerMail.wire(GuestSocialSiteInputs.wire(boot)), plan)
-        CanonicalGuestCompiler.validateClosure(wired)
+        GuestNetworks.validateClosure(wired)
         return GuestIngressInputs.forSelection(wired, plan).getValue("caddy.json")
     }
     @Test fun fullStackIncludesNonJourneyServicesWithoutGivingThemUserEntrances() {

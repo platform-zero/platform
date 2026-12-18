@@ -11,7 +11,7 @@ class GuestOpenBaoAuthTest {
         for (profile in listOf("human", "parity")) {
             val plan = requireNotNull(GuestAuthGraph.resolve(2, "sso", roots, false, profile, load))
             val wired = GuestIngressWiring.project(GuestOwnerMail.wire(plan.definitions.values.toList()), plan)
-            CanonicalGuestCompiler.validateClosure(wired)
+            GuestNetworks.validateClosure(wired)
             val bao = wired.single { it.product == "openbao" }
             val original = load(roots.single())
             assertEquals(original.install, bao.install); assertEquals(original.restore, bao.restore)

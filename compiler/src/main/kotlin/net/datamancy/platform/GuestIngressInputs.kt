@@ -33,7 +33,7 @@ internal object GuestIngressInputs {
             RuntimeFile(config, "/run/secrets/$config") in ingress.files) {
             "Guest ingress must start with its selected site config, not an independent resume source"
         }
-        CanonicalGuestCompiler.validateClosure(fragments)
+        val attachments = GuestNetworks.validateClosure(fragments)
         val (manifest, source) = CanonicalGraphCaddyfile.guestPolicyTemplate()
         val refs = manifest.fragments.toSet()
         val selected = fragments.associateBy { it.product }
@@ -54,7 +54,19 @@ internal object GuestIngressInputs {
         val declarations = reference.modules.flatMap { module -> module.privateRoutes.map { module.id to (auth?.endpoint(it) ?: it) } }
         val labels = declarations.map { it.second.label }
         require(labels.distinct().size == labels.size && labels.containsAll(reference.routes.map { it.label }))
-        auth?.verifyLabels(declarations)
+        val gates = auth?.gates.orEmpty()
+        val hosts = declarations.map { it.second.host }.toSet()
+        require(gates.distinctBy { it.owner }.size == gates.size)
+        for (gate in gates) {
+            gate.verify(fragments, requireNotNull(auth))
+            require(gate.owner !in labels && gate.route.host !in hosts && gate.route.network in ingress.networks)
+            val network = requireNotNull(gate.route.network)
+            val daemon = requireNotNull(gate.route.process)
+            require(GuestEndpoint(gate.owner, daemon, network) in caddy.existingEndpoints.orEmpty())
+            val peers = fragments.flatMap { it.processes }.filter { network in it.networks || network in attachments[it.id].orEmpty() }
+            require(peers.map { it.id }.toSet() == setOf(ingress.id, daemon)) { "Unexpected guest gate peer" }
+        }
+        auth?.verifyLabels(declarations + gates.map { it.owner to it.route })
         val active = declarations.filter { (owner, route) -> when {
             auth != null -> owner in selected && auth.permits(route)
             route.policy == "REDIRECT" -> owner in selected && "portal" in selected
@@ -305,15 +317,21 @@ internal object GuestIngressInputs {
                 JsonArray(listOf(obj("host" to strings("prometheus.datamancy.net")))) }
             operatorConsole(rebase(template).jsonObject, "kopia.p0.home.arpa", "/run/p0-kopia-op/operator.sock", "Kopia")
         } else null
-        val localHosts = internalHosts + listOfNotNull(wiki?.let { JsonPrimitive(GuestWiki.host) },
+        val gatedRoutes = gates.map { gate ->
+            val template = server.getValue("routes").jsonArray.single { it.jsonObject["match"] ==
+                JsonArray(listOf(obj("host" to strings("prometheus.datamancy.net")))) }
+            gatedService(rebase(template).jsonObject, gate.route)
+        }
+        val localHosts = internalHosts + gates.map { JsonPrimitive(host(it.route.host)) } + listOfNotNull(wiki?.let { JsonPrimitive(GuestWiki.host) },
             decisions?.let { JsonPrimitive(GuestCrowdsecAuth.host) }, kopia?.let { JsonPrimitive("kopia.p0.home.arpa") })
+        require(localHosts.distinct().size == localHosts.size && localHosts.none { it in mountedHosts })
         val guestTls = tls.with("certificates", certs.with("load_files", JsonArray(leaves))).with("automation",
             automation.with("policies", JsonArray(listOf(local.with("subjects", JsonArray(localHosts))))))
         // The mounted leaves must match their SANs: never fall back to issuance for them.
         val autoHttps = server.obj("automatic_https").with("skip_certificates", mountedHosts)
         val guestServer = rebase(JsonObject(server - "routes")).jsonObject
             .with("tls_connection_policies", JsonArray(policies))
-            .with("routes", JsonArray(routes + listOfNotNull(wiki, decisions, kopia) + respond(404))).with("automatic_https", autoHttps)
+            .with("routes", JsonArray(routes + listOfNotNull(wiki, decisions, kopia) + gatedRoutes + respond(404))).with("automatic_https", autoHttps)
         // Namespace-only 443 and loopback admin. Publication is not part of this input.
         val guestHttp = http.with("servers", obj("srv0" to guestServer))
         val pki = obj("certificate_authorities" to obj("local" to obj("install_trust" to JsonPrimitive(false))))
@@ -321,6 +339,27 @@ internal object GuestIngressInputs {
         val text = guest.toString() + "\n"
         require("datamancy.net" !in text && "/run/p0-control" !in text && "android-test-runner" !in text)
         return mapOf(config to text)
+    }
+
+    // Keep the pinned header scrubber, challenge, group and subject checks byte-for-byte.
+    private fun gatedService(template: JsonObject, route: CanonicalIngressRoute): JsonObject {
+        val old = proxy("prometheus:9090")
+        val permitted = regexp("permitted", CanonicalGraphCaddyfile.groupPattern("admins|operators"))
+        require(descendants(template).count { it == old } == 1 && descendants(template).count {
+            it[groups] == permitted && it[subject] == regexp("permitted", CanonicalGraphCaddyfile.subjectPattern)
+        } == 1)
+        val dial = "${route.process}:${route.port}"
+        fun replace(x: JsonElement): JsonElement = when (x) {
+            old -> proxy(dial, obj("delete" to strings("Cookie", "Authorization"), "set" to obj("Host" to strings(host(route.host)))))
+            is JsonObject -> JsonObject(x.mapValues { replace(it.value) })
+            is JsonArray -> JsonArray(x.map(::replace))
+            else -> x
+        }
+        val result = replace(template).jsonObject.with("match", JsonArray(listOf(obj("host" to strings(host(route.host))))))
+        require(descendants(result).filter { it["handler"] == JsonPrimitive("reverse_proxy") }
+            .flatMap { it.getValue("upstreams").jsonArray.asSequence() }
+            .map { it.jsonObject.getValue("dial").jsonPrimitive.content }.toSet() == setOf(authDial, dial))
+        return result
     }
 
     // Reuse the pinned r10 gateway header strip, OIDC challenge and subject check. Only

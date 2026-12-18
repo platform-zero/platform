@@ -14,6 +14,13 @@ printf 'synthetic kernel\n' > "$root/boot/vmlinuz-fixture"
 printf 'synthetic initrd\n' > "$root/boot/initrd.img-fixture"
 for tool in openssl flock podman; do install -D -m 0755 /dev/null "$root/usr/bin/$tool"; done
 install -D -m 0755 /dev/null "$root/usr/lib/systemd/system-generators/podman-system-generator"
+# Rendered ingress requires the native verifier. Keep the real builder's dependency check intact.
+if grep -Eq '^(caddy\.json|qbittorrent-qbittorrent\.conf)[[:space:]]' "$bundle/site-render.tsv"; then
+    for lib in libcrypt.so.1 libcrypto.so.3; do
+        path=/usr/lib/x86_64-linux-gnu/$lib
+        install -D -m 0644 "$path" "$root$path"
+    done
+fi
 # The inner shell expands its own positional parameters.
 # shellcheck disable=SC2016
 fakeroot -- bash -eu -c '
@@ -71,7 +78,7 @@ unsquashfs -ll "$squash" var/lib/p0 > "$work/site-listing"
 if grep -q 'squashfs-root/var/lib/p0/' "$work/site-listing"; then echo 'immutable root contains populated P0SITE' >&2; exit 1; fi
 unsquashfs -cat "$squash" usr/libexec/p0/retired-bootstrap | cmp "$here/guest/retired-bootstrap" -
 for helper in site-identity site-commission owner-access site-pki site-render site-vapid; do unsquashfs -cat "$squash" "usr/libexec/p0/$helper" | cmp "$here/guest/$helper.sh" -; done
-for name in services.list volumes.tsv inputs.tsv site-pki.tsv site-render.tsv site-policy.list; do
+for name in services.list volumes.tsv inputs.tsv initializers.tsv site-pki.tsv site-render.tsv site-policy.list; do
     unsquashfs -cat "$squash" "usr/share/p0/$name" | cmp "$bundle/$name" -
 done
 for dir in release-inputs site-templates; do
@@ -83,6 +90,10 @@ done
 for file in "$bundle"/units/*; do
     unsquashfs -cat "$squash" "etc/containers/systemd/${file##*/}" | cmp "$file" -
 done
+if [[ -f $bundle/units/p0v3-vm-homeassistant.container ]]; then
+    printf '[Container]\nVolume=/run/p0-recorder-boot:/run/secrets/recorder-boot:ro,rprivate\n' > "$work/recorder.conf"
+    unsquashfs -cat "$squash" etc/containers/systemd/p0v3-vm-homeassistant.container.d/20-recorder.conf | cmp "$work/recorder.conf" -
+fi
 unsquashfs -ll "$squash" dev/null > "$work/listing"
 grep -E '^crw.*root/root.*1, *3.*squashfs-root/dev/null$' "$work/listing"
 # Check that the rootless tar-to-squashfs pipeline preserved owner IDs and Linux capabilities.

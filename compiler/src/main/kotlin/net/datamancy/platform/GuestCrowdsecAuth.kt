@@ -3,6 +3,13 @@ package net.datamancy.platform
 /** First schema-2 capability: CrowdSec decision management. An unknown product/mode is an
  * error, not permission to render its legacy (possibly dual-entrance) graph. */
 internal object GuestCrowdsecAuth {
+    val database = GuestDatabaseRequest("crowdsec", setOf("crowdsec-guard-init", "guard")) { _ ->
+        append("crowdsec-crowdsec.env", "P0_DB_PASSWORD=$password\n")
+        replace("crowdsec-crowdsec.yaml", "type: sqlite\n  db_path: /data/crowdsec.db",
+            "type: postgresql\n  host: postgres\n  port: 5432\n  db_name: crowdsec\n  user: crowdsec\n" +
+            "  password: '\${P0_DB_PASSWORD}'\n  sslmode: verify-full\n  ssl_ca_cert: $trust\n  max_open_conns: 6")
+    }
+
     const val console = "guard-decisions"
     const val host = "decisions.p0.home.arpa"
     const val socket = "/run/p0-decisions/operator.sock"

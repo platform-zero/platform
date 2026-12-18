@@ -1,0 +1,31 @@
+schemaVersion: 2
+id: extension-ledger
+product: daybook
+revision: 1
+artifacts: [daybook]
+networks: [daybook-web, daybook-local]
+webNetworks: [daybook-web]
+volumes: [{id: daybook-state, userId: 1000}]
+inputs: []
+processes:
+  - id: daybook-init
+    artifact: daybook
+    userId: 1000
+    oneShot: true
+    command: [init]
+    volumes: [{volume: daybook-state, target: /state}]
+    networks: [daybook-local]
+  - id: daybook
+    artifact: daybook
+    userId: 1000
+    command: [serve]
+    volumes: [{volume: daybook-state, target: /state}]
+    networks: [daybook-web]
+    readinessHttpPort: 8080
+    readinessHttpPath: /ready
+install:
+  processes: [daybook-init, daybook]
+  dependencies: {daybook-init: [], daybook: [daybook-init]}
+restore:
+  processes: [daybook]
+  dependencies: {daybook: []}

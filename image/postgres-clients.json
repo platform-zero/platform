@@ -1,0 +1,9 @@
+[
+  {"database":"corpus", "clients":["searxng"], "connection":"libpq", "bootstrapSha256":"717c60d4660f02699b9387542c26fe53af63870a97e2ef6d25f47c257671696d"},
+  {"database":"crowdsec", "clients":["guard", "crowdsec-guard-init"], "connection":"password", "bootstrapSha256":"c90c6f6480121173e80bae21f930d86d001b38f5877642952e02f4017585d322"},
+  {"database":"donetick", "clients":["donetick", "donetick-actors-init"], "connection":"password", "bootstrapSha256":"78dcfe16f96f3099bb719a8363d3efbbfa33b059e8cbd614c7248e901bed952f"},
+  {"database":"grafana", "clients":["grafana"], "connection":"grafana", "bootstrapSha256":"7a742859135ac994fe47bdf19c2717a54f09d0d638180ad7ba827cb5a772abd8"},
+  {"database":"jupyterhub", "clients":["hub-controller"], "connection":"hub", "bootstrapSha256":"7dc613144d7cfdfc5f14baa702415b6aed38dbe4fe3f644654e1ba6449ad8ed9"},
+  {"database":"recorder", "clients":["homeassistant"], "connection":"recorder", "bootstrapSha256":"e167fa1c6c237e2b69c3cf1cd88a46676279cdbaa1e3ab3193d0619ad36c78d5"},
+  {"database":"rss", "clients":["mastodon-rss-state-init", "mastodon-rss-account-bootstrap", "mastodon-rss-publisher"], "connection":"libpq", "bootstrapSha256":"e3ecfd15901202e87c1a8aaf88305bd490ff06a565cdda13ad56c42590a792cd"}
+]

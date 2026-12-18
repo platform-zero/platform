@@ -22,7 +22,7 @@ class HomeAssistantRecoveryTest {
     @Test fun `guest trusts the pinned proxy and keeps persistent notifications`() {
         val config = HomeAssistantRuntime.guestSiteInputs().getValue("homeassistant-configuration.yaml")
         assertContains(config, "persistent_notification:")
-        assertContains(config, "trusted_proxies:\n    - ${RuntimeQuadlets.homeProxyIp}\n")
+        assertContains(config, "trusted_proxies:\n    - ${HomeAssistantRuntime.homeProxyIp}\n")
         assertEquals(setOf("home-data", "home-web"), install.networks.toSet())
     }
 

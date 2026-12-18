@@ -9,6 +9,16 @@ spec.loader.exec_module(database)
 
 
 class Assembly(unittest.TestCase):
+    def test_unregistered_bootstrap_and_network_are_not_ignored(self):
+        extra = self.env.parent/'other-db-setup.sql'
+        extra.write_text('SELECT 1;')
+        with self.assertRaisesRegex(ValueError, 'other-db-setup.sql'):
+            database.check(self.bundle)
+        extra.unlink()
+        self.client.write_text(self.client.read_text()+'Network=p0v3-vm-net-other-pg.network\n')
+        with self.assertRaisesRegex(ValueError, 'other'):
+            database.check(self.bundle)
+
     def setUp(self):
         self.bundle = Path(self.enterContext(TemporaryDirectory()))
         self.units = self.bundle/'units'
@@ -156,7 +166,7 @@ class Assembly(unittest.TestCase):
         reviewed = (network + 'EnvironmentFile=/var/lib/p0/inputs/recorder-db.env\n'
             'Volume=/var/lib/p0/inputs/postgres-ca.pem:/run/secrets/postgres-ca.pem:ro,rprivate\n'
             'Volume=/usr/share/p0/release-inputs/homeassistant-recovery-guard.py:/run/secrets/recovery-guard.py:ro,rprivate\n'
-            'Entrypoint="/usr/local/bin/python3"\nExec="-IB" "/run/secrets/recovery-guard.py"\n')
+            'Entrypoint="/usr/local/bin/python3"\nExec="-IB" "/run/secrets/recovery-guard.py"\nRestart=no\n')
         unit.write_text(reviewed)
         guard = self.bundle/'release-inputs/homeassistant-recovery-guard.py'
         guard.parent.mkdir()
@@ -167,6 +177,7 @@ class Assembly(unittest.TestCase):
         env.write_text(connection + 'P0_HOME_OWNER={{p0:uuid:site-owner-sub}}\n')
         database.check(self.bundle)
         for bad in [reviewed + 'Exec="-m" "homeassistant"\n', reviewed.replace('Exec=', '#Exec='),
+                    reviewed + 'RestartForceExitStatus=100\n', reviewed + 'Restart=always\n',
                     reviewed.replace('guard.py:ro', 'guard.py:rw')]:
             unit.write_text(bad)
             with self.assertRaises(ValueError):

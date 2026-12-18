@@ -5,20 +5,16 @@ package net.datamancy.platform
 internal object GuestPostgres {
     private const val ca = "postgres-ca.pem"
     private const val trust = "/run/secrets/$ca"
-    private const val bootstrap = "db-admin"
-    private val apps = mapOf(
-        "donetick" to App("donetick", setOf("donetick-actors-init", "donetick")),
-        "grafana" to App("grafana", setOf("grafana")),
-        "jupyterhub" to App("jupyterhub", setOf("hub-controller")),
-        "homeassistant" to App("recorder", setOf("homeassistant")),
-        "crowdsec" to App("crowdsec", setOf("crowdsec-guard-init", "guard")),
-        "mastodon-rss-publisher" to App("rss", setOf("mastodon-rss-state-init", "mastodon-rss-account-bootstrap", "mastodon-rss-publisher")),
-        "searxng" to App("corpus", setOf("searxng")))
+    private const val bootstrap = GuestBootstrapLinks.network
+    fun bootstrapJob(product: String) = apps.getValue(product).init
+    private val apps = guestDatabases.entries.associate { (ref, request) -> ref.split('/')[1] to App(ref, request) }
     val audit = apps.map { (product, app) -> Triple(product, app.db, listOf(app.db)) }
     fun required(product: String) = product in apps
     fun enabled(f: GraphFragment) = apps[f.product]?.let { it.init in f.install.processes } == true
 
-    private data class App(val db: String, val consumers: Set<String>) {
+    private class App(val ref: String, val request: GuestDatabaseRequest) {
+        val db = request.db
+        val consumers = request.consumers
         val init = "$db-db-init"
         val admin = "$db-db-admin.env"
         val setup = "$db-db-setup.sql"
@@ -50,6 +46,7 @@ internal object GuestPostgres {
         val app = apps[f.product] ?: return f
         if (f.product == "searxng" && webOnly) return f
         with(app) {
+            require(ref.endsWith("/r${f.revision}")) { "Unreviewed PostgreSQL revision for ${f.product}" }
             require("postgres" !in f.providers && f.processes.map { it.id }.containsAll(consumers))
             val create = FragmentProcess(init, "postgres-timescale", 999, oneShot = true, networks = listOf(bootstrap),
                 environmentFile = admin, entrypoint = "/usr/lib/postgresql/17/bin/psql",
@@ -59,25 +56,15 @@ internal object GuestPostgres {
                 FragmentInput(admin, f.product, FragmentInputPurpose.BOOTSTRAP, listOf(init)),
                 FragmentInput(setup, f.product, FragmentInputPurpose.BOOTSTRAP, listOf(init)),
                 FragmentInput(ca, "postgres", FragmentInputPurpose.RUNTIME, listOf(init) + consumers))
-            if (db == "rss") extra += FragmentInput("rss-db.env", f.product, FragmentInputPurpose.RUNTIME, consumers.toList())
-            if (db == "recorder") extra += FragmentInput("recorder-db.env", f.product, FragmentInputPurpose.RUNTIME, consumers.toList())
-            val inputs = f.inputs.map { i -> when {
-                db == "recorder" && i.name == "homeassistant-homeassistant.env" -> i.copy(consumers = i.consumers - consumers)
-                else -> i
-            } }
+            request.environment?.let { extra += FragmentInput(it, f.product, FragmentInputPurpose.RUNTIME, consumers.toList()) }
+            val inputs = f.inputs.map { i -> if (i.name == request.replaces) i.copy(consumers = i.consumers - consumers) else i }
             val clients = f.processes.map { p -> if (p.id !in consumers) p else p.copy(
                 networks = p.networks + network, files = p.files + RuntimeFile(ca, trust),
-                // A Debian reboot uses the same units as the first boot. Never
-                // rely on the separate RESTORE projection to protect Recorder.
-                command = if (db == "recorder") {
-                    require(p.entrypoint == "/usr/local/bin/python3" && p.command == listOf("-m", "homeassistant", "--config", "/config"))
-                    listOf("-IB", "/run/secrets/recovery-guard.py")
-                } else p.command,
-                environmentFile = when (db) {
-                    "rss" -> "rss-db.env"
-                    "recorder" -> "recorder-db.env"
-                    else -> requireNotNull(p.environmentFile)
-                }) }
+                command = request.guard?.let { guard ->
+                    require(p.entrypoint == guard.entrypoint && p.command == guard.command)
+                    guard.guarded
+                } ?: p.command,
+                environmentFile = request.environment ?: requireNotNull(p.environmentFile)) }
             fun phase(g: FragmentPhaseGraph, install: Boolean): FragmentPhaseGraph {
                 val deps = g.dependencies.mapValues { (id, old) ->
                     if (id in consumers) old + (if (install) init else "postgres") else old
@@ -85,9 +72,9 @@ internal object GuestPostgres {
                 val access = clients.filter { it.id in consumers && it.id in g.processes }.map { p ->
                     RuntimeDatabaseAccess(p.id, "postgres", "postgres", db, db, requireNotNull(p.environmentFile), network)
                 }
-                val overrides = g.processOverrides.mapValues { (id, cold) -> when (id) {
-                    "hub-controller" -> cold.copy(command = cold.command.map { it.replace("test -s /state/hub.sqlite; test ! -L /state/hub.sqlite; ", "") })
-                    "homeassistant" -> cold.copy(clearEnvironmentFile = false)
+                val overrides = g.processOverrides.mapValues { (id, cold) -> when {
+                    id == "hub-controller" -> cold.copy(command = cold.command.map { it.replace("test -s /state/hub.sqlite; test ! -L /state/hub.sqlite; ", "") })
+                    id in consumers && request.guard != null -> cold.copy(clearEnvironmentFile = false)
                     else -> cold
                 } }
                 return g.copy(processes = if (install) listOf(init) + g.processes else g.processes,
@@ -105,57 +92,12 @@ internal object GuestPostgres {
     /** Site rendering is the only producer of credentials. Render before alternate roster templates. */
     fun render(fragments: List<GraphFragment>, files: MutableMap<String, String>) {
         fun add(file: String, content: String) { require(files.put(file, content) == null) { "Duplicate database output $file" } }
-        fun append(file: String, content: String) { files[file] = files.getValue(file).trimEnd('\n') + "\n" + content }
-        fun replace(file: String, old: String, new: String) {
-            val original = files.getValue(file)
-            require(original.split(old).size == 2) { "Unexpected database configuration in $file" }
-            files[file] = original.replace(old, new)
-        }
         for (f in fragments.filter(::enabled)) with(apps.getValue(f.product)) {
             add(admin, "PGHOST=postgres\nPGDATABASE=postgres\nPGUSER=postgres\nPGPASSWORD={{p0:hex:postgres-admin}}\n" +
                 "PGSSLMODE=verify-full\nPGSSLROOTCERT=$trust\nP0_DB_PASSWORD=$password\n")
             add(setup, provision())
-            when (db) {
-                "donetick" -> {
-                    for (env in listOf("donetick-runtime.env", "donetick-actor-enroll.env")) append(env, "P0_DB_PASSWORD=$password\n")
-                }
-                "grafana" -> {
-                    val env = if (GuestGrafanaAuth.wired(f)) GuestGrafanaAuth.env else "grafana-runtime.env"
-                    if (env != GuestGrafanaAuth.env) add(env, CanonicalLocalServiceInputs.grafanaEnvironment(
-                        "{{p0:hex:grafana-admin}}", "{{p0:hex:grafana-signing}}"))
-                    append(env, "GF_DATABASE_TYPE=postgres\nGF_DATABASE_HOST=postgres:5432\nGF_DATABASE_NAME=grafana\n" +
-                        "GF_DATABASE_USER=grafana\nGF_DATABASE_PASSWORD=$password\nGF_DATABASE_SSL_MODE=verify-full\n" +
-                        "GF_DATABASE_CA_CERT_PATH=$trust\nGF_DATABASE_MAX_OPEN_CONN=10\n")
-                }
-                "jupyterhub" -> {
-                    add("jupyterhub-hub.env", JupyterHubRuntime.controllerEnvironment().trimEnd('\n') + "\nP0_HUB_DB_URL=$url\n")
-                    replace("jupyterhub-hub-config.py", "'sqlite:////state/hub.sqlite'", "os.environ.pop('P0_HUB_DB_URL')")
-                }
-                "recorder" -> {
-                    val subject = if (GuestHomeAuth.wired(f)) GuestIdentitySiteInputs.OWNER_SUBJECT else "native"
-                    add("recorder-db.env", files.getValue("homeassistant-homeassistant.env").trimEnd('\n') +
-                        "\nP0_RECORDER_URL=$url\nP0_HOME_OWNER=$subject\n")
-                    replace("homeassistant-configuration.yaml", "\nrecorder:\n", "\nrecorder:\n  db_url: !env_var P0_RECORDER_URL\n")
-                }
-                "crowdsec" -> {
-                    append("crowdsec-crowdsec.env", "P0_DB_PASSWORD=$password\n")
-                    replace("crowdsec-crowdsec.yaml", "type: sqlite\n  db_path: /data/crowdsec.db",
-                        "type: postgresql\n  host: postgres\n  port: 5432\n  db_name: crowdsec\n  user: crowdsec\n" +
-                        "  password: '\${P0_DB_PASSWORD}'\n  sslmode: verify-full\n  ssl_ca_cert: $trust\n  max_open_conns: 6")
-                }
-                "rss" -> add("rss-db.env", connection())
-                "corpus" -> {
-                    add("searxng-searxng.env", SearxngRuntime.runtimeEnv() + connection())
-                    val settings = "searxng-settings.yml"
-                    val text = files.getValue(settings)
-                    require(text.contains("engine: sqlite\n") && text.contains("database: /corpus/documents.db"))
-                    files[settings] = text.substringBefore("    engine: sqlite\n") + "    engine: p0_corpus\n" +
-                        "    shortcut: corpus\n    categories: [general]\n    host: postgres\n    database: corpus\n" +
-                        "    username: corpus\n    query_str: 'SELECT title, url, content FROM documents WHERE search @@ plainto_tsquery(''simple'', %(query)s) ORDER BY title'\n"
-                    files["searxng-seed.py"] = GuestWebSearch.noCorpus
-                }
-                else -> error("No reviewed connection settings for $db")
-            }
+            val client = GuestDatabaseFiles(f, request, files, password, url, trust, connection())
+            request.configure(client, f)
         }
     }
 

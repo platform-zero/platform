@@ -87,4 +87,19 @@ internal object GuestBoardAuth {
         }
         return base + mapOf(key to JsonObject(realm + ("users" to JsonArray(users))).toString(), bindings to bindingFile(true, projectLead))
     }
+
+    private fun site(fragment: GraphFragment, fullStack: Boolean): Map<String, String> {
+        val runtime = RuntimeDatabaseAccess("planka", "postgres", "postgres", "planka", "planka",
+            "planka-runtime.env", "planka-data")
+        val migration = RuntimeDatabaseAccess("planka-init", "postgres", "postgres", "planka", "planka_migrate",
+            "planka-migration.env", "planka-data")
+        require(fragment.install.databaseAccess.size == 2 &&
+            fragment.install.databaseAccess.toSet() == setOf(runtime, migration) &&
+            fragment.restore.databaseAccess == listOf(runtime)) { "Unexpected Planka database access scope" }
+        val base = PlankaRuntime.guestSiteInputs(origin)
+        return if (GuestBoardAuth.wired(fragment)) GuestBoardAuth.inputs(base, fullStack) else base
+    }
+
+    val contribution = GuestApplicationInputs("planka-postgres", ::site,
+        GuestRoster("board", GuestSelection::disposableBoardRoster, ::roster))
 }

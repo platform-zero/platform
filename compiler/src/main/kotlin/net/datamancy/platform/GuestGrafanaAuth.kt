@@ -4,6 +4,15 @@ import kotlinx.serialization.json.*
 
 /** Grafana terminates the code flow itself. The proxy neither authenticates users nor supplies roles. */
 internal object GuestGrafanaAuth {
+    val database = GuestDatabaseRequest("grafana", setOf("grafana")) { f ->
+        val env = if (GuestGrafanaAuth.wired(f)) GuestGrafanaAuth.env else "grafana-runtime.env"
+        if (env != GuestGrafanaAuth.env) add(env, CanonicalLocalServiceInputs.grafanaEnvironment(
+            "{{p0:hex:grafana-admin}}", "{{p0:hex:grafana-signing}}"))
+        append(env, "GF_DATABASE_TYPE=postgres\nGF_DATABASE_HOST=postgres:5432\nGF_DATABASE_NAME=grafana\n" +
+            "GF_DATABASE_USER=grafana\nGF_DATABASE_PASSWORD=$password\nGF_DATABASE_SSL_MODE=verify-full\n" +
+            "GF_DATABASE_CA_CERT_PATH=$trust\nGF_DATABASE_MAX_OPEN_CONN=10\n")
+    }
+
     const val clientId = "grafana-web"
     const val origin = "https://grafana.${GuestIdentitySiteInputs.ZONE}"
     const val callback = "/login/generic_oauth"

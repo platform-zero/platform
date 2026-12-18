@@ -12,156 +12,23 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /** Offline compiler for canonical Debian guests, not a host admission path. */
 internal object CanonicalGuestCompiler {
-    private fun AcquiredImage.matchesGuestPin(config: String, manifest: String): Boolean =
-        os == "linux" && architecture == "amd64" && imageId == config && selectedManifestDigest == "sha256:$manifest"
-    @Serializable private data class Selection(val schemaVersion: Int, val fragments: List<String>,
-        val imageFileCapabilities: Map<String, List<String>> = emptyMap(),
-        val referenceModules: List<String> = emptyList(), val disposableMasChat: Boolean = false,
-        val disposableElementChat: Boolean = false, val disposableGrafanaRoster: Boolean = false,
-        val disposableQbittorrentPeer: Boolean = false, val disposableErpRoster: Boolean = false,
-        val disposableSearchRoster: Boolean = false, val disposableWebSearch: Boolean = false,
-        val disposableSearchClient: Boolean = false,
-        val disposableSearchLanes: Boolean = false,
-        val disposableFinanceRoster: Boolean = false,
-        val disposableFinanceTokens: Boolean = false,
-        val disposableChoreRoster: Boolean = false, val disposableLocalMail: Boolean = false,
-        val disposableForgejoRoster: Boolean = false, val disposableHomeRoster: Boolean = false,
-        val disposableMediaRoster: Boolean = false,
-        val disposableSocialRoster: Boolean = false,
-        val disposableWikiTokens: Boolean = false,
-        val disposableGrafanaTokens: Boolean = false,
-        val disposableBoardRoster: Boolean = false,
-        val disposableOpenBao: String? = null,
-        val fullStack: Boolean = false, val authMode: String? = null,
-        val disposableLaneReview: Boolean = false, val disposableWorkplace: Boolean = false)
     @Serializable private data class ManualTask(val schemaVersion: Int, val id: String, val lifecycle: String,
         val entrypoint: String, val artifact: String, val imageConfigId: String, val repositoryVolume: String,
         val network: String, val operations: List<String>)
-    private data class Definition(val ref: String, val fragment: GraphFragment, val taskBytes: ByteArray? = null)
-    private val fragmentPath = Regex("v[23]/([a-z][a-z0-9-]{0,39})/r([1-9][0-9]*)")
-
-    private fun load(ref: String): Definition {
-        val path = fragmentPath.matchEntire(ref) ?: error("Expected normalized v2/v3 fragment path: $ref")
-        val resource = CanonicalGuestCompiler::class.java.getResourceAsStream("/fragments/$ref/fragment.yaml")
-            ?: error("No canonical fragment at $ref")
-        val fragment = resource.use { GraphFragment.lint(it.readAllBytes()) }.also {
-            require(it.product == path.groupValues[1] && it.revision.toString() == path.groupValues[2]) {
-                "Canonical fragment product/revision differs from its path: $ref"
-            }
-        }
-        val task = CanonicalGuestCompiler::class.java.getResourceAsStream("/fragments/$ref/task.json")
-            ?.use { it.readAllBytes() }
-        require((fragment.product == "kopia") == (task != null)) { "Missing or unsupported manual task: $ref" }
-        return Definition(ref, fragment, task)
-    }
 
     fun compile(selectionFile: Path, ociDir: Path, output: Path, skopeo: String) {
-        val request = Json.decodeFromString<Selection>(Files.readString(selectionFile))
-        if (request.disposableWebSearch || request.disposableSearchClient || request.disposableSearchLanes) require(
-            request == Selection(2, listOf("v3/searxng/r1"), disposableSearchRoster = true,
-                disposableWebSearch = true, authMode = "sso", disposableSearchLanes = request.disposableSearchLanes,
-                disposableSearchClient = request.disposableSearchClient || request.disposableSearchLanes)) {
-            "Web search diagnostic requires the isolated generated SSO search roster"
-        }
-        if (request.disposableFinanceTokens) require(request == Selection(2, listOf("v3/firefly-iii/r5"),
-            disposableFinanceTokens = true, disposableFinanceRoster = true, authMode = "direct")) {
-            "Personal tokens require the isolated disposable Firefly direct profile"
-        }
-        if (request.disposableGrafanaTokens) require(request == Selection(2, listOf("v3/grafana/r3"),
-            disposableGrafanaTokens = true, disposableGrafanaRoster = true, authMode = "direct")) {
-            "Service tokens require the isolated disposable Grafana direct profile"
-        }
-        if (request.disposableWikiTokens) require(request == Selection(2, listOf("v3/wikijs/r1"),
-            disposableWikiTokens = true, authMode = "sso")) { "Wiki token diagnostics require isolated Wiki SSO" }
-        val bao = request.disposableOpenBao
-        if (bao != null) require(request == Selection(2, request.fragments, disposableOpenBao = bao,
-            fullStack = request.fullStack, authMode = "sso")) { "No mixed disposable Bao overrides" }
-        // The qualification profile is fixed, not a mix-and-match production roster.
-        // In particular, it never opts in to torrent peers or to SMTP submission for draft actors.
-        val workplace = request.disposableWorkplace
-        val selected = if (workplace) {
-            require(request == Selection(2, GuestAuthGraph.workplaceRoots, authMode = "sso", disposableWorkplace = true)) {
-                "Workplace requires the fixed disposable native client selection"
-            }
-            request.copy(disposableElementChat = true, disposableBoardRoster = true, disposableForgejoRoster = true,
-                disposableWikiTokens = true, disposableLocalMail = true, disposableChoreRoster = true,
-                disposableSearchRoster = true, disposableWebSearch = true, disposableSearchClient = true,
-                disposableSearchLanes = true, disposableGrafanaRoster = true, disposableGrafanaTokens = true,
-                disposableFinanceRoster = true, disposableFinanceTokens = true, disposableHomeRoster = true,
-                disposableMediaRoster = true, disposableSocialRoster = true)
-        } else if (request.disposableLaneReview) {
-            require(request == Selection(2, listOf("v3/element/r2", "v2/forgejo/r5"), authMode = "sso",
-                disposableLaneReview = true)) { "Lane review requires only the pinned Element and Forgejo SSO roots" }
-            request.copy(disposableElementChat = true, disposableForgejoRoster = true)
-        } else if (!request.fullStack) request else {
-            require(request == Selection(request.schemaVersion, request.fragments, disposableOpenBao = bao, fullStack = true, authMode = request.authMode)) {
-                "Full-stack qualification cannot be combined with individual commissioning overrides"
-            }
-            request.copy(disposableElementChat = true, disposableGrafanaRoster = true, disposableErpRoster = true,
-                disposableSearchRoster = true, disposableFinanceRoster = true, disposableChoreRoster = true,
-                disposableForgejoRoster = true, disposableHomeRoster = true, disposableMediaRoster = true,
-                disposableSocialRoster = true, disposableBoardRoster = true)
-        }
-        require(selected.fragments.isNotEmpty() &&
-            selected.fragments.distinct().size == selected.fragments.size) { "Select distinct canonical fragment paths" }
-        val cache = mutableMapOf<String, Definition>()
-        fun definition(ref: String) = cache.getOrPut(ref) { load(ref) }
-        val auth = GuestAuthGraph.resolve(selected.schemaVersion, selected.authMode, selected.fragments, selected.fullStack, bao, workplace) { definition(it).fragment }
-        if (auth != null) require(selected.imageFileCapabilities.isEmpty()) { "Capabilities belong to the resolved module" }
-        val capabilities = auth?.report?.capabilities ?: selected.imageFileCapabilities
-        val source = auth?.definitions?.map { (ref, fragment) -> definition(ref).copy(fragment = fragment) }
-            ?: selected.fragments.sorted().map(::definition)
-        val fragments = source.filter { it.taskBytes == null }.map {
-            GuestPostgres.project(GuestPortalWiring.project(GuestFireflyImporterWiring.project(GuestErpWiring.project(it.fragment))), selected.disposableWebSearch)
-        }
-        require(!(selected.disposableMasChat && selected.disposableElementChat)) { "Select exactly one disposable Matrix roster" }
+        val plan = GuestPlanning.resolve(Files.readString(selectionFile))
+        val selected = plan.selected
+        val auth = plan.auth
+        val bao = selected.disposableOpenBao
+        val workplace = selected.disposableWorkplace
         val chatProfile = selected.disposableMasChat || selected.disposableElementChat
-        val nativeMatrix = fragments.any(GuestElementAuth::native)
-        require(!nativeMatrix || !chatProfile) { "Issuer roster cannot commission native MAS members" }
-        val peers = if (chatProfile || nativeMatrix) GuestMasPeer.wire(fragments) else fragments
-        val wired = GuestIngressWiring.project(GuestOwnerMail.wire(GuestSocialSiteInputs.wire(peers)), auth).associateBy { it.product }
-        val loaded = source.map { if (it.taskBytes == null) it.copy(fragment = wired.getValue(it.fragment.product)) else it }
-        val definitions = loaded.map { it.fragment }
-        val boot = loaded.filter { it.taskBytes == null }.map { it.fragment }
-        val nativeGrafana = selected.disposableGrafanaRoster && auth?.report?.routeLabels["grafana"] == "native"
-        require(!selected.disposableGrafanaRoster || nativeGrafana || ((!chatProfile || selected.fullStack) && GuestGrafanaRoster.available(boot))) {
-            "Disposable Grafana roster requires its canonical private mail, issuer, ingress and metrics closure without a mandatory chat roster"
-        }
-        val disposableProfiles = listOf(chatProfile, selected.disposableGrafanaRoster, selected.disposableQbittorrentPeer, selected.disposableErpRoster, selected.disposableSearchRoster, selected.disposableFinanceRoster, selected.disposableChoreRoster, selected.disposableLocalMail, selected.disposableForgejoRoster, selected.disposableHomeRoster, selected.disposableMediaRoster, selected.disposableSocialRoster, selected.disposableBoardRoster)
-        require(!selected.disposableBoardRoster || (auth?.mode == GuestAuthGraph.Mode.sso &&
-            boot.any(GuestBoardAuth::wired) && GuestOwnerMail.available(boot))) { "Board SSO roster requires private issuer verification mail" }
-        require(!selected.disposableSocialRoster || (auth?.mode == GuestAuthGraph.Mode.sso &&
-            boot.any(GuestSocialAuth::wired) && GuestOwnerMail.available(boot))) { "Social SSO roster requires private issuer verification mail" }
-        require(!selected.disposableMediaRoster || (auth?.mode == GuestAuthGraph.Mode.sso &&
-            boot.any(GuestMediaAuth::wired) && GuestOwnerMail.available(boot))) { "Media SSO roster requires private issuer verification mail" }
-        require(!selected.disposableHomeRoster || (auth?.mode == GuestAuthGraph.Mode.sso &&
-            boot.any(GuestHomeAuth::wired) && GuestOwnerMail.available(boot))) { "Home Assistant resident roster requires the generated OIDC stack and private verification mail" }
-        require(!selected.disposableLocalMail || (GuestFederationSiteInputs.sogoDraftsCapable(boot) && boot.any { it.id == "private-caddy" && it.revision == 3 })) { "Local mail journey requires private SOGo, Stalwart and ingress" }
-        val nativeChores = (workplace || auth?.mode == GuestAuthGraph.Mode.direct) && selected.disposableChoreRoster
-        require(!selected.disposableChoreRoster || (boot.any { it.id == "private-donetick" && it.revision == 3 } &&
-            boot.any { it.id == "private-caddy" && it.revision == 3 } && (if (nativeChores) "donetick-native" in auth!!.report.routeLabels
-            else GuestOwnerMail.available(boot) && boot.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 }))) {
-            "Chore roster requires a selected DoneTick entrance and its authentication providers"
-        }
-        val nativeFinance = selected.disposableFinanceRoster && (workplace || auth?.mode == GuestAuthGraph.Mode.direct) && boot.any(GuestFireflyImporterWiring::native)
-        require(!selected.disposableFinanceRoster || nativeFinance || (GuestOwnerMail.available(boot) &&
-            boot.any { it.id == "private-firefly-iii" && it.revision == 5 } && boot.any { it.id == "private-caddy" && it.revision == 3 })) {
-            "Finance roster requires the private finance, ingress, issuer and verification mail selection"
-        }
-        require(!selected.disposableSearchRoster || (GuestOwnerMail.available(boot) &&
-            boot.any { it.id == "private-searxng" && it.revision == 1 } && boot.any { it.id == "private-caddy" && it.revision == 3 } &&
-            boot.any { it.id == "private-keycloak-auth-gateway" && it.revision == 1 })) { "Search roster requires the private search, ingress, issuer and mail closure" }
-        require(selected.fullStack || workplace || selected.disposableLaneReview || disposableProfiles.count { it } <= 1) { "Select at most one disposable commissioning profile" }
-        require(!selected.disposableQbittorrentPeer || (GuestOwnerMail.available(boot) &&
-            boot.any { it.id == "private-qbittorrent" && it.revision == 1 })) {
-            "Disposable qBittorrent peer requires qBittorrent r1 and canonical private owner mail"
-        }
-        val nativeErp = selected.disposableErpRoster && auth?.mode == GuestAuthGraph.Mode.direct && auth.report.routeLabels["erpnext"] == "native"
-        require(!selected.disposableErpRoster || nativeErp || GuestBusinessSiteInputs.erpRosterAvailable(boot)) {
-            "Disposable ERP roster requires the selected ERP r1 and canonical private owner mail"
-        }
-        val attachments = validateClosure(boot)
-        val missing = definitions.flatMap { it.artifacts }.distinct().sorted().filterNot {
+        val (nativeGrafana, nativeChores, nativeFinance, nativeErp) = plan.rosters
+        val boot = plan.boot
+        val loaded = plan.loaded
+        val capabilities = plan.capabilities
+        val artifacts = plan.artifacts
+        val missing = artifacts.filterNot {
             Files.isRegularFile(ociDir.resolve("$it.oci"), NOFOLLOW_LINKS)
         }
         val gaps = buildList {
@@ -170,7 +37,6 @@ internal object CanonicalGuestCompiler {
         }
         require(gaps.isEmpty()) { gaps.joinToString("\n") }
         require(Files.notExists(output, NOFOLLOW_LINKS)) { "Bundle output must be a new directory: $output" }
-        val artifacts = definitions.flatMap { it.artifacts }.distinct().sorted()
         val stage = Files.createTempDirectory(output.toAbsolutePath().parent, ".p0-canonical-")
         try {
             val images = Files.createDirectory(stage.resolve("images"))
@@ -259,21 +125,14 @@ internal object CanonicalGuestCompiler {
                 officeVendorUser && name == "seafile-seahub-settings.py" -> OfficeRuntime.withGuestCallbackDiagnostics(content)
                 else -> content
             }
-            val forgejoRoster = setOf("v2/forgejo/r5", "v3/caddy/r3").all { source.any { d -> d.ref == it } } &&
+            val forgejoRoster = setOf("v2/forgejo/r5", "v3/caddy/r3").all { loaded.any { d -> d.ref == it } } &&
                 verified.single { it.product == "forgejo" }.let { forge ->
                     forge.imageId == "b5ae2a0d5d9abdf9a4ac005f65d8971068789d4f5e19a3b8b541e26e8d8a3c0f" ||
                         (auth != null && forge.matchesGuestPin("7a92ec7e8cb87d0320374f03f3f451660882be70568d2996e80f7e79607e3958", "806c95baf6082cf828c64ac62798da5711b2d386eae7f363d5f8702efb246e97"))
                 }
-            if (auth != null && boot.any { it.product == "homeassistant" }) {
-                val ha = verified.single { it.product == "homeassistant" }; val oidc = boot.any(GuestHomeAuth::wired)
-                val admitted = if (oidc) {
-                    ha.matchesGuestPin("180d77ee010a796a29e9b412b2e23b31efe5bc421f08b207dbc439856f4f15e5", "6e899d14e9f47e02c143d3fbc40c2bd3e5e0d56a377eb0d4bb28087f2530291e") ||
-                        ha.matchesGuestPin("ed7927c1a2eb387662c33f99233c8361d95c6d277526da5c1cbf1cf3ba0d9b69", "c8f357176deda4d1f933285a08faffe3c1cce394cad6fe91d52800e4622049e8")
-                } else {
-                    ha.matchesGuestPin("8e7d93e48bed8980ec6924f8620928efa3bf981e3d33aa3be047944f37c6cd3a", "21935614df6d9f24f680a1ef749f0570d2d6b7936c606c0a44253ae875865c04") ||
-                        ha.matchesGuestPin("ea981d825de73513d5494fdd4e898ccfdea90532c4d0dff6963b3d095c9d76d4", "43ce996bc9aa97a742da4b48b864875d2c8254cf2ff5836abbcb091ed9e629ac")
-                }
-                require(admitted) { "Wrong Home Assistant image for the selected authentication mode" }
+            if (auth != null) for (fragment in boot) {
+                val admit = guestApplications.inputs(fragment)?.admit ?: continue
+                admit(fragment, verified.single { it.product == fragment.product })
             }
             val grafanaSso = boot.any(GuestGrafanaAuth::wired)
             require(!grafanaSso || verified.single { it.product == "grafana" }.let { grafana ->
@@ -286,12 +145,11 @@ internal object CanonicalGuestCompiler {
                 auth.report.routeLabels["forgejo"] == "application_sso" && GuestOwnerMail.available(boot) else auth.mode == GuestAuthGraph.Mode.direct && auth.report.routeLabels["forgejo"] == "native"))) {
                 "Disposable Forgejo roster requires the selected pinned Forgejo entrance and its commissioning providers"
             }
-            val layout = if (officeVendorUser) GuestIngressWiring.project(
-                GuestOwnerMail.wire(GuestSocialSiteInputs.wire(peers.map(::vendorLayout))), auth) else boot
+            val layout = if (officeVendorUser) GuestPlanning.wire(plan.peers.map(::vendorLayout), auth) else boot
             val deployedBoot = if (wiki3) layout.map { if (GuestWiki.selected(it)) GuestWikiV3.project(it) else it } else layout
-            val deployedAttachments = if (officeVendorUser || wiki3) validateClosure(deployedBoot) else attachments
+            val deployedAttachments = if (officeVendorUser || wiki3) GuestNetworks.validateClosure(deployedBoot) else plan.attachments
             val specs = deployedBoot.map { fragment ->
-                val spec = fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec
+                val spec = guestApplications.initialize(fragment, fragment.project(inventory, "vm", FragmentPhase.INSTALL).spec)
                 if (forgejoRoster && !forgeSso && fragment.product == "forgejo") spec.copy(processes = spec.processes.map { p ->
                     if (p.id != "forgejo-owner-init") p else {
                         require(p.oneShot && p.entrypoint == "/bin/sh" && p.environmentFile == "forgejo-migration.env" &&
@@ -312,8 +170,6 @@ internal object CanonicalGuestCompiler {
                             fi
                         """.trimIndent()))
                     }
-                }) else if (fragment.id == "private-homeassistant" && fragment.revision == 1) spec.copy(processes = spec.processes.map { p ->
-                    if (p.id == "homeassistant-config-init" && !GuestHomeAuth.wired(fragment)) HomeAssistantRuntime.guestInitializer(p) else p
                 }) else if (fragment.id == "private-portal" && fragment.revision == 1) spec.copy(processes = listOf(GuestPortalWiring.probe(spec.processes.single())))
                 else if (fragment.id == "private-huly" && fragment.revision == 1) spec.copy(processes = spec.processes.map {
                     if (it.id in setOf("huly-redpanda", "huly-redpanda-acl")) HulyGuestRedpanda.project(it)
@@ -356,6 +212,7 @@ internal object CanonicalGuestCompiler {
             val spec = GuestDeployment(name = "vm", processes = processes,
                 volumes = specs.flatMap { it.volumes }, networks = specs.flatMap { it.networks }.distinct(),
                 databaseAccess = specs.flatMap { it.databaseAccess })
+            val unitPlan = if (processes.isEmpty()) null else guestApplications.unitPlan(loaded, spec)
             val releaseInputs = sortedSetOf<String>()
             val assets = Files.createDirectory(stage.resolve("release-inputs"))
             val templates = Files.createDirectory(stage.resolve("site-templates"))
@@ -456,9 +313,12 @@ internal object CanonicalGuestCompiler {
                     val roster = Files.createDirectory(stage.resolve("site-sogo-sso-templates"))
                     for ((name, text) in GuestGroupwareAuth.roster(delivery, contents, selected.disposableLocalMail, selected.fullStack)) Files.writeString(roster.resolve(name), text)
                 }
-                if (selected.disposableBoardRoster) {
-                    val team = Files.createDirectory(stage.resolve("site-board-sso-templates"))
-                    for ((name, text) in GuestBoardAuth.roster(delivery, selected.fullStack)) Files.writeString(team.resolve(name), text)
+                for (roster in guestApplications.rosters.filter { it.selected(selected) }) {
+                    val team = Files.createDirectory(stage.resolve("site-${roster.key}-sso-templates"))
+                    for ((name, text) in roster.templates(delivery, selected.fullStack)) {
+                        require(name in contents && name.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_.-]*")))
+                        Files.writeString(team.resolve(name), text)
+                    }
                 }
                 if (selected.disposableSocialRoster) {
                     val team = Files.createDirectory(stage.resolve("site-social-sso-templates"))
@@ -469,12 +329,6 @@ internal object CanonicalGuestCompiler {
                 if (selected.disposableMediaRoster) {
                     val team = Files.createDirectory(stage.resolve("site-media-sso-templates"))
                     for ((name, text) in GuestMediaAuth.roster(delivery, selected.fullStack)) {
-                        require(name in contents); Files.writeString(team.resolve(name), text)
-                    }
-                }
-                if (selected.disposableHomeRoster) {
-                    val team = Files.createDirectory(stage.resolve("site-home-sso-templates"))
-                    for ((name, text) in GuestHomeAuth.roster(delivery, selected.fullStack)) {
                         require(name in contents); Files.writeString(team.resolve(name), text)
                     }
                 }
@@ -598,7 +452,7 @@ internal object CanonicalGuestCompiler {
                 }
             }
             val siteNames = siteRendered.map { it.name }.toSet()
-            val quadlets = if (processes.isEmpty()) GuestQuadlets(emptyMap(), emptyList()) else RuntimeQuadlets.renderGuest(spec, releaseInputs)
+            val quadlets = if (unitPlan == null) GuestQuadlets(emptyMap(), emptyList()) else RuntimeQuadlets.renderGuest(unitPlan, releaseInputs)
             val units = Files.createDirectory(stage.resolve("units"))
             for ((name, text) in quadlets.files) Files.writeString(units.resolve(name), text)
             fun lines(name: String, rows: List<String>) = Files.writeString(stage.resolve(name),
@@ -666,7 +520,7 @@ internal object CanonicalGuestCompiler {
         }
     }
 
-    private fun packageTask(definition: Definition, inventory: AcquiredInventory, stage: Path): RuntimeVolume {
+    private fun packageTask(definition: GuestDefinition, inventory: AcquiredInventory, stage: Path): RuntimeVolume {
         val bytes = requireNotNull(definition.taskBytes)
         val task = Json.decodeFromString<ManualTask>(bytes.decodeToString())
         val f = definition.fragment
@@ -688,76 +542,6 @@ internal object CanonicalGuestCompiler {
         Files.write(tasks.resolve("kopia-task"), payload)
         Files.write(tasks.resolve("kopia.json"), bytes)
         return volume
-    }
-
-    internal fun validateClosure(definitions: List<GraphFragment>): Map<String, Set<String>> {
-        val providers = definitions.associateBy { it.product }
-        require(providers.size == definitions.size) { "Select only one fragment revision per product" }
-        val processes = definitions.flatMap { it.processes }
-        require(processes.map { it.id }.distinct().size == processes.size) { "Duplicate guest process ID" }
-        val attachments = linkedMapOf<String, MutableSet<String>>()
-        for (f in definitions) {
-            val missing = f.providers - providers.keys
-            require(missing.isEmpty()) { "Missing providers for ${f.product}: ${missing.joinToString()}" }
-            for (provider in f.providers) {
-                val realProcesses = providers.getValue(provider).processes
-                val explicit = f.providerProcesses[provider]
-                require(realProcesses.map { it.id }.containsAll(explicit.orEmpty())) {
-                    "${f.product} requires process IDs not supplied by $provider"
-                }
-                val networks = f.providerNetworks[provider].orEmpty()
-                if (networks.isNotEmpty()) {
-                    val endpoints = realProcesses.filter { !it.oneShot && it.id in (explicit ?: listOf(provider)) }
-                    require(endpoints.isNotEmpty()) { "Provider network for ${f.product} has no $provider daemon to attach" }
-                    for (endpoint in endpoints) {
-                        // Ingress declares multiple routes of the same owner. It may meet each on
-                        // its existing web network; it must not mesh all that owner's backends.
-                        val scoped = if (f.id == "private-caddy" && f.revision == 3) networks.intersect(endpoint.networks.toSet()) else networks
-                        attachments.getOrPut(endpoint.id, ::linkedSetOf).addAll(scoped)
-                    }
-                }
-            }
-            val own = f.install.processes.toSet()
-            for (dep in f.install.dependencies.values.flatten().toSet() - own) {
-                require(f.providers.any { provider -> dep in (f.providerProcesses[provider].orEmpty() + provider) &&
-                    dep in providers.getValue(provider).install.processes }) {
-                    "${f.product} requires undeclared or missing provider process $dep"
-                }
-            }
-            for (input in f.inputs.filter { it.owner != f.product }) {
-                val owner = providers.getValue(input.owner)
-                require(input.name in owner.exportedInputs || (input.purpose == FragmentInputPurpose.RUNTIME &&
-                    owner.inputs.any { it.name == input.name && it.owner == owner.product && it.purpose == input.purpose })) {
-                    "${input.owner} neither declared nor exported site input ${input.name} for ${f.product}"
-                }
-            }
-        }
-        for ((name, uses) in definitions.flatMap { it.inputs }.groupBy { it.name }) {
-            require(uses.map { it.owner to it.purpose }.distinct().size == 1) {
-                "Conflicting owners or purposes for site input $name"
-            }
-        }
-        for ((name, uses) in definitions.flatMap { f -> f.networks.map { it to f } }.groupBy({ it.first }, { it.second })) {
-            if (uses.size == 1) continue
-            // Postgres's pre-existing admin plane is borrowed only by declared initializer consumers.
-            if (name == "db-admin" && uses.any { it.product == "postgres" &&
-                    it.processes.any { p -> p.id == "postgres" && !p.oneShot && name in p.networks } } &&
-                uses.filterNot { it.product == "postgres" }.all { f -> "postgres" in f.providers &&
-                    f.processes.filter { name in it.networks }.all { it.oneShot } }) continue
-            // A shared bus can have several declared peers (e.g. metrics-private), but no
-            // fragment may join it merely by spelling the same network name.
-            val connected = mutableSetOf(uses.first().product)
-            do {
-                val before = connected.size
-                for (from in uses) for (to in uses) {
-                    if (name !in from.providerNetworks[to.product].orEmpty()) continue
-                    if (from.product in connected || to.product in connected) connected.addAll(listOf(from.product, to.product))
-                }
-            } while (connected.size != before)
-            require(connected.size == uses.size) { "Undeclared peer of shared network $name: ${uses.map { it.product } - connected}" }
-        }
-        DependencyOrder.resolve(definitions.flatMap { it.install.dependencies.entries }.associate { it.toPair() })
-        return attachments
     }
 
     private fun acquired(artifact: String, archive: Path, skopeo: String): AcquiredImage {

@@ -5,6 +5,18 @@ import kotlinx.serialization.json.*
 /** The SSO image carries the pinned auth_oidc provider. Core owns the accounts and the
  * Companion/Web sessions. The issuer authenticates; only explicitly commissioned subjects join. */
 internal object GuestHomeAuth {
+    val database = GuestDatabaseRequest("recorder", setOf("homeassistant"),
+        environment = "recorder-db.env", replaces = "homeassistant-homeassistant.env",
+        bootstrapTemplates = setOf("homeassistant-configuration.yaml"),
+        // The first boot units also run on reboot, not just on a fresh installation.
+        guard = GuardedCommand("/usr/local/bin/python3", listOf("-m", "homeassistant", "--config", "/config"),
+            listOf("-IB", "/run/secrets/recovery-guard.py"))) { f ->
+        val subject = if (GuestHomeAuth.wired(f)) GuestIdentitySiteInputs.OWNER_SUBJECT else "native"
+        add("recorder-db.env", read("homeassistant-homeassistant.env").trimEnd('\n') +
+            "\nP0_RECORDER_URL=$url\nP0_HOME_OWNER=$subject\n")
+        replace("homeassistant-configuration.yaml", "\nrecorder:\n", "\nrecorder:\n  db_url: !env_var P0_RECORDER_URL\n")
+    }
+
     const val clientId = "homeassistant-web"
     const val origin = "https://home.${GuestIdentitySiteInputs.ZONE}"
     const val callback = "/auth/oidc/callback"
@@ -89,4 +101,24 @@ internal object GuestHomeAuth {
             }
         }))).toString(), subjects to subjectFile(true, separate))
     }
+
+    private fun admit(fragment: GraphFragment, ha: AcquiredImage) {
+        val oidc = wired(fragment)
+        val admitted = if (oidc) {
+            ha.matchesGuestPin("180d77ee010a796a29e9b412b2e23b31efe5bc421f08b207dbc439856f4f15e5", "6e899d14e9f47e02c143d3fbc40c2bd3e5e0d56a377eb0d4bb28087f2530291e") ||
+                ha.matchesGuestPin("ed7927c1a2eb387662c33f99233c8361d95c6d277526da5c1cbf1cf3ba0d9b69", "c8f357176deda4d1f933285a08faffe3c1cce394cad6fe91d52800e4622049e8")
+        } else {
+            ha.matchesGuestPin("8e7d93e48bed8980ec6924f8620928efa3bf981e3d33aa3be047944f37c6cd3a", "21935614df6d9f24f680a1ef749f0570d2d6b7936c606c0a44253ae875865c04") ||
+                ha.matchesGuestPin("ea981d825de73513d5494fdd4e898ccfdea90532c4d0dff6963b3d095c9d76d4", "43ce996bc9aa97a742da4b48b864875d2c8254cf2ff5836abbcb091ed9e629ac")
+        }
+        require(admitted) { "Wrong Home Assistant image for the selected authentication mode" }
+    }
+
+    val contribution = GuestApplicationInputs("private-homeassistant",
+        site = { fragment, full -> HomeAssistantRuntime.guestSiteInputs().let { if (wired(fragment)) inputs(it, full) else it } },
+        roster = GuestRoster("home", GuestSelection::disposableHomeRoster, ::roster),
+        admit = ::admit,
+        initializer = GuestInitializer(setup) { fragment, process ->
+            if (wired(fragment)) process else HomeAssistantRuntime.guestInitializer(process)
+        })
 }

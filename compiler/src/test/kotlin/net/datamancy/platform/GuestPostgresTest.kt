@@ -17,7 +17,7 @@ class GuestPostgresTest {
             GuestPostgres.project(GuestPortalWiring.project(GuestFireflyImporterWiring.project(GuestErpWiring.project(it))), !full)
         }
         val wired = GuestIngressWiring.project(GuestOwnerMail.wire(GuestSocialSiteInputs.wire(GuestMasPeer.wire(fs))), auth)
-        val attachments = CanonicalGuestCompiler.validateClosure(wired)
+        val attachments = GuestNetworks.validateClosure(wired)
         val outputs = GuestSiteRender.plan(wired, auth = auth, fullStack = full, choreRoster = true,
             grafanaRoster = true, homeRoster = true, mediaRoster = true, socialRoster = true, boardRoster = true,
             erpRoster = full, searchRoster = true, financeRoster = true, localMail = !full).associate { it.name to it.text }
@@ -63,7 +63,7 @@ class GuestPostgresTest {
                 GuestPostgres.project(GuestPortalWiring.project(GuestFireflyImporterWiring.project(GuestErpWiring.project(it))))
             }
         val fs = GuestIngressWiring.project(GuestOwnerMail.wire(GuestSocialSiteInputs.wire(fragments)))
-        CanonicalGuestCompiler.validateClosure(fs)
+        GuestNetworks.validateClosure(fs)
         assertEquals(118, fs.sumOf { it.install.processes.size })
         assertEquals(59, fs.sumOf { f -> f.processes.count { it.oneShot && it.id in f.install.processes } })
         assertEquals(7, fs.count(GuestPostgres::enabled))

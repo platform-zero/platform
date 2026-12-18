@@ -13,7 +13,14 @@ kotlin {
 }
 sourceSets.main { resources.setSrcDirs(listOf("graph/resources", "compiler/src/main/resources")) }
 sourceSets.test { resources.setSrcDirs(listOf("compiler/src/test/resources")) }
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    inputs.files("compiler/src/test/fixture-oci.py", "image/tests/test-guest-oci-inputs.py",
+        "image/derive-guest-oci-inputs.py", "scripts/derive_r9_mastodon_rendered_lua.py")
+    inputs.files(fileTree("release") { include("p0-*.json") },
+        fileTree("qualification/journeys") { include("**/stack-*.json") },
+        fileTree("workplace/tests") { include("stack-*.json") })
+}
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
@@ -54,6 +61,7 @@ tasks.jar {
 // Unit imports may create local Python caches; these are not runtime source artifacts.
 tasks.processResources {
     exclude("**/__pycache__/**", "**/*.pyc")
+    from("release/p0-canonical-full.json") { into("release") }
     from("release/fragment-provenance.json") {
         into("fragments/v2")
         rename { "provenance.json" }
@@ -68,12 +76,21 @@ val verifyGuestCompiler by tasks.registering {
     doLast {
         val forbidden = listOf("MainKt", "GenerationRuntime", "GenerationAssembly", "PrivateDeployment",
             "PortableHostRuntime", "ReleaseTransaction", "RuntimeCommands", "RuntimeStore")
-            .map { "net/datamancy/platform/$it" } + listOf("net/datamancy/appliance/contracts/", "p0-v3-platform/bin/")
+            .map { "net/datamancy/platform/$it" } + listOf("net/datamancy/appliance/contracts/", "p0-v3-platform/bin/",
+                "managed-restore-controller", "identity-controller", "managed-lane-reader")
         val classes = zipTree(artifact.get()).matching { include("**/*.class") }
         check(classes.files.isNotEmpty()) { "Empty guest compiler" }
         classes.forEach { file ->
             val bytes = file.readText(Charsets.ISO_8859_1)
             for (symbol in forbidden) check(symbol !in bytes) { "${file.name} references $symbol" }
+            if (file.name.substringBefore('$').substringBefore('.') == "RuntimeQuadlets") {
+                val permitted = setOf("RuntimeQuadlets", "GuestUnitPlan", "GuestUnitPolicy", "GuestQuadlets",
+                    "GuestDeployment", "GuestHandoff", "RuntimeProcess", "RuntimeFile", "RuntimeMount",
+                    "RuntimeNetworkAlias", "ReleaseLocks", "GuestDeploymentKt")
+                for (match in Regex("net/datamancy/platform/([A-Za-z0-9_]+)").findAll(bytes)) {
+                    check(match.groupValues[1] in permitted) { "Renderer depends on ${match.value}" }
+                }
+            }
         }
     }
 }

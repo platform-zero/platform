@@ -6,6 +6,17 @@ import kotlinx.serialization.json.jsonPrimitive
 
 /** Explicit guest projection only. Keep the frozen r1 fixture and recovery recipe intact. */
 internal object GuestWebSearch {
+    val database = GuestDatabaseRequest("corpus", setOf("searxng"), bootstrapTemplates = setOf("searxng-seed.py")) { _ ->
+        add("searxng-searxng.env", SearxngRuntime.runtimeEnv() + connection)
+        val settings = "searxng-settings.yml"
+        val text = read(settings)
+        require(text.contains("engine: sqlite\n") && text.contains("database: /corpus/documents.db"))
+        update(settings) { text.substringBefore("    engine: sqlite\n") + "    engine: p0_corpus\n" +
+            "    shortcut: corpus\n    categories: [general]\n    host: postgres\n    database: corpus\n" +
+            "    username: corpus\n    query_str: 'SELECT title, url, content FROM documents WHERE search @@ plainto_tsquery(''simple'', %(query)s) ORDER BY title'\n" }
+        update("searxng-seed.py") { noCorpus }
+    }
+
     fun settings(original: String): String {
         val host = Regex("(?m)^  base_url: https://(websearch\\.(?:p0\\.home\\.arpa|datamancy\\.net))/$")
             .find(original)?.groupValues?.get(1) ?: error("Unexpected search origin")

@@ -8,22 +8,34 @@ import kotlinx.serialization.json.Json
 internal object GuestAuthGraph {
     enum class Mode { sso, direct }
     @Serializable private enum class Kind { infrastructure, application, operator, gate, parent, issuer }
-    @Serializable private enum class Projection { unchanged, edge, decisions, chores, mas, desk, finance, forgejo, grafana, home, media, hub, social, files, board, transfer, groupware, wiki, rtc }
     @Serializable private data class Entry(val requires: List<String> = emptyList(), val routes: List<String> = emptyList(), val gatedRoutes: List<String> = emptyList())
     @Serializable private data class Module(val kind: Kind = Kind.infrastructure, val sso: Entry? = null,
-        val direct: Entry? = null, val parent: String? = null, val projection: Projection = Projection.unchanged,
-        val capabilities: Map<String,List<String>> = emptyMap(), val providedByParent: Boolean = false)
+        val direct: Entry? = null, val parent: String? = null, val projection: String = "unchanged",
+        val capabilities: Map<String,List<String>> = emptyMap(), val providedByParent: Boolean = false,
+        val gateV1: GuestGateV1? = null)
 
     private val refPattern = Regex("v[23]/([a-z][a-z0-9-]*)/r[1-9][0-9]*")
+    private val fullRelease: Set<String> by lazy {
+        val bytes = requireNotNull(javaClass.getResourceAsStream("/release/p0-canonical-full.json")).use { it.readAllBytes() }
+        val release = Json.decodeFromString<GuestSelection>(bytes.decodeToString())
+        require(release.schemaVersion == 1 && release.fragments.isNotEmpty() &&
+            release.fragments.distinct() == release.fragments && catalog.keys.containsAll(release.fragments)) {
+            "Invalid full release cohort"
+        }
+        release.fragments.toSet()
+    }
     private val catalog: Map<String, Module> by lazy {
         requireNotNull(javaClass.getResourceAsStream("/fragments/guest-auth-catalog.json")).use {
             Json.decodeFromString<Map<String, Module>>(it.readAllBytes().decodeToString())
         }.also { entries ->
             require(entries.keys.all(refPattern::matches) && entries.keys.distinctBy { it.split('/')[1] }.size == entries.size)
+            guestApplications.validate(entries.mapValues { it.value.projection })
             val products = entries.keys.map { it.split('/')[1] }.toSet()
             for ((ref, module) in entries) with(module) {
+                if (gateV1 != null) require(kind == Kind.gate && sso == Entry(routes = listOf(ref.split('/')[1])) &&
+                    direct == null && capabilities.isEmpty() && projection == "unchanged")
                 require((kind == Kind.parent) == (parent != null) && (parent == null || parent in products)) { "Invalid parent for $ref" }
-                require(!providedByParent || (kind == Kind.parent && capabilities.isEmpty() && projection == Projection.unchanged))
+                require(!providedByParent || (kind == Kind.parent && capabilities.isEmpty() && projection == "unchanged"))
                 require(kind !in setOf(Kind.gate, Kind.issuer) || direct == null) { "Invalid direct capability for $ref" }
                 require(kind != Kind.infrastructure || sso == null && direct == null) { "Infrastructure is not a journey: $ref" }
                 require(direct?.gatedRoutes.isNullOrEmpty() && (sso?.gatedRoutes.isNullOrEmpty() || kind == Kind.application))
@@ -37,7 +49,8 @@ internal object GuestAuthGraph {
         "v3/mailserver/r1", "v3/sogo/r2", "v3/donetick/r3", "v3/searxng/r1", "v3/grafana/r3",
         "v3/jupyterhub/r1", "v3/firefly-iii/r5", "v3/homeassistant/r1", "v3/jellyfin/r1", "v3/mastodon/r5")
     private val workplaceDirect = setOf("v3/mailserver/r1", "v3/sogo/r2", "v3/donetick/r3", "v3/grafana/r3", "v3/firefly-iii/r5")
-    data class Plan(val mode: Mode, val definitions: Map<String,GraphFragment>, val report: Report, val workplace: Boolean = false) {
+    data class Plan(val mode: Mode, val definitions: Map<String,GraphFragment>, val report: Report, val workplace: Boolean = false,
+        val gates: List<GuestGate> = emptyList()) {
         /** Desk serves native credentials at the same authority on a separately generated stack.
          * Change only this pinned browser route, never turn an arbitrary group route into APP. */
         fun endpoint(route: CanonicalIngressRoute): CanonicalIngressRoute {
@@ -127,14 +140,14 @@ internal object GuestAuthGraph {
         }
         if (bao != null) require(version == 2 && choice == "sso" && bao in setOf("human", "parity") &&
             (fullStack || roots == listOf(GuestOpenBaoAuth.ref))) { "Invalid disposable Bao selection" }
-        if (fullStack) require(version == 2 && choice == "sso" && roots.toSet() == catalog.keys) {
-            "Full-stack SSO requires the complete pinned catalog; no partial selection or mode fallback"
+        if (fullStack) require(version == 2 && choice == "sso" && roots.toSet() == fullRelease) {
+            "Full-stack SSO requires the complete pinned release; no partial selection or mode fallback"
         }
         require(roots.isNotEmpty() && roots.distinct() == roots) { "Select distinct journey roots" }
         if (version == 1) { require(choice == null) { "authMode requires selection schema 2" }; return null }
         require(version == 2) { "Unknown guest selection schema $version" }
         val mode = Mode.entries.singleOrNull { it.name == choice } ?: errorMode()
-        val pins = catalog.keys.associateBy { it.split('/')[1] }
+        val pins = (if (fullStack) fullRelease else catalog.keys).associateBy { it.split('/')[1] }
         val journeys = sortedMapOf<String,String>(); val labels = sortedMapOf<String,String>(); val needed = sortedSetOf<String>()
         fun grant(label: String, tier: String) {
             require(labels.putIfAbsent(label,tier).let { it == null || it == tier }) { "Conflicting route policy at $label" }
@@ -183,34 +196,8 @@ internal object GuestAuthGraph {
             require(pins[raw.product] == ref && ref.endsWith("/r${raw.revision}")) { "Unexpected fragment at $ref" }
             require(mode != Mode.direct || raw.product !in setOf("keycloak", "keycloak-auth-gateway")) { "$ref requires identity infrastructure in direct mode" }
             val appMode = if (workplace && ref in workplaceDirect) Mode.direct else mode
-            val f = when (module.projection) {
-                Projection.unchanged -> if (bao != null && ref == GuestOpenBaoAuth.ref) GuestOpenBaoAuth.project(raw) else raw
-                Projection.edge -> GuestIngressWiring.authEdge(raw, mode)
-                Projection.mas -> GuestElementAuth.project(raw, mode)
-                Projection.chores -> GuestChoreAuth.project(raw, appMode, fullStack)
-                Projection.desk -> GuestDeskAuth.project(raw, mode)
-                Projection.forgejo -> GuestForgejoAuth.project(raw, mode)
-                Projection.grafana -> GuestGrafanaAuth.project(raw, appMode)
-                Projection.home -> GuestHomeAuth.project(raw, mode)
-                Projection.media -> GuestMediaAuth.project(raw, mode, fullStack)
-                Projection.hub -> GuestHubRoster.project(raw, mode, fullStack)
-                Projection.social -> GuestSocialAuth.project(raw, mode)
-                Projection.files -> GuestFilesAuth.project(raw, mode)
-                Projection.board -> GuestBoardAuth.project(raw, mode)
-                Projection.transfer -> GuestTransferAuth.project(raw, mode)
-                Projection.groupware -> GuestGroupwareAuth.project(raw, appMode)
-                Projection.wiki -> GuestWiki.project(raw, mode)
-                Projection.rtc -> if (mode == Mode.sso) raw else {
-                    require(raw.id == "private-livekit-matrix-rtc" && raw.revision == 1)
-                    fun phase(p: FragmentPhaseGraph) = p.copy(dependencies=p.dependencies.mapValues { (_,d) -> d-"keycloak" })
-                    raw.copy(providers=raw.providers-"keycloak", providerProcesses=raw.providerProcesses-"keycloak",
-                        inputs=raw.inputs.filterNot { it.name=="identity-ca.pem" }, processes=raw.processes.map { p ->
-                            p.copy(files=p.files.filterNot { it.file=="identity-ca.pem" }) },
-                        install=phase(raw.install), restore=phase(raw.restore)).validate()
-                }
-                Projection.finance -> GuestFireflyImporterWiring.auth(raw, appMode)
-                Projection.decisions -> GuestCrowdsecAuth.project(raw, mode)
-            }
+            val f = if (bao != null && ref == GuestOpenBaoAuth.ref) GuestOpenBaoAuth.project(raw)
+                else guestApplications.project(ref, raw, appMode, fullStack)
             definitions[ref] = f // Product network edges can be mutual; process dependencies are validated after wiring.
             // Database projection runs after native/SSO wiring. Resolve its provider even for a direct-only site.
             if (GuestPostgres.required(f.product)) include(pins.getValue("postgres"))
@@ -222,7 +209,8 @@ internal object GuestAuthGraph {
             val parent = definitions.getValue(pins.getValue(requireNotNull(catalog.getValue(ref).parent)))
             require(parent.processes.any { it.artifact == ref.split('/')[1] && !it.oneShot }) { "Parent does not ship the worker for $ref" }
         }
-        return Plan(mode, definitions, Report(mode.name, journeyRoots.sorted(), journeys, definitions.keys.toList(), labels, caps), workplace)
+        val gates = journeys.keys.mapNotNull { ref -> catalog.getValue(ref).gateV1?.bind(ref, definitions.getValue(ref)) }
+        return Plan(mode, definitions, Report(mode.name, journeyRoots.sorted(), journeys, definitions.keys.toList(), labels, caps), workplace, gates)
     }
     private fun errorMode(): Nothing = throw IllegalArgumentException("schema 2 requires stack authMode sso or direct")
 }

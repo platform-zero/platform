@@ -42,7 +42,9 @@ import kotlinx.serialization.Serializable
     val inputs: List<FragmentInput>, val processes: List<FragmentProcess>,
     val install: FragmentPhaseGraph, val restore: FragmentPhaseGraph,
     val templates: List<FragmentTemplateSpec> = emptyList(),
-    val exportedInputs: List<String> = emptyList()) {
+    val exportedInputs: List<String> = emptyList(),
+    // Derived only. Neither canonical YAML nor a selection can request a new attachment this way.
+    @kotlinx.serialization.Transient val existingEndpoints: Set<GuestEndpoint>? = null) {
 
     fun phase(phase: FragmentPhase) = when (phase) { FragmentPhase.INSTALL -> install; FragmentPhase.RESTORE -> restore }
 

@@ -4,11 +4,6 @@ import kotlinx.serialization.json.*
 
 /** Persistent private Keycloak deployment, not public identity activation. */
 internal object IdentityRuntime {
-    private const val IMAGE = "localhost/p0v3-keycloak@sha256:ff264e6231948cf3b879dc3d08f89cbdd0dbef24c044ef1c4dcd71f571b77c1e"
-    private const val IMAGE_ID = "345177fdf5102c9a0b017e1ef0eb409a0020c74ee4feaca82b1389758de041e1"
-
-    private val adminRoles = listOf("manage-users", "view-users", "manage-clients", "view-clients", "manage-realm")
-
     private fun canonicalRealm(clients: JsonArray, groupClients: Set<String> = setOf("p0v3-edge"),
         commissionedGroups: Set<String> = emptySet(), users: JsonArrayBuilder.() -> Unit): JsonObject {
         val clientIds = clients.map { it.jsonObject.getValue("clientId").jsonPrimitive.content }
@@ -36,30 +31,9 @@ internal object IdentityRuntime {
             })
             put("otpPolicyType", "totp"); put("otpPolicyAlgorithm", "HmacSHA256"); put("otpPolicyDigits", 6)
             put("otpPolicyPeriod", 30); put("otpPolicyLookAheadWindow", 1)
-            if ("identity-controller" in clientIds || "managed-lane-reader" in clientIds ||
-                "managed-restore-controller" in clientIds) {
-                put("clientScopeMappings", buildJsonObject {
-                    if ("identity-controller" in clientIds) put("identity-controller", buildJsonArray { add(buildJsonObject {
-                        put("client", "realm-management")
-                        put("roles", buildJsonArray { adminRoles.forEach { add(it) } })
-                    }) })
-                    if ("managed-lane-reader" in clientIds) put("managed-lane-reader", buildJsonArray { add(buildJsonObject {
-                        put("client", "realm-management")
-                        put("roles", buildJsonArray { add("view-users") })
-                    }) })
-                    if ("managed-restore-controller" in clientIds) put("managed-restore-controller", buildJsonArray {
-                        add(buildJsonObject {
-                            put("client", "realm-management")
-                            put("roles", buildJsonArray {
-                                listOf("view-users", "view-clients", "manage-clients", "manage-realm").forEach { add(it) }
-                            })
-                        })
-                    })
-                })
-            }
-            if ("identity-controller" in clientIds || groupScope) {
+            if (groupScope) {
                 put("clientScopes", buildJsonArray {
-                    if (groupScope) add(buildJsonObject {
+                    add(buildJsonObject {
                         put("name", "groups"); put("protocol", "openid-connect")
                         put("attributes", buildJsonObject {
                             put("include.in.token.scope", "true")
@@ -76,24 +50,6 @@ internal object IdentityRuntime {
                             })
                         }) })
                     })
-                    for (name in if ("identity-controller" in clientIds)
-                        listOf("identity:manage", "bao:recover", "credentials:rotate") else emptyList()) {
-                        add(buildJsonObject {
-                            put("name", name); put("protocol", "openid-connect")
-                            put("attributes", buildJsonObject {
-                                put("include.in.token.scope", "true")
-                                put("display.on.consent.screen", "false")
-                            })
-                            if (name == "identity:manage") put("protocolMappers", buildJsonArray { add(buildJsonObject {
-                                put("name", "controller-audience"); put("protocol", "openid-connect")
-                                put("protocolMapper", "oidc-audience-mapper")
-                                put("config", buildJsonObject {
-                                    put("included.custom.audience", "controller")
-                                    put("access.token.claim", "true"); put("introspection.token.claim", "true")
-                                })
-                            }) })
-                        })
-                    }
                 })
             }
             // OLD Caddy's group allowlists and the pinned Keycloak runtime scope
@@ -121,18 +77,6 @@ internal object IdentityRuntime {
                 "matrix-mas" -> browserClient(id, "https://matrix-auth.$zone", "{{p0:hex:oidc-mas}}",
                     "/upstream/callback/${MatrixIdentityRuntime.PROVIDER}", explicitNarrowScope = false)
                 "wikijs" -> GuestWiki.client()
-                "donetick" -> GuestChoreAuth.client()
-                GuestForgejoAuth.clientId -> GuestForgejoAuth.client()
-                GuestGrafanaAuth.clientId -> GuestGrafanaAuth.client()
-                GuestHomeAuth.clientId -> GuestHomeAuth.client()
-                GuestMediaAuth.clientId -> GuestMediaAuth.client()
-                GuestSocialAuth.clientId -> GuestSocialAuth.client()
-                GuestFilesAuth.clientId -> GuestFilesAuth.client()
-                GuestBoardAuth.clientId -> GuestBoardAuth.client()
-                GuestTransferAuth.clientId -> GuestTransferAuth.client()
-                GuestGroupwareAuth.clientId -> GuestGroupwareAuth.client()
-                GuestHubRoster.clientId -> GuestHubRoster.client()
-                GuestDeskAuth.clientId -> GuestDeskAuth.client()
                 "bookstack" -> browserClient(id, "https://bookstack.$zone", "{{p0:hex:oidc-bookstack}}",
                     "/oidc/callback", pkce = false)
                 "firefly-sso", "firefly-importer-sso" -> FreshFinanceSsoSource.guestClient(id).let { client ->
@@ -143,9 +87,10 @@ internal object IdentityRuntime {
                             JsonPrimitive("https://firefly.$zone/sso/logged-out")))))
                     }
                 }
-                else -> error("Unsupported guest realm client: $id")
+                else -> guestApplications.realm.render(id)
             }
         })
+        GuestRealm.checkCallbacks(clients)
         // These are product-access memberships, not realm-management client roles.
         val ownerGroups = setOf("operators", "users")
         val groupClients = setOf("p0v3-edge", "firefly-sso", "firefly-importer-sso", "wikijs", GuestForgejoAuth.clientId, GuestGrafanaAuth.clientId)

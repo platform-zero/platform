@@ -125,6 +125,9 @@ internal object GuestIngressWiring {
         val products = fragments.associateBy { it.product }
         val routes = requireNotNull(manifest.integratedReference).modules.flatMap { module ->
             module.privateRoutes.filter { it.process != null }.map { module.id to it }
+        } + auth?.gates.orEmpty().map { gate ->
+            gate.verify(fragments, requireNotNull(auth))
+            gate.owner to gate.route
         }
         val routeNetworks = routes.map { requireNotNull(it.second.network) }.toSet()
         val routeHosts = routes.map { it.second.host }.toSet()
@@ -136,6 +139,8 @@ internal object GuestIngressWiring {
                 owner.copy(exportedInputs = (owner.exportedInputs + ca).distinct()).validate() } }
         val networks = caddy.providerNetworks.toMutableMap()
         val endpoints = caddy.providerProcesses.toMutableMap()
+        val links = linkedSetOf<GuestEndpoint>()
+        if ("identity-web" in networks["keycloak"].orEmpty()) links += GuestEndpoint("keycloak", "keycloak", "identity-web")
         val providers = caddy.providers.toMutableSet()
         val inputs = caddy.inputs.associateBy { it.name }.toMutableMap()
         val mounts = reader.files.associateBy { it.target }.toMutableMap()
@@ -151,6 +156,7 @@ internal object GuestIngressWiring {
             val owner = trustExports[product] ?: products.getValue(product)
             val endpoint = owner.processes.single { it.id == route.process }
             providers += product
+            links += GuestEndpoint(product, endpoint.id, requireNotNull(route.network))
             networks[product] = (networks[product].orEmpty() + requireNotNull(route.network)).distinct()
             endpoints[product] = (endpoints[product].orEmpty() + endpoint.id).distinct()
             route.caInput?.let { addMount(product, CanonicalSharedYamlGraph.caddyUpstreamCa(owner, endpoint, it)) }
@@ -203,33 +209,10 @@ internal object GuestIngressWiring {
                 products.getValue("erpnext").processes.filter { GuestDeskAuth.net in it.networks }.map { it.id } == listOf("backend"))
             listOf(RuntimeNetworkAlias(GuestDeskAuth.net, "auth.datamancy.net"))
         }
-        val forgeIssuer = if (!GuestForgejoAuth.wired(products["forgejo"])) emptyList() else {
-            require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() && "forgejo-web" in routeNetworks)
-            listOf(RuntimeNetworkAlias("forgejo-web", "auth.datamancy.net"))
-        }
-        val grafanaIssuer = if (!GuestGrafanaAuth.wired(products["grafana"])) emptyList() else {
-            require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() && "grafana-web" in routeNetworks)
-            listOf(RuntimeNetworkAlias("grafana-web", "auth.datamancy.net"))
-        }
-        val homeIssuer = if (!GuestHomeAuth.wired(products["homeassistant"])) emptyList() else {
-            require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() && "home-web" in routeNetworks)
-            listOf(RuntimeNetworkAlias("home-web", "auth.datamancy.net"))
-        }
-        val mediaIssuer = if (!GuestMediaAuth.wired(products["jellyfin"])) emptyList() else {
-            require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() && "media-web" in routeNetworks)
-            listOf(RuntimeNetworkAlias("media-web", "auth.datamancy.net"))
-        }
-        val boardIssuer = if (!GuestBoardAuth.wired(products["planka"])) emptyList() else {
-            require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() && "planka-web" in routeNetworks)
-            listOf(RuntimeNetworkAlias("planka-web", "auth.datamancy.net"))
-        }
-        val filesIssuer = if (!GuestFilesAuth.wired(products["seafile"])) emptyList() else {
-            require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() && "seafile-web" in routeNetworks)
-            listOf(RuntimeNetworkAlias("seafile-web", "auth.datamancy.net"))
-        }
-        val socialIssuer = if (!GuestSocialAuth.wired(products["mastodon"])) emptyList() else {
-            require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() && "mastodon-web" in routeNetworks)
-            listOf(RuntimeNetworkAlias("mastodon-web", "auth.datamancy.net"))
+        val webIssuers = guestApplications.realm.selected(products).sortedBy { it.aliasOrder }.mapNotNull { client ->
+            val network = client.webLink ?: return@mapNotNull null
+            require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() && network in routeNetworks)
+            RuntimeNetworkAlias(network, "auth.datamancy.net")
         }
         val hubEgress = if (!GuestHubRoster.oidc(products["jupyterhub"])) emptyList() else {
             require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty() &&
@@ -238,18 +221,20 @@ internal object GuestIngressWiring {
         }
         val transferEgress = if (!GuestTransferAuth.wired(products["qbittorrent"])) emptyList() else {
             require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty())
+            links += GuestEndpoint("qbittorrent", GuestTransferAuth.adapter, GuestTransferAuth.frontNetwork)
             networks["qbittorrent"] = (networks.getValue("qbittorrent") + GuestTransferAuth.frontNetwork).distinct()
             endpoints["qbittorrent"] = (endpoints.getValue("qbittorrent") + GuestTransferAuth.adapter).distinct()
             listOf(RuntimeNetworkAlias(GuestTransferAuth.frontNetwork,"auth.datamancy.net"))
         }
         val groupwareEgress = if (!GuestGroupwareAuth.wired(products["sogo"])) emptyList() else {
             require(auth?.mode == GuestAuthGraph.Mode.sso && issuerAliases.isNotEmpty())
+            links += GuestEndpoint("sogo", GuestGroupwareAuth.adapter, GuestGroupwareAuth.front)
             networks["sogo"] = (networks.getValue("sogo") + GuestGroupwareAuth.front).distinct()
             endpoints["sogo"] = (endpoints.getValue("sogo") + GuestGroupwareAuth.adapter).distinct()
             listOf(RuntimeNetworkAlias(GuestGroupwareAuth.front,"auth.datamancy.net"))
         }
         val privateEgress = (deskEgress + hubEgress + transferEgress + groupwareEgress).map { it.network }
-        val aliases = (issuerAliases + callerAliases + rtcAliases + deskEgress + forgeIssuer + grafanaIssuer + homeIssuer + mediaIssuer + socialIssuer + filesIssuer + boardIssuer + hubEgress + transferEgress + groupwareEgress).map { it.copy(host = guestHost(it.host)) }.distinct()
+        val aliases = (issuerAliases + callerAliases + rtcAliases + deskEgress + webIssuers + hubEgress + transferEgress + groupwareEgress).map { it.copy(host = guestHost(it.host)) }.distinct()
         val readiness = if (issuerAliases.isEmpty()) reader.readiness else {
             require(issuerAliases == listOf(RuntimeNetworkAlias(issuerAlias.network, "auth.datamancy.net")) &&
                 issuerCa in mounts.values && reader.readinessHttpPort == null &&
@@ -260,7 +245,7 @@ internal object GuestIngressWiring {
             issuerReady
         }
         val projected = caddy.copy(providers = providers.toList(), providerNetworks = networks,
-            providerProcesses = endpoints, networks = (caddy.networks + routeNetworks + privateEgress).distinct(),
+            providerProcesses = endpoints, existingEndpoints = links, networks = (caddy.networks + routeNetworks + privateEgress).distinct(),
             inputs = inputs.values.toList(), processes = caddy.processes.map { process ->
                 if (process != reader) process else process.copy(networks = (reader.networks + routeNetworks + privateEgress).distinct(),
                     networkAliases = aliases, files = mounts.values.toList(), readiness = readiness)

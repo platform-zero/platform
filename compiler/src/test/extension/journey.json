@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "entry": "gateway_only",
+  "fixture": "daybook",
+  "script": "web.cjs",
+  "seconds": 180,
+  "clients": {
+    "web": {
+      "behavior": "reopen-entry",
+      "labels": ["app-daybook"],
+      "effects": ["write-entry"],
+      "witnesses": ["fresh-page-readback", "nonoperator-403"]
+    }
+  }
+}

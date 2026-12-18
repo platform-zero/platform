@@ -4,6 +4,18 @@ import java.nio.file.Path
 
 /** Only virtual devices. No host networking, physical devices, discovery, cloud or unrelated home configuration. */
 internal object HomeAssistantRuntime {
+    const val homeProxyIp = "172.30.250.6"
+
+    fun unitRequest(p: RuntimeProcess): GuestUnitRequest? {
+        if (p.id != "homeassistant") return null
+        // The recovery guard must never inherit Core's native restart-on-100 contract.
+        val native = !p.oneShot && p.entrypoint == "/usr/local/bin/python3" &&
+            p.command == listOf("-m", "homeassistant", "--config", "/config")
+        return GuestUnitRequest(
+            proxy = ProxyLink("home-web", "caddy", "172.30.250.0/29", homeProxyIp).takeIf { "home-web" in p.networks },
+            restartStatus = 100.takeIf { native },
+        )
+    }
 
     // Onboarding belongs to the native UI. Do not seed test entities, location or a fixture credential.
     fun guestSiteInputs(): Map<String, String> = canonicalize(configurationInputs(virtualDeviceFixture = false)).mapValues { (key, value) ->
@@ -11,7 +23,7 @@ internal object HomeAssistantRuntime {
             http:
               use_x_forwarded_for: true
               trusted_proxies:
-                - ${RuntimeQuadlets.homeProxyIp}
+                - $homeProxyIp
             input_boolean:
             automation: !include automations.yaml
             mobile_app:

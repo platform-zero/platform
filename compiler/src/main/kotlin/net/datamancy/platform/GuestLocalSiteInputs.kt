@@ -12,15 +12,13 @@ internal object GuestLocalSiteInputs {
         return buildMap {
             for (fragment in fragments) {
                 val outputs = when (Triple(fragment.product, fragment.id, fragment.revision)) {
-                    Triple("homeassistant", "private-homeassistant", 1) -> HomeAssistantRuntime.guestSiteInputs().let { if (GuestHomeAuth.wired(fragment)) GuestHomeAuth.inputs(it, fullStack) else it }
                     Triple("jellyfin", "private-jellyfin", 1) -> JellyfinRuntime.guestSiteInputs().let { if (GuestMediaAuth.wired(fragment)) GuestMediaAuth.inputs(it, fullStack) else it }
                     Triple("donetick", "private-donetick", 3) -> DonetickRuntime.guestSiteInputs(origin(if (direct) "donetick-native" else "donetick"), androidClient = choreRoster && !GuestChoreAuth.wired(fragment)).let { if (GuestChoreAuth.wired(fragment)) GuestChoreAuth.ssoInputs(it, fullStack) else it }
                     Triple("opensearch", "private-opensearch", 2) -> OpenSearchRuntime.guestSiteInputs()
-                    Triple("planka", "planka-postgres", 2) -> planka(fragment, fullStack)
                     Triple("qbittorrent", "private-qbittorrent", 1) -> QbittorrentRuntime.guestSiteInputs(privateDomain).let {
                         if (GuestTransferAuth.wired(fragment)) GuestTransferAuth.inputs(it, fullStack) else it
                     }
-                    else -> emptyMap()
+                    else -> guestApplications.inputs(fragment)?.site?.invoke(fragment, fullStack).orEmpty()
                 }
                 val owned = fragment.inputs.filter { it.owner == fragment.product }.map { it.name }.toSet()
                 for ((name, text) in outputs) {
@@ -31,17 +29,5 @@ internal object GuestLocalSiteInputs {
                 }
             }
         }
-    }
-
-    private fun planka(fragment: GraphFragment, fullStack: Boolean): Map<String, String> {
-        val runtime = RuntimeDatabaseAccess("planka", "postgres", "postgres", "planka", "planka",
-            "planka-runtime.env", "planka-data")
-        val migration = RuntimeDatabaseAccess("planka-init", "postgres", "postgres", "planka", "planka_migrate",
-            "planka-migration.env", "planka-data")
-        require(fragment.install.databaseAccess.size == 2 &&
-            fragment.install.databaseAccess.toSet() == setOf(runtime, migration) &&
-            fragment.restore.databaseAccess == listOf(runtime)) { "Unexpected Planka database access scope" }
-        val base = PlankaRuntime.guestSiteInputs(origin("planka"))
-        return if (GuestBoardAuth.wired(fragment)) GuestBoardAuth.inputs(base, fullStack) else base
     }
 }

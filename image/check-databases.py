@@ -5,18 +5,10 @@ Check the actual packaged units and templates (including alternate rosters),
 not just a compiler plan. This is not a scan of vendor binaries or user files.
 """
 import hashlib
+import json
 from pathlib import Path
 import re
 import sys
-
-
-CLIENTS = {
-    'donetick': 'donetick', 'donetick-actors-init': 'donetick',
-    'grafana': 'grafana', 'hub-controller': 'jupyterhub', 'homeassistant': 'recorder',
-    'guard': 'crowdsec', 'crowdsec-guard-init': 'crowdsec', 'searxng': 'corpus',
-    'mastodon-rss-state-init': 'rss', 'mastodon-rss-account-bootstrap': 'rss',
-    'mastodon-rss-publisher': 'rss',
-}
 
 
 def require(ok, name):
@@ -24,34 +16,50 @@ def require(ok, name):
         raise ValueError('unreviewed database binding: ' + name)
 
 
+def client_policy():
+    # Independently reviewed assembly input. Never infer a grant or SQL pin from a compiled bundle.
+    def unique(pairs):
+        require(len(pairs) == len(dict(pairs)), 'duplicate policy key')
+        return dict(pairs)
+
+    records = json.loads(Path(__file__).with_name('postgres-clients.json').read_bytes(), object_pairs_hook=unique)
+    require(isinstance(records, list) and records, 'empty client policy')
+    clients, sql, formats = {}, {}, {}
+    for record in records:
+        require(set(record) == {'database', 'clients', 'connection', 'bootstrapSha256'}, 'client fields')
+        db = record['database']
+        require(re.fullmatch('[a-z][a-z0-9]{0,30}', db) and db not in sql and db not in ('all', 'admin', 'postgres', 'replication'), db)
+        require(re.fullmatch('[0-9a-f]{64}', record['bootstrapSha256']), db)
+        require(record['connection'] in ('libpq', 'password', 'recorder', 'hub', 'grafana'), db)
+        require(isinstance(record['clients'], list) and record['clients'], db)
+        for name in record['clients']:
+            require(re.fullmatch('[a-z][a-z0-9-]{0,39}', name) and name not in clients and
+                    name not in ('postgres', 'postgres-init') and not name.endswith(('-db-init', '-db-finalize')), db)
+            clients[name] = db
+        sql[db] = record['bootstrapSha256']
+        formats[db] = record['connection']
+    return clients, sql, formats
+
+
+CLIENTS, BOOTSTRAP_SQL, FORMATS = client_policy()
+
+
 def connection(db):
     password = '{{p0:hex:postgres-' + db + '}}'
     ca = '/run/secrets/postgres-ca.pem'
-    if db in ('recorder', 'jupyterhub'):
-        key = 'P0_RECORDER_URL' if db == 'recorder' else 'P0_HUB_DB_URL'
+    if FORMATS[db] in ('recorder', 'hub'):
+        key = 'P0_RECORDER_URL' if FORMATS[db] == 'recorder' else 'P0_HUB_DB_URL'
         return {key: f'postgresql+psycopg2://{db}:{password}@postgres:5432/{db}?sslmode=verify-full&sslrootcert={ca}'}
-    if db in ('rss', 'corpus'):
+    if FORMATS[db] == 'libpq':
         return dict(PGHOST='postgres', PGPORT='5432', PGDATABASE=db, PGUSER=db,
                     PGPASSWORD=password, PGSSLMODE='verify-full', PGSSLROOTCERT=ca)
-    if db == 'grafana':
+    if FORMATS[db] == 'grafana':
         return dict(GF_DATABASE_TYPE='postgres', GF_DATABASE_HOST='postgres:5432', GF_DATABASE_NAME=db,
                     GF_DATABASE_USER=db, GF_DATABASE_PASSWORD=password, GF_DATABASE_SSL_MODE='verify-full',
                     GF_DATABASE_CA_CERT_PATH=ca, GF_DATABASE_MAX_OPEN_CONN='10')
     return dict(P0_DB_PASSWORD=password)
 
 
-# These seven scripts run as the cluster administrator. Verify the actual
-# packaged SQL, including any alternate roster copy, not only the psql flags.
-# Review grants and seed changes against GuestPostgres before changing a pin.
-BOOTSTRAP_SQL = {
-    'corpus': '717c60d4660f02699b9387542c26fe53af63870a97e2ef6d25f47c257671696d',
-    'crowdsec': 'c90c6f6480121173e80bae21f930d86d001b38f5877642952e02f4017585d322',
-    'donetick': '78dcfe16f96f3099bb719a8363d3efbbfa33b059e8cbd614c7248e901bed952f',
-    'grafana': '7a742859135ac994fe47bdf19c2717a54f09d0d638180ad7ba827cb5a772abd8',
-    'jupyterhub': '7dc613144d7cfdfc5f14baa702415b6aed38dbe4fe3f644654e1ba6449ad8ed9',
-    'recorder': 'e167fa1c6c237e2b69c3cf1cd88a46676279cdbaa1e3ab3193d0619ad36c78d5',
-    'rss': 'e3ecfd15901202e87c1a8aaf88305bd490ff06a565cdda13ad56c42590a792cd',
-}
 ADMIN = 'Network=p0v3-vm-net-db-admin.network'
 CA = 'Volume=/var/lib/p0/inputs/postgres-ca.pem:/run/secrets/postgres-ca.pem:ro,rprivate'
 HBA_PREFIX = '''local all postgres trust
@@ -152,6 +160,12 @@ def bootstrap(bundle, db, unit, *, operator=None):
 def check(bundle):
     units = {p.stem.removeprefix('p0v3-vm-'): p.read_text() for p in (bundle/'units').glob('*.container')}
     templates = bundle/'site-templates'
+    for path in bundle.glob('site-*templates/*-db-setup.sql'):
+        db = path.name.removesuffix('-db-setup.sql')
+        require(db in BOOTSTRAP_SQL and db+'-db-init' in units and 'postgres' in units, path.name)
+    for unit in units.values():
+        for db in re.findall(r'^Network=p0v3-vm-net-([a-z0-9-]+)-pg\.network', unit, re.M):
+            require(db in BOOTSTRAP_SQL and db+'-db-init' in units and 'postgres' in units, db)
     operator = None
     if any(bundle.glob('site-operator-*')):
         import runpy
@@ -201,7 +215,7 @@ def check(bundle):
             require([line for line in unit.splitlines() if line.startswith(('Entrypoint=', 'Exec='))] == [
                 'Entrypoint="/usr/local/bin/python3"', 'Exec="-IB" "/run/secrets/recovery-guard.py"'], name)
             require('Volume=/usr/share/p0/release-inputs/homeassistant-recovery-guard.py:/run/secrets/recovery-guard.py:ro,rprivate'
-                    in unit.splitlines(), name)
+                    in unit.splitlines() and [s for s in unit.splitlines() if s.startswith('Restart')] == ['Restart=no'], name)
         for path in [templates/env, *bundle.glob('site-*-templates/'+env)]:
             raw = path.read_text()
             require(re.findall(r'\{\{p0:hex:postgres-([^}]+)\}\}', raw) == [db], env)

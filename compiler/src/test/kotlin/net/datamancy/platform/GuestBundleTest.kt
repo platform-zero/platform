@@ -12,14 +12,14 @@ import kotlinx.serialization.json.*
 
 /** Exercise the production entry point, not just the renderer. The OCI records are test-only. */
 class GuestBundleTest {
-    private val inspector = Path.of("compiler/src/test/fixture-oci.py").toAbsolutePath().toString()
+    internal val inspector = Path.of("compiler/src/test/fixture-oci.py").toAbsolutePath().toString()
 
-    private fun fixtures(dir: Path) {
+    internal fun fixtures(dir: Path, extraArtifacts: Set<String> = emptySet()) {
         val full = Json.parseToJsonElement(Path.of("release/p0-canonical-full.json").readText()).jsonObject
         val roots = full.getValue("fragments").jsonArray.map { it.jsonPrimitive.content } + "v3/caddy/r1"
         val artifacts = roots.flatMap { ref ->
             GraphFragment.lint(Path.of("graph/resources/fragments/$ref/fragment.yaml").readBytes()).artifacts
-        }.toSortedSet()
+        }.toSortedSet() + extraArtifacts
         val child = ProcessBuilder(inspector, "create", dir.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         child.outputStream.bufferedWriter().use { it.write(artifacts.joinToString("\n")) }
         assertEquals(0, child.waitFor())

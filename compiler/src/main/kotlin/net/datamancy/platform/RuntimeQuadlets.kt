@@ -5,7 +5,6 @@ internal data class GuestQuadlets(val files: Map<String, String>, val services: 
 
 internal object RuntimeQuadlets {
     // Guest-only: HA validates the immediate forwarding peer by IP, not DNS.
-    const val homeProxyIp = "172.30.250.6"
     fun unit(spec: GuestDeployment, process: RuntimeProcess) = "p0v3-${spec.name}-${process.id}"
     /** Quadlet -> generated systemd ExecStart: retain literal application dollars/specifiers. */
     private fun word(value: String): String {
@@ -15,56 +14,31 @@ internal object RuntimeQuadlets {
     }
 
     /** Guests use normal Quadlet lifecycle and a site-initialized rootful Podman store. */
-    fun renderGuest(spec: GuestDeployment, releaseInputs: Set<String> = emptySet()): GuestQuadlets {
+    fun renderGuest(plan: GuestUnitPlan, releaseInputs: Set<String> = emptySet()): GuestQuadlets {
         fun inputPath(file: String) = if (file in releaseInputs) "/usr/share/p0/release-inputs/$file" else "/var/lib/p0/inputs/$file"
-        require(spec.name == "vm")
-        require(spec.unmountedRecoveryVolumes.isEmpty() && spec.volumes.all { it.mappedOwners.isEmpty() }) {
-            "Guest does not support unmounted recovery volumes or explicit owner mappings"
-        }
-        GuestValidation.validateGuest(spec)
-        val rssEnrollment = "mastodon-rss-account-bootstrap"
-        if (spec.processes.any { it.id == rssEnrollment }) {
-            val enroll = spec.processes.single { it.id == rssEnrollment }
-            val issuer = spec.processes.single { it.id == "mastodon-rss-feature" }
-            require(enroll.oneShot && enroll.userId == 10000 && enroll.groupId == 10000 &&
-                "mastodon-rss-tokens.json" in enroll.files.map { it.file } &&
-                enroll.dependencies.containsAll(listOf(issuer.id, "social")) && issuer.oneShot && issuer.userId == 991 &&
-                issuer.groupId == 991 && RuntimeMount("mastodon-bootstrap", "/bootstrap") in issuer.volumes) {
-                "Unexpected native RSS token handoff endpoints"
-            }
-        }
-        val dependencies = spec.processes.associate { p ->
-            p.id to (p.dependencies + spec.databaseAccess.filter { it.consumer == p.id }.map { it.provider }).distinct()
-        }
-        val order = DependencyOrder.resolve(dependencies)
-        val sharedCache = "valkey" in dependencies["auth-gateway"].orEmpty()
+        val spec = plan.spec
+        val policy = plan.policy
+        val dependencies = plan.dependencies
+        val order = plan.order
+        val first = plan.firstDaemon
         val initializers = sortedMapOf<String, String>()
         val files = sortedMapOf<String, String>()
         fun network(id: String) = "p0v3-${spec.name}-net-$id"
-        val homeProxy = spec.processes.any { it.id == "homeassistant" && "home-web" in it.networks }
-        if (homeProxy) require(spec.processes.filter { "home-web" in it.networks }.map { it.id }.toSet() == setOf("caddy", "homeassistant"))
         for (id in spec.networks) {
             files["${network(id)}.network"] = "[Network]\nNetworkName=${network(id)}\nInternal=true\n" +
-                if (id == "home-web" && homeProxy) "Subnet=172.30.250.0/29\n" else ""
+                policy.subnet(id)?.let { "Subnet=$it\n" }.orEmpty()
         }
         for (p in spec.processes) {
             val unit = unit(spec, p)
             val inputs = (listOfNotNull(p.environmentFile) + p.files.map { it.file }).distinct().sorted()
-            // HA Core exits with its documented RESTART_EXIT_CODE on an explicit
-            // native restart. Do not treat an ordinary crash, OOM or restore
-            // guard exit as a restart request, or rerun its initializer.
-            val homeRestart = !p.oneShot && p.id == "homeassistant" && p.entrypoint == "/usr/local/bin/python3" &&
-                p.command == listOf("-m", "homeassistant", "--config", "/config")
+            val restartStatus = policy.restartStatus(p.id)
             val source = buildString {
                 append("[Unit]\nDescription=Platform Zero owned process ${spec.name}/${p.id}\n")
-                if (homeRestart) append("StartLimitIntervalSec=30min\nStartLimitBurst=3\n")
-                // On the shared-cache guest, let the real Valkey health probe finish before
+                if (restartStatus != null) append("StartLimitIntervalSec=30min\nStartLimitBurst=3\n")
+                // Let the selected root daemon's health probe finish before
                 // Quadlet starts creating unrelated networks in the same local Podman store.
                 // Before is order-only: no new pulls, required services or failure propagation.
-                if (p.id == "valkey" && sharedCache) {
-                    require(!p.oneShot && dependencies.getValue(p.id).isEmpty()) {
-                        "Shared Valkey must be a root daemon to order unrelated network jobs"
-                    }
+                if (p.id == first) {
                     for (id in (spec.networks - p.networks.toSet()).sorted()) {
                         append("Before=${network(id)}-network.service\n")
                     }
@@ -74,21 +48,17 @@ internal object RuntimeQuadlets {
                     append("Requires=$service\nAfter=$service\n")
                 }
                 for (file in inputs) if (!p.oneShot || file in releaseInputs) append("AssertPathExists=${inputPath(file)}\n")
-                // The custom AppArmor profile belongs to the legacy host installation.
                 // Keep the guest engine's default profile and lifecycle.
                 container(spec, p, unit, p.imageId, globals = emptyList(),
                     networkName = { "${network(it)}.network" }, envPath = ::inputPath,
                     fileMount = { "Volume=${inputPath(it.file)}:${it.target}:ro,rprivate" },
                     volumeMount = { "Volume=/var/lib/p0/volumes/${it.volume}:${it.target}:rw,rprivate" },
                     args = processArgs(p), scopedAliases = guestNetworkAliases(p),
-                    networkIps = if (homeProxy && p.id == "caddy") mapOf("home-web" to homeProxyIp) else emptyMap(),
-                    interfaceNames = if (p.id == "livekit" && p.entrypoint == "/livekit-server") {
-                        require("qualification-web" in p.networks)
-                        mapOf("qualification-web" to "rtcice0")
-                    } else emptyMap())
-                service(if (p.id == rssEnrollment) "ExecStartPre=/usr/libexec/p0/rss-token-handoff\n"
+                    networkIps = policy.addresses(p.id), interfaceNames = policy.interfaces(p.id))
+                val handoff = plan.handoffs[p.id]
+                service(if (handoff != null) "ExecStartPre=${handoff.executable}\n"
                     else if (p.oneShot) "" else buildString {
-                    if (homeRestart) append("RestartForceExitStatus=100\nRestartSec=3s\n")
+                    if (restartStatus != null) append("RestartForceExitStatus=$restartStatus\nRestartSec=3s\n")
                     val check = p.readinessHttpPort?.let { listOf("http", "$it", p.readinessHttpPath) }
                         ?: (listOf("exec") + p.readiness)
                     append("ExecStartPost=/usr/libexec/p0/guest-ready $unit ")
@@ -112,16 +82,16 @@ internal object RuntimeQuadlets {
         // networks together, before a single native probe finishes. Pace *start jobs*, not
         // live services. Four order-only chains cap this fan-out while the whole graph is
         // queued. There are no new pull-ins, success requirements, or locks held by daemons.
-        if (sharedCache && spec.networks.size >= 32) {
-            val cacheNetworks = spec.processes.single { it.id == "valkey" }.networks.toSet()
+        if (first != null && spec.networks.size >= 32) {
+            val firstNetworks = spec.processes.single { it.id == first }.networks.toSet()
             fun netJob(id: String) = "${network(id)}.network" to "${network(id)}-network.service"
             fun processJob(id: String) = "p0v3-vm-$id.container" to "p0v3-vm-$id.service"
-            val jobs = cacheNetworks.sorted().map(::netJob) + listOf(processJob("valkey")) +
-                (spec.networks - cacheNetworks).sorted().map(::netJob) + order.filterNot { it == "valkey" }.map(::processJob)
+            val jobs = firstNetworks.sorted().map(::netJob) + listOf(processJob(first)) +
+                (spec.networks - firstNetworks).sorted().map(::netJob) + order.filterNot { it == first }.map(::processJob)
             require(jobs.size == files.size && jobs.map { it.first }.toSet() == files.keys &&
                 jobs.map { it.second }.distinct().size == jobs.size)
             // Every original network/Requires edge points forward, including the special
-            // Valkey-before-foreign-networks edges. Keep the pure scheduling section out
+            // root-before-foreign-networks edges. Keep the pure scheduling section out
             // of initializer identities: no command, input, fence or effect has changed.
             val width = 4
             for (i in width until jobs.size) {

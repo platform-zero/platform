@@ -4,6 +4,11 @@ import kotlinx.serialization.json.*
 
 /** Only the immutable fresh-site HUB policy selects these alternate templates. */
 internal object GuestHubRoster {
+    val database = GuestDatabaseRequest("jupyterhub", setOf("hub-controller")) { _ ->
+        add("jupyterhub-hub.env", JupyterHubRuntime.controllerEnvironment().trimEnd('\n') + "\nP0_HUB_DB_URL=$url\n")
+        replace("jupyterhub-hub-config.py", "'sqlite:////state/hub.sqlite'", "os.environ.pop('P0_HUB_DB_URL')")
+    }
+
     const val clientId = "notebooks-hub"
     private const val ca = "identity-ca.pem"
     const val issuerNetwork = "hub-issuer"

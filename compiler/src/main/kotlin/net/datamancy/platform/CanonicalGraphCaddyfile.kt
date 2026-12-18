@@ -6,7 +6,7 @@ internal object CanonicalGraphCaddyfile {
 
     /** Dashboard metadata only. This neither adapts Caddy nor authorizes any route. */
     fun guestBrowserRoutes(fragments: List<GraphFragment>): List<SiteRouteOwner> {
-        val attachments = CanonicalGuestCompiler.validateClosure(fragments)
+        val attachments = GuestNetworks.validateClosure(fragments)
         // Use the actual integrated route declarations, not the host's pending-candidate admission path.
         val manifest = requireNotNull(javaClass.getResourceAsStream("/fragments/v3/canonical/r10/manifest.yaml")).use {
             FragmentYaml.decode(it.readAllBytes(), CanonicalSharedManifest.serializer()) }

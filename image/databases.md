@@ -4,6 +4,8 @@ Build an empty site with the matching compiler, application archives and guest s
 
 ## Shared state
 
+The independent assembly policy in [`postgres-clients.json`](postgres-clients.json) pins the client process IDs, connection format and exact administrator SQL for each compiler-provisioned role. Review the generated grants separately before approving a new pin. Do not generate this file from a bundle. Unknown `-pg` networks and `-db-setup.sql` inputs are rejected.
+
 The Debian projection in [`GuestPostgres.kt`](../compiler/src/main/kotlin/net/datamancy/platform/GuestPostgres.kt) uses the existing PostgreSQL 17 service on `P0SITE`. Each row has its own database, login, per-site secret and private `<database>-pg` network. PostgreSQL accepts the selected database/user pairs over TLS with SCRAM and rejects cleartext. Clients check the server name `postgres` and the site CA. The separate, one-shot `*-db-init` jobs use `db-admin` for schema provisioning. Never give the application the admin input or attach it to that network. The application migration roles can create objects in their own `public` schema, not create roles or databases.
 
 | Component | Database | Boundary |

@@ -14,6 +14,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CanonicalGuestClosureTest {
+    private fun RuntimeQuadlets.renderGuest(spec: GuestDeployment): GuestQuadlets {
+        val requests = spec.processes.mapNotNull { p ->
+            (HomeAssistantRuntime.unitRequest(p) ?: GuestRtcAuth.unitRequest(p))?.let { p.id to it }
+        }
+        return renderGuest(GuestUnitPlan(spec, requests.toMap()))
+    }
+
     private fun fragments(): List<GraphFragment> {
         val release = Json.parseToJsonElement(Files.readString(Path.of("release/p0-canonical-full.json")))
         return release.jsonObject.getValue("fragments").jsonArray.map { ref ->
@@ -27,7 +34,7 @@ class CanonicalGuestClosureTest {
         val kopia = all.single { it.product == "kopia" }
         assertEquals("kopia-repository", kopia.volumes.single().id)
         val boot = all - kopia
-        val attachment = CanonicalGuestCompiler.validateClosure(boot)
+        val attachment = GuestNetworks.validateClosure(boot)
         assertContains(attachment.getValue("seafile-files"), "office-data")
         assertContains(attachment.getValue("caddy"), "wikijs-web")
         assertFalse(attachment.values.any { "portal-web" in it })
@@ -48,7 +55,7 @@ class CanonicalGuestClosureTest {
     @Test fun `disposable MAS peer attaches only the two original daemons`() {
         val boot = fragments().filterNot { it.product == "kopia" }
         fun effectiveNetworks(graph: List<GraphFragment>): Map<String, Set<String>> {
-            val inherited = CanonicalGuestCompiler.validateClosure(graph)
+            val inherited = GuestNetworks.validateClosure(graph)
             return graph.flatMap { it.processes }.associate { p ->
                 p.id to (p.networks + inherited[p.id].orEmpty()).toSet()
             }
@@ -215,11 +222,11 @@ class CanonicalGuestClosureTest {
         val boot = fragments().filterNot { it.product == "kopia" }
         val wiki = boot.single { it.product == "wikijs" }
         val networkError = assertFailsWith<IllegalArgumentException> {
-            CanonicalGuestCompiler.validateClosure(boot - wiki + wiki.copy(networks = wiki.networks + "metrics-private"))
+            GuestNetworks.validateClosure(boot - wiki + wiki.copy(networks = wiki.networks + "metrics-private"))
         }
         assertContains(networkError.message.orEmpty(), "Undeclared peer of shared network metrics-private")
         val endpointError = assertFailsWith<IllegalArgumentException> {
-            CanonicalGuestCompiler.validateClosure(boot - wiki + wiki.copy(providerProcesses =
+            GuestNetworks.validateClosure(boot - wiki + wiki.copy(providerProcesses =
                 wiki.providerProcesses + ("keycloak" to listOf("social"))))
         }
         assertContains(endpointError.message.orEmpty(), "process IDs not supplied by keycloak")

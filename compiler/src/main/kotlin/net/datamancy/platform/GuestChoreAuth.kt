@@ -4,6 +4,10 @@ import kotlinx.serialization.json.*
 
 /** DoneTick's generated SSO entry retains the group gate and independently creates a native app session. */
 internal object GuestChoreAuth {
+    val database = GuestDatabaseRequest("donetick", setOf("donetick-actors-init", "donetick"), bootstrapTemplates = setOf("donetick-actor-enroll.env")) { _ ->
+        for (env in listOf("donetick-runtime.env", "donetick-actor-enroll.env")) append(env, "P0_DB_PASSWORD=$password\n")
+    }
+
     const val origin = "https://donetick.${GuestIdentitySiteInputs.ZONE}"
     private const val ca = "identity-ca.pem"
     private const val slot = "{{p0:hex:oidc-donetick}}"

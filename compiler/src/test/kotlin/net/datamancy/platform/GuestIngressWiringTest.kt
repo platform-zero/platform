@@ -29,7 +29,7 @@ class GuestIngressWiringTest {
         val routes = GuestIngressWiring.selectedManifest(graph)!!.integratedReference!!.modules.flatMap { module ->
             module.privateRoutes.map { module.id to it }
         }
-        val attached = CanonicalGuestCompiler.validateClosure(graph.filterNot { it.product == "kopia" })
+        val attached = GuestNetworks.validateClosure(graph.filterNot { it.product == "kopia" })
         val native = routes.filter { it.second.process != null }
         assertTrue(native.size >= 32)
         assertTrue(native.none { it.first in setOf("alertmanager", "ntfy", "alloy", "loki") })
@@ -98,7 +98,7 @@ class GuestIngressWiringTest {
         val source = sources().values.toList()
         val partial = source.filter { it.product in setOf("postgres", "keycloak", "opensearch", "caddy") }
         val projected = GuestIngressWiring.project(partial)
-        CanonicalGuestCompiler.validateClosure(projected)
+        GuestNetworks.validateClosure(projected)
         val caddy = projected.single { it.product == "caddy" }.processes.single()
         assertEquals(setOf("ingress-control", "identity-web", "opensearch-web"), caddy.networks.toSet())
         assertEquals(listOf(RuntimeNetworkAlias("identity-web", "auth.p0.home.arpa")), caddy.networkAliases)
