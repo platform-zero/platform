@@ -76,6 +76,28 @@ class Admission(unittest.TestCase):
         with self.assertRaises(ValueError):
             accounts.validate([row,other | {'uid':row['uid']}])
 
+    def test_signing_requires_private_service_credential(self):
+        import os
+        from unittest.mock import patch
+        from enroll import signing_credential
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(PermissionError):
+                signing_credential()
+            os.environ['CREDENTIALS_DIRECTORY'] = td
+            source = Path(td)/'disposable_ca'
+            source.touch(mode=0o400)
+            key = Path(td)/'workplace-ssh-ca'
+            with self.assertRaises(PermissionError):
+                signing_credential()
+            key.symlink_to(source)
+            with self.assertRaises(PermissionError):
+                signing_credential()
+            source.replace(key)
+            self.assertEqual(signing_credential(), key)
+            key.chmod(0o644)
+            with self.assertRaises(PermissionError):
+                signing_credential()
+
     def test_ssh_certificate(self):
         issuer, subject, expiry = self.auth()
         row, _ = admission.allocate([],issuer,subject)

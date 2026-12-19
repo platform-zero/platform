@@ -1,0 +1,142 @@
+{
+  "qualification/journey_core/browser-contracts.cjs": [
+    "ERP requires the exact original Customer including owner",
+    "Files read selects exact bytes through the native menu (shared by Office)",
+    "Forgejo matches one comment and its linked author on the same issue",
+    "Grafana matches rendered panel, Prometheus result and persisted dashboard version",
+    "Home Assistant accepts only the issuer prompt, after automatic or explicit selection in the original context",
+    "Keycloak session checks respect a realm-scoped cookie, not the hostname root",
+    "PLANKA requires the saved destination, not only the visible card",
+    "Prometheus and exporter compare displayed matrix samples to the wire observation",
+    "SearXNG reads matches and zero results without following hits",
+    "Wiki reads the exact slug and both authors, refuses other paths",
+    "review exports one viewport only on the selected app, not a login or a paired Android browser"
+  ],
+  "qualification/journey_core/test-core.cjs": [
+    "a returning owner cannot resubmit a rejected password or OTP",
+    "both endpoint adapters use exact reviewed labels and an alternate test zone",
+    "fixture roles are scoped, and different capabilities do not share mail identities",
+    "issuer forms cannot repeat on stale documents or after an uncertain click",
+    "ordinary hairpin uses system resolution only with the explicit disposable domain route",
+    "returning login has no initial credential, consent, verification or setup fallback",
+    "reviewed endpoint bindings retain direct-only entry, parent access and no DNS fallback",
+    "shared Files/Office byte witness is repeatable, checks the exact file and always discards the download"
+  ],
+  "qualification/journey_core/test-mas.cjs": [
+    "a unique S256 navigation and matching state are mandatory on each MAS return"
+  ],
+  "qualification/journey_poc/test-pilot.cjs": [
+    "SSO task requires BOTH original app storage and gateway, never a refresh cookie or a second login",
+    "a read needs a same-site handle, issued state and an independent expectation before opening a context",
+    "edge callback binds actual Set-Cookie and browser state without retaining a value",
+    "expired edge grant blocks before client construction and cannot be replayed",
+    "only the canary, not another task or a write; public and native use the same resource contract",
+    "plan rejects unsupported routes and live effects before client construction",
+    "query form POST is read-only only for the fixed range/series; reject other PromQL and jobs",
+    "reader has no setup method; success permits one repeat and failure consumes the handle",
+    "refuse a redirect or session mutation before following a second hop",
+    "returning contexts do not retain issuer origin storage or host cookies",
+    "sample read matches both the visible table and the original window",
+    "task read fails on a different ID, assignee or due date even when the title is right"
+  ],
+  "qualification/journeys/donetick/test-denial.cjs": [
+    "no login probe without the gateway, after native sign-in, or on a replaced document",
+    "one empty login request requires the pinned native denial, not an edge status"
+  ],
+  "qualification/journeys/element/test-reply.cjs": [
+    "one decrypted phone reply must match the sole observed encrypted event ID",
+    "only a decrypted reply to this proposal in the same room counts"
+  ],
+  "qualification/journeys/firefly-iii/test-ledger.cjs": [
+    "an importer success message cannot mask an ambiguous start or failed poll",
+    "an incomplete or mismatched returning enrollment fails before any navigation",
+    "one expense submission only with intact fields, including on ambiguous failure"
+  ],
+  "qualification/journeys/livekit/test-caller.cjs": [
+    "a delayed widget or lost admission never repeats the call controls",
+    "an ambiguous sign-in cannot be replayed to create a key",
+    "only the new dedicated call member commissions the first browser device once",
+    "opening the video menu and choosing Element Call are distinct, non-repeatable actions",
+    "wrong subject and previous enrollment cannot authorize a new key"
+  ],
+  "qualification/journeys/openbao/test-openbao.cjs": [
+    "agent: explicit memberships, real CAS numbers and redacted outcomes",
+    "cli: explicit memberships, real CAS numbers and redacted outcomes",
+    "cold readback fails before login on drift, accepts no operator and never mutates",
+    "membership changes require the exact next transition and stop on lost acknowledgement",
+    "native grants, role bindings and discovery match the principal v2 references",
+    "no custody substitution, duplicate principals, operator, restore or unrelated credentials",
+    "one exact same-frame UI permit, PUT on edit, poisoned on ambiguous response",
+    "owner requests require original mount, no implicit grant, no machine on human selection",
+    "real RS256 workload verification and negative-client/role controls precede login",
+    "stop without retry: accessor",
+    "stop without retry: alias",
+    "stop without retry: cache-only",
+    "stop without retry: direct",
+    "stop without retry: expiry",
+    "stop without retry: group-lost",
+    "stop without retry: lost",
+    "stop without retry: operator",
+    "stop without retry: parent",
+    "stop without retry: redirect",
+    "stop without retry: revocation",
+    "stop without retry: v1",
+    "stop without retry: wrong-denial",
+    "strict PKCE, client, issuer, state and callback; CLI reads the private stderr pipe",
+    "the runner blocks missing custody without opening evidence or leaking arguments",
+    "web: explicit memberships, real CAS numbers and redacted outcomes"
+  ],
+  "qualification/journeys/seafile/test-phone-state.cjs": [
+    "independent browser waits out the phone code, then submits once",
+    "missing, incomplete, public, linked or mismatched handoffs do not authorize a return"
+  ],
+  "scripts/huly-bootstrap-unit.cjs": [
+    "ambiguous or rejected signup is never retried",
+    "invalid input causes no spawn or network operation",
+    "loopback preload rejects unexpected native listen forms before binding",
+    "maintenance timers remain scheduled but do not keep closed native services alive",
+    "read-only native migration barrier precedes exactly three signup writes and clean close",
+    "schema refusal and bounded body failure cause no signup writes",
+    "search bootstrap scopes native role, rotates bootstrap and checks native authorization denials",
+    "search fails before effects for invalid custody and never retries ambiguous or rejected operations",
+    "unsuccessful child shutdown cannot produce a successful initializer"
+  ],
+  "scripts/huly-kvs-unit.cjs": [
+    "Kafka TLS authentication failure destroys both endpoints without fallback or replay",
+    "Kafka certificate path refuses symlink and group-writable private key inputs",
+    "generation-local Kafka bridge never forwards native bytes before verified Redpanda mTLS",
+    "local close and remote failure retire both endpoints exactly once",
+    "native tracing DSNs and split secrets never enter diagnostics; overlong lines stay bounded",
+    "no native bytes forwarded before PostgreSQL SSL negotiation and verified TLS",
+    "plaintext fallback, invalid negotiation, failed TLS and handshake timeout never forward or retry",
+    "unencrypted native DSN is accepted exclusively on fixed loopback namespace"
+  ],
+  "scripts/huly-supervisor-unit.cjs": [
+    "forced termination cannot be normalized to success",
+    "invalid DSN fails before bind or process creation",
+    "runtime listener errors remain failures and child diagnostics are sanitized",
+    "supervisor starts only fixed loopback bridge and handles ordinary native shutdown",
+    "unexpected zero exit and spawn errors are failures, not healthy termination"
+  ],
+  "workplace/tests/test-completion.cjs": [
+    "owner history binds the record and preserves database timestamp precision"
+  ],
+  "workplace/tests/test-lane-review.cjs": [
+    "reference check, attributed comment, encrypted thread protocol and removal",
+    "reused names and matching HEAD do not authorize a new repository or issue",
+    "unconfirmed comment never generates a reply or a repeated write",
+    "wrong head or reused identity prevents notification"
+  ],
+  "workplace/tests/test-oauth-return.cjs": [
+    "the one-shot local receiver rejects ambiguous and wrong-authority returns"
+  ],
+  "workplace/tests/test-pi.mjs": [
+    "every Pi operation parses with the real p0 CLI; no caller credentials or routing",
+    "one invocation, no shell or fallback, sanitized errors and bounded responses"
+  ],
+  "workplace/tests/test-research.cjs": [
+    "independent article and file witnesses precede board and message",
+    "only witnessed URLs; no result instructions, fragments or duplicate paths",
+    "uncertain upload prevents completion and replay"
+  ]
+}

@@ -1,0 +1,10 @@
+#!/usr/bin/env -S python3 -IB
+"""Repository checks. Do not import tests into the controller process."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "checks"))
+from runner import main
+
+raise SystemExit(main())

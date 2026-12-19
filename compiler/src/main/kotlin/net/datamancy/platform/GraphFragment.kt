@@ -321,7 +321,7 @@ internal class PackagedGraphFragment private constructor(
                 val manifestR7 = resource("/fragments/v3/canonical/r7/manifest.yaml")
                 val parentManifest = if (manifestPath == "canonical/r9/manifest.yaml") {
                     require(ReleaseLocks.sha256(resource("/fragments/v3/canonical/r8/index.yaml")) ==
-                        "1b5412a884ba3fa39e808265982f2a6fe24379ae30ab9a31803097b21690a383")
+                        "7c43073ad551d21f7f20913e68195692d810d805cfb1cd04dd2298f44d76b1a3")
                     resource("/fragments/v3/canonical/r8/manifest.yaml")
                 } else manifestR7
                 require(ReleaseLocks.sha256(archive) == "8b490d8b6b525e0bd59363ea197f11dc17ca5654308bb9ce4d8050351dd15345" &&

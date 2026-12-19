@@ -93,7 +93,7 @@ def launch(component, image, pin, out):
         # Nothing from a site or a previous trial is exposed in the namespace.
         for part in ('image/ovmf_test.py', 'image/virtio_mem.py', 'image/cold-site.py',
                      'qualification/journey_core/disposable_vm.py', 'qualification/full_stack/elastic_memory.py',
-                     'qualification/full_stack/elastic_guest.py', 'qualification/integrity/component_guest.sh',
+                     'image/guest/memory.py', 'qualification/integrity/component_guest.sh',
                      'qualification/integrity/component_vm.py', 'qualification/integrity/guest_trial.py',
                      'qualification/integrity/generation.py', 'qualification/integrity/sqlite_audit.py',
                      'qualification/integrity/rehearse.py'):

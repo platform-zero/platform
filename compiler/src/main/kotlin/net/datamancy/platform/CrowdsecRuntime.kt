@@ -3,7 +3,7 @@ package net.datamancy.platform
 /** Isolated native detection fixture. No host logs, CAPI sharing, firewall or public-route enforcement. */
 internal object CrowdsecRuntime {
 
-    /** Configuration only; the native one-shot owns the machine and bouncer enrollment results. */
+    /** Configuration only; the native one-shot enrolls the local agent, never a bouncer. */
     fun canonicalConfigurationInputs(): Map<String, String> = configurationInputs().mapKeys { (key, _) -> "crowdsec-$key" }
 
     private fun configurationInputs(): Map<String, String> = mapOf(

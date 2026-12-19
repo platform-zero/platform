@@ -13,11 +13,8 @@ export LC_ALL=C TZ=UTC
 umask 022
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 python3 -IB "$here/check-databases.py" "$bundle"
+python3 -IB "$here/check-payload.py" "$bundle"
 mapfile -t services < "$bundle/services.list"
-for service in "${services[@]}"; do
-    [[ $service =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.service$ ]] || { echo 'invalid service name in bundle' >&2; exit 2; }
-    test -f "$bundle/units/${service%.service}.container"
-done
 shopt -s nullglob
 operator=("$bundle"/site-operator-*)
 if (( ${#operator[@]} )); then
@@ -82,17 +79,27 @@ while IFS=$'\t' read -r name _owner _purpose _consumers source; do
     case ${source:-site} in
         site|site-pki) continue ;;
         release) dir=release-inputs ;;
-        fresh-env|site-render) dir=site-templates ;;
+        site-render)
+            # The complete admitted operator projection was installed above.
+            if (( ${#operator[@]} )); then continue; fi
+            dir=site-templates ;;
+        fresh-env) dir=site-templates ;;
         *) echo "unknown input source: $source" >&2; exit 2 ;;
     esac
     [[ $name =~ ^[a-z][a-z0-9.-]{0,79}$ ]] || { echo 'invalid release input name' >&2; exit 2; }
     [[ -f $bundle/$dir/$name && ! -L $bundle/$dir/$name ]] || { echo "missing $dir/$name" >&2; exit 2; }
     install -D -m 0444 -- "$bundle/$dir/$name" "$root/usr/share/p0/$dir/$name"
 done < "$bundle/inputs.tsv"
+if grep -Fxq grafana-history-handoff "$bundle/site-policy.list"; then
+    [[ -d $bundle/site-grafana-templates && ${#operator[@]} == 0 ]] || { echo 'missing or incompatible Grafana handoff' >&2; exit 2; }
+elif [[ -e $bundle/site-grafana-templates || -L $bundle/site-grafana-templates ]]; then
+    echo 'undeclared Grafana handoff' >&2; exit 2
+fi
 if grep -Fxq full-stack-sso-roster "$bundle/site-policy.list"; then
     [[ -d $bundle/site-full-sso-templates && ! -L $bundle/site-full-sso-templates ]] || { echo 'missing compiled full-stack roster' >&2; exit 2; }
 fi
 for alternate in site-mail-templates site-openbao-templates site-workplace-templates site-lane-review-templates site-full-sso-templates site-wiki-templates site-seafile-templates site-seafile-native-templates site-seafile-oidc-templates site-ntfy-templates site-search-templates site-finance-templates site-finance-native-templates site-chore-templates site-chore-native-templates site-alertmanager-templates site-forgejo-templates site-forgejo-sso-templates site-home-sso-templates site-media-sso-templates site-social-sso-templates site-board-sso-templates site-sogo-sso-templates site-sogo-templates site-localmail-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates site-grafana-sso-templates site-erp-templates site-erp-native-templates site-transfer-sso-templates; do
+    if (( ${#operator[@]} )); then break; fi
     [[ -d $bundle/$alternate ]] || continue
     [[ ! -L $bundle/$alternate ]]
     names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
@@ -243,6 +250,9 @@ for service in "${site_services[@]}"; do
     printf '[Unit]\nRequires=p0-site-prepare.service\nAfter=p0-site-prepare.service\n' > "$system/$service.d/10-site.conf"
 done
 
+if (( ${#operator[@]} )); then
+    python3 -IB "$root/usr/libexec/p0/check-operator-profile" --installed "$root/usr/share/p0"
+fi
 kernels=("$root/boot/"vmlinuz-*)
 kernel=${kernels[0]##*/vmlinuz-}
 install -m 0644 "${kernels[0]}" "$live/vmlinuz"

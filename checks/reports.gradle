@@ -1,0 +1,7 @@
+// Never count results left by an earlier or concurrent invocation.
+allprojects {
+    tasks.withType(Test).configureEach {
+        reports.junitXml.outputLocation.set(new File(System.getenv('CHECK_XML'), project.name))
+        outputs.upToDateWhen { false }
+    }
+}

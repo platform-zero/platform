@@ -32,6 +32,7 @@ def validate_elastic(parser, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
+    parser.add_argument('--fixture-archive', type=Path, help='external FULLSSO13 qualification.tar pinned by the operator root')
     parser.add_argument('scratch', type=Path, help='existing private operator-owned scratch directory')
     parser.add_argument('apk_dir', type=Path, nargs='?', help='required for journey qualification')
     parser.add_argument('--targeted-diagnostic', action='store_true', help='one disposable site, diagnostic output only')
@@ -119,12 +120,14 @@ def main():
     files = args.files_actors or social
     disjoint = args.case_actors or files
     if disjoint and args.legacy_boot: parser.error('incompatible profiles')
+    if args.fixture_archive is not None and not args.media_actors:
+        parser.error('external qualification archive requires --media-actors')
     if args.rtc: verify_private_lan()
     if args.boot_only:
         image=args.image.resolve(strict=True)
         print('Boot supervision only; verifying pinned image before launch.', flush=True)
         if sha256(image)!=args.sha256: parser.error('image does not match the required SHA-256')
-        with fresh(image,1,scratch,{},rtc=args.rtc,legacy_boot=args.legacy_boot,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=args.media_actors,elastic_base_gib=args.elastic_base_gib):
+        with fresh(image,1,scratch,{},fixture_archive=args.fixture_archive,rtc=args.rtc,legacy_boot=args.legacy_boot,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=args.media_actors,elastic_base_gib=args.elastic_base_gib):
             print('Guest ready; no journeys scheduled.', flush=True)
         return True
     planned=suites(terminal)
@@ -147,7 +150,7 @@ def main():
             from domain_gateway import gateway
         addresses=tuple(args.public_domain)
         def publication(port,leaf): return gateway(*addresses,port,leaf,scratch)
-    boot = partial(fresh,scratch=scratch,suites=planned,rtc=args.rtc,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=args.media_actors,domain=publication is not None or args.private_crl is not None,gateway=publication,crl=args.private_crl or args.public_crl,elastic_base_gib=args.elastic_base_gib,
+    boot = partial(fresh,scratch=scratch,suites=planned,fixture_archive=args.fixture_archive,rtc=args.rtc,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=args.media_actors,domain=publication is not None or args.private_crl is not None,gateway=publication,crl=args.private_crl or args.public_crl,elastic_base_gib=args.elastic_base_gib,
                    private_pin=args.sha256 if args.private_crl else None)
     dispatch = partial(action,scratch=scratch,apk_dir=apk_dir)
     if args.targeted_diagnostic:

@@ -48,6 +48,27 @@ def read_object(pairs):
 
 
 def check_bundle(bundle):
+    profile = check_projection(bundle)
+    # Compare against the pinned original issuer on the build host. The
+    # installed checker pins every projected byte independently, below.
+    realm = json.loads(bytes_at(profile/'identity-realm.json'), object_pairs_hook=read_object)
+    owner, = realm['users']
+    original=bundle/'site-full-sso-templates'
+    require(original.is_dir() and not original.is_symlink(), 'missing full issuer')
+    raw=bytes_at(original/'identity-realm.json')
+    require(hashlib.sha256(raw).hexdigest()=='b8349424d8274b5dcd1f6937911799e2d88a7bca7a7ea20ef4f99b8a93407b46',
+            'wrong full issuer contract')
+    full=json.loads(raw,object_pairs_hook=read_object)
+    original_owner, = [u for u in full['users'] if u['id']==owner['id']]
+    require(original_owner['groups']==['/operators','/users'] and
+            owner==dict(original_owner, groups=['/operators','/users','/developers','/grafana-editors']),
+            'owner permissions or enrollment changed')
+    require({k:v for k,v in full.items() if k!='users'}=={k:v for k,v in realm.items() if k!='users'},
+            'operator projection changed issuer clients or realm policies')
+    return profile
+
+
+def check_projection(bundle):
     profile=bundle/'site-operator-sso-templates'
     require(profile.is_dir() and not profile.is_symlink(),'complete operator template profile missing')
     policy=bytes_at(bundle/'site-operator-policy.list',4096).decode('ascii').splitlines()
@@ -84,18 +105,7 @@ def check_bundle(bundle):
             'operator realm must contain only the original unverified site-owner slot')
     require(realm['realm']=='p0v3' and realm['sslRequired']=='all' and len(realm['clients'])==19,
             'wrong compiled issuer contract')
-    original=bundle/'site-full-sso-templates'
-    require(original.is_dir() and not original.is_symlink(), 'missing full issuer')
-    raw=bytes_at(original/'identity-realm.json')
-    require(hashlib.sha256(raw).hexdigest()=='b8349424d8274b5dcd1f6937911799e2d88a7bca7a7ea20ef4f99b8a93407b46',
-            'wrong full issuer contract')
-    full=json.loads(raw,object_pairs_hook=read_object)
-    original_owner, = [u for u in full['users'] if u['id']==owner['id']]
-    require(original_owner['groups']==['/operators','/users'] and
-            owner==dict(original_owner, groups=['/operators','/users','/developers','/grafana-editors']),
-            'owner permissions or enrollment changed')
-    require({k:v for k,v in full.items() if k!='users'}=={k:v for k,v in realm.items() if k!='users'},
-            'operator projection changed issuer clients or realm policies')
+    require(owner['groups']==['/operators','/users','/developers','/grafana-editors'], 'wrong owner grants')
     require([line for line in by_name['mail-bootstrap.env'].splitlines() if line.startswith(b'P0_MAIL_PROFILE=')]
             ==[b'P0_MAIL_PROFILE=operator-private-drafts-v1'], 'mail initializer requires the explicit operator profile')
     mail=json.loads(by_name['mail-users.json'],object_pairs_hook=read_object)
@@ -154,8 +164,18 @@ def check_bundle(bundle):
 
 if __name__=='__main__':
     try:
-        if len(sys.argv)!=2: raise ValueError('expected compiled bundle')
-        check_bundle(Path(sys.argv[1]))
+        if len(sys.argv)==3 and sys.argv[1]=='--installed':
+            bundle = Path(sys.argv[2])
+            require(bytes_at(bundle/'site-policy.list') == b'operator-only-sso-v1\n', 'not an operator image')
+            profile = check_projection(bundle)
+            for target in bundle.glob('site-*templates'):
+                if target != profile:
+                    require(target.is_dir() and not target.is_symlink() and not any(target.iterdir()),
+                            'unexpected alternate templates in operator root')
+        elif len(sys.argv)==2:
+            check_bundle(Path(sys.argv[1]))
+        else:
+            raise ValueError('expected compiled bundle or installed operator payload')
     except (OSError,KeyError,TypeError,ValueError,RuntimeError):
         raise SystemExit('Operator commissioning release contract refused (no boot or publication).') from None
     print('Operator template structure verified. Native boot, recovery, and live access are not asserted.')

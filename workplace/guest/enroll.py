@@ -15,6 +15,20 @@ from accounts import provision, read_roster, run, save_roster
 from admission import allocate, authenticate, nonce, sign
 
 
+def signing_credential():
+    # Only the privileged service supplies this path. The data disk and the
+    # incoming request cannot select a signer.
+    directory = Path(os.environ.get('CREDENTIALS_DIRECTORY', ''))
+    key = directory/'workplace-ssh-ca'
+    if (not directory.is_absolute() or directory.is_symlink() or key.is_symlink()
+            or not key.is_file()):
+        raise PermissionError('no signing credential')
+    info = key.stat()
+    if info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+        raise PermissionError('unsafe signing credential')
+    return key
+
+
 def process(operation, request):
     state = Path('/run/workplace/challenges')
     state.mkdir(exist_ok=True, mode=0o700)
@@ -57,11 +71,12 @@ def process(operation, request):
         raise PermissionError('expired challenge')
     policy = json.loads(Path('/work/ssh/policy.json').read_bytes())
     issuer, subject, deadline = authenticate(policy, request['id_token'], key, challenge)
+    signer = signing_credential()
     row, new = allocate(rows, issuer, subject)
     if new:
         save_roster(rows+[row])
     provision(row, create=new)
-    return {'account':row['name'], 'certificate':sign('/work/ssh/disposable_ca', row, key, deadline)}
+    return {'account':row['name'], 'certificate':sign(signer, row, key, deadline)}
 
 
 if __name__ == '__main__':

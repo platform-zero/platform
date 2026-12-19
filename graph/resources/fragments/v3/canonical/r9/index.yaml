@@ -79,7 +79,7 @@ entries:
 - id: private-crowdsec
   revision: 1
   resource: crowdsec/r1/fragment.yaml
-  sha256: 999f7327cdfd11c28995149bae6aeb2ed98d79a2d9404ad899188b36a4011945
+  sha256: 1a9ac18a2b1e3d1eaf43285f671d96d8c982913d9d9b1ba6a13d7223f1b12686
 - id: private-donetick
   revision: 3
   resource: donetick/r3/fragment.yaml

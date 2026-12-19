@@ -1,5 +1,7 @@
 # Automated test discovery audit
 
+> Historical, before host-controller removal. See [the check registry](checks.md) for current commands. Do not use the counts, paths or proposed contract below as today's baseline.
+
 Baseline: `e5c656c0516767fafa3e94a4428a55f4688e9296`. The checkout was changing during the investigation. Source counts below use a Git archive of that commit, not the moving worktree. Execution samples used private copies, not an installed system. No privileged, VM, external-network or retained-rig suite was run. This is not an image qualification or a code coverage percentage.
 
 **Recommendation:** start with an inventory and a strict guest check. Adding a single command around today's runners would still report unchecked work as passing.

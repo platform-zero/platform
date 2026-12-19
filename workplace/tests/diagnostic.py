@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IB
 """Isolated Worklane diagnostic. Optional local Keycloak driver; no public route or release credit."""
+import base64
 import hashlib
 import json
 import os
@@ -164,6 +165,26 @@ def exercise(phase, peer=False, access=None):
             raise RuntimeError('retired lane visible')
 
 
+def static_home_args():
+    # Only the disposable certificate-only install may create preallocated homes.
+    values = {
+        'workplace-static': Path(__file__).with_name('static_homes.py').read_bytes(),
+        'systemd.extra-unit.workplace-static.service': b'''[Unit]
+RequiresMountsFor=/work
+After=systemd-logind.service workplace-peer.service
+Before=ssh.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+LoadCredential=workplace-static
+ExecStart=/usr/bin/python3 -IB %d/workplace-static
+''',
+        'systemd.unit-dropin.ssh.service': b'[Unit]\nRequires=workplace-static.service\n',
+    }
+    return [arg for key, data in values.items() for arg in
+            ('-smbios', 'type=11,value=io.systemd.credential.binary:'+key+'='+base64.b64encode(data).decode())]
+
+
 def boot(image, phase, access=None, peer=None, *, board=None, native=False):
     if native and board is None: raise ValueError('missing native controller')
     if board is not None and (not access or peer is None or phase!='install'):
@@ -181,6 +202,8 @@ def boot(image, phase, access=None, peer=None, *, board=None, native=False):
             '-netdev', 'user,id=private,restrict=on,hostfwd=tcp:127.0.0.1:2222-10.0.2.15:22',
             '-device', 'virtio-net-pci,netdev=private,mac=52:54:00:50:00:01',
             '-qmp', 'unix:'+str(qmp)+',server=on,wait=off']
+    if access is None and phase == 'install':
+        args.extend(static_home_args())
     fds=[guest.fileno()]
     if peer is not None:
         if peer.family != socket.AF_UNIX or peer.type != socket.SOCK_STREAM or peer.getsockname() or peer.getpeername():

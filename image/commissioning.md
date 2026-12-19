@@ -28,7 +28,7 @@ image/build-profile.sh policy --owner-login "$login" --owner-email "$email" \
 qBittorrent notice decision. A graph requiring qBittorrent refuses commissioning
 if the operator declines. Do not accept on someone else's behalf.
 
-Only an [admitted dual-profile image](domain/README.md#operator-package-review-not-an-admitted-release)
+Only an [admitted operator image](domain/README.md#operator-package-review-not-an-admitted-release)
 can select these templates. The original claim selects the same profile on return;
 missing or inconsistent claims, checker, template members or secret slots require
 inspection and restoration, not fallback or enrollment. One original issuer subject

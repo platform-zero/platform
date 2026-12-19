@@ -1,4 +1,39 @@
-# What would ship in a Platform Zero VM?
+# Production and diagnostics in Platform Zero VMs
+
+## Current boundary
+
+Live diagnostics are allowed. A diagnostic is suitable for the live stack when it can operate on the real services without provisioning a test person, granting a probe credential, injecting failures or seeding synthetic business data. A private operator console, process readiness checks, VM metrics and aggregate memory counters meet a different need from disposable case drivers. Classify by effect, not by directory or a string such as `fixture`.
+
+| Purpose | What is allowed and where |
+|---|---|
+| Production | Services, initialization and operator render inputs in the guest. The domain operator root accepts `OWNER1`, not a lab record. |
+| Build | Compiler, domain projection, [payload checks](../image/check-payload.py), [input checks](../image/check-input-bindings.py) and assembler on the host. The staging bundle still contains both projections. |
+| Administration | Owner handoff, restricted decision management, recovery and release review. Never supply the qualification launcher or mount its data for a live site. |
+| Qualification | Drivers, case actors, external template archive, private boot overrides and acceptance evidence. Only disposable sites, never promotion. |
+| Diagnostic | Live: bounded service observation and telemetry. Disposable only: synthetic bootstraps, test CA, control bridges and fault injection. |
+| Development | Local tools and the optional developer lane. Workplace remains a development target, not approved for live SSH. |
+
+**Services.** The [builder](../image/domain/build.sh) checks the complete compiler package, including the lab issuer. The proposed operator image installs the reviewed owner projection and a hash of a deterministic [fixture archive](../image/domain/fixtures.py), leaving empty mount targets. The guest verifies the complete pinned projection without needing the lab issuer. The [disposable launcher](../qualification/full_stack/shared_vm.py) can attach `qualification.tar` read-only; its [temporary preparation wrapper](../qualification/full_stack/fixture_prepare.sh) hashes a private copy before extraction and overlays just template directories and policy inside the preparation service's mount namespace. The external fixture does not replace units, the OCI set, the initializer plan or the root. A production launcher must not accept unreviewed firmware inputs. See [cutover controls](../image/domain/production-cutover.md#current-commissioning-boundary).
+
+The operator lock is **still empty**. The ordinary schema-1 full and disposable profiles are not operator images. Shared binaries and initialization code can still have profile-specific branches; this is not a claim of total code exclusion. CrowdSec now enrolls only the required local agent. It retains the isolated diagnostic input and decision console, not a `private-probe` bouncer. This does not establish real traffic detection or enforcement. The initializer identity changed: use a fresh site; never edit a returning site's journal. The legacy Grafana history handoff now requires an explicit compiler policy, not just a directory.
+
+**Workplace.** [Memory telemetry](../image/guest/memory.py) is shared guest infrastructure. Only the disposable [launcher](../workplace/tests/diagnostic.py) supplies static first-home creation, and only the test admission unit maps its disposable CA to a signing credential. Regular startup requires existing homes, and local admission has no default signer. See [Workplace](../workplace/README.md).
+
+### Inspect either finished image
+
+For a trusted, standalone, stopped build output (not a site disk), as a non-root user:
+
+```sh
+TMPDIR=/path/to/private/scratch python3 -IB image/inspect-shipping.py ROOT.qcow2 > inventory.jsonl
+```
+
+Allow scratch space for the virtual disk, extracted boot partition and SquashFS. Discard partial output on failure. Compare reports from the same squashfs-tools version. The first records hash the QCOW2 and expected EFI/GRUB/kernel/initrd/SquashFS files. Subsequent records preserve the `unsquashfs -pf` metadata lines (including modes, ownership and links) and hash regular files, including actual embedded OCI archives. Review service links, drop-ins and helpers as well as Quadlets. This is report-only; it does not unpack OCI layers or initramfs, enumerate arbitrary extra boot files, or establish runtime behavior. The assembler separately rejects unlisted or missing archives, containers and referenced networks. Neither check replaces the reviewed bundle/image pins or fresh-site qualification.
+
+---
+
+## Historical investigation (before this change)
+
+The findings and links below refer to the earlier layout, not today's deployment status. Doctor and the host controller have since been removed.
 
 Offline investigation at `e5c656c05167` on `main`, including the working-tree changes present during inspection. Scope: the Debian Services and Workplace builders, not the retired host controller. This is not a release inventory, a boot result or deployment approval.
 

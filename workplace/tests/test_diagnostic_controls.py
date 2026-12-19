@@ -12,6 +12,30 @@ from limits_probe import witness
 
 
 class Controls(unittest.TestCase):
+    def test_fixed_memory_does_not_enable_hotplug_without_a_controller(self):
+        import runpy
+        from unittest.mock import patch
+        agent = runpy.run_path(str(HERE.parents[1]/'image/guest/memory.py'))
+        with patch.object(Path, 'exists', return_value=False), patch('time.sleep'), \
+                patch.dict(os.environ, {}, clear=True), patch('subprocess.run') as modprobe:
+            agent['main']()
+            os.environ['NOTIFY_SOCKET'] = 'required'
+            with self.assertRaises(RuntimeError):
+                agent['main']()
+            modprobe.assert_not_called()
+
+    def test_static_creation_is_external_to_ordinary_account_restore(self):
+        import base64
+        from diagnostic import static_home_args
+        args = static_home_args()
+        values = {arg.split(':',1)[1].split('=',1)[0]:base64.b64decode(arg.split('=',3)[3])
+                  for arg in args[1::2]}
+        self.assertEqual(values['workplace-static'], (HERE/'static_homes.py').read_bytes())
+        self.assertIn(b'Before=ssh.service', values['systemd.extra-unit.workplace-static.service'])
+        self.assertIn(b'Requires=workplace-static.service', values['systemd.unit-dropin.ssh.service'])
+        self.assertNotIn('initial-homes', (HERE.parent/'guest/accounts.py').read_text())
+        self.assertNotIn('disposable_ca', (HERE.parent/'guest/enroll.py').read_text())
+
     def test_no_combining_activity_windows(self):
         zero=dict(usage=0,memory=0,pids=0,throttled=0)
         lane=dict(usage=300000,memory=48<<20,pids=2)

@@ -1,0 +1,1396 @@
+{
+  "checks/test_registry.py": [
+    "Registry.test_empty_duplicate_missing_and_skipped_results_are_not_passes",
+    "Registry.test_hyphenated_module_runs_without_launching_cli",
+    "Registry.test_node_skip_and_go_subtests",
+    "Registry.test_offline_cannot_dispatch_manual_or_namespace_actions",
+    "Registry.test_removed_or_swapped_case_is_not_hidden_by_totals",
+    "Registry.test_script_exit_code_and_partial_run_are_independent",
+    "Registry.test_stale_or_skipped_xml_never_counts"
+  ],
+  "compiler/src/test/extension/ExtensionTest.kt": [
+    "aRegistrationIsNotAReleaseOrAnArbitraryBackendGrant",
+    "newGuestCompilesThroughThePublicEntryPoint"
+  ],
+  "compiler/src/test/extension/check.sh": [
+    "script"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/CanonicalGuestClosureTest.kt": [
+    "HA guest honors only the native restart status with a bounded start rate",
+    "HA proxy trust belongs only to Caddy on the two-process guest link",
+    "disposable MAS peer attaches only the two original daemons",
+    "finance frontend gets the acquired Caddy executable capability only on the selected guest command",
+    "full closure uses real endpoint IDs and shared network declarations",
+    "guest PKI is selected from the graph and never guesses private key readers",
+    "shared Valkey orders only foreign network jobs after its unchanged native probe",
+    "shared bus rejects unrelated reuse and an attachment rejects a foreign endpoint",
+    "wide shared guest bounds starts without changing initializer identity or adding hard edges",
+    "wide start lane retains but does not repeat a native dependency",
+    "wiki runtime may truncate only the derived navigation tree"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/FragmentYamlTest.kt": [
+    "errors do not disclose values or parser excerpts through causes",
+    "exact scalar types reject decoder coercion and overflow",
+    "invalid UTF-8 is rejected",
+    "json scalar resolution does not use yaml 1_1 coercions",
+    "literal configuration strings are never expanded",
+    "rejects duplicate and non string keys recursively",
+    "rejects tags anchors aliases and merge keys even when unused",
+    "rejects unknown missing and nested malformed fields",
+    "requires exactly one mapping document"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GraphFragmentTest.kt": [
+    "Home Assistant cold source refuses fixture env and carries the exact recovery guard",
+    "artifact binding refuses mutable absent foreign and duplicate images",
+    "bootstrap native password never enters argv or daemon configuration",
+    "cold graph explicitly retains bootstrap custody but never mounts or replays it",
+    "full batch family source drafts remain restricted and independently lintable",
+    "inspection copies cannot mutate packaged authority",
+    "new Forgejo revision prevents migration principal from owning the Timescale-capable database",
+    "new graph projects into existing validation with one shared provider",
+    "new templates are PostgreSQL TLS configs with distinct principals",
+    "packaged declarations are revision and content bound",
+    "rejects bootstrap input leakage and changed consumer declarations",
+    "rejects cycles dangling providers hidden daemons and initializer restore",
+    "template contracts reject undeclared placeholders and preserve application literals"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestAppSiteInputsTest.kt": [
+    "Hub assigns fixed worker endpoints but admits no human logins",
+    "Huly uses native bootstrap and the same service credentials at runtime",
+    "Seafile and OnlyOffice share scoped credentials and preserve native guards",
+    "Seafile commissions only its owner and keeps the executable independent of site policy",
+    "templates cover both purposes in the current selection without replacing sourced inputs"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestAuthGraphTest.kt": [
+    "composeDirectWebAndTaskWithoutAnIssuerOrOppositeEntry",
+    "directChoresExposeOnlyTheNativeOrigin",
+    "directParentResolvesWithoutApplyingJourneyPolicyToPrivateProviders",
+    "documentsInheritFilesRatherThanRegisteringAnOfficeClient",
+    "donetickOperatorScopeChangesOnlyBootstrapAndRequiresAnExplicitMode",
+    "fullStackIncludesNonJourneyServicesWithoutGivingThemUserEntrances",
+    "grafanaChoosesOneLoginWithoutGrantingPublicMetricsRoutes",
+    "homeSsoKeepsCoreInChargeOfTheClientSession",
+    "jellyfinDirectInstallsOnlyPrivateMediaAndIngress",
+    "kopiaOperatorIsSocketOnlyAndDirectHasNoWebEntrance",
+    "mastodonUsesTheNativeSessionAndOneIssuedSubject",
+    "mediaOperatorBootstrapKeepsNativeSeedAndDeclinesFixtureMedia",
+    "nativeDeskKeepsThePrivateTlsFrontendWithoutTheIssuer",
+    "nativeMatrixKeepsDelegationButHasNoKeycloakPasswordFallback",
+    "notebookIsAnAssignedHubWorkerNotAStandaloneRoute",
+    "operatorHubHasOneBoundWorkerAndNoLabPrincipals",
+    "plankaKeepsNativeMembershipAndRemovesPasswordEntryOnlyInSso",
+    "qbittorrentSelectsNativeApiOrBoundSessionBridgeButNeverBoth",
+    "rejectInvalidPolicyBeforeLoadingAnyGraph",
+    "ssoParentAndGateReuseOneProviderClosure"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestBundleTest.kt": [
+    "reviewed guest paths and bytes including initializer identities stay stable"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestBusinessSiteInputsTest.kt": [
+    "bookstack binds one oidc admin and issues a separate bounded ingress principal",
+    "business templates are deterministic selected site inputs only",
+    "commissioned finance subject and issuer are the exact realm and proxy binding",
+    "desk writer bootstrap admits only explicit disjoint workshop or pending operator setup",
+    "erp bootstrap rejects bad commissioned data before any db connection",
+    "erp guest bootstrap scopes native assets eviction and uses the public permission ABI",
+    "erp local owner uses a distinct credential and native cutover gets the identical db pair",
+    "finance keeps app database permissions distinct and private browser and importer policy aligned",
+    "importer keeps original service identity and stores generated supervision state only in tmpfs",
+    "importer saves retain subject checks and publish complete native job files",
+    "office templates match provider grants and keep script and source evidence separate",
+    "only the disposable ERP workshop commissions an empty company before Desk admission"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestCoreSiteInputsTest.kt": [
+    "Valkey templates preserve the selected native consumer scopes",
+    "closed native configs generate no enrollment results and leave database inputs to their producer",
+    "core site inputs are deterministic additional owned templates for the selected graph",
+    "gateway uses the private issuer and confidential client without bypasses"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestCrowdsecAuthTest.kt": [
+    "directIsAnIndependentPrivateCliGraph",
+    "localAgentNeedsNoProbeCredential",
+    "ssoUsesTheScopedWorkerNotLapiIngress"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestDatabaseInputsTest.kt": [
+    "Forgejo admin migration and daemon share only the intended slots",
+    "HBA matches reviewed order and selection without accepting new pairs",
+    "only selected declared non-PEM database inputs are rendered"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestFederationSiteInputsTest.kt": [
+    "database slots and native matrix restrictions agree across producers",
+    "full selection emits only unresolved federation inputs in both phases",
+    "mail seed binds only worker certificate and key and groupware starts with no directory users"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestGrafanaRosterTest.kt": [
+    "only the fresh Grafana matcher and its two personal identities change"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestHubRosterTest.kt": [
+    "Hub alternate adds subjects not workers admin roles or global membership"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestIdentitySiteInputsTest.kt": [
+    "DB and Forgejo pair has no dependency on owner commissioning",
+    "canonical selection emits only selected private identity inputs",
+    "guest portal mounts inert release defaults and checks native loopback health",
+    "minimal selection has no foreign clients and preserves database privilege separation",
+    "native proxy TLS binding changes only the provider CA key",
+    "one commissioned subject has only native account enrollment and explicit product membership",
+    "only the edge may request native email verification and username in its ID token",
+    "only the native console projects the commissioned owner's self read role",
+    "private owner delivery changes neither identity nor default grants and uses disjoint local principals",
+    "realm binds only selected browser clients without delegated administration",
+    "wiki roster adds three unverified identities with disjoint read-only mailboxes"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestIngressInputsTest.kt": [
+    "absentIngressIsEmptyButIncompatibleOrIncompleteIngressIsRefused",
+    "archivedBookStackStillGetsItsScopedGrantWhenExplicitlySelected",
+    "choreApiKeepsItsOwnSessionOnlyBehindTheGroupGate",
+    "completeGraphKeepsModulePoliciesAndPrivateTls",
+    "financeUiUsesSubjectBoundProxyWithoutChangingNativeOrTokenHandlers",
+    "groupwareAndDocumentEditorReceivePublicHostOverAuthenticatedPrivateTransport",
+    "keycloakProxyKeepsPublicHttpAuthorityAndPrivateTlsIdentity",
+    "keycloakSelectionDoesNotNeedTheUnselectedFinancePeer",
+    "nativeGrantsAreNarrowTemplatesAndNotActorFixtures",
+    "ntfySeparatesPrincipalGateFromNativeAuthorization",
+    "searchUsesServingTlsBehindOriginalGroupGateNotHealthOnlyPort"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestIngressWiringTest.kt": [
+    "TLS mounts resolve exact CA targets and cross UID copies are caddy only",
+    "full guest projection owns declared upstream edges and no extra data networks",
+    "issuer readiness and network options preserve private authenticated lookup",
+    "partial identity plus search has only issuer DNS and its selected trust",
+    "rejects undeclared web peers and unexported upstream trust"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestJellyfinPlaybackTest.kt": [
+    "guest media requires both derived identities and rejects the stock archive"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestLocalSiteInputsTest.kt": [
+    "CHORE1 adds only the exact Android WebView origin on the serving app",
+    "DoneTick commissions exactly one owner and does not replay the isolated signup",
+    "Planka scopes Postgres roles and seeds only the commissioned admin without consent",
+    "dispatch requires the audited revision and fragment ownership",
+    "full selection emits deterministic owned templates without release overlap or embedded actors",
+    "native config retains private origins and fail closed service policies",
+    "qBittorrent requires explicit legal policy and keeps native auth behind private hosts"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestMastodonRedisBridgeReadinessTest.kt": [
+    "guest Rails supplies the native SSL mode and scoped Sidekiq identity",
+    "guest probe preserves the pinned native daemon shape and rejects a different shape"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestNativeSelectionTest.kt": [
+    "isolatedNativeProfilesCannotLeakIntoOtherSites",
+    "reviewMailRequiresBothCompleteRosters",
+    "searchAccountsAreDistinctAndUseTheSameReaderGroup"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestOpenBaoAuthTest.kt": [
+    "explicitOnly",
+    "integratedKeepsTheOriginalCatalogAndRoutes",
+    "privateGuestHasNativeUIAndIssuerButNoRouteOrBootstrap",
+    "selectedCompilerClosuresReachArchiveGateWithoutMedia"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestOperatorSiteReviewTest.kt": [
+    "freshOwnerAddsOnlyDeveloperAndEditor",
+    "matrixRequiresOriginalSubjectNotRecycledLogin",
+    "projectsPrivateDraftsWithoutUsingTheVerificationMailbox"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestPlanningTest.kt": [
+    "applicationsCannotShareACallback",
+    "bootstrapAccessIsNotImpliedByDeploymentOrAnExplicitNetworkEdge",
+    "databaseAdaptersCannotChangeProviderOrSiblingInputs",
+    "interfaceAndRestartRequestsCannotIntroduceNewLinksOrUnitDirectives",
+    "reviewedBindingsRequireExactRevisionsAndPreserveIdentity"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestPostgresTest.kt": [
+    "directResolvesDatabaseWithoutIssuer",
+    "freshFull",
+    "nativeAndWebOnly",
+    "operatorCorpusRetainsOnlySchemaAndReadAccess",
+    "schemaOneCommissioningCounts"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestReleaseInputsTest.kt": [
+    "fresh-env uses the existing Grafana config and carries no site values",
+    "release payloads belong to the selected owner and do not materialize site state"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestSeafileRosterTest.kt": [
+    "NTFY1 rendering and the native mail initializer agree without extending the Files roster",
+    "V4 adds two least privilege original people and changes only the files host matcher"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestSiteRenderPlanTest.kt": [
+    "full site render plan is reproducible and cannot overwrite release content or seed enrollment"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestSocialSiteInputsTest.kt": [
+    "Mastodon commissioning is one scoped native owner job separate from RSS",
+    "Rails runtime and migration share site crypto but use distinct database roles",
+    "Sidekiq heartbeat expects just the selected worker version",
+    "native publisher has exactly the disabled schema and no selection or ledger",
+    "no publisher means no issuer job ledger or dangling dependency",
+    "off-guest rendering uses only declared inputs and leaves native outputs alone",
+    "streaming uses the scoped DB role and authenticates to the front of the bridge"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestSogoRosterTest.kt": [
+    "delivery and draft bootstrap cannot substitute their account sets",
+    "only the local delivery selection admits Alice Bob and the outsider",
+    "private drafts are not a verification mailbox or send authority"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestWikiV3Test.kt": [
+    "V3 issuer callback is exact and subject roster stays in first use",
+    "direct V3 projection separates migration TLS and serving privileges without issuer"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/HomeAssistantRecoveryTest.kt": [
+    "guest commissioning adds only the exclusive empty automation file to the original initializer",
+    "guest trusts the pinned proxy and keeps persistent notifications",
+    "restore retains the image volume and guard without initializer or bootstrap credentials"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/HulyGuestRedpandaTest.kt": [
+    "ACL provisioning still needs its original dependency and mTLS principal",
+    "broker health uses the mounted config and the same loopback-only Admin API",
+    "preserves acquisition identity and refuses incompatible native commands"
+  ],
+  "compiler/src/test/resources/actors/test_seafile_commission_owner.py": [
+    "CommissionOwnerTest.test_creates_and_authenticates_only_the_commissioned_library_owner",
+    "CommissionOwnerTest.test_never_reuses_or_replaces_existing_identity",
+    "CommissionOwnerTest.test_rejects_old_fixture_map_and_unrendered_credentials",
+    "CommissionOwnerTest.test_rejects_staff_or_unusable_password_even_after_native_creation_succeeds"
+  ],
+  "compiler/src/test/resources/actors/test_seafile_commission_roster.py": [
+    "Controls.test_all_descriptor_failures_refused_before_any_lookup",
+    "Controls.test_case_profile_uses_only_ordinary_distinct_users_and_rejects_other_profiles",
+    "Controls.test_completed_roster_not_reissued_even_with_changed_passwords",
+    "Controls.test_full_build_accepts_an_explicit_operator_and_no_mixed_roster",
+    "Controls.test_legacy_single_owner_shape_alone_keeps_original_email_rules",
+    "Controls.test_native_readbacks_must_be_distinct_active_nonstaff_and_usable",
+    "Controls.test_partial_or_uncertain_is_not_resumed_or_compensated",
+    "Controls.test_preflight_refuses_late_collision_even_if_earlier_users_would_be_new",
+    "Controls.test_refused_write_or_missing_server_row_fails_without_another_attempt",
+    "Controls.test_roster_validated_and_collision_checked_before_any_add_then_all_authenticated",
+    "Controls.test_wire_decoder_rejects_duplicate_missing_and_oversize_inputs"
+  ],
+  "graph/components/donetick/oci/sso/subject_test.go": [
+    "TestSiteIdentityBelongsToOriginalAccount"
+  ],
+  "graph/components/jellyfin/oci/sso/tests/IssuerChecks.cs": [
+    "manual"
+  ],
+  "graph/components/jellyfin/oci/sso/tests/test_seal.py": [
+    "SealTests.test_only_media_guard_changes_and_scoped_retains_old_exact_pair",
+    "SealTests.test_rejects_incomplete_conflicting_tampered_and_symlinked_abi_output",
+    "SealTests.test_reviewed_compiler_is_sealed_and_cannot_be_resealed"
+  ],
+  "graph/components/kopia/r1/smoke.sh": [
+    "manual"
+  ],
+  "graph/components/mastodon-rss-publisher/r1/smoke-guest.sh": [
+    "manual"
+  ],
+  "graph/components/mastodon-rss-publisher/r1/smoke-vm.py": [
+    "manual"
+  ],
+  "graph/components/mastodon-rss-publisher/r1/smoke.py": [
+    "manual"
+  ],
+  "graph/components/openbao/test_principals.py": [
+    "ReferenceContractTest.test_auth_configs_pin_one_https_issuer_and_do_not_embed_secrets",
+    "ReferenceContractTest.test_both_login_methods_have_identical_session_constraints_and_no_app_access",
+    "ReferenceContractTest.test_examples_contain_only_the_native_v2_policy_and_login_inputs",
+    "ReferenceContractTest.test_machine_role_has_no_redirect_or_human_audience_and_requires_subject",
+    "ReferenceContractTest.test_oidc_authenticates_without_keycloak_membership_and_only_exact_callbacks",
+    "ReferenceContractTest.test_one_role_policy_for_explicit_bao_membership_is_not_a_login_policy"
+  ],
+  "graph/components/p0-postgres-timescale/r1/smoke.sh": [
+    "manual"
+  ],
+  "graph/components/p0-postgres-timescale/r1/test-offline.py": [
+    "Offline.test_independent_output_difference_reported",
+    "Offline.test_matching_candidate_never_admits",
+    "Offline.test_publish_requires_bound_witness_and_does_not_overwrite",
+    "Offline.test_recompressed_base_verified_but_not_bit_identical",
+    "Offline.test_refuse_changed_blob_and_wrong_worker",
+    "Offline.test_refuse_changed_context_log_and_receipt",
+    "Offline.test_refuse_duplicate_boot_or_worker",
+    "Offline.test_refuse_fabricated_diff_id",
+    "Offline.test_worker_output_requires_the_artifact_not_its_evidence"
+  ],
+  "graph/components/postgres-timescale/oci/smoke.sh": [
+    "manual"
+  ],
+  "graph/components/qbittorrent/sso/main_test.go": [
+    "TestCallbackCannotStartNativeSessionWithoutState",
+    "TestOnlyNativeSessionResponse",
+    "TestSingleUseState"
+  ],
+  "graph/components/sogo/sso/main_test.go": [
+    "TestBindingsSeparateDeliveryFromDrafts",
+    "TestOperatorBindingKeepsVerificationInboxAndLabAccountsUnbound"
+  ],
+  "graph/components/sogo/sso/shared_test.go": [
+    "TestSharedSiteDisjointBindings"
+  ],
+  "image/domain/smoke.py": [
+    "manual"
+  ],
+  "image/domain/test_domain.py": [
+    "Certificate.test_agreement_is_explicit_and_not_reused_on_renew",
+    "Certificate.test_direct_lineage_and_hooks_are_separate",
+    "Certificate.test_exact_sans_private_key_and_trust",
+    "DNS.test_cleanup_preserves_operator_edits",
+    "DNS.test_lost_create_response",
+    "DNS.test_no_overwrite_and_no_foreign_removal",
+    "DNS.test_no_wildcard_or_mail_changes",
+    "DNS.test_only_approved_a_records_and_cleanup_on_error",
+    "DNS.test_publication_and_issuance_do_not_remove_each_others_records",
+    "DNS.test_separate_direct_leases_cannot_change_sso_hosts",
+    "DNS.test_stop_during_publication_rolls_back_partial_dns",
+    "DNS.test_validation_cleanup_only_matches_our_txt",
+    "DNS.test_wrong_origin_address_blocks_all_writes",
+    "Forwarding.test_deadline_closes_the_listener_and_active_connections",
+    "Forwarding.test_explicit_source_only",
+    "Forwarding.test_peer_not_forwarded_header",
+    "Policy.test_application_redirects_are_https_exact_and_confidential",
+    "Policy.test_caddy_is_the_only_other_link_member",
+    "Policy.test_credential_frame_is_bounded",
+    "Policy.test_direct_has_only_native_chore_route_and_no_issuer",
+    "Policy.test_direct_transport_refuses_sso_handoffs_and_rtc",
+    "Policy.test_discovery_is_bound_to_the_real_realm",
+    "Policy.test_domain_transport_never_dispatches_cases_or_rtc",
+    "Policy.test_external_receipt_requires_verifier_success_and_is_not_qualification",
+    "Policy.test_external_verifier_refuses_trust_overrides_and_tls_key_logging",
+    "Policy.test_gateway_does_not_allow_arbitrary_return_hosts",
+    "Policy.test_guest_frontend",
+    "Policy.test_infrastructure_sso_selects_current_commissioning_without_cases",
+    "Policy.test_leaf_lifetime_is_not_bound_to_the_entire_application_closure",
+    "Policy.test_mail_is_not_a_web_origin",
+    "Policy.test_managed_leaf_refresh_does_not_accept_a_failed_edge_check",
+    "Policy.test_managed_leaf_refresh_only_reloads_a_changed_verified_leaf",
+    "Policy.test_only_fixed_status_crosses_the_link",
+    "Policy.test_public_verifier_refuses_local_or_mixed_answers",
+    "Policy.test_restricted_nic_setup_is_idempotent_not_a_route_replacement"
+  ],
+  "image/domain/test_fixtures.py": [
+    "ExternalTemplates.test_digest_binds_only_disposable_data",
+    "ExternalTemplates.test_no_indirect_sources"
+  ],
+  "image/domain/test_owner_package.py": [
+    "ReleasePins.test_late_member_tamper_or_extra_file_rejects_the_entire_pair",
+    "ReleasePins.test_root_replaced_before_its_hash_is_not_the_reviewed_file",
+    "ReleasePins.test_same_bundle_digest_with_and_without_image"
+  ],
+  "image/domain/test_prepare_storage.py": [
+    "ProductionStorage.test_linked_image_or_replacement_during_hash_claims_nothing",
+    "ProductionStorage.test_no_storage_for_failed_receipt_wrong_pin_or_disk_shortfall",
+    "ProductionStorage.test_pair_cannot_supply_its_own_package_pin",
+    "ProductionStorage.test_partial_receipt_never_appears_and_existing_name_is_preserved",
+    "ProductionStorage.test_passed_pair_cannot_admit_an_unlocked_or_ambiguous_image",
+    "ProductionStorage.test_uncommissioned_storage_is_clean_bound_and_restorable"
+  ],
+  "image/domain/test_release_receipt.py": [
+    "Receipt.test_rejects_contradictory_success_evidence",
+    "Receipt.test_rejects_diagnostics_and_substituted_hash",
+    "Receipt.test_rejects_missing_case_weak_transport_and_public_terminal",
+    "Receipt.test_rejects_pooled_or_reused_sites",
+    "Receipt.test_structurally_complete_fixture"
+  ],
+  "image/guest/grafana-people_test.go": [
+    "TestNativeEndpoint",
+    "TestWorkplacePolicy"
+  ],
+  "image/guest/guard-decisions_test.go": [
+    "TestDecisionBoundary"
+  ],
+  "image/guest/kopia-verify_test.go": [
+    "TestKopiaConsoleOnlyAcceptsFixedSameOriginOperation"
+  ],
+  "image/guest/vm-metrics_test.go": [
+    "TestContainerSnapshot"
+  ],
+  "image/test-canonical-pair-ovmf.py": [
+    "manual"
+  ],
+  "image/test-cold-site.py": [
+    "ColdSiteTest.test_authenticated_but_not_site_and_existing_link_rejected",
+    "ColdSiteTest.test_authenticated_old_snapshot_and_wrong_site_refused_before_link",
+    "ColdSiteTest.test_byte_exact_standalone_round_trip_and_no_overwrite",
+    "ColdSiteTest.test_compressed_sparse_restore_binds_cut_site_size_and_both_exit_codes",
+    "ColdSiteTest.test_concurrent_open_breaks_lease_and_aborts_copy",
+    "ColdSiteTest.test_leased_backup_requires_the_exact_stopped_source_cut",
+    "ColdSiteTest.test_open_source_and_dirty_journal_rejected",
+    "ColdSiteTest.test_wrong_identity_and_late_tamper_publish_nothing"
+  ],
+  "image/test-commission-ovmf.py": [
+    "WitnessTests.test_console",
+    "WitnessTests.test_credential_routing",
+    "WitnessTests.test_dedicated_observer_transport",
+    "WitnessTests.test_duplicate_evidence_and_initializer_replay_cannot_count_as_ready",
+    "WitnessTests.test_erp_observer_requires_verified_app_ping_and_sql_readback",
+    "WitnessTests.test_guest_status_classes",
+    "WitnessTests.test_guest_systemd_projection",
+    "WitnessTests.test_large_public_observer_round_trip_and_corruption",
+    "WitnessTests.test_notice",
+    "WitnessTests.test_portal_login_redirect_requires_private_pkce_issuer",
+    "WitnessTests.test_qbt_observer_requires_a_revocable_native_session",
+    "WitnessTests.test_valkey_observer_requires_two_server_denials_and_exact_authenticated_pong",
+    "WitnessTests.test_wiki_native_requires_exact_health_and_closed_setup"
+  ],
+  "image/test-kopia-manual-ovmf.py": [
+    "manual"
+  ],
+  "image/test-ovmf-boot.sh": [
+    "manual"
+  ],
+  "image/test-site-mount-ovmf.py": [
+    "manual"
+  ],
+  "image/test-site-pki-ovmf.py": [
+    "manual"
+  ],
+  "image/test-uefi-qcow2.sh": [
+    "script"
+  ],
+  "image/tests/test-base-metadata.sh": [
+    "manual"
+  ],
+  "image/tests/test-boot-media.sh": [
+    "script"
+  ],
+  "image/tests/test-check-guest-executables.py": [
+    "ExecutableAuditTests.test_busybox_dispatch_requires_applet",
+    "ExecutableAuditTests.test_overlay_permissions_mounts_and_tini",
+    "ExecutableAuditTests.test_shebang_env_and_guest_path_resolution",
+    "ExecutableAuditTests.test_unsafe_members_and_digest_errors"
+  ],
+  "image/tests/test-fresh-env.sh": [
+    "script"
+  ],
+  "image/tests/test-guest-oci-inputs.py": [
+    "ArchiveTest.test_an_unrelated_whiteout_is_not_a_source_change",
+    "ArchiveTest.test_cli_never_outputs_a_proof_after_corrupted_manifest_config_or_layer",
+    "ArchiveTest.test_erp_requires_all_hashes_and_unambiguous_package_versions",
+    "ArchiveTest.test_erp_v16_profile_and_unrelated_distributions",
+    "ArchiveTest.test_mastodon_rejects_changed_file_even_in_self_consistent_image",
+    "ArchiveTest.test_no_hidden_data_after_tar_end",
+    "ArchiveTest.test_office_api_recipe_checks_exact_template_and_unrelated_literal_paths",
+    "ArchiveTest.test_overlay_ambiguity_and_unsafe_paths",
+    "ArchiveTest.test_selected_identity_and_platform",
+    "RendererTest.test_literal_nested_partial_memoizes_per_script",
+    "RendererTest.test_rejects_dynamic_and_broken_erb_even_in_unreferenced_partials",
+    "SelectedArchiveTest.test_actual_selected_erp",
+    "SelectedArchiveTest.test_actual_selected_mastodon_and_provider"
+  ],
+  "image/tests/test-guest-ready.sh": [
+    "script"
+  ],
+  "image/tests/test-importer-job.php": [
+    "script"
+  ],
+  "image/tests/test-operator-projection.py": [
+    "script"
+  ],
+  "image/tests/test-operator-render.sh": [
+    "script"
+  ],
+  "image/tests/test-operator-selector.sh": [
+    "script"
+  ],
+  "image/tests/test-owner-access.sh": [
+    "manual"
+  ],
+  "image/tests/test-postgres-policy.py": [
+    "script"
+  ],
+  "image/tests/test-qbt-notice.py": [
+    "Notice.test_default_remember_override_revoke",
+    "Notice.test_reviewed_versions_require_separate_exact_records"
+  ],
+  "image/tests/test-qualify-observability.py": [
+    "CommissionIntegration.test_cli_rejects_incomplete_or_wrong_lifecycle_before_io",
+    "CommissionIntegration.test_guest_gate_and_credential_command_contract",
+    "CommissionIntegration.test_host_phase_routing_allowances_and_readiness_refusals",
+    "CommissionIntegration.test_run_requires_independent_cold_checks_before_and_after_history",
+    "GuestProjection.test_bounded_http_framing",
+    "GuestProjection.test_edge_keeps_verified_sni_when_request_host_is_wrong",
+    "GuestProjection.test_endpoint_is_bound_to_running_local_candidate_and_exact_network",
+    "GuestProjection.test_native_uses_only_selected_ip_and_get_without_following",
+    "GuestProjection.test_projection_compares_both_native_fields_at_same_instant",
+    "GuestProjection.test_refuses_changed_or_missing_source_result",
+    "GuestProjection.test_refuses_wrong_origin_and_authorization_bypass_or_uncertainty",
+    "GuestProjection.test_source_shaped_redacted_transcripts_and_fresh_only_empty_retry",
+    "HostEvidence.test_exact_projection_and_custody",
+    "HostEvidence.test_refuses_absent_foreign_duplicate_and_replacement_results"
+  ],
+  "image/tests/test-recorder-ovmf.py": [
+    "manual"
+  ],
+  "image/tests/test-resolve-upstream-candidates.py": [
+    "Resolver.test_does_not_trust_mismatched_registry_bytes",
+    "Resolver.test_index_selects_only_target_and_pins_config",
+    "Resolver.test_rejects_ambiguous_amd64_and_floating_reference",
+    "Resolver.test_single_manifest"
+  ],
+  "image/tests/test-rtc-private-media.py": [
+    "AddressTest.test_nonempty_foreign_address_fails_closed",
+    "AddressTest.test_startup_wait_is_bounded",
+    "AddressTest.test_waits_for_the_exact_container_network"
+  ],
+  "image/tests/test-site-commission.sh": [
+    "script"
+  ],
+  "image/tests/test-site-identity.sh": [
+    "script"
+  ],
+  "image/tests/test-site-pki-engine.sh": [
+    "script"
+  ],
+  "image/tests/test-site-pki.sh": [
+    "script"
+  ],
+  "image/tests/test-site-recovery-provision.py": [
+    "Recovery.test_acknowledgment_loss_does_not_regenerate",
+    "Recovery.test_archive_can_be_encrypted_without_store_and_restored_without_run",
+    "Recovery.test_existing_binding_refuses_a_substituted_identity",
+    "Recovery.test_fresh_claim_cannot_adopt_a_previously_claimed_site_uuid",
+    "Recovery.test_interrupted_unpublished_identity_never_regenerates",
+    "Recovery.test_lost_ack_cannot_adopt_a_substituted_key",
+    "Recovery.test_missing_binding_and_wrong_site_cannot_create_an_archive",
+    "Recovery.test_missing_intent_does_not_create_a_new_claim",
+    "Recovery.test_two_sites_and_retry_have_distinct_stable_recipients"
+  ],
+  "image/tests/test-site-render.sh": [
+    "script"
+  ],
+  "image/tests/test-site-vapid.sh": [
+    "script"
+  ],
+  "image/tests/test-virtio-mem.py": [
+    "PolicyTest.test_arguments_do_not_preallocate_the_growth_region",
+    "PolicyTest.test_clamps_or_refuses_at_ceiling",
+    "PolicyTest.test_guest_channel_only_accepts_bounded_numeric_records",
+    "PolicyTest.test_guest_low_watermark_is_strict",
+    "PolicyTest.test_host_reserve_includes_entire_increment",
+    "PolicyTest.test_pending_online_does_not_queue_another_request",
+    "PolicyTest.test_refused_request_does_not_write_qmp"
+  ],
+  "image/tests/test_database_bindings.py": [
+    "Assembly.test_admin_must_be_scoped_to_a_oneshot_with_verified_tls",
+    "Assembly.test_admin_sql_must_be_reviewed_in_every_roster",
+    "Assembly.test_cannot_drop_verification_or_override_it_in_another_profile",
+    "Assembly.test_foreign_client_or_administrator_network",
+    "Assembly.test_hba_order_cross_database_and_family_must_match",
+    "Assembly.test_network_isolation_does_not_allow_foreign_password_readers",
+    "Assembly.test_partial_operator_overlay_cannot_change_sql_policy",
+    "Assembly.test_recorder_requires_guard_as_launcher_and_original_subject",
+    "Assembly.test_unit_setting_cannot_redirect_a_reviewed_env_file",
+    "Assembly.test_unregistered_bootstrap_and_network_are_not_ignored",
+    "Assembly.test_unselected_service_does_not_allow_shared_sqlite_script",
+    "Assembly.test_web_only_search_cannot_inherit_corpus_environment"
+  ],
+  "image/tests/test_recorder_component.py": [
+    "RecorderComponent.test_bounded_component_observer",
+    "RecorderComponent.test_fixed_markers_only",
+    "RecorderComponent.test_refuse_relative_image_before_preparation"
+  ],
+  "image/tests/test_shipping.py": [
+    "Shipping.test_exact_set_and_regular_members",
+    "Shipping.test_inventory_duplicate_and_partial_row",
+    "Shipping.test_inventory_preserves_metadata_and_detects_truncation",
+    "Shipping.test_optimized_python_still_checks_input_bindings"
+  ],
+  "qualification/coordination/browser-audit/test_donetick_oci.py": [
+    "Controls.test_blob_names_cannot_vouch_for_bytes",
+    "Controls.test_bundle_row_must_select_original_config",
+    "Controls.test_inventory_only_distinguishes_final_base_from_built_output",
+    "Controls.test_metadata_chain_without_layer_reads"
+  ],
+  "qualification/full_stack/test-board-bindings.cjs": [
+    "script"
+  ],
+  "qualification/full_stack/test-board-init.cjs": [
+    "script"
+  ],
+  "qualification/full_stack/test-commission.sh": [
+    "script"
+  ],
+  "qualification/full_stack/test-stock-readback.cjs": [
+    "script"
+  ],
+  "qualification/full_stack/test_action_phases.py": [
+    "ActionPhases.test_admission_and_success_remain_distinct",
+    "ActionPhases.test_call_phone_distinguishes_invitation_from_browser_lobby_and_admission",
+    "ActionPhases.test_call_web_reports_only_its_own_last_marker_and_never_relaunches",
+    "ActionPhases.test_donetick_reports_a_fixed_stage_without_forwarding_process_output",
+    "ActionPhases.test_firefly_ledger_never_attributes_its_failures_to_the_importer",
+    "ActionPhases.test_measured_boundary_not_free_form_exception",
+    "ActionPhases.test_office_checkpoint_does_not_imply_saved_document_or_revocation",
+    "ActionPhases.test_planka_preserves_legacy_stage_and_tags_independent_signouts",
+    "ActionPhases.test_timeout_only_accepts_a_single_case_specific_marker"
+  ],
+  "qualification/full_stack/test_actor_guard.py": [
+    "AdmissionTests.test_distinct_actor_allowed_repeated_actor_refused_across_case_roles",
+    "AdmissionTests.test_guest_checks_precede_case_side_effects_and_serial_export",
+    "AdmissionTests.test_malformed_or_unexpected_identity_fails_silently",
+    "AdmissionTests.test_owner_under_any_role_never_claims_partial_roster"
+  ],
+  "qualification/full_stack/test_boot_progress.py": [
+    "BootProgressTest.test_boot_only_has_no_client_handoff",
+    "BootProgressTest.test_heartbeat_alone_cannot_make_guest_ready",
+    "BootProgressTest.test_repeated_heartbeat_does_not_reset_state_age",
+    "BootProgressTest.test_silence_unavailable_and_bad_frames"
+  ],
+  "qualification/full_stack/test_case_rosters.py": [
+    "CaseRosters.test_board_lead_only_replaces_planka_web_setup",
+    "CaseRosters.test_circle_lead_confined_to_donetick_web",
+    "CaseRosters.test_cumulative_observer_fits_with_elastic_memory_and_policy",
+    "CaseRosters.test_customer_writer_confined_to_erp_web",
+    "CaseRosters.test_disjoint_observer_uses_fixed_case_indices",
+    "CaseRosters.test_home_case_casts_are_independent",
+    "CaseRosters.test_importer_cast_is_confined_to_manual_import",
+    "CaseRosters.test_matrix_casts_are_disjoint_and_non_owner",
+    "CaseRosters.test_media_cases_use_distinct_viewers_and_no_owner_handoff",
+    "CaseRosters.test_operator_profile_has_five_fixed_web_pairs",
+    "CaseRosters.test_social_profile_only_changes_two_mastodon_cases",
+    "CaseRosters.test_transfer_case_is_last_and_has_exact_scoped_handoff"
+  ],
+  "qualification/full_stack/test_companion_welcome.py": [
+    "Welcome.test_ambiguous_or_unsettled_rows_never_authorize_a_switch",
+    "Welcome.test_missing_transition_or_uncertain_tap_never_replays_the_switch",
+    "Welcome.test_phone_dashboard_selected_before_any_switch_and_only_one_tap",
+    "Welcome.test_profile_does_not_accept_wrong_member_or_foreign_ui_or_tap_signout",
+    "Welcome.test_profile_uses_shipped_sidebar_and_requires_both_labels",
+    "Welcome.test_read_only_deep_link_only_if_dashboard_remains",
+    "Welcome.test_reopens_from_stock_launcher_once_before_first_app_tap",
+    "Welcome.test_sso_lost_phone_response_requests_only_readback_and_never_passes",
+    "Welcome.test_wont_reopen_through_unrecognized_system_screen"
+  ],
+  "qualification/full_stack/test_compose.py": [
+    "ComposeTest.test_cannot_rebind_or_upgrade_operator",
+    "ComposeTest.test_cannot_silently_change_global_or_client_policy",
+    "ComposeTest.test_cannot_union_roles_to_make_conflicts_disappear",
+    "ComposeTest.test_duplicate_json_fields_are_not_last_writer_wins",
+    "ComposeTest.test_mail_permissions_remain_account_local",
+    "ComposeTest.test_preserves_distinct_users_and_exact_client_replacements"
+  ],
+  "qualification/full_stack/test_database_probe.py": [
+    "Bindings.test_clean_stopped_inventory_and_unexpected_signature_refusal",
+    "Bindings.test_empty_operator_corpus_is_explicit_and_does_not_change_grant_checks",
+    "Bindings.test_empty_search_rejects_results_and_reported_engine_failure",
+    "Bindings.test_office_uses_application_connection_and_checks_tls",
+    "Bindings.test_owner_database_checks_change_only_corpus_and_never_retry",
+    "Bindings.test_owner_observation_is_claim_bound_and_never_dispatches_cases",
+    "Bindings.test_populated_corpus_requires_real_engine_result",
+    "Bindings.test_postgres_read_only_not_just_an_active_endpoint",
+    "Bindings.test_recorder_runs_only_read_only_return_admission_in_application",
+    "Bindings.test_shared_store_has_reviewed_command_mounted_policy_and_append_log",
+    "Bindings.test_stopped_checks_require_one_original_disk_and_profile_specific_inventory",
+    "Bindings.test_workplace_observer_checks_before_handoff_and_fits_with_policy",
+    "Bindings.test_workplace_probes_only_integrated_roles_and_stops_on_first_refusal",
+    "Bindings.test_wrapped_in_checked_guest_before_case_handoffs"
+  ],
+  "qualification/full_stack/test_desk_writer.py": [
+    "CustomerWriter.test_extra_role_or_unexpected_effective_permissions_refused",
+    "CustomerWriter.test_no_reuse_or_overwrite",
+    "CustomerWriter.test_only_role_and_user_created_and_permissions_checked",
+    "CustomerWriter.test_preconditions_refuse_before_any_database_access"
+  ],
+  "qualification/full_stack/test_domain_gateway_retry.py": [
+    "RelayPipeTest.test_dead_direction_closes_transport_instead_of_leaving_it_half_alive",
+    "RelayPipeTest.test_orderly_eof_preserves_the_other_direction",
+    "RelayPipeTest.test_peer_observes_eof_after_the_timeout",
+    "RetryTest.test_one_timeout_then_full_verification",
+    "RetryTest.test_timeouts_remain_fatal_after_bounded_attempts",
+    "RetryTest.test_wrong_certificate_is_not_retried"
+  ],
+  "qualification/full_stack/test_domain_mux.py": [
+    "DomainMux.test_all_32_cases_have_explicit_expected_authorities",
+    "DomainMux.test_exact_real_routes",
+    "DomainMux.test_incomplete_or_unapproved_client_hello_is_refused",
+    "SplitProof.test_tls_alert_does_not_count_as_bidirectional_handshake",
+    "SplitProof.test_tls_preserves_sni_trust_and_separate_ingress"
+  ],
+  "qualification/full_stack/test_draft_inventory.py": [
+    "Drafts.test_ambiguous_members_and_flag_drift_are_not_tombstones",
+    "Drafts.test_failed_examine_or_search_stops_without_retry",
+    "Drafts.test_one_unread_live_draft_and_optional_older_tombstone"
+  ],
+  "qualification/full_stack/test_elastic_memory.py": [
+    "MemoryTest.test_bad_handshake_refuses_without_exposing_payload",
+    "MemoryTest.test_deliberate_cut_accepts_only_disconnect_between_valid_samples",
+    "MemoryTest.test_elastic_admission_checks_disk_but_does_not_read_host_memory",
+    "MemoryTest.test_full_profile_keeps_ceiling_and_reserve",
+    "MemoryTest.test_guest_witness_starts_before_volume_prepare",
+    "MemoryTest.test_initial_pressure_or_unsolicited_data_cannot_be_armed_for_a_cut",
+    "MemoryTest.test_pending_region_needs_both_guest_and_qmp_confirmation",
+    "MemoryTest.test_ready_is_not_complete_workload_evidence",
+    "MemoryTest.test_replay_checks_each_sample_and_the_whole_growth_sequence",
+    "MemoryTest.test_reserve_and_ceiling_need_an_actual_low_memory_refusal",
+    "MemoryTest.test_scoring_cli_uses_eight_gib_and_existing_transport"
+  ],
+  "qualification/full_stack/test_element_return.py": [
+    "ReturnFromBrowser.test_boot_failure_marks_the_last_startup_step_without_recommissioning",
+    "ReturnFromBrowser.test_bounded_quote_failure_stages",
+    "ReturnFromBrowser.test_chrome_splash_is_not_a_tab_and_certificate_error_is_terminal",
+    "ReturnFromBrowser.test_composer_focus_uses_the_quoted_tree_and_rejects_an_unusable_target",
+    "ReturnFromBrowser.test_disposable_call_member_uses_one_private_first_device_handoff",
+    "ReturnFromBrowser.test_failed_consent_never_reopens_or_replays_signin",
+    "ReturnFromBrowser.test_foreign_labels_cannot_supply_app_state_or_leak_text",
+    "ReturnFromBrowser.test_no_device_creation_after_uncertain_issuer_or_existing_state",
+    "ReturnFromBrowser.test_one_received_reply_is_required_before_capture_without_sending_again",
+    "ReturnFromBrowser.test_recovery_never_sends_back_to_the_activity_without_an_ime",
+    "ReturnFromBrowser.test_returns_from_known_launcher_once_after_tab_approval",
+    "ReturnFromBrowser.test_send_requires_a_stable_target_and_unique_draft_and_never_replays",
+    "ReturnFromBrowser.test_swipe_only_the_original_proposal_once_and_require_the_native_quote",
+    "ReturnFromBrowser.test_timeline_description_is_only_an_alias_for_its_own_contained_text"
+  ],
+  "qualification/full_stack/test_grafana_probe.py": [
+    "GrafanaProbeTests.test_native_request_matches_unit_without_redirects_or_bodies",
+    "GrafanaProbeTests.test_only_inspected_private_ipv4",
+    "GrafanaProbeTests.test_only_named_database_driver_from_native_logger",
+    "GrafanaProbeTests.test_phase_is_fixed_vocabulary",
+    "GrafanaProbeTests.test_probe_events_do_not_change_readiness_or_leak_invalid_payloads"
+  ],
+  "qualification/full_stack/test_hairpin.py": [
+    "KernelAdmission.test_absent_or_partial_metadata_is_never_admitted",
+    "KernelAdmission.test_lease_is_one_use_and_no_unknown_metadata_reaches_kernel_control",
+    "KernelAdmission.test_rewriting_router_alone_cannot_reach_the_guest"
+  ],
+  "qualification/full_stack/test_home_baseline.py": [
+    "HomeBaseline.test_each_native_dashboard_wires_only_its_own_unscored_baseline",
+    "HomeBaseline.test_http_policy_translation_accepts_only_the_pinned_proxy",
+    "HomeBaseline.test_init_satisfies_packaged_literal_template_delimiters",
+    "HomeBaseline.test_only_one_owner_four_non_admins_and_no_excluded_bindings"
+  ],
+  "qualification/full_stack/test_jellyfin_phone.py": [
+    "ServerEntry.test_no_retry_and_only_fixed_error_codes_on_server_refusal",
+    "ServerEntry.test_only_app_challenge_and_one_approval_even_on_error",
+    "ServerEntry.test_stable_one_shot_connect_and_no_fallback_on_uncertain_submission",
+    "ServerEntry.test_wrong_or_unsettled_address_or_button_never_submits"
+  ],
+  "qualification/full_stack/test_livekit_phone.py": [
+    "CallAdmission.test_distinct_lobby_stages_and_bounded_shared_signin_mapping",
+    "CallAdmission.test_foreign_ambiguous_disabled_or_unsettled_prompts_are_not_grants",
+    "CallAdmission.test_separate_or_similarly_named_requester_is_not_element",
+    "CallAdmission.test_single_tap_per_permission_even_if_the_previous_tree_is_still_visible",
+    "CallAdmission.test_toolbar_and_active_group_card_require_exact_room_caller_and_geometry",
+    "CallAdmission.test_uncertain_action_is_never_resubmitted"
+  ],
+  "qualification/full_stack/test_owner_prelogin.py": [
+    "OwnerPrelogin.test_no_retries_or_error_text",
+    "OwnerPrelogin.test_requires_original_assignment_before_social",
+    "OwnerPrelogin.test_unreviewed_catalog_and_invalid_owner_are_not_query_inputs"
+  ],
+  "qualification/full_stack/test_pair.py": [
+    "PairTest.test_blocked_case_is_never_filled_by_a_scoped_result",
+    "PairTest.test_failure_message_never_reaches_receipt",
+    "PairTest.test_lost_observer_wire_leaves_remaining_rows_not_run",
+    "PairTest.test_observer_loss_stops_dispatch_and_preserves_undispatched_rows",
+    "PairTest.test_one_site_per_pass_not_per_case",
+    "PairTest.test_reused_site_rejected_before_second_action",
+    "PairTest.test_unclean_exit_stops_before_next_site",
+    "PairTest.test_wrong_image_is_refused_before_creating_evidence_or_booting"
+  ],
+  "qualification/full_stack/test_seafile_return.py": [
+    "NativeSSO.test_chrome_refusal_never_repeats_next_or_launches_an_issuer",
+    "NativeSSO.test_first_run_lag_and_web_content_do_not_authorize_another_tap",
+    "NativeSSO.test_fresh_address_and_button_are_verified_in_two_settled_trees",
+    "NativeSSO.test_keyboard_back_only_once_and_only_when_shown",
+    "NativeSSO.test_outsider_absence_needs_a_native_listing_and_refuses_either_private_library",
+    "NativeSSO.test_reset_requires_two_separate_confirmations_and_never_retries",
+    "NativeSSO.test_resume_can_cross_missing_trees_without_another_launch_or_grant"
+  ],
+  "qualification/full_stack/test_session.py": [
+    "AdmissionTests.test_requires_40_gib_available_and_keeps_disk_floor",
+    "WireTests.test_board_diagnostic_refines_only_the_failed_setup_callback",
+    "WireTests.test_board_diagnostic_rejects_duplicate_payload",
+    "WireTests.test_board_diagnostic_rejects_unknown_payload",
+    "WireTests.test_draft_readback_compares_only_the_exact_saved_uid",
+    "WireTests.test_draft_readback_refuses_mismatch_and_unknown_flags",
+    "WireTests.test_draft_readback_requires_a_single_private_receipt",
+    "WireTests.test_duplicate_witness_is_not_two_observations",
+    "WireTests.test_eof_deadline_and_failed_ack_disable_the_wire",
+    "WireTests.test_explicit_failure_is_not_overridden_by_ok",
+    "WireTests.test_forgejo_requires_native_witness",
+    "WireTests.test_guest_witness_does_not_mask_client_failure",
+    "WireTests.test_ha_preoffer_steps_are_case_specific",
+    "WireTests.test_ha_service_status_categories_are_preoffer_only",
+    "WireTests.test_kopia_witness_must_match_browser_receipt",
+    "WireTests.test_no_success_event_before_complete_draft_readback",
+    "WireTests.test_order_mismatch_never_dispatches",
+    "WireTests.test_public_crl_is_only_handed_to_matrix_and_call_suites",
+    "WireTests.test_ready_accepts_only_guest_uuid",
+    "WireTests.test_refusal_matches_index_without_client_dispatch",
+    "WireTests.test_terminal_guest_preoffer_failure_is_case_bound",
+    "WireTests.test_unknown_diagnostic_is_not_echoed",
+    "WireTests.test_workplace_never_requests_shared_draft_witness",
+    "WireTests.test_wrong_index_partial_offer_or_failed_frame_not_an_admission_refusal"
+  ],
+  "qualification/full_stack/test_targeted_diagnostic.py": [
+    "TargetedTests.test_dispatch_is_bound_and_diagnostic_is_not_a_full_pair",
+    "TargetedTests.test_full_inventory_on_one_install_is_never_a_pair",
+    "TargetedTests.test_idle_probe_is_explicit_and_a_changed_runner_cannot_report_success",
+    "TargetedTests.test_private_leaf_refuses_unreviewed_or_changed_bytes_before_boot",
+    "TargetedTests.test_private_receiver_cannot_be_activated_with_a_caller_pin",
+    "TargetedTests.test_private_receiver_uses_exact_leased_descriptor_and_separate_profiles",
+    "TargetedTests.test_reject_bad_selection_before_issuing_a_fixture",
+    "TargetedTests.test_selected_web_only_has_no_unselected_handoffs_or_phone_preflight"
+  ],
+  "qualification/full_stack/test_terminal_protocol.py": [
+    "TerminalProtocolTests.test_client_error_passes_to_case_handler_without_second_protocol_ack",
+    "TerminalProtocolTests.test_partial_bridge_bind_skips_pending_frame_and_closes_first_bridge",
+    "TerminalProtocolTests.test_terminal_guest_reports_single_fixed_refusal"
+  ],
+  "qualification/full_stack/test_terminal_transport.py": [
+    "Removal.test_ack_alone_guest_error_and_foreign_event_do_not_pass",
+    "Removal.test_event_can_precede_or_follow_command_ack",
+    "Removal.test_refuses_non_socket"
+  ],
+  "qualification/integrity/test_archive.py": [
+    "RecoveryTest.test_archive_holds_directory_lock_and_rejects_replaced_snapshot",
+    "RecoveryTest.test_boot_is_one_shot_even_when_the_first_readback_fails",
+    "RecoveryTest.test_boot_rejects_added_file_before_launch_or_replacement_during_readback",
+    "RecoveryTest.test_changed_selection_or_earlier_ciphertext_refuses_final_pack_receipt",
+    "RecoveryTest.test_different_device_recipient_or_question_cannot_publish_ready",
+    "RecoveryTest.test_incomplete_cut_proof_refused_before_restoring_any_files",
+    "RecoveryTest.test_late_disk_replacement_cannot_publish_ready",
+    "RecoveryTest.test_only_the_authenticated_inode_can_be_accepted_after_link",
+    "RecoveryTest.test_relocated_sparse_pair",
+    "RecoveryTest.test_replaced_identity_or_consumed_pack_input_withholds_ready",
+    "RecoveryTest.test_restored_boot_routes_version_and_rechecks_bindings_before_receipt",
+    "RecoveryTest.test_restored_receipts_must_match_original_bytes_not_just_parsed_ids",
+    "RecoveryTest.test_swapped_principal_not_enough_to_match_set_of_ids",
+    "RecoveryTest.test_truncated_second_ciphertext_with_recomputed_outer_pin",
+    "RecoveryTest.test_unexpected_files_not_in_the_pack_cannot_publish_ready",
+    "RecoveryTest.test_unexpected_pack_member_refused_before_destination_claim",
+    "RecoveryTest.test_wrong_key_and_manifest"
+  ],
+  "qualification/integrity/test_build_inputs.py": [
+    "InventoryTest.test_mode_link_content_and_extra_files_change_lock",
+    "InventoryTest.test_no_implicit_cache_or_fifo",
+    "InventoryTest.test_only_pinned_private_canonical_bytes_can_admit_a_build",
+    "InventoryTest.test_same_byte_file_replacement_during_hash_is_not_a_stable_inventory"
+  ],
+  "qualification/integrity/test_chat.py": [
+    "Chat.test_real_olm_no_login_or_store_writes",
+    "Chat.test_sealed"
+  ],
+  "qualification/integrity/test_generation.py": [
+    "GenerationTest.test_candidate_is_leased_until_commit",
+    "GenerationTest.test_changed_identity_or_label",
+    "GenerationTest.test_checks_precede_seal_and_both_leases_span_both_hashes",
+    "GenerationTest.test_extra_file_after_generation_sync_must_not_break_the_selected_cut",
+    "GenerationTest.test_install_rechecks_inventory_before_any_guest_and_rejects_partial_proof",
+    "GenerationTest.test_kill_install_and_upgrade",
+    "GenerationTest.test_late_writer_cannot_race_promotion",
+    "GenerationTest.test_no_rewind_or_partial_trial",
+    "GenerationTest.test_one_disk_lease_spans_pin_fsck_and_paired_inventory",
+    "GenerationTest.test_only_temporary_check_pair_released_after_verified_return",
+    "GenerationTest.test_owner_readback_is_mandatory_private_and_cannot_change_during_seal",
+    "GenerationTest.test_refuse_busy_source_candidate_and_competing_publisher",
+    "GenerationTest.test_refuse_corruption_never_auto_fallback",
+    "GenerationTest.test_same_uuid_replacement_or_late_disk_write_cannot_be_promoted",
+    "GenerationTest.test_selection_cannot_mix_earlier_and_later_inodes",
+    "GenerationTest.test_selector_and_immutable_inputs_must_not_change_during_trial",
+    "GenerationTest.test_selector_loss_never_reinitializes",
+    "GenerationTest.test_small_receipts_are_bounded_and_canonical",
+    "GenerationTest.test_stopped_receipt_binds_original_plan_images_and_inventory",
+    "GenerationTest.test_storage_failure_before_publication",
+    "GenerationTest.test_symlink_extra_file_wrong_root",
+    "GenerationTest.test_synthetic_phase_routing_and_cut_selection_without_launching_guests",
+    "GenerationTest.test_temporary_check_refuses_extra_files_and_changed_disk",
+    "GenerationTest.test_valid_hash_of_partial_or_substituted_workplace_plan_is_not_a_pair",
+    "GenerationTest.test_workplace_inventory_rejects_unallocated_worker_before_receipt"
+  ],
+  "qualification/integrity/test_sqlite_audit.py": [
+    "Signatures.test_only_exact_private_worker_paths_are_exceptions",
+    "Signatures.test_refuse_writer_link_and_public_disk",
+    "Signatures.test_signatures_not_names_and_no_writes"
+  ],
+  "qualification/integrity/test_trial.py": [
+    "TrialTest.test_application_markers_are_bound_not_pooled",
+    "TrialTest.test_clean_shutdown_must_precede_schema_receipt",
+    "TrialTest.test_committed_ledger_survives_process_loss",
+    "TrialTest.test_maintenance_receipt_requires_sealed_history_not_a_new_baseline",
+    "TrialTest.test_memory_wait_bounded_and_malformed_sample_not_retried",
+    "TrialTest.test_memory_wait_only_before_a_new_boot_and_rechecks_exclusivity",
+    "TrialTest.test_no_torn_extra_or_cross_phase_receipt_before_fault_or_ack",
+    "TrialTest.test_observer_is_read_only_return_not_setup",
+    "TrialTest.test_only_after_framed_guest_start",
+    "TrialTest.test_only_fixed_maintenance_progress_without_success",
+    "TrialTest.test_original_shared_records_not_legacy_table_counts",
+    "TrialTest.test_partial_schema_commit_requires_explicit_reversal",
+    "TrialTest.test_rehearsal_checks_the_actual_destination_not_a_different_mount",
+    "TrialTest.test_return_requires_database_admission_before_original_records",
+    "TrialTest.test_return_requires_ordered_role_and_original_device_witnesses",
+    "TrialTest.test_standalone_clones_need_allocated_bytes_above_boot_reserve"
+  ],
+  "qualification/integrity/test_valkey.py": [
+    "AppendOnly.test_acknowledged_writes_and_truncated_clone",
+    "GuestBoundary.test_cannot_request_a_fault_on_a_provided_site",
+    "GuestBoundary.test_component_scripts_fit_firmware_and_bind_known_receipts",
+    "GuestBoundary.test_refuse_preexisting_destination_or_insufficient_space_before_claim",
+    "GuestBoundary.test_requires_separate_offline_service_and_exact_frame"
+  ],
+  "qualification/journey_core/browser-contracts.cjs": [
+    "node:test"
+  ],
+  "qualification/journey_core/test-core.cjs": [
+    "node:test"
+  ],
+  "qualification/journey_core/test-mas.cjs": [
+    "node:test"
+  ],
+  "qualification/journey_core/test_android_device.py": [
+    "PrivateBoot.test_marker_is_private_before_launcher_redirection",
+    "PrivateBoot.test_nonregular_public_linked_or_oversized_marker_never_authorizes_adb",
+    "PrivateBoot.test_only_publish_after_the_private_server_has_started",
+    "PrivateBoot.test_only_ready_live_launcher_can_offer_its_own_namespace"
+  ],
+  "qualification/journey_core/test_providers.py": [
+    "ProviderContracts.test_dependency_closure_does_not_dispatch_parent_clients",
+    "ProviderContracts.test_no_install_replay_or_wrong_state_policy",
+    "ProviderContracts.test_provider_contracts_are_distinct_from_client_execution"
+  ],
+  "qualification/journey_core/test_registry.py": [
+    "RegistryTests.test_invalid_apk_identity_never_reaches_device",
+    "RegistryTests.test_missing_witness_bad_mode_and_duplicate_contract_rejected",
+    "RegistryTests.test_negative_selection",
+    "RegistryTests.test_reviewed_assertion_coverage",
+    "RegistryTests.test_same_driver_across_routes_and_bounded_permissions",
+    "RegistryTests.test_scoped_and_integrated_commands",
+    "RegistryTests.test_selected_graph_and_original_client_order",
+    "RegistryTests.test_separate_preparation_and_idle_diagnostic",
+    "RegistryTests.test_substitute_site_not_a_release_route"
+  ],
+  "qualification/journey_poc/test-pilot.cjs": [
+    "node:test"
+  ],
+  "qualification/journey_poc/test_driver.py": [
+    "TestDriver.test_direct_isolate_has_no_default_route",
+    "TestDriver.test_direct_reader_checks_lease_and_descriptor_before_guest_or_disk",
+    "TestDriver.test_no_missing_or_reordered_pass",
+    "TestDriver.test_only_fixed_diagnostic_labels",
+    "TestDriver.test_parent_rejects_failed_worker",
+    "TestDriver.test_reader_refuses_competing_slot_or_unidentified_vm_before_image_open",
+    "TestDriver.test_rejected_worker_sends_one_bounded_failure_and_exits_nonzero"
+  ],
+  "qualification/journeys/donetick/test-denial.cjs": [
+    "node:test"
+  ],
+  "qualification/journeys/donetick/test_paired.py": [
+    "CardTest.test_no_guess_when_action_is_disabled_or_layout_changes",
+    "CardTest.test_other_assignment_not_selected",
+    "CardTest.test_selects_completion_not_adjacent_menu",
+    "StockTest.test_direct_leaf_requires_crl_and_exact_readonly_image",
+    "StockTest.test_managed_direct_rejects_other_origin_before_dispatch",
+    "StockTest.test_missing_denial_or_wrong_action_does_not_count",
+    "StockTest.test_origin_from_generated_direct_image_only",
+    "StockTest.test_stock_accessible_child_does_not_duplicate_its_button",
+    "StockTest.test_stock_control_must_be_unique_and_visible",
+    "StockTest.test_stock_save_dismisses_optional_ime_before_tap",
+    "StockTest.test_stock_task_above_bottom_snackbar_is_not_obscured",
+    "StockTest.test_stock_task_waits_for_dialog_without_tapping_behind_it",
+    "StockTest.test_two_site_gate"
+  ],
+  "qualification/journeys/element/test-reply.cjs": [
+    "node:test"
+  ],
+  "qualification/journeys/firefly-iii/test-ledger.cjs": [
+    "node:test"
+  ],
+  "qualification/journeys/jupyter-notebook/test-dialog.cjs": [
+    "manual"
+  ],
+  "qualification/journeys/kopia/test_run.py": [
+    "DisposalTest.test_failed_evidence_or_interruption_discards_only_this_run"
+  ],
+  "qualification/journeys/livekit/private-lan.sh": [
+    "manual"
+  ],
+  "qualification/journeys/livekit/test-caller.cjs": [
+    "node:test"
+  ],
+  "qualification/journeys/mailserver/test_delivery.py": [
+    "Downloads.test_separate_messages_and_corruption_are_rejected"
+  ],
+  "qualification/journeys/openbao/test-commission.sh": [
+    "manual"
+  ],
+  "qualification/journeys/openbao/test-openbao.cjs": [
+    "node:test"
+  ],
+  "qualification/journeys/openbao/test_profiles.py": [
+    "Profiles.test_not_a_direct_public_repeat_or_suite_action",
+    "Profiles.test_unscored_and_explicit"
+  ],
+  "qualification/journeys/seafile/test-phone-state.cjs": [
+    "node:test"
+  ],
+  "qualification/journeys/seafile/test_android.py": [
+    "EvidenceTest.test_disabled_row_applies_to_its_label_not_other_actions",
+    "EvidenceTest.test_downloaded_bytes_require_one_named_file_and_a_valid_digest",
+    "EvidenceTest.test_file_specific_denial_not_an_outage_or_another_origin"
+  ],
+  "qualification/journeys/seafile/test_vm_slot.py": [
+    "VmSlotTest.test_clean_teardown_requires_acknowledged_powerdown_and_zero_exit",
+    "VmSlotTest.test_console_retains_only_bounded_boot_categories",
+    "VmSlotTest.test_forced_cleanup_is_not_a_clean_teardown",
+    "VmSlotTest.test_refuses_symlink_in_private_state",
+    "VmSlotTest.test_two_receipts_can_run_without_admitting_a_third_guest"
+  ],
+  "qualification/journeys/searxng/run-real.py": [
+    "manual"
+  ],
+  "qualification/proposals/ntfy/check-candidate.sh": [
+    "manual"
+  ],
+  "qualification/proposals/ntfy/test_custody.py": [
+    "Mounts.test_protected_handoffs"
+  ],
+  "qualification/proposals/ntfy/test_original.py": [
+    "Control.test_drift_refused_without_writes",
+    "Control.test_original_and_cold",
+    "Control.test_realm_requires_actual_render_identity_before_issuance",
+    "Control.test_uncertain_issue_is_not_reentered"
+  ],
+  "qualification/proposals/ntfy/test_proposal.py": [
+    "Native.test_constructor_is_fresh_only_one_attempt",
+    "Native.test_first_use_bound_to_original_person_once",
+    "Native.test_initial_store_not_empty_or_cleaned",
+    "Native.test_reject_cache_loss_replacement_expiry",
+    "Native.test_reject_changed_auth",
+    "Native.test_reject_roster_or_custody_drift",
+    "Native.test_two_read_only_boots",
+    "Proposals.test_default_and_prior_versions_identical",
+    "Proposals.test_explicit_ntfy1",
+    "Proposals.test_only_scoped_sources",
+    "Proposals.test_r3_config"
+  ],
+  "qualification/src/test/kotlin/net/datamancy/acceptance/CompletionRequirementsTest.kt": [
+    "compiled policy matches selected inventory and explicitly names infrastructure and variants",
+    "complete minimum declarations pass structure but missing client variants and semantics do not",
+    "every annotated Kotlin acceptance test has a discoverable void return",
+    "legacy record serialization remains byte compatible without silently acquiring v2 authority",
+    "native Bao keeps grant readback on restore and write or CAS assertions on install only",
+    "native assertion sets distinguish installation and restore",
+    "requirements CLI emits policy not fabricated executable cases"
+  ],
+  "qualification/src/test/kotlin/net/datamancy/acceptance/CoverageTest.kt": [
+    "Android and web require separate cases",
+    "an empty manifest does not pass the inventory",
+    "declared tests without real runners and real routes do not pass",
+    "native declarations cannot substitute for implemented cases",
+    "qualified adapter transitive local helpers must be pinned and cannot disappear",
+    "real route declarations refuse embedded credentials query fragments and alternate ports"
+  ],
+  "qualification/src/test/kotlin/net/datamancy/acceptance/ReleaseGateTest.kt": [
+    "a dirty reinstall or missing functional case fails",
+    "distinct complete synthetic receipts satisfy the invariant only",
+    "reused install or backup and incomplete restore fail closed",
+    "v3 infrastructure is mandatory for both phases but coverage is diagnostic",
+    "vault infrastructure cannot disappear behind a successful keykeeper case",
+    "zero or one attempt is never two of two"
+  ],
+  "qualification/tests/test_guest_case_inventory.py": [
+    "GuestCaseInventory.test_current_release_does_not_score_providers_or_restore",
+    "GuestCaseInventory.test_driver_bytes_are_bound_to_the_plan",
+    "GuestCaseInventory.test_filter_by_exact_revision_never_credits_other_versions"
+  ],
+  "qualification/tests/test_mas_backchannels.py": [
+    "DirectEdges.test_direct_network_with_scoped_and_global_short_names",
+    "DirectEdges.test_ingress_edges_do_not_compose",
+    "DirectEdges.test_missing_network_definition_is_not_negative_evidence",
+    "DirectEdges.test_short_name_on_wrong_network_is_one_way_only"
+  ],
+  "qualification/tests/test_owner_appliance_receipt_index.py": [
+    "ReceiptIndex.test_both_browser_scopes_produce_only_an_index",
+    "ReceiptIndex.test_changed_witness_or_symlink_cannot_count",
+    "ReceiptIndex.test_wrong_recovery_notes_and_stopped_case_are_refused"
+  ],
+  "qualification/tests/test_review_sogo_image.py": [
+    "Review.test_each_file_must_come_from_matching_read_only_media",
+    "Review.test_foreign_or_writable_input_never_reaches_an_image_tool"
+  ],
+  "scripts/huly-bootstrap-unit.cjs": [
+    "node:test"
+  ],
+  "scripts/huly-kvs-unit.cjs": [
+    "node:test"
+  ],
+  "scripts/huly-supervisor-unit.cjs": [
+    "node:test"
+  ],
+  "scripts/test_erpnext_bridge_runtime.py": [
+    "ErpBridgeRuntimeTest.test_authenticated_native_manifest_commands_share_the_installers_key",
+    "ErpBridgeRuntimeTest.test_only_exact_native_shapes_are_translated",
+    "ErpBridgeRuntimeTest.test_rq_client_discovery_queries_only_its_own_connection"
+  ],
+  "scripts/test_erpnext_redis_bridge.py": [
+    "ErpBridgeSourceTest.test_bounded_resp_rejects_inline_null_or_oversized_and_never_forwards",
+    "ErpBridgeSourceTest.test_exact_native_realtime_and_rq_channels_not_arbitrary_sidekiq_or_matrix",
+    "ErpBridgeSourceTest.test_foreign_client_password_aborts_before_any_provider_command",
+    "ErpBridgeSourceTest.test_native_site_qualified_keys_and_other_product_enumeration_denied",
+    "ErpBridgeSourceTest.test_rq_clearing_lua_must_be_exact_original_source_and_only_owned_queue"
+  ],
+  "scripts/test_guest_recorder_guard.py": [
+    "Recorder.test_commissioned_owner_can_finish_pending_wizard_but_not_be_replaced",
+    "Recorder.test_direct_needs_linked_original_provider",
+    "Recorder.test_missing_or_different_schema_never_migrated",
+    "Recorder.test_oidc_install_requires_the_exact_owner_even_before_core_starts",
+    "Recorder.test_only_native_install_may_start_without_original_auth_and_schema",
+    "Recorder.test_read_only_tls_no_new_files",
+    "Recorder.test_refuse_foreign_subject_config_and_url_before_connect"
+  ],
+  "scripts/test_homeassistant_recovery_guard.py": [
+    "RecoveryGuardTest.test_admission_is_read_only_and_accepts_empty_closed_sidecar",
+    "RecoveryGuardTest.test_links_fifo_permissions_and_empty_config_refuse",
+    "RecoveryGuardTest.test_main_executes_only_after_admission_and_errors_are_private",
+    "RecoveryGuardTest.test_missing_corrupt_old_schema_and_missing_table_do_not_initialize",
+    "RecoveryGuardTest.test_optimized_interpreter_refuses_before_imports",
+    "RecoveryGuardTest.test_original_owner_provider_and_completed_onboarding_are_required"
+  ],
+  "scripts/test_hub_agent.py": [
+    "HubAgentTests.test_bad_control_secret_stops_before_listener_creation",
+    "HubAgentTests.test_bad_exit_and_descendant_failure_never_mark_stopped",
+    "HubAgentTests.test_cleanup_and_main_refuse_host_pid_namespace_before_effects",
+    "HubAgentTests.test_http_actions_have_no_body_or_argv_and_authenticate_before_effects",
+    "HubAgentTests.test_main_wires_fixed_tls_command_and_denies_peer_before_handshake",
+    "HubAgentTests.test_partial_or_unclean_journal_cannot_be_replayed",
+    "HubAgentTests.test_pid_namespace_descendant_retirement_reaps_and_bounds_escalation",
+    "HubAgentTests.test_response_framing_does_not_log_private_headers",
+    "HubAgentTests.test_spawn_uncertainty_and_failed_children_are_not_success",
+    "HubAgentTests.test_start_is_exclusive_and_clean_shutdown_is_durable",
+    "HubAgentTests.test_state_is_authenticated_and_health_does_not_hide_failure",
+    "HubAgentTests.test_unexpected_exit_force_kill_and_surviving_descendants_fail_closed"
+  ],
+  "scripts/test_hub_config.py": [
+    "HubConfigTests.test_fixture_authentication_and_no_admin_or_cross_origin_cookies",
+    "HubConfigTests.test_https_control_is_fixed_bounded_no_proxy_redirect_or_retry",
+    "HubConfigTests.test_native_configuration_entrypoint",
+    "HubConfigTests.test_native_lifecycle_acknowledgments_and_failures",
+    "HubConfigTests.test_no_dynamic_users_or_named_servers"
+  ],
+  "scripts/test_huly_bootstrap.py": [
+    "HulyBootstrapSafety.test_native_bootstrap_boundaries_without_network_or_native_processes"
+  ],
+  "scripts/test_livekit_sdk.py": [
+    "LiveKitSdkTest.test_acquire_repeat_changed_bytes_symlink_and_redirect",
+    "LiveKitSdkTest.test_exact_member_and_integrity"
+  ],
+  "scripts/test_mail_bootstrap.py": [
+    "MailBootstrapTest.test_api_bounds_and_correlations",
+    "MailBootstrapTest.test_foreign_builtin_is_never_disabled",
+    "MailBootstrapTest.test_interruption_stops_child",
+    "MailBootstrapTest.test_invalid_fixture_and_hash",
+    "MailBootstrapTest.test_listener_deadline",
+    "MailBootstrapTest.test_listener_retry_only_reads",
+    "MailBootstrapTest.test_missing_store_blocks_ready",
+    "MailBootstrapTest.test_missing_write_acknowledgement",
+    "MailBootstrapTest.test_optimized_python_refused",
+    "MailBootstrapTest.test_pid_and_intent_guard",
+    "MailBootstrapTest.test_premature_exit",
+    "MailBootstrapTest.test_rejected_write_retains_response_and_no_ready",
+    "MailBootstrapTest.test_resolve_lists_and_missing_references",
+    "MailBootstrapTest.test_shutdown_rejections",
+    "MailBootstrapTest.test_success_and_exclusive_no_replay"
+  ],
+  "scripts/test_mastodon_redis_bridge.py": [
+    "FixedMastodonNativeRedisProfile.test_2fa_and_status_counters_keep_the_pinned_native_limit_and_retention",
+    "FixedMastodonNativeRedisProfile.test_application_write_eof_and_evalsha_noscript_are_not_replayed",
+    "FixedMastodonNativeRedisProfile.test_auth_and_antispam_real_scoped_reads_but_no_challenge_override_or_list_writes",
+    "FixedMastodonNativeRedisProfile.test_context_refresh_only_reads_the_two_pinned_fields",
+    "FixedMastodonNativeRedisProfile.test_frontend_virtual_db0_only_never_grants_provider_select",
+    "FixedMastodonNativeRedisProfile.test_hello_sanitizes_global_provider_id_and_refuses_modules",
+    "FixedMastodonNativeRedisProfile.test_info_requires_native_and_compat_versions_and_sanitizes",
+    "FixedMastodonNativeRedisProfile.test_legacy_intent_present_can_be_read_but_never_authorizes_reload",
+    "FixedMastodonNativeRedisProfile.test_lost_ack_on_reload_invalidates_the_previous_observation",
+    "FixedMastodonNativeRedisProfile.test_lost_ack_or_readback_never_becomes_a_reload_grant",
+    "FixedMastodonNativeRedisProfile.test_native_multi_key_script_shape_and_budget_reject_missing_foreign_or_huge",
+    "FixedMastodonNativeRedisProfile.test_native_unprefixed_sidekiq_rails_streaming_and_suj_are_admitted",
+    "FixedMastodonNativeRedisProfile.test_no_load_before_durable_pending_or_if_journal_corrupt",
+    "FixedMastodonNativeRedisProfile.test_observed_first_load_only_reloads_in_a_distinct_proved_lifetime",
+    "FixedMastodonNativeRedisProfile.test_observed_sidekiq_job_and_beat_keys_are_command_scoped_and_mapped",
+    "FixedMastodonNativeRedisProfile.test_only_exact_refreshed_oauth_controller_lookup_is_admitted",
+    "FixedMastodonNativeRedisProfile.test_pinned_native_approval_and_sidekiq_cleanup_keys",
+    "FixedMastodonNativeRedisProfile.test_release_custody_is_scoped_and_secrets_remain_private",
+    "FixedMastodonNativeRedisProfile.test_resp_wire_is_bounded_and_roundtrips_binary_native_lua",
+    "FixedMastodonNativeRedisProfile.test_selected_sidekiq_poller_script_is_source_pinned_and_has_exact_keys",
+    "FixedMastodonNativeRedisProfile.test_unknown_keys_cross_generation_global_metadata_and_script_bypass_fail_closed"
+  ],
+  "scripts/test_office_callback_guard.py": [
+    "CallbackGuardTest.test_browser_scope_and_invalid_document_metadata_denied",
+    "CallbackGuardTest.test_completed_duplicate_is_idempotent_and_uncertain_write_not_replayed",
+    "CallbackGuardTest.test_download_origin_traversal_and_duplicate_fields_denied",
+    "CallbackGuardTest.test_duplicate_never_grants_another_save_and_uncertain_commits_refuse",
+    "CallbackGuardTest.test_missing_completion_and_foreign_operations_fail_closed",
+    "CallbackGuardTest.test_native_ce10_body_envelope_and_purpose_are_verified",
+    "CallbackGuardTest.test_native_diagnostic_never_formats_or_forwards_upstream_record",
+    "CallbackGuardTest.test_resigned_operation_has_same_replay_identity",
+    "CallbackGuardTest.test_signed_body_and_bounded_lifetime_required",
+    "CallbackGuardTest.test_uncertain_ledger_ack_and_boolean_native_success_are_not_acknowledged",
+    "CallbackGuardTest.test_verified_backend_and_fixed_schema"
+  ],
+  "scripts/test_process_init.py": [
+    "ProcessInitTests.test_exit_status_and_configuration_failures",
+    "ProcessInitTests.test_native_handler_receives_termination",
+    "ProcessInitTests.test_unhandled_child_signal_is_preserved"
+  ],
+  "scripts/test_seafile_supervisor.py": [
+    "SeafileSupervisorTests.test_child_exit_fails_group_without_restart",
+    "SeafileSupervisorTests.test_signal_stops_group",
+    "SeafileSupervisorTests.test_spawn_and_configuration_failures",
+    "SeafileSupervisorTests.test_unresponsive_child_fails_shutdown"
+  ],
+  "scripts/test_shipped_python_syntax.py": [
+    "ShippedPythonSyntaxTest.test_all_shipped_python_parses_before_native_invocation"
+  ],
+  "workplace/tests/network_probe.py": [
+    "manual"
+  ],
+  "workplace/tests/test-completion.cjs": [
+    "node:test"
+  ],
+  "workplace/tests/test-lane-review.cjs": [
+    "node:test"
+  ],
+  "workplace/tests/test-oauth-return.cjs": [
+    "node:test"
+  ],
+  "workplace/tests/test-pi.mjs": [
+    "node:test"
+  ],
+  "workplace/tests/test-research.cjs": [
+    "node:test"
+  ],
+  "workplace/tests/test_actor.py": [
+    "Actors.test_access_proof",
+    "Actors.test_read_only_identity_projection",
+    "Actors.test_return_is_not_enrollment"
+  ],
+  "workplace/tests/test_admission.py": [
+    "Admission.test_admission_wire_preserves_workload_operation",
+    "Admission.test_binding",
+    "Admission.test_grant_denials",
+    "Admission.test_signing_requires_private_service_credential",
+    "Admission.test_ssh_certificate"
+  ],
+  "workplace/tests/test_clients.py": [
+    "Clients.test_constrained_documents",
+    "Clients.test_dav",
+    "Clients.test_direct_session_is_not_an_external_token",
+    "Clients.test_external_completion_no_fallback",
+    "Clients.test_imap_receipt_never_marks_read",
+    "Clients.test_inbox",
+    "Clients.test_issue_writer",
+    "Clients.test_ledger_json_api",
+    "Clients.test_local_submission",
+    "Clients.test_no_write_replay_or_redirect",
+    "Clients.test_reads",
+    "Clients.test_scoped_publication",
+    "Clients.test_single_origin_upload",
+    "Clients.test_virtual_only",
+    "Clients.test_wrong_grant_and_unsafe_resource"
+  ],
+  "workplace/tests/test_dashboard_grants.py": [
+    "DashboardGrants.test_no_replay",
+    "DashboardGrants.test_retire_only_original"
+  ],
+  "workplace/tests/test_delivery.py": [
+    "NativeMail.test_only_search_may_repeat",
+    "NativeMail.test_unknown_acceptance_never_replays"
+  ],
+  "workplace/tests/test_diagnostic_controls.py": [
+    "Controls.test_fixed_memory_does_not_enable_hotplug_without_a_controller",
+    "Controls.test_integrated_probe_budget",
+    "Controls.test_integrated_selection",
+    "Controls.test_joint_handoff_never_aliases_the_two_nonmembers",
+    "Controls.test_no_combining_activity_windows",
+    "Controls.test_private_ext4_seed",
+    "Controls.test_static_creation_is_external_to_ordinary_account_restore"
+  ],
+  "workplace/tests/test_home_observer.py": [
+    "HomeObserver.test_image_selects_one_issuer"
+  ],
+  "workplace/tests/test_lane_tools.py": [
+    "Tools.test_display",
+    "Tools.test_lease",
+    "Tools.test_native_routes",
+    "Tools.test_real_driver_socket",
+    "Tools.test_shared_handoff_never_relabels_an_earlier_checkpoint"
+  ],
+  "workplace/tests/test_media.py": [
+    "Media.test_ambiguous_stop_not_repeated",
+    "Media.test_authorization_binds_session_to_device",
+    "Media.test_real_mp4"
+  ],
+  "workplace/tests/test_messaging.py": [
+    "Signing.test_cross_signing_never_replays_a_lost_upload",
+    "Signing.test_first_device_chain_and_no_reset",
+    "Store.test_encrypted_attachment_only_once",
+    "Store.test_missing_joined_state_is_not_send_permission",
+    "Store.test_return_requires_original_device",
+    "Store.test_subscription_cursor_and_gap"
+  ],
+  "workplace/tests/test_network.py": [
+    "Egress.test_default_peer_only",
+    "Egress.test_explicit_mail",
+    "Egress.test_no_argument_or_firewall_injection",
+    "Egress.test_portable_allowlist"
+  ],
+  "workplace/tests/test_notebook.py": [
+    "Notebook.test_ambiguous_execution_never_replayed",
+    "Notebook.test_requires_idle_and_correlated_reply"
+  ],
+  "workplace/tests/test_organizer.py": [
+    "Organizer.test_no_retry_or_invitations",
+    "Organizer.test_private"
+  ],
+  "workplace/tests/test_paired_board.py": [
+    "BoardLink.test_assignment_required_even_for_editor",
+    "BoardLink.test_mismatch_before_mutation",
+    "BoardLink.test_one_write",
+    "BoardLink.test_search_is_bound_to_one_actor_and_one_term",
+    "BoardLink.test_wire_exits_after_final_reply"
+  ],
+  "workplace/tests/test_paired_search.py": [
+    "PairedSearch.test_denied_with_upstream_change_stops_before_reader",
+    "PairedSearch.test_renewal_preserves_subject_and_expired_token_checked_first",
+    "PairedSearch.test_swapped_subject_never_delivered"
+  ],
+  "workplace/tests/test_principals.py": [
+    "Accounts.test_lost_response_is_never_replayed",
+    "Accounts.test_missing_registry_and_unsafe_origin",
+    "Accounts.test_no_external_effect_until_directory_sync",
+    "Accounts.test_no_reentrant_grant_or_duplicate_receipt",
+    "Accounts.test_stable_read_not_provisioning"
+  ],
+  "workplace/tests/test_provider.py": [
+    "Provider.test_binding_and_minimal_projection",
+    "Provider.test_cross_account_and_excess_material"
+  ],
+  "workplace/tests/test_replacement.py": [
+    "Replacement.test_after_cleanup",
+    "Replacement.test_after_commit",
+    "Replacement.test_ambiguous_no_mutation",
+    "Replacement.test_before_create",
+    "Replacement.test_before_first_rename",
+    "Replacement.test_between_renames"
+  ],
+  "workplace/tests/test_repository.py": [
+    "Git.test_private_transport",
+    "Git.test_reject_ambiguous_targets"
+  ],
+  "workplace/tests/test_search_grants.py": [
+    "SearchAccounts.test_distinct_subjects_no_secret_projection",
+    "SearchAccounts.test_no_exchange_for_mixed_accounts",
+    "SearchAccounts.test_wrong_target_or_scope_no_retry"
+  ],
+  "workplace/tests/test_search_isolation.py": [
+    "Isolation.test_connector_without_traffic",
+    "Isolation.test_integrated_without_traffic"
+  ],
+  "workplace/tests/test_storage.py": [
+    "Roster.test_ambiguous_or_unreadable_rows_refused",
+    "Roster.test_directory_sync_error_is_not_a_success_or_implicit_rewind",
+    "Roster.test_disabled_binding_survives_atomic_return",
+    "Roster.test_failure_before_publish_preserves_original_and_cleans_temporary",
+    "Roster.test_unsafe_receipt_refused_without_adoption",
+    "Storage.test_missing_or_replaced_storage_refused",
+    "Storage.test_only_first_admission_can_create_a_home",
+    "Storage.test_project_limits_survive_return"
+  ]
+}

@@ -74,6 +74,18 @@ class CaseRosters(unittest.TestCase):
             # separate non-secret commissioning policy. Also checked at boot.
             total=sum(len(v.encode())+1 for v in encoded+guest_args(10) if v.startswith('type=11,'))
             self.assertLessEqual(total+4096,65525)
+            # External fixtures use only the fixed FULLSSO13 record (well
+            # under 1 KiB), not arbitrary notice text. Reserve 2 KiB for it.
+            observer(path,plan,disjoint=True,files=True,social=True,importer=True,operators=True,
+                     board=True,desk=True,chore=True,home=True,terminal=True,media=True,external_fixtures=True)
+            self.assertNotIn('/usr/share/p0/site-policy.list', path.read_text())
+            self.assertIn('/run/p0-qualification/templates/site-policy.list', path.read_text())
+            encoded=diagnostics('full-sso',path,86400,independent=True,observer_uart=True,
+                                public_credentials=credentials,import_credentials=imports)
+            for fd in (None, 10):
+                args=encoded+guest_args(fd,external_fixtures=True)
+                self.assertEqual(sum('systemd.unit-dropin.p0-site-prepare.service=' in v for v in args),1)
+                self.assertLessEqual(sum(len(v.encode())+1 for v in args if v.startswith('type=11,'))+2048,65525)
 
     def test_transfer_case_is_last_and_has_exact_scoped_handoff(self):
         original=required_cases(); ordered=required_cases(True)

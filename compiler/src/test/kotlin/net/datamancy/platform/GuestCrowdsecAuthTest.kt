@@ -8,6 +8,15 @@ class GuestCrowdsecAuthTest {
         requireNotNull(javaClass.getResourceAsStream("/fragments/$path/fragment.yaml")).use { GraphFragment.lint(it.readAllBytes()) }
     })
 
+    @Test fun localAgentNeedsNoProbeCredential() {
+        for (mode in listOf("direct", "sso")) {
+            val init = plan(mode).definitions.getValue(ref).processes.single { it.id == "crowdsec-guard-init" }
+            val script = init.command.last()
+            assertContains(script, "machines add p0-local-agent --auto")
+            assertFalse(listOf("bouncers add", "bouncer-key", "private-probe", "private-fixture").any(script::contains))
+        }
+    }
+
     @Test fun directIsAnIndependentPrivateCliGraph() {
         val p = plan("direct"); assertEquals(listOf("v2/postgres/r1", ref), p.report.fragments)
         val f = p.definitions.getValue(ref)

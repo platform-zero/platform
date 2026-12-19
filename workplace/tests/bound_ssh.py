@@ -18,6 +18,7 @@ RequiresMountsFor=/work
 After=ssh.service
 [Service]
 Type=simple
+LoadCredential=workplace-ssh-ca:/work/ssh/disposable_ca
 LoadCredential=wp-admission-probe
 LoadCredential=wp-limits-probe
 ExecStart=/usr/bin/python3 -IB %d/wp-admission-probe

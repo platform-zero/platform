@@ -94,10 +94,10 @@ def verify_telemetry(data, policy, *, cut):
         previous=event
 
 
-def guest_args(fd, *, maintenance=False):
-    # Start before volume import. The regular observer/commissioning wire stays separate.
+def guest_args(fd, *, maintenance=False, external_fixtures=False):
+    # The two optional hooks must share one systemd drop-in credential.
     values={
-        'p0-full-memory-agent': (HERE/'elastic_guest.py').read_bytes(),
+        'p0-full-memory-agent': (HERE.parents[1]/'image/guest/memory.py').read_bytes(),
         'systemd.extra-unit.p0-full-memory-agent.service': b'''[Unit]
 Description=Disposable read-only guest memory witness
 ConditionPathExists=!/etc/initrd-release
@@ -122,6 +122,23 @@ StandardError=null
             b'[Service]\nExecStart=\nExecStart=/usr/bin/sleep 3600\nTimeoutStartSec=1800\n')
     args=['-device','virtio-serial-pci','-chardev',f'socket,id=fullmem,fd={fd}',
           '-device','virtserialport,chardev=fullmem,name=net.p0.full-memory']
+    if fd is None:
+        if maintenance or not external_fixtures:
+            raise ValueError('missing memory transport')
+        args, values = [], {}
+    if external_fixtures:
+        if maintenance:
+            raise ValueError('cannot provision fixtures during maintenance')
+        key = 'systemd.unit-dropin.p0-site-prepare.service'
+        values['p0-fixture-prepare'] = (HERE/'fixture_prepare.sh').read_bytes()
+        values[key] = values.get(key, b'') + b'''[Service]
+PrivateMounts=yes
+RuntimeDirectory=p0-qualification
+RuntimeDirectoryMode=0700
+LoadCredential=p0-fixture-prepare
+ExecStart=
+ExecStart=/bin/bash %d/p0-fixture-prepare
+'''
     for key,value in values.items():
         args+=['-smbios','type=11,value=io.systemd.credential.binary:'+key+'='+base64.b64encode(value).decode()]
     return args

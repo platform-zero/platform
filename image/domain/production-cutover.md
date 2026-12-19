@@ -42,8 +42,12 @@ validated operator-only profile. The separate `OWNER1` selector uses a complete
 compiler projection. Before admitting a release, review each dependent initializer
 and prove that it creates only the intended operator, never the case actors or test
 fixtures, and preserves the exact issuer, callbacks and private-service
-boundaries. Retain the lab mode for the two fresh qualifying sites on the same
-root bytes. Do not migrate, edit or promote either of those site disks.
+boundaries. Qualify the same root bytes on two fresh disposable sites with the
+external `qualification.tar` and the qualification-only preparation override.
+Record the archive digest with the evidence; the image pin covers its expected
+digest. Never attach the archive, inject observer units or override preparation
+on an operator launch. Do not migrate, edit or promote either lab disk. A
+successful lab pair does not replace a separate `OWNER1` rehearsal.
 
 The selector must bind the chosen mode to the original commissioning claim;
 reboot and cold restore must re-use it, not consult a new command-line choice.

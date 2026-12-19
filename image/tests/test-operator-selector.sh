@@ -30,13 +30,17 @@ make_record testowner "${select_owner[@]}" --decline-qbittorrent-notice "$w/decl
 printf '%s\n' owner-email owner-login planka-terms qbt-legal >"$b/site-operator-policy.list"
 cp "$b/site-operator-policy.list" "$release"
 enroll(){ "$cmd" enroll "$site" "$release" <"$1"; }
-reject 'matching full SSO image' enroll "$w/decline"
+reject 'matching operator image' enroll "$w/decline"
 printf '%s\n' full-stack-sso-roster >>"$release"
+reject 'matching operator image' enroll "$w/decline"
+printf '%s\n' operator-only-sso-v1 >>"$release"
+reject 'mixed operator policy' enroll "$w/decline"
+printf '%s\n' operator-only-sso-v1 >"$release"
 reject 'no admitted operator profile' enroll "$w/decline"
-printf '%s\n' '#!/bin/bash' 'test -f "$1/accepted"' >"$w/check-operator-profile";chmod 755 "$w/check-operator-profile"
+printf '%s\n' '#!/bin/bash' '[[ $1 == --installed && -f $2/accepted ]]' >"$w/check-operator-profile";chmod 755 "$w/check-operator-profile"
 reject 'incomplete' enroll "$w/decline"
 touch "$b/accepted"
-reject 'FULLSSO1 commissioning' enroll "$w/v2"
+reject 'operator image requires OWNER1' enroll "$w/v2"
 reject 'site not commissioned' enroll "$w/decline"
 [[ ! -e $site/commission.policy && ! -e $site/inputs/.commission.sha256 ]]
 # Preconstructed synthetic decision in a temporary unit-test directory only.
@@ -48,8 +52,8 @@ profile(){ "$cmd" profile "$site" "$release"; }
 [[ $(profile) == operator-only-sso-v1 && $("$cmd" value "$site" full-stack-sso-roster) == off ]]
 sha256sum "$site/commission.policy" "$site/inputs/.commission.sha256" >"$w/original"
 rm "$b/accepted";reject 'incomplete' profile
-touch "$b/accepted";cp "$b/site-operator-policy.list" "$release";reject 'matching full SSO image' profile
-printf '%s\n' full-stack-sso-roster >>"$release"
+touch "$b/accepted";cp "$b/site-operator-policy.list" "$release";reject 'matching operator image' profile
+printf '%s\n' operator-only-sso-v1 >"$release"
 [[ $(profile) == operator-only-sso-v1 ]]
 sha256sum --quiet --check "$w/original"
 echo 'PASS: explicit commissioning, no policy fallback, original choice required on return (stub checker only)'

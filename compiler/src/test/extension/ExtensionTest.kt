@@ -26,7 +26,8 @@ class ExtensionTest {
                     assertEquals("ValueError: $refusal", output.trimEnd().lineSequence().last())
                 }
             }
-            check("image/tests/check-input-bindings.py")
+            check("image/check-input-bindings.py")
+            check("image/check-payload.py")
             check("image/check-databases.py")
             val unit = bundle.resolve("units/p0v3-vm-daybook.container")
             val app = unit.readText()

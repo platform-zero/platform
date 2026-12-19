@@ -66,7 +66,7 @@ def verify_private_lan():
             raise RuntimeError('unexpected uplink route')
 
 
-def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain_direct=False, owner_empty=False):
+def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain_direct=False, owner_empty=False, external_fixtures=False):
     scoped = (JOURNEYS/'seafile/guest.sh').read_text()
     text = (HERE/'observer.sh').read_text()
     if text.count('@FULL_BOOT_UNITS@') != 1 or text.count('@FULL_PROFILE_CHECK@') != 1:
@@ -90,6 +90,15 @@ def observer(path, suites, *, disjoint=False, files=False, social=False, importe
         policy = ('grep -Fxq full-stack-sso-roster /usr/share/p0/site-policy.list\n'
                   '[[ $(/usr/libexec/p0/site-commission value "$site" full-stack-sso-roster) == enrolled && '
                   '$(/usr/libexec/p0/site-commission value "$site" qbt-fixture) == off ]]')
+    if external_fixtures:
+        if mode != 'sso' or not media:
+            raise ValueError('external fixtures require the media roster')
+        # The bind mounts are private to preparation. The independent observer
+        # must inspect the same verified policy, not the underlying OWNER1 marker.
+        original = '/usr/share/p0/site-policy.list'
+        external = '/run/p0-qualification/templates/site-policy.list'
+        policy = policy.replace(original, external)
+        scoped = scoped.replace(original, external)
     extra = ''
     if owner_empty:
         # Pre-login witnesses use the same read-only psql helper, but never
@@ -390,7 +399,9 @@ class Session:
 
 
 @contextmanager
-def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None, exclusive=False):
+def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None, exclusive=False, fixture_archive=None):
+    if fixture_archive is not None and (not media or domain_link is not None or domain_direct or legacy_boot):
+        raise ValueError('external fixtures require fresh FULLSSO13 qualification')
     # Infrastructure-only leaf delivery is separate from the scored domain route.
     if domain_direct and (domain_link is None or suites or rtc or legacy_boot or any(
             (disjoint, files, social, importer, operators, board, desk, chore, home, terminal, media))):
@@ -456,7 +467,19 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
             ram_args=full_policy(elastic_base_gib).arguments()
             telemetry_host,telemetry_guest=map(leaf.enter_context,socket.socketpair())
             telemetry_fds=(telemetry_guest.fileno(),)
-            telemetry_args=guest_args(telemetry_guest.fileno())
+            telemetry_args=guest_args(telemetry_guest.fileno(), external_fixtures=fixture_archive is not None)
+        if fixture_archive is not None:
+            from elastic_memory import guest_args
+            if telemetry_guest is None:
+                telemetry_args=guest_args(None, external_fixtures=True)
+            fd = os.open(fixture_archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            leaf.callback(os.close, fd)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 32 << 20 or info.st_size % 512:
+                raise ValueError('invalid qualification archive')
+            telemetry_fds += (fd,)
+            telemetry_args += ['-drive', f'if=none,id=fixtures,format=raw,readonly=on,file=/proc/self/fd/{fd}',
+                               '-device', 'virtio-blk-pci,drive=fixtures,serial=p0-qualification']
         # The stopped-site audit requires a private disk even on scratch
         # volumes whose inherited default ACL supersedes the process umask.
         with os.fdopen(os.open(disk, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:
@@ -471,7 +494,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                              '--full-stack-sso' if legacy_boot else ('--full-stack-sso-media' if media else '--full-stack-sso-transfer' if terminal else '--full-stack-sso-home' if home else '--full-stack-sso-chore' if chore else '--full-stack-sso-desk' if desk else '--full-stack-sso-board' if board else '--full-stack-sso-operators' if operators else '--full-stack-sso-importer' if importer else '--full-stack-sso-social' if social else '--full-stack-sso-files' if files else '--full-stack-sso-cases' if disjoint else '--full-stack-sso-mail')]
         sp.run([IMAGE/'build-profile.sh','policy','--owner-login','labowner','--owner-email','labowner@p0.invalid',
                 '--planka-notice',p/'notice',*commissioning,'--smbios',p/'policy'],check=True)
-        observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=media,domain_direct=domain_direct)
+        observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=media,domain_direct=domain_direct,external_fixtures=fixture_archive is not None)
         web,mail=unused_port(),unused_port()
         while web==mail: mail=unused_port()
         if domain_link is not None:
@@ -518,9 +541,9 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                   '-drive',f'if=none,id=root,format=qcow2,readonly=on,file={image}',
                   '-device','virtio-blk-pci,drive=root,bootindex=1','-drive',f'if=virtio,format=raw,file={disk}',
                   '-smbios',(p/'policy').read_text().strip(),*lan_args,*leaf_args,*telemetry_args,*diagnostics('full-sso',p/'observer',86400,independent=True,observer_uart=True,public_credentials=credentials,import_credentials=imports)]
+            if sum(len(v.encode())+1 for v in args if v.startswith('type=11,'))>65525:
+                raise RuntimeError('combined observer inputs exceed SMBIOS capacity')
             if telemetry_host is not None:
-                if sum(len(v.encode())+1 for v in args if v.startswith('type=11,'))>65525:
-                    raise RuntimeError('combined observer inputs exceed SMBIOS capacity')
                 def abort_observer():
                     try:host.shutdown(socket.SHUT_RDWR)
                     except OSError:pass

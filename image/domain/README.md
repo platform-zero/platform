@@ -74,6 +74,16 @@ It is **expected to refuse publication while `OPERATOR_RELEASE_LOCK` is empty**.
 Do not use a rehearsal image, change that lock to get a green build, or populate
 it from the candidate's own manifest.
 
+The staging **bundle** includes both template sets. The operator **disk** installs
+only the operator render projection, the `operator-only-sso-v1` policy marker,
+empty template mount targets and `qualification.sha256`. `qualification.tar` is a
+separate build output for the two fresh disposable qualification sites only.
+Supply `--fixture-archive /path/to/qualification.tar` alongside `--media-actors`
+to `qualification/full_stack/run.py` for that root. The guest preparation override
+checks the exact archive against the root before using it. Neither the ordinary
+lab image nor a production boot needs this argument. Never attach a site disk to
+the disposable launcher. See [inventory and limits](../../docs/production-diagnostic-boundary.md).
+
 To inspect the compiler output without assembling a disk, run this on a fresh,
 unmodified full-domain bundle from the same sources, in private scratch:
 

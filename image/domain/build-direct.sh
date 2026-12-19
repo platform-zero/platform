@@ -11,7 +11,7 @@ mkdir "$work/release"
 cp "$here/../../qualification/journeys/donetick/stack-direct.json" "$work/release/selection.json"
 "$here/../build-profile.sh" bundle "$work/release/selection.json" "$1" "$work/private"
 python3 -B "$here/direct.py" "$work/private/bundle" "$work/release/bundle"
-python3 -B "$here/../tests/check-input-bindings.py" "$work/release/bundle"
+python3 -IB "$here/../check-input-bindings.py" "$work/release/bundle"
 "$here/../build-debian13.sh" "$3" "$work/release/bundle" "$4" "$work/release/domain.qcow2"
 (cd "$work/release" && qemu-img check domain.qcow2 && sha256sum domain.qcow2 > image.sha256)
 mv -T --no-clobber "$work/release" "$2"

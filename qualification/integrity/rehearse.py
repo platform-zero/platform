@@ -83,7 +83,7 @@ def run(stage, evidence, phase, *, chat=None, completion=None):
     work=stage/'run'
     work.mkdir(mode=0o700)
     for path in ('image/ovmf_test.py','image/virtio_mem.py','qualification/journey_core/disposable_vm.py',
-                 'qualification/full_stack/elastic_memory.py','qualification/full_stack/elastic_guest.py',
+                 'qualification/full_stack/elastic_memory.py','image/guest/memory.py',
                  'qualification/full_stack/database_probe.py','qualification/journeys/seafile/guest.sh','qualification/integrity/guest_trial.py',
                  'qualification/integrity/migration.sh',
                  'qualification/integrity/restore_device.py'):

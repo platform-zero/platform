@@ -266,12 +266,15 @@ profile_choice() {
     local header=$1 declared=$2 checker
     checker=$(dirname -- "${BASH_SOURCE[0]}")/check-operator-profile
     [[ -f $declared && ! -L $declared ]] || fail 'missing commissioning requirements from release'
-    if [[ $header == P0-COMMISSION-OWNER1 ]]; then
-        grep -Fxq full-stack-sso-roster "$declared" || fail 'owner-only site requires the matching full SSO image'
+    if grep -Fxq operator-only-sso-v1 "$declared"; then
+        [[ $header == P0-COMMISSION-OWNER1 ]] || fail 'operator image requires OWNER1 commissioning'
+        cmp -s "$declared" <(printf 'operator-only-sso-v1\n') || fail 'mixed operator policy'
         [[ -f $checker && -x $checker && ! -L $checker ]] || fail 'no admitted operator profile'
         [[ $owner_mail == private-delivery && $qbt_fixture == off && $full_stack == off ]] || fail 'not an owner-only policy'
-        "$checker" "$(dirname -- "$declared")" >/dev/null || fail 'operator-only profile is incomplete'
+        "$checker" --installed "$(dirname -- "$declared")" >/dev/null || fail 'operator-only profile is incomplete'
         printf '%s\n' operator-only-sso-v1
+    elif [[ $header == P0-COMMISSION-OWNER1 ]]; then
+        fail 'owner-only site requires the matching operator image'
     else
         printf '%s\n' original
     fi
@@ -549,7 +552,7 @@ if [[ $1 == enroll ]]; then
         f=$(dirname -- "$requirements")/site-forgejo-templates/forgejo-migration.env
         [[ -f $f && ! -L $f && ! -L ${f%/*} ]] || fail 'release lacks the fresh Forgejo roster'
     fi
-    if [[ $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
+    if [[ $selected == original && $owner_mail != off && ! -d $(dirname -- "$requirements")/site-mail-templates ]]; then fail 'release does not provide private owner mail'; fi
     if [[ $wiki_roster == enrolled && ! -d $(dirname -- "$requirements")/site-wiki-templates ]]; then fail 'release does not provide the requested wiki roster'; fi
     if [[ $ntfy_roster == enrolled ]]; then
         templates=$(dirname -- "$requirements")/site-ntfy-templates

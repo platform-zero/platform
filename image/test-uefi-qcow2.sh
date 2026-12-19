@@ -50,6 +50,16 @@ assemble "$work/first.qcow2"
 sleep 2 # FAT timestamps have two-second resolution; don't hide accidental wall-clock timestamps.
 assemble "$work/second.qcow2"
 cmp "$work/first.qcow2" "$work/second.qcow2"
+TMPDIR="$work" python3 -IB "$here/inspect-shipping.py" "$work/first.qcow2" > "$work/shipping.jsonl"
+python3 -IB - "$work/shipping.jsonl" "$here/guest/site-commission.sh" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+inventory, helper = map(Path, sys.argv[1:])
+row, = [entry for entry in map(json.loads, inventory.read_text().splitlines())
+        if entry.get('root', '').startswith('usr/libexec/p0/site-commission R ')]
+if row['sha256'] != hashlib.sha256(helper.read_bytes()).hexdigest():
+    raise SystemExit('shipping inventory does not match installed helper')
+PY
 qemu-img info --output=json -f qcow2 "$work/first.qcow2" > "$work/info.json"
 qemu-img convert -f qcow2 -O raw "$work/first.qcow2" "$work/root.raw"
 jq -e '.format == "qcow2" and (has("backing-filename") | not)' "$work/info.json"

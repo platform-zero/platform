@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import sys
 
+from fixtures import stage as stage_fixtures
 from owner_package import MEMBERS, bundle_digest, present, release_pins
 from owner_release import check_bundle as check_owner_bundle
 from policy import CADDY_ID, LINK, ZONE, verify
@@ -49,6 +50,7 @@ def install(bundle, root, helpers):
     link.symlink_to('../'+unit)
     if has_operator:
         payload = root/'usr/share/p0'
+        stage_fixtures(bundle, payload)
         templates = payload/MEMBERS[0]
         templates.mkdir(mode=0o755)
         for source in (bundle/MEMBERS[0]).iterdir():

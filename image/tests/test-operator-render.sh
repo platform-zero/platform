@@ -10,17 +10,27 @@ here=$(realpath -e "$(dirname "$0")/..")
 base=$(realpath -e "$1"); export_dir=$(realpath -e "$2")
 w=$(mktemp -d /tmp/owner-test.XXXXXXXX);trap 'rm -rf -- "$w"' EXIT
 bundle=$w/bundle; site=$w/site; lib=$w/lib
-mkdir -p "$site/inputs" "$lib" "$bundle/site-templates"
+mkdir -p "$site/inputs" "$lib" "$bundle"
 for name in site-commission site-render site-vapid; do install -m755 "$here/guest/$name.sh" "$lib/$name"; done
 install -m555 "$here/domain/owner_release.py" "$lib/check-operator-profile"
 cc -std=c11 -O2 -Wall -Wextra -Werror -o "$lib/site-password" "$here/guest/site-password.c" -lcrypt -lcrypto
 cmp "$base/site-render.tsv" "$export_dir/site-render.tsv"
 cmp "$base/inputs.tsv" "$export_dir/inputs.tsv"
 cmp "$base/site-full-sso-templates/identity-realm.json" "$export_dir/site-full-sso-templates/identity-realm.json"
-cp "$base"/{inputs.tsv,site-policy.list,site-render.tsv} "$bundle/"
-cp -r "$base"/{site-full-sso-templates,site-mail-templates} "$bundle/"
+cp "$base"/{inputs.tsv,site-render.tsv} "$bundle/"
+python3 -IB - "$here/domain" "$base" "$bundle" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from fixtures import stage
+stage(*map(Path, sys.argv[2:]))
+PY
+[[ -z $(find "$bundle" -mindepth 2 -type f -print -quit) ]]
 cp -r "$export_dir"/{site-operator-sso-templates,site-operator-sso.json,site-operator-policy.list} "$bundle/"
-"$lib/check-operator-profile" "$bundle"
+"$lib/check-operator-profile" --installed "$bundle"
+touch "$bundle/site-full-sso-templates/unexpected"
+if "$lib/check-operator-profile" --installed "$bundle" >/dev/null 2>&1; then exit 1; fi
+rm "$bundle/site-full-sso-templates/unexpected"
 # Fixed disposable unit-test bytes, not operator consent or a deployable credential.
 printf '%s\n' P0-COMMISSION-OWNER1 owner-login=scopeowner owner-email=scopeowner@p0.invalid qbittorrent=accept-notice owner-mail=private-delivery \
     'Synthetic renderer test. Not a site or a user agreement.' >"$w/record"

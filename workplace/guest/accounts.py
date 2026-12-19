@@ -188,17 +188,9 @@ if __name__ == '__main__':
     for directory in ('/run/workplace', '/run/workplace/principals', '/work/home'):
         Path(directory).mkdir(mode=0o755, exist_ok=True)
     rows = read_roster()
-    # Only the certificate-only fixture begins with preallocated accounts.
-    # Consume its one-shot marker before creation; absence is never bootstrap.
-    marker = Path('/work/ssh/initial-homes')
-    initial = marker.exists()
-    if initial:
-        if (marker.is_symlink() or marker.stat().st_uid or marker.read_bytes() != b'disposable-static\n'
-                or Path('/work/ssh/policy.json').exists() or any(Path('/work/home').iterdir())):
-            raise SystemExit('invalid first-home claim')
-        marker.unlink()
-        run('sync', '-f', '/work/ssh')
+    # Only explicit admission creates homes. A boot cannot recover a missing
+    # home by presenting a marker on the data disk.
     for record in rows:
-        require_home(Path('/work/home') / record['name'], initial)
+        require_home(Path('/work/home') / record['name'], False)
     for record in rows:
-        provision(record, create=initial)
+        provision(record)

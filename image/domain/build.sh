@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The ordinary build remains disposable SSO. The optional dual-profile
-# package must independently pass both image locks before publication.
+# Ordinary builds remain disposable SSO. Operator images exclude fixture
+# templates and must pass both image locks before publication.
 set -euo pipefail
 operator=false
 if [[ ${1:-} == --with-operator ]]; then operator=true; shift; fi
@@ -29,8 +29,9 @@ if $operator; then
             "-PoperatorReviewBundle=$work/release/bundle" "-PoperatorReviewOutput=$work/export"
     )
     python3 -B "$here/owner_package.py" "$work/release/bundle" "$work/export"
+    python3 -B "$here/fixtures.py" "$work/release/bundle" "$work/release/qualification.tar"
 fi
-python3 -B "$here/../tests/check-input-bindings.py" "$work/release/bundle"
+python3 -IB "$here/../check-input-bindings.py" "$work/release/bundle"
 "$here/../build-debian13.sh" "$4" "$work/release/bundle" "$5" "$work/release/domain.qcow2"
 if $operator; then
     # Enforce the real host mode outside the assembler's fakeroot session.

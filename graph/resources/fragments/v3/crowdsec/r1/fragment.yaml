@@ -57,11 +57,9 @@ processes:
         printf '{}\n' > /configuration/hub/.index.json
         printf 'simulation: false\n' > /configuration/simulation.yaml
         touch /synthetic-logs/http.log
-        cscli -c /run/secrets/crowdsec.yaml machines add private-fixture --auto --url https://guard:8443/ --file /data/local-api.yaml > /bootstrap/enrollment.log
+        cscli -c /run/secrets/crowdsec.yaml machines add p0-local-agent --auto --url https://guard:8443/ --file /data/local-api.yaml > /bootstrap/enrollment.log
         printf 'ca_cert_path: /run/secrets/ca.pem\n' >> /data/local-api.yaml
-        cscli -c /run/secrets/crowdsec.yaml bouncers add private-probe -o raw > /bootstrap/bouncer-key
-        test -s /bootstrap/bouncer-key
-        chmod 600 /data/local-api.yaml /bootstrap/bouncer-key
+        chmod 600 /data/local-api.yaml
         sync
   - id: guard
     artifact: crowdsec
