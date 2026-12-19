@@ -224,7 +224,8 @@ class BoundedLines:
             self.overlong = True
 
 
-def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutdown_seconds, project):
+def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutdown_seconds, project,
+                     unmount=_UNMOUNT):
     evidence = None
     unmounted = powered_off = False
     budget = 16 * 1024**2  # accommodates even per-unit trace projections for a full plan
@@ -249,7 +250,7 @@ def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutd
                 for raw in key.data.feed(data):
                     line = raw.decode('ascii', errors='replace')
                     if not observer:
-                        if not unmounted and _UNMOUNT.search(line):
+                        if not unmounted and unmount.search(line):
                             console.write('P0-TRANSPORT site-unmounted\n')
                             unmounted = True
                         if not powered_off and 'System Power Off' in line:
@@ -275,7 +276,8 @@ def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutd
     return evidence
 
 
-def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_seconds, project):
+def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_seconds, project,
+                  unmount=_UNMOUNT):
     # An inherited write-only pipe is the second UART's output backend. No FIFO,
     # guest-input endpoint, raw output file or pathname for another peer to open.
     need(not qmp.exists() and not qmp.is_symlink(), 'QMP path already exists')
@@ -291,7 +293,7 @@ def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_sec
                     try:
                         sender.close()  # host must not keep the write end alive
                         return collect_observer(p, wire, qmp, records, shutdown, marker,
-                                                boot_seconds, shutdown_seconds, project)
+                                                boot_seconds, shutdown_seconds, project, unmount)
                     finally:
                         if p.poll() is None and qmp.is_socket():
                             # A rejected observation is not license to cut power to
@@ -323,7 +325,8 @@ def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_sec
 def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
          boot_seconds=150, observe_mount=False, *, cpus=2, observer_seconds=60, observer_args=(),
          independent=False, public_credentials=None, import_credentials=(), serial_project=None,
-         shutdown_seconds=35, site_format='raw', observer_uart=False, hold_prepare=False):
+         shutdown_seconds=35, site_format='raw', observer_uart=False, hold_prepare=False,
+         check_payload=None):
     # Report-only experiments may use a new private qcow2 overlay above an image-only cache.
     # Blank-disk and independent cold-restore witnesses always use standalone raw P0SITE.
     need(site_format in ('raw', 'qcow2'), 'unsupported disposable site format')
@@ -348,6 +351,14 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
             '-drive', f'if=pflash,format=raw,readonly=on,file={FIRMWARE / "OVMF_CODE_4M.fd"}',
             '-drive', f'if=pflash,format=raw,file={variables}',
             '-drive', f'if=virtio,format=qcow2,readonly=on,file={root}', '-drive', f'if=virtio,format={site_format},file={disk}']
+    unmount = _UNMOUNT
+    if check_payload is not None:
+        need(observer_uart and independent and phase in ('services', 'workplace') and
+             hold_prepare == (phase == 'services') and site_format == 'raw' and
+             all(c not in str(check_payload) for c in ',\n\r'), 'invalid runtime check')
+        if phase == 'workplace':
+            unmount = re.compile(r'Unmounted .*work\.mount.* /work\.')
+        args += ['-drive', f'if=virtio,format=raw,readonly=on,file={check_payload}']
     if phase:
         args += diagnostics(phase, observer, observer_seconds, observe_mount, observer_args=observer_args,
                             independent=independent, public_credentials=public_credentials,
@@ -364,7 +375,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
     print(f'boot {name} ({"observer" if phase else "release only"}): {serial}', flush=True)
     if observer_uart:
         evidence = boot_observer(args, qmp, serial, w / (name + '.console.log'), marker,
-                                 boot_seconds, shutdown_seconds, serial_project)
+                                 boot_seconds, shutdown_seconds, serial_project, unmount)
         print(evidence, flush=True)
         return evidence
     with (w / (name + '.qemu.log')).open('xb') as errors:

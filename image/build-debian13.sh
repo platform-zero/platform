@@ -14,23 +14,14 @@ umask 022
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 python3 -IB "$here/check-databases.py" "$bundle"
 python3 -IB "$here/check-payload.py" "$bundle"
-mapfile -t services < "$bundle/services.list"
+python3 -IB "$here/check-input-bindings.py" "$bundle"
 shopt -s nullglob
 operator=("$bundle"/site-operator-*)
 if (( ${#operator[@]} )); then
     [[ -f $bundle/domain.json && -f $bundle/domain-edge.json ]] || { echo 'operator package requires the domain graph' >&2; exit 2; }
 fi
-networks=("$bundle"/units/*.network)
-units=("$bundle"/units/*.container "${networks[@]}")
+units=("$bundle"/units/*.container "$bundle"/units/*.network)
 images=("$bundle"/images/*.oci)
-site_services=("${services[@]}")
-for network in "${networks[@]}"; do
-    name=${network##*/}
-    [[ $name =~ ^p0v3-vm-net-[a-z][a-z0-9-]{0,39}\.network$ ]] || { echo 'invalid network name in bundle' >&2; exit 2; }
-    # Quadlet generates <name>-network.service. Its Podman command needs
-    # the same mounted/prepared store as the containers using the network.
-    site_services+=("${name%.network}-network.service")
-done
 
 work=$(mktemp -d --tmpdir="$(dirname -- "$output")" .p0-image.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -52,10 +43,12 @@ if [[ -e $bundle/domain.json || -e $bundle/domain-edge.json ]]; then
     helpers=$work/domain-helpers
     python3 -B "$here/domain/install.py" "$bundle" "$root" "$helpers"
 fi
+python3 -IB "$here/guest_layout.py" --helpers "$bundle" "$root" > "$work/selected-helpers"
+selected() { grep -Fxq -- "$1" "$work/selected-helpers"; }
 # The upstream profile keeps both search networks internal. The helper joins
 # only the SearXNG network namespace and uses a dedicated virtio stream.
 search_settings=$bundle/site-templates/searxng-settings.yml
-if grep -Fxsq '# P0 search: upstream-web-v2' "$search_settings"; then
+if selected search-link; then
     catalog=$here/../compiler/src/main/resources/runtime/searxng-engines.json
     digest=$(sha256sum < "$catalog")
     grep -Fxq "# P0 search catalog: ${digest%% *}" "$search_settings"
@@ -64,8 +57,6 @@ if grep -Fxsq '# P0 search: upstream-web-v2' "$search_settings"; then
     install -D -m 0444 "$here/search_link.py" "$root/usr/libexec/p0/search_link.py"
     install -D -m 0755 "$here/guest/search-link.sh" "$root/usr/libexec/p0/search-link"
     install -D -m 0644 "$here/guest/p0-search-link.service" "$root/etc/systemd/system/p0-search-link.service"
-    install -d "$root/etc/systemd/system/p0v3-vm-searxng.service.d"
-    printf '[Unit]\nWants=p0-search-link.service\n' > "$root/etc/systemd/system/p0v3-vm-searxng.service.d/40-search-link.conf"
 fi
 # Read-only provenance of schema-2 resolution, never a runtime mode switch.
 if [[ -f $bundle/auth-plan.json ]]; then install -m 0444 "$bundle/auth-plan.json" "$root/usr/share/p0/"; fi
@@ -98,41 +89,15 @@ fi
 if grep -Fxq full-stack-sso-roster "$bundle/site-policy.list"; then
     [[ -d $bundle/site-full-sso-templates && ! -L $bundle/site-full-sso-templates ]] || { echo 'missing compiled full-stack roster' >&2; exit 2; }
 fi
-for alternate in site-mail-templates site-openbao-templates site-workplace-templates site-lane-review-templates site-full-sso-templates site-wiki-templates site-seafile-templates site-seafile-native-templates site-seafile-oidc-templates site-ntfy-templates site-search-templates site-finance-templates site-finance-native-templates site-chore-templates site-chore-native-templates site-alertmanager-templates site-forgejo-templates site-forgejo-sso-templates site-home-sso-templates site-media-sso-templates site-social-sso-templates site-board-sso-templates site-sogo-sso-templates site-sogo-templates site-localmail-templates site-prometheus-templates site-mas-templates site-element-templates site-hub-templates site-grafana-templates site-grafana-sso-templates site-erp-templates site-erp-native-templates site-transfer-sso-templates; do
-    if (( ${#operator[@]} )); then break; fi
-    [[ -d $bundle/$alternate ]] || continue
-    [[ ! -L $bundle/$alternate ]]
-    names=(identity-realm.json identity-runtime.env mail-seed.json mail-users.json)
-    if [[ $alternate == site-chore-templates ]]; then names+=(donetick-actor-enroll.env donetick-outsider-signup.json donetick-app-nonmember-signup.json); fi
-    if [[ $alternate == site-chore-native-templates ]]; then names=(donetick-actor-enroll.env donetick-outsider-signup.json donetick-app-nonmember-signup.json); fi
-    if [[ $alternate == site-forgejo-templates ]]; then names=(forgejo-migration.env); fi
-    if [[ $alternate == site-home-sso-templates ]]; then names+=(homeassistant-oidc-subjects.json); fi
-    if [[ $alternate == site-media-sso-templates ]]; then names+=(jellyfin-oidc-subjects.json); fi
-    if [[ $alternate == site-social-sso-templates ]]; then names+=(mastodon-oidc-subjects.json); fi
-    if [[ $alternate == site-board-sso-templates ]]; then names+=(planka-oidc-subjects.json); fi
-    if [[ $alternate == site-sogo-sso-templates ]]; then names+=(sogo-setup.sql sogo.conf); fi
-    if [[ $alternate == site-sogo-templates || $alternate == site-localmail-templates ]]; then names=(mail-seed.json mail-users.json sogo-setup.sql sogo.conf); fi
-    if [[ $alternate == site-ntfy-templates ]]; then names+=(caddy.json ntfy-config.yml); fi
-    if [[ $alternate == site-seafile-templates ]]; then names+=(caddy.json seafile-users.json); fi
-    if [[ $alternate == site-seafile-native-templates ]]; then names=(seafile-users.json); fi
-    if [[ $alternate == site-seafile-oidc-templates ]]; then names+=(seafile-users.json seafile-oidc.json); fi
-    if [[ $alternate == site-finance-native-templates ]]; then names=(firefly-onboarding.env); fi
-    if [[ $alternate == site-erp-native-templates ]]; then names=(erp-site-bootstrap.env); fi
-    if [[ $alternate == site-erp-templates ]]; then names+=(caddy.json erp-site-bootstrap.env); fi
-    if [[ $alternate == site-grafana-templates ]]; then
-        names+=(caddy.json)
-        CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/grafana-people" "$here/guest/grafana-people.go"
-        install -D -m 0755 "$work/grafana-people" "$root/usr/libexec/p0/grafana-people"
-        install -D -m 0444 "$here/guest/grafana-handoff.sh" "$root/usr/libexec/p0/grafana-handoff"
-        install -D -m 0444 "$here/tests/qualify-observability.sh" "$root/usr/libexec/p0/grafana-history-source"
-    fi
-    if [[ $alternate == site-hub-templates ]]; then names+=(caddy.json jupyterhub-hub-settings.json); fi
-    if [[ $alternate == site-mas-templates || $alternate == site-element-templates ]]; then names+=(mas.yaml); fi
-    for name in "${names[@]}"; do
-        [[ -f $root/usr/share/p0/site-templates/$name && -f $bundle/$alternate/$name && ! -L $bundle/$alternate/$name ]]
-        install -D -m 0444 "$bundle/$alternate/$name" "$root/usr/share/p0/$alternate/$name"
-    done
-done
+if (( ! ${#operator[@]} )); then
+    python3 -IB "$here/profiles/variants.py" "$bundle" "$root/usr/share/p0"
+fi
+if [[ -d $bundle/site-grafana-templates ]]; then
+    CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/grafana-people" "$here/guest/grafana-people.go"
+    install -D -m 0755 "$work/grafana-people" "$root/usr/libexec/p0/grafana-people"
+    install -D -m 0444 "$here/guest/grafana-handoff.sh" "$root/usr/libexec/p0/grafana-handoff"
+    install -D -m 0444 "$here/tests/qualify-observability.sh" "$root/usr/libexec/p0/grafana-history-source"
+fi
 if grep -Fxq grafana-native-roster "$bundle/site-policy.list"; then
     [[ ! -e $root/usr/libexec/p0/grafana-people ]]
     CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/grafana-people" "$here/guest/grafana-people.go"
@@ -157,79 +122,48 @@ if grep -Fxq qbt-private-peer "$bundle/site-policy.list"; then
 fi
 # Only a capable base has the Python stdlib SQLite binding. Other releases
 # still build and refuse NTFY1 at commissioning, not during a later boot.
-if [[ -d $bundle/site-ntfy-templates && -x $root/usr/bin/python3 ]] && compgen -G "$root/usr/lib/python3.*/lib-dynload/_sqlite3*.so" >/dev/null; then
+if selected ntfy-original; then
     install -D -m0755 "$here/guest/ntfy_original.py" "$root/usr/libexec/p0/ntfy-original"
     install -D -m0444 "$here/guest/native-contract.json" "$root/usr/libexec/p0/ntfy-contract.json"
     install -D -m0755 "$here/guest/ntfy_observe.py" "$root/usr/libexec/p0/ntfy-observe"
-    mkdir -p "$root/etc/systemd/system/p0v3-vm-ntfy.service.d"
-    printf '[Service]\nExecStartPre=/usr/libexec/p0/ntfy-original prestart /var/lib/p0\n' > "$root/etc/systemd/system/p0v3-vm-ntfy.service.d/20-ntfy-original.conf"
 fi
 # Only the generated SSO decision worker gets the executable and writable socket
 # directory. Caddy can connect to that socket but cannot replace it or reach LAPI.
-if [[ -f $bundle/units/p0v3-vm-guard-decisions.container ]]; then
+if selected guard-decisions; then
     CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/guard-decisions" "$helpers/guard-decisions.go"
     install -D -m0755 "$work/guard-decisions" "$root/usr/libexec/p0/guard-decisions"
-    drop=$root/etc/containers/systemd
-    install -d "$root/usr/lib/tmpfiles.d" "$drop/p0v3-vm-guard-decisions.container.d" "$drop/p0v3-vm-caddy.container.d"
+    install -d "$root/usr/lib/tmpfiles.d"
     echo 'd /run/p0-decisions 0700 1000 1000 -' > "$root/usr/lib/tmpfiles.d/p0-decisions.conf"
-    printf '%s\n' '[Unit]' 'After=systemd-tmpfiles-setup.service' '[Container]' \
-        'Volume=/usr/libexec/p0/guard-decisions:/usr/libexec/p0/guard-decisions:ro,rprivate' \
-        'Volume=/run/p0-decisions:/run/p0-decisions:rw,rprivate' > "$drop/p0v3-vm-guard-decisions.container.d/20-endpoint.conf"
-    printf '%s\n' '[Unit]' 'After=systemd-tmpfiles-setup.service' '[Container]' \
-        'Volume=/run/p0-decisions:/run/p0-decisions:ro,rprivate' > "$drop/p0v3-vm-caddy.container.d/20-decisions.conf"
 fi
 # The textfile contract is present only on the VM metrics revision. Keep the
 # engine local (podman.socket stays masked) and expose only an ephemeral output.
-if grep -Fqs -- '--collector.textfile.directory=/run/p0-metrics' "$bundle/units/p0v3-vm-node-exporter.container"; then
+if selected vm-metrics; then
     CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/vm-metrics" "$here/guest/vm-metrics.go"
     install -D -m0755 "$work/vm-metrics" "$root/usr/libexec/p0/vm-metrics"
     install -m0644 "$here/guest/p0-vm-metrics."{service,timer} "$root/etc/systemd/system/"
-    install -d "$root/usr/lib/tmpfiles.d" "$root/etc/containers/systemd/p0v3-vm-node-exporter.container.d"
+    install -d "$root/usr/lib/tmpfiles.d"
     echo 'd /run/p0-metrics 0755 root root -' > "$root/usr/lib/tmpfiles.d/p0-vm-metrics.conf"
-    printf '%s\n' '[Unit]' 'Wants=p0-vm-metrics.timer' 'After=systemd-tmpfiles-setup.service' \
-        '[Container]' 'Volume=/run/p0-metrics:/run/p0-metrics:ro,rprivate' \
-        > "$root/etc/containers/systemd/p0v3-vm-node-exporter.container.d/20-vm-metrics.conf"
 fi
-if [[ -f $bundle/units/p0v3-vm-homeassistant.container ]]; then
-    # Site preparation owns the fresh vs returning decision. It is never
-    # inferred from the existence of a user-writable application file.
-    drop=$root/etc/containers/systemd/p0v3-vm-homeassistant.container.d
-    install -d -m 0755 "$drop"
-    printf '[Container]\nVolume=/run/p0-recorder-boot:/run/secrets/recorder-boot:ro,rprivate\n' > "$drop/20-recorder.conf"
-fi
-if [[ -f $bundle/units/p0v3-vm-rtc-authorizer.container ]]; then
+if selected rtc-edge-ca; then
     install -D -m0755 "$here/guest/rtc-edge-ca.py" "$root/usr/libexec/p0/rtc-edge-ca"
-    drop="$root/etc/containers/systemd/p0v3-vm-rtc-authorizer.container.d"
-    mkdir -p "$drop"
-    printf '%s\n' '[Unit]' 'Requires=p0v3-vm-caddy.service' 'After=p0v3-vm-caddy.service' \
-        '[Container]' 'Volume=/run/p0-rtc-edge/root.pem:/etc/ssl/certs/ca-certificates.crt:ro' \
-        '[Service]' 'ExecStartPre=/usr/libexec/p0/rtc-edge-ca' > "$drop/20-private-edge.conf"
     install -D -m0755 "$here/guest/rtc-private-media.py" "$root/usr/libexec/p0/rtc-private-media"
     svc="$root/etc/systemd/system"
-    install -d "$svc/p0-appliance.service.d" "$root/etc/containers/systemd/p0v3-vm-livekit.container.d"
     printf '%s\n' '[Unit]' 'Description=Prepare optional private RTC link' 'After=systemd-udev-trigger.service' \
         '[Service]' 'Type=oneshot' 'RemainAfterExit=yes' 'ImportCredential=p0-rtc-lan-v1' \
         'ExecStart=/usr/libexec/p0/rtc-private-media prepare' > "$svc/p0-rtc-media-prepare.service"
-    printf '%s\n' '[Unit]' 'Requires=p0-rtc-media-prepare.service' 'After=p0-rtc-media-prepare.service' \
-        '[Container]' 'EnvironmentFile=/run/p0-rtc-media/sfu.env' > "$root/etc/containers/systemd/p0v3-vm-livekit.container.d/30-private-media.conf"
     printf '%s\n' '[Unit]' 'Description=Opt-in private RTC media listener' 'After=p0v3-vm-livekit.service' \
         'Requires=p0v3-vm-livekit.service' 'ConditionFileNotEmpty=/run/p0-rtc-media/policy' \
         '[Service]' 'ExecStart=/usr/libexec/p0/rtc-private-media listen' 'NoNewPrivileges=yes' \
         > "$svc/p0-rtc-media.service"
-    printf '%s\n' '[Unit]' 'Requires=p0-rtc-media.service' 'After=p0-rtc-media.service' > "$svc/p0-appliance.service.d/30-rtc-media.conf"
 fi
 if [[ -e $bundle/tasks ]]; then
     install -D -m 0644 "$bundle/tasks/kopia.json" "$root/usr/share/p0/tasks/kopia.json"
     install -D -m 0755 "$bundle/tasks/kopia-task" "$root/usr/libexec/p0/kopia-task"
-    if grep -Fqs '"v3/kopia/r1":"scoped_operator_sso"' "$bundle/auth-plan.json"; then
+    if selected kopia-verify; then
         [[ -f $bundle/units/p0v3-vm-caddy.container && -f $bundle/units/p0v3-vm-auth-gateway.container ]]
         CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/kopia-verify" "$helpers/kopia-verify.go"
         install -D -m 0755 "$work/kopia-verify" "$root/usr/libexec/p0/kopia-verify"
         install -D -m 0644 "$here/guest/p0-kopia-op.service" "$root/etc/systemd/system/p0-kopia-op.service"
-        drop=$root/etc/containers/systemd/p0v3-vm-caddy.container.d
-        install -d "$drop"
-        printf '%s\n' '[Unit]' 'Requires=p0-kopia-op.service' 'After=p0-kopia-op.service' '[Container]' \
-            'Volume=/run/p0-kopia-op:/run/p0-kopia-op:ro,rprivate' > "$drop/20-kopia.conf"
     fi
 fi
 install -m 0644 "$here/guest/storage.conf" "$root/etc/containers/storage.conf"
@@ -239,16 +173,7 @@ ln -sfn /dev/null "$system/podman.socket"
 install -m 0644 "$here/guest/"{p0-appliance,p0-site-prepare}.service "$system/"
 install -d -m 0755 "$system/multi-user.target.wants" "$system/p0-appliance.service.d"
 ln -s ../p0-appliance.service "$system/multi-user.target.wants/p0-appliance.service"
-{
-    printf '[Unit]\n'
-    for service in "${services[@]}"; do
-        printf 'Requires=%s\nAfter=%s\n' "$service" "$service"
-    done
-} > "$system/p0-appliance.service.d/10-bundle.conf"
-for service in "${site_services[@]}"; do
-    install -d -m 0755 "$system/$service.d"
-    printf '[Unit]\nRequires=p0-site-prepare.service\nAfter=p0-site-prepare.service\n' > "$system/$service.d/10-site.conf"
-done
+python3 -IB "$here/guest_layout.py" --install "$bundle" "$root"
 
 if (( ${#operator[@]} )); then
     python3 -IB "$root/usr/libexec/p0/check-operator-profile" --installed "$root/usr/share/p0"

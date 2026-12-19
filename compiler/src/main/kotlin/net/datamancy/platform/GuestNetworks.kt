@@ -4,6 +4,9 @@ package net.datamancy.platform
 internal data class GuestEndpoint(val provider: String, val daemon: String, val network: String)
 
 internal object GuestNetworks {
+    fun memberships(id: String, local: List<String>, attachments: Map<String, Set<String>>) =
+        (local + attachments[id].orEmpty()).distinct()
+
     internal fun validateClosure(definitions: List<GraphFragment>): Map<String, Set<String>> {
         val providers = definitions.associateBy { it.product }
         require(providers.size == definitions.size) { "Select only one fragment revision per product" }

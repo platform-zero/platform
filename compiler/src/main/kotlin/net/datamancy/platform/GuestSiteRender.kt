@@ -4,10 +4,20 @@ package net.datamancy.platform
 internal object GuestSiteRender {
     data class File(val name: String, val text: String, val owner: String, val mode: String, val purpose: FragmentInputPurpose) {
         fun row() = "$name\t$owner\t$mode\t$purpose"
+        fun releaseScript() = "{{p0:" !in text && name.substringAfterLast('.') in setOf("js","cjs","php","sh","py","rb")
+        fun references() = slot.findAll(text).map { it.groupValues[1] + ":" + it.groupValues[2] }.distinct().sorted().toList()
     }
     private val slot = Regex("\\{\\{p0:(hex|hex12|hex32|uuid|b64|b64url|json-pem|vapid-private|vapid-public|policy|qbt-pbkdf|bcrypt):([a-z][a-z0-9-]{0,63})}}")
     fun policyFields(files: List<File>): List<String> = files.flatMap { file -> slot.findAll(file.text)
         .filter { it.groupValues[1] == "policy" }.map { it.groupValues[2] }.toList() }.distinct().sorted()
+
+    fun forPlan(plan: GuestPlan, fragments: List<GraphFragment> = plan.boot) = with(plan.selected) {
+        plan(fragments, grafanaTokens = disposableGrafanaTokens, financeTokens = disposableFinanceTokens,
+            laneReview = disposableLaneReview, grafanaRoster = disposableGrafanaRoster, erpRoster = disposableErpRoster,
+            searchRoster = disposableSearchRoster, financeRoster = disposableFinanceRoster, choreRoster = disposableChoreRoster,
+            localMail = disposableLocalMail, fullStack = fullStack, auth = plan.auth, homeRoster = disposableHomeRoster,
+            mediaRoster = disposableMediaRoster, socialRoster = disposableSocialRoster, boardRoster = disposableBoardRoster)
+    }
 
     fun plan(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false,
         searchRoster: Boolean = false, financeRoster: Boolean = false, choreRoster: Boolean = false, localMail: Boolean = false,

@@ -16,6 +16,15 @@ internal object GuestOciSiteInputs {
     private val mastodonFiles = setOf("mastodon-redis-bridge.json", "mastodon-bridge-scripts.json")
     private val sha256 = Regex("[a-f0-9]{64}")
 
+    // Names only. Acquiring and validating the corresponding bytes remains mandatory at build time.
+    fun plannedNames(fragment: GraphFragment): Set<String> = when (fragment.product) {
+        "mastodon" -> mastodonFiles
+        "erpnext" -> setOf(ERP_ATTESTATION)
+        "onlyoffice" -> setOf(OfficeRuntime.GUEST_API)
+        "wikijs" -> GuestWikiV3.overlay.keys
+        else -> emptySet()
+    }.intersect(fragment.inputs.map { it.name }.toSet())
+
     fun forSelection(fragments: List<GraphFragment>, inventory: AcquiredInventory, images: Path): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Duplicate guest product" }
         return buildMap {

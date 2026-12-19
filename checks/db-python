@@ -1,0 +1,4 @@
+#!/bin/sh
+# Keep the guest interpreter's library search path private to Python. The tests
+# also re-exec sys.executable and must still launch native database binaries.
+exec /check-libs/ld-linux-x86-64.so.2 --library-path /check-libs --argv0 /check/checks/db-python /usr/bin/python3.13 "$@"

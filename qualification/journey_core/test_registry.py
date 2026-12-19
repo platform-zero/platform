@@ -51,6 +51,28 @@ class RegistryTests(unittest.TestCase):
         digest=hashlib.sha256(json.dumps(entries,separators=(',',':')).encode()).hexdigest()
         self.assertEqual(digest,'7773fd6c26668109274c8cb2ed6e7b84f8ac7ce26cedbd0e8412e1fc7a646214')
 
+    def test_direct_witnesses_preserve_shared_assertions(self):
+        # Independent of ssoOnly: editing that field must not silently drop a denial.
+        sso = {r['id']: r['witnesses'] for r in plan('integrated-sso')['selected']}
+        direct = {r['id']: r['witnesses'] for r in plan('small-direct')['selected']}
+        omitted = {
+            'donetick.complete-task': {'password-403', 'separate-logout'},
+            'element.encrypted-reply': {'mas-binding'},
+            'homeassistant.toggle-virtual': {'fresh-issuer-prompt', 'native-session-ended'},
+        }
+        exclusive = {
+            'crowdsec.native-decisions': ['native-decisions', 'expiry', 'removed'],
+            'donetick.phone-complete': ['signed-phone-action', 'web-attribution', 'next-due',
+                                        'visitor-detail-404', 'visitor-edit-404'],
+            'kopia.restore': ['restored-bytes', 'isolated-repository'],
+            'qbittorrent.native-tags': ['independent-session', 'unchanged-set', 'unauthorized-denied', 'revoked'],
+        }
+        self.assertEqual(direct.keys() - sso.keys(), exclusive.keys())
+        self.assertTrue(omitted.keys() <= direct.keys() & sso.keys())
+        for behavior, actual in direct.items():
+            expected = exclusive.get(behavior) or [w for w in sso[behavior] if w not in omitted.get(behavior, ())]
+            self.assertEqual(actual, expected, behavior)
+
     def test_substitute_site_not_a_release_route(self):
         for profile in ('small-sso','small-direct','integrated-sso'):
             original=plan(profile)

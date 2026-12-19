@@ -5,6 +5,7 @@ an incompatibility unless the complete replacement from every writer is equal.
 """
 import json
 from pathlib import Path
+from variants import SHARED
 
 
 class Conflict(ValueError):
@@ -93,9 +94,6 @@ def mail(base, variants):
             insert(accounts, k, entries[k])
     unique(accounts.values(), 'name')
     return prefix + [{'method':method, 'arguments':{'create':accounts}}]
-
-
-SHARED = {'identity-realm.json','identity-runtime.env','mail-seed.json','mail-users.json'}
 
 
 def compose(bundle, profiles, *, workplace=False):

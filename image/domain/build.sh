@@ -11,12 +11,7 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 work=$(mktemp -d --tmpdir="$(realpath -e -- "$(dirname -- "$3")")" .p0-domain.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/release"
-python3 -IB - "$here/../../qualification/full_stack" > "$work/release/selection.json" <<'PY'
-import json,sys
-sys.path.insert(0,sys.argv[1])
-from catalog import selection
-print(json.dumps(selection(),sort_keys=True))
-PY
+python3 -IB "$here/../profiles/full_selection.py" > "$work/release/selection.json"
 "$here/../build-profile.sh" bundle "$work/release/selection.json" "$1" "$work/private"
 python3 -B "$here/project.py" "$work/private/bundle" "$2" "$work/release/bundle"
 if $operator; then

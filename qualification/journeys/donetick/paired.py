@@ -130,7 +130,8 @@ def paired(env, scratch, apk, direct=False, stock_host=None):
 def check_stock_receipt(result):
     if (result.get('journey') != 'donetick-phone-to-web' or result.get('role') != 'taskdoer'
             or not re.fullmatch(r'Water basil [a-f0-9]{10}',result.get('task',''))
-            or any(result.get(field) not in (403,404) for field in ('denied','editFormDenied'))):
+            or any(type(result.get(field)) is not int or result[field] != 404
+                   for field in ('denied','editFormDenied'))):
         raise RuntimeError('missing phone completion or independent object denial')
     before,after=(datetime.fromisoformat(result[field]) for field in ('previousDue','nextDue'))
     if before.tzinfo is None or after.tzinfo is None or after-before!=timedelta(days=1):

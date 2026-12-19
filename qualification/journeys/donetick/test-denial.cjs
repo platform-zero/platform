@@ -3,6 +3,15 @@ const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const vm=require('node:vm');
 const {passwordDenial}=require('./sso.cjs');
+const {visitorStatus}=require('./web.cjs');
+
+test('visitor detail and edit require object absence, not generic denial',()=>{
+  assert.equal(visitorStatus({status:()=>404}),404);
+  for(const code of [200,302,401,403,429,500,'404']){
+    assert.throws(()=>visitorStatus({status:()=>code}),assert.AssertionError);
+  }
+});
+
 const app=require('../../journey_core/browser.cjs').origin('donetick');
 const steps=new Map(require('../../full_stack/failure-steps.json').donetick);
 const reason='Password authentication is disabled on this instance. Please sign in with SSO.';

@@ -8,7 +8,7 @@ import yaml
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from plan import plan
-from providers import FRAGMENTS, graph, check_provider
+from providers import FRAGMENTS, graph, check_provider, bindings
 
 
 class ProviderContracts(unittest.TestCase):
@@ -54,6 +54,15 @@ class ProviderContracts(unittest.TestCase):
             for name in ('openbao','mastodon-rss-publisher'):
                 self.assertEqual(contracts[name]['requiredBy'],[])
         self.assertFalse(any(r['requiredBy'] for r in plan('live-repeat')['providersNotScored'].values()))
+        for profile in ('integrated-sso', 'integrated-domain'):
+            providers = plan(profile)['providersNotScored']
+            self.assertEqual([], providers['opensearch']['requiredBy'])
+            self.assertNotIn('grafana.save-dashboard', providers['mariadb']['requiredBy'])
+            # No issuer or other transitive PostgreSQL user to mask a missing app edge.
+            row = dict(id='grafana.probe', service='grafana', dependsOn=[])
+            isolated = bindings([row], profile)
+            self.assertEqual(['grafana.probe'], isolated['postgres']['requiredBy'])
+            self.assertEqual('journey-contract', isolated['postgres']['attribution'])
 
 
 if __name__=='__main__':

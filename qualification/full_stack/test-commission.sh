@@ -7,6 +7,9 @@ if [[ ${1:-} != --guest ]]; then
     [[ $# == 1 ]] || { echo 'usage: test-commission.sh COMPILED_FULL_BUNDLE' >&2; exit 2; }
     bundle=$(realpath -e "$1"); grep -Fxq full-stack-sso-roster "$bundle/site-policy.list"
     w=$(mktemp -d /dev/shm/p0-render.XXXXXXXX); trap 'rm -rf -- "$w"' EXIT
+    # Model an acknowledged disposable site without reading or changing operator preferences.
+    export XDG_CONFIG_HOME="$w/config"
+    python3 -IB "$repo/image/qbt_notice.py" --remember-acceptance --version 5.3.1 >/dev/null
     printf 'Disposable browser test site.\n' > "$w/notice"
     args=(--owner-login labowner --owner-email labowner@p0.invalid --private-owner-mail --planka-notice "$w/notice")
     choice=--full-stack-sso; wrong=--full-stack-sso-mail

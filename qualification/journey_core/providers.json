@@ -1,5 +1,6 @@
 {
   "caddy": {
+    "integratedConsumers": ["keycloak"],
     "process": "caddy", "volumes": ["caddy-data", "caddy-config"],
     "checks": ["approved-authorities", "tls-chain-and-crl", "private-exclusions", "reload"]
   },
@@ -8,6 +9,7 @@
     "checks": ["callback", "cookie-scope", "independent-logout"]
   },
   "mariadb": {
+    "integratedConsumers": ["erpnext", "seafile"],
     "process": "mariadb", "volumes": ["mariadb"],
     "checks": ["cross-schema-denial", "transaction-commit", "transaction-rollback", "restored-records"]
   },
@@ -20,6 +22,7 @@
     "checks": ["subject-binding", "oidc-delegation", "token-denial", "device-authorization"]
   },
   "memcached": {
+    "integratedConsumers": ["sogo"],
     "process": "memcached", "volumes": [],
     "checks": ["isolation", "ephemeral-restart-contract"]
   },
@@ -32,6 +35,7 @@
     "checks": ["index-authorization", "index-query", "restored-index"]
   },
   "postgres": {
+    "integratedConsumers": ["crowdsec", "donetick", "firefly-iii", "forgejo", "grafana", "homeassistant", "jupyterhub", "keycloak", "mastodon", "matrix-authentication-service", "planka", "searxng", "sogo", "synapse", "wikijs"],
     "process": "postgres", "volumes": ["postgres"],
     "checks": ["cross-database-denial", "transaction-commit", "transaction-rollback", "restored-records"]
   },
@@ -40,6 +44,7 @@
     "checks": ["room-membership", "media-authorization", "encrypted-room-history", "recovered-device-keys"]
   },
   "valkey": {
+    "integratedConsumers": ["erpnext", "keycloak-auth-gateway", "mastodon", "seafile"],
     "process": "valkey", "volumes": ["valkey"],
     "checks": ["acl-denial", "durable-data", "queue-lifecycle", "persistence-policy"]
   }

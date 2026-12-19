@@ -13,6 +13,15 @@ internal object GuestReleaseInputs {
         else -> emptyMap()
     }
 
+    /** Resolve image-dependent content only after inspecting the staged archives. */
+    fun forBundle(ref: String, fragment: GraphFragment, inventory: AcquiredInventory): Map<String, String> {
+        val files = forFragment(ref, fragment)
+        if (ref != "v3/firefly-iii/r5") return files
+        val id = inventory.images.single { it.product == "firefly-importer" }.imageId
+        val name = "finance-importer.php"
+        return files + (name to GuestFireflyImporterWiring.importerConfig(files.getValue(name), id))
+    }
+
     fun forFragment(ref: String, fragment: GraphFragment): Map<String, String> {
         val base = "/fragments/$ref/"
         val literals = fragment.templates.filter { it.format == FragmentTemplateFormat.LITERAL }

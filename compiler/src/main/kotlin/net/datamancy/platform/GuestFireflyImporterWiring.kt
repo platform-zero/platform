@@ -52,6 +52,27 @@ internal object GuestFireflyImporterWiring {
                 files = it.files + RuntimeFile(config, "/etc/nginx/nginx.conf")) }).validate()
     }
 
+    /** The r5 literal is locked by the historical r9/r10 indexes. Select by the
+     * inspected image config, which survives registry-to-OCI manifest conversion. */
+    fun importerConfig(source: String, imageId: String): String {
+        require(ReleaseLocks.sha256(source.encodeToByteArray()) ==
+            "39d98504440b4369f1d978182ef4eaa9fc8dfdbce70701d5c5fbbf5eb31fb304") {
+            "Firefly importer policy template changed; review provider restrictions"
+        }
+        return when (imageId) {
+            // Historical canonical-vm-support-images.json.
+            "4e3281b5f29ab7d6606b99b7920b95974a513805352d9450ae2e95cc84f017b1" -> source
+            // v2.3.12 config/importer.php, retaining the file-only provider policy.
+            "a9538afea13019071d16a4ad0f1f12c22f0870410fecee201e3b474f1ad6db2e" -> source
+                .replace("'2.3.5'", "'2.3.12'")
+                .replace("1790141955", "1797000780")
+                .replace("['description', 'notes']", "['description', 'notes', 'note']")
+                .replace("'6.6.0'", "'6.7.12'")
+                .replace("'Windows-1251',", "'Windows-1251',\n        'SJIS',")
+            else -> throw IllegalArgumentException("Unreviewed Firefly importer image; compare config/importer.php before upgrading")
+        }
+    }
+
     /** Keep the original owner check, job encoding and read path. Change only
      * the local save operation in the generated Debian repository. */
     fun bindJobFile(source: String): String {

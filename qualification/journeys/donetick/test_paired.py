@@ -116,7 +116,9 @@ class StockTest(unittest.TestCase):
                     nextDue='2026-12-07T12:59:59Z',denied=404,editFormDenied=404)
 
     def test_missing_denial_or_wrong_action_does_not_count(self):
-        for override in ({'journey':'donetick-direct-web'},{'editFormDenied':200},{'denied':401},{'role':'other'},
+        check_stock_receipt(self.receipt(1))
+        for override in ({'denied':403},{'editFormDenied':403},{'denied':403,'editFormDenied':403},
+                         {'denied':404.0},{'journey':'donetick-direct-web'},{'editFormDenied':200},{'denied':401},{'role':'other'},
                          {'nextDue':'2026-12-08T12:59:59Z'}):
             with self.assertRaises(RuntimeError): check_stock_receipt(self.receipt(1)|override)
 

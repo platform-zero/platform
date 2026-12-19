@@ -1,8 +1,15 @@
 """Offline tests of composing templates. Never open a guest or mint credentials."""
 import copy
+from pathlib import Path
+import re
+import sys
+import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'image/profiles'))
+
 from compose import Conflict, mail, obj, realm
+from variants import install, FULL, WORKPLACE, REVIEW, writers
 
 
 def user(n):
@@ -59,6 +66,42 @@ class ComposeTest(unittest.TestCase):
                     [gate|{'arguments':{'allowRelaying':True}},create(shared)],
                     base+[create({'other':dict(name='owner',rights=[])})]):
             with self.assertRaises(Conflict): mail(base,[bad])
+
+    def test_guest_enrollment_matches_build_cohorts(self):
+        script = (Path(__file__).resolve().parents[2]/'image/guest/site-render.sh').read_text()
+        cohorts = {tuple(names.split()) for names in re.findall(r'full_profiles=\(([^)]*)\)', script)}
+        self.assertEqual(cohorts, {FULL, WORKPLACE+('localmail','finance-native','chore-native'), REVIEW})
+        self.assertEqual(writers(REVIEW), {'mas.yaml': 'element'})
+        self.assertEqual(writers(FULL)['caddy.json'], 'erp')
+        self.assertNotIn('caddy.json', writers(WORKPLACE))
+        with self.assertRaises(ValueError):
+            writers(('element','element'))
+
+    def test_alternate_requires_bound_regular_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp)/'bundle'
+            payload = Path(tmp)/'payload'
+            alt = bundle/'site-forgejo-templates'
+            alt.mkdir(parents=True)
+            base = payload/'site-templates'
+            base.mkdir(parents=True)
+            name = 'forgejo-migration.env'
+            (base/name).write_text('base')
+            (alt/name).write_text('variant')
+            (alt/'other').touch()
+            with self.assertRaises(ValueError):
+                install(bundle, payload)
+            (alt/'other').unlink()
+            install(bundle, payload)
+            installed = payload/alt.name/name
+            self.assertEqual(installed.read_text(), 'variant')
+            self.assertEqual(installed.stat().st_mode & 0o777, 0o444)
+            installed.unlink()
+            installed.parent.rmdir()
+            (alt/name).unlink()
+            (alt/name).symlink_to(base/name)
+            with self.assertRaises(ValueError):
+                install(bundle, payload)
 
     def test_duplicate_json_fields_are_not_last_writer_wins(self):
         with self.assertRaises(Conflict): obj('{"users":[],"users":[]}')

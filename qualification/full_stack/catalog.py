@@ -4,12 +4,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'journey_core'))
 from journey_registry import HERE, ROOT, JOURNEYS, inventory, names, read, required_cases
-
-
-def selection():
-    """Use the maintained full inventory, not a second copy of its fragment pins."""
-    release = read(ROOT/'release/p0-canonical-full.json')
-    return dict(schemaVersion=2, authMode='sso', fullStack=True, fragments=release['fragments'])
+sys.path.insert(0, str(ROOT/'image/profiles'))
+from full_selection import selection
 
 
 # These are commissioning capabilities, not a second list of clients. Each

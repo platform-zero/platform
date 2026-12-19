@@ -203,7 +203,7 @@ internal object CanonicalGuestCompiler {
                 }
             }
             val processes = specs.flatMap { it.processes }.map { p ->
-                p.copy(networks = (p.networks + deployedAttachments[p.id].orEmpty()).distinct(), networkAliases = p.networkAliases.map { alias ->
+                p.copy(networks = GuestNetworks.memberships(p.id, p.networks, deployedAttachments), networkAliases = p.networkAliases.map { alias ->
                     if (alias.host.endsWith(".datamancy.net")) alias.copy(host = GuestIngressWiring.guestHost(alias.host)) else alias
                 }, capabilities =
                     (p.capabilities + capabilities[p.id].orEmpty()).distinct())
@@ -220,7 +220,7 @@ internal object CanonicalGuestCompiler {
             for (definition in loaded.filter { it.taskBytes == null }) {
                 val releaseFragment = if (wiki3 && GuestWiki.selected(definition.fragment))
                     deployedBoot.single(GuestWikiV3::projected) else definition.fragment
-                for ((name, content) in GuestReleaseInputs.forFragment(definition.ref, releaseFragment)) {
+                for ((name, content) in GuestReleaseInputs.forBundle(definition.ref, releaseFragment, inventory)) {
                     require(releaseInputs.add(name)) { "Duplicate release input: $name" }
                     Files.writeString(assets.resolve(name), inputText(name, content))
                 }
@@ -235,10 +235,7 @@ internal object CanonicalGuestCompiler {
                 require(releaseInputs.add(name) && name !in freshEnvs) { "Duplicate artifact-derived release input: $name" }
                 Files.writeString(assets.resolve(name), text)
             }
-            val rendered = GuestSiteRender.plan(deployedBoot, grafanaTokens = selected.disposableGrafanaTokens,
-                financeTokens = selected.disposableFinanceTokens, laneReview = selected.disposableLaneReview,
-                grafanaRoster = selected.disposableGrafanaRoster, erpRoster = selected.disposableErpRoster,
-                searchRoster = selected.disposableSearchRoster, financeRoster = selected.disposableFinanceRoster, choreRoster = selected.disposableChoreRoster, localMail = selected.disposableLocalMail, fullStack = selected.fullStack, auth = auth, homeRoster = selected.disposableHomeRoster, mediaRoster = selected.disposableMediaRoster, socialRoster = selected.disposableSocialRoster, boardRoster = selected.disposableBoardRoster)
+            val rendered = GuestSiteRender.forPlan(plan, deployedBoot)
             val siteRendered = mutableListOf<GuestSiteRender.File>()
             for (original in rendered) {
                 val text = if (wiki3 && auth?.mode == GuestAuthGraph.Mode.sso && original.name == "identity-realm.json")
@@ -252,7 +249,7 @@ internal object CanonicalGuestCompiler {
                     original.copy(text = text.trimEnd('\n') + "\nP0_WIKI_PERSONAL_API=disposable-v1\n")
                 } else original.copy(text = text)
                 require(file.name !in releaseInputs && file.name !in freshEnvs) { "Conflicting payload sources for ${file.name}" }
-                if ("{{p0:" !in file.text && file.name.substringAfterLast('.') in setOf("js","cjs","php","sh","py","rb")) {
+                if (file.releaseScript()) {
                     releaseInputs += file.name; Files.writeString(assets.resolve(file.name),file.text)
                 } else {
                     siteRendered += file; Files.writeString(templates.resolve(file.name),file.text)

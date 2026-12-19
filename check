@@ -5,6 +5,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "checks"))
-from runner import main
+# The journey planner imports its own catalog; never share a process with the runner.
+if sys.argv[1:2] == ["matrix"]:
+    sys.argv.pop(1)
+    from evidence_matrix import main
+elif sys.argv[1:2] == ["static"]:
+    sys.argv.pop(1)
+    from static_analysis import main
+else:
+    from runner import main
 
 raise SystemExit(main())

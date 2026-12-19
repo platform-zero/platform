@@ -17,7 +17,7 @@ tasks.test {
     useJUnitPlatform()
     inputs.files("compiler/src/test/fixture-oci.py", "image/tests/test-guest-oci-inputs.py",
         "image/derive-guest-oci-inputs.py", "scripts/derive_r9_mastodon_rendered_lua.py")
-    inputs.files(fileTree("release") { include("p0-*.json") },
+    inputs.files(fileTree("release") { include("p0-*.json", "canonical-vm-support-images.json", "upstream-refresh-*.json") },
         fileTree("qualification/journeys") { include("**/stack-*.json") },
         fileTree("workplace/tests") { include("stack-*.json") })
 }
@@ -39,6 +39,16 @@ tasks.register<JavaExec>("compileCanonicalGuest") {
         .map { providers.gradleProperty(it) } + providers.gradleProperty("canonicalSkopeo").orElse("skopeo")
     doFirst { setArgs(arguments.map { it.get() }) }
 }
+tasks.register<JavaExec>("describeGuestState") {
+    group = "verification"
+    description = "Describe planned state without acquiring images or starting a guest"
+    mainClass.set("net.datamancy.platform.GuestStatePlan")
+    classpath = sourceSets.main.get().runtimeClasspath
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    val selection = providers.gradleProperty("stateSelection")
+    doFirst { args(selection.get()) }
+}
+
 tasks.register<JavaExec>("exportOperatorProfile") {
     group = "distribution"
     description = "Export a separate review-only owner projection from a full domain bundle"

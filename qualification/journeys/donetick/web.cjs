@@ -8,6 +8,12 @@ const steps = require('../../full_stack/failure-steps.json').donetick;
 const {origin}=require('../../journey_core/routes.cjs');
 const {fixture}=require('../../journey_core/fixtures.cjs');
 const {readTask,nextAssignment,verifyAssignment,completionDigest}=require('./readback.cjs');
+// The object must appear absent. A gateway or role-level 403 is not this witness.
+function visitorStatus(response){
+  const status=response.status();
+  assert.equal(status,404);
+  return status;
+}
 function journey({site,direct=false,sso=null,stockHost=null,actors=fixture('donetick')}) {
 assert(!(sso && direct));
 assert.match(actors.assignee,/^[a-z0-9-]+$/);assert.match(actors.owner,/^[a-z0-9-]+$/);
@@ -282,22 +288,23 @@ async function web(phone=false,native=null,createDaily=null){
     const visitor=await actor(b,'outsider');
     await visitor.goto(site+'/settings/circle'); await btn(visitor,/copy code/i).waitFor();
     at('visitor refused at exact chore');const [denial]=await Promise.all([reply(visitor,'GET',[path+'/details',path]),visitor.goto(site+path)]);
-    assert([403,404].includes(denial.status()));assert.equal(await visitor.getByText(task.title,{exact:true}).count(),0);
+    const denied=visitorStatus(denial);
+    assert.equal(await visitor.getByText(task.title,{exact:true}).count(),0);
     const [editDenial]=await Promise.all([
       reply(visitor,'GET',path),visitor.goto(editURL.href)]);
-    assert([403,404].includes(editDenial.status()));
+    const editFormDenied=visitorStatus(editDenial);
     await visitor.getByText('Task not available',{exact:true}).first().waitFor();
     assert.equal(await visitor.getByPlaceholder('What needs to be done?').count(),0);
     at('owner reads next date'); const unchanged=await detail(owner,task);
     assert.equal(unchanged.nextDueDate,after.nextDueDate); assert.equal(unchanged.assignedTo,before.assignedTo);
     at('session boundaries'); const session=sso ? await sso.finish(owner) : {};
-    console.log(JSON.stringify({...session,journey:native?'donetick-native-to-web':phone?'donetick-phone-to-web':direct?'donetick-direct-web':sso?'donetick-sso-web':'donetick-web',role:actors.assignee,task:task.title,previousDue:before.nextDueDate,nextDue:after.nextDueDate,denied:denial.status(),editFormDenied:editDenial.status()}));
+    console.log(JSON.stringify({...session,journey:native?'donetick-native-to-web':phone?'donetick-phone-to-web':direct?'donetick-direct-web':sso?'donetick-sso-web':'donetick-web',role:actors.assignee,task:task.title,previousDue:before.nextDueDate,nextDue:after.nextDueDate,denied,editFormDenied}));
     if(native)return completionDigest(task,before,after,rows[0],actors.assignee);
   }finally{await b.close();}
 }
 return {web,prepareReadback,get stage(){return stage;}};
 }
-module.exports={journey};
+module.exports={journey,visitorStatus};
 if(require.main===module){
   const direct=process.argv.includes('--direct'),sso=process.argv.includes('--sso')?require('./sso.cjs'):null;
   const stockHost=process.argv.includes('--stock')?process.argv[process.argv.indexOf('--stock')+1]:null;

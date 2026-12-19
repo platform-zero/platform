@@ -1,12 +1,39 @@
 {
+  "checks/test_evidence_matrix.py": [
+    "Matrix.test_case_never_promotes_witnesses_or_other_scopes",
+    "Matrix.test_diagnostic_rejects_mixed_attempts_and_stale_inputs",
+    "Matrix.test_duplicate_keys_and_wrong_pin",
+    "Matrix.test_list_and_partial_execution_are_not_passes"
+  ],
+  "checks/test_ocr_rules.py": [
+    "ReviewPolicy.test_missing_or_duplicate_rule_refused",
+    "ReviewPolicy.test_project_rules_match_reviewed_table"
+  ],
   "checks/test_registry.py": [
     "Registry.test_empty_duplicate_missing_and_skipped_results_are_not_passes",
     "Registry.test_hyphenated_module_runs_without_launching_cli",
     "Registry.test_node_skip_and_go_subtests",
     "Registry.test_offline_cannot_dispatch_manual_or_namespace_actions",
     "Registry.test_removed_or_swapped_case_is_not_hidden_by_totals",
+    "Registry.test_runtime_partitions_never_fall_back_to_host",
+    "Registry.test_runtime_receipts_require_matching_plan_and_exact_cases",
+    "Registry.test_runtime_wrong_image_pin_refused_before_launch",
     "Registry.test_script_exit_code_and_partial_run_are_independent",
     "Registry.test_stale_or_skipped_xml_never_counts"
+  ],
+  "checks/test_state_inventory.py": [
+    "Persistence.test_links_do_not_grant_recovery_credit",
+    "Persistence.test_shared_store_and_missing_edges",
+    "Persistence.test_unknown_storage_and_duplicate_mount_ownership",
+    "Persistence.test_workplace_boundaries_and_contract_coverage"
+  ],
+  "checks/test_static_analysis.py": [
+    "StaticGate.test_json_rejects_nested_duplicates_and_constants",
+    "StaticGate.test_missing_tools_and_empty_selection_do_not_pass",
+    "StaticGate.test_nonzero_or_warning_blocks_and_clean_output_passes",
+    "StaticGate.test_offline_gate_rejects_failures_and_empty_reports",
+    "StaticGate.test_secret_report_never_echoes_matches",
+    "StaticGate.test_shebang_and_nonexecuting_discovery"
   ],
   "compiler/src/test/extension/ExtensionTest.kt": [
     "aRegistrationIsNotAReleaseOrAnArbitraryBackendGrant",
@@ -95,6 +122,7 @@
     "erp guest bootstrap scopes native assets eviction and uses the public permission ABI",
     "erp local owner uses a distinct credential and native cutover gets the identical db pair",
     "finance keeps app database permissions distinct and private browser and importer policy aligned",
+    "importer config follows the inspected image and keeps only file enabled",
     "importer keeps original service identity and stores generated supervision state only in tmpfs",
     "importer saves retain subject checks and publish complete native job files",
     "office templates match provider grants and keep script and source evidence separate",
@@ -230,6 +258,9 @@
     "delivery and draft bootstrap cannot substitute their account sets",
     "only the local delivery selection admits Alice Bob and the outsider",
     "private drafts are not a verification mailbox or send authority"
+  ],
+  "compiler/src/test/kotlin/net/datamancy/platform/GuestStatePlanTest.kt": [
+    "preOciReviewTracksWiredPlansWithoutTemplateBodies"
   ],
   "compiler/src/test/kotlin/net/datamancy/platform/GuestWikiV3Test.kt": [
     "V3 issuer callback is exact and subject roster stays in first use",
@@ -456,9 +487,6 @@
     "ExecutableAuditTests.test_shebang_env_and_guest_path_resolution",
     "ExecutableAuditTests.test_unsafe_members_and_digest_errors"
   ],
-  "image/tests/test-fresh-env.sh": [
-    "script"
-  ],
   "image/tests/test-guest-oci-inputs.py": [
     "ArchiveTest.test_an_unrelated_whiteout_is_not_a_source_change",
     "ArchiveTest.test_cli_never_outputs_a_proof_after_corrupted_manifest_config_or_layer",
@@ -588,6 +616,8 @@
   ],
   "image/tests/test_shipping.py": [
     "Shipping.test_exact_set_and_regular_members",
+    "Shipping.test_helper_authority_is_not_file_presence",
+    "Shipping.test_installed_bindings_and_unplanned_overrides",
     "Shipping.test_inventory_duplicate_and_partial_row",
     "Shipping.test_inventory_preserves_metadata_and_detects_truncation",
     "Shipping.test_optimized_python_still_checks_input_bindings"
@@ -659,10 +689,12 @@
     "Welcome.test_wont_reopen_through_unrecognized_system_screen"
   ],
   "qualification/full_stack/test_compose.py": [
+    "ComposeTest.test_alternate_requires_bound_regular_inputs",
     "ComposeTest.test_cannot_rebind_or_upgrade_operator",
     "ComposeTest.test_cannot_silently_change_global_or_client_policy",
     "ComposeTest.test_cannot_union_roles_to_make_conflicts_disappear",
     "ComposeTest.test_duplicate_json_fields_are_not_last_writer_wins",
+    "ComposeTest.test_guest_enrollment_matches_build_cohorts",
     "ComposeTest.test_mail_permissions_remain_account_local",
     "ComposeTest.test_preserves_distinct_users_and_exact_client_replacements"
   ],
@@ -946,6 +978,7 @@
     "ProviderContracts.test_provider_contracts_are_distinct_from_client_execution"
   ],
   "qualification/journey_core/test_registry.py": [
+    "RegistryTests.test_direct_witnesses_preserve_shared_assertions",
     "RegistryTests.test_invalid_apk_identity_never_reaches_device",
     "RegistryTests.test_missing_witness_bad_mode_and_duplicate_contract_rejected",
     "RegistryTests.test_negative_selection",

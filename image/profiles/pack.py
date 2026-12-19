@@ -7,19 +7,7 @@ import tempfile
 
 from compose import compose, need, obj, SHARED
 
-PROFILES = ('wiki','hub','prometheus','sogo-sso','seafile-oidc','element','forgejo-sso',
-            'home-sso','media-sso','social-sso','board-sso','grafana-sso','erp','finance','chore','search','transfer-sso')
-# Keep per-app recipes under their original producer for the guest renderer's
-# marker custody checks. No roster may replace another app's setting or ingress.
-APP_INPUTS = {
-    'caddy.json':'erp', 'erp-site-bootstrap.env':'erp',
-    'donetick-actor-enroll.env':'chore', 'donetick-app-nonmember-signup.json':'chore',
-    'donetick-outsider-signup.json':'chore','homeassistant-oidc-subjects.json':'home-sso',
-    'jellyfin-oidc-subjects.json':'media-sso','jupyterhub-hub-settings.json':'hub',
-    'mas.yaml':'element','mastodon-oidc-subjects.json':'social-sso','planka-oidc-subjects.json':'board-sso',
-    'seafile-oidc.json':'seafile-oidc','seafile-users.json':'seafile-oidc',
-    'sogo-setup.sql':'sogo-sso','sogo.conf':'sogo-sso',
-}
+from variants import FULL, WORKPLACE, REVIEW, writers
 
 
 def pack(bundle):
@@ -30,9 +18,10 @@ def pack(bundle):
     need(obj((bundle/'auth-plan.json').read_text())['mode']=='sso', 'wrong stack mode')
     bao=required & {'openbao-human-roster','openbao-parity-roster'}
     need(len(bao)<=1,'ambiguous Bao profile')
-    combined=compose(bundle,PROFILES + (('openbao',) if bao else ()))
-    need(combined.keys()==SHARED | APP_INPUTS.keys(),'changed full-stack template coverage')
-    for name,profile in APP_INPUTS.items():
+    combined=compose(bundle,FULL + (('openbao',) if bao else ()))
+    owners=writers(FULL)
+    need(combined.keys()==SHARED | owners.keys(),'changed full-stack template coverage')
+    for name,profile in owners.items():
         need(combined[name]==(bundle/f'site-{profile}-templates'/name).read_text(), 'unexpected application template writer')
     publish(bundle,combined,'site-full-sso-templates')
 
@@ -47,10 +36,11 @@ def pack_workplace(bundle):
     plan=obj((bundle/'auth-plan.json').read_text())
     need(plan['mode']=='sso' and all(plan['routeLabels'].get(key)=='native' for key in
         ('sogo','donetick-native','grafana','firefly')), 'wrong native endpoints')
-    profiles=('wiki','hub','seafile-oidc','element','forgejo-sso','home-sso','media-sso','social-sso','board-sso','search')
-    combined=compose(bundle,profiles,workplace=True)
-    need(combined.keys()==SHARED|{key for key,owner in APP_INPUTS.items() if owner in profiles},
-         'changed workplace template coverage')
+    combined=compose(bundle,WORKPLACE,workplace=True)
+    owners=writers(WORKPLACE)
+    need(combined.keys()==SHARED|owners.keys(), 'changed workplace template coverage')
+    for name,profile in owners.items():
+        need(combined[name]==(bundle/f'site-{profile}-templates'/name).read_text(), 'unexpected workplace template writer')
     seed=obj(combined['mail-seed.json']); users=obj(combined['mail-users.json'])
     local=bundle/'site-localmail-templates'
     native=obj((local/'mail-seed.json').read_text()); passwords=obj((local/'mail-users.json').read_text())
@@ -77,7 +67,7 @@ def pack_review(bundle):
     expected=['element-roster','forgejo-sso-roster','lane-review-roster','owner-email','owner-login']
     need(sorted((bundle/'site-policy.list').read_text().splitlines())==expected,'wrong review policy')
     need(obj((bundle/'auth-plan.json').read_text())['mode']=='sso','review requires SSO')
-    combined=compose(bundle,('element','forgejo-sso'))
+    combined=compose(bundle,REVIEW)
     need(combined.keys()==SHARED|{'mas.yaml'},'changed review template coverage')
     need(combined['mas.yaml']==(bundle/'site-element-templates/mas.yaml').read_text(),'unexpected MAS writer')
     publish(bundle,combined,'site-lane-review-templates')

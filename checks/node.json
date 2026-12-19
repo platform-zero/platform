@@ -41,7 +41,8 @@
   ],
   "qualification/journeys/donetick/test-denial.cjs": [
     "no login probe without the gateway, after native sign-in, or on a replaced document",
-    "one empty login request requires the pinned native denial, not an edge status"
+    "one empty login request requires the pinned native denial, not an edge status",
+    "visitor detail and edit require object absence, not generic denial"
   ],
   "qualification/journeys/element/test-reply.cjs": [
     "one decrypted phone reply must match the sole observed encrypted event ID",

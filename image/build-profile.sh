@@ -23,11 +23,11 @@ mkdir "$work/tmp" "$work/release"
 export TMPDIR="$work/tmp" # Use the caller's chosen disk rather than the system tmpfs.
 "$here/compile-canonical.sh" "$selection" "$oci" "$work/release/bundle"
 if grep -Fxq full-stack-sso-roster "$work/release/bundle/site-policy.list"; then
-    python3 -B "$here/../qualification/full_stack/pack.py" "$work/release/bundle"
+    python3 -B "$here/profiles/pack.py" "$work/release/bundle"
 elif grep -Fxq workplace-roster "$work/release/bundle/site-policy.list"; then
-    python3 -B "$here/../qualification/full_stack/pack.py" --workplace "$work/release/bundle"
+    python3 -B "$here/profiles/pack.py" --workplace "$work/release/bundle"
 elif grep -Fxq lane-review-roster "$work/release/bundle/site-policy.list"; then
-    python3 -B "$here/../qualification/full_stack/pack.py" --lane-review "$work/release/bundle"
+    python3 -B "$here/profiles/pack.py" --lane-review "$work/release/bundle"
 fi
 if [[ $mode == image ]]; then
     "$here/build-debian13.sh" "$5" "$work/release/bundle" "$6" "$work/release/p0-debian13.qcow2"

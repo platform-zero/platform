@@ -25,7 +25,7 @@ case $1 in
             --max-workers=3 --console=plain :compileCanonicalGuest -Pkotlin.compiler.execution.strategy=in-process \
             -Dorg.gradle.jvmargs=-Xmx5g "-PcanonicalSelection=$PWD/workplace/tests/stack-workplace.json" \
             "-PcanonicalOciDir=$in/oci" "-PcanonicalOutputDir=$base/bundle" "-PcanonicalSkopeo=$in/tools/skopeo"
-        python3 -B qualification/full_stack/pack.py --workplace "$base/bundle"
+        python3 -B image/profiles/pack.py --workplace "$base/bundle"
         cd "$base/bundle"
         find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >../bundle.sha
         [[ $(python3 -IB "$here/build_inputs.py" check "$in" "$lock" "$2") == "$epoch" ]]

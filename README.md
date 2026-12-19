@@ -4,6 +4,7 @@
 
 The product graph is in `graph/resources/fragments/`. The Debian VM is the only deployment target. The compiler runs off-guest; there is no direct Linux host installation.
 
+- [Architectural invariants and default OpenCodeReview rules](docs/architectural-invariants.md) — review the VM path against the affected application contracts.
 - [Automated checks](docs/checks.md) — `./check list`, `./check doctor`, `./check offline` and `./check all-offline --json`. Missing dependencies and coverage drift fail the selected check.
 - [Canonical Debian upstream pins: December 11, 2026](release/upstream-refresh-2026-12-11.json). [Qualification results](qualification/docs/upstream-refresh-2026-12-11.md) are tracked separately.
 - [Bespoke upstream maintenance inventory](docs/bespoke-upstream-inventory.md) — local patches, adapters and image derivatives, their upgrade checks and removal criteria.

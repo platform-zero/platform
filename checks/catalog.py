@@ -58,12 +58,11 @@ PROGRAMS = {
         "unsquashfs",
         "fixture:PAIR",
     ),
-    "image/tests/test-postgres-policy.py": ("python", "initdb", "pg_ctl", "psql", "fixture:FULL"),
+    "image/tests/test-postgres-policy.py": ("python", "initdb", "pg_ctl", "psql"),
     "image/tests/test-operator-projection.py": ("python", "fixture:FULL", "fixture:EXPORT"),
     "image/tests/test-operator-render.sh": ("bash", "fakeroot", "fixture:FULL", "fixture:EXPORT"),
     "image/tests/test-importer-job.php": ("php", "pcntl"),
     "image/tests/test-guest-ready.sh": ("bash",),
-    "image/tests/test-fresh-env.sh": ("bash", "fakeroot", "fixture:GRAFANA"),
     "image/tests/test-site-pki.sh": ("bash", "fakeroot", "openssl", "fixture:FULL"),
     "qualification/full_stack/test-commission.sh": ("bash", "fakeroot", "cc", "fixture:FULL"),
 }
@@ -195,9 +194,28 @@ class Suite:
     engine: str
     needs: tuple
     cases: list
+    runtime: str = ""
+
+
+# An exact path plus its dependency-backed partition owns a guest runtime.
+# Other methods in those modules still run in the ordinary offline lane.
+RUNTIMES = {
+    "image/tests/test-postgres-policy.py": "services/postgres",
+    "image/tests/test-importer-job.php": "services/firefly-importer",
+    "qualification/integrity/test_trial.py": "services/postgres",
+    "qualification/integrity/test_valkey.py": "services/valkey",
+    "qualification/integrity/test_chat.py": "workplace/base",
+    "workplace/tests/test_media.py": "workplace/base",
+    "workplace/tests/test_organizer.py": "workplace/base",
+    "workplace/tests/test_messaging.py": "workplace/base",
+}
 
 
 def suites(index):
+    # One source gate, separate from product tests and runtime evidence.
+    yield Suite("checks/static_analysis.py", "static", "offline", "static",
+                ("ruff", "shellcheck", "yamllint", "eslint", "node", "tsc", "php",
+                 "go>=1.25", "staticcheck", "gradle", "gitleaks"), ["static"])
     node = json.loads((HERE / "node.json").read_text())
     if set(node) != {p for p, ids in index.items() if ids == ["node:test"]}:
         raise ValueError("Node suite membership differs from checks/node.json")
@@ -219,7 +237,7 @@ def suites(index):
                     for case in index["compiler/src/test/extension/ExtensionTest.kt"]
                 ]
             lane = "extended" if needs or tool == "php" else "offline"
-            yield Suite(path, area, lane, "script", (tool, *needs), ids)
+            yield Suite(path, area, lane, "script", (tool, *needs), ids, RUNTIMES.get(path, ""))
         elif f.suffix == ".py":
             groups = defaultdict(list)
             for case in ids:
@@ -229,7 +247,8 @@ def suites(index):
                 groups[extra].append(case)
             for extra, cases in groups.items():
                 lane = "namespace" if "namespace" in extra else "extended" if extra else "offline"
-                yield Suite(path, area, lane, "python", TOOLS.get(f.name, ()) + extra, cases)
+                runtime = RUNTIMES.get(path, "") if lane == "extended" else ""
+                yield Suite(path, area, lane, "python", TOOLS.get(f.name, ()) + extra, cases, runtime)
         elif f.suffix == ".kt":
             if "/extension/" in path:
                 # Executed by the separate scoped app build, not by root :test.

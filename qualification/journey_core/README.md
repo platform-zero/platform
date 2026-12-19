@@ -2,6 +2,8 @@
 
 `journeys/<app>/journey.json` owns behavior IDs, entry points, effects and required observations. Client code stays with the application. `journey_registry.py` matches those contracts to the selected graph. The 25 applications contribute 32 SSO client cases; `providers.py` checks 11 infrastructure contracts separately. A provider declaration, an offline test or a planned case is not a service observation.
 
+For integrated plans, `providersNotScored.*.requiredBy` records independently expected journey and setup prerequisites, including `integratedConsumers` in `providers.json`. Do not infer these from raw fragment imports or follow every route on a shared proxy. `./check matrix --state full-sso --json` compares those minimum consumer bindings to the [resolved graph](../../docs/vm-decision-ownership.md); it does not award execution credit.
+
 From the repository root, inspect plans without provisioning anything:
 
 ```sh

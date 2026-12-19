@@ -38,7 +38,9 @@ def runner_digest():
     # The OVMF observer and the stopped-site checks live outside the
     # application procedure trees but directly affect their evidence.
     for name in ('qualification/integrity/sqlite_audit.py', 'image/ovmf_test.py', 'image/cold-site.py', 'image/virtio_mem.py',
-                 'image/domain/policy.py','image/domain/verify.py'):
+                 'image/domain/policy.py','image/domain/verify.py', 'image/guest_layout.py',
+                 'image/profiles/pack.py', 'image/profiles/compose.py', 'image/profiles/full_selection.py',
+                 'image/profiles/variants.py'):
         path = HERE.parents[1]/name
         if path.is_symlink() or not path.is_file():
             raise ValueError('invalid runner dependency')

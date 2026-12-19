@@ -105,6 +105,35 @@ class GuestBusinessSiteInputsTest {
         assertContains(site.getValue("finance-native-api.caddyfile"), "request_header -Cookie")
     }
 
+    @Test fun `importer config follows the inspected image and keeps only file enabled`() {
+        val ref = "v3/firefly-iii/r5"
+        val original = load(ref)
+        val name = "finance-importer.php"
+        val legacy = Files.readString(Path.of("graph/resources/fragments/$ref/importer.php"))
+        fun inventory(lock: String): AcquiredInventory {
+            val images = Json.parseToJsonElement(Files.readString(Path.of("release", lock))).jsonObject.getValue("images").jsonArray
+            val id = images.single { it.jsonObject.getValue("product").jsonPrimitive.content == "firefly-importer" }
+                .jsonObject.getValue("imageId").jsonPrimitive.content
+            val image = AcquiredImage("firefly-importer", "oci-archive", "firefly-importer.oci", "", id, emptyList(), "", "amd64", "linux")
+            return AcquiredInventory(1, "acquired", listOf(image))
+        }
+        val previous = inventory("canonical-vm-support-images.json")
+        val refreshed = inventory("upstream-refresh-2026-12-11.json")
+        for (mode in GuestAuthGraph.Mode.entries) {
+            val guest = GuestFireflyImporterWiring.project(GuestFireflyImporterWiring.auth(original, mode))
+            assertEquals(legacy, GuestReleaseInputs.forBundle(ref, guest, previous).getValue(name))
+            val config = GuestReleaseInputs.forBundle(ref, guest, refreshed).getValue(name)
+            // Tagged v2.3.12 config/importer.php with only the six non-file true flags disabled.
+            assertEquals("49a1188c2e6c9eea458161ca2e1404a8ba14238f63a5c0c54b4556a647248c83",
+                ReleaseLocks.sha256(config.encodeToByteArray()))
+            assertContains(config, "'6.7.12'")
+            assertEquals(1, config.lines().count { "'enabled'" in it && "true" in it })
+            assertContains(config.substringAfter("'file'      => [").substringBefore("],"), "'enabled'                   => true")
+        }
+        assertFailsWith<IllegalArgumentException> { GuestFireflyImporterWiring.importerConfig(legacy, "0".repeat(64)) }
+        assertFailsWith<IllegalArgumentException> { GuestFireflyImporterWiring.importerConfig(legacy + "\n", refreshed.images.single().imageId) }
+    }
+
     @Test fun `importer keeps original service identity and stores generated supervision state only in tmpfs`() {
         val ref = "v3/firefly-iii/r5"
         val original = load(ref); val guest = GuestFireflyImporterWiring.project(original)

@@ -1,12 +1,15 @@
 """Self-checks for discovery and result accounting. No Gradle, guest or network."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import catalog
 import runner
+import runtime
 
 
 class Registry(unittest.TestCase):
@@ -35,6 +38,55 @@ class Registry(unittest.TestCase):
             "P0_GUEST_OCI_TEST_DIR",
             runner.environment(next(s for s in parts if s.lane == "offline"), Path(".")),
         )
+
+    def test_runtime_partitions_never_fall_back_to_host(self):
+        plan = catalog.suites(json.loads((catalog.HERE / "cases.json").read_text()))
+        selected = [s for s in plan if runner.select(s, "runtime")]
+        self.assertEqual({s.path for s in selected}, catalog.RUNTIMES.keys())
+        self.assertEqual(len(selected), len(catalog.RUNTIMES))
+        self.assertEqual(sum(len(s.cases) for s in selected if runtime.role(s) == "services"), 4)
+        self.assertEqual(sum(len(s.cases) for s in selected if runtime.role(s) == "workplace"), 10)
+        for s in selected:
+            self.assertFalse(runner.select(s, "offline"))
+            self.assertTrue(runner.select(s, "all-offline"))
+            with self.assertRaises(ValueError):
+                runner.command(s)
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertIn("CHECK_" + runtime.role(s).upper() + "_IMAGE", runtime.missing(s))
+
+    def test_runtime_receipts_require_matching_plan_and_exact_cases(self):
+        s = catalog.Suite("case", "guest", "extended", "python", (), ["Test.one"], "services/valkey")
+        evidence = {"image": "c" * 64, "observed": s.cases, "exit": 0, "guestMs": 15}
+        line = "CHECK-ROW 0 " + json.dumps(evidence)
+        end = "CHECK-DONE " + "a" * 64
+        self.assertEqual(runtime.decode([line, end], [s], end), {s.path: evidence})
+        for frames in (
+            [end],
+            [line],
+            [line, line, end],
+            [line, end + "b"],
+            [line.replace("ROW 0", "ROW 1"), end],
+            [line.replace("Test.one", "Test.two"), end],
+        ):
+            with self.assertRaises(ValueError):
+                runtime.decode(frames, [s], end)
+        for change in ({"skipped": True}, {"observed": s.cases * 2}, {"exit": 1}):
+            with patch.object(runtime, "execute", return_value={s.path: evidence | change}):
+                self.assertNotEqual(runner.run_group([s])[s.path]["status"], "passed")
+        with patch.object(runtime, "execute", side_effect=RuntimeError("unclean shutdown")):
+            self.assertEqual(runner.run_group([s])[s.path]["status"], "error")
+
+    def test_runtime_wrong_image_pin_refused_before_launch(self):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "bad.qcow2"
+            image.write_bytes(b"unreviewed")
+            with (
+                patch.object(runtime, "settings", return_value=(str(image), "0" * 64)),
+                patch.object(runtime.subprocess, "check_output") as probe,
+            ):
+                with self.assertRaisesRegex(ValueError, "SHA-256"), runtime.verified_image("services"):
+                    self.fail("invalid pin accepted")
+                probe.assert_not_called()
 
     def test_hyphenated_module_runs_without_launching_cli(self):
         with tempfile.TemporaryDirectory() as d:

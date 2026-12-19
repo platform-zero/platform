@@ -78,15 +78,45 @@ def graph():
     return links, contracts
 
 
-def bindings(rows, profile):
-    """Which actions depend on which providers, not which actions qualify them.
+def check_integrated_projection(plan):
+    """Compare independent minimum prerequisites with the full SSO projection."""
+    products = plan['products']
+    pins = read(ROOT/'release/p0-canonical-full.json')['fragments']
+    catalog = inventory()[0]
+    # Parent-shipped workers are requested journeys, not standalone deployments.
+    standalone = {ref for ref in pins if not catalog[ref.split('/')[1]].get('providedByParent')}
+    if (plan['auth']['mode'] != 'sso' or sorted(plan['requestedFragments']) != sorted(pins)
+            or sorted(plan['auth']['fragments']) != sorted(standalone)
+            or {name: p['ref'] for name, p in products.items()} != {ref.split('/')[1]: ref for ref in standalone}):
+        raise ValueError('expected full SSO product cohort')
+    for provider, policy in METADATA.items():
+        for consumer in policy.get('integratedConsumers', []):
+            if provider == 'caddy':
+                # The proxy calls the endpoint, not the reverse.
+                present = any(link['provider'] == consumer for link in products[provider]['endpointLinks'])
+            else:
+                present = provider in products[consumer]['providers']
+            if not present:
+                raise ValueError(f'missing integrated binding: {consumer} / {provider}')
 
-    Full-stack fragment imports are not the small compiler's auth projection:
-    direct stacks must not acquire an issuer via the full Caddy fragment.
+
+def bindings(rows, profile):
+    """Attribute independently expected prerequisites, not every reachable peer.
+
+    Raw imports omit projected clients; resolved imports include reverse ingress
+    links to unrelated apps. Neither is a journey traversal. The integrated
+    issuer uses Caddy as its front door, not as a Keycloak startup dependency.
     """
-    links, contracts = graph()
+    products, contracts = graph()
     users = {name:[] for name in contracts}
     if profile in ('integrated-sso','integrated-domain'):
+        links = {name: [] for name in products}
+        for provider, policy in METADATA.items():
+            if 'integratedConsumers' in policy:
+                for consumer in names(policy['integratedConsumers']):
+                    if consumer not in links or consumer == provider:
+                        raise ValueError('invalid integrated consumer: '+consumer)
+                    links[consumer].append(provider)
         for row in rows:
             pending = [row['service'], *row['dependsOn'], *row.get('prepareOnce',{}).get('dependsOn',[])]
             visited = set()
@@ -98,7 +128,7 @@ def bindings(rows, profile):
                 pending.extend(links[name])
             for name in users.keys() & visited:
                 users[name].append(row['id'])
-    return {name:dict(**record,requiredBy=users[name],status='contract-only')
+    return {name:dict(**record,requiredBy=users[name],attribution='journey-contract',status='contract-only')
             for name,record in contracts.items()}
 
 

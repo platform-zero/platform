@@ -17,6 +17,7 @@ from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
 
+import runtime
 from catalog import AREAS, HERE, ROOT, differences, inventory, suites
 
 PY = sys.executable
@@ -81,18 +82,6 @@ def missing(need):
             ).returncode
             != 0
         )
-    if need == "pcntl":
-        return (
-            missing("php")
-            or subprocess.run(
-                ["php", "-r", 'exit((int)!function_exists("pcntl_fork"));'],
-                env={"PATH": PATH},
-                check=False,
-                capture_output=True,
-                timeout=10,
-            ).returncode
-            != 0
-        )
     if need in ("go", "go>=1.25"):
         if not shutil.which(GO, path=PATH):
             return True
@@ -112,6 +101,10 @@ def missing(need):
 
 
 def command(s):
+    if s.runtime:
+        raise ValueError("guest cases must not execute on the host")
+    if s.engine == "static":
+        return [PY, "-IB", str(ROOT / "check"), "static", "--json"]
     if s.engine == "python":
         return [PY, "-IB", str(HERE / "python_cases.py"), str(ROOT / s.path), "{report}", *s.cases]
     if s.engine == "go":
@@ -150,8 +143,6 @@ def cwd(s, tmp):
         return ROOT / "qualification"
     if s.engine == "go" and s.area == "graph":
         return ROOT / s.path
-    if "php" in s.needs:
-        return tmp
     return ROOT
 
 
@@ -167,7 +158,9 @@ def environment(s, tmp):
         env.update(GRADLE_USER_HOME=str(GRADLE_HOME), CHECK_XML=str(tmp / "xml"))
         if "JAVA_HOME" in os.environ:
             env["JAVA_HOME"] = os.environ["JAVA_HOME"]
-    if s.engine == "go":
+    if s.engine == "static":
+        env.update(CHECK_GO=GO, CHECK_TMPDIR=str(tmp))
+    if s.engine in ("go", "static"):
         env.update(
             GOWORK="off",
             GOENV="off",
@@ -195,6 +188,15 @@ def junit(folder):
 
 
 def evidence(s, tmp, output):
+    if s.engine == "static":
+        data = json.loads(output)
+        rows = data["checks"]
+        if data["target"] != "static" or not rows or data.get("error"):
+            raise ValueError(data.get("error", "missing static checks"))
+        failures = [row["name"] for row in rows if row["status"] != "passed"]
+        if (data["status"] == "ok") != (not failures):
+            raise ValueError("inconsistent static report")
+        return {"observed": ["static"], "failures": failures, "static": data}
     if s.engine == "python":
         return json.loads((tmp / "report").read_text())
     if "gradle" in s.needs:
@@ -281,6 +283,8 @@ def run(s, verbose):
 def select(s, target):
     if s.lane not in ("offline", "extended"):
         return False
+    if target == "runtime":
+        return bool(s.runtime)
     if target == "offline":
         return s.lane == "offline"
     return target in ("doctor", "all-offline", s.area)
@@ -304,7 +308,14 @@ def registry_digest(index):
         "check",
         "checks/catalog.py",
         "checks/runner.py",
+        "checks/static_analysis.py",
         "checks/python_cases.py",
+        "checks/runtime.py",
+        "checks/in_guest.py",
+        "checks/db-python",
+        "checks/observe.sh",
+        "image/ovmf_test.py",
+        *[path for files in runtime.SUPPORT.values() for path in files],
         "checks/reports.gradle",
         "checks/cases.json",
         "checks/node.json",
@@ -314,9 +325,30 @@ def registry_digest(index):
     return digest.hexdigest()
 
 
+def run_group(group):
+    try:
+        rows = runtime.execute(runtime.role(group[0]), group)
+        for s in group:
+            result = rows[s.path]
+            if "error" in result:
+                result["status"] = "error"
+                continue
+            status = reconcile(s.cases, result)
+            if result["exit"] and status not in ("skipped", "blocked"):
+                status = "failed"
+            result["status"] = status
+        return rows
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        return {s.path: {"status": "error", "error": str(exc)} for s in group}
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("target", choices=["inventory", "list", "doctor", "offline", "all-offline", *AREAS])
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog="Also: ./check static [--json] (blocking source checks), ./check matrix --help (evidence)."
+    )
+    parser.add_argument(
+        "target", choices=["inventory", "list", "doctor", "offline", "all-offline", "runtime", *AREAS]
+    )
     parser.add_argument("--json", action="store_true", help="one JSON document on stdout")
     parser.add_argument(
         "-v", "--verbose", action="store_true", help="show failing command output on stderr"
@@ -343,29 +375,48 @@ def main():
         }
         if os.geteuid() == 0 and args.target not in ("list", "doctor"):
             raise ValueError("run checks as an unprivileged user")
+        guests = {}
         for s in plan:
             if args.target != "list" and not select(s, args.target):
                 data["excluded"].append({"path": s.path, "lane": s.lane, "cases": s.cases})
                 continue
             row = asdict(s)
             row["expected"] = len(s.cases)
-            if select(s, "all-offline"):
+            if s.runtime:
+                row.update(guest=runtime.role(s), dispatch="disposable-ovmf")
+            elif select(s, "all-offline"):
                 row.update(argv=command(s), cwd=str(cwd(s, "{scratch}")))
             if args.target == "list":
                 row["status"] = "listed"
             else:
                 started = time.monotonic()
                 try:
-                    absent = [n for n in s.needs if missing(n)]
+                    absent = runtime.missing(s) if s.runtime else [n for n in s.needs if missing(n)]
                     if absent:
                         row.update(status="blocked", missing=absent)
                     elif args.target == "doctor":
+                        if s.runtime:
+                            row["imageSha256"] = runtime.preflight(runtime.role(s))
                         row.update(status="ready")
+                    elif s.runtime:
+                        if s.path not in guests:
+                            group = [
+                                g
+                                for g in plan
+                                if select(g, args.target)
+                                and g.runtime
+                                and runtime.role(g) == runtime.role(s)
+                                and not runtime.missing(g)
+                            ]
+                            guests.update(run_group(group))
+                        row.update(guests[s.path])
                     else:
                         row.update(run(s, args.verbose))
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
                     row.update(status="error", error=str(exc))
-                row["seconds"] = round(time.monotonic() - started, 3)
+                row["seconds"] = (
+                    row["guestMs"] / 1000 if "guestMs" in row else round(time.monotonic() - started, 3)
+                )
             data["suites"].append(row)
             if not args.json:
                 detail = (
