@@ -14,6 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'image'), str(ROOT/'qualification/full_stack'), str(ROOT/'workplace/guest')]
 from elastic_memory import Controller, full_policy
+from ovmf_test import os_drive
 from accounts import principal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import terminal
@@ -25,31 +26,63 @@ def run(*args, timeout=90, **kwargs):
     return sp.run(list(map(str, args)), check=True, timeout=timeout, **kwargs)
 
 
-def seed(policy=None, peer_ca=None, *, native_services=False):
+def seed(policy=None, peer_ca=None, *, native_services=False, sibling=False, sibling_mfa=False, sibling_app=None, sibling_inspect=False,real_search=False,private_cycle=False,upstream=False):
+    if upstream and not private_cycle:raise ValueError('upstream requires the integrated cycle')
+    if private_cycle and not (sibling_mfa and sibling_app=='private-native'):
+        raise ValueError('private cycle needs the issued mixed application fixture')
+    if real_search!=(sibling_app=='searxng'):raise ValueError('separate sibling search authorization required')
+    if sibling_inspect and (not sibling or sibling_mfa or sibling_app):
+        raise ValueError('isolated inspection fixture required')
+    if sibling_app is not None:
+        from sibling_client import ORIGINS, PRIVATE
+        if not sibling or (sibling_mfa and not private_cycle) or sibling_app not in (*ORIGINS,PRIVATE,'searxng'):
+            raise ValueError('dedicated application pair required')
+    if sibling_mfa and not sibling:
+        raise ValueError('MFA rehearsal needs an isolated sibling pair')
+    if sibling and (policy or not peer_ca or native_services):
+        raise ValueError('certificate-only pair requires isolated peer trust')
+    group=bool(sibling_app and sibling_app==PRIVATE)
+    names=('caowner','capeer','excluded') if sibling else ('alice','bob','excluded')
     ssh = Path('seed/ssh')
     ssh.mkdir(parents=True)
     if peer_ca:
         Path('seed/peer').mkdir(mode=0o755)
         shutil.copyfile(peer_ca, 'seed/peer/ca.pem')
+        if sibling_app:
+            services=sorted(set(ORIGINS.values())) if sibling_app==PRIVATE else [
+                'websearch' if sibling_app=='searxng' else ORIGINS[sibling_app]]
+            if upstream:services.append('websearch')
+            profile=dict(domain='p0.home.arpa',services=['auth',*services],internet=None)
+            Path('seed/peer/network.json').write_text(json.dumps(profile))
         if native_services:
-            names='auth websearch planka matrix social groupware mail donetick-native wiki files forgejo notebooks grafana firefly home jellyfin'
-            Path('seed/peer/network.json').write_text(json.dumps(dict(domain='p0.home.arpa',services=names.split(),internet=None)))
-    for target in ('ca', 'alice', 'bob', 'excluded', ssh/'host'):
+            apps='auth websearch planka matrix social groupware mail donetick-native wiki files forgejo notebooks grafana firefly home jellyfin'
+            Path('seed/peer/network.json').write_text(json.dumps(dict(domain='p0.home.arpa',services=apps.split(),internet=None)))
+    for target in ('ca', *names, ssh/'host'):
         run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'disposable', '-f', target)
     shutil.copyfile('ca.pub', ssh/'user_ca.pub')
-    Path('known').write_text('[127.0.0.1]:2222 ' + (ssh/'host.pub').read_text())
+    Path('known').write_text(('10.77.0.2 ' if sibling else '[127.0.0.1]:2222 ') + (ssh/'host.pub').read_text())
     rows = []
     if policy:
         shutil.copyfile('ca', ssh/'disposable_ca')
         (ssh/'policy.json').write_text(json.dumps(policy))
     else:
         (ssh/'initial-homes').write_bytes(b'disposable-static\n')
-    for uid, name in enumerate(() if policy else ('alice', 'bob', 'excluded'), 10000):
+    for uid, name in enumerate(() if policy else names, 10000):
         issuer = 'https://issuer.invalid/realms/fixture'
         subject = 'disposable-' + name
+        if sibling_mfa or sibling_inspect:
+            import uuid
+            issuer='https://localhost:18443/realms/workplace' if sibling_mfa else 'https://auth.p0.home.arpa/realms/p0v3'
+            subject=str(uuid.uuid4())
         rows.append(dict(name=name, uid=uid, issuer=issuer, sub=subject, enabled=name != 'excluded'))
+        # No pre-signed member certificate on the MFA path. A separate
+        # disabled certificate tests the SSH restriction independently of OIDC.
+        if (group and not private_cycle) or (sibling_mfa and name!='excluded'):continue
         run('ssh-keygen', '-q', '-s', 'ca', '-I', 'diagnostic', '-n', principal(issuer, subject),
             '-V', '-30s:+30m', '-O', 'clear', '-O', 'permit-pty', name+'.pub')
+    if sibling:
+        Path('seed/peer/assurance.json').write_text(json.dumps(rows[:2]))
+        Path('seed/peer/assurance.json').chmod(0o600)
     Path('seed/accounts.json').write_text(json.dumps(rows))
     # Two 6 GiB account homes plus two 8 GiB bounded Podman stores and ext4 overhead.
     run('truncate', '-s', '32G', 'work.raw')
@@ -63,7 +96,18 @@ def seed(policy=None, peer_ca=None, *, native_services=False):
     # accounting after population and check both before boot and after shutdown.
     run('/usr/sbin/tune2fs', '-Q', 'prjquota', 'work.raw')
     run('/usr/sbin/e2fsck', '-fn', 'work.raw')
-    Path('ca').unlink()
+    if sibling_inspect:
+        owner=rows[0]
+        authority=sp.check_output(['ssh-keygen','-lf','ca.pub'],text=True).split()[1]
+        pin=dict(issuer=owner['issuer'],sub=owner['sub'],uid=owner['uid'],authority=authority,
+                 hostKey=' '.join(Path('known').read_text().split()[1:3]))
+        Path('read-pin.json').write_text(json.dumps(pin))
+        Path('ca').rename('read-authority')
+    elif sibling_mfa or group:
+        Path('ca').rename('disposable-ca')
+        Path('pins.json').write_text(json.dumps(rows))
+    else:
+        Path('ca').unlink()
     shutil.rmtree('seed')
 
 
@@ -74,7 +118,14 @@ def ssh(name, command, *, as_user=None, tty=False):
             accounts.get(as_user or name, as_user or name)+'@127.0.0.1', command]
 
 
-def exercise(phase, peer=False, access=None):
+def device_state(expected=None):
+    digest = terminal.device_digest(ssh('alice','worklane open research',tty=True))
+    if expected is not None and digest!=expected:
+        raise RuntimeError('Matrix device changed across lane transition')
+    return digest
+
+
+def exercise(phase, peer=False, access=None, *, linked=False):
     for _ in range(45):
         test = sp.run(ssh('alice', 'worklane list'), capture_output=True, timeout=75)
         if test.returncode == 0:
@@ -149,8 +200,11 @@ def exercise(phase, peer=False, access=None):
         if result!={'original':Path('parked.original').read_text()}:
             raise RuntimeError('stopped replacement recovery not confirmed')
         print('journal cleared, original stopped container and parked home retained',flush=True)
-    terminal.check(ssh('alice', 'worklane open research', tty=True), lane_id, phase == 'restart', peer=peer, access=access)
+    terminal.check(ssh('alice', 'worklane open research', tty=True), lane_id, phase == 'restart', peer=peer or linked, access=access)
     if phase == 'restart':
+        checkpoint = getattr(access,'device_checkpoint',None)
+        if checkpoint is not None:
+            device_state(checkpoint)
         run(*ssh('alice','worklane stop research'))
         replacement = run(*ssh('alice','worklane replace research dev'), stdout=sp.PIPE, timeout=600)
         if access:
@@ -158,6 +212,15 @@ def exercise(phase, peer=False, access=None):
         if replacement.stdout.decode().strip() != 'research ' + lane_id:
             raise RuntimeError('replacement changed lane identity')
         terminal.check(ssh('alice','worklane open research',tty=True),lane_id,True,dev=True)
+        if checkpoint is not None:
+            device_state(checkpoint)
+            if hasattr(access,'device_recovery'):
+                witness=access.device_recovery
+                del access.device_recovery
+                if access.request('device-read',name='research',**witness)!={'verified':True}:
+                    raise RuntimeError('recovered device cannot read original ciphertext')
+                access.decryption_verified=True
+            access.device_verified = True
         run(*ssh('alice','worklane stop research'))
         run(*ssh('alice','worklane delete parked --confirm'))
         run(*ssh('alice','worklane delete research --confirm'))
@@ -165,7 +228,12 @@ def exercise(phase, peer=False, access=None):
             raise RuntimeError('retired lane visible')
 
 
-def static_home_args():
+def static_home_args(*, revoke=False, sibling_app=None, agent=False, issued=False,real_search=False,private_cycle=False,upstream=False):
+    if upstream and not private_cycle:raise ValueError('issued integrated installation required')
+    if private_cycle and sibling_app!='private-native':raise ValueError('issued native installation required')
+    if real_search!=(sibling_app=='searxng'):raise ValueError('separate sibling search authorization required')
+    if issued and (not agent or revoke or sibling_app):raise ValueError('separate issuer cycle required')
+    if agent and (revoke or sibling_app is not None):raise ValueError('separate provider fixture required')
     # Only the disposable certificate-only install may create preallocated homes.
     values = {
         'workplace-static': Path(__file__).with_name('static_homes.py').read_bytes(),
@@ -181,29 +249,179 @@ ExecStart=/usr/bin/python3 -IB %d/workplace-static
 ''',
         'systemd.unit-dropin.ssh.service': b'[Unit]\nRequires=workplace-static.service\n',
     }
+    if sibling_app is not None:
+        from sibling_client import ORIGINS, PRIVATE
+        if revoke or sibling_app not in (*ORIGINS,PRIVATE,'searxng'):raise ValueError('separate sibling fixture required')
+        key='systemd.extra-unit.workplace-static.service'
+        values[key]=values[key].replace(b'LoadCredential=workplace-static',b'LoadCredential=workplace-static\nLoadCredential=workplace-client')
+        # Bind the accepted application before boot, never from the SSH input.
+        source=Path(__file__).with_name('sibling_client.py').read_bytes()
+        if sibling_app in ('matrix',PRIVATE):
+            # Keep optional lane-only imports out of host-side --prepare. The
+            # verifier is the same read-only witness as in the cold cut.
+            from textwrap import indent
+            signing=Path(__file__).with_name('matrix_signing.py').read_text()
+            recovery=(Path(__file__).resolve().parents[2]/'qualification/integrity/restore_device.py').read_text()
+            source+=b"\ndef matrix_helpers():\n    __name__='sibling_matrix'\n"
+            source+=indent(signing+'\n'+recovery+'\nreturn commission,verify\n','    ').encode()
+        if private_cycle:
+            from sibling_agent import issued_owner
+            raw=Path('cycle-pins.json').read_bytes();rows=json.loads(raw)
+            issued_owner(rows,rows[:2],raw)
+            values['cycle-pins']=raw
+            values['cycle-check']=Path(__file__).with_name('sibling_agent.py').read_bytes()
+            values[key]=values[key].replace(b'LoadCredential=workplace-client',
+                b'LoadCredential=workplace-client\nLoadCredential=cycle-pins\nLoadCredential=cycle-check')
+            identities={r['name']:(r['issuer'],r['sub']) for r in rows[:2]}
+            source+=f'\nISSUED={identities!r}\nUPSTREAM={upstream!r}\n'.encode()
+        values['workplace-client']=source+f'\nentry({sibling_app!r})\n'.encode()
+    if issued:
+        return issued_args(values,False)
+    if revoke or agent:
+        name='workplace-agent' if agent else 'workplace-withdraw'
+        values['systemd.unit-dropin.ssh.service']+=f'Wants={name}.service\n'.encode()
+        values[name]=Path(__file__).with_name('sibling_agent.py' if agent else 'sibling_suspend.py').read_bytes()
+        values[f'systemd.extra-unit.{name}.service']=f'''[Unit]
+After=ssh.service
+RequiresMountsFor=/work
+[Service]
+Type=exec
+LoadCredential={name}
+ExecStart=/usr/bin/python3 -IB %d/{name}
+'''.encode()
     return [arg for key, data in values.items() for arg in
             ('-smbios', 'type=11,value=io.systemd.credential.binary:'+key+'='+base64.b64encode(data).decode())]
 
 
-def boot(image, phase, access=None, peer=None, *, board=None, native=False):
+def issued_args(values,restart,*,private_cycle=False,upstream=False):
+    if upstream and not private_cycle:raise ValueError('issued integrated boot required')
+    # These identities are the reviewed seed, not values reported over SSH.
+    from sibling_agent import issued_owner
+    raw=Path('cycle-pins.json').read_bytes()
+    rows=json.loads(raw)
+    issued_owner(rows,rows[:2],raw)
+    name='workplace-withdraw' if restart else 'workplace-agent'
+    key='systemd.unit-dropin.ssh.service'
+    values[key]=values.get(key,b'[Unit]\n')+f'Wants={name}.service\n'.encode()
+    values['cycle-pins']=raw
+    values[name]=Path(__file__).with_name('sibling_suspend.py' if restart else 'sibling_agent.py').read_bytes()
+    if restart:values['cycle-check']=Path(__file__).with_name('sibling_agent.py').read_bytes()
+    extra='LoadCredential=cycle-check\n' if restart else ''
+    mode='issued'
+    if private_cycle:
+        from sibling_client import ORIGINS
+        mode='private-cycle'
+        services=['auth',*sorted(set(ORIGINS.values()))]
+        if upstream:services.append('websearch')
+        values['cycle-network']=json.dumps(dict(domain='p0.home.arpa',services=services,internet=None)).encode()
+        extra+='LoadCredential=cycle-network\n'
+        # No client connections to Services during either lifecycle boot.
+        # This is additive to the normal workplace egress/filter rules.
+        values['cycle-deny']=b'table inet ca_cycle {\n chain offline {\n type filter hook output priority -5; policy accept;\n meta skuid 10000-19999 drop\n }\n}\n'
+        values[key]+=b'Requires=cycle-offline.service\nAfter=cycle-offline.service\n'
+        values['systemd.extra-unit.cycle-offline.service']=b'''[Unit]
+Requires=workplace-peer.service
+After=workplace-peer.service
+Before=ssh.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+LoadCredential=cycle-deny
+ExecStart=/usr/sbin/nft -f %d/cycle-deny
+ExecStartPost=/usr/bin/install -m0444 /dev/null /run/workplace/cycle-isolated
+'''
+    values[f'systemd.extra-unit.{name}.service']=f'''[Unit]
+After=ssh.service
+RequiresMountsFor=/work
+[Service]
+Type=exec
+LoadCredential={name}
+LoadCredential=cycle-pins
+{extra}ExecStart=/usr/bin/python3 -IB %d/{name} {mode}
+'''.encode()
+    return [arg for key,data in values.items() for arg in
+            ('-smbios','type=11,value=io.systemd.credential.binary:'+key+'='+base64.b64encode(data).decode())]
+
+
+def retained_args(*,private_cycle=False,upstream=False):
+    if upstream and not private_cycle:raise ValueError('issued integrated return required')
+    # No account setup, native grant handler, network client or new device
+    # provisioning on the second boot. Only the local read-only witness.
+    witness=(Path(__file__).resolve().parents[2]/'qualification/integrity/restore_device.py').read_bytes()
+    values={'workplace-retained':b'''import os,sys
+if (os.getuid()!=1000 or sys.argv!=['-c'] or not os.statvfs('/').f_flag & os.ST_RDONLY
+        or not os.environ.get('P0_LANE_ID') or sys.stdin.isatty()):raise SystemExit(1)
+'''+witness,
+            'systemd.extra-unit.workplace-retained.service':b'''[Unit]
+Requires=workplace-peer.service
+After=workplace-peer.service
+Before=ssh.service
+[Service]
+Type=oneshot
+LoadCredential=workplace-retained
+ExecStart=/usr/bin/install -m0444 %d/workplace-retained /run/workplace/sibling-client.py
+''',
+            'systemd.unit-dropin.ssh.service':b'[Unit]\nRequires=workplace-retained.service\nAfter=workplace-retained.service\n'}
+    if private_cycle:return issued_args(values,False,private_cycle=True,upstream=upstream)
+    return [arg for key,data in values.items() for arg in
+            ('-smbios','type=11,value=io.systemd.credential.binary:'+key+'='+base64.b64encode(data).decode())]
+
+
+def boot(image, phase, access=None, peer=None, *, board=None, native=False, sibling=None, revoke=False, sibling_app=None,
+         inspection=False, agent=False, retained=False, issued=False, restored=False,real_search=False,private_cycle=False,upstream=False):
+    if upstream and not private_cycle:raise ValueError('issued integrated cycle required')
+    if private_cycle and (not sibling or revoke or inspection or agent or restored or real_search or
+            (phase=='install' and (sibling_app!='private-native' or retained or issued)) or
+            (phase=='restart' and (sibling_app or retained==issued))):
+        raise ValueError('invalid combined private boot')
+    if real_search!=(sibling_app=='searxng'):raise ValueError('separate sibling search authorization required')
+    if restored and not retained:raise ValueError('cold return needs the retained-device witness')
+    if issued and (not sibling or revoke or sibling_app or inspection or agent or retained):
+        raise ValueError('separate disposable issuer cycle required')
+    if retained and (not sibling or phase!='restart' or inspection):
+        raise ValueError('requires separate returning device check')
+    if inspection and (not sibling or phase!='restart'):
+        raise ValueError('inspection requires a returning sibling pair')
+    if (revoke or agent or sibling_app is not None) and (not sibling or phase!='install'):
+        raise ValueError('requires a disposable sibling install')
+    if sibling and (peer is None or access or native or board or phase not in ('install','restart')):
+        raise ValueError('independent sibling fixture required')
     if native and board is None: raise ValueError('missing native controller')
     if board is not None and (not access or peer is None or phase!='install'):
         raise ValueError('board exercise requires a paired installation')
-    qmp = Path(phase+'.qmp')
+    evidence='device-return' if private_cycle and retained else phase
+    qmp = Path(evidence+'.qmp')
+    disk='restored.raw' if restored else 'work.raw'
+    os_root=Path.cwd()
+    if restored:
+        os_root=os_root/'restored-os'
+        os_root.mkdir(mode=0o700)
+        if Path(disk).samefile('work.raw') or Path(disk).is_symlink():raise ValueError('requires independent restore')
     host, guest = socket.socketpair()
     args = ['qemu-system-x86_64', '-nodefaults', '-machine', 'q35,accel=kvm', '-cpu', 'host', '-smp', '4',
-            *full_policy(8).arguments(), '-no-reboot', '-display', 'none', '-serial', 'file:'+phase+'.serial',
+            *full_policy(8).arguments(), '-no-reboot', '-display', 'none', '-serial', 'null' if sibling else 'file:'+phase+'.serial',
             '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
-            '-drive', 'if=pflash,format=raw,file=vars.fd',
-            '-drive', f'if=virtio,format=qcow2,readonly=on,file={image}',
-            '-drive', 'if=virtio,format=raw,file=work.raw',
+            '-drive', 'if=pflash,format=raw,file='+('restored-vars.fd' if restored else 'vars.fd'),
+            '-drive', os_drive(os_root, image, 'install' if restored else phase),
+            '-drive', 'if=virtio,format=raw,file='+disk,
             '-device', 'virtio-rng-pci', '-device', 'virtio-serial-pci', '-chardev', f'socket,id=mem,fd={guest.fileno()}',
             '-device', 'virtserialport,chardev=mem,name=net.p0.full-memory',
-            '-netdev', 'user,id=private,restrict=on,hostfwd=tcp:127.0.0.1:2222-10.0.2.15:22',
-            '-device', 'virtio-net-pci,netdev=private,mac=52:54:00:50:00:01',
             '-qmp', 'unix:'+str(qmp)+',server=on,wait=off']
+    if sibling is None:
+        args.extend(['-netdev', 'user,id=private,restrict=on,hostfwd=tcp:127.0.0.1:2222-10.0.2.15:22',
+                     '-device', 'virtio-net-pci,netdev=private,mac=52:54:00:50:00:01'])
     if access is None and phase == 'install':
-        args.extend(static_home_args())
+        args.extend(static_home_args(revoke=revoke,sibling_app=sibling_app,agent=agent or issued,issued=issued,real_search=real_search,private_cycle=private_cycle,upstream=upstream))
+    if issued and phase=='restart':args.extend(issued_args({},True,private_cycle=private_cycle,upstream=upstream))
+    if retained:args.extend(retained_args(private_cycle=private_cycle,upstream=upstream))
+    if sibling and not inspection:
+        # Volatile, test-boot-only authority. Never infer mutation permission
+        # from the work disk, an SSH certificate or the presence of a NIC.
+        unit=b'[Service]\nExecStartPost=/usr/bin/install -m0444 /dev/null /run/workplace/disposable-sibling\n'
+        key='type=11,value=io.systemd.credential.binary:systemd.unit-dropin.workplace-peer.service='
+        args.extend(['-smbios',key+base64.b64encode(unit).decode()])
+    if sum(len(arg.encode())+1 for arg in args if arg.startswith('type=11,'))>65525:
+        raise ValueError('oversized disposable Workplace credentials')
     fds=[guest.fileno()]
     if peer is not None:
         if peer.family != socket.AF_UNIX or peer.type != socket.SOCK_STREAM or peer.getsockname() or peer.getpeername():
@@ -215,19 +433,23 @@ def boot(image, phase, access=None, peer=None, *, board=None, native=False):
         from bound_ssh import link_args
         control, remote=socket.socketpair()
         control.settimeout(200 if native else 60)
-        args.extend(link_args(remote.fileno(),board=board is not None,native=native))
+        args.extend(link_args(remote.fileno(),board=board is not None,native=native,
+                              recovery=phase=='restart' and hasattr(access,'device_recovery')))
         fds.append(remote.fileno())
     vm = sp.Popen(args, pass_fds=fds, stdin=sp.DEVNULL)
     guest.close()
     if access: remote.close()
-    memory = Controller(8, Path(phase+'.mem'), qmp, host, vm.terminate)
+    memory = Controller(8, Path(evidence+'.mem'), qmp, host, vm.terminate)
     try:
         memory.start()
         for _ in range(120):
             if memory.working.wait(1) or vm.poll() is not None:
                 break
         memory.check()
-        if access:
+        if sibling:
+            sibling()
+            memory.check()
+        elif access:
             with control.makefile('rwb',buffering=0) as channel:
                 access.login(channel)
                 accounts.update(access.accounts)
@@ -277,8 +499,28 @@ def boot(image, phase, access=None, peer=None, *, board=None, native=False):
         if vm.returncode:
             raise RuntimeError('guest did not stop cleanly')
         memory.check_finished()
-        run('/usr/sbin/e2fsck', '-fn', 'work.raw')
-        print('Workplace stopped and filesystem checked:',phase,flush=True)
+        run('/usr/sbin/e2fsck', '-fn', disk)
+        print('Workplace stopped and filesystem checked:','restore' if restored else phase,flush=True)
+
+
+def cycle(image, runtime=None, *, progress=lambda phase: None):
+    """Standalone diagnostic only, not CA or a Services-linked exercise."""
+    shutil.copyfile('/usr/share/OVMF/OVMF_VARS_4M.fd','vars.fd')
+    def phases(access=None):
+        for phase in ('install','restart'):
+            progress(phase)
+            boot(image,phase,access)
+    if runtime is None:
+        seed()
+        phases()
+    else:
+        import issuer
+        from bound_ssh import Access
+        with issuer.fixture(runtime,actors=True) as (policy,prove,service):
+            seed(policy)
+            access=Access(policy,prove)
+            access.service=service
+            phases(access)
 
 
 if __name__ == '__main__':
@@ -297,19 +539,6 @@ if __name__ == '__main__':
     print('development plan',plan['planSha256'],'runner',plan['runnerSha256'],flush=True)
     with Path('attempt.json').open('x') as out:
         json.dump({'control':'workplace','issuerFixture':len(sys.argv)==3,'imageSha256':pin,'plan':plan},out,indent=2)
-    shutil.copyfile('/usr/share/OVMF/OVMF_VARS_4M.fd','vars.fd')
-    if len(sys.argv)==3:
-        import issuer
-        from bound_ssh import Access
-        with issuer.fixture(Path(sys.argv[2]).resolve(strict=True),actors=True) as (policy,prove,service):
-            seed(policy)
-            access=Access(policy,prove)
-            access.service=service
-            boot(image,'install',access)
-            boot(image,'restart',access)
-    elif len(sys.argv)==2:
-        seed()
-        boot(image, 'install')
-        boot(image, 'restart')
-    else:
+    if len(sys.argv) not in (2,3):
         raise SystemExit('usage: diagnostic.py IMAGE [KEYCLOAK_HOME]')
+    cycle(image,Path(sys.argv[2]).resolve(strict=True) if len(sys.argv)==3 else None)

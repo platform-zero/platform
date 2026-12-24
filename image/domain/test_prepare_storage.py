@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -26,7 +27,7 @@ class ProductionStorage(unittest.TestCase):
         self.package = hashlib.sha256(b'synthetic package; not a release').hexdigest()
         self.enterContext(patch.object(storage.install, 'OPERATOR_RELEASE_LOCK', frozenset({(self.package,self.pin)})))
         self.receipt = self.root/'test-receipt.json'
-        self.receipt.write_text(json.dumps(synthetic_receipt() | {'imageSha256': self.pin}))
+        self.receipt.write_text(json.dumps(synthetic_receipt(self.pin)))
         self.target = self.root/'new-site'
         self.custody = self.root/'offline-keys'; self.custody.mkdir(mode=0o700)
         vars = self.root/'vars'
@@ -41,6 +42,12 @@ class ProductionStorage(unittest.TestCase):
     @unittest.skipUnless(Path('/usr/sbin/mke2fs').is_file() and Path('/usr/bin/age-keygen').is_file() and shutil.which('age'),
                          'mke2fs and age required')
     def test_uncommissioned_storage_is_clean_bound_and_restorable(self):
+        self.image.unlink()
+        subprocess.run(['qemu-img','create','-q','-f','qcow2',self.image,'16M'],check=True)
+        self.image.chmod(0o400)
+        self.pin=storage.sha256(self.image)
+        self.receipt.write_text(json.dumps(synthetic_receipt(self.pin)))
+        self.enterContext(patch.object(storage.install,'OPERATOR_RELEASE_LOCK',frozenset({(self.package,self.pin)})))
         self.prepare()
         disk=self.target/'site.raw'
         assert_mode=lambda file, mode: self.assertEqual(file.stat().st_mode & 0o777,mode)
@@ -53,6 +60,13 @@ class ProductionStorage(unittest.TestCase):
         status=json.loads((self.target/'storage.json').read_text())
         self.assertEqual(status['state'],'uncommissioned')
         self.assertEqual(status['sha256'],self.pin)
+        self.assertEqual(status['schema'],2)
+        system=self.target/status['systemDisk']
+        self.assertEqual(status['systemVirtualBytes'],16<<20)
+        self.assertFalse(system.samefile(self.image))
+        self.assertEqual(storage.sha256(system),self.pin)
+        with system.open('ab') as out: out.write(b'changed')
+        self.assertEqual(storage.sha256(self.image),self.pin)
         self.assertEqual(status['operatorPackageSha256'],self.package)
         self.assertFalse((self.target/'commission.policy').exists())
         binding=json.loads((self.target/status['recoveryBinding']).read_text())
@@ -72,7 +86,7 @@ class ProductionStorage(unittest.TestCase):
         data = json.loads(self.receipt.read_bytes())
         data['operatorPackageSha256'] = self.package
         self.receipt.write_text(json.dumps(data))
-        with self.assertRaisesRegex(ValueError, 'not a passed real-domain SSO pair'):
+        with self.assertRaisesRegex(ValueError, 'not a passed real-domain SSO series'):
             self.prepare()
         self.assertFalse(self.target.exists())
         self.assertFalse(list(self.custody.iterdir()))
@@ -120,9 +134,9 @@ class ProductionStorage(unittest.TestCase):
         self.assertEqual(receipt.read_bytes(),b'original')
 
     def test_no_storage_for_failed_receipt_wrong_pin_or_disk_shortfall(self):
-        self.receipt.write_text(json.dumps(synthetic_receipt() | {'imageSha256': self.pin, 'status':'incomplete'}))
+        self.receipt.write_text(json.dumps(synthetic_receipt(self.pin) | {'status':'incomplete'}))
         with self.assertRaisesRegex(ValueError,'not a passed'): self.prepare()
-        self.receipt.write_text(json.dumps(synthetic_receipt() | {'imageSha256': self.pin}))
+        self.receipt.write_text(json.dumps(synthetic_receipt(self.pin)))
         self.image.chmod(0o600); self.image.write_bytes(b'tampered bytes'); self.image.chmod(0o400)
         with self.assertRaisesRegex(ValueError,'reviewed pin'): self.prepare()
         self.image.chmod(0o600); self.image.write_bytes(b'synthetic pin test; not a VM'); self.image.chmod(0o400)

@@ -19,7 +19,7 @@ release generation-kopia-restore-canonical-core INVENTORY SOURCE_Q SOURCE_BUNDLE
 
 The exact supported cohort is `canonical-core`, `sql-cache`, `forgejo`: seven logical application/provider products, seven daemons, three deployment members. Kopia workers are counted separately.
 
-Source capture currently requires a completed clean-install stage and **already verified stopped/fenced isolation**. It never stops a protected historical deployment, releases a source fence or restarts a source. Capture checks preserve the 16,384 MiB memory and 10,240 MiB disk headroom floors, reserve a 1,024 MiB worker allowance, and conservatively allow three bounded payload copies on disk.
+Source capture currently requires a completed clean-install stage and **already verified stopped/fenced isolation**. It never stops a protected historical deployment, releases a source fence or restarts a source. Capture checks preserve 10,240 MiB disk headroom, reserve a 1,024 MiB worker allowance, and conservatively allow three bounded payload copies on disk.
 
 New repository layout:
 

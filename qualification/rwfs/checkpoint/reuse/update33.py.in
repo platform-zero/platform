@@ -1,0 +1,66 @@
+"""Update only existing, stopped development OS overlay. No disk creation or site edits."""
+from volume import A,W,R,BASE,DISK,guard,export,check,digest
+import os,sys,subprocess as sp,json,hashlib,stat
+from pathlib import Path
+old=A/'patch32';new=A/'patch33'
+run=R/'update28'
+assert sys.argv[1] in ['audit','apply']
+apply=sys.argv[1]=='apply'
+guard()
+for p in (old,new):check('sha256sum','-c',p/'staged.pin')
+prior={};after={}
+for p,manifest in ((old,prior),(new,after)):
+    manifest.update({'/usr/libexec/p0/assurance':p/'assurance','/usr/share/p0/ca-client.id':p/'ca-client.id','/usr/share/p0/ca-client.oci':p/'ca-client.oci'})
+    for f in (p/'ca').rglob('*'):
+        rel=f.relative_to(p/'ca')
+        if 'node_modules' in rel.parts or not f.is_file():continue
+        assert not f.is_symlink()
+        if rel.name!='runner.sha256':assert digest(f)==digest((A/('batch32' if p==old else 'batch33'))/rel)
+        manifest['/opt/ca/'+str(rel)]=f
+    bridge='/usr/share/p0/release-inputs/mastodon-redis-bridge.py'
+    manifest[bridge]=A/('batch32' if p==old else 'batch33')/'compiler/src/main/resources/runtime/mastodon_redis_bridge.py'
+assert [digest(m[bridge]) for m in (prior,after)]==['69d642eeff7ba363045824b30c5da4c79910570e94730cd73ad52c43343ac5a8', '69d642eeff7ba363045824b30c5da4c79910570e94730cd73ad52c43343ac5a8']
+assert set(prior)<=set(after)
+assert set(after)==set(prior)
+delta={k:[digest(prior[k]) if k in prior else None,digest(v)] for k,v in after.items() if k not in prior or digest(prior[k])!=digest(v)}
+if not apply:run.mkdir()
+else:
+    assert json.loads((run/'audit.json').read_text())==delta
+    assert digest(DISK)==(run/'prior.sha').read_text()
+    assert not (run/'started').exists()
+print('stopped overlay, changed public paths',len(delta),flush=True)
+with export(apply) as fs:
+    check('e2fsck','-fn',fs)
+    metadata=check('debugfs','-R','stat '+bridge,fs).decode()
+    assert check('debugfs','-R','cat '+bridge,fs)==after[bridge].read_bytes()
+    import re
+    assert re.search(r'Type: regular +Mode: +0444',metadata) and re.search(r'User: +0 +Group: +0',metadata) and 'Links: 1 ' in metadata
+    commands=[]
+    for k,(previous,current) in delta.items():
+        before=run/'prior'/k[1:];before.parent.mkdir(parents=True,exist_ok=True)
+        if not apply:
+            read=sp.run(['debugfs','-R',f'dump {k} {before}',fs],capture_output=True,check=True)
+            if previous is None:assert not before.exists() and b'File not found' in read.stderr
+        if previous is not None:
+            assert digest(before)==previous
+            commands.append('rm '+k)
+        mode='0100755' if k.endswith('/assurance') else '0100444' if k==bridge else '0100644'
+        commands.extend([f'write {after[k]} {k}',f'sif {k} uid 0',f'sif {k} gid 0',f'sif {k} mode {mode}'])
+    script='\n'.join(commands)+'\n'
+    if not apply:
+        (run/'commands').write_text(script);(run/'audit.json').write_text(json.dumps(delta,indent=2))
+    else:
+        assert (run/'commands').read_text()==script
+        (run/'started').touch(exist_ok=False)
+        proc=sp.run(['debugfs','-w','-f',run/'commands',fs],capture_output=True,check=True)
+        if len(proc.stderr.splitlines())!=1:raise RuntimeError('unexpected offline editor diagnostic')
+        check('e2fsck','-fn',fs)
+if not apply:(run/'prior.sha').write_text(digest(DISK))
+else:
+    check('qemu-img','check',DISK)
+    with export() as fs:
+        check('e2fsck','-fn',fs)
+        for k,(_,current) in delta.items():
+            temp=run/'check';check('debugfs','-R',f'dump {k} {temp}',fs);assert digest(temp)==current;temp.unlink()
+    (run/'new.sha').write_text(digest(DISK))
+print('completed',sys.argv[1])

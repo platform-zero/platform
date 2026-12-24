@@ -2,7 +2,21 @@
 // Deterministic driver controls only. No browser evidence or finance service.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {origin,enterExpense,login}=require('./web.cjs');
+const {origin,enterExpense,login,nextLogin}=require('./web.cjs');
+test('a fresh ledger context requires a completed previous login and keeps OTP separation',()=>{
+ const state={role:'owner',password:'synthetic',secret:'synthetic',user:'example',lastCode:'used',singleLogin:true};
+ for(const submitted of [false,true])assert.throws(()=>nextLogin({...state,submitted}));
+ const previous={...state,submitted:true,otpSubmitted:true};assert.deepEqual(nextLogin(previous),state);
+ assert(previous.submitted&&previous.otpSubmitted);
+});
+test('the onboarding inventory binds the seeded asset, savings account and cash wallet',()=>{
+ const {starterAccounts}=require('./web.cjs');
+ const a={id:'1',attributes:{name:'Cash wallet'}},b={id:'2',attributes:{name:'Separate 123'}};
+ const c={id:'3',attributes:{name:'Separate 123 savings account'}};
+ for(const records of [[a,b,c],[c,a,b],[b,c,a]])assert.deepEqual(starterAccounts(records,b.attributes.name),['2','1','3']);
+ for(const records of [[a,b],[b,c],[a,c],[a,b,b],[a,b,c,c],[a,b,{...c,id:'1'}],[a,b,{...c,attributes:{name:'foreign'}}]])
+  assert.throws(()=>starterAccounts(records,b.attributes.name));
+});
 const {submitOnce}=require('./importer.cjs');
 const {EventEmitter}=require('node:events');
 const {origin:route}=require('../../journey_core/browser.cjs');

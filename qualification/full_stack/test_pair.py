@@ -7,7 +7,14 @@ import unittest
 import uuid
 from types import SimpleNamespace
 
-from pair import FixtureConflict, required_cases, run_pair
+from pair import FixtureConflict, pair_binding, required_cases, run_pair as series, services_events, sha256
+from plan import runner_digest
+
+
+def run_pair(image, *args, **kwargs):
+    pin = 'a'*64
+    plan = pair_binding(required_cases(True),False,sha256(image),pin)
+    return series(image,*args,android_pin=pin,expected_plan=plan['pairPlanSha256'],**kwargs)
 
 
 class PairTest(unittest.TestCase):
@@ -19,11 +26,14 @@ class PairTest(unittest.TestCase):
         self.events = []
 
     def site(self, reused=False, dirty=False):
+        runner = runner_digest()
         @contextlib.contextmanager
         def boot(image, number):
             self.events.append(('boot', number))
             try:
-                yield SimpleNamespace(site_id=str(uuid.UUID(int=1 if reused else number)), number=number)
+                identity = str(uuid.UUID(int=1 if reused else number,version=4))
+                yield SimpleNamespace(site_id=identity, number=number, events=list(services_events()),
+                                      completion=f'P0_CA_PAIRED {identity} {runner}')
             finally:
                 self.events.append(('stop', number))
                 if dirty:
@@ -38,13 +48,20 @@ class PairTest(unittest.TestCase):
 
     def test_one_site_per_pass_not_per_case(self):
         self.assertTrue(run_pair(self.image, self.output, self.site(), self.case))
-        self.assertEqual(self.events, [event for n in (1,2) for event in
-                         [('boot', n), *((n,c) for c in required_cases()), ('stop', n)]])
-        self.assertEqual(self.result()['status'], 'passed')
+        self.assertEqual(self.events, [event for n in range(1,11) for event in
+                         [('boot', n), *((n,c) for c in required_cases(True)), ('stop', n)]])
+        result = self.result()
+        self.assertEqual((result['status'],result['requiredSites'],result['schema']), ('passed',10,4))
+        self.assertEqual(sum(len(s['cases']) for s in result['sites']),320)
+        with self.assertRaises(FileExistsError):
+            run_pair(self.image,self.output,self.site(),self.case)
 
     def test_wrong_image_is_refused_before_creating_evidence_or_booting(self):
         with self.assertRaisesRegex(ValueError, 'required SHA-256'):
             run_pair(self.image, self.output, self.site(), self.case, expected_sha256='0'*64)
+        for pin in (None,'b'*64):
+            with self.assertRaisesRegex(ValueError, 'not approved'):
+                series(self.image,self.output,self.site(),self.case,android_pin='a'*64,expected_plan=pin)
         self.assertFalse(self.output.exists())
         self.assertEqual(self.events, [])
 
@@ -54,9 +71,29 @@ class PairTest(unittest.TestCase):
                 raise FixtureConflict('incompatible-profile')
             self.case(site, case)
         self.assertFalse(run_pair(self.image, self.output, self.site(), run))
+        self.assertEqual(len(self.result()['sites']),1)
         for site in self.result()['sites']:
             self.assertEqual(site['lifecycle'], 'clean')
             self.assertEqual([r['journey'] for r in site['cases'] if r['status']=='blocked'], ['mailserver'])
+
+    def test_late_failure_stops_series_without_pooling_or_replacement(self):
+        def run(site,case):
+            self.case(site,case)
+            if site.number==9 and case==required_cases(True)[-1]:
+                raise RuntimeError('lost completion')
+        self.assertFalse(run_pair(self.image,self.output,self.site(),run))
+        result=self.result()
+        self.assertEqual((result['status'],len(result['sites'])),('incomplete',9))
+        self.assertEqual(result['sites'][-1]['cases'][-1]['status'],'failed')
+        self.assertEqual(self.events[-1],('stop',9))
+
+    def test_changed_pin_blocks_the_next_site_before_boot(self):
+        def run(site,case):
+            self.case(site,case)
+            if site.number==2 and case==required_cases(True)[-1]:self.image.write_bytes(b'changed')
+        self.assertFalse(run_pair(self.image,self.output,self.site(),run))
+        self.assertEqual(self.events[-1],('stop',2))
+        self.assertEqual(self.result()['sites'][-1]['lifecycle'],'failed')
 
     def test_failure_message_never_reaches_receipt(self):
         def run(site, case):

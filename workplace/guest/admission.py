@@ -34,7 +34,7 @@ class NotMember(PermissionError):
     """Valid session without the required application grant."""
 
 
-def authenticate(policy, token, key, challenge):
+def authenticate(policy, token, key, challenge, *, expected_subject=None):
     """An ID token for this one PKCE client. Never discover a key from the token."""
     if not isinstance(token, str) or len(token) > 32768:
         raise ValueError('invalid proof')
@@ -57,6 +57,8 @@ def authenticate(policy, token, key, challenge):
             and type(claims['exp']) is int and claims['exp'] > now
             and isinstance(claims['nonce'], str) and secrets.compare_digest(claims['nonce'], nonce(key, challenge))):
         raise PermissionError('workplace admission refused')
+    if expected_subject is not None and claims['sub']!=expected_subject:
+        raise PermissionError('wrong commissioned subject')
     # Keycloak omits the group mapper entirely for an ungrouped subject.
     if not isinstance(claims.get('groups'), list) or '/workspace-users' not in claims['groups']:
         raise NotMember('workspace membership required')

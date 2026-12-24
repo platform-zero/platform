@@ -25,6 +25,20 @@ CASE = ('jellyfin', 'stock-android')
 
 
 class ServerEntry(unittest.TestCase):
+    def test_phone_folder_is_roster_bound_not_return_only(self):
+        class AtLibrary(Exception): pass
+        for roster,returning,expected in [('media-phone',False,'phone screening'),
+                                          ('media-phone',True,'phone screening'),
+                                          ('media-web',False,None),('',False,None)]:
+            env={'PW_JELLYFIN_MODE':'sso','PW_CASE_ROSTER':roster}
+            if returning:env['PW_CA_RETURN_PHONE']='jellyfin.phone-play'
+            proc=Mock();proc.stdout.readline.return_value='READY library\n'
+            with self.subTest(roster=roster,returning=returning), patch.object(client.sp,'Popen',return_value=proc), \
+                 patch.object(client.select,'select',return_value=([proc.stdout],[],[])),patch.object(client,'stop'), \
+                 patch.object(client,'device'),patch.object(client,'play',side_effect=AtLibrary) as play:
+                with self.assertRaises(AtLibrary):client.paired(env,None,None)
+                self.assertEqual(play.call_args.kwargs['folder'],expected)
+
     def test_stable_one_shot_connect_and_no_fallback_on_uncertain_submission(self):
         for controls, action in [([CONNECT],call('input','tap',190,560)),([],call('input','keyevent',66))]:
             phone=Mock(); phone.nodes.return_value=[ADDRESS,*controls]
@@ -34,6 +48,19 @@ class ServerEntry(unittest.TestCase):
             phone.type.assert_called_once_with(client.ORIGIN)
             self.assertEqual(phone.shell.call_args_list,[action])
             self.assertEqual(phone.nodes.call_count,2)
+
+        from xml.etree.ElementTree import Element
+        # Device.nodes returns Element nodes, not attribute dictionaries.
+        phone=Mock();unfocused=Element('node',FIELD|{'focused':'false'})
+        phone.nodes.side_effect=[[unfocused],[unfocused],[Element('node',FIELD)],
+                                 [Element('node',ADDRESS),Element('node',CONNECT)],
+                                 [Element('node',ADDRESS),Element('node',CONNECT)]]
+        client.submit_server(phone,FIELD|{'bounds':'[0,0][0,0]'},Mock())
+        self.assertEqual(phone.shell.call_args_list,[call('input','tap',120,430),call('input','tap',190,560)])
+        phone.type.assert_called_once_with(client.ORIGIN)
+        phone=Mock()
+        with self.assertRaises(RuntimeError):client.submit_server(phone,FIELD,Mock(),deadline=0)
+        phone.type.assert_not_called();phone.shell.assert_not_called()
 
     def test_wrong_or_unsettled_address_or_button_never_submits(self):
         for bad in ([ADDRESS,ADDRESS,CONNECT],[ADDRESS,CONNECT,CONNECT],[ADDRESS],
@@ -49,6 +76,24 @@ class ServerEntry(unittest.TestCase):
     def test_only_app_challenge_and_one_approval_even_on_error(self):
         other=node('123456',package='other')
         quick=node('Use Quick Connect')
+        folder=node('Phone screening');film=node('Field Clock');choose=client.library_action
+        self.assertEqual(choose([folder],'library','phone screening'),('collection',folder))
+        self.assertIsNone(choose([folder],'collection','phone screening'))
+        self.assertIsNone(choose([node('Web screening'),film|{'package':'other'}],'library','phone screening'))
+        self.assertEqual(choose([folder,film],'library','phone screening'),('detail',film))
+        with self.assertRaises(RuntimeError):choose([film,film],'collection','phone screening')
+        link=film|{'clickable':'true'};caption=film|{'clickable':'false'}
+        for tree in ([caption,link],[link,caption]):
+            self.assertEqual(choose(tree,'collection','phone screening'),('detail',link))
+        poster=node('',**{'content-desc':'Field Clock','clickable':'true','bounds':'[20,180][220,390]'})
+        for tree in ([poster,link],[link,poster]):
+            self.assertEqual(choose(tree,'library','phone screening'),('detail',link))
+        self.assertEqual(choose([link,link,folder],'library','phone screening'),('collection',folder))
+        with self.assertRaises(RuntimeError):choose([link,link],'collection','phone screening')
+        self.assertTrue(client.signed_out([node('Log in with Quick Connect')]))
+        self.assertTrue(client.signed_out([FIELD|{'password':'false'},CONNECT]))
+        self.assertFalse(client.signed_out([FIELD|{'password':'true'},CONNECT]))
+        self.assertFalse(client.signed_out([node('Sign Out'),quick]))
         self.assertIsNone(client.quick_connect([quick|{'package':'other'}]))
         with self.assertRaises(RuntimeError):client.quick_connect([quick,quick])
         for codes,approved in [([other,node('654321')],True),([node('654321'),node('654321')],False)]:

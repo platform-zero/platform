@@ -9,7 +9,7 @@ import time
 from admission import authenticate, nonce, NotMember
 
 
-def link_args(fd, *, board=False, native=False):
+def link_args(fd, *, board=False, native=False, recovery=False):
     values={'wp-admission-probe':Path(__file__).with_name('admission_link.py').read_bytes(),
             'wp-limits-probe':Path(__file__).with_name('limits_probe.py').read_bytes(),
             'systemd.extra-unit.wp-admission-test.service':b'''[Unit]
@@ -26,11 +26,15 @@ StandardOutput=null
 ''',
             'systemd.unit-dropin.ssh.service':b'[Unit]\nWants=wp-admission-test.service\n'}
     unit='systemd.extra-unit.wp-admission-test.service'
+    if recovery:
+        if native or board: raise ValueError('recovery is restart-only')
+        values['wp-device-reader']=(Path(__file__).resolve().parents[2]/'qualification/integrity/restore_device.py').read_bytes()
+        values[unit]=values[unit].replace(b'[Service]\n',b'[Service]\nLoadCredential=wp-device-reader\n')
     if native:
         if not board: raise ValueError('native driver requires the common lane probe')
         values['wp-matrix-signing']=Path(__file__).with_name('matrix_signing.py').read_bytes()
         values[unit]=values[unit].replace(b'[Service]\n',b'[Service]\nLoadCredential=wp-matrix-signing\n')
-    if board:
+    if board or recovery:
         values['wp-board-probe']=Path(__file__).with_name('board_link.py').read_bytes()
         values[unit]=values[unit].replace(b'[Service]\n',b'[Service]\nLoadCredential=wp-board-probe\n')
     args=['-chardev',f'socket,id=auth,fd={fd}','-device','virtserialport,chardev=auth,name=net.p0.test-admission']

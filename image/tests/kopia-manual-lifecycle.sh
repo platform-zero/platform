@@ -19,7 +19,8 @@ trap 'printf "P0-KOPIA stop %s %s\n" "$phase" "$step" > /dev/ttyS1' ERR
 [[ $EUID == 0 && ${P0_OBSERVER_UART:-} == 1 && ( $phase == install || $phase == reboot || $phase == restore ) ]]
 [[ $phase == install && $original == new || $phase != install && $original =~ ^[0-9a-f]{64}$ ]]
 mountpoint -q "$site"
-[[ $(lsblk -ndo RO "$(findfs LABEL=P0ROOT)") == 1 ]]
+[[ $(lsblk -ndo RO "$(findfs LABEL=P0ROOT)") == 0 ]]
+findmnt -rn -M / -t ext4 -O rw >/dev/null
 for nic in /sys/class/net/*; do [[ ! -e $nic/device ]]; done
 [[ -x $task && -f /usr/share/p0/tasks/kopia.json && ! -s /usr/share/p0/services.list && ! -s /usr/share/p0/initializers.tsv && ! -s /usr/share/p0/site-policy.list ]]
 [[ ! -e $site/commission.policy && ! -e /etc/containers/systemd/p0v3-vm-kopia.container ]]
@@ -52,7 +53,7 @@ if [[ $phase == install ]]; then
     step=snapshot
     run_task snapshot export > "$work/ack"
 else
-    step=original-intents
+    step='original-intents'
     [[ ! -e $stage/export && ! -L $stage/export && ! -L $check && $(<"$check/init.intent") == init && $(<"$check/snapshot.intent") == "$witness" ]]
 fi
 step=list

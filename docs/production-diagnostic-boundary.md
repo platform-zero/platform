@@ -2,7 +2,7 @@
 
 ## Current boundary
 
-Live diagnostics are allowed. A diagnostic is suitable for the live stack when it can operate on the real services without provisioning a test person, granting a probe credential, injecting failures or seeding synthetic business data. A private operator console, process readiness checks, VM metrics and aggregate memory counters meet a different need from disposable case drivers. Classify by effect, not by directory or a string such as `fixture`.
+Live diagnostics are allowed. Ordinary diagnostics must operate without provisioning a test person, granting a probe credential, injecting failures or seeding synthetic business data. [Continuous Assurance](continuous-assurance.md) is a separate Services-owned capability. Explicit commissioning may grant dedicated persistent assurance identities and isolated synthetic resources. This is not authority to reuse qualification actors, seed ordinary accounts, activate physical devices, contact external recipients or replay an uncertain write. A private operator console, process readiness checks, VM metrics and aggregate memory counters meet a different need from disposable case drivers. Classify by effect, not by directory or a string such as `fixture`.
 
 | Purpose | What is allowed and where |
 |---|---|
@@ -59,6 +59,8 @@ So an otherwise successful fresh operator install following this graph would sti
 [The assembler](../image/build-debian13.sh#L15) checks listed services have containers but copies matching units and archives by glob. It adds helpers, systemd units, links, drop-ins, compiled binaries and [domain ingress](../image/domain/install.py#L37) outside the compiler inventory. Named alternate directories also trigger installs.
 
 [`images.tsv`](../compiler/compat/kotlin/net/datamancy/platform/CanonicalGuestCompiler.kt#L609) maps archive names to config IDs, not archive byte hashes. The operator [package digest](../image/domain/owner_package.py#L59) covers actual bundle files, including OCI bytes, and the QCOW2 pin covers the complete disk. These identify reviewed bytes but do not explain the installed file set. For example, the bundle’s container list omits the separately installed domain edge and its activation link.
+
+The following inspection predates CA consolidation. The old disposable relay was removed in `2565a04`. The assembler no longer installs its orphaned `grafana-handoff` or `grafana-history-source`, and the unused injected Seafile relay fragment is gone. `grafana-people` still serves the current roster handoff.
 
 I built and extracted three **nonbootable synthetic QCOW2s** through the ordinary, non-operator assembler. All contained the same commissioning, rendering and owner-access scripts. With empty service, image and policy lists, an inert extra `.container` and `.oci` were copied. Adding `site-grafana-templates` with the expected matching files installed `grafana-people`, `grafana-handoff` and a byte-identical copy of `image/tests/qualify-observability.sh` as `grafana-history-source`. `site-grafana-sso-templates` did not. [Native Grafana](../image/build-debian13.sh#L115) separately installs just `grafana-people` for its policy. The history script is sourced by a disposable handoff, not an enabled daemon. This proves inclusion, **not** execution, a compiler-produced mismatch or an operator-lock bypass.
 

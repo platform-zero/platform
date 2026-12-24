@@ -58,10 +58,8 @@ def main():
     scratch = private(args.scratch)
     if not scratch.is_relative_to('/mnt/stack') or os.geteuid() == 0:
         raise ValueError('use an unprivileged private VM scratch directory on /mnt/stack')
-    available = int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines()
-                         if line.startswith('MemAvailable:')))
-    if available < (40 << 20) or shutil.disk_usage(scratch).free < (178 << 30):
-        raise RuntimeError('insufficient host memory or scratch disk headroom')
+    if shutil.disk_usage(scratch).free < (178 << 30):
+        raise RuntimeError('insufficient scratch disk space')
     image = args.image.resolve(strict=True)
     if any(c in str(image) + str(scratch) for c in ',\r\n'):
         raise ValueError('unsafe QEMU path')

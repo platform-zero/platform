@@ -1,8 +1,12 @@
 #!/bin/bash
 set -Eeuo pipefail
 umask 077
-exec 3>/dev/ttyS1
-stty -F /dev/ttyS1 raw -echo
+if [[ ${P0_CA_TRANSPORT:-} == local ]]; then
+    [[ -S /proc/self/fd/3 && -f /run/p0-ca-fresh/claimed && $1 =~ ^qbt-(direct|sso)$ ]]
+else
+    exec 3>/dev/ttyS1
+    stty -F /dev/ttyS1 raw -echo
+fi
 trap 'echo "FAILED line $LINENO" >&3' ERR
 while ! systemctl is-active -q p0-appliance.service; do
     fail=$(systemctl --failed --no-legend --plain | awk '/^p0/{print $1;exit}')

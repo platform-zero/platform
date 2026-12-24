@@ -5,10 +5,30 @@ const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:pa
 const {issuer,files,hostsFor,origin,returningStep,resolverRules}=require('./browser.cjs');
 const {verifyFile,readDownload,hash}=require('../journeys/seafile/readback.cjs');
 
+test('recipient reply binds the original direct post and consumes exactly one submission',()=>{
+ const {oneReply,verifyReply}=require('../journeys/mastodon/reply.cjs');
+ const a={id:'1',acct:'writer'},b={id:'2',acct:'reader'},post={id:'3',account:a,mentions:[b]};
+ const marker='Received Parcel abcd1234',submit=()=>oneReply(post,'@writer '+marker);
+ const request=submit();assert(request.accept(request.body));assert(!request.accept(request.body));
+ for(const change of [{visibility:'private'},{status:'@other'},{in_reply_to_id:'5'},{media_ids:['1']}]){
+   const attempt=submit();assert(!attempt.accept({...attempt.body,...change}));assert(!attempt.accept(attempt.body));
+ }
+ const response={id:'4',in_reply_to_id:'3',in_reply_to_account_id:'1',account:b,mentions:[a],visibility:'direct',media_attachments:[],content:`<p>@writer ${marker}</p>`};
+ verifyReply(response,post,marker);
+ for(const change of [{id:'3'},{in_reply_to_id:null},{in_reply_to_account_id:'2'},{visibility:'public'},
+   {mentions:[a,b]},{account:a},{content:'<p>different</p>'},{media_attachments:[{}]}]){
+   assert.throws(()=>verifyReply({...response,...change},post,marker));
+ }
+});
+
 test('reviewed endpoint bindings retain direct-only entry, parent access and no DNS fallback',()=>{
   assert.deepEqual(hostsFor(files,true,{PW_FILES_MODE:'direct'}),['files.datamancy.net','office.datamancy.net']);
   assert.deepEqual(hostsFor(files,true,{PW_FILES_MODE:'sso'}),['files.datamancy.net','auth.datamancy.net','office.datamancy.net']);
   assert.deepEqual(hostsFor(origin('donetick-native')),['donetick-native.p0.home.arpa']);
+  const privateSite=require('./routes.cjs').routesFor('scoped-arpa');
+  const media=privateSite.origin('jellyfin');
+  assert.deepEqual(privateSite.hostsFor(media,false,{}),['jellyfin.p0.home.arpa']);
+  assert.deepEqual(privateSite.hostsFor(media,false,{PW_JELLYFIN_MODE:'sso'}),['jellyfin.p0.home.arpa','auth.p0.home.arpa']);
   assert.throws(()=>hostsFor(origin('wiki'),true));
   assert.throws(()=>hostsFor('https://files.example.invalid'));
   assert.throws(()=>resolverRules(['auth.example,MAP * x'],443));
@@ -50,7 +70,11 @@ function pageFor(fields,userInput){
   const locator=s=>({first(){return this;},filter(){return this;},locator,
     isVisible:async()=>s.split(',').some(key=>fields.includes(key)),
     fill:async value=>userInput.push([s,value]),click:async()=>userInput.push(['submit'])});
-  return {url:()=>issuer+'/realms/p0v3/login-actions/authenticate',locator,getByText:()=>locator('verify')};
+  const frame={};
+  return {url:()=>issuer+'/realms/p0v3/login-actions/authenticate',locator,getByText:()=>locator('verify'),
+    mainFrame:()=>frame,waitForEvent:async(event,predicate)=>{
+      assert.equal(event,'framenavigated');assert(!predicate({}));assert(predicate(frame));
+    }};
 }
 test('returning login has no initial credential, consent, verification or setup fallback',async()=>{
   const input=[],state={password:'synthetic-returning',secret:'ABCDABCDABCDABCD'};
@@ -86,7 +110,43 @@ test('issuer forms cannot repeat on stale documents or after an uncertain click'
   assert.equal(input.length,6);
 });
 
-test('a returning owner cannot resubmit a rejected password or OTP',async()=>{
+test('desktop enrollment waits for the original main frame after one submission',async t=>{
+  t.mock.method(Date,'now',()=>30001);
+  const {issuerStep}=require('./identity.cjs');
+  for(const kind of ['first','returning','otp']){
+  const fields=kind==='otp'?['input[name=otp]']:['#username','#password'];
+  const input=[],page=pageFor(fields,input),n=fields.length;
+  const state={password:'synthetic',secret:'ABCDABCDABCDABCD',singleLogin:true};
+  let commit,done=false;
+  page.waitForEvent=(event,match)=>new Promise(resolve=>{
+    assert.equal(event,'framenavigated');assert.equal(input.length,n);
+    commit=frame=>{if(match(frame))resolve();};
+  });
+  const step=()=>kind==='first'?issuerStep(page,'owner',{user:'member',password:'synthetic'},{},files):returningStep(page,'member',state);
+  const pending=step().then(()=>{done=true;});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(input.length,n+1);commit({});await new Promise(r=>setImmediate(r));assert(!done);
+  commit(page.mainFrame());await pending;assert(done);
+  await assert.rejects(step(),/already submitted/);assert.equal(input.length,n+1);
+  }
+});
+
+test('a returning owner cannot resubmit a rejected password or OTP',async t=>{
+  const clock=t.mock.method(Date,'now',()=>30001);
+  for(const after of [58000,60001,29999]){
+    const input=[],page=pageFor(['input[name=otp]'],input),locate=page.locator;
+    clock.mock.mockImplementation(()=>30001);
+    page.locator=s=>{
+      const field=locate(s);
+      if(s==='input[name=otp]')field.fill=async()=>{clock.mock.mockImplementation(()=>after);};
+      return field;
+    };
+    const account={password:'synthetic',secret:'ABCDABCDABCDABCD',singleLogin:true};
+    await assert.rejects(returningStep(page,'labowner',account),/OTP window closed/);
+    await assert.rejects(returningStep(page,'labowner',account),/already submitted/);
+    assert.deepEqual(input,[]);
+  }
+  clock.mock.mockImplementation(()=>30001);
   const input=[],state={password:'synthetic',secret:'ABCDABCDABCDABCD',singleLogin:true};
   for(const fields of [['#username','#password'],['input[name=otp]']]){
     const page=pageFor(fields,input);

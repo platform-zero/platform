@@ -1,5 +1,6 @@
 """Use Jellyfin's stock player controls; compare its displayed stop time to a new Web session."""
 import json
+import os
 from pathlib import Path
 import re
 import select
@@ -8,14 +9,14 @@ import subprocess as sp
 import time
 
 from android_device import device, stop
-from android_ui import node_bounds
-from signed_android import verify_apk
+from android_ui import node_bounds, tap_node, deny_permission
+from signed_android import APK_DIGESTS, PERMISSIONS, verify_apk
 
 HERE = Path(__file__).resolve().parent
 PKG = 'org.jellyfin.mobile'
 from journey_routes import origin
 ORIGIN = origin('jellyfin')
-DIGEST = 'f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f'
+DIGEST = APK_DIGESTS['jellyfin']
 SIGNER = 'd881796ed2a67ff6ef9f676828723c6b1fa18e09388962cba4abc4a594a69131'
 
 
@@ -32,18 +33,31 @@ def find(nodes, *names):
 
 
 def tap(d,n):
-    x,y,r,b = map(int,re.findall(r'-?\d+',n.get('bounds'))); d.shell('input','tap',(x+r)//2,(y+b)//2)
+    if n.get('package') not in (PKG,PERMISSIONS):raise RuntimeError('unexpected Jellyfin control')
+    tap_node(d,n,n.get('package'))
 
 
 def app_editors(nodes):
     return [n for n in nodes if n.get('package')==PKG and n.get('class')=='android.widget.EditText' and n.get('enabled')=='true']
 
 
-def submit_server(d, field, mark):
+def submit_server(d, field, mark, *, deadline=None):
     mark('phone-server-field')
-    node_bounds(field)
-    if field.get('focused')!='true':tap(d,field)
-    d.type(ORIGIN)
+    end=min(time.monotonic()+20,deadline if deadline is not None else float('inf'))
+    if field not in app_editors([field]):raise RuntimeError('wrong server field')
+    focused=False
+    while True:
+        if time.monotonic()>=end:raise RuntimeError('server field did not settle')
+        try:node_bounds(field)
+        except RuntimeError:mark('server-geometry')
+        else:
+            if field.get('focused')=='true':break
+            if not focused:
+                mark('server-focus');tap(d,field);focused=True
+        fields=app_editors(d.nodes())
+        if len(fields)!=1:raise RuntimeError('missing original server field')
+        field=fields[0]
+    mark('server-type');d.type(ORIGIN)
     mark('phone-server-address')
     previous=None
     for _ in range(2):
@@ -62,6 +76,7 @@ def submit_server(d, field, mark):
         if previous is not None and previous!=target:raise RuntimeError('moving stock server control')
         previous=target
     mark('phone-server-submit')
+    if deadline is not None and time.monotonic()>=deadline:raise RuntimeError('late server submission')
     if buttons:tap(d,buttons[0])
     else:d.shell('input','keyevent',66)  # Pinned client's IME Go/Enter action.
 
@@ -129,12 +144,55 @@ def button(nodes, action):
     return n
 
 
-def play(d,person,approve=None,*,mark=lambda _:None):
+def library_action(app,phase,folder,mark=lambda _:None):
+    # A returning library need not advertise its older clip under Latest.
+    # Use the commissioned collection when the exact item is absent.
+    targets={'library':(('field clock','detail'),(folder,'collection')),
+             'collection':(('field clock','detail'),),
+             'detail':(('play','player'),('play from start','player'))}
+    for name,dest in targets[phase]:
+        if not name:continue
+        choices=[n for n in app if n.get('package')==PKG and n.get('enabled')=='true' and name in label(n)]
+        if len(choices)>1:
+            # A WebView may expose a card link and its caption with the
+            # same text. Only a unique actionable link may disambiguate it.
+            links=[n for n in choices if n.get('clickable')=='true']
+            # The installed viewer is pinned to one folder containing one
+            # video. WebView exposes both poster descriptions and caption
+            # links; choose the visible caption, never the poster overlay.
+            captions=[]
+            if folder=='phone screening' and dest in ('collection','detail'):
+                for n in choices:
+                    if n.get('text','').strip().casefold()!=name:continue
+                    try:bounds=node_bounds(n)
+                    except RuntimeError:continue
+                    l,t,r,b=bounds
+                    if 8<=b-t<=100 and r-l>=24:captions.append(n)
+            if len(captions)==1:
+                choices=captions
+            elif len(links)==1 and all(n is links[0] or n.get('clickable')=='false' for n in choices):
+                choices=links
+            elif phase=='library' and dest=='detail' and folder:
+                mark('library-ambiguous');continue  # prefer the pinned folder to duplicate Latest cards
+            else:
+                if dest=='collection':
+                    mark('folder-captions' if captions else 'folder-links' if links else 'folder-no-link')
+                else:mark('ambiguous-item' if dest=='detail' else 'ambiguous-play')
+                raise RuntimeError('ambiguous playback control')
+        if choices:
+            try:node_bounds(choices[0])
+            except RuntimeError:
+                mark('library-geometry');return None
+            return dest,choices[0]
+    return None
+
+
+def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
     mark('phone-connect')
     launched=d.shell('am','start','-W','-n',PKG+'/.MainActivity')
     if not re.search(rb'(?m)^Status: ok\r?$',launched):raise RuntimeError('Jellyfin launcher activity refused')
     phase='connect'; end=time.monotonic()+150
-    manual=False; nodes=[]; dismissed=set()
+    manual=False; nodes=[]; app=[]; prompts=[]; dismissed=set();candidate=None
     while time.monotonic()<end:
         if phase=='player' and colors(d)[0]>.65: break
         try: nodes=d.nodes()
@@ -143,8 +201,16 @@ def play(d,person,approve=None,*,mark=lambda _:None):
             continue  # The newly launched/transitioning activity may be between trees.
         app=[n for n in nodes if n.get('package')==PKG]
         edits=app_editors(app)
+        prompts=[n for n in nodes if n.get('package')==PERMISSIONS]
+        if prompts:
+            candidate=None;mark('permission-denial')
+            kinds={kind for kind in ('notifications','nearby devices') if any(kind in s for n in prompts for s in label(n))}
+            if len(kinds)!=1 or dismissed.intersection(kinds):continue
+            if time.monotonic()>=end:raise RuntimeError('late permission control')
+            if deny_permission(d,prompts):dismissed.update(kinds)
+            continue
         if phase=='connect' and len(edits)==1:
-            submit_server(d,edits[0],mark);phase='sign in'
+            submit_server(d,edits[0],mark,deadline=end);phase='sign in'
         elif phase=='sign in' and (reason:=server_refusal(app)):
             mark(reason);raise RuntimeError('stock client refused the server')
         elif phase=='sign in' and approve is not None and (choice:=quick_connect(app)) is not None:
@@ -166,24 +232,35 @@ def play(d,person,approve=None,*,mark=lambda _:None):
             d.type(person['Pw']);d.shell('input','keyevent',66);phase='library'
         elif phase=='sign in' and approve is None and not manual and (choice:=find(app,person['Username'].casefold(),'manual login')) is not None:
             tap(d,choice);manual=True
-        elif phase=='library' and (item:=find(app,'field clock')) is not None:
-            tap(d,item);phase='detail'
-        elif phase=='detail' and (go:=find(app,'play','play from start')) is not None:
-            mark('decoded-playback');tap(d,go);phase='player'
+        elif phase in ('library','collection','detail') and (action:=library_action(app,phase,folder,mark)):
+            dest,target=action
+            current=(phase,dest,node_bounds(target),label(target))
+            if current!=candidate:
+                candidate=current;continue
+            candidate=None;phase=dest
+            mark({'collection':'phone-collection','detail':'phone-detail','player':'decoded-playback'}[phase])
+            if time.monotonic()>=end:raise RuntimeError('late playback control')
+            tap_node(d,target,PKG)
         else:
-            # User may decline optional nearby-device and notification permissions.
-            prompts=[n for n in nodes if n.get('package') in ('com.android.permissioncontroller','com.google.android.permissioncontroller')]
-            n=find(prompts,"don't allow",'don’t allow','do not allow')
-            if n is None:n=find(app,'got it','continue')
+            candidate=None
+            n=find(app,'got it','continue')
             if n is not None:
                 key=(n.get('package'),n.get('resource-id'),frozenset(label(n)))
-                if key in dismissed:raise RuntimeError('repeated phone prompt')
-                dismissed.add(key);tap(d,n)
+                if key not in dismissed:
+                    mark('app-welcome')
+                    if time.monotonic()>=end:raise RuntimeError('late welcome control')
+                    dismissed.add(key);tap_node(d,n,PKG)
         time.sleep(.35)
     else:
         if approve is not None:
             names=('manual login','sign in','quick connect','sign in with quick connect','use quick connect','connect','unable to connect')
             witnessed=sorted({s for n in nodes for s in label(n) if s in names})
+            if phase=='library':
+                if prompts:mark('permission-denial')
+                elif not app:mark('library-no-app')
+                elif quick_connect(app) is not None:mark('library-not-signed-in')
+                elif any(n.get('class')=='android.webkit.WebView' for n in app):mark('library-webview')
+                else:mark('library-native')
             if phase=='sign in':
                 if app_editors(nodes):mark('phone-server-still-entry')
                 elif any(n.get('package')==PKG for n in nodes):mark('phone-server-no-signin-controls')
@@ -222,9 +299,55 @@ def play(d,person,approve=None,*,mark=lambda _:None):
     return stopped
 
 
+def signed_out(app):
+    # The native client can return to the server picker instead of the
+    # login screen. Neither view replaces the independent zero-device check.
+    if any(label(n)&{'sign out','user menu','p0-media-phone-viewer','field clock'} for n in app):return False
+    if quick_connect(app) is not None:return True
+    editors=app_editors(app)
+    buttons=[n for n in app if 'connect' in label(n)]
+    if len(editors)==len(buttons)==1 and editors[0].get('password')=='false':
+        node_bounds(editors[0]);node_bounds(buttons[0]);return True
+    return False
+
+
+def retire(d,home,mark):
+    mark('phone-paired')
+    marker=home/'playback-paired'
+    temp=home/'playback-paired.tmp'
+    with temp.open('xb') as f:
+        os.fchmod(f.fileno(),0o600);f.write(b'jellyfin.phone-play\n')
+    temp.rename(marker)
+    end=time.monotonic()+15
+    while os.path.lexists(marker):
+        if time.monotonic()>=end:raise RuntimeError('server pairing not witnessed')
+        time.sleep(.2)
+    for stage,names in (('phone-user-menu',{'settings','user menu','p0-media-phone-viewer'}),
+                        ('phone-sign-out',{'sign out'}),('phone-signed-out',set())):
+        mark(stage);end=time.monotonic()+35
+        while True:
+            app=[n for n in d.nodes() if n.get('package')==PKG and n.get('enabled')=='true']
+            matches=[n for n in app if label(n)&names]
+            if time.monotonic()>=end or len(matches)>1:raise RuntimeError('missing or ambiguous logout control')
+            if matches:
+                tap_node(d,matches[0],PKG)
+                break
+            if stage=='phone-signed-out':
+                if signed_out(app):break
+                if find(app,'sign out') is not None:mark('logout-still-menu')
+                elif find(app,'manual login','sign in','log in') is not None:mark('logout-login')
+                elif find(app,'select server','add server','choose server','select a server') is not None:mark('logout-selector')
+                elif app:mark('logout-other')
+                else:mark('logout-no-app')
+            time.sleep(.3)
+
+
 def paired(env,scratch,apk,*,mark=lambda _:None):
     mark('paired-browser')
     sso=env.get('PW_JELLYFIN_MODE')=='sso'
+    returning='PW_CA_RETURN_PHONE' in env
+    if returning and (not sso or env['PW_CA_RETURN_PHONE']!='jellyfin.phone-play' or env.get('PW_CASE_ROSTER')!='media-phone'):
+        raise PermissionError('wrong playback enrollment')
     proc=sp.Popen(['node',HERE/('paired-sso.cjs' if sso else 'paired.cjs')],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
     def approve(code):
         proc.stdin.write(f'pair {code}\n');proc.stdin.flush()
@@ -237,8 +360,11 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
         if not sso:
             f=Path(env['PW_SITE'])/'mobile-member'; person=json.loads(f.read_text());f.unlink()
         mark('emulator-start')
-        with device(env,scratch,apk,'jellyfin') as d:
-            stopped=play(d,person,approve if sso else None,mark=mark);del person
+        with device(env,scratch,apk,'jellyfin',mark=mark) as d:
+            # Both fresh and returning media-phone browsers verify the exact folder and single film.
+            folder='phone screening' if sso and env.get('PW_CASE_ROSTER')=='media-phone' else None
+            stopped=play(d,person,approve if sso else None,mark=mark,folder=folder);del person
+            if returning:retire(d,Path(env['PW_SITE']),mark)
             mark('web-resume')
             out,_=proc.communicate(f'stopped:{stopped}\n',timeout=90)
             if proc.returncode:
@@ -246,5 +372,11 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
                       74:'web-resume-decode',75:'web-resume-denial'}.get(proc.returncode,'web-resume'))
                 raise RuntimeError('fresh browser resume failed')
             if json.loads(out).get('journey')!='jellyfin-stock-phone-to-web':raise RuntimeError('fresh browser resume failed')
-            print(out.strip(),flush=True)
+            if returning:
+                evidence=json.loads(out)
+                if evidence['deviceS256'] is not True or evidence['webVisitorStatus']!=404 or evidence['stop']!=stopped:
+                    raise RuntimeError('incomplete playback handoff')
+                with (Path(env['PW_SITE'])/'observed').open('xb') as f:
+                    os.fchmod(f.fileno(),0o600);f.write(b'jellyfin.phone-play\n')
+            else:print(out.strip(),flush=True)
     finally:stop(proc)

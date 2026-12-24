@@ -1,0 +1,153 @@
+"""One isolated development exercise; never an acceptance launcher."""
+import hashlib,json,re,subprocess as sp,sys,os
+from pathlib import Path as P
+A=P(__file__).resolve().parents[1];r=A/'reuse';tools=A/'devloop'
+name,gen,prior,request,*options=sys.argv[1:]
+armed=bool(options)
+if armed and (request!='manual-guard' or options!=['--synthetic-console-once='+name]):raise PermissionError('wrong guard scope')
+if not __debug__ or P.cwd()!=A or not re.fullmatch('warm[1-9][0-9]{1,3}',name) or not gen.isdecimal():raise ValueError('bad development binding')
+assert re.fullmatch('(?:warm[0-9]+/stopped|update[0-9]+/new).sha',prior) and (r/prior).is_file()
+if prior.startswith('update'):
+ assert prior==f'update{int(gen)-5}/new.sha' and all((A/('trial'+gen)/(x+'.rc')).read_bytes()==b'0\n' for x in ('apply','audit','prepare'))
+else:assert (r/prior).with_suffix('.rc').read_bytes()==b'0\n' and f"A/'batch{gen}'" in ((r/prior).parent/'launcher').read_text()
+batch=A/('batch'+gen);d=r/name;env=dict(os.environ,PYTHONPATH=str(batch/'image'))
+key,history={'manual-guard':('crowdsec.decide-address','guard-unarmed'),
+             'manual-call':('livekit.peer-call','call-history'),
+             'manual-call-phone':('livekit.phone-call','phone-receipt'),
+             'manual-chat':('element.encrypted-reply','chat-history'),
+             'manual-chat-phone':('element.phone-reply','phone-receipt'),
+             'manual-media-phone':('jellyfin.phone-play','phone-receipt'),
+             'manual-social-phone':('mastodon.phone-mention','phone-receipt'),
+             'manual-files-phone':('seafile.phone-transfer','phone-receipt')}[request]
+if armed:
+    assert not d.exists();history='guard-history'
+if not d.exists():sp.run([sys.executable,'-Bu',r/'devsite.py',name],check=True,env=env)
+assert {x.name for x in d.iterdir()}=={'baseline.json'} and not (r/(name+'.log')).exists()
+s=(tools/'manual-media-phone.sh').read_text()
+if request in ('manual-chat','manual-call','manual-guard'):
+    s=s.replace('    stack=traceback.extract_tb', '''    from pair import CaseFailure
+    from failure_steps import known_step
+    if isinstance(error,CaseFailure) and len(error.args)==2 and known_step(('element','web'),error.args[1]):
+        print('RWCHECK',error.args[1],'refused',flush=True)
+    stack=traceback.extract_tb''')
+    s=s[:s.index('    subjects=unused(')]+'''    subjects=unused(media.CAST.values());inventory=json.loads(c.PLAN.read_bytes())['functional']
+    assert sorted(media.preflight()['subjects'])==sorted(subjects)
+    assert not (auth/'p0-ca-android-pin').exists() and not list(c.SITE.glob('.ca-template-*'))
+'''+s[s.index("    print('RWCHECK authority"):]
+    for old,new in [('manual-media-phone',request),('jellyfin.phone-play',key),("'jellyfin', 'stock-android'","'element', 'web'"),
+                    ('media_case as','mas_case as'),("if name=='mediaphoneexcluded':assert result.stdout.strip()==b'f|2|0|f'","if name=='chatalice':assert result.stdout.strip()==b'f|2|0|t'"),
+                    ('media.PHONE','media.KEY'),('key=t.PHONE','key=t.KEY'),('phone-receipt',history),
+                    ('t.observe(record,key=key);t.phone_devices(record);t.scope()',"t.observe(record);t.conversation()")]:
+        assert old in s;s=s.replace(old,new)
+    if request=='manual-guard' and armed:
+        s=s.replace('mas_case as media','decision_case as decisions\nmedia=decisions.Console').replace('media.preflight()','media.scope()').replace("name=='chatalice'","name=='guardoperator'").replace("'element'","'crowdsec'")
+        s=s.replace('mas_case as t,android_media as m','decision_case as decisions,android_media as m\nt=decisions.Console').replace('t.conversation()', 'assert not t.active(record)')
+        s=s.replace('started=$(date', '''python3 -IB - <<'END_ARM' 2>/dev/null
+import json,time,os,sys
+from pathlib import Path
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import fresh,ca_custody as c,decision_case as d
+from installed import operator_lock
+with operator_lock():
+    assert Path(os.environ['CREDENTIALS_DIRECTORY'],'p0-guard-test').read_bytes()==b'@FORK@ synthetic-console-once'
+    assert not any(Path('/sys/class/net').glob('*/device')) and not Path('/run/p0-ca-first-boot').exists()
+    key='crowdsec.decide-address';claims=c.SITE/'ca-claims'
+    binding=json.loads(c.read_grant(claims/(key+'.actors'))[0]);d.Console.observe(binding)
+    assert not list(claims.glob('crowdsec.native-decisions.*')) and not list(claims.glob(key+'.reads*'))
+    assert not list(claims.glob('*.inflight')) and not list(claims.glob('*.pending'))
+    grant=json.loads(c.read_grant(c.GRANTS/(key+'.json'))[0]);boot=c.BOOT.read_text().strip()
+    assert grant['binding']==binding and grant['boot']==boot and time.time()+600<grant['until']<=time.time()+3600
+    permit=dict(binding=binding,boot=boot,operation='synthetic-console-once',targets={'192.0.2.81':'18s','198.51.100.82':'30m'},until=grant['until'])
+    c.publish(c.GRANTS/(key+'.permit'),permit,0o400)
+    print('RWCHECK guard-armed ok',flush=True)
+END_ARM
+started=$(date'''.replace('@FORK@',name)).replace('rm "/run/p0-ca-grants/$key.json"','rm "/run/p0-ca-grants/$key.permit" "/run/p0-ca-grants/$key.json"')
+        assert s.count('--manual crowdsec.decide-address')==1 and 'END_ARM' in s
+    if request=='manual-guard' and not armed:
+        # Read-only commissioning diagnostic. No permit, no manual invocation,
+        # and no functional completion. Do not provision any guard decision.
+        s=s[:s.index('started=$(date')]
+        s=s.replace('mas_case as media','decision_case as decisions\nmedia=decisions.Console').replace('media.preflight()','media.scope()').replace("name=='chatalice'","name=='guardoperator'")
+        s=s.replace("'element'","'crowdsec'").replace("    print('RWCHECK authority ok'", "    assert not (c.GRANTS/(key+'.permit')).exists()\n    print('RWCHECK authority ok'")
+        s+='''[[ ! -e /run/p0-ca-grants/$key.permit ]]
+python3 -IB - <<'END_GUARD' 2>/dev/null
+import sys,json
+from pathlib import Path
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import fresh,decision_case as d,ca_custody as c
+from installed import operator_lock
+with operator_lock():
+    key=d.Console.KEY
+    assert json.loads(Path('/run/p0-ca.json').read_bytes())['checks'][key]=='blocked'
+    binding=json.loads(c.read_grant(c.SITE/'ca-claims'/(key+'.actors'))[0]);d.Console.observe(binding)
+    assert not d.Console.active(binding)
+END_GUARD
+rm "/run/p0-ca-grants/$key.json";rmdir /run/p0-ca-grants
+echo 'RWCHECK guard-unarmed ok'
+echo 'RW43 done'
+'''
+        assert '--manual' not in s
+    if request=='manual-call':
+        s=s.replace("'element', 'web'","'livekit', 'web'").replace("'element','web'","'livekit','web'").replace('media.KEY','media.CALL').replace('key=t.KEY','key=t.CALL').replace('media.CAST.values()','media.CASTS[media.CALL].values()').replace('media.preflight()','media.preflight(key)').replace('t.conversation()','t.call_receipt(key)')
+if request in ('manual-chat-phone','manual-call-phone'):
+    for old,new in [('manual-media-phone',request),('jellyfin.phone-play',key),("'jellyfin'","'element'"),
+                    ('media_case as','mas_case as'),("if name=='mediaphoneexcluded':assert result.stdout.strip()==b'f|2|0|f'","assert name in media.PHONE_CAST.values()"),
+                    ('media.household(key)[1]','media.PHONE_CAST'),('media.scope(key=key);media.phone_devices(record)','media.preflight(key)'),
+                    ("record['people'][r] for r in media.ROLES.values()","record['subjects']"),("web['people'].values()","web['subjects']"),
+                    ('t.observe(record,key=key);t.phone_devices(record);t.scope()',"t.observe(record);t.conversation(key);web,native=t.sessions(record);assert web[1:3]==[True,False] and native[1:3]==[False,True]")]:
+        assert old in s;s=s.replace(old,new)
+    if request=='manual-call-phone':
+        s=s.replace("'element'","'livekit'").replace('media.PHONE_CAST','media.CASTS[media.MOBILE]').replace('media.PHONE','media.MOBILE').replace('key=t.PHONE','key=t.MOBILE').replace('t.conversation(key)','t.call_receipt(key)')
+if request.startswith('manual-call'):
+    s=s.replace("    print('RWCHECK authority ok'", "    assert fresh.rtc_available() and Path('/run/netns/p0-ca-rtc').exists()\n    print('RWCHECK rtc ok',flush=True)\n    print('RWCHECK authority ok'")
+if request=='manual-social-phone':
+    for old,new in [('manual-media-phone',request),('jellyfin.phone-play',key),("'jellyfin'","'mastodon'"),
+                    ('media_case as','social_case as'),("if name=='mediaphoneexcluded':","if name in media.PHONE_CAST.values():"),
+                    ('media.household(key)[1]','media.PHONE_CAST'),('media.phone_devices(record)','media.phone_tokens(record,paired=False);media.phone_inventory(record)'),
+                    ("record['people'][r] for r in media.ROLES.values()","record['subjects']"),("web['people'].values()","web['subjects']"),
+                    ('t.observe(record,key=key);t.phone_devices(record);t.scope()',"t.phone_observe(record);t.scope()"),
+                    ("assert 'reconciled' not in row", "t.phone_inventory(record,t.token(record,row));assert 'reconciled' not in row")]:
+        assert old in s;s=s.replace(old,new)
+if request=='manual-files-phone':
+    for old,new in [('manual-media-phone',request),('jellyfin.phone-play',key),("'jellyfin'","'seafile'"),
+                    ('media_case as','files_case as'),("if name=='mediaphoneexcluded':","if name in media.LIBRARIES[media.PHONE].CAST.values():"),
+                    ('media.household(key)[1]','media.LIBRARIES[key].CAST'),('media.scope(key=key);media.phone_devices(record)','media.LIBRARIES[key].bind();media.devices(False)'),
+                    ("record['people'][r] for r in media.ROLES.values()","record['subjects']"),("web['people'].values()","web['subjects']"),
+                    ('web=media.scope()','web=media.LIBRARIES[media.FILES].scope()'),('claims.glob(media.KEY','claims.glob(media.FILES'),
+                    ('t.observe(record,key=key);t.phone_devices(record);t.scope()',"t.LIBRARIES[key].observe(record);t.devices(False)"),
+                    ("assert 'reconciled' not in row", "t.LIBRARIES[key].verify(record,t.manual_case.token(record,row));assert 'reconciled' not in row")]:
+        assert old in s;s=s.replace(old,new)
+assert 'case_id='+request+'\nkey='+key+'\n' in s
+sp.run(['bash','-n'],input=s.encode(),check=True)
+for tag,body in re.findall(r"<<'(END_[A-Z]+)'[^\n]*\n(.*?)\n\1",s,re.S):compile(body,tag,'exec')
+p=(r/'warm73/launcher').read_text();p=p[:p.index('from fork28')]+'''from devsite import target_for,disk,identity,validate,BASELINE
+target=target_for(name);sys.path.insert(0,str(Path.cwd()/'image'));validate(target);original=SITE
+state=json.loads((run/'baseline.json').read_bytes());assert identity(disk)==state['source'] and identity(original)==state['primary']
+assert state['claims']==BASELINE and identity(target)==state['fork'] and digest(target)==state['overlaySha256']
+SITE=target
+'''+p[p.index('assert Path.cwd()'):]
+p=p.replace('warm73',name).replace('batch34','batch'+gen).replace('patch34','patch'+gen).replace('update29/new.sha',prior).replace('manual-media-phone',request).replace('jellyfin.phone-play',key).replace('phone-receipt',history).replace("other={'onlyoffice.coedit', 'mastodon.private-mention'}",'other=set()').replace("os_phase='restart'","os_phase='restart',site_format='qcow2',development_backing=disk").replace('warm[0-9]{1,2}','warm[0-9]{1,4}')
+if request.startswith('manual-call'):
+    p=p.replace("if (run/'request').is_file():", "public['p0-rtc-lan-v1']=b'v1 02:00:00:52:54:02 172.31.251.2/30\\n'\nif (run/'request').is_file():")
+if request in ('manual-chat','manual-call','manual-guard'):
+    p=p[:p.index('medium=Path(')]+'assert '+p[p.index("digest(Path('image/ovmf_test.py'))"):]
+    p=p.replace('android_image=medium,','').replace("assert digest(medium)==pin and checks['media-unmounted']=='ok'\n",'')
+    assert 'android_image' not in p and 'medium' not in p
+if armed:
+    p=p.replace("if (run/'request').is_file():", "public['p0-guard-test']=(name+' synthetic-console-once').encode()\nif (run/'request').is_file():")
+if request=='manual-guard' and not armed:
+    p=p[:p.index("assert request=='manual-guard' and list(seen)")]+'''assert list(seen)==['initial','regular'] and checks['commission']==checks['guard-unarmed']=='ok'
+assert evidence=='RW43 done' and all(set(row)==ids and row['crowdsec.decide-address']=='blocked' and not set(row.values())-{'blocked','unavailable'} for row in seen.values())
+print('guard commissioning only; shutdown verified; no functional credit')
+'''
+pin=hashlib.sha256((batch/'image/ovmf_test.py').read_bytes()).hexdigest();assert (A/('patch'+gen)/'ca/image/ovmf_test.py').read_bytes()==(batch/'image/ovmf_test.py').read_bytes()
+p=p.replace('cef58c7d94d3a9a37005ad061b84ecbe12c159f4ef8f2cc0b906296c8215b9e1',pin);compile(p,'launcher','exec')
+app=r/(name+'-app.py')
+for path,text in [(app,p),(d/'launcher',p),(d/'observe',s),(d/'request',request+'\n')]:path.open('x').write(text)
+if armed or request!='manual-guard':sp.run([sys.executable,'-IB',A/'playback32/controls.py',name],check=True)
+else:assert 'complete' not in p and 'guard-unarmed' in p and '--manual' not in s
+with (r/(name+'.log')).open('xb') as out:rc=sp.run([sys.executable,'-IBu',app,name],cwd=batch,stdout=out,stderr=sp.STDOUT).returncode
+(d/'rc').open('x').write(str(rc)+'\n');assert rc in (0,1) and (d/'diagnostics.json').is_file()
+with (d/'stopped.log').open('xb') as out:stop=sp.run([sys.executable,'-Bu',r/'devstop.py',name,gen],stdout=out,stderr=sp.STDOUT).returncode
+(d/'stopped.rc').open('x').write(str(stop)+'\n');print(name,'application',rc,'stopped',stop);assert stop==0
+sys.exit(rc)

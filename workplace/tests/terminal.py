@@ -1,6 +1,7 @@
 """Drive a real SSH PTY through an isolated tmux socket. Never log terminal transcripts."""
 import os
 from pathlib import Path
+import re
 import subprocess as sp
 import time
 
@@ -73,12 +74,14 @@ class Desktop:
 
 
 def model(session, available):
+    # The same PTY may have already shown both outcomes before renewal.
+    tag=os.urandom(6).hex()
     if available:
-        session.send('test ! -w /etc/workplace-providers/bedrock.json && p0-model --version >/dev/null && echo adapter-$(id -un)')
-        session.wait('account-bound synthetic Pi invocation','adapter-lane')
+        session.send(f'test ! -w /etc/workplace-providers/bedrock.json && p0-model --version >/dev/null && echo {tag}-$(id -un)')
+        session.wait('account-bound synthetic Pi invocation',tag+'-lane')
     else:
-        session.send('test ! -e /etc/workplace-providers/bedrock.json && ! p0-model --version >/dev/null 2>&1 && echo unavailable-$(id -un)')
-        session.wait('lease absent','unavailable-lane')
+        session.send(f'test ! -e /etc/workplace-providers/bedrock.json && ! p0-model --version >/dev/null 2>&1 && echo {tag}-$(id -un)')
+        session.wait('lease absent',tag+'-lane')
 
 
 def two_models(session):
@@ -93,6 +96,24 @@ def two_models(session):
                  'wait "$a" && wait "$b" && echo selections-$(id -un)')
     session.wait('two concurrent stock Pi model selections without prompts','selections-lane',seconds=45)
     print('two concurrent Pi processes selected different Bedrock models; no inference',flush=True)
+
+
+def device_digest(ssh_command):
+    # An idle, previously enrolled real Matrix device. No key, database, user
+    # name or device ID is returned through the terminal. Include SQLite sidecars.
+    nonce = os.urandom(6).hex()
+    with Desktop(ssh_command) as session:
+        session.focus(allow_new=False)
+        session.send('(set -eo pipefail; cd ~/.local/share/p0/matrix; test "$(stat -c %a .)" = 700; '
+                     'test -O .; set -- *.db; test "$#" = 1; test -s "$1"; test -s binding.json; '
+                     'test -z "$(find . -type l -print -quit)"; '
+                     'sum=$(LC_ALL=C sha256sum -- * | sha256sum); '
+                     f'echo {nonce}-$(id -un)-${{sum%% *}})')
+        marker = nonce+'-lane-'
+        screen = session.wait('private device continuity',marker)
+        value, = re.findall(marker+r'([0-9a-f]{64})(?![0-9a-f])',screen)
+        session.detach()
+        return value
 
 
 def check(ssh_command, lane_id, restart=False, *, peer=False, dev=False, access=None):
@@ -138,6 +159,8 @@ def check(ssh_command, lane_id, restart=False, *, peer=False, dev=False, access=
             session.send('LC_ALL=C fallocate -l 7G ~/quota-check 2>&1 | grep -q "Disk quota exceeded" && echo limited-$(id -un); rm -f ~/quota-check')
             session.wait('account storage quota','limited-lane')
         if peer:
+            session.send("awk '$5==\"/\" && $6 ~ /^ro(,|$)/ {ok=1} END{exit !ok}' /proc/self/mountinfo && echo readonly-$(id -un)")
+            session.wait('immutable root mount','readonly-lane')
             session.send('test -r /etc/workplace-peer.pem && getent hosts auth.p0.home.arpa | grep -q ^10.77.0.1 && echo peer-$(id -un)')
             session.wait('private link configuration', 'peer-lane')
             session.send('u=https://auth.p0.home.arpa/realms/p0v3; test "$(curl -fsS --max-time 12 --cacert /etc/workplace-peer.pem "$u/.well-known/openid-configuration" | jq -er .issuer)" = "$u" && echo discovery-$(id -un)')

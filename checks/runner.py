@@ -40,7 +40,7 @@ def missing(need):
     if need.startswith("py:"):
         return importlib.util.find_spec(need[3:]) is None
     if need == "playwright":
-        p = ROOT / "qualification/journeys/seafile"
+        p = ROOT / "qualification"
         package = p / "node_modules/playwright-core/package.json"
         return (
             not package.is_file()

@@ -1,0 +1,155 @@
+systemctl stop p0-ca.timer
+[[ ! -e /run/p0-ca-first-boot && ! -e /run/p0-ca-grants ]]
+cmp -s /var/lib/p0/commission.policy "$CREDENTIALS_DIRECTORY/p0-commission-v1"
+[[ $(sha256sum < /opt/ca/runner.sha256 | cut -c1-64) == @PIN@ ]]
+observations() {
+python3 -IB - "$1" <<'END_READ'
+import json,pathlib,sys,hashlib
+plan=pathlib.Path('/usr/share/p0/assurance.json').read_bytes();report=json.loads(pathlib.Path('/run/p0-ca.json').read_bytes())
+assert report['planSha256']==hashlib.sha256(plan).hexdigest()
+for row in json.loads(plan)['functional']:print('RWROW',sys.argv[1],row['id'],report['checks'][row['id']])
+if sys.argv[1] not in ('initial','regular'):
+    sys.path.insert(0,'/opt/ca/qualification/full_stack')
+    from failure_steps import known_step
+    key=next(x['id'] for x in json.loads(plan)['functional'] if x['id']=='element.encrypted-reply')
+    if report['checks'][key]!='passed':
+        path=pathlib.Path('/run/p0-ca-fresh')/(key+'.phase')
+        if path.is_file() and not path.is_symlink() and path.stat().st_size<=40:
+            label=path.read_text()
+            if label in ('plan','trust','transport','grant','launch','receipt','cleanup','media-admission','provision','postcondition') or known_step(('element', 'web'),label):
+                print('RWCHECK',label,'refused',flush=True)
+        raise SystemExit(1)
+END_READ
+}
+systemctl start p0-ca.service
+observations initial
+case_id=manual-chat
+key=element.encrypted-reply
+[[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-journey") == "$case_id" ]]
+[[ ! -e /run/netns/p0-ca && ! -e /run/p0-ca-fresh ]]
+ip netns add p0-ca
+ip -n p0-ca link set lo up
+for port in 443 2993; do
+    systemd-run --quiet --unit="p0-ca-loop-$port" -p NetworkNamespacePath=/run/netns/p0-ca \
+        /usr/bin/systemd-socket-activate -l "127.0.0.1:$port" \
+        /usr/bin/nsenter --net=/proc/1/ns/net /usr/lib/systemd/systemd-socket-proxyd "127.0.0.1:$port"
+done
+sleep 1
+for port in 443 2993; do systemctl is-active --quiet p0-ca-loop-$port; done
+python3 -IB - <<'END_ENROLL' 2>/dev/null
+"""Disposable RWFS exercise only. Never fake the first-boot flag or resume an interrupted actor."""
+import json,sys,os,subprocess as sp,time,traceback
+from pathlib import Path
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import fresh,ca_custody as c,workspace_case as wk,dashboard_case as dash,home_case as home,mas_case as media
+from installed import operator_lock
+import transfer_case as terminal,draft_case as draft
+from fresh import RUN,client_image
+from commission_reads import commission,BATCHES
+from uuid import UUID
+
+def unused(names):
+    sql=b'''BEGIN READ ONLY; SET LOCAL statement_timeout='5s'; SELECT u.username,u.id FROM public.user_entity u JOIN public.realm r ON r.id=u.realm_id WHERE r.name='p0v3' AND r.enabled AND u.enabled AND NOT u.email_verified AND u.service_account_client_link IS NULL AND u.username IN (:'one',:'two',:'three') AND (SELECT count(*) FROM public.credential c WHERE c.user_id=u.id)=1 AND EXISTS (SELECT FROM public.credential c WHERE c.user_id=u.id AND c.type='password') AND (SELECT array_agg(a.required_action ORDER BY a.required_action) FROM public.user_required_action a WHERE a.user_id=u.id)::text='{CONFIGURE_TOTP,UPDATE_PASSWORD}' ORDER BY u.username; ROLLBACK;'''
+    names=sorted(names);assert len(names) in (2,3) and len(names)==len(set(names))
+    data=sp.run(['podman','exec','-i','--user','999','p0v3-vm-postgres','psql','-XqAtw','-v','ON_ERROR_STOP=1','-U','postgres','-d','keycloak','-v','one='+names[0],'-v','two='+names[1],'-v','three='+names[-1]],input=sql,capture_output=True,timeout=15,check=True)
+    entries=[s.split('|') for s in data.stdout.decode().splitlines()]
+    assert [k for k,v in entries]==names
+    people=json.loads((c.SITE/'inputs/identity-realm.json').read_bytes())['users']
+    for name,value in entries:
+        one,=[p for p in people if p['username']==name]
+        assert one['id']==value==str(UUID(value)) and one['enabled'] is True and one['emailVerified'] is False
+        assert sorted(one['requiredActions'])==['CONFIGURE_TOTP','UPDATE_PASSWORD']
+    query=b'''BEGIN READ ONLY; SET LOCAL statement_timeout='5s';
+WITH RECURSIVE actor AS (SELECT u.id,u.realm_id,u.email_verified FROM public.user_entity u JOIN public.realm r ON u.realm_id=r.id WHERE r.name='p0v3' AND r.enabled AND u.enabled AND u.username=:'name' AND u.id=:'id' AND u.service_account_client_link IS NULL),
+memberships(grp) AS (SELECT m.group_id FROM public.user_group_membership m JOIN actor u ON u.id=m.user_id UNION SELECT g.parent_group FROM memberships s JOIN public.keycloak_group g ON g.id=s.grp WHERE g.parent_group IS NOT NULL),
+assigned(rid) AS (SELECT m.role_id FROM public.user_role_mapping m JOIN actor u ON u.id=m.user_id UNION SELECT m.role_id FROM public.group_role_mapping m JOIN memberships g ON g.grp=m.group_id),
+allroles(rid) AS (SELECT rid FROM assigned UNION SELECT m.child_role FROM public.composite_role m JOIN allroles a ON a.rid=m.composite)
+SELECT a.email_verified,(SELECT count(*) FROM public.user_required_action q WHERE q.user_id=a.id),
+(SELECT count(*) FROM public.credential t WHERE t.user_id=a.id AND t.type='otp'),
+EXISTS(SELECT FROM allroles s JOIN public.keycloak_role k ON k.id=s.rid JOIN public.client b ON b.id=k.client WHERE b.realm_id=a.realm_id AND b.client_id='account' AND k.name IN ('view-profile','manage-account'))
+FROM actor a;ROLLBACK;'''
+    for name,value in entries:
+        result=sp.run(['podman','exec','-i','--user','999','p0v3-vm-postgres','psql','-XqAtw','-v','ON_ERROR_STOP=1','-U','postgres','-d','keycloak','-v','name='+name,'-v','id='+value],input=query,capture_output=True,timeout=12)
+        assert result.returncode==0 and result.stdout.strip() in (b'f|2|0|t',b'f|2|0|f')
+        if name=='chatalice':assert result.stdout.strip()==b'f|2|0|t'
+    print('RWCHECK permissions ok',flush=True)
+    return [v for _,v in entries]
+
+def run():
+    auth=Path(os.environ['CREDENTIALS_DIRECTORY'])
+    assert (auth/'p0-ca-journey').read_bytes()==b'manual-chat' and (auth/'p0-commission-v1').read_bytes()==(c.SITE/'commission.policy').read_bytes()
+    assert not os.geteuid() and not any(Path('/sys/class/net').glob('*/device'))
+    assert not any(os.path.lexists(p) for p in (RUN,c.GRANTS,'/run/p0-ca-first-boot','/usr/share/p0/domain.json',auth/'p0-ca-timer-cut'))
+    site=c.site_id(c.SITE,c.PREPARED);claims=c.SITE/'ca-claims';c.directory(claims)
+    key,=BATCHES['manual-chat'];boot=c.BOOT.read_text().strip()
+    assert not any(claims.glob(key+'.*')) and not any(claims.glob('*.pending'))
+    assert key==media.KEY and sorted(x.name for x in claims.iterdir())==['node-exporter.scrape-exporter.actors', 'node-exporter.scrape-exporter.reads', 'prometheus.query-window.actors', 'prometheus.query-window.reads']
+    for app in ('prometheus.query-window','node-exporter.scrape-exporter'):
+        original=json.loads(c.read_grant(claims/(app+'.actors'))[0]);assert original['site']==site
+        rows,_=c.read_history(claims/(app+'.reads'),original,int(time.time()));assert len(rows)==1 and 'reconciled' not in rows[0]
+    assert not os.path.lexists('/run/p0-ca-caddy') and not os.path.lexists('/run/p0-kopia-custody/password')
+    print('RWCHECK isolated-baseline ok',flush=True)
+    subjects=unused(media.CAST.values());inventory=json.loads(c.PLAN.read_bytes())['functional']
+    assert sorted(media.preflight()['subjects'])==sorted(subjects)
+    assert not (auth/'p0-ca-android-pin').exists() and not list(c.SITE.glob('.ca-template-*'))
+    print('RWCHECK authority ok',flush=True)
+    client_image()
+    RUN.mkdir(mode=0o700);(RUN/'claimed').touch(exist_ok=False)
+    record=dict(journey=key,subjects=subjects,site=site,boot=boot,started=int(time.time()))
+    pin=claims/(key+'.enrolling');original=c.publish(pin,record,0o600)
+    print('RWCHECK attempt ok',flush=True)
+    assert commission(inventory,'manual-chat')==0
+    binding=json.loads(c.read_grant(claims/(key+'.actors'))[0]);assert binding['journey']==key and binding['site']==site
+    grant=json.loads(c.read_grant(c.GRANTS/(key+'.json'))[0]);assert grant['binding']==binding
+    c.check_intent(pin,original,record);pin.rename(claims/(key+'.enrolled'));c.sync(claims)
+    with os.fdopen(os.open(RUN/'observe-stage',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o400),'wb') as flag:
+        flag.write(c.BOOT.read_bytes()+key.encode()+b'\n')
+    print('RWCHECK commission ok',flush=True)
+try:
+    with operator_lock():run()
+except Exception as error:
+    from pair import CaseFailure
+    from failure_steps import known_step
+    if isinstance(error,CaseFailure) and len(error.args)==2 and known_step(('element','web'),error.args[1]):
+        print('RWCHECK',error.args[1],'refused',flush=True)
+    stack=traceback.extract_tb(error.__traceback__)
+    for i,frame in enumerate([f for f in stack if f.filename.startswith('/opt/ca/') or f.filename=='<stdin>'][-5:]):
+        print('RWCHECK','trace'+chr(97+i),('observer' if frame.filename=='<stdin>' else Path(frame.filename).stem)+'-'+str(frame.lineno),flush=True)
+    raise SystemExit(1) from None
+
+END_ENROLL
+for port in 443 2993; do systemctl stop p0-ca-loop-$port; done
+ip netns del p0-ca
+snapshot() {
+ for path in "/run/p0-ca-grants/$key.json" "/var/lib/p0/ca-claims/$key.actors" "/var/lib/p0/ca-claims/$key.enrolled" /var/lib/p0/ca-claims/node-exporter.scrape-exporter.actors /var/lib/p0/ca-claims/node-exporter.scrape-exporter.reads /var/lib/p0/ca-claims/prometheus.query-window.actors /var/lib/p0/ca-claims/prometheus.query-window.reads; do
+  stat -c '%d %i %s %a %u %h %y' "$path"
+  sha256sum < "$path"
+ done
+}
+original=$(snapshot)
+systemctl start p0-ca.service
+observations regular
+[[ $(snapshot) == "$original" && ! -e /var/lib/p0/ca-claims/$key.inflight && ! -e /var/lib/p0/ca-claims/$key.reads ]]
+started=$(date +%s)
+result=0; /usr/libexec/p0/assurance --manual element.encrypted-reply >/dev/null 2>&1 || result=$?
+[[ $result == 1 ]]
+observations manual
+[[ $(snapshot) == "$original" && ! -e /var/lib/p0/ca-claims/$key.inflight && ! -e /var/lib/p0/ca-claims/$key.reads.pending ]]
+python3 -IB - "$started" <<'END_PROOF' 2>/dev/null
+import sys,time,json
+from pathlib import Path
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import fresh,ca_custody as c,mas_case as t,android_media as m
+key=t.KEY;claims=c.SITE/'ca-claims';report=json.loads(Path('/run/p0-ca.json').read_bytes())
+assert report['checks'][key]=='passed' and not any(Path('/sys/class/net').glob('*/device'))
+assert not list(c.SITE.glob('.ca-template-*')) and not m.ROOT.is_mount() and not Path('/run/netns/p0-ca-read').exists()
+record=json.loads(c.read_grant(claims/(key+'.actors'))[0]);t.observe(record);t.conversation()
+grant=json.loads(c.read_grant(c.GRANTS/(key+'.json'))[0]);assert grant['binding']==record
+row,=c.read_history(claims/(key+'.reads'),record,int(time.time()))[0]
+assert 'reconciled' not in row and row['boot']==grant['boot']==c.BOOT.read_text().strip() and int(sys.argv[1])<=row['started']<=row['completed']<grant['until']
+assert json.loads((c.SITE/'ca-history.jsonl').read_bytes().splitlines()[-1])['report']==report
+assert row['intentSha256']==c.digest(c.encode(c.read_intent(record,row)))
+END_PROOF
+echo 'RWCHECK chat-history ok'
+rm "/run/p0-ca-grants/$key.json";rmdir /run/p0-ca-grants
+echo 'RW43 done'

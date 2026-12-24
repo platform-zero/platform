@@ -4,15 +4,16 @@ const {launch,issuer}=require('../../journey_core/browser.cjs');
 const {origin,login,download}=require('./mail-ui.cjs');
 const {saveDraft}=require('./prepare-draft.cjs');
 const {readDraftExport,mailboxRoot,matchesDraft,draftUID}=require('./draft-export.cjs');let stage='start';
-async function run(){const b=await launch(origin);try{
- const saved=await saveDraft(b,s=>{stage=s;});
+async function run({tag,count=1}={}){const b=await launch(origin);try{
+ assert(Number.isInteger(count)&&count>=1&&count<=4);
+ const saved=await saveDraft(b,s=>{stage=s;},tag);
  const {page:p,subject:subj,body,filename:file,recipient:to,sha256}=saved;await p.context().close();
  stage='return to drafts';const fresh=await login(b,'owner');await fresh.getByText('Drafts',{exact:true}).first().click();const item=fresh.locator('md-list-item.sg-message-list-item').filter({hasText:subj});await item.waitFor();
  const [view]=await Promise.all([fresh.waitForResponse(r=>r.ok()&&matchesDraft(new URL(r.url()),origin,'view')),item.click()]);
  const known=view.url();
  stage='read draft';await fresh.getByRole('heading',{name:subj,exact:true}).waitFor();
  const uid=draftUID(known,origin,saved.uid);
- assert.equal(await fresh.locator('md-list-item.sg-message-list-item:visible').count(),1);
+ assert.equal(await fresh.locator('md-list-item.sg-message-list-item:visible').count(),count);
  await require('../../journey_core/review.cjs')(fresh,origin);
  stage='download message';const message=await download(fresh,'Download message');
  const check=filename=>execFileSync('python3',['-B',path.join(__dirname,'check_message.py'),filename,subj,to,body,file,sha256]);
@@ -85,5 +86,7 @@ async function run(){const b=await launch(origin);try{
    await require('node:fs/promises').writeFile(path.join(process.env.PW_SITE,'draft.uid'),uid,{flag:'wx',mode:0o600});
  }
  console.log(JSON.stringify({journey:'sogo-private-draft',subject:subj,bytes:149,sha256,denied,oidc}));
+ return {uid,tag:subj.slice('Field note '.length),upload:saved.upload,saveURL:saved.saveURL};
  }finally{await b.close();}}
-run().catch(e=>{console.error('SOGo failed:',stage,e.name,String(e.stack).match(/(?:web|mail-ui|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('sogo',stage);});
+module.exports={run};
+if(require.main===module)run().catch(e=>{console.error('SOGo failed:',stage,e.name,String(e.stack).match(/(?:web|mail-ui|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('sogo',stage);});

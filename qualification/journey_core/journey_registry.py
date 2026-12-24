@@ -176,5 +176,52 @@ def binding(case, mode='sso', *, integrated=True):
     return Driver(item.get('fixture',suite),script,seconds,args,tuple(settings.items()))
 
 
+def scoped_case(journey, mode):
+    """Resolve one application behavior, independent of installed health."""
+    app, _ = journey.split('.',1)
+    spec = inventory()[1].get(app)
+    if spec is None:
+        raise ValueError('unknown assurance application')
+    matches = []
+    clients = list(spec['clients'])
+    if mode=='direct' and 'directPhone' in spec:
+        clients.append('stock-android')
+    for kind in clients:
+        case = app,kind
+        driver = binding(case,mode,integrated=False)
+        if behavior(case,mode=='direct',driver)['id']==journey:
+            if kind=='stock-android' and kind not in spec['clients']:
+                raise ValueError('stock phone requires its commissioned public TLS origin')
+            matches.append((case,driver))
+    if len(matches)!=1:
+        raise ValueError('no unique journey for the selected authentication mode')
+    return matches[0]
+
+
+def behavior(case, direct, driver):
+    """Resolve client, effects and witnesses identically for CA and fresh journeys."""
+    app, client = case
+    spec = inventory()[1][app]
+    alternate = spec.get('direct', {}) if direct else {}
+    if 'behavior' in alternate:
+        item = alternate
+    elif direct and client == 'stock-android' and 'directPhone' in spec:
+        item = spec['directPhone']
+    else:
+        item = spec['clients'][client]
+    excluded = item.get('ssoOnly', []) if direct else []
+    witnesses = [w for w in item['witnesses'] if w not in excluded]
+    if not witnesses:
+        raise ValueError('no independent witness')
+    effects = list(item['effects'])
+    if client == 'stock-android' and 'enroll-device' not in effects:
+        effects.append('enroll-device')
+    if app == 'livekit':
+        effects.append('private-rtc')
+    kind = client if driver.script.endswith('.cjs') or client == 'stock-android' else 'native'
+    return dict(id=app+'.'+item['behavior'], client=kind, effects=effects, witnesses=witnesses,
+                labels=alternate.get('labels', item.get('labels', [])))
+
+
 def apk_names():
     return {app:spec['clients']['stock-android']['apk'] for app,spec in inventory()[1].items() if 'stock-android' in spec['clients']}

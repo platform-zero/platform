@@ -51,6 +51,20 @@ def realm(users):
                                      mapper('assurance','oidc-acr-mapper')])])
 
 
+def certificates(home):
+    """Mint a local-only fixture chain. The client receives ca.pem only."""
+    def cmd(*argv):
+        sp.run(argv,cwd=home,stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=20,check=True)
+    cmd('openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout','ca.key','-out','ca.pem',
+        '-days','1','-subj','/CN=Disposable Workplace Test CA','-addext','basicConstraints=critical,CA:TRUE',
+        '-addext','keyUsage=critical,keyCertSign,cRLSign')
+    cmd('openssl','req','-newkey','rsa:2048','-nodes','-keyout','leaf.key','-out','leaf.csr','-subj','/CN=localhost')
+    (home/'ext').write_text('subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n')
+    cmd('openssl','x509','-req','-in','leaf.csr','-CA','ca.pem','-CAkey','ca.key','-CAcreateserial',
+        '-out','leaf.pem','-days','1','-extfile','ext')
+    (home/'ca.key').unlink()
+
+
 @contextlib.contextmanager
 def fixture(runtime, *, actors=False,local_link=False):
     if local_link:
@@ -64,7 +78,7 @@ def fixture(runtime, *, actors=False,local_link=False):
         home = Path(tmp)
         kc = home/'keycloak'
         shutil.copytree(runtime,kc)
-        users = {u: dict(user=u,password=secrets.token_urlsafe(24),secret=secrets.token_hex(16))
+        users = {u: dict(user=u,password=secrets.token_urlsafe(24),secret=secrets.token_hex(16),after=0)
                  for u in ('alice','bob','excluded')}
         imports = kc/'data/import'
         imports.mkdir(parents=True)
@@ -85,13 +99,7 @@ def fixture(runtime, *, actors=False,local_link=False):
         (imports/'workplace-realm.json').write_text(json.dumps(config))
         def cmd(*argv):
             sp.run(argv,cwd=tmp,stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=20,check=True)
-        cmd('openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout','ca.key','-out','ca.pem',
-            '-days','1','-subj','/CN=Disposable Workplace Test CA','-addext','basicConstraints=critical,CA:TRUE',
-            '-addext','keyUsage=critical,keyCertSign,cRLSign')
-        cmd('openssl','req','-newkey','rsa:2048','-nodes','-keyout','leaf.key','-out','leaf.csr','-subj','/CN=localhost')
-        (home/'ext').write_text('subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n')
-        cmd('openssl','x509','-req','-in','leaf.csr','-CA','ca.pem','-CAkey','ca.key','-CAcreateserial',
-            '-out','leaf.pem','-days','1','-extfile','ext')
+        certificates(home)
         db = home/'.pki/nssdb'; db.mkdir(parents=True)
         cmd('certutil','-N','-d','sql:'+str(db),'--empty-password')
         cmd('certutil','-A','-n','test','-d','sql:'+str(db),'-t','C,,','-i','ca.pem')
@@ -126,14 +134,20 @@ def fixture(runtime, *, actors=False,local_link=False):
                         browsers.append(child)
                         child.stdin.write(json.dumps(dict(url=url,**users[name])).encode()); child.stdin.close()
                     try:
-                        return login(ISSUER,CLIENT,'2',bound_nonce,browser,cafile=cert,
-                                     cancelled=lambda: bool(browsers and browsers[-1].poll() is not None))
+                        proof=login(ISSUER,CLIENT,'2',bound_nonce,browser,cafile=cert,
+                                    cancelled=lambda: bool(browsers and browsers[-1].poll() is not None))
                     finally:
                         for child in browsers:
                             try:
-                                if child.wait(10): raise RuntimeError('private sign-in failed')
+                                code=child.wait(10)
                             except sp.TimeoutExpired:
                                 child.kill(); child.wait(); raise
+                            if code:
+                                error=RuntimeError('private sign-in failed')
+                                error.issuer_phase={40:'browser',41:'password',42:'otp',43:'callback'}.get(code)
+                                raise error from None
+                    users[name]['after']=int(time.time())//30
+                    return proof
                 if actors:
                     from actor import identify
                     def service(lane):

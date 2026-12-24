@@ -3,7 +3,8 @@
     "Matrix.test_case_never_promotes_witnesses_or_other_scopes",
     "Matrix.test_diagnostic_rejects_mixed_attempts_and_stale_inputs",
     "Matrix.test_duplicate_keys_and_wrong_pin",
-    "Matrix.test_list_and_partial_execution_are_not_passes"
+    "Matrix.test_list_and_partial_execution_are_not_passes",
+    "Matrix.test_pair_requires_distinct_complete_sites_and_current_binding"
   ],
   "checks/test_ocr_rules.py": [
     "ReviewPolicy.test_missing_or_duplicate_rule_refused",
@@ -419,6 +420,25 @@
     "Receipt.test_rejects_pooled_or_reused_sites",
     "Receipt.test_structurally_complete_fixture"
   ],
+  "image/guest/assurance_test.go": [
+    "TestAtomicReportRedactionAndLock",
+    "TestExclusiveCacheReplacement",
+    "TestExpectedNotObserved",
+    "TestExporterAuthorityFreshnessAndHealth",
+    "TestGuardPermitCannotCertifyAStaleOrUncertainWrite",
+    "TestHistoryLimitsAndCustody",
+    "TestMissingInventoryAndAndroidNeverPass",
+    "TestPrivateReadTransport",
+    "TestPrometheusWindow",
+    "TestProviderChecksAndDependencyFailure",
+    "TestPublicationErrors",
+    "TestReceiptInteroperability",
+    "TestReturningClientRequiresGrantAndAllDependencies",
+    "TestSiteHistoryBootBoundary",
+    "TestUnitProbeOrderingAndIsolation",
+    "TestUnknownManualSelection",
+    "TestWorkplaceRosterAndLink"
+  ],
   "image/guest/grafana-people_test.go": [
     "TestNativeEndpoint",
     "TestWorkplacePolicy"
@@ -432,6 +452,9 @@
   "image/guest/vm-metrics_test.go": [
     "TestContainerSnapshot"
   ],
+  "image/test-assurance-ovmf.py": [
+    "manual"
+  ],
   "image/test-canonical-pair-ovmf.py": [
     "manual"
   ],
@@ -443,6 +466,7 @@
     "ColdSiteTest.test_concurrent_open_breaks_lease_and_aborts_copy",
     "ColdSiteTest.test_leased_backup_requires_the_exact_stopped_source_cut",
     "ColdSiteTest.test_open_source_and_dirty_journal_rejected",
+    "ColdSiteTest.test_workplace_requires_explicit_role_and_original_pins",
     "ColdSiteTest.test_wrong_identity_and_late_tamper_publish_nothing"
   ],
   "image/test-commission-ovmf.py": [
@@ -466,6 +490,9 @@
   "image/test-ovmf-boot.sh": [
     "manual"
   ],
+  "image/test-sibling-ovmf.py": [
+    "manual"
+  ],
   "image/test-site-mount-ovmf.py": [
     "manual"
   ],
@@ -474,6 +501,12 @@
   ],
   "image/test-uefi-qcow2.sh": [
     "script"
+  ],
+  "image/test-writable-ovmf.py": [
+    "manual"
+  ],
+  "image/tests/test-assurance-coverage.sh": [
+    "manual"
   ],
   "image/tests/test-base-metadata.sh": [
     "manual"
@@ -572,6 +605,7 @@
   "image/tests/test-site-recovery-provision.py": [
     "Recovery.test_acknowledgment_loss_does_not_regenerate",
     "Recovery.test_archive_can_be_encrypted_without_store_and_restored_without_run",
+    "Recovery.test_compressed_cold_copy_uses_the_exact_original_cut",
     "Recovery.test_existing_binding_refuses_a_substituted_identity",
     "Recovery.test_fresh_claim_cannot_adopt_a_previously_claimed_site_uuid",
     "Recovery.test_interrupted_unpublished_identity_never_regenerates",
@@ -591,7 +625,7 @@
     "PolicyTest.test_clamps_or_refuses_at_ceiling",
     "PolicyTest.test_guest_channel_only_accepts_bounded_numeric_records",
     "PolicyTest.test_guest_low_watermark_is_strict",
-    "PolicyTest.test_host_reserve_includes_entire_increment",
+    "PolicyTest.test_guest_pressure_requests_one_increment",
     "PolicyTest.test_pending_online_does_not_queue_another_request",
     "PolicyTest.test_refused_request_does_not_write_qmp"
   ],
@@ -615,11 +649,14 @@
     "RecorderComponent.test_refuse_relative_image_before_preparation"
   ],
   "image/tests/test_shipping.py": [
+    "Shipping.test_android_media_only_packs_exact_approved_files",
+    "Shipping.test_disposable_disk_rotation_is_per_role_and_protects_busy_or_changed_images",
     "Shipping.test_exact_set_and_regular_members",
     "Shipping.test_helper_authority_is_not_file_presence",
     "Shipping.test_installed_bindings_and_unplanned_overrides",
     "Shipping.test_inventory_duplicate_and_partial_row",
     "Shipping.test_inventory_preserves_metadata_and_detects_truncation",
+    "Shipping.test_offline_update_changes_only_one_pin_and_fences_interruption",
     "Shipping.test_optimized_python_still_checks_input_bindings"
   ],
   "qualification/coordination/browser-audit/test_donetick_oci.py": [
@@ -642,6 +679,7 @@
   ],
   "qualification/full_stack/test_action_phases.py": [
     "ActionPhases.test_admission_and_success_remain_distinct",
+    "ActionPhases.test_android_boot_diagnostics_are_fixed_and_phone_only",
     "ActionPhases.test_call_phone_distinguishes_invitation_from_browser_lobby_and_admission",
     "ActionPhases.test_call_web_reports_only_its_own_last_marker_and_never_relaunches",
     "ActionPhases.test_donetick_reports_a_fixed_stage_without_forwarding_process_output",
@@ -669,6 +707,7 @@
     "CaseRosters.test_cumulative_observer_fits_with_elastic_memory_and_policy",
     "CaseRosters.test_customer_writer_confined_to_erp_web",
     "CaseRosters.test_disjoint_observer_uses_fixed_case_indices",
+    "CaseRosters.test_erp_handoff_binds_the_selected_issuer",
     "CaseRosters.test_home_case_casts_are_independent",
     "CaseRosters.test_importer_cast_is_confined_to_manual_import",
     "CaseRosters.test_matrix_casts_are_disjoint_and_non_owner",
@@ -709,6 +748,7 @@
     "Bindings.test_postgres_read_only_not_just_an_active_endpoint",
     "Bindings.test_recorder_runs_only_read_only_return_admission_in_application",
     "Bindings.test_shared_store_has_reviewed_command_mounted_policy_and_append_log",
+    "Bindings.test_split_roles_require_disabled_migrator_and_runtime_isolation",
     "Bindings.test_stopped_checks_require_one_original_disk_and_profile_specific_inventory",
     "Bindings.test_workplace_observer_checks_before_handoff_and_fits_with_policy",
     "Bindings.test_workplace_probes_only_integrated_roles_and_stops_on_first_refusal",
@@ -742,16 +782,21 @@
   ],
   "qualification/full_stack/test_elastic_memory.py": [
     "MemoryTest.test_bad_handshake_refuses_without_exposing_payload",
+    "MemoryTest.test_ca_hourly_requires_two_real_timer_intervals",
+    "MemoryTest.test_ca_launch_uses_controller_not_ceiling",
+    "MemoryTest.test_ca_reboot_requires_same_site_new_boot_and_no_recommission",
+    "MemoryTest.test_ca_restore_boot_uses_independent_copy_only",
+    "MemoryTest.test_ceiling_requires_confirmed_growth",
     "MemoryTest.test_deliberate_cut_accepts_only_disconnect_between_valid_samples",
-    "MemoryTest.test_elastic_admission_checks_disk_but_does_not_read_host_memory",
-    "MemoryTest.test_full_profile_keeps_ceiling_and_reserve",
+    "MemoryTest.test_elastic_scratch_space",
+    "MemoryTest.test_full_profile_growth",
     "MemoryTest.test_guest_witness_starts_before_volume_prepare",
     "MemoryTest.test_initial_pressure_or_unsolicited_data_cannot_be_armed_for_a_cut",
+    "MemoryTest.test_normal_stop_drains_one_outstanding_sample_and_reports_torn_reply",
     "MemoryTest.test_pending_region_needs_both_guest_and_qmp_confirmation",
     "MemoryTest.test_ready_is_not_complete_workload_evidence",
     "MemoryTest.test_replay_checks_each_sample_and_the_whole_growth_sequence",
-    "MemoryTest.test_reserve_and_ceiling_need_an_actual_low_memory_refusal",
-    "MemoryTest.test_scoring_cli_uses_eight_gib_and_existing_transport"
+    "MemoryTest.test_scoring_cli_validates_device_and_transport"
   ],
   "qualification/full_stack/test_element_return.py": [
     "ReturnFromBrowser.test_boot_failure_marks_the_last_startup_step_without_recommissioning",
@@ -761,11 +806,14 @@
     "ReturnFromBrowser.test_disposable_call_member_uses_one_private_first_device_handoff",
     "ReturnFromBrowser.test_failed_consent_never_reopens_or_replays_signin",
     "ReturnFromBrowser.test_foreign_labels_cannot_supply_app_state_or_leak_text",
+    "ReturnFromBrowser.test_invitation_requires_the_original_room_and_stable_unique_target",
     "ReturnFromBrowser.test_no_device_creation_after_uncertain_issuer_or_existing_state",
     "ReturnFromBrowser.test_one_received_reply_is_required_before_capture_without_sending_again",
     "ReturnFromBrowser.test_recovery_never_sends_back_to_the_activity_without_an_ime",
+    "ReturnFromBrowser.test_reply_progress_is_case_bound_and_cannot_supply_browser_evidence",
     "ReturnFromBrowser.test_returns_from_known_launcher_once_after_tab_approval",
     "ReturnFromBrowser.test_send_requires_a_stable_target_and_unique_draft_and_never_replays",
+    "ReturnFromBrowser.test_server_submission_requires_a_stable_control_on_the_original_host_form",
     "ReturnFromBrowser.test_swipe_only_the_original_proposal_once_and_require_the_native_quote",
     "ReturnFromBrowser.test_timeline_description_is_only_an_alias_for_its_own_contained_text"
   ],
@@ -790,16 +838,23 @@
   "qualification/full_stack/test_jellyfin_phone.py": [
     "ServerEntry.test_no_retry_and_only_fixed_error_codes_on_server_refusal",
     "ServerEntry.test_only_app_challenge_and_one_approval_even_on_error",
+    "ServerEntry.test_phone_folder_is_roster_bound_not_return_only",
     "ServerEntry.test_stable_one_shot_connect_and_no_fallback_on_uncertain_submission",
     "ServerEntry.test_wrong_or_unsettled_address_or_button_never_submits"
   ],
   "qualification/full_stack/test_livekit_phone.py": [
+    "CallAdmission.test_audio_projection_rejects_changed_sdk_and_excludes_camera_rpc",
     "CallAdmission.test_distinct_lobby_stages_and_bounded_shared_signin_mapping",
+    "CallAdmission.test_end_call_binds_one_action_and_its_descendant_not_a_sibling",
     "CallAdmission.test_foreign_ambiguous_disabled_or_unsettled_prompts_are_not_grants",
     "CallAdmission.test_separate_or_similarly_named_requester_is_not_element",
     "CallAdmission.test_single_tap_per_permission_even_if_the_previous_tree_is_still_visible",
     "CallAdmission.test_toolbar_and_active_group_card_require_exact_room_caller_and_geometry",
     "CallAdmission.test_uncertain_action_is_never_resubmitted"
+  ],
+  "qualification/full_stack/test_mastodon_return.py": [
+    "MastodonReturn.test_notification_denial_waits_for_the_bound_button",
+    "MastodonReturn.test_only_native_mastodon_handoff"
   ],
   "qualification/full_stack/test_owner_prelogin.py": [
     "OwnerPrelogin.test_no_retries_or_error_text",
@@ -808,7 +863,9 @@
   ],
   "qualification/full_stack/test_pair.py": [
     "PairTest.test_blocked_case_is_never_filled_by_a_scoped_result",
+    "PairTest.test_changed_pin_blocks_the_next_site_before_boot",
     "PairTest.test_failure_message_never_reaches_receipt",
+    "PairTest.test_late_failure_stops_series_without_pooling_or_replacement",
     "PairTest.test_lost_observer_wire_leaves_remaining_rows_not_run",
     "PairTest.test_observer_loss_stops_dispatch_and_preserves_undispatched_rows",
     "PairTest.test_one_site_per_pass_not_per_case",
@@ -823,10 +880,11 @@
     "NativeSSO.test_keyboard_back_only_once_and_only_when_shown",
     "NativeSSO.test_outsider_absence_needs_a_native_listing_and_refuses_either_private_library",
     "NativeSSO.test_reset_requires_two_separate_confirmations_and_never_retries",
-    "NativeSSO.test_resume_can_cross_missing_trees_without_another_launch_or_grant"
+    "NativeSSO.test_resume_can_cross_missing_trees_without_another_launch_or_grant",
+    "NativeSSO.test_revocation_requires_a_settled_preview_and_new_file_specific_denial"
   ],
   "qualification/full_stack/test_session.py": [
-    "AdmissionTests.test_requires_40_gib_available_and_keeps_disk_floor",
+    "AdmissionTests.test_site_scratch_boundary",
     "WireTests.test_board_diagnostic_refines_only_the_failed_setup_callback",
     "WireTests.test_board_diagnostic_rejects_duplicate_payload",
     "WireTests.test_board_diagnostic_rejects_unknown_payload",
@@ -937,14 +995,14 @@
     "TrialTest.test_clean_shutdown_must_precede_schema_receipt",
     "TrialTest.test_committed_ledger_survives_process_loss",
     "TrialTest.test_maintenance_receipt_requires_sealed_history_not_a_new_baseline",
-    "TrialTest.test_memory_wait_bounded_and_malformed_sample_not_retried",
-    "TrialTest.test_memory_wait_only_before_a_new_boot_and_rechecks_exclusivity",
     "TrialTest.test_no_torn_extra_or_cross_phase_receipt_before_fault_or_ack",
     "TrialTest.test_observer_is_read_only_return_not_setup",
     "TrialTest.test_only_after_framed_guest_start",
     "TrialTest.test_only_fixed_maintenance_progress_without_success",
     "TrialTest.test_original_shared_records_not_legacy_table_counts",
     "TrialTest.test_partial_schema_commit_requires_explicit_reversal",
+    "TrialTest.test_phase_checks_storage_before_creating_work",
+    "TrialTest.test_preflight_rechecks_exclusivity",
     "TrialTest.test_rehearsal_checks_the_actual_destination_not_a_different_mount",
     "TrialTest.test_return_requires_database_admission_before_original_records",
     "TrialTest.test_return_requires_ordered_role_and_original_device_witnesses",
@@ -966,11 +1024,174 @@
   "qualification/journey_core/test-mas.cjs": [
     "node:test"
   ],
+  "qualification/journey_core/test-pilot.cjs": [
+    "node:test"
+  ],
   "qualification/journey_core/test_android_device.py": [
+    "PrivateBoot.test_action_requires_one_enabled_control_in_its_own_package",
+    "PrivateBoot.test_aosp_target_before_trust_or_apk",
+    "PrivateBoot.test_certificate_picker_binds_settings_pin_and_document_before_input",
+    "PrivateBoot.test_chromium_first_run_accepts_only_native_terms_once_before_login",
+    "PrivateBoot.test_cold_clone_requires_all_site_authorities_in_settings",
     "PrivateBoot.test_marker_is_private_before_launcher_redirection",
     "PrivateBoot.test_nonregular_public_linked_or_oversized_marker_never_authorizes_adb",
     "PrivateBoot.test_only_publish_after_the_private_server_has_started",
     "PrivateBoot.test_only_ready_live_launcher_can_offer_its_own_namespace"
+  ],
+  "qualification/journey_core/test_assurance.py": [
+    "AssuranceTests.test_all_clients_match_qualification",
+    "AssuranceTests.test_compiled_projection_and_cli",
+    "AssuranceTests.test_direct_subset",
+    "AssuranceTests.test_quadlet_readiness",
+    "AssuranceTests.test_reviewed_coverage",
+    "AssuranceTests.test_search_profiles_never_substitute_for_each_other",
+    "AssuranceTests.test_unknown_or_ambiguous_inventory_is_refused",
+    "AssuranceTests.test_workplace_native_mapping_and_mixed_auth"
+  ],
+  "qualification/journey_core/test_cache_case.py": [
+    "Cache.test_absence_alone_is_not_success",
+    "Cache.test_installed_replacement_pins_boot_container_and_window",
+    "Cache.test_isolation",
+    "Cache.test_only_named_disruptive_request",
+    "Cache.test_restart_requires_second_credential_and_exact_contract",
+    "Cache.test_restore_requires_actual_records_and_cross_database_rejection",
+    "Cache.test_valkey_restart_requires_acl_fifo_and_durable_data"
+  ],
+  "qualification/journey_core/test_development.py": [
+    "Development.test_development_report_is_not_complete_or_passing",
+    "Development.test_edit_input_is_never_the_qemu_console",
+    "Development.test_edit_is_bound_to_public_file_digest_and_case",
+    "Development.test_no_mixed_authority_or_score",
+    "Development.test_private_input_is_bounded_ordered_and_never_replayed",
+    "Development.test_readonly_mount_digest_and_separate_development_transport",
+    "Development.test_related_uses_a_reviewed_selection_and_separate_launches",
+    "Development.test_resolve_reviewed_application_and_sibling_selections",
+    "Development.test_returning_session_spends_no_grant_after_expiry_or_uncertainty"
+  ],
+  "qualification/journey_core/test_draft_window.py": [
+    "DraftWindow.test_bounded_uid_only_retirement",
+    "DraftWindow.test_refuse_contamination_before_mutation",
+    "DraftWindow.test_save_uid_must_be_new_and_canonical"
+  ],
+  "qualification/journey_core/test_driver.py": [
+    "TestDriver.test_direct_isolate_has_no_default_route",
+    "TestDriver.test_direct_reader_checks_lease_and_descriptor_before_guest_or_disk",
+    "TestDriver.test_no_missing_or_reordered_pass",
+    "TestDriver.test_only_fixed_diagnostic_labels",
+    "TestDriver.test_parent_rejects_failed_worker",
+    "TestDriver.test_reader_refuses_competing_slot_or_unidentified_vm_before_image_open",
+    "TestDriver.test_rejected_worker_sends_one_bounded_failure_and_exits_nonzero"
+  ],
+  "qualification/journey_core/test_fresh.py": [
+    "FreshTests.test_all_phone_cases_reach_isolated_driver",
+    "FreshTests.test_android_media_bound_before_mount_and_released_on_error",
+    "FreshTests.test_android_template_is_stopped_private_and_cloned_before_app_input",
+    "FreshTests.test_bounded_workplace_diagnostics_preserve_incomplete_cycle",
+    "FreshTests.test_browser_profile_preserves_other_kernel_filters",
+    "FreshTests.test_browser_receipts_are_bound_to_the_actual_client_uid",
+    "FreshTests.test_ca_pair_requires_bound_ordered_events_and_clean_teardown",
+    "FreshTests.test_controlled_contracts_and_missing_permissions",
+    "FreshTests.test_dashboard_requires_original_commissioning_input",
+    "FreshTests.test_database_admission_never_replays_initial_conditions",
+    "FreshTests.test_delivery_never_replays_lost_write",
+    "FreshTests.test_disposable_workplace_subject",
+    "FreshTests.test_forgejo_requires_the_original_private_project_and_exact_comment_in_storage",
+    "FreshTests.test_gateway_boundaries_are_diagnostic_only",
+    "FreshTests.test_gateway_witness_requires_both_contracts_and_private_receipt",
+    "FreshTests.test_installed_element_original_links_and_encrypted_pair",
+    "FreshTests.test_integrated_missing_phone_never_counts_as_a_pass",
+    "FreshTests.test_issued_cold_lanes_are_not_created_again_under_search_authority",
+    "FreshTests.test_issuer_failure_requires_an_exact_private_label_and_never_changes_exit",
+    "FreshTests.test_lane_cannot_substitute_reads_or_repeat_writes",
+    "FreshTests.test_linked_peer_is_not_a_services_interface",
+    "FreshTests.test_livekit_room_receipt_rejects_mixed_or_excess_members",
+    "FreshTests.test_local_channel_requires_complete_protocol",
+    "FreshTests.test_mariadb_integrated_requires_explicit_cut_and_original_office",
+    "FreshTests.test_mariadb_restore_never_reseeds_returning_site",
+    "FreshTests.test_mas_phone_retirement_preserves_the_original_web_device",
+    "FreshTests.test_matrix_provider_requires_both_bound_subjects",
+    "FreshTests.test_native_group_descriptors_are_private_and_single_use",
+    "FreshTests.test_native_group_handoffs_preserve_order_owner_and_guest_witnesses",
+    "FreshTests.test_native_groups_require_original_graph_and_separate_search_authority",
+    "FreshTests.test_native_sibling_fixtures_reject_cross_application_grants_and_writes",
+    "FreshTests.test_native_socket_rejects_incomplete_or_duplicate_effects",
+    "FreshTests.test_openbao_custody_progress_and_recovery",
+    "FreshTests.test_openbao_functional_authorization",
+    "FreshTests.test_openbao_synthetic_custodians_only_submit_their_original_share",
+    "FreshTests.test_opensearch_cut_and_index_denial",
+    "FreshTests.test_pack_rejects_inherited_private_playwright_modes",
+    "FreshTests.test_paired_lanes_preserve_distinct_users_and_stop_on_lost_ack",
+    "FreshTests.test_private_cycle_requires_two_ordered_cuts_and_fresh_authority",
+    "FreshTests.test_private_sibling_requires_authority_and_original_shared_handoffs",
+    "FreshTests.test_reject_changed_driver_claim",
+    "FreshTests.test_restored_assignment_requires_original_read_before_new_grant",
+    "FreshTests.test_returning_browser_oci_scope_and_local_image",
+    "FreshTests.test_returning_matrix_restore_is_not_first_boot_authority",
+    "FreshTests.test_returning_probe_rejects_stale_grants_and_torn_publications",
+    "FreshTests.test_rss_proof_requires_disabled_deployed_image",
+    "FreshTests.test_scope_admission",
+    "FreshTests.test_search_budget_cannot_borrow_from_expiry_or_renewal",
+    "FreshTests.test_search_guest_counts_only_after_client_followup",
+    "FreshTests.test_sibling_direct_native_routes_precede_first_use",
+    "FreshTests.test_sibling_grant_rotation_and_write_targets_are_bound_to_previous_replies",
+    "FreshTests.test_sibling_issuer_cycle_needs_fresh_keys_cut_and_unexpired_withdrawal",
+    "FreshTests.test_sibling_lease_is_exclusive_bound_and_always_removed",
+    "FreshTests.test_sibling_matrix_binds_question_device_and_refreshed_access",
+    "FreshTests.test_sibling_matrix_cut_requires_shutdown_and_original_device",
+    "FreshTests.test_sibling_requires_pinned_transport_and_original_lane",
+    "FreshTests.test_sibling_search_requires_separate_authority_and_original_accounts",
+    "FreshTests.test_sibling_task_grant_only_reaches_one_bound_lane_once",
+    "FreshTests.test_staged_source_tree",
+    "FreshTests.test_synapse_needs_a_recovered_device_read",
+    "FreshTests.test_synthetic_edge_enforces_signed_crl_and_distinct_authority",
+    "FreshTests.test_task_client_and_postgres_must_agree_to_the_microsecond",
+    "FreshTests.test_timer_reboot_cli_still_requires_reviewed_media",
+    "FreshTests.test_transfer_custody_and_client",
+    "FreshTests.test_workplace_cycle_keeps_both_boot_witnesses",
+    "FreshTests.test_workplace_issuer_only_uses_selected_immutable_image"
+  ],
+  "qualification/journey_core/test_installed.py": [
+    "Returning.test_application_diagnostic_never_commits_or_exports_unknown_labels",
+    "Returning.test_assignment_grant_never_enrolls_or_changes_a_subject_or_task",
+    "Returning.test_board_exact_memberships_and_saved_move",
+    "Returning.test_complete_task_once_binds_circle_and_requires_database_witness",
+    "Returning.test_console_requires_distinct_exact_owner_authority",
+    "Returning.test_corpus_requires_commissioned_subjects_and_private_transport",
+    "Returning.test_dashboard_requires_the_same_resource_and_one_committed_change",
+    "Returning.test_decision_admission_needs_the_synthetic_guard_and_native_witness",
+    "Returning.test_decision_history_rotates_only_complete_attributed_pairs",
+    "Returning.test_decision_permit_consumption_cooldown_and_crash_fence",
+    "Returning.test_delivery_exact_mailbox_epoch_and_tag_without_fetch",
+    "Returning.test_desk_customer_binds_database_and_one_manual_creation",
+    "Returning.test_disposable_enrollment_custody",
+    "Returning.test_evidence_filter_drops_untrusted_output",
+    "Returning.test_files_bound_library_and_distinct_objects",
+    "Returning.test_finance_separate_administrations_and_exact_withdrawal",
+    "Returning.test_fixed_scope_roles_and_deadline",
+    "Returning.test_forgejo_collaboration_requires_all_subjects_and_bounded_repositories",
+    "Returning.test_forgejo_issue_read_needs_pinned_storage_accounts_and_real_denial",
+    "Returning.test_guard_finalization_needs_committed_result_and_independent_approval",
+    "Returning.test_guard_publication_preserves_fence_on_substitution_or_expiry",
+    "Returning.test_handbook_single_page_and_ordered_revision_actors",
+    "Returning.test_home_requires_distinct_nonadmins_and_exact_recorder_reset",
+    "Returning.test_hourly_observer_requires_both_original_completions_and_fresh_challenges",
+    "Returning.test_installed_inspection_uses_precommitted_issuer_and_new_receipt",
+    "Returning.test_issuer_identity_and_roles_are_not_inferred_from_login",
+    "Returning.test_kopia_operator_pin_cooldown_and_native_replacement",
+    "Returning.test_lane_certificate_is_bound_before_inspection",
+    "Returning.test_lane_inspection_stock_ssh_signs_certificate_but_rejects_bare_key",
+    "Returning.test_media_phone_server_devices_require_native_retirement",
+    "Returning.test_media_rejects_cross_library_links_and_unowned_sources",
+    "Returning.test_phone_diagnostic_is_silent_bounded_and_never_relaunches",
+    "Returning.test_read_client_commits_only_after_private_receipt",
+    "Returning.test_read_custody_rechecks_before_release_and_after_authentication",
+    "Returning.test_read_restoration_never_unfences_changed_grant_or_publication",
+    "Returning.test_read_window_and_approved_interrupted_finalization",
+    "Returning.test_social_requires_one_bound_reply_and_direct_media",
+    "Returning.test_terminal_requires_isolation_and_boot_bound_grant",
+    "Returning.test_timer_cut_single_use",
+    "Returning.test_uncertain_login_stays_fenced",
+    "Returning.test_worker_retention_requires_exact_completed_files"
   ],
   "qualification/journey_core/test_providers.py": [
     "ProviderContracts.test_dependency_closure_does_not_dispatch_parent_clients",
@@ -988,18 +1209,6 @@
     "RegistryTests.test_selected_graph_and_original_client_order",
     "RegistryTests.test_separate_preparation_and_idle_diagnostic",
     "RegistryTests.test_substitute_site_not_a_release_route"
-  ],
-  "qualification/journey_poc/test-pilot.cjs": [
-    "node:test"
-  ],
-  "qualification/journey_poc/test_driver.py": [
-    "TestDriver.test_direct_isolate_has_no_default_route",
-    "TestDriver.test_direct_reader_checks_lease_and_descriptor_before_guest_or_disk",
-    "TestDriver.test_no_missing_or_reordered_pass",
-    "TestDriver.test_only_fixed_diagnostic_labels",
-    "TestDriver.test_parent_rejects_failed_worker",
-    "TestDriver.test_reader_refuses_competing_slot_or_unidentified_vm_before_image_open",
-    "TestDriver.test_rejected_worker_sends_one_bounded_failure_and_exits_nonzero"
   ],
   "qualification/journeys/donetick/test-denial.cjs": [
     "node:test"
@@ -1035,6 +1244,9 @@
     "manual"
   ],
   "qualification/journeys/livekit/test-caller.cjs": [
+    "node:test"
+  ],
+  "qualification/journeys/livekit/test-peer.cjs": [
     "node:test"
   ],
   "qualification/journeys/mailserver/test_delivery.py": [
@@ -1277,6 +1489,9 @@
   "workplace/tests/test-completion.cjs": [
     "node:test"
   ],
+  "workplace/tests/test-issuer.cjs": [
+    "node:test"
+  ],
   "workplace/tests/test-lane-review.cjs": [
     "node:test"
   ],
@@ -1333,6 +1548,8 @@
     "Controls.test_joint_handoff_never_aliases_the_two_nonmembers",
     "Controls.test_no_combining_activity_windows",
     "Controls.test_private_ext4_seed",
+    "Controls.test_sibling_agent_only_projects_fixed_synthetic_owner_and_revokes",
+    "Controls.test_sibling_mfa_seed_has_no_member_certificates_or_guest_signer",
     "Controls.test_static_creation_is_external_to_ordinary_account_restore"
   ],
   "workplace/tests/test_home_observer.py": [
@@ -1362,7 +1579,8 @@
     "Egress.test_default_peer_only",
     "Egress.test_explicit_mail",
     "Egress.test_no_argument_or_firewall_injection",
-    "Egress.test_portable_allowlist"
+    "Egress.test_portable_allowlist",
+    "Egress.test_sibling_ssh_needs_private_interface_and_pinned_subjects"
   ],
   "workplace/tests/test_notebook.py": [
     "Notebook.test_ambiguous_execution_never_replayed",

@@ -42,6 +42,13 @@ def check_provider(app, fragment):
                 stateVolumes=volumes,checks=expected['checks'])
 
 
+def selected_fragments():
+    for ref in read(ROOT/'release/p0-canonical-full.json')['fragments']:
+        if not re.fullmatch(r'v[23]/[a-z][a-z0-9-]*/r[1-9][0-9]*',ref):
+            raise ValueError('noncanonical fragment')
+        yield ref,FRAGMENTS/ref/'fragment.yaml'
+
+
 @lru_cache(maxsize=1)
 def graph():
     # The optional Android RTC virtualenv has grpc, not the system PyYAML
@@ -60,11 +67,9 @@ def graph():
     if products.keys()-definitions.keys() != METADATA.keys():
         raise ValueError('unclassified graph provider')
     links, contracts = {}, {}
-    for ref in read(ROOT/'release/p0-canonical-full.json')['fragments']:
-        if not re.fullmatch(r'v[23]/[a-z][a-z0-9-]*/r[1-9][0-9]*',ref):
-            raise ValueError('noncanonical fragment')
+    for ref,path in selected_fragments():
         _, app, rev = ref.split('/')
-        raw = (FRAGMENTS/ref/'fragment.yaml').read_bytes()
+        raw = path.read_bytes()
         doc = yaml.safe_load(raw)
         if app in links or doc['product']!=app or str(doc['revision'])!=rev[1:]:
             raise ValueError('fragment identity mismatch: '+app)

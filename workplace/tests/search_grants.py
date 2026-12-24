@@ -28,14 +28,16 @@ def require(condition,phase='registration'):
 class LocalIssuer(http.client.HTTPSConnection):
     def connect(self):
         # The observer already forwards this address to the scoped HTTPS edge.
-        with socket.create_connection(('10.0.2.15',443),timeout=10) as channel:
+        target=getattr(self,'edge','10.0.2.15'),getattr(self,'forward',443)
+        with socket.create_connection(target,timeout=10) as channel:
             self.sock=self._context.wrap_socket(channel,server_hostname=HOST)
 
 
-def exchange(client,secret):
+def exchange(client,secret,*,local=False):
     context=ssl.create_default_context(cafile=str(SITE/'inputs/identity-ca.pem'))
     context.load_verify_locations(cafile=str(SITE/'volumes/caddy-data/caddy/pki/authorities/local/root.crt'))
     connection=LocalIssuer(HOST,context=context,timeout=10)
+    if local: connection.edge='127.0.0.1'
     try:
         fields=dict(client_id=client,client_secret=secret,grant_type='client_credentials',scope='profile email groups')
         connection.request('POST',REALM+'/protocol/openid-connect/token',urlencode(fields),
@@ -76,21 +78,29 @@ def issue(realm,request):
     return result
 
 
-def main():
+def commissioned():
     require(os.geteuid()==0)
     policy=(SITE/'commission.policy').read_bytes()
     require(policy.startswith(b'P0-COMMISSION-SEARCH1\n') or policy==(
         b'P0-COMMISSION-WORKPLACE1\nowner-login=labowner\nowner-email=labowner@p0.invalid\n'
         b'qbittorrent=not-accepted\nowner-mail=private-delivery\nworkplace=native-clients-v1\nDisposable browser test site.\n'))
     require((Path(os.environ['CREDENTIALS_DIRECTORY'])/'p0-commission-v1').read_bytes()==policy)
-    realm=json.loads((SITE/'inputs/identity-realm.json').read_bytes())
+    return json.loads((SITE/'inputs/identity-realm.json').read_bytes())
+
+
+def paired(link,realm,request):
+    for operation in (b'I',b'R'):
+        require(link.read(1)==operation)
+        receipt=json.dumps(issue(realm,request)).encode()+b'\n'
+        require(link.write(receipt)==len(receipt))
+
+
+def main():
+    realm=commissioned()
     if sys.argv[1:]==['--paired']:
         # Fixed sequence, no client IDs, secrets, or scope chosen on the wire.
         with open('/dev/virtio-ports/net.p0.search-grants','r+b',buffering=0) as link:
-            for operation in (b'I',b'R'):
-                require(link.read(1)==operation)
-                receipt=json.dumps(issue(realm,exchange)).encode()+b'\n'
-                require(link.write(receipt)==len(receipt))
+            paired(link,realm,exchange)
     else:
         require(len(sys.argv)==1)
         print(json.dumps(issue(realm,exchange)))

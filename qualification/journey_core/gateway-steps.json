@@ -1,0 +1,10 @@
+[
+  "fresh-launch", "fresh-operator", "fresh-read", "fresh-query-window", "fresh-reopen",
+  "fresh-outsider", "fresh-denial", "fresh-logout", "fresh-close",
+  "returning-launch", "returning-operator", "returning-read", "returning-query-window", "returning-reopen",
+  "returning-outsider", "returning-denial", "returning-logout", "returning-close", "receipt",
+  "fresh-query-editor", "fresh-query-request", "fresh-query-table",
+  "fresh-reopen-editor", "fresh-reopen-request", "fresh-reopen-table",
+  "returning-query-editor", "returning-query-request", "returning-query-table",
+  "returning-reopen-editor", "returning-reopen-request", "returning-reopen-table"
+]

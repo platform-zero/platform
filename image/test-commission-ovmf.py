@@ -147,6 +147,7 @@ def observe(args, root, output, disk, uuid, phase, policy=None, *, site_format='
         words += ('prometheus-history',)
         serial_project, allowance = partial(project, history=history), HISTORY_ALLOWANCE
     evidence = boot(output, root, disk, phase, marker, phase, observer=OBSERVER,
+                    os_phase={'commissioned':'install','reboot':'restart'}.get(phase),
                     memory_mib=args.memory_mib, cpus=args.cpus, boot_seconds=seconds + 120 + allowance,
                     shutdown_seconds=args.shutdown_seconds, observer_seconds=seconds + 90 + allowance,
                     independent=True, serial_project=serial_project, site_format=site_format, import_credentials=imports,
@@ -278,7 +279,7 @@ def main():
     parser.add_argument('--cpus', type=int, default=8)
     parser.add_argument('--memory-mib', type=int, default=32768)
     args = parser.parse_args()
-    if not (1 <= args.cpus <= 8 and 512 <= args.memory_mib <= 32768 and 1 <= args.seconds <= 86400
+    if not (1 <= args.cpus <= 8 and 0 < args.memory_mib <= 32768 and 1 <= args.seconds <= 86400
             and 1 <= args.shutdown_seconds <= 3600 and 1 <= args.expect_units <= 135):
         parser.error('out-of-range CPU, memory, time or unit count')
     if args.prometheus_history and (args.expect_units not in FULL_PROFILES or not args.reboot or not args.cold_restore

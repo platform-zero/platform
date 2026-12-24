@@ -67,7 +67,7 @@ internal object GuestHubRoster {
             config.split("'https://' + self.user.name + ':8444/'").size == 2 &&
             config.split("'https://' + self.user.name + ':8888'").size == 2)
         return files + (cfg to config.replace("def configure(c, settings):", "$append\n\ndef configure(c, settings):")
-            .replace(configure,"    configure_oidc(c, settings)")
+            .replace(configure,"    configure_oidc(c, settings, FixedContainerSpawner)")
             .replace(host, "'https://' + self.worker_hosts[self.user.name] + ':"))
     }
 

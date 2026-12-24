@@ -29,10 +29,20 @@ Prepare these tools on `PATH` separately (reference versions for the initial col
 
 - Ruff 0.17.7, ShellCheck 0.10.0, yamllint 1.38.0. Python and shell discovery includes extensionless launchers. The selected rules in `checks/static_analysis.py` focus on errors, not style. JSON rejects duplicate keys and nonstandard numeric constants.
 - ESLint 9.39.5 with Node 24, TypeScript 5.9.3 and PHP 8.4 (multi-file lint requires 8.3+). JS uses explicit rules without project plugins. TypeScript and PHP are syntax checks, not application type checking.
-- Go 1.25+ (`CHECK_GO` may select a local `go`), cached modules and Staticcheck 0.6.1. Vet and `SA*` run on both standalone SSO modules and four guest command/test pairs; DoneTick requires its separate upstream build.
+- Go 1.25+ (`CHECK_GO` may select a local `go`), cached modules and Staticcheck 0.6.1. Vet and `SA*` run on both standalone SSO modules and five guest command/test pairs; DoneTick requires its separate upstream build.
 - Java 21 and both cached Gradle builds: compile main and test Kotlin, rejecting warnings. No guest build or scoped extension fixture. Gitleaks 8.30.1 checks the source copy, not Git history.
 
 The gate checks source files, not all generated programs, app dependencies or secrets in deployed artifacts. It does not replace graph tests, bundle checks or runtime evidence.
+
+### CA migration: secret scanner review
+
+The 27 pre-existing generic-key findings reviewed during migration fall into these groups. These are source-level dispositions, not scanner exemptions or a passing gate:
+
+- 19 SHA-256 values: four Jellyfin assembly pins, two ERPNext sources, eight canonical r9/r10 template pins, two domain auth-plan pins, two derived inputs and the Valkey test fixture.
+- Two checks of the same disposable Wiki.js feature flag and one hexadecimal validation alphabet in the DoneTick patch.
+- Five non-credential identifiers: the worker media package name, a historical direct-host documentation reference, the Kopia test device label, the Valkey image reference and a fixed identity-provider UUID in the Seafile observer.
+
+Recheck the locations and classifications on every changed source tree. Do not hide findings by changing frozen package inputs, rewriting historical evidence or excluding paths. The raw redacted scan remains authoritative for gate status.
 
 ## Scope and evidence
 
@@ -60,7 +70,7 @@ export CHECK_WORKPLACE_SHA256="$workplace_build_sha256"
 ./check runtime --json
 ```
 
-Use the full SSO Services image and the Workplace image built with the base lane. The host needs KVM, x86-64 QEMU, OVMF, e2fsprogs and enough memory for one 6 GiB guest. The existing `age` and `age-keygen` test tools on `PATH` are included in the disposable payload for the synthetic recovery test. No live identity or account files are used.
+Use the full SSO Services image and the Workplace image built with the base lane. The host needs KVM, x86-64 QEMU, OVMF and e2fsprogs. The existing `age` and `age-keygen` test tools on `PATH` are included in the disposable payload for the synthetic recovery test. No live identity or account files are used.
 
 The runner boots each selected image once, read-only, without a NIC, with new firmware variables, a fresh scratch disk and a hash-checked read-only test payload. Services holds normal site preparation and resolves the PostgreSQL, Valkey and Firefly importer archives by installed unit image IDs. The PostgreSQL policy check uses the installed templates and units, not `CHECK_FULL`. Database test drivers use the guest's Python; the database binaries and PHP come from the selected archives. Workplace uses its own base OCI for Matrix, Olm, media and organizer checks. Containers are unprivileged, networkless and disposable. Nothing is installed in shipping images.
 

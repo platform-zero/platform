@@ -35,15 +35,54 @@ async function visibleMatrix(page,metric,values,requiredText,{latest}={}){
   const visible=(await cells.nth(1).innerText()).split('\n').map(s=>s.trim()).filter(Boolean);
   assert.deepEqual(visible,values.map(([t,v])=>`${v} @ ${t}`));
 }
-async function readWindow(page,origin,end,expected){
-  const expr=expression(end);
-  await page.getByRole('tab',{name:'Table',exact:true}).click();
-  await page.locator('.cm-content[contenteditable=true]').fill(expr);
-  const resp=page.waitForResponse(r=>new URL(r.url()).origin===origin&&new URL(r.url()).pathname==='/api/v1/query');
-  await page.getByRole('button',{name:'Execute',exact:true}).click();
-  const r=await matrix(await resp);assert.deepEqual(r.metric,labels);
-  for(const [t,v] of r.values)assert(t>end-60&&t<=end&&Number.isFinite(+v)&&+v>=0);
-  await visibleMatrix(page,name,r.values,[name,'prometheus:9090','job','instance']);
-  if(expected!==undefined)assert.deepEqual(r.values,expected);return r.values;
+function matches(request,origin,expr){
+  const url=new URL(request.url());
+  if(url.origin!==origin||url.pathname!=='/api/v1/query'||request.redirectedFrom())return false;
+  if(request.method()==='GET')return queryAllowed(url.searchParams,expr);
+  if(request.method()!=='POST'||url.search)return false;
+  return queryAllowed(new URLSearchParams(request.postData()),expr);
 }
-module.exports={expression,labels,readWindow,matrix,visibleMatrix,queryAllowed};
+function samples(result,end){
+  assert.deepEqual(result.metric,labels);
+  let previous=end-60;
+  for(const pair of result.values){
+    assert(Array.isArray(pair)&&pair.length===2);
+    const [timestamp,value]=pair;
+    assert(Number.isFinite(timestamp)&&timestamp>previous&&timestamp<=end);
+    assert(typeof value==='string'&&value.trim()&&Number.isFinite(Number(value))&&Number(value)>=0);
+    previous=timestamp;
+  }
+  return result.values;
+}
+async function readWindow(page,origin,end,expected,mark=()=>{}){
+  const expr=expression(end);
+  mark('editor');
+  const table=page.getByRole('tab',{name:'Table',exact:true});
+  await table.click();
+  const editor=page.locator('.cm-content[contenteditable=true]');
+  await editor.click();
+  await editor.press('Control+a');
+  await page.keyboard.insertText(expr);
+  assert.equal((await editor.innerText()).trim(),expr);
+
+  // Bind to the request initiated in this page, not the next response on
+  // the same endpoint (including any earlier query restored by the UI).
+  mark('request');
+  const [request]=await Promise.all([
+    page.waitForRequest(r=>matches(r,origin,expr)),
+    page.getByRole('button',{name:'Execute',exact:true}).click(),
+  ]);
+  const values=samples(await matrix(await request.response()),end);
+  if(expected!==undefined)assert.deepEqual(values,expected);
+  mark('table');
+  const row=page.getByRole('row').filter({hasText:name});
+  await row.waitFor({state:'visible'});
+  const cells=row.getByRole('cell');
+  const series=(await cells.nth(0).innerText()).replace(/\s+/g,'');
+  assert([`${name}{instance="${labels.instance}",job="${labels.job}"}`,
+          `${name}{job="${labels.job}",instance="${labels.instance}"}`].includes(series));
+  const displayed=(await cells.nth(1).innerText()).split('\n').map(s=>s.trim()).filter(Boolean);
+  assert.deepEqual(displayed,values.map(([t,v])=>`${v} @ ${t}`));
+  return values;
+}
+module.exports={expression,labels,readWindow,matrix,visibleMatrix,queryAllowed,matches,samples};

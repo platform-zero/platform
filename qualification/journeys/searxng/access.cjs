@@ -3,11 +3,11 @@ const assert=require('node:assert/strict');
 const {credential,issuerStep,origin:route,issuer,gateway}=require('../../journey_core/browser.cjs');
 const origin=route('websearch');
 
-async function session(browser,role,viewport){
+async function session(browser,role,viewport,enrollment={}){
   assert(['reader','outsider'].includes(role));
   const ctx=await browser.newContext({acceptDownloads:false,serviceWorkers:'block',viewport});
   const page=await ctx.newPage();page.setDefaultTimeout(15000);
-  const who=credential(role,'issuer'), enrollment={}; let returned,callback,visitedIssuer=false;
+  const who=credential(role,'issuer'); let returned,callback,visitedIssuer=false;
   page.on('response',r=>{
     if(!r.request().isNavigationRequest())return;
     const u=new URL(r.url());

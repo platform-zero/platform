@@ -24,7 +24,9 @@ def main():
         # The integrated run executes the seven PLANKA probes after search,
         # including the final membership denial. Do not spend SSH slots on them.
         paired_budget={'board-test':7,'search-test':5} if native_budget else {}
-        for _ in range(34+native_budget+sum(paired_budget.values())):
+        reader=Path(__file__).with_name('wp-device-reader')
+        recovery=reader.is_file()
+        for _ in range(34+native_budget+sum(paired_budget.values())+int(recovery)):
             while b'\n' not in data:
                 chunk=channel.read(4096)
                 if not chunk or len(data)+len(chunk)>65536:
@@ -35,6 +37,16 @@ def main():
             if op=='observe-clock' and not args and clocks<8:
                 clocks+=1
                 channel.write(json.dumps(int(time.time())).encode()+b'\n')
+                continue
+            if op=='device-read' and recovery:
+                import runpy
+                recovery=False
+                if args['name']!='research': return
+                run,cid=runpy.run_path(str(reader.with_name('wp-board-probe')))['target'](args)
+                result=run(['exec','-i',cid,'python3','-IB','-c',reader.read_text()],json.dumps(args['payload']).encode())
+                expected=args['payload']['expected']['digest'].encode()+b'\n'
+                ok=result.returncode==0 and result.stdout==expected
+                channel.write(json.dumps({'verified':ok}).encode()+b'\n')
                 continue
             if op=='native-test' and native_budget:
                 import runpy
@@ -68,7 +80,7 @@ def main():
                     response={'failure':type(exc).__name__,'line':traceback.extract_tb(exc.__traceback__)[-1].lineno}
                 channel.write(json.dumps(response).encode()+b'\n')
                 continue
-            if op in ('board-test','search-test') and Path(__file__).with_name('wp-board-probe').is_file():
+            if op in ('board-test','search-test') and not reader.exists() and Path(__file__).with_name('wp-board-probe').is_file():
                 import runpy
                 try:
                     execute=runpy.run_path(str(Path(__file__).with_name('wp-board-probe')))['execute']

@@ -17,7 +17,7 @@ A routine backup requires:
 
 - An exact compiled ownership-bound clean installation with successful staging, or a private Kopia recovery with fully validated import history/markers; all members must be running/unfenced.
 - No permanent isolation intent, uncertain Kopia submission, reused capture namespace, or unfinished/failed previous routine backup.
-- Existing headroom floors: **16,384 MiB RAM / 10,240 MiB disk**. Capture allows for the bounded staging copies and a 1,024 MiB worker; resume rechecks the full generation reservation plus protected headroom.
+- Disk headroom: **10,240 MiB**. Capture allows for the bounded staging copies and a 1,024 MiB worker; resume rechecks the full generation reservation plus protected headroom.
 - Complete initializer ledgers; backup never finishes or replays bootstrap work. Resume must not recreate missing runtime resources.
 
 [Private recovered-source continuation](recovered-source-backup.md) now supports the restricted Kopia recovery path without relabelling its `restore-import` origin or missing site ownership. It passed scheduled backup on an intermediate artifact; the next native chained restore encountered object-lock exhaustion and remains failed/fenced. The final controller adds lock-capacity admission, with native refusal-only evidence. Public promotion, standalone control-plane recovery and a complete final-artifact native continuation chain remain unfinished.

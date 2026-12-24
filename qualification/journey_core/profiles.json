@@ -13,6 +13,10 @@
   "integrated-domain": {
     "auth": "sso", "scope": "integrated", "transport": "domain", "readers": {}
   },
+  "installed-direct": {
+    "auth": "direct", "scope": "installed", "transport": "private",
+    "readers": {"donetick.read-assignment": "private"}
+  },
   "live-repeat": {
     "auth": "existing-session", "scope": "disabled", "transport": "ordinary",
     "readers": {"donetick.read-assignment": "public", "prometheus.read-window": "private"}

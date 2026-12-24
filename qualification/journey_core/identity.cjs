@@ -35,14 +35,36 @@ function credential(role,kind){
   if(!m)throw Error('Invalid VM credential');
   return {user:m[1],password:m[2]};
 }
-function totp(secret){
+function totp(secret,now=Date.now()){
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   const chars=secret.toUpperCase().replace(/\s/g,'');assert(/^[A-Z2-7]+$/.test(chars));
   const bits=[...chars].map(c=>alphabet.indexOf(c).toString(2).padStart(5,'0')).join('');
   const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));
-  const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));
+  const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(Math.floor(now/30000)));
   const digest=createHmac('sha256',key).update(counter).digest(),offset=digest.at(-1)&15;
   return String((digest.readUInt32BE(offset)&0x7fffffff)%1e6).padStart(6,'0');
+}
+// Wait before filling, never retry a submitted form. A slow browser can
+// consume the rest of a slot between fill and click; fail closed then.
+async function fillOtp(page,selector,state,{clock=Date.now,sleep=pause}={}){
+  const start=clock();let previous=start;
+  for(;;){
+    const now=clock();
+    assert(now>=previous&&now-start<35000,'unsafe OTP clock');
+    previous=now;
+    const until=now+30000-now%30000;
+    const code=totp(state.secret,now);
+    if(until-now>6000&&code!==state.lastCode){
+      assert.equal(new URL(page.url()).origin,issuer);
+      state.lastCode=code;
+      await page.locator(selector).fill(code);
+      const filled=clock();
+      assert(filled>=now&&filled<until-2000,'OTP window closed');
+      assert.equal(new URL(page.url()).origin,issuer);
+      return;
+    }
+    await sleep(Math.min(until-now+25,1000));
+  }
 }
 function controls(page,androidDom){
   assert.equal(new URL(page.url()).origin,issuer);
@@ -52,7 +74,16 @@ function controls(page,androidDom){
     try{await ctl.evaluate(el=>el.click());}
     catch(e){if(!String(e).includes('Execution context was destroyed'))throw e;}
   };
-  const submit=()=>click(page.locator('form').filter({has:page.locator('input:visible')}).locator('button[type=submit],input[type=submit]').first());
+  const submit=async()=>{
+    const button=page.locator('form').filter({has:page.locator('input:visible')}).locator('button[type=submit],input[type=submit]').first();
+    if(androidDom)return click(button);
+    // A click can resolve while the previous form is still visible. Do not
+    // dispatch another issuer step until the original main frame commits.
+    // This is a sequencing fence, not proof of authentication.
+    const frame=page.mainFrame();
+    assert.equal(new URL(page.url()).origin,issuer);
+    await Promise.all([page.waitForEvent('framenavigated',f=>f===frame),click(button)]);
+  };
   return {visible,click,submit};
 }
 async function credentialsStep(page,user,password,state,{visible,submit}){
@@ -71,10 +102,8 @@ async function credentialsStep(page,user,password,state,{visible,submit}){
       if(state.otpSubmitted)throw Error('returning OTP already submitted');
       state.otpSubmitted=true;
     }
-    let code=totp(state.secret);
-    while(state.lastCode===code){await pause(250);code=totp(state.secret);}
-    state.lastCode=code;
-    await page.locator('input[name=otp]').fill(code);await submit();
+    await fillOtp(page,'input[name=otp]',state);
+    await submit();
   }else return false;
   return true;
 }
@@ -88,7 +117,21 @@ async function returningStep(page,user,state,{androidDom=false}={}){
     throw Error('unexpected first use');
   await credentialsStep(page,user,state.password,state,ctl);
 }
-async function issuerStep(page,role,id,enrolled,app,{androidDom=false}={}){
+async function issuerStep(page,role,id,enrolled,app,options={}){
+  try{return await advance(page,role,id,enrolled,app,options);}
+  catch(error){
+    // Return only a fixed failure category. No browser exception, selector,
+    // URL, action token or credential may leave this client.
+    if(process.env.PW_FULL_FAILURE_STEP&&process.env.PW_SITE){
+      const action=[...(attempts.get(page)??[])].at(-1)??'entry';
+      const reason=error.name==='TimeoutError'?'timeout':error.message==='issuer action already submitted'?'duplicate':
+        ['OTP window closed','unsafe OTP clock'].includes(error.message)?'clock':'error';
+      try{fs.writeFileSync(path.join(process.env.PW_SITE,'issuer-failure'),`${action} ${reason}\n`,{mode:0o600,flag:'wx'});}catch{}
+    }
+    throw error;
+  }
+}
+async function advance(page,role,id,enrolled,app,{androidDom=false}={}){
   if(returningOwners.has(id)){
     assert(role==='owner'&&!androidDom&&['home','jellyfin','social'].some(host=>app===`https://${host}.p0.home.arpa`));
     const state=returningOwners.get(id);
@@ -106,9 +149,9 @@ async function issuerStep(page,role,id,enrolled,app,{androidDom=false}={}){
     await click(page.locator('#mode-manual'));
   }else if(await visible('#kc-totp-secret-key')){
     claim(page,'enroll');
-    enrolled.secret=await page.locator('#kc-totp-secret-key').innerText();enrolled.lastCode=totp(enrolled.secret);
-    await page.locator('#totp').fill(enrolled.lastCode);
+    enrolled.secret=await page.locator('#kc-totp-secret-key').innerText();
     if(await visible('#userLabel'))await page.locator('#userLabel').fill('Disposable Chromium');
+    await fillOtp(page,'#totp',enrolled);
     await submit();
   }else if(await page.getByText(/verify your email|email verification/i).first().isVisible()){
     claim(page,'verify');

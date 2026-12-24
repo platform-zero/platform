@@ -4,7 +4,7 @@ Run this journey against a **disposable** Debian VM built from [`p0-qual-seafile
 
 ## Run
 
-Use a trusted Linux build/test host with Java 21, the [VM build tools and inputs](../../../image/README.md#build), QEMU/KVM, OVMF, `mke2fs`, Python 3, Node 20+, npm, `/usr/bin/chromium` and NSS `certutil`. Run as a non-root KVM user. Allow 16 GiB guest RAM and room for the read-only image plus a 48 GiB sparse site disk. Use a private working directory; do not point this at a production image, browser profile or site disk.
+Use a trusted Linux build/test host with Java 21, the [VM build tools and inputs](../../../image/README.md#build), QEMU/KVM, OVMF, `mke2fs`, Python 3, Node 20+, npm, `/usr/bin/chromium` and NSS `certutil`. Run as a non-root KVM user. Allow room for the read-only image plus a 48 GiB sparse site disk. Use a private working directory; do not point this at a production image, browser profile or site disk.
 
 From the repository root:
 
@@ -14,7 +14,7 @@ export PATH="$JAVA_HOME/bin:/usr/sbin:$PATH"   # JAVA_HOME points to Java 21
 mkdir -m 700 "$work"                         # new, on a disk with space
 image/build-profile.sh image release/p0-qual-seafile.json "$oci_dir" \
   "$work/release" "$debian_base_tar" "$epoch"
-npm ci --prefix qualification/journeys/seafile --ignore-scripts --no-audit --no-fund
+npm ci --prefix qualification --ignore-scripts --no-audit --no-fund
 python3 qualification/journeys/seafile/vm.py "$work/release/p0-debian13.qcow2" "$work"
 ```
 

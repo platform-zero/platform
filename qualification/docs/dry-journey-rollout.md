@@ -2,7 +2,7 @@
 
 **Decision:** migrate behind the existing entry points, preserving assertions rather than replaying every old and new client. A suite selects behaviors; a profile supplies the environment and permissions. Do not build five versions of a test or make every behavior run everywhere. See the [implemented registry and focused checks](../journey_core/README.md). This is not authorization to execute against a durable site.
 
-**Starting point.** The [Web pilot](../journey_poc/README.md) demonstrated two reads of the same task and historical metric window after one setup on a disposable SSO site, plus the same task read on a separate direct site. It used new browser contexts with existing session state. It did not prove a fresh returning login, Android, off-LAN access or qualification. The [client audit](dry-journey-audit.md) and [native audit](dry-journey-audit-native.md) give the per-case changes and exclusions.
+**Starting point.** The [Web pilot](../journey_core/repeat.md) demonstrated two reads of the same task and historical metric window after one setup on a disposable SSO site, plus the same task read on a separate direct site. It used new browser contexts with existing session state. It did not prove a fresh returning login, Android, off-LAN access or qualification. The [client audit](dry-journey-audit.md) and [native audit](dry-journey-audit-native.md) give the per-case changes and exclusions.
 
 ## 0. Make the pilot reusable before adding apps
 
@@ -54,5 +54,5 @@ This accounts for all 36 selected graph products. Keep the 57 historical native 
 
 ## Deferred: release and live execution
 
-- **Release:** after migration freeze runner, definitions, profiles and final operator-capable image pin. Run the existing ordered T4 gate serially: **32/32 on each of two distinct fresh, cleanly stopped sites**, one pin and one attempt, with exact temporary lease cleanup and no pooling. Preserve the SSD space and elastic memory gates. Keep native direct, qualification, approval and off-LAN verification separate.
+- **Release:** after migration freeze runner, definitions, profiles and final operator-capable image pin. Run the existing ordered T4 gate serially: **32/32 on each of two distinct fresh, cleanly stopped sites**, one pin and one attempt, with exact temporary lease cleanup and no pooling. Preserve the SSD space checks and runtime resizing. Keep native direct, qualification, approval and off-LAN verification separate.
 - **Live repeat (T5):** build an attach-only adapter without VM control, DNS writes, fixture creation, privileged observer access or first-use credentials. Deny by default. Dry-run the allowed network, principal, resource, rate/time limits and stop switch; test on an isolated long-lived stand-in first. Start with a Wiki revision, Files digest and private Prometheus sample **only after explicit approval**. Real off-LAN proof requires a separate ordinary client on an approved external network. Keep T5 results independent of release rows.

@@ -159,7 +159,10 @@ async function inspectFile(page,room,id,filename,expected){
     if(!event.isEncrypted()||url||msgtype!=='m.file'||file.v!=='v2'||!file.url.startsWith('mxc://'+hs+'/'))throw Error('invalid encrypted file');
     const media=file.url.slice(('mxc://'+hs+'/').length);
     if(!/^[A-Za-z0-9_-]+$/.test(media))throw Error('bad media');
-    const response=await fetch(`https://${hs}/_matrix/client/v1/media/download/${hs}/${media}`,{
+    const endpoint=`https://${hs}/_matrix/client/v1/media/download/${hs}/${media}`;
+    const anonymous=await fetch(endpoint,{redirect:'error',credentials:'omit',cache:'no-store'});
+    if(anonymous.status!==401||(await anonymous.json()).errcode!=='M_MISSING_TOKEN')throw Error('missing media denial');
+    const response=await fetch(endpoint,{cache:'no-store',
       redirect:'error',credentials:'omit',headers:{Authorization:'Bearer '+c.getAccessToken()}});
     if(!response.ok)throw Error('download refused');
     const raw=await response.arrayBuffer();
@@ -217,7 +220,20 @@ async function main(){
     const issued=performance.now();
     const next=await request(grant.meta.token_endpoint,{client_id:grant.client_id,grant_type:'refresh_token',refresh_token:grant.refresh},true);
     assert(next.access_token&&next.access_token!==grant.token);
-    assert((await native({...grant,token:next.access_token},'restore',{room,event,expected,peer})).restored);
+    const fields={room,event,expected,peer};
+    if(process.env.P0_MATRIX_RECOVERY==='1'){
+      fields.cipher=await alice.evaluate(async({room,event,hs})=>{
+        const client=window.mxMatrixClientPeg.get();
+        const url=`https://${hs}/_matrix/client/v3/rooms/${encodeURIComponent(room)}/event/${encodeURIComponent(event)}`;
+        const response=await fetch(url,{cache:'no-store',credentials:'omit',redirect:'error',
+          headers:{Authorization:'Bearer '+client.getAccessToken()}});
+        if(!response.ok)throw Error('missing encrypted event');
+        const row=await response.json();
+        if(row.event_id!==event||row.room_id!==room||row.type!=='m.room.encrypted')throw Error('wrong event');
+        return {sender:row.sender,room_id:room,type:row.type,content:row.content};
+      },{room,event,hs});
+    }
+    assert((await native({...grant,token:next.access_token},'restore',fields)).restored);
     mark('independent exclusion');
     const visitor=await login(b,'nonmember',{observe:p=>p.setDefaultTimeout(45000)});assert.equal(await denied(visitor,room,[text,expected]),403);
     mark('revoke access');

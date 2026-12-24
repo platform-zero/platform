@@ -1,0 +1,29 @@
+import sys,pathlib,runpy
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+from common import *
+name,permit=sys.argv[1:];assert permit=='--matrix-device-restore='+name
+helper=A/'devloop/siblings.py';assert digest(helper)=='7f6bfd203e6ff992348323135432c2c8b01e7b47027fd2dc9eb2a7626c0d8c17'
+run,nonce=start(name,'sibling');admit(pool,elastic=True);assert shutil.disk_usage(pool).free>270<<30
+from pathlib import Path
+import devsite,fork28
+from devsite import disk,identity,validate,BASELINE,view,claims_of
+from ovmf_test import boot,FIRMWARE
+from volume import BASE,SITE
+W=make_os(run);osfile=W/'os-disk/system.qcow2'
+# Only redirect the private working volume; the original baseline, identity,
+# commissioning policy, inactivity and capacity checks remain mandatory.
+(W/'policy').open('xb').write(policy.read_bytes());devsite.W=fork28.W=W;devsite.inactive()
+target=W/(name+'-site.qcow2');assert not os.path.lexists(target);check('qemu-img','create','-q','-f','qcow2','-F','raw','-b',disk,target);target.chmod(0o600)
+with view(target) as fs:assert claims_of(fs)==BASELINE
+state=dict(source=identity(disk),primary=identity(SITE),fork=identity(target),overlaySha256=digest(target),claims=BASELINE);dump(run/'baseline',state)
+batch=B;gen='65';seen=[]
+body=helper.read_text();body='if True:\n'+body[body.index(" runpy.run_path('image/test-assurance-ovmf.py');sib="):]
+assert body.count("     assert result=='P0-SIBLING passed'")==1
+body=body.replace("     assert result=='P0-SIBLING passed'","     dump(run/'shutdown',nonce)\n     assert result=='P0-SIBLING passed'")
+try:exec(compile(body,'regression-sibling','exec'))
+finally:
+ dump(run/'observed',seen);verify_os(W);(run/'stopped').open('x').write(digest(osfile));assert digest(base)==prior
+ with view(target) as fs:claims=claims_of(fs)
+ dump(run/'claims',claims)
+assert claims==sorted(BASELINE+['returning-matrix-restore.verified']) and seen==['P0-RESTORE parked','P0-SIBLING passed']
+dump(run/'complete',dict(run=nonce,passed=lanes['sibling'],observations=digest(run/'observed')));print('2 integrated sibling providers verified')

@@ -3,10 +3,13 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
-const {rootShares,soleReadOnlyShare}=require('../journeys/seafile/share-readback.cjs');
+const {rootShares,soleReadOnlyShare,soleEditorShare}=require('../journeys/seafile/share-readback.cjs');
 const {exportPath,readDraftExport,draftUID}=require('../journeys/sogo/draft-export.cjs');
 
 async function main(){
+  const {resourcePath}=require('../journeys/grafana/readback.cjs');
+  assert.equal(resourcePath('scrapes-0123456789ab'),'/apis/dashboard.grafana.app/v1beta1/namespaces/default/dashboards/scrapes-0123456789ab');
+  assert.throws(()=>resourcePath('../other'));
   const files='https://files.p0.home.arpa';
   const id='8902a600-ef48-4fd8-9097-dcc26d6c0534';
   const library=files+'/library/'+id+'/Private%20notes/';
@@ -21,8 +24,21 @@ async function main(){
   assert(!matches(response(endpoint.replace(id,'5'+id.slice(1))+'?p=%2F&share_type=user')));
   assert(!matches(response(endpoint.replace('files.p0','auth.p0')+'?p=%2F&share_type=user')));
   const user={name:'filesreader@p0.home.arpa',nickname:'Read-only reviewer'};
+  const removal=endpoint+'?p=%2F&share_type=user&username='+encodeURIComponent(user.name);
+  assert(matches(response(removal,'DELETE'),user.name));
+  assert(!matches(response(removal,'DELETE')));
+  assert(!matches(response(removal,'DELETE'),'wrong'));
+  for(const url of [removal+'&username=wrong',removal.replace('user&','group&'),removal.replace('%2F','%2Fchild'),
+                    removal.replace(id,'5'+id.slice(1)),removal.replace('files.p0','auth.p0')]){
+    assert(!matches(response(url,'DELETE'),user.name));
+  }
   const row={user_info:user,permission:'r',share_type:'user',is_admin:false};
   assert.equal(soleReadOnlyShare([row],user.name),user.nickname);
+  const editor={...row,permission:'rw'};
+  assert.equal(soleEditorShare([editor],user.name),user.nickname);
+  for(const bad of [[],[row],[editor,editor],[{...editor,is_admin:true}],[{...editor,share_type:'group'}]])
+    assert.throws(()=>soleEditorShare(bad,user.name));
+  assert.throws(()=>soleEditorShare([editor],'other@p0.home.arpa'));
   for(const bad of [[],[row,row],[{...row,permission:'rw'}],[{...row,user_info:{...user,name:'phone'+user.name}}]]) {
     assert.throws(()=>soleReadOnlyShare(bad,user.name));
   }

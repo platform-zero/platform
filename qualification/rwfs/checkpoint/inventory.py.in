@@ -1,0 +1,292 @@
+from pathlib import Path
+import collections,json,sys,runpy
+base=Path(__file__).resolve().parent
+runpy.run_path('image/test-assurance-ovmf.py')
+import assurance,fresh,commission_reads
+bundle=Path(sys.argv[1])/'build104/full/bundle'
+rows=assurance.projection(bundle)['functional']
+ids={r['id'] for r in rows};assert len(ids)==len(rows)==43
+baseline=json.loads((base/'baseline.json').read_bytes())
+assert all(set(v)==ids for v in baseline.values())
+profiles={'provider.caddy':'controlled-reload','provider.postgres':'cold-restore','provider.mariadb':'cold-restore',
+ 'provider.opensearch':'cold-restore','provider.openbao':'synthetic-threshold-cold-restore','provider.synapse':'sibling-recovery',
+ 'provider.matrix-authentication-service':'sibling-device','provider.keycloak-auth-gateway':'shared-witness',
+ 'kopia.verify-repository':'manual-armed','qbittorrent.manage-tags':'terminal-isolated','crowdsec.decide-address':'controlled-guard',
+ **dict.fromkeys(fresh.RESTARTS,'controlled-restart')}
+observed={}
+for d in sorted(base.glob('patch[0-9]*')):
+ if not d.is_dir():continue
+ if not (d/'run.rc').is_file() or (d/'run.rc').read_text()!='0\n':continue
+ if not (d/'observations.json').exists():
+  assert d.name in ('patch4','patch5') and not (d/'work').exists();continue
+ assert 'DEV43 finished' in (d/'events').read_text()
+ phases=json.loads((d/'observations.json').read_bytes());assert all(set(v)==ids for v in phases.values())
+ for phase,statuses in phases.items():observed[d.name+':'+phase]=statuses
+def completed(d,report):
+ if (d/'rc').read_bytes()!=b'0\n' or not (d/'complete').is_file():return False
+ log=(d.parent/(d.name+'.log')).read_text().splitlines()
+ assert log.count('RW43 done')==log.count('development shutdown verified')==1
+ assert log.index('RW43 done')<log.index('development shutdown verified')
+ assert not any('failed at line' in line or 'RW43 done failure' in line for line in log)
+ request=(d/'request').read_text().strip() if (d/'request').exists() else None
+ rss='provider.mastodon-rss-publisher';checks=report['checks'];phases=report['seen']
+ if request is None:
+  assert d.name=='warm1' and checks.get('previous')=='ok'
+  expected={'initial':set(),'rss1':{rss},'rss2':{rss}}
+ elif request in fresh.RESTARTS:
+  assert checks.get('nondispatch')=='ok'
+  expected={'initial':set(),'controlled':{request},'post':set()}
+ elif request in ('installed-android-media','installed-android-template'):
+  assert all(checks.get(label)=='ok' for label in ('nested-kvm','media-pins','media-unmounted'))
+  if request=='installed-android-template':
+   assert all(checks.get(label)=='ok' for label in ('networkless-setup','stopped-master','clone-retirement','master-removed'))
+  if d.name=='warm12':
+   assert sum(status=='unused' for status in checks.values())==19 and checks['rtc-ready']=='refused'
+  fenced={'grafana.save-dashboard','jellyfin.play-resume','jupyter-notebook.execute-notebook','sogo.save-draft','qbittorrent.manage-tags'}
+  if int(d.name[4:])>=15:
+   fenced.add('homeassistant.phone-trigger')
+   if d.name=='warm15':assert checks.get('pairing-interrupted')==checks.get('no-grants')=='ok'
+  if d.name=='warm25':
+   fenced.remove('qbittorrent.manage-tags');fenced.add('forgejo.collaborate')
+   assert checks['quiet-provision']==checks['chore-history']=='ok'
+  assert {k for k,v in phases['media'].items() if v=='unknown'}==fenced
+  assert set(phases['media'].values())=={'unknown','blocked'}
+  expected={'media':set()}
+ elif request==rss:
+  assert checks.get('scheduled')=='ok'
+  expected={'scheduled':{rss}}
+ else:
+  assert checks.get('commission')=='ok'
+  targets=set(commission_reads.BATCHES[request]);expected={'one':targets,'two':targets}
+  if (d/'baseline.json').exists():
+   assert targets=={{'manual-guard':'crowdsec.decide-address','manual-call':'livekit.peer-call','manual-call-phone':'livekit.phone-call','manual-chat-phone':'element.phone-reply','manual-chat':'element.encrypted-reply','manual-media-phone':'jellyfin.phone-play','manual-social-phone':'mastodon.phone-mention','manual-files-phone':'seafile.phone-transfer'}[request]}
+   assert (d/'stopped.rc').read_bytes()==b'0\n' and (d/'stopped.sha').is_file()
+   assert (d/'launcher').read_bytes()==(d.parent/(d.name+'-app.py')).read_bytes()
+   extra=('media-unmounted','phone-receipt') if request.endswith('-phone') else (request.split('-')[1]+'-history',)
+   if request.startswith('manual-call'):assert checks['rtc']=='ok'
+   if request=='manual-guard':assert checks['guard-armed']=='ok' and 'guard-unarmed' not in checks
+   assert all(checks.get(k)=='ok' for k in ('isolated-baseline','permissions','attempt','authority',*extra))
+   state=json.loads((d/'site.json').read_bytes());fork=json.loads((d/'baseline.json').read_bytes())
+   assert state['identity'][:2]==fork['fork'][:2] and fork['extentSha256']==json.loads((base/'authorized/isolated.json').read_bytes())['extentSha256']
+   before={k+'.'+suffix for k in ('prometheus.query-window','node-exporter.scrape-exporter') for suffix in ('actors','reads')}
+   assert set(fork['claims'])==before and set(state['claims'])==before|{k+'.'+suffix for k in targets for suffix in ('actors','enrolled','reads')}
+   expected={'initial':set(),'regular':set(),'manual':targets}
+   assert [line.split()[1] for line in log if line.endswith(' provider.valkey blocked 43')]==list(expected)
+   assert all(not {'unknown','failed'}.intersection(row.values()) for row in phases.values())
+  elif 47<=int(d.name[4:])<=71:
+   number=int(d.name[4:]);assert request==('returning-workers','manual-task','manual-board','manual-expense','manual-import','manual-social','manual-delivery','returning-dashboard','manual-home-phone','returning-dashboard','manual-files','manual-office','manual-social','manual-home-phone',None,'manual-office','manual-social','manual-home-phone',None,'manual-office','manual-social',None,'manual-social','manual-social','manual-media-phone')[number-47]
+   assert all(checks.get(k)=='ok' for k in ('attempt','isolated-baseline','permissions'))
+   assert (d/'stopped.rc').read_bytes()==b'0\n' and (d/'stopped.sha').is_file()
+   assert (d/'launcher').read_bytes()==(d.parent/(d.name+'-app.py')).read_bytes()
+   state=json.loads((d/'site.json').read_bytes());claims=set(state['claims'])
+   source=base/('resume25' if number<=55 else 'restore27' if number<=60 else 'office28' if number<=64 or number==71 else 'cases29' if number<=67 else 'reply30' if number<=69 else 'social31')
+   fork=json.loads((source/'isolated.json').read_bytes());assert state['identity'][:3]==fork['fork'][:3]
+   prior=set()
+   if number>47:
+    previous=source if number in (56,62,65,68,70) else d.parent/f'warm{64 if number==71 else number-1}'
+    assert (previous/('apply.rc' if previous==source else 'stopped.rc')).read_bytes()==b'0\n'
+    before=set(json.loads((previous/'site.json').read_bytes())['claims']);assert before<=claims
+    prior={x.rsplit('.',1)[0] for x in before if x.endswith(('.inflight','.enrolling'))}
+    if request=='returning-dashboard':
+     assert checks['dashboard-history']==checks['dashboard-schema']=='ok'
+    else:
+     if request in ('manual-home-phone','manual-media-phone'):assert checks['phone-receipt']==checks['media-unmounted']==checks['authority']=='ok'
+     else:assert checks[request.split('-')[1]+'-history']==checks['authority']=='ok'
+     expected={'initial':set(),'regular':set(),'manual':targets}
+   for k in targets:assert {k+'.actors',k+'.enrolled',k+'.reads'}<=claims
+   assert not any(x.endswith('.pending') for x in claims)
+   assert {x.rsplit('.',1)[0] for x in claims if x.endswith(('.inflight','.enrolling'))}==prior
+   assert [line.split()[1] for line in log if line.endswith(' provider.valkey blocked 43')]==list(expected)
+   for row in phases.values():assert {k for k,v in row.items() if v=='unknown'}==prior and 'failed' not in row.values()
+  elif d.name in {'warm19','warm20','warm21','warm22','warm23','warm24'}:
+   assert all(checks.get(label)=='ok' for label in ('isolated-baseline','permissions','attempt'))
+   prior=set()
+   if int(d.name[4:])>=21:
+    assert checks.get('prior-preserved')=='ok'
+    for num,name in [(20,'grafana.save-dashboard'),(21,'jellyfin.play-resume'),(22,'forgejo.collaborate'),(23,'homeassistant.phone-trigger')]:
+     if num>=int(d.name[4:]):break
+     earlier=d.parent/f'warm{num}'
+     if (earlier/'rc').read_bytes()!=b'0\n':
+      result=json.loads((earlier/'diagnostics.json').read_bytes())
+      assert result['checks'].get('attempt')=='ok' and not (earlier/'complete').exists()
+      if num==23 and result['seen'].get('manual',{}).get(name)=='failed':
+       assert checks.get('phone-committed')=='ok' or checks.get('phone-no-receipt')=='ok'
+       continue
+      assert result['checks'].get('commission')!='ok' or any(row.get(name)=='unknown' for row in result['seen'].values())
+      prior.add(name)
+   for vector in phases.values():
+    assert {k for k,v in vector.items() if v=='unknown'}==prior and 'failed' not in vector.values()
+   if request=='manual-collaboration':
+    assert checks['collaboration']=='ok'
+    expected={'initial':set(),'regular':set(),'manual1':targets,'manual2':targets}
+   elif request=='manual-home-phone':
+    assert checks['media-unmounted']==checks['phone-receipt']=='ok'
+    expected={'initial':set(),'regular':set(),'manual':targets}
+   elif request=='returning-draft':expected={'initial':set(),**expected}
+   assert [line.split()[1] for line in log if line.endswith(' provider.valkey blocked 43')]==list(expected)
+  elif request in ('returning-terminal','manual-home-phone','manual-task','manual-desk','manual-expense','manual-import','manual-social','manual-delivery','manual-board','manual-handbook','manual-files','manual-office'):
+   expected={'initial':set(),'regular':set(),'manual':targets}
+   if request!='manual-home-phone':
+    terminal=request=='returning-terminal'
+    required=('prior-bound','preserved') if terminal else ('permissions',{'manual-desk':'desk-history','manual-task':'task-history','manual-expense':'ledger-history','manual-import':'import-history','manual-social':'social-history','manual-delivery':'delivery-history','manual-board':'board-history','manual-handbook':'handbook-history','manual-files':'files-history','manual-office':'office-history'}[request])
+    if request=='manual-social':assert targets=={'mastodon.private-mention'} and checks['commission']=='ok'
+    if request in ('manual-expense','manual-import'):
+     assert targets=={'firefly-iii.'+('record-expense' if request=='manual-expense' else 'import-once')}
+     assert checks['commission']==checks['media-fenced']=='ok'
+    if request=='manual-desk':
+     assert targets=={'erpnext.create-customer'} and checks['commission']=='ok' and checks['media-fenced']=='ok'
+    assert all(checks.get(k)=='ok' for k in (*required,'authority','attempt','unmatched-intents'))
+    # diagnostics.json is serialized with sorted keys. Check the live order.
+    assert [line.split()[1] for line in log if line.endswith(' provider.valkey blocked 43')]==list(expected)
+    other={'grafana.save-dashboard','jellyfin.play-resume','jupyter-notebook.execute-notebook','sogo.save-draft','homeassistant.phone-trigger','forgejo.collaborate'}
+    if request in ('manual-import','manual-social','manual-delivery','manual-board','manual-handbook','manual-files','manual-office'):
+     assert checks['expense-preserved']=='ok'
+     other.add('firefly-iii.record-expense')
+    if request in ('manual-delivery','manual-board','manual-handbook','manual-files','manual-office'):
+     ids_by_request={'manual-board':'planka.move-card','manual-delivery':'mailserver.local-delivery','manual-handbook':'wikijs.publish-revision','manual-files':'seafile.share-revoke','manual-office':'onlyoffice.coedit'}
+     assert targets=={ids_by_request[request]} and checks['commission']==checks['social-fenced']=='ok'
+     if request in ('manual-files','manual-office'):
+      previous=[('warm44','handbook')]
+      if request=='manual-office':previous.append(('warm45','files'))
+      for prior_name,kind in previous:
+       prior=d.parent/prior_name
+       if (prior/'rc').read_bytes()==b'0\n':
+        assert (prior/'complete').is_file() and checks[kind+'-preserved']=='ok'
+       elif json.loads((prior/'diagnostics.json').read_bytes())['checks'].get('attempt')!='ok':assert checks[kind+'-unused']=='ok'
+       else:
+        assert checks[kind+'-fenced']=='ok'
+        other.add(ids_by_request['manual-'+kind])
+     if request in ('manual-handbook','manual-files','manual-office'):
+      earlier=d.parent/'warm38'
+      if (earlier/'rc').read_text()=='0\n':assert checks['board-preserved']=='ok'
+      elif json.loads((earlier/'diagnostics.json').read_text())['checks'].get('attempt')!='ok':assert checks['board-unused']=='ok'
+      else:
+       assert checks['board-fenced']=='ok'
+       other.add('planka.move-card')
+     if request in ('manual-board','manual-handbook','manual-files','manual-office'):
+      prior=d.parent/'warm37'
+      prior_checks=json.loads((prior/'diagnostics.json').read_text())['checks']
+      if (prior/'rc').read_text()=='0\n':assert checks['mail-preserved']=='ok'
+      elif prior_checks.get('attempt')!='ok':assert checks['mail-unused']=='ok'
+      else:
+       assert checks['mail-fenced']=='ok'
+       other.add('mailserver.local-delivery')
+     other.add('mastodon.private-mention')
+     if (d.parent/'warm34/rc').read_text()=='0\n':assert checks['import-preserved']=='ok'
+     else:
+      assert checks['import-fenced']=='ok'
+      other.add('firefly-iii.import-once')
+    if d.name=='warm34':
+     assert request=='manual-import' and checks['social-fenced']=='ok'
+     other.add('mastodon.private-mention')
+    key,=targets
+    for label,phase in phases.items():
+     assert {k for k,v in phase.items() if v=='unknown'}==other|(targets if terminal and label=='initial' else set())
+     assert 'failed' not in phase.values() and phase[key]==('unknown' if terminal and label=='initial' else 'passed' if label=='manual' else 'blocked')
+   if request=='manual-home-phone':
+    assert checks.get('phone-receipt')=='ok' and checks.get('media-unmounted')=='ok'
+    assert all({k for k,v in phase.items() if v=='unknown'}=={'grafana.save-dashboard','jellyfin.play-resume','jupyter-notebook.execute-notebook','sogo.save-draft','qbittorrent.manage-tags'} for phase in phases.values())
+  elif request=='manual-collaboration':
+   assert checks.get('collaboration')=='ok' and targets=={'forgejo.collaborate'}
+   expected={'initial':set(),'regular':set(),'manual1':targets,'manual2':targets}
+   for phase in phases.values():
+    assert {k for k,v in phase.items() if v=='unknown'}=={'grafana.save-dashboard','jellyfin.play-resume','jupyter-notebook.execute-notebook','sogo.save-draft','qbittorrent.manage-tags','homeassistant.phone-trigger'}
+    assert 'failed' not in phase.values()
+  elif request=='returning-draft':expected['initial']=set()
+ assert phases.keys()==expected.keys()
+ for phase,rows in phases.items():
+  assert set(rows)==ids and {k for k,v in rows.items() if v=='passed'}==expected[phase]
+ return True
+
+failures={}
+for d in sorted([p for p in (base/'reuse').glob('warm[0-9]*') if p.is_dir()],key=lambda d:int(d.name[4:])):
+ if not d.is_dir() or not (d/'rc').is_file():continue
+ if not (d/'diagnostics.json').is_file():
+  assert not (d/'complete').exists();print(d.name,'no observations');continue
+ report=json.loads((d/'diagnostics.json').read_bytes())
+ if set(report) in ({'database'},{'backup'}):
+  if not (d/'complete').exists():print(d.name,'incomplete controlled exercise');continue
+  assert all((d/f).read_bytes()==b'0\n' for f in ('rc','stopped.rc'))
+  assert (d/'stopped.sha').is_file() and (d/'binding.json').is_file()
+  if 'database' in report:
+   assert (d/'complete').read_bytes()==b'independent database recovery\n' and (d/'cut').is_file()
+   keys={'provider.postgres','provider.mariadb','provider.opensearch'}
+   assert set(report['database'])=={'initial','returning'}
+   first,last=[report['database'][phase] for phase in ('initial','returning')]
+   assert set(first)==keys|{'site','boot','plan'} and first['boot']!=last['boot'] and first==dict(last,boot=first['boot'])
+   assert all(len(v)==64 and bytes.fromhex(v).hex()==v for value in (first,last) for v in value.values())
+   assert keys<=ids and len({first[k] for k in keys})==3
+   observed[d.name+':cold-restore']=dict.fromkeys(keys,'passed')
+  else:
+   assert (d/'complete').read_bytes()==b'manual kopia verified\n' and report['backup']==['permissions','manual']
+   assert 'kopia.verify-repository' in ids
+   observed[d.name+':manual']={'kopia.verify-repository':'passed'}
+  continue
+ if 'sibling' in report:
+  if not (d/'complete').exists():print(d.name,'incomplete sibling exercise');continue
+  assert report=={'sibling':['P0-RESTORE parked','P0-SIBLING passed']}
+  assert all((d/f).read_bytes()==b'0\n' for f in ('rc','stopped.rc'))
+  assert (d/'complete').read_bytes()==b'returning-matrix-restore\n'
+  assert (d/'launcher').read_bytes()==(d.parent/(d.name+'-app.py')).read_bytes()
+  assert json.loads((d/'site.json').read_bytes())['claims']==sorted(json.loads((d/'baseline.json').read_bytes())['claims']+['returning-matrix-restore.verified'])
+  lines=(d.parent/(d.name+'.log')).read_text().splitlines()
+  markers=['Workplace stopped and filesystem checked: install','Workplace stopped and filesystem checked: restore','independent Workplace restore and shutdown verified']
+  assert [line for line in lines if line in markers]==markers
+  contracts={'provider.matrix-authentication-service':['subject-binding','oidc-delegation','token-denial','device-authorization'],'provider.synapse':['room-membership','media-authorization','encrypted-room-history','recovered-device-keys']}
+  assert {r['id']:r['witnesses'] for r in rows if r['id'] in contracts}==contracts
+  observed[d.name+':sibling-restore']=dict.fromkeys(contracts,'passed');continue
+ phases=report['seen']
+ ok=completed(d,report)
+ for phase,statuses in phases.items():
+  assert set(statuses)<=ids and set(statuses.values())<={'passed','blocked','unavailable','failed','unknown'}
+  if ok:assert set(statuses)==ids
+  (observed if ok else failures)[d.name+':'+phase]=statuses
+edge=base/'edge64'
+for run in sorted(edge.glob('live[0-9]*')):
+ if not (run/'complete').is_file():continue
+ import hashlib,ssl,re
+ number=run.name[4:];assert number.isdecimal()
+ proof=json.loads((run/'complete').read_bytes());raw=(edge/'plan').read_bytes();deployed=json.loads(raw)
+ current=assurance.projection(edge/'bundle');assert current['functional']==rows
+ if deployed!=current:
+  # The older edge boot never contributes OpenBao credit. Verify its original
+  # plan and allow only the subsequent Bao witness change across projections.
+  assert raw.count(b'independent-custody')==1 and json.loads(raw.replace(b'independent-custody',b'synthetic-share-submission'))==current
+ assert [r for r in deployed['functional'] if r['id']=='provider.caddy']==[r for r in rows if r['id']=='provider.caddy']
+ assert json.loads((run/'signals').read_bytes())==['CAEDGE ready','CAEDGE authorized','CA controlled observation provider.caddy reload','CAEDGE passed']
+ assert re.fullmatch('[a-f0-9]{64}',(run/'stopped.sha').read_text())
+ log=(edge/('run'+number+'.log')).read_text().splitlines()
+ sequence=['CAEDGE ready','isolated edge loaded','CAEDGE authorized','CA controlled observation provider.caddy reload','CAEDGE passed','DOMAIN END passed','clean shutdown, site and OS verified']
+ assert [line for line in log if line in sequence]==sequence and log.count('domain public path audit verified')==2
+ assert set(proof)=={'journey','result','chainSha256','planSha256','crlSha256'} and proof['journey']=='provider.caddy' and proof['result']=='passed'
+ assert proof['planSha256']==hashlib.sha256(raw).hexdigest() and proof['crlSha256']==hashlib.sha256((run/'issuer-crl.der').read_bytes()).hexdigest()
+ assert re.fullmatch('[a-f0-9]{64}',proof['chainSha256']) and proof['chainSha256'] in (run/'observe.sh').read_text()
+ observed['edge'+number+':controlled-reload']={'provider.caddy':'passed'}
+bao=base/'bao64'
+for run in sorted(bao.glob('bao[0-9]*')):
+ if not (run/'complete').exists():continue
+ import hashlib,re
+ assert (run/'complete').read_bytes()==b'synthetic threshold cold recovery\n' and (run/'rc').read_bytes()==b'0\n'
+ assert (run/'launcher').read_bytes()==(bao/'run.py').read_bytes() and (run/'binding.json').is_file() and (run/'cut').is_file()
+ assert re.fullmatch('[a-f0-9]{64}',(run/'stopped.sha').read_text())
+ raw=(bao/'plan').read_bytes();assert json.loads(raw)==assurance.projection(bundle)
+ state=json.loads((run/'diagnostics.json').read_bytes());assert set(state)=={'initial','returning'}
+ first,last=state['initial'],state['returning'];assert set(first)=={'oracle','site','boot','plan'} and first['boot']!=last['boot'] and first==dict(last,boot=first['boot'])
+ assert all(re.fullmatch('[a-f0-9]{64}',x) for v in state.values() for x in v.values()) and first['plan']==hashlib.sha256(raw).hexdigest()
+ log=(bao/('run'+run.name[3:]+'.log')).read_text().splitlines()
+ expected=['fresh recovery binding committed','initial oracle witnessed','initial shutdown verified','stopped source pinned','new disk restore verified','returning oracle witnessed','returning shutdown verified','stopped overlay verified','matching restored OpenBao witnesses']
+ assert [x for x in log if x in expected]==expected and log.count('scoped OS public paths verified')==2
+ observed[run.name+':synthetic-threshold-cold-restore']={'provider.openbao':'passed'}
+for r in rows:
+ contract=r.copy();key=r['id'];r['baseline']=baseline['enrolled'][key];r['mode']=profiles.get(key,'cold-clone' if r['client']=='stock-android' else 'installed')
+ r['development']={label:values[key] for label,values in observed.items() if key in values}
+ r['incompleteDiagnostics']={label:values.get(key,'not-observed') for label,values in failures.items()}
+ r['stagedProfiles']=[label for label,keys in commission_reads.BATCHES.items() if key in keys]
+ if key in fresh.RESTARTS:r['stagedProfiles'].append('--disruptive '+key)
+ if r['client'] in fresh.CLIENTS:
+  case,spec=fresh.resolve(contract,True)
+  r['clientBudgetSeconds']=spec.seconds
+  r['roster']=commission_reads.case_roster(case,**fresh.CUMULATIVE)
+ r['clean']=None
+for label,values in {**baseline,**observed}.items():print(label,collections.Counter(values.values()))
+with Path(sys.argv[2]).open('x') as out:json.dump(rows,out,indent=2,sort_keys=True)

@@ -20,8 +20,10 @@ import threading
 import time
 
 # Legacy guest observer and versioned handoff files remain at their reviewed paths.
-HERE = Path(__file__).resolve().parents[1]/'journeys/seafile'
-IMAGE = HERE.parents[2] / 'image'
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+JOURNEYS = HERE.parent/'journeys'
+IMAGE = ROOT/'image'
 sys.path.insert(0, str(IMAGE))
 from ovmf_test import diagnostics, FIRMWARE, powerdown
 
@@ -98,7 +100,7 @@ def embed_database_probe(text):
     # Share the compressed, hash-checked public observer transport. Never put
     # application credentials or the commissioning policy inside this body.
     marker = 'raise SystemExit(1)  # @DATABASE_PROBE@'
-    source = (HERE.parents[1]/'full_stack/database_probe.py').read_text()
+    source = (HERE.parent/'full_stack/database_probe.py').read_text()
     if (text.count(marker) != 1 or text.count('@DATABASE_PROBE@') != 1 or
             'END_PUBLIC_DATABASE_PROBE' in source or 'failure = probe(' not in source):
         raise ValueError('changed database witness framing')
@@ -107,15 +109,16 @@ def embed_database_probe(text):
 
 def workplace_case_inputs():
     # Public test helpers only. These are not application grants or account data.
-    return {'p0-dashboard-grants': (HERE.parents[2]/'workplace/tests/dashboard_grants.py').read_bytes(),
-            'p0-mail-envelope-test': (HERE.parent/'mailserver/envelope.py').read_bytes()}
+    return {'p0-workplace-cases': (ROOT/'workplace/tests/native-cases.sh').read_bytes(),
+            'p0-dashboard-grants': (ROOT/'workplace/tests/dashboard_grants.py').read_bytes(),
+            'p0-mail-envelope-test': (JOURNEYS/'mailserver/envelope.py').read_bytes()}
 
 
 def stopped_site(disk, timeline=None, *, audit, direct=False):
     # Only after QEMU has released the standalone raw file, before the
     # disposable directory goes away. No SQL clients or guest path exports.
     check = runpy.run_path(str(IMAGE/'cold-site.py'))['check_site']
-    inspector = runpy.run_path(str(HERE.parents[1]/'integrity/sqlite_audit.py'))
+    inspector = runpy.run_path(str(HERE.parent/'integrity/sqlite_audit.py'))
     with inspector['reading'](disk) as fd:
         check(fd)
         sp.run(['/usr/sbin/e2fsck', '-fn', f'/proc/self/fd/{fd}'], pass_fds=(fd,), check=True,
@@ -259,6 +262,8 @@ def fixture_inputs(suite):
         roster = ['--donetick-native-roster','taskdoer','taskvisitor']; cas = () if suite=='donetick-stock' else ('edge',); roles = ('owner','reader','outsider'); kinds = ('native',)
     elif suite == 'jellyfin-case-sso':
         roster=[];cas=('identity','edge');roles=('reader','outsider','nonmember');kinds=('issuer','mailbox')
+    elif suite == 'qbt-direct':
+        return True, [], ('edge',), ('owner',), ('native',)
     elif suite == 'qbt-terminal':
         roster=[]; cas=('identity','edge'); roles=('owner','outsider'); kinds=('issuer','mailbox')
     elif suite == 'donetick-sso':
@@ -401,7 +406,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
     if search_web and (suite != 'searxng' or os.environ.get('SSLKEYLOGFILE')):
         raise ValueError('search link requires the dedicated disposable SSO fixture without key logging')
     if memory_trial is not None:
-        from virtio_mem import Trial, host_available
+        from virtio_mem import Trial
         if suite != 'prometheus' or not isinstance(memory_trial, Trial):
             raise ValueError('virtio-mem is opt-in for the private Prometheus fixture only')
     if managed_direct_leaf:
@@ -430,28 +435,26 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
         public_credentials = None
         imports = ()
         if suite == 'donetick-stock':
-            public_credentials = {'p0-direct-database': (HERE.parents[1]/'full_stack/database_probe.py').read_bytes()}
+            public_credentials = {'p0-direct-database': (HERE.parent/'full_stack/database_probe.py').read_bytes()}
             imports = ('p0-direct-database',)
         elif suite.startswith('localmail'):
-            public_credentials = {'p0-mail-envelope-test': (HERE.parent/'mailserver'/'envelope.py').read_bytes()}
+            public_credentials = {'p0-mail-envelope-test': (JOURNEYS/'mailserver/envelope.py').read_bytes()}
             imports = ('p0-mail-envelope-test',)
             if workplace_client:
-                wp = HERE.parents[2]/'workplace'
+                wp = ROOT/'workplace'
                 public_credentials.update({'p0-submission':(wp/'clients/submission.py').read_bytes(),
                                            'p0-native-delivery':(wp/'tests/delivery.py').read_bytes()})
                 imports = tuple(public_credentials)
         elif suite in ('mastodon','mastodon-direct'):
-            public_credentials = {'p0-social-people': (HERE.parent/'mastodon'/'people.rb').read_bytes()}
+            public_credentials = {'p0-social-people': (JOURNEYS/'mastodon/people.rb').read_bytes()}
             imports = ('p0-social-people',)
         elif suite in ('grafana','grafana-direct'):
             imports = ('p0-commission-v1',)
             if workplace_client:
-                public_credentials={'p0-dashboard-grants':(HERE.parents[2]/'workplace/tests/dashboard_grants.py').read_bytes()}
+                public_credentials={'p0-dashboard-grants':(ROOT/'workplace/tests/dashboard_grants.py').read_bytes()}
                 imports += ('p0-dashboard-grants',)
         if memory_trial is not None:
             policy = memory_trial.policy
-            if host_available() < policy.base + policy.reserve:
-                raise RuntimeError('host cannot admit the scoped virtio-mem base and reserve')
             memory_args = policy.arguments()
             mem_host,mem_guest = map(edge.enter_context,socket.socketpair())
             memory_port = ['-device','virtio-serial-pci',
@@ -461,11 +464,11 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             probe = Path(private)/'memory-observer'
             probe.write_bytes((HERE/'guest.sh').read_bytes() +
                               b'\n/usr/bin/python3 -IB "$CREDENTIALS_DIRECTORY/p0-virtio-mem-probe"\n')
-            public_credentials = {'p0-virtio-mem-probe': (HERE.parent/'keycloak'/'virtio-mem-guest.py').read_bytes()}
+            public_credentials = {'p0-virtio-mem-probe': (JOURNEYS/'keycloak/virtio-mem-guest.py').read_bytes()}
             imports = ('p0-virtio-mem-probe',)
         host_link = None
         if elastic:
-            sys.path.insert(0, str(HERE.parents[1]/'full_stack'))
+            sys.path.insert(0, str(HERE.parent/'full_stack'))
             from elastic_memory import Controller, full_policy, guest_args
             mem_host, mem_guest = map(edge.enter_context, socket.socketpair())
             memory_args = full_policy(8).arguments()
@@ -489,7 +492,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             if public_credentials and set(public_credentials)!={'p0-workplace-peer'}:
                 raise ValueError('search grant credential conflict')
             public_credentials={**(public_credentials or {}),
-                'p0-search-grants':(HERE.parents[2]/'workplace/tests/search_grants.py').read_bytes()}
+                'p0-search-grants':(ROOT/'workplace/tests/search_grants.py').read_bytes()}
             imports+=('p0-commission-v1','p0-search-grants')
             if search_channel is not None:
                 broker,endpoint=map(edge.enter_context,socket.socketpair())
@@ -520,7 +523,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
             # Validate the specific direct CRL partition before commissioning.
             chain, key, approved = verified_leaf(profile='direct')
             del key
-            runpy.run_path(str(HERE/'domain_crl.py'))['checked_snapshot'](Path(private), chain, direct_crl, profile='direct')
+            runpy.run_path(str(JOURNEYS/'seafile/domain_crl.py'))['checked_snapshot'](Path(private), chain, direct_crl, profile='direct')
             del chain
             host_end, guest_end = socket.socketpair()
             host_link, guest_link = edge.enter_context(host_end), edge.enter_context(guest_end)
@@ -549,7 +552,7 @@ def fixture(root, scratch, suite='seafile', *, metrics_workload=False, social_tr
                 '-qmp',f'unix:{qmp},server=on,wait=off','-nic',f'user,model=virtio-net-pci,mac=52:54:00:70:00:01,restrict=on,hostfwd=tcp:127.0.0.1:{web}-10.0.2.15:{tls_port}{mail_forward}',
                 *memory_port,*edge_args,
                 '-drive',f'if=pflash,format=raw,readonly=on,file={FIRMWARE}/OVMF_CODE_4M.fd','-drive',f'if=pflash,format=raw,file={varsfile}',
-                '-drive',f'if=none,id=p0-root,format=qcow2,readonly=on,file={root}',
+                '-drive',f'if=none,id=p0-root,format=qcow2,snapshot=on,file={root}',
                 '-device','virtio-blk-pci,drive=p0-root,bootindex=1',
                 '-drive',f'if=virtio,format=raw,file={disk}',
                 '-smbios',(p/'policy').read_text().strip(), *diagnostics(suite, probe, 5400 if workplace_site else 1200 if memory_trial is not None else 900, independent=True, observer_uart=True,

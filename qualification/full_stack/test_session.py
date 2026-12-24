@@ -17,20 +17,15 @@ from shared_vm import Session, admit, expected_handoff, verify_private_lan
 
 
 class AdmissionTests(unittest.TestCase):
-    def test_requires_40_gib_available_and_keeps_disk_floor(self):
-        for memory_mib, disk_mib, accepted in (
-            (40 * 1024, 178 * 1024, True),
-            (40 * 1024 - 1, 178 * 1024, False),
-            (40 * 1024, 178 * 1024 - 1, False),
-        ):
-            with self.subTest(memory_mib=memory_mib, disk_mib=disk_mib), \
-                    patch('shared_vm.Path.read_text', return_value=f'MemTotal: 65536000 kB\nMemAvailable: {memory_mib * 1024} kB\n'), \
-                    patch('shared_vm.shutil.disk_usage', return_value=SimpleNamespace(free=disk_mib * 2**20)):
-                if accepted:
-                    admit(Path('/unused'))
-                else:
-                    with self.assertRaisesRegex(RuntimeError, 'host cannot admit full site'):
-                        admit(Path('/unused'))
+    def test_site_scratch_boundary(self):
+        scratch = Path('/unused')
+        space = SimpleNamespace(free=178 << 30)
+        with patch('shared_vm.shutil.disk_usage', return_value=space), patch.object(Path, 'read_text') as read:
+            admit(scratch, elastic=False)
+            space.free -= 1
+            with self.assertRaisesRegex(RuntimeError, 'host cannot admit full site .*disk'):
+                admit(scratch, elastic=False)
+            read.assert_not_called()
 
 
 class WireTests(unittest.TestCase):
@@ -186,7 +181,16 @@ class WireTests(unittest.TestCase):
         self.guest.sendall(b'FULL-CASE 1\n')
         self.session.advance(1,False)
         self.assertEqual(self.guest.recv(14,socket.MSG_WAITALL),b'run\ndone\nskip\n')
-        for line in (b'SOGO-DRAFT 21 private\n',b'SOGO-DRAFT 4294967296 single\n'):
+        from failure_steps import DRAFT_FAILURES
+        for step in DRAFT_FAILURES:
+            self.connect()
+            self.offer('sogo-sso',f'SOGO-REFUSED {step}\n'.encode())
+            with patch('shared_vm.install_site_trust'), self.assertRaises(CaseFailure) as refused:
+                with self.session.handoff(0,'sogo-sso') as env:self.receipt(env)
+            self.assertEqual(refused.exception.args,('handoff-close',step))
+            self.assertTrue(known_handoff_step(('sogo','web'),step,'handoff-close'))
+            self.assertFalse(known_handoff_step(('forgejo','web'),step,'handoff-close'))
+        for line in (b'SOGO-REFUSED other\n',b'SOGO-DRAFT 21 private\n',b'SOGO-DRAFT 4294967296 single\n'):
             self.connect()
             self.offer('sogo-sso',line)
             with patch('shared_vm.install_site_trust'), self.assertRaisesRegex(RuntimeError,'draft'):

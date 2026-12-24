@@ -6,8 +6,6 @@ import os
 from pathlib import Path
 import shutil
 import socket
-import ssl
-import subprocess
 import sys
 
 HERE=Path(__file__).resolve().parent
@@ -17,14 +15,7 @@ from diagnostic import seed, boot
 from disposable_vm import fixture
 
 
-def verify_services(env, ca):
-    # Independent host witness via the existing scoped management forward.
-    u='https://auth.p0.home.arpa/realms/p0v3'
-    response=subprocess.run(['curl','--fail','--silent','--noproxy','*','--max-time','10','--cacert',str(ca),
-                             '--connect-to','auth.p0.home.arpa:443:127.0.0.1:'+env['PW_WEB_PORT'],
-                             u+'/.well-known/openid-configuration'],check=True,capture_output=True)
-    if json.loads(response.stdout)['issuer']!=u:
-        raise RuntimeError('wrong issuer on independent read')
+from paired_board import verify_services
 
 
 def main(services, workplace, keycloak=None, *, search_connector=None, integrated=False, cold_cut=False):
@@ -56,9 +47,6 @@ def main(services, workplace, keycloak=None, *, search_connector=None, integrate
     channels=[]
     if keycloak and any(k.startswith(('PW_','PLAYWRIGHT_','DEBUG')) or k in ('SSLKEYLOGFILE','NODE_OPTIONS') for k in os.environ):
         raise RuntimeError('expected clean disposable browser environment')
-    if search:
-        from search_isolation import admission
-        admission()
     with service_end, workplace_end, fixture(services,Path.cwd(),'planka-sso' if board else 'searxng',
             search_web=not board,workplace_client=board,workplace_peer=service_end,
             search_connector=search_connector,search_accounts=search,

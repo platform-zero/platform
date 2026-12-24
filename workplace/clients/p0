@@ -57,11 +57,14 @@ def invoke(args, grant):
     if not isinstance(token,str) or not re.fullmatch(r'[!-~]{1,16384}',token):
         raise ValueError('invalid credential')
     if args.service=='forgejo' and args.action=='head':
-        from repository import head
+        from repository import AuthenticationRequired, head
         options={}
         if os.environ.get('SSL_CERT_FILE')=='/etc/workplace-peer.pem':
             options['ca']='/etc/workplace-peer.pem'
-        return {'result':head(url,grant['username'],token,args.owner,args.repo,**options)}
+        try:
+            return {'result':head(url,grant['username'],token,args.owner,args.repo,**options)}
+        except AuthenticationRequired:
+            return {'error':'git-authentication-required'}
     context=ssl.create_default_context()
     if args.service=='matrix' and args.action in ('init','join','read','reply','send','attach','react','subscribe','poll'):
         import asyncio

@@ -1,15 +1,30 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {credential,issuerStep,origin:route,issuer} = require('../../journey_core/browser.cjs');
+const {credential,issuerStep,returningStep,origin:route,issuer} = require('../../journey_core/browser.cjs');
 const origin = route('groupware');
 const {fixture,mailActors}=require('../../journey_core/fixtures.cjs');
 
 const profiles={};
+let grant;
+function returning(actors){
+  assert(!grant&&!process.env.PW_CA_FRESH&&!process.env.PW_MAIL_PORT);
+  const delivery=process.env.PW_SOGO_DELIVERY;
+  assert(delivery===undefined||delivery==='shared');
+  assert.equal(actors.binding.journey,delivery?'mailserver.local-delivery':'sogo.save-draft');grant=actors;
+}
+function enrolled(){
+  return Object.fromEntries(Object.entries(profiles).map(([role,{password,secret}])=>{
+    const {user}=credential(role,'issuer');assert(password&&secret);
+    return [role,{user,password,secret:secret.replace(/\s/g,'').toUpperCase()}];
+  }));
+}
 async function ssoLogin(browser,role,{context,warm=false}={}) {
   const c=context||await browser.newContext({serviceWorkers:'block',viewport:{width:1540,height:950}});
   if(!context)await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
   const p=await c.newPage();p.setDefaultTimeout(15000);p.setDefaultNavigationTimeout(50000);
-  const id=credential(role,'issuer'),profile=profiles[role]??={};
+  const id=grant?grant[role]:credential(role,'issuer');
+  const profile=grant?{password:id.password,secret:id.secret,singleLogin:true,lastCode:profiles[role]?.lastCode}:profiles[role]??={};
+  if(grant&&!warm)profiles[role]=profile;
   let pkce=false,callback=0,posts=0;
   p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;if(u.origin!==issuer)return;
     if(u.pathname.endsWith('/openid-connect/auth'))pkce||=q.get('client_id')==='sogo-web'&&q.get('redirect_uri')===origin+'/p0/groupware/callback'&&q.get('code_challenge_method')==='S256'&&!!q.get('nonce')&&!!q.get('state');
@@ -20,10 +35,15 @@ async function ssoLogin(browser,role,{context,warm=false}={}) {
   assert(role==='nonmember'||actor,'unbound mailbox role');
   for(let i=0;i<175;i++){
     const u=new URL(p.url());
-    if(u.origin===issuer)await issuerStep(p,role,id,profile,origin);
+    if(u.origin===issuer){
+      if(warm&&grant)assert(!await p.locator('#password,input[name=otp]').first().isVisible());
+      else if(grant)await returningStep(p,id.user,profile);
+      else await issuerStep(p,role,id,profile,origin);
+    }
     if(u.origin===origin&&callback){
       console.error('SOGo OIDC decision',JSON.stringify({pkce,callback,passwordPosts:posts}));
       assert(pkce);assert.equal(posts===0,warm);
+      if(grant&&!warm)assert(posts===1&&profile.submitted&&profile.otpSubmitted);
       assert([303,403].includes(callback),`callback status ${callback}`);
       if(role==='nonmember'){assert.equal(callback,403);assert(!(await c.cookies(origin+'/SOGo/')).some(x=>x.httpOnly&&x.path==='/SOGo/'));return p;}
       assert.equal(callback,303);await p.waitForURL(x=>x.pathname.startsWith('/SOGo/so/'+actor+'/'));
@@ -63,15 +83,16 @@ async function compose(p,to,subject,body,filename,bytes) {
       /^multipart\/form-data;/i.test(r.request().headers()['content-type']);
   }),p.locator('#fileInput').setInputFiles({name:filename,mimeType:'application/octet-stream',buffer:bytes})]);
   assert(upload.ok());
-  const {lastAttachmentAttrs:attrs}=await upload.json();
+  const {lastAttachmentAttrs:attrs,uid}=await upload.json();
   assert(Array.isArray(attrs)&&attrs.length===1&&attrs[0].filename===filename);
   const chip=p.locator('.sg-mail-editor-attachments').getByRole('link',{name:filename,exact:true});
   await chip.waitFor();
   assert.equal(await chip.getAttribute('href'),attrs[0].url);
+  return {uid,url:upload.url()};
 }
 async function download(p,action,observe=()=>{}) {
   await p.getByRole('button',{name:'More mail options',exact:true}).click();
   const [dl]=await Promise.all([p.waitForEvent('download'),p.getByText(action,{exact:true}).click()]);
   assert.equal(await dl.failure(),null); const filename=await dl.path(); observe(dl.url()); return filename;
 }
-module.exports={origin,login,compose,download};
+module.exports={origin,login,compose,download,returning,enrolled};

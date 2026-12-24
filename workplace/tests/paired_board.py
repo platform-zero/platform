@@ -7,6 +7,24 @@ import time
 from types import SimpleNamespace
 
 
+def verify_services(env,ca):
+    # Independent of the Worklane and of browser state. Preserve SNI and the
+    # real authority, using just the private forward and verified public CA.
+    import ssl
+    from search_grants import HOST, REALM, LocalIssuer
+    connection=LocalIssuer(HOST,context=ssl.create_default_context(cafile=str(ca)),timeout=10)
+    connection.edge='127.0.0.1'
+    connection.forward=int(env['PW_WEB_PORT'])
+    try:
+        connection.request('GET',REALM+'/.well-known/openid-configuration')
+        response=connection.getresponse()
+        data=response.read(65537)
+        if response.status!=200 or len(data)>65536 or json.loads(data)['issuer']!='https://'+HOST+REALM:
+            raise RuntimeError('wrong issuer on independent read')
+    finally:
+        connection.close()
+
+
 def finish(host, proc, deadline):
     # Node's readable half otherwise holds the event loop open after the last assertion.
     host.shutdown(socket.SHUT_WR)
@@ -26,13 +44,18 @@ def lane_bindings(access):
     return bindings
 
 
-def exercise(access, env, *, integrated=False):
+def exercise(access, env, *, integrated=False, sibling=None):
     from review import collect
     from principals import initialize,provision,lookup
     root=Path.cwd()
     site=SimpleNamespace(review_dir=root/'screenshots',review_image=None)
     site.review_dir.mkdir(mode=0o700,exist_ok=True)
-    bindings=lane_bindings(access)
+    if sibling is None:
+        bindings=lane_bindings(access)
+    else:
+        if integrated or set(sibling)!={'research','parked'} or sibling['research']['lane']==sibling['parked']['lane']:
+            raise PermissionError('two scoped sibling lanes required')
+        bindings=sibling
     expected=[('research','show'),('parked','show'),('research','comment'),('research','move'),
               ('research','show'),('research','show'),('research','show')]
     # Setup is the only phase allowed to create a registry or a board account.

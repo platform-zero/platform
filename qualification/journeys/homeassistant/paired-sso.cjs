@@ -3,8 +3,8 @@
 // session export. The auth browser and the independent History reader are isolated.
 const assert=require('node:assert/strict');
 const {createInterface}=require('node:readline');
-const {launch,home,credential,issuerStep,issuer}=require('../../journey_core/browser.cjs');
-const {context,enter,provision,lamp,transition,evidence,states,observe,roles,record,cast,hall,porch}=require('./sso.cjs');
+const {launch,home,issuerStep,returningStep,issuer}=require('../../journey_core/browser.cjs');
+const {context,enter,provision,lamp,transition,evidence,states,observe,roles,record,cast,hall,porch,principal,phoneReturn,resetControls}=require('./sso.cjs');
 const devicePath='/auth/oidc/device', confirmPath=devicePath+'/confirm';
 const emit=line=>process.stdout.write(line+'\n');
 // Keep this channel strictly bounded: control messages and the final receipt.
@@ -15,13 +15,16 @@ async function approve(browser,code){
   const c=await context(browser);
   try{
     const p=await c.newPage();p.setDefaultTimeout(16000);const seen=observe(p);
-    const id=credential('reader','issuer');assert.equal(id.user,roles.reader);
+    const id=principal('reader');assert.equal(id.user,roles.reader);
     await p.goto(home+devicePath);
     await p.locator('#device-code-input').fill(code);await p.locator('#device-code-continue').click();
     const end=Date.now()+90000;
     while(Date.now()<end){
       const u=new URL(p.url());
-      if(u.origin===issuer)await issuerStep(p,'reader',id,states.reader,home);
+      if(u.origin===issuer){
+        if(phoneReturn)await returningStep(p,id.user,states.reader);
+        else await issuerStep(p,'reader',id,states.reader,home);
+      }
       else if(u.origin===home&&u.pathname===confirmPath)break;
       else if(u.origin!==home)throw Error('unexpected device authorization origin');
       await new Promise(r=>setTimeout(r,250));
@@ -30,6 +33,7 @@ async function approve(browser,code){
     assert.equal((await p.locator('#device-confirm-code').innerText()).trim(),code);
     assert.match(await p.locator('#device-confirm-device').innerText(),/android/i);
     const w=seen();assert.deepEqual(w,{s256:true,callbackStatus:302,passwordPosts:1,nativePassword:false});
+    if(phoneReturn)assert(states.reader.submitted&&states.reader.otpSubmitted);
     const [finished]=await Promise.all([
       p.waitForResponse(r=>{const u=new URL(r.url());return u.origin===home&&u.pathname===confirmPath&&r.request().method()==='POST';}),
       p.locator('#device-confirm-button').click(),
@@ -62,6 +66,7 @@ async function main(){
       const outside=await context(b);try{const q=await enter(outside,'outsider');assert.equal(await q.evaluate(async()=>(await fetch('/api/')).status),401);}
       finally{await outside.close();}
     }
+    if(phoneReturn)await resetControls(p,e.at);
     emit(JSON.stringify({journey:'homeassistant-companion-to-web-history',mode:'sso',...controls,webUserList:e.userList,recorded:e.at,
       trigger:hall,result:porch,transition:'off→on'}));
   }catch(e){console.error('Paired SSO failed:',stage,e.name,(e.stack||'').match(/(?:paired-sso|sso|browser|history)\.cjs:\d+/)?.[0]||'');process.exitCode=1;}

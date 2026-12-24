@@ -35,8 +35,8 @@ def run(p, sso, terminal=False, stage=lambda _: None):
         for f in sorted(p.iterdir()):
             print('ITEM', f.name, base64.b64encode(f.read_bytes()).decode())
         print('READY', flush=True)
-        if terminal:
-            with open('/dev/ttyS1', 'rb', buffering=0) as wire:
+        if terminal or bridge.get('ack') == 3:
+            with open(bridge.get('ack','/dev/ttyS1'), 'rb', buffering=0) as wire:
                 assert select.select([wire], [], [], 420)[0]
                 assert wire.readline(6) == b'done\n'
             stage(101)

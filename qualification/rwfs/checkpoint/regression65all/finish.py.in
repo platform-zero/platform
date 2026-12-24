@@ -1,0 +1,42 @@
+import sys,pathlib
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+from common import *
+from pair import services_events
+name,=sys.argv[1:];assert re.fullmatch('run[0-9]{3}',name);d=G/name
+assert not (d/'report.json').exists();deploy.admission()
+nonce,order=contract_for(d);incomplete=[]
+for key in order:
+ result=json.loads((d/(key+'.result')).read_bytes());rc=result['exit'];assert type(rc)==int
+ assert result==dict(run=nonce,lane=key,stopped=stopped(d/key),exit=rc,receipt=None if rc else digest(d/key/'complete'))
+ if rc:incomplete.append(key)
+assert digest(media)==android and set(p.name for p in d.iterdir() if p.is_dir())==set(order)
+checks={};sites=set();evidence={};files={'edge':'signals','sibling':'observed','clients':'observed','recovery':'diagnostics.json'}
+for lane in order:
+ if lane in incomplete:continue
+ group=lanes[lane]
+ sub=d/lane;done=json.loads((sub/'complete').read_bytes());proof=sub/files[lane];obs=json.loads(proof.read_bytes())
+ assert json.loads((sub/'intent').read_bytes())==dict(run=nonce,scope=lane,contract=digest(d/'contract'),launcher=digest(G/(lane+'.py')))
+ assert done['observations']==digest(proof) and done['run']==nonce and done['passed']==group
+ if lane!='sibling':
+  assert done['site'] not in sites;sites.add(done['site'])
+ stopped=sub/('stopped.sha' if lane in ('edge','recovery') else 'stopped');assert re.fullmatch('[a-f0-9]{64}',stopped.read_text())
+ if lane=='clients':
+  assert obs==dict(events=list(services_events()),report=['P0_CA_RESULT complete'],providers=group[-3:])
+  assert obs['events'].count('CA Android template ready')==1 and obs['events'].count('CA Android clone retired')==6
+ elif lane=='recovery':
+  assert (sub/'rc').read_text()=='0\n' and (sub/'cut').is_file() and set(obs)=={'initial','returning'}
+  first,last=obs['initial'],obs['returning'];assert set(first)=={'site','boot','plan','oracle',*group[:3]} and first['plan']==digest(new)
+  assert first['boot']!=last['boot'] and first==dict(last,boot=first['boot']) and all(re.fullmatch('[a-f0-9]{64}',h) for row in (first,last) for h in row.values())
+ elif lane=='sibling':
+  assert obs==['P0-RESTORE parked','P0-SIBLING passed'] and json.loads((sub/'claims').read_bytes())==sorted(['returning-matrix-restore.verified']+[k+'.'+s for k in ('prometheus.query-window','node-exporter.scrape-exporter') for s in ('actors','reads')])
+ else:
+  assert obs==['CAEDGE ready','CAEDGE authorized','CA controlled observation provider.caddy reload','CAEDGE passed']
+  assert done['plan']==digest(sub/'plan') and json.loads((sub/'plan').read_bytes())['functional']==rows and done['crl']==digest(sub/'issuer-crl.der')
+  assert re.fullmatch('[a-f0-9]{64}',done['chain']) and done['chain'] in (sub/'observe.sh').read_text()
+ assert not checks.keys()&set(group);checks.update(dict.fromkeys(group,'passed'));evidence[lane]=dict(receipt=digest(sub/'complete'),observation=digest(proof),stopped=stopped.read_text())
+if incomplete or order!=list(lanes):
+ dump(d/'partial.json',dict(mode='diagnostic-only',run=nonce,contract=digest(d/'contract'),evidence=evidence,verified=sorted(checks),incomplete=incomplete,notRequested=sorted(set(lanes)-set(order))))
+ print('diagnostic only:',len(checks),'verified from complete lanes; incomplete:',incomplete)
+ raise SystemExit(1 if incomplete else 0)
+assert set(checks)==ids and len(checks)==43 and len(sites)==3
+dump(d/'report.json',dict(mode='coordinated-rwfs-development',run=nonce,contract=digest(d/'contract'),evidence=evidence,checks=checks));print('43/43 coordinated RWFS development; no acceptance credit')

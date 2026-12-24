@@ -70,6 +70,26 @@ class ColdSiteTest(unittest.TestCase):
         self.backup(error="output already exists")
         self.assertEqual(ciphertext, self.archive.read_bytes())
 
+    def test_workplace_requires_explicit_role_and_original_pins(self):
+        backup = ('backup', self.raw, self.recipient, self.archive, '--workplace')
+        pin = ('--expected-source-sha256', hashlib.sha256(self.raw.read_bytes()).hexdigest())
+        self.call(*backup, *pin, error='expected a partitionless ext4 P0WORK')
+        subprocess.run(['mke2fs', '-q', '-F', '-t', 'ext4', '-O', 'project', '-L', 'P0WORK', self.raw], check=True)
+        pin = ('--expected-source-sha256', hashlib.sha256(self.raw.read_bytes()).hexdigest())
+        site = subprocess.check_output(['blkid', '-p', '-s', 'UUID', '-o', 'value', self.raw], text=True).strip()
+        self.backup(error='expected a partitionless ext4 P0SITE')
+        self.call(*backup, error='requires a stopped-source digest')
+        self.call(*backup, *pin, '--zstd')
+        restore = ('restore', self.archive, self.identity, self.target, *pin)
+        self.call(*restore, '--workplace', error='original disk UUID')
+        length = ('--zstd-size', self.raw.stat().st_size, '--expected-site-uuid')
+        self.call(*restore, *length, site, error='expected a partitionless ext4 P0SITE')
+        self.call(*restore, '--workplace', *length, 'wrong', error='differs from site binding')
+        self.assertFalse(self.target.exists())
+        self.call(*restore, '--workplace', *length, site)
+        self.assertFalse(self.target.samefile(self.raw))
+        self.assertEqual(self.target.read_bytes(), self.raw.read_bytes())
+
     def test_leased_backup_requires_the_exact_stopped_source_cut(self):
         original = self.raw.read_bytes()
         pin = hashlib.sha256(original).hexdigest()

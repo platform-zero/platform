@@ -19,7 +19,7 @@ def require(ok):
     if not ok: raise ValueError('invalid network profile')
 
 
-def render(profile):
+def render(profile, *, peer=None):
     require(set(profile)=={'domain','services','internet'})
     domain=profile['domain']; services=profile['services']; wan=profile['internet']
     require(isinstance(domain,str) and len(domain)<=230 and '.' in domain and
@@ -31,9 +31,18 @@ def render(profile):
     if 'mail' in services:
         # Stalwart's private leaf has the single DNS SAN "mail".
         options.append('--add-host=mail:10.77.0.1')
-    # SSH uses the separate access NIC, not the Services link or the optional uplink.
+    # A packet arriving on the sibling link cannot use Linux's weak-host
+    # routing to enter SSH at the address of the separate access interface.
+    inbound=[]
+    if peer is not None:
+        name,commissioned=peer
+        require(re.fullmatch('[a-zA-Z0-9_-]{1,15}',name) and type(commissioned) is bool)
+        if commissioned:
+            require(wan is None)
+            inbound.append(f'  iifname "{name}" ip saddr 10.77.0.1 ip daddr 10.77.0.2 tcp dport 22 ct state new accept')
+        inbound.append(f'  iifname "{name}" drop')
     rules=['table inet workplace {', ' chain ingress {', '  type filter hook input priority 0; policy accept;',
-           '  ct state established,related accept', '  ip daddr 10.77.0.2 drop', '  iifname "wp-out" drop', ' }',
+           '  ct state established,related accept', *inbound, '  ip daddr 10.77.0.2 drop', '  iifname "wp-out" drop', ' }',
            ' chain egress {','  type filter hook output priority 0; policy accept;',
            '  meta skuid 10000-19999 ip daddr 10.77.0.1 tcp dport 443 accept']
     if 'mail' in services:
@@ -61,7 +70,11 @@ def configure():
         st=path.stat(); require(path.is_file() and st.st_uid==0 and not st.st_mode&0o022 and st.st_size<=8192)
         profile=json.loads(path.read_bytes())
     else: profile=DEFAULT
-    rules,options=render(profile)
+    peers=[d.name for d in Path('/sys/class/net').iterdir() if (d/'address').read_text().strip()=='52:54:00:50:00:02']
+    require(len(peers)<=1)
+    commissioned=os.path.lexists(root/'assurance.json')
+    require(not commissioned or (peers and profile['internet'] is None))
+    rules,options=render(profile,peer=(peers[0],commissioned) if peers else None)
     subprocess.run(['/usr/sbin/nft','-f','-'],input=rules,text=True,check=True)
     if profile['internet'] is not None:
         # Dedicated operator-supplied point-to-point uplink only. No guest forwarding.

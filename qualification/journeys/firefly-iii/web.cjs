@@ -85,6 +85,21 @@ async function assets(p){
   } finally {p.off('response',observe);}
 }
 function accountRow(p,wallet){return p.locator('tr').filter({has:p.getByRole('link',{name:wallet,exact:true})});}
+function starterAccounts(records,label){
+  // Stock NewUserController creates all three, even with a zero savings balance.
+  const names=[label,'Cash wallet',label+' savings account'];
+  assert.equal(new Set(names).size,3);
+  assert.deepEqual(records.map(r=>r.attributes.name).sort(),[...names].sort());
+  for(const r of records)assert(typeof r.id==='string'&&/^[1-9][0-9]*$/.test(r.id));
+  assert.equal(new Set(records.map(r=>r.id)).size,3);
+  return names.map(name=>records.find(r=>r.attributes.name===name).id);
+}
+async function starter(p,label,pins){
+  mark('starter-list');const ids=starterAccounts(await assets(p),label);
+  if(pins)assert.deepEqual(ids,pins.map(String));
+  mark('starter-row');await accountRow(p,label).waitFor();
+  return ids;
+}
 async function balance(p,wallet,amount){
   const records=await assets(p);const row=accountRow(p,wallet);
   try {await row.waitFor();} catch(e){console.error('Asset list witness:',JSON.stringify({count:records.length,matching:records.filter(x=>x.attributes?.name===wallet).length,visibleRows:await p.locator('tr:visible').count()}));throw e;}
@@ -141,19 +156,34 @@ async function enterExpense(p,wallet,note,merchant){
   at('expense redirect');await p.waitForURL(u=>u.origin===origin && !u.pathname.startsWith('/transactions/create/'));
 }
 async function register(p,note,merchant){await visit(p,'/transactions/withdrawal/all');const row=p.locator('tr').filter({has:p.getByRole('link',{name:note,exact:true})});await row.waitFor();const text=await row.innerText();assert(text.includes(merchant));assert(/€\s*12\.34/.test(text));return shownLink(row,note,'transactions');}
-async function run(){
-  const b=await launch(origin),tag=randomBytes(6).toString('hex'),wallet='Household '+tag,note='Market visit '+tag,merchant='Produce stall '+tag;
+function principal(grant,role){
+  if(!grant)return {};
+  assert.equal(process.env.PW_FINANCE_MODE,'sso');assert.equal(process.env.PW_FINANCE_CONTROLS,'1');
+  assert.match(grant.tag,/^[0-9a-f]{12}$/);
+  return {...grant[role],role,singleLogin:true};
+}
+function nextLogin(state){
+  if(!state.singleLogin)return state;
+  assert(state.submitted&&state.otpSubmitted);
+  const {user,role,password,secret,lastCode}=state;
+  return {user,role,password,secret,lastCode,singleLogin:true};
+}
+async function run(grant=null){
+  const ownerState=principal(grant,'owner'),peerState=principal(grant,'outsider');
+  const b=await launch(origin),tag=grant?grant.tag:randomBytes(6).toString('hex'),wallet='Household '+tag,note='Market visit '+tag,merchant='Produce stall '+tag;
   try{
-    const ownerState={},peerState={};at('owner sign-in');const owner=await login(b,'owner',ownerState);
-    at('owner first use');await onboard(owner,'Starter '+tag);
-    at('peer sign-in');const peer=await login(b,'outsider',peerState);const peerWallet='Separate '+tag;
-    at('peer first use');await onboard(peer,peerWallet);
+    at('owner sign-in');const owner=await login(b,'owner',ownerState);
+    if(!grant){at('owner first use');await onboard(owner,'Starter '+tag);}
+    else await starter(owner,'Starter '+grant.seed,grant.binding.accounts.owner);
+    at('peer sign-in');const peer=await login(b,'outsider',peerState);const peerWallet='Separate '+(grant?grant.seed:tag);
+    if(!grant){at('peer first use');await onboard(peer,peerWallet);}
+    else await starter(peer,peerWallet,grant.binding.accounts.outsider);
     at('open wallet');await createWallet(owner,wallet);await enterExpense(owner,wallet,note,merchant);
     at('original balance');const originalAccount=await balance(owner,wallet,'87.66');
     at('original register');const originalExpense=await register(owner,note,merchant);
     await owner.context().close();at('fresh owner login');
     const controls=process.env.PW_FINANCE_CONTROLS==='1'?require('./sso-controls.cjs'):null;
-    const returned=controls?await controls.returning(b,ownerState,at):null;
+    const returned=controls?await controls.returning(b,nextLogin(ownerState),at):null;
     const fresh=returned?returned.p:await login(b,'owner',ownerState);
     at('read balance');const accountPath=await balance(fresh,wallet,'87.66');at('read register');const expensePath=await register(fresh,note,merchant);
     await require('../../journey_core/review.cjs')(fresh,origin);
@@ -164,14 +194,14 @@ async function run(){
     at('peer expense link');const peerExpense=await peerDenial(peer,expensePath);
     at('owner recheck');assert.equal(await balance(fresh,wallet,'87.66'),accountPath);assert.equal(await register(fresh,note,merchant),expensePath);
     let controlEvidence={};
-    if(controls){at('excluded issuer member');const excludedSubject=await controls.exclusion(b);
+    if(controls){at('excluded issuer member');const excludedSubject=await controls.exclusion(b,grant?.nonmember);
       at('finance sign-out');controlEvidence=await controls.finish(fresh,returned.account,accountPath);
       assert.notEqual(controlEvidence.issuerSubject,excludedSubject);controlEvidence.excludedLedger=403;controlEvidence.excludedImporter=403;
     }
     console.log(JSON.stringify({journey:'firefly-household-ledger',...controlEvidence,mode:process.env.PW_FINANCE_MODE||'sso',accountPath,expensePath,wallet,note,currency:'EUR',opening:'100.00',expense:'12.34',balance:'87.66',otherAdministrationHasOwnAccount:true,peerAccount,peerExpense}));
   }finally{await b.close();}
 }
-module.exports={origin,issuer,login,visit,onboard,assets,balance,peerDenial,createWallet,enterExpense,register,shownLink};
+module.exports={origin,issuer,login,visit,onboard,assets,balance,peerDenial,createWallet,enterExpense,register,shownLink,principal,nextLogin,starter,starterAccounts,run};
 if(require.main===module)run().catch(()=>{
   console.error('Firefly failed:',stage);
   process.exitCode=require('../../full_stack/failure-step.cjs')('firefly-iii',stage);

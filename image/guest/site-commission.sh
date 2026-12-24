@@ -242,7 +242,8 @@ if len(raw)>2048 or not text or text=="Disposable browser test site." or "\ufffd
 }
 has_site_history() {
     local marker
-    for marker in "$site/site-id" "$site/.site-id.sha256" "$site/oci-canonical" "$site/kopia-staging" "$site/site-render" "$site/site-vapid" "$site/pki" "$site/initializers" "$inputs/.pki-started"; do
+    for marker in "$site/site-id" "$site/.site-id.sha256" "$site/oci-canonical" "$site/kopia-staging" "$site/site-render" "$site/site-vapid" "$site/pki" "$site/initializers" "$inputs/.pki-started" \
+        "$site/ca-claims" "$site/ca-history.jsonl" "$site/ca-history.jsonl.pending" "$site/.ca-timer-cut" "$site/.ca-timer-cut.pending"; do
         if exists "$marker"; then return 0; fi
     done
     if exists "$site/volumes"; then

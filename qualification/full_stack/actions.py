@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 
@@ -36,14 +37,26 @@ def case_suite(case, suite, independent, media=False):
     return suite
 
 
-def timed_out_step(env,case):
+def client_label(env,name):
     try:
-        with os.fdopen(os.open(Path(env['PW_SITE'])/'client-phase',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as handle:
+        with os.fdopen(os.open(Path(env['PW_SITE'])/name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as handle:
+            info=os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or not 0<info.st_size<64:return None
             raw=handle.read(64)
-        if not raw.endswith(b'\n') or b'\n' in raw[:-1]:return None
-        step=raw[:-1].decode('ascii')
+        if len(raw)!=info.st_size or not raw.endswith(b'\n') or b'\n' in raw[:-1]:return None
+        return raw[:-1].decode('ascii')
     except (KeyError,OSError,UnicodeError):return None
+
+
+def timed_out_step(env,case):
+    step=client_label(env,'client-phase')
     return step if known_step(case,step) else None
+
+
+def exit_step(env,case,code):
+    if type(code) is int and code==1 and case[1]=='stock-android':
+        return timed_out_step(env,case)
+    return client_step(case,code)
 
 
 def command(case, spec, scratch, apk_dir):
@@ -61,16 +74,16 @@ def run_client(site, index, case, spec, env, scratch, apk_dir):
     if review:
         env['PW_REVIEW_KIND']='android' if client=='stock-android' else 'web'
     env['PW_JOURNEY_SITE'] = getattr(site,'origin_profile','disposable')
-    if site.desk and case in {('sogo','web'), ('seafile','web')}:
+    if 'desk' in site.actors and case in {('sogo','web'), ('seafile','web')}:
         env['PW_SHARED_ISSUER_LOGOUT'] = '1'
     if step_case(case): env['PW_FULL_FAILURE_STEP'] = journey
-    env['PW_CASE_ROSTER'] = case_roster(case,site.disjoint,site.files,site.social,site.importer,site.operators,
-                                        site.board,site.desk,site.chore,site.home,site.terminal,site.media)
+    env['PW_CASE_ROSTER'] = case_roster(case,**site.actors)
     cmd = command(case, spec, scratch, apk_dir)
     timeline = getattr(site,'timeline',None)
     if timeline is not None: timeline.event('client-started',case=index,journey=journey,client=client)
     try:
-        subprocess.run(cmd,env=env,check=True,timeout=spec.seconds,stdin=subprocess.DEVNULL,
+        execute = getattr(site, 'execute_client', subprocess.run)
+        execute(cmd,env=env,check=True,timeout=spec.seconds,stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     finally:
         if timeline is not None: timeline.event('client-ended',case=index,journey=journey,client=client)
@@ -90,7 +103,7 @@ def action(site, case, scratch, apk_dir, *, idle_login=False):
     spec = binding((case[0],'idle') if idle_login else case)
     phase = 'fixture-handoff'
     try:
-        with (site.terminal_transport() if qbt else nullcontext()), site.handoff(index,case_suite(case,spec.suite,site.home,site.media)) as env:
+        with (site.terminal_transport() if qbt else nullcontext()), site.handoff(index,case_suite(case,spec.suite,'home' in site.actors,'media' in site.actors)) as env:
             phase = 'client-start'
             try:
                 run_client(site,index,case,spec,env,scratch,apk_dir)
@@ -99,7 +112,7 @@ def action(site, case, scratch, apk_dir, *, idle_login=False):
                 if step is not None: raise CaseFailure('client-timeout',step) from None
                 raise CaseFailure('client-timeout') from None
             except subprocess.CalledProcessError as err:
-                step = client_step(case, err.returncode)
+                step = exit_step(env,case,err.returncode)
                 if step is not None: raise CaseFailure('client-exit', step) from None
                 raise CaseFailure('client-exit') from None
             except Exception:

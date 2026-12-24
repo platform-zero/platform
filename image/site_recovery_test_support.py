@@ -202,7 +202,7 @@ def provision_recovery(store, work, site):
         os.close(fd)
 
 
-def restore_site_archive(store, binding, archive, restored, timeout, *, expected_source):
+def restore_site_archive(store, binding, archive, restored, timeout, *, expected_source, zstd_size=None, workplace=False):
     require(isinstance(expected_source, str) and re.fullmatch('[0-9a-f]{64}',expected_source),
             'need an independent stopped-source digest')
     site, recipient=binding['siteUuid'],binding['recipient']
@@ -215,19 +215,24 @@ def restore_site_archive(store, binding, archive, restored, timeout, *, expected
             'unsafe original recovery claim')
     key=entry/'identity.agekey'
     require(recovery_recipient(key)==recipient, 'original recovery identity does not match the site')
-    cold_command(['restore',archive,key,restored,'--expected-source-sha256',expected_source,
-                  '--expected-site-uuid',site], 'authenticated no-clobber cold restore failed',timeout)
+    args = ['restore',archive,key,restored,'--expected-source-sha256',expected_source,'--expected-site-uuid',site]
+    if workplace:
+        args.append('--workplace')
+    if zstd_size is not None:
+        require(type(zstd_size) is int and 0 < zstd_size < 2**63, 'invalid compressed restore length')
+        args.extend(['--zstd-size',zstd_size])
+    cold_command(args, 'authenticated no-clobber cold restore failed',timeout)
 
 
-def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None):
+def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None, compress=False, workplace=False):
     source_id = file_identity(source)
     if expected_cut is not None:
         expected_id, expected_sha = expected_cut
         require(expected_id == source_id and re.fullmatch(r'[a-f0-9]{64}', expected_sha), 'stopped source changed before cold copy')
     archive, restored = (work / name for name in ('site.age', 'restored.raw'))
     require(all(absent(path) for path in (archive, restored)), 'cold artifact path already exists')
-    # age streams the whole logical disk, including holes; a raw restore allocates it too.
-    # Avoid starting a known-impossible recovery. This is an estimate, not a reservation.
+    # Admit both whole logical disks even when the encrypted stream uses
+    # cold-site's sparse zstd mode. This is an estimate, not a reservation.
     size = source_id[2]
     require(shutil.disk_usage(work).free >= 2 * size + max(16 * 1024**2, size // 100),
             'insufficient free space for a full encrypted archive and independent restore')
@@ -239,8 +244,13 @@ def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None):
     require(file_identity(source) == source_id, 'stopped source changed before encryption')
     source_hash = digest(source) if expected_cut is None else expected_sha
     backup = ['backup', source, recipient, archive, '--expected-source-sha256', source_hash]
+    if workplace:
+        backup.append('--workplace')
+    if compress:
+        backup.append('--zstd')
     cold_command(backup, 'encrypted cold backup failed', timeout)
-    restore_site_archive(store,binding,archive,restored,timeout,expected_source=source_hash)
+    restore_site_archive(store,binding,archive,restored,timeout,expected_source=source_hash,
+                         zstd_size=size if compress else None,workplace=workplace)
     st = restored.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid() and
             stat.S_IMODE(st.st_mode) == 0o600 and not source.samefile(restored) and

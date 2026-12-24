@@ -54,6 +54,7 @@ def process(operation, request):
         save_roster(rows)
         # Revocation must not depend on a healthy home or container store.
         (Path('/run/workplace/principals') / row['name']).unlink(missing_ok=True)
+        (Path('/run/workplace/assurance') / row['name']).unlink(missing_ok=True)
         (Path('/run/workplace/providers') / str(row['uid']) / 'bedrock.json').unlink(missing_ok=True)
         run('loginctl', 'disable-linger', row['name'])
         run('loginctl', 'terminate-user', row['name'])

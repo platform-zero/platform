@@ -1,6 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict'),{execFileSync}=require('node:child_process'),path=require('node:path'),{randomBytes}=require('node:crypto');
-const {launch,session,openNewLibrary,uploadFiles,openLibraryShare,removeLibraryShare,files,origin}=require('../seafile/browser.cjs');
+const {launch,session,openNewLibrary,uploadFiles,files,origin}=require('../seafile/browser.cjs');
+const {grantEditor,revokeEditor}=require('../seafile/grant.cjs');
+const {libraryId}=require('../seafile/share-readback.cjs');
 const {verifyFile,readDownload}=require('../seafile/readback.cjs');
 const link=(p,n)=>p.getByRole('link',{name:n,exact:true}),text=(p,n)=>p.getByText(n,{exact:true}),button=(p,n)=>p.getByRole('button',{name:n,exact:true});
 const doc=(...args)=>execFileSync('python3',['-B',path.join(__dirname,'document.py'),...args]);
@@ -28,11 +30,15 @@ async function openEditor(c,resource){
  return {page,frame,canvas};
 }
 async function append(editor,marker){const {page,canvas}=editor;await page.bringToFront();await canvas.click({position:{x:280,y:185},timeout:20000});await page.keyboard.press('Control+End');await page.keyboard.press('Enter');await page.waitForTimeout(500);await page.keyboard.insertText(marker);await page.keyboard.press('Control+s');}
-async function run(){const b=await launch(files,true),owner={},reader={};try{
- const id=randomBytes(5).toString('hex'),lib='Working papers '+id,filename='handover-'+id+'.docx',original='Opening '+id,a='41'+BigInt('0x'+id).toString()+'17',bob='62'+BigInt('0x'+id).toString()+'39',bytes=doc('create',original);
- stage='owner library';const {page:p,context:oc}=await session(b,'owner',owner,files,true);await openNewLibrary(p);const dialog=p.getByRole('dialog');await dialog.locator('input[type=text]').first().fill(lib);await button(dialog,'Submit').click();await link(p,lib).click();const library=p.url();
+async function run(g=null){
+ const actor=role=>g?{...g[role],returning:true,singleLogin:true}:{};
+ if(g)assert.match(g.tag,/^[a-f0-9]{12}$/);
+ const b=await launch(files,true),owner=actor('owner'),reader=actor('reader');try{
+ const id=g?g.tag:randomBytes(5).toString('hex'),lib='Working papers '+id,filename='handover-'+id+'.docx',original='Opening '+id,a='41'+BigInt('0x'+id).toString()+'17',bob='62'+BigInt('0x'+id).toString()+'39',bytes=doc('create',original);
+ stage='owner library';const {page:p,context:oc}=await session(b,'owner',owner,files,true);await openNewLibrary(p);const dialog=p.getByRole('dialog');await dialog.locator('input[type=text]').first().fill(lib);await button(dialog,'Submit').click();await link(p,lib).click();await p.waitForURL(u=>u.origin===files&&u.pathname.startsWith('/library/')&&decodeURIComponent(u.pathname).endsWith('/'+lib+'/'));const library=p.url(),rid=libraryId(files,library);
  stage='original upload';const pick=await uploadFiles(p);await pick.setFiles({name:filename,mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:bytes});await link(p,filename).waitFor();const resource=new URL(await link(p,filename).getAttribute('href'),files).href;assert.equal(new URL(resource).origin,files);await verifyFile(p,filename,bytes);
- stage='grant editor';await p.goto(files+'/my-libs/');await openLibraryShare(p,lib);const panel=p.locator('#share-to-user-panel'),email=require('../seafile/browser.cjs').fileAddress('reader');await text(panel,'Search users...').click();await p.getByPlaceholder('Search users',{exact:true}).fill(email);await p.getByRole('option').filter({hasText:email.split('@')[0]}).click();await panel.locator('.permission-editor__control').click();await p.locator('.permission-editor__option').filter({hasText:/^Read-Write/}).click();await button(panel,'Submit').click();const grant=panel.locator('.share-list-container tr').filter({hasText:email.split('@')[0]});await text(grant,'Read-Write').waitFor();
+ assert.equal(new URL(resource).pathname,`/lib/${rid}/file/${filename}`);
+ stage='grant editor';const grant=await grantEditor(p,lib,library,()=>{});
  stage='owner editor';const one=await openEditor(oc,resource);
  stage='collaborator editor';const {context:rc}=await session(b,'reader',reader,files,true);const two=await openEditor(rc,resource);
  stage='owner edits';await append(one,a);await one.page.waitForTimeout(3500);stage='collaborator edits';await append(two,bob);await two.page.waitForTimeout(3500);
@@ -41,27 +47,43 @@ async function run(){const b=await launch(files,true),owner={},reader={};try{
  stage='open library';const check=await oc.newPage();let digest;
  // The last editor closing starts the asynchronous Seafile callback.
  // Allow a minute of polling delays, never another edit or save.
- for(let n=0;n<=20;n++){
+ const deadline=performance.now()+60000;
+ // A forced checkpoint can already contain both edits while the last
+ // editor's close is still assembling a different DOCX. Pin only a stable
+ // sequence of uncached downloads before withdrawing the grant.
+ let candidate=null,firstSeen=0;
+ while(performance.now()<deadline){
   stage='open library';await check.goto(library);
   stage='independent Seafile download';
   const saved=await readDownload(check,filename,f=>{
    stage='read saved document';return doc('read',f).toString();
   });
   stage='verify co-edits';
-  if([original,a,bob].every(x=>saved.observation.includes(x))){digest=saved.digest;break;}
-  if(n<20)await check.waitForTimeout(3000);
+  const now=performance.now();assert(now<deadline);
+  if([original,a,bob].every(x=>saved.observation.split(x).length===2)){
+   if(candidate!==saved.digest){candidate=saved.digest;firstSeen=now;}
+   else if(now-firstSeen>=15000){digest=candidate;break;}
+  }else candidate=null;
+  await check.waitForTimeout(Math.min(3000,Math.max(0,deadline-performance.now())));
  }
  assert(digest,'missing co-edits');
  stage='close collaborator';await rc.close();await check.close();
  stage='reopen share management';await p.bringToFront();
- await p.goto(files+'/my-libs/');await openLibraryShare(p,lib);await text(grant,'Read-Write').waitFor();
- stage='revoke';const statuses=new Set();
- const observe=r=>{if(new URL(r.url()).origin===files&&r.request().method()==='DELETE'&&statuses.size<4)statuses.add(r.status());};
- p.on('response',observe);
- try{await removeLibraryShare(grant);}catch(e){console.error('ONLYOFFICE revoke HTTP statuses',[...statuses]);throw e;}finally{p.off('response',observe);}
- stage='returning collaborator';const {page:denied}=await session(b,'reader',reader,files,true);
+ stage='revoke';await revokeEditor(p,lib,library,grant);
+ stage='returning collaborator';const {page:denied}=await session(b,'reader',{...reader,submitted:false,otpSubmitted:false},files,true);
  stage='verify revoked resource';await denied.goto(resource);await text(denied,'Unable to view file').waitFor();assert.equal(denied.url(),resource);assert.equal(denied.frames().filter(f=>f.url().startsWith(office+'/')).length,0);
+ stage='owner redownload';const after=await oc.newPage();await after.goto(library);
+ assert.equal(after.url(),library);
+ const final=await readDownload(after,filename);
+ stage='unchanged document';assert.equal(final.digest,digest,'document changed after revocation');
+ if(g){
+  stage='outsider login';const {page:outside}=await session(b,'outsider',actor('outsider'),files,true);
+  stage='outsider denial';await outside.goto(resource);await text(outside,'Unable to view file').waitFor();assert.equal(outside.url(),resource);
+  assert(!outside.frames().some(f=>f.url().startsWith(office+'/')));
+  return {rid,digest};
+ }
  console.log(JSON.stringify({journey:'onlyoffice-coedit',filename,digest,verifiedMarkers:3,revoked:'Unable to view file'}));
  stage='browser close';
  }finally{await b.close();}}
-run().catch(e=>{console.error('ONLYOFFICE failed:',stage,e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('onlyoffice',stage);});
+module.exports={run,stage:()=>stage};
+if(require.main===module)run().catch(e=>{console.error('ONLYOFFICE failed:',stage,e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('onlyoffice',stage);});

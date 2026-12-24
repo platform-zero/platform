@@ -14,7 +14,7 @@ import signal
 import stat
 import sys
 
-from ovmf_test import FIRMWARE, boot_observer, call, diagnostics, digest, need
+from ovmf_test import os_drive, FIRMWARE, boot_observer, call, diagnostics, digest, need
 
 HERE = Path(__file__).resolve().parent
 HEX = r'[a-f0-9]{64}'
@@ -40,7 +40,7 @@ def boot(run, image, disk, password_disk, phase, prior):
             '-qmp', f'unix:{qmp},server=on,wait=off', '-serial', 'stdio',
             '-drive', f'if=pflash,format=raw,readonly=on,file={FIRMWARE / "OVMF_CODE_4M.fd"}',
             '-drive', f'if=pflash,format=raw,file={vars}',
-            '-drive', f'if=virtio,format=qcow2,readonly=on,file={image}',
+            '-drive', os_drive(run, image, {'install':'install','reboot':'restart'}.get(phase)),
             '-drive', f'if=virtio,format=raw,file={disk}',
             '-drive', f'if=none,id=operator-key,format=raw,readonly=on,file={password_disk}',
             '-device', 'virtio-blk-pci,drive=operator-key,serial=p0-kopia-custody']

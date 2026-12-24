@@ -15,7 +15,6 @@ epoch=$(python3 -IB "$here/build_inputs.py" check "$in" "$lock" "$2")
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 JAVA_TOOL_OPTIONS="-Duser.home=$HOME"
 export GRADLE_USER_HOME=$HOME/.gradle P0_MAVEN_INPUT=$in/m2
 export GOENV=off GOCACHE=$HOME/gocache GOTOOLCHAIN=local GOPROXY=off
-export P0_SQUASHFS_CPUS=5
 case $1 in
     compile)
         [[ $EUID != 0 && ! -e bundle && ! -e bundle.sha && ! -e compile && ! -e services.qcow2 && ! -e workplace.qcow2 ]]

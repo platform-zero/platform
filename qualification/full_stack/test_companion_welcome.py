@@ -40,7 +40,7 @@ class Phone:
 
 class Welcome(unittest.TestCase):
     def test_reopens_from_stock_launcher_once_before_first_app_tap(self):
-        launcher=widget('com.google.android.apps.nexuslauncher','')
+        launcher=widget('com.android.launcher3','')
         welcome=widget(client.PKG,'Connect to my Home\u00a0Assistant server')
         d=Phone([[launcher],[welcome]])
         stages=[]
@@ -55,16 +55,17 @@ class Welcome(unittest.TestCase):
         self.assertEqual(d.calls[2:], [('input','tap',40,30)])
 
     def test_profile_uses_shipped_sidebar_and_requires_both_labels(self):
-        home=[widget(client.PKG,'Overview'),widget(client.PKG,'Sidebar toggle')]
+        home=[widget(client.PKG,'Sidebar toggle')]
         member=widget(client.PKG,'House phone resident')
         member['bounds']='[0,300][80,360]'
-        d=Phone([home,[member],[member],[member,widget(client.PKG,'Log out')]])
+        moving=dict(member,bounds='[0,300][20,360]')
+        d=Phone([home,home,[moving],[member],[member],[member,widget(client.PKG,'Log out')]])
         with patch.object(client.time,'sleep'):
             client.check_resident(d,'House phone resident')
         self.assertEqual(d.calls,[('input','tap',40,30),('input','tap',40,330)])
 
     def test_read_only_deep_link_only_if_dashboard_remains(self):
-        home=[widget(client.PKG,'Overview')]
+        home=[widget(client.PKG,'Overview'),widget(client.PKG,'Sidebar toggle')]
         member=widget(client.PKG,'House phone resident')
         d=Phone([home,home,home,[member,widget(client.PKG,'Log out')]])
         with patch.object(client.time,'monotonic',side_effect=iter(range(0,200,4))),patch.object(client.time,'sleep'):

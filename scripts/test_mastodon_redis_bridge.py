@@ -68,7 +68,9 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
 
     def test_pinned_native_approval_and_sidekiq_cleanup_keys(self):
         profile = self.profile()
-        for operation in ([b'INCRBY', b'activity:accounts:local:1775001600', b'1'],
+        reply = b'activity:interactions:1775001600'
+        for operation in ([b'INCRBY', reply, b'1'], [b'EXPIRE', reply, b'15778476'],
+                          [b'INCRBY', b'activity:accounts:local:1775001600', b'1'],
                           [b'PFADD', b'activity:logins:1775001600', b'12'],
                           [b'PFCOUNT', b'activity:logins:1775001600', b'activity:logins:14'],
                           [b'HGET', b'account:12:regeneration', b'status'],
@@ -87,6 +89,10 @@ class FixedMastodonNativeRedisProfile(unittest.TestCase):
                           [b'HGET', b'account:42:other', b'status'], [b'HGET', b'account:0:regeneration', b'x'],
                           [b'GET', b'process_cleanup'], [b'SET', b'process_cleanup', b'persistent'],
                           [b'GET', prefix + b'activity:accounts:local:3'],
+                          [b'GET', reply], [b'DEL', reply], [b'INCRBY', reply, b'2'],
+                          [b'EXPIRE', reply, b'1'], [b'EXPIRE', reply, b'15778476', b'NX'],
+                          [b'INCRBY', reply[:-1]+b'1', b'1'], [b'INCRBY', prefix+reply, b'1'],
+                          [b'EVALSHA', self.sha.encode(), b'1', reply],
                           [b'PFCOUNT', b'activity:logins:1775001600', b'app:erp:secret'],
                           [b'EVALSHA', self.sha.encode(), b'1', b'account:42:regeneration']):
             with self.assertRaises(ValueError):

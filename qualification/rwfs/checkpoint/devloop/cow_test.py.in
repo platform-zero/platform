@@ -1,0 +1,24 @@
+from pathlib import Path
+import os,runpy,subprocess as sp,tempfile
+f=runpy.run_path('batch35/image/ovmf_test.py');check=f['development_site']
+with tempfile.TemporaryDirectory(dir='devloop') as d:
+ w=Path(d).resolve();base=w/'site.raw';base.write_bytes(bytes(1<<20));target=w/'a.qcow2'
+ def create(path):
+  sp.run(['qemu-img','create','-q','-f','qcow2','-F','raw','-b',base,path],check=True);path.chmod(0o600)
+ def reject(*args):
+  try:check(*args)
+  except RuntimeError:return
+  raise AssertionError('accepted invalid overlay')
+ create(target);check(w,target,base)
+ sp.run(['qemu-io','-f','qcow2','-c','write -P 0x44 0 4096',target],check=True,stdout=sp.DEVNULL)
+ assert not any(base.read_bytes());other=w/'b.qcow2';create(other);check(w,other,base)
+ sp.run(['qemu-io','-r','-f','qcow2','-c','read -P 0 0 4096',other],check=True,stdout=sp.DEVNULL)
+ target.chmod(0o640);reject(w,target,base);target.chmod(0o600)
+ (w/'sub').mkdir(mode=0o700);alt=w/'sub/site.raw';alt.write_bytes(base.read_bytes());reject(w,target,alt)
+ reject(w/'sub',target,base);alias=w/'link.qcow2';alias.symlink_to(target);reject(w,alias,base);alias.unlink();alias.hardlink_to(target);reject(w,target,base);alias.unlink()
+ for opts in [dict(site_format='raw'),dict(site_format='qcow2',maintenance=True),dict(site_format='qcow2',public_credentials={'p0-ca-disposable':b'fresh-v1'})]:
+  opts.setdefault('public_credentials',{'p0-ca-journey':b'manual-media-phone'})
+  try:f['boot'](w,None,target,'isolation','RW43 done','services',independent=True,serial_project=True,observer=True,observer_args=('returning',),os_phase='restart',development_backing=base,**opts)
+  except RuntimeError as e:assert 'development site requires' in str(e)
+  else:raise AssertionError('accepted wrong mode')
+ print('verified private chain, isolated writes and 8 rejected inputs')

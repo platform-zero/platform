@@ -14,7 +14,7 @@ if __name__ == '__main__':
     parser.add_argument('scratch', type=Path)
     args = parser.parse_args()
     with disposable_vm.fixture(args.image.resolve(strict=True), args.scratch.resolve(strict=True)) as env:
-        subprocess.run(['node',disposable_vm.HERE/'journey.cjs'],env=env,check=True,timeout=600)
+        subprocess.run(['node',Path(__file__).resolve().with_name('journey.cjs')],env=env,check=True,timeout=600)
 else:
     # One module (including the VM slot and shutdown hooks), not two copies.
     sys.modules[__name__] = disposable_vm

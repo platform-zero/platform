@@ -12,17 +12,18 @@ async function who(p){return p.evaluate(async expected=>{
   const sdk=window.mxMatrixClientPeg?.get();if(!sdk?.getDeviceId())throw Error('missing signed-in client');
   const account=await sdk.whoami();return account.user_id;
 },chat);}
-async function returning(b){
+async function returning(b,grant=null,mark=()=>{}){
   const role='member-a',cold=witness(),warm=witness();
-  note('cold Element to MAS to issuer');const p=await login(b,role,{observe:cold.observe});cold.check();
+  note('cold Element to MAS to issuer');const p=await login(b,role,{observe:cold.observe,grant,progress:mark});cold.check();mark('key');
   const original=await who(p);assert.equal(original,mxid(role));note('set up the original member’s device verification key');
   const recoveryKey=await require('./device-key.cjs').create(p);await p.context().close();
   note('warm issuer using separate account-console client');const c=await b.newContext();
-  const state=JSON.parse(fs.readFileSync(statePath(role),'utf8')),id=credential(role,'issuer');
+  mark('account');const prior=JSON.parse(fs.readFileSync(statePath(role),'utf8')),id=grant?grant[role]:credential(role,'issuer');
+  const state=grant?{...id,lastCode:prior.lastCode,singleLogin:true}:prior;
   const account=await accountPage(c,id,state,false,{role,email:mailbox(id.user)});
-  assert.equal(account.subject,fs.readFileSync(require('node:path').join(process.env.PW_SITE,'element-sub'),'utf8').trim());
+  assert.equal(account.subject,grant?id.subject:fs.readFileSync(require('node:path').join(process.env.PW_SITE,'element-sub'),'utf8').trim());
   assert.equal((await c.cookies([chat,mas,'https://'+hs])).length,0,'expected no destination or MAS session');
-  note('fresh Element and MAS return without credentials');const page=await login(b,role,{context:c,observe:warm.observe,warm:true,recoveryKey});warm.check();
+  mark('warm');note('fresh Element and MAS return without credentials');const page=await login(b,role,{context:c,observe:warm.observe,warm:true,recoveryKey,progress:mark,warmActor:grant?.[role]});warm.check();
   assert.equal(await who(page),original);
   return {page,account,receipt:{issuerSubject:account.subject,matrixId:original,coldAndWarmMasCallback:true}};
 }

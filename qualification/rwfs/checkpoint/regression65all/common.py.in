@@ -1,0 +1,110 @@
+from pathlib import Path as P
+import contextlib,sys,json,os,shutil,tempfile,subprocess as sp,hashlib,re,socket,secrets,resource
+resource.setrlimit(resource.RLIMIT_CORE,(0,0));os.umask(0o077)
+G=P(__file__).resolve().parent;A=G.parent;sys.path.insert(0,str(G));import deploy as deploy
+from deploy import v,check,digest,launch,runner_digest,assurance,B,base,prior,new
+from elastic_memory import Controller,guest_args
+from shared_vm import admit,DISK as MB
+from site_recovery_test_support import recovery_store,site_disk_uuid,provision_recovery,fsck,file_identity,cold_copy
+from qbt_notice import saved
+assert __debug__ and P.cwd()==B and not os.getenv('SSLKEYLOGFILE') and saved()
+pool=P('@ARCHIVE_VOLUME@');stack=P('@OS_VOLUME@');media=pool/'@MEDIA_SUBDIR@/android80/phone.squashfs';android='40e8673091ffa8ade63d8ec7180d538cb1a423c949a54a47ead8b01f65f3c8bf'
+assert pool.is_mount() and stack.is_mount() and pool.stat().st_dev!=stack.stat().st_dev
+runner=A/'patch65/ca/runner.sha256';policy=v.W/'policy';rtc=b'v1 02:00:00:52:54:02 172.31.251.2/30\n'
+rows=json.loads(new.read_bytes())['functional'];ids={r['id'] for r in rows};assert len(rows)==len(ids)==43
+apps=[r['id'] for r in rows if 'auth' in r];assert len(apps)==32
+lanes={'clients':apps+['provider.'+s for s in ['keycloak-auth-gateway','mastodon-rss-publisher','memcached','valkey']], 'recovery':['provider.'+s for s in ['postgres','mariadb','opensearch','openbao']], 'sibling':['provider.matrix-authentication-service','provider.synapse'], 'edge':['provider.caddy']}
+assert set(sum(lanes.values(),[]))==ids and len(sum(lanes.values(),[]))==43
+
+def private(parent,prefix='reg65-'):
+ p=P(tempfile.mkdtemp(dir=parent,prefix=prefix));p.chmod(0o700)
+ if 'system.posix_acl_default' in os.listxattr(p):os.removexattr(p,'system.posix_acl_default')
+ assert p.stat().st_mode&0o7777==0o700 and p.stat().st_uid==os.getuid();return p
+
+def dump(path,value):
+ with path.open('x') as f:json.dump(value,f,sort_keys=True);f.flush();os.fsync(f.fileno())
+
+def binding():
+ assert runner_digest()==runner.read_text().strip() and digest(policy)=='1984777c280b75665f8063d5d7f7675de87ef3450b25105e07d0087f55d4593c'
+ assert assurance.projection(pool/'@MEDIA_SUBDIR@/build104/full/bundle')==json.loads(new.read_bytes())
+ return dict(clientCPUs=10,coldFixture=digest(G/'cold-fixture.py'),recoverySource='lab-ssd',runner=runner_digest(),android=android,plan=digest(new),policy=digest(policy),lanes=lanes,source=prior,update=digest(deploy.U/'commands'),common=digest(G/'common.py'),deployment=digest(G/'deploy.py'))
+
+def client_volume():
+ p=P('@SITE_SSD@');dev=p.stat().st_dev
+ assert p.is_mount() and p.resolve()==p and dev not in (pool.stat().st_dev,stack.stat().st_dev) and os.access(p,os.W_OK)
+ block=P('/sys/dev/block',f'{os.major(dev)}:{os.minor(dev)}').resolve(strict=True)
+ if (block/'partition').exists():block=block.parent
+ assert (block/'queue/rotational').read_text().strip()=='0'
+ admit(p,elastic=True)
+ return p
+
+def pins():
+ return {k:digest(G/k) for k in ['chain','after','commands','reviewed','plan',*[s+'.py' for s in ('common','deploy','cold-fixture','finish',*lanes)]]}
+
+def contract_for(d):
+ contract=json.loads((d/'contract').read_bytes());nonce=contract['run'];order=contract['order']
+ assert re.fullmatch('[0-9a-f]{64}',nonce) and order in (list(lanes),list(lanes)[1:])
+ assert contract==dict(binding(),run=nonce,order=order,scripts=pins(),name=d.name)
+ return nonce,order
+
+def stopped(sub):
+ path=sub/('stopped.sha' if sub.name in ('edge','recovery') else 'stopped')
+ assert path.is_file() and not path.is_symlink() and re.fullmatch('[a-f0-9]{64}',path.read_text())
+ return path.read_text()
+
+def start(name,lane):
+ assert re.fullmatch('run[0-9]{3}',name);deploy.admission();d=G/name
+ nonce,names=contract_for(d)
+ assert {p.name for p in d.iterdir() if p.is_dir()}==set(names[:names.index(lane)])
+ for key in names[:names.index(lane)]:
+  result=json.loads((d/(key+'.result')).read_bytes())
+  assert result['run']==nonce and result['lane']==key and result['stopped']==stopped(d/key)
+ if lane=='clients':
+  client_volume()
+  assert digest(media)==android and android+'  '+str(media) in P('@ANDROID_PIN@').read_text().splitlines()
+  assert shutil.disk_usage(pool).free>780<<30 and shutil.disk_usage(stack).free>80<<30
+ sub=d/lane;sub.mkdir(mode=0o700);dump(sub/'intent',dict(run=nonce,scope=lane,contract=digest(d/'contract'),launcher=digest(P(sys.argv[0]))));return sub,nonce
+
+def fresh(sub):
+ assert sub.name in ('clients','recovery')
+ volume=client_volume()
+ admit(volume,elastic=True);assert MB==160*1024
+ work=private(volume);store=recovery_store(private('/var/tmp'),work);site=work/'site.raw'
+ dump(sub/'locations',[str(work),str(store)])
+ with site.open('xb') as f:f.truncate(MB<<20)
+ check('mke2fs','-q','-F','-t','ext4','-L','P0SITE','-E','root_owner=0:0,root_perms=0700,lazy_itable_init=0,lazy_journal_init=0',site)
+ fsck(site);uuid=site_disk_uuid(site);rec=provision_recovery(store,work,uuid);(sub/'binding.json').open('xb').write((work/'recovery-binding.json').read_bytes());print('original recovery binding committed');return site,uuid,store,rec
+
+def select_os(w):
+ deploy.W=w;deploy.disk=w/'os-disk/system.qcow2';deploy.check_disk()
+
+def verify_os(w):
+ select_os(w);assert digest(base)==prior
+ with v.export() as fs:
+  check('e2fsck','-fn',fs)
+  for path in deploy.links:assert b'Type: symlink' in check('debugfs','-R','stat '+path,fs)
+  for path,h in json.loads((deploy.D/'after').read_bytes()).items():
+   meta=check('debugfs','-R','stat '+path,fs);assert b'Type: regular' in meta and b'Links: 1 ' in meta and b'User:     0' in meta and b'Group:     0' in meta
+   with sp.Popen(['debugfs','-R','cat '+path,fs],stdout=sp.PIPE,stderr=sp.DEVNULL) as p:assert hashlib.file_digest(p.stdout,'sha256').hexdigest()==h and p.wait()==0
+ print('integrated RWFS overlay verified')
+
+def make_os(sub):
+ volume=pool if sub.name=='sibling' else stack
+ assert shutil.disk_usage(volume).free>55<<30
+ w=private(volume);disk=w/'os-disk/system.qcow2';disk.parent.mkdir(mode=0o700);(sub/'os').open('x').write(str(w))
+ check('cp','--sparse=always','--reflink=auto',base,disk);disk.chmod(0o600);assert digest(disk)==prior;select_os(w)
+ assert digest(new)==digest(A/'regression65/plan')
+ source=deploy.D/'commands';assert digest(source)==(deploy.D/'reviewed').read_text();script=source.read_text()
+ for path in deploy.links:
+  line='rm '+path+'\n';assert script.count(line)==1;script=script.replace(line,'')
+ assert script.startswith((deploy.U/'commands').read_text()) and script.count('rm ')==script.count('write ')==11
+ commands=sub/'commands';commands.open('x').write(script)
+ with v.export(True) as fs:
+  check('e2fsck','-fn',fs);r=sp.run(['debugfs','-w','-f',commands,fs],capture_output=True,check=True);assert len(r.stderr.splitlines())==1
+ verify_os(w);(sub/'applied').open('x').write(digest(disk));return w
+
+def bootloader():
+ src=B/'image/ovmf_test.py';code=src.read_text();mark='    if hold_prepare:\n        # Component-only smoke';assert code.count(mark)==1
+ for unit,conf in [('p0-site-prepare.service',b'[Service]\nTimeoutStartSec=60min\n'),('p0v3-vm-erp-native-site-install.service',b'[Service]\nTimeoutStartSec=65min\n'),('p0-ca.timer',b'[Timer]\nOnBootSec=\nOnBootSec=150min\nOnUnitActiveSec=1h\n')]:
+  code=code.replace(mark,f"    values['systemd.unit-dropin.{unit}'] = {conf!r}\n"+mark)
+ return src,code

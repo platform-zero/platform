@@ -110,7 +110,7 @@ class Link:
         server_hello = client_followup = False
 
         async def to_link():
-            nonlocal server_hello
+            nonlocal server_hello, client_followup
             budget = (8 << 20) if self.host else (256 << 10)
             prefix = b''
             while block := await incoming.read(BLOCK):
@@ -126,13 +126,24 @@ class Link:
                 elif self.host and client_followup:
                     # A ServerHello and certificate flight alone do not count.
                     self.count(host, len(block))
+                if not self.host and server_hello:
+                    client_followup = True
                 await self.send(key, block)
 
         async def from_link():
-            nonlocal client_followup
+            nonlocal client_followup, server_hello
+            prefix = b''
             while block := await queue.get():
-                if server_hello:
+                if self.host and server_hello:
                     client_followup = True
+                elif not self.host and self.witness:
+                    if not server_hello:
+                        prefix += block[:6-len(prefix)]
+                        if len(prefix)==6:
+                            if prefix[:2]!=b'\x16\x03' or prefix[5]!=2: return
+                            server_hello=True
+                    elif client_followup:
+                        self.count(host,len(block))
                 outgoing.write(block)
                 await outgoing.drain()
 
@@ -166,6 +177,8 @@ class Link:
                         if line not in CONNECT:
                             outgoing.write(b'HTTP/1.1 403 Forbidden\r\n\r\n')
                             return
+                        if self.witness:
+                            host=line.split()[1].split(b':')[0].decode('ascii')
                         outgoing.write(b'HTTP/1.1 200 Connection established\r\n\r\n')
                     await outgoing.drain()
                 await self.exchange(key, queue, incoming, outgoing, host)
@@ -239,7 +252,11 @@ async def main():
         reader = asyncio.StreamReader()
         await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), os.fdopen(os.dup(3), 'rb', 0))
         transport, protocol = await loop.connect_write_pipe(asyncio.streams.FlowControlMixin, os.fdopen(3, 'wb', 0))
-        link = Link(reader, asyncio.StreamWriter(transport, protocol, None, loop))
+        link = Link(reader, asyncio.StreamWriter(transport, protocol, None, loop),witness=args.witness)
+        if args.witness:
+            if args.witness!=Path('/run/p0-ca-search/search-counts.json'): raise ValueError('unexpected witness')
+            os.umask(0o027)
+            args.witness.write_text(json.dumps(link.received))
         async with await asyncio.start_server(link.accept, '127.0.0.1', 17891, limit=8192):
             await link.run()
     else:

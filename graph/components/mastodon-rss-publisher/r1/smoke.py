@@ -27,6 +27,7 @@ accounts.append({'account': 'rss_observer', 'accountId': '48', 'feedId': 'observ
                  'token': secrets.token_hex(32)})
 by_token = {row['token']: row for row in accounts}
 observed = []
+accepted = []
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -58,6 +59,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with contextlib.closing(p['psycopg2'].connect(options='-c default_transaction_read_only=on',connect_timeout=5)) as db:
             record = p['one'](db, 'SELECT remote_id FROM delivery WHERE key = %s', (self.headers['Idempotency-Key'],))
             assert record == (None,), 'POST preceded durable intent'
+        accepted.append(self.headers['Idempotency-Key'])
         observed.append('post:' + row['account'])
         if 'lost acknowledgement' not in message:
             self.answer({'id': '200', 'visibility': 'direct', 'account': {'id': row['accountId']}})
@@ -115,6 +117,11 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             pass
         else:
             raise AssertionError('held delivery was not fenced after reopening')
+        # Reconcile the held intent with the receiver without clearing it or
+        # issuing another POST. Reopening must retain the first receipt too.
+        assert len(accepted) == len(set(accepted)) == 2
+        assert p['one'](reopened, 'SELECT key FROM delivery WHERE remote_id IS NULL') == (accepted[1],)
+        assert p['one'](reopened, 'SELECT key FROM delivery WHERE remote_id = %s', ('200',)) == (accepted[0],)
     with subprocess.Popen([sys.executable, '-I', str(P), 'serve-disabled']) as process:
         try:
             for _ in range(30):

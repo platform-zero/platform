@@ -16,14 +16,14 @@ START=b'P0MEM1\n'
 
 
 def full_policy(base_gib):
-    if not isinstance(base_gib,int) or not 6<=base_gib<=30:
-        raise ValueError('full-stack base must be between 6 and 30 GiB')
-    return GrowOnly(base=base_gib*GIB, ceiling=32*GIB, step=2*GIB, low=2*GIB, reserve=8*GIB)
+    if type(base_gib) is not int:
+        raise ValueError('expected whole GiB for the guest base')
+    return GrowOnly(base=base_gib*GIB, ceiling=32*GIB, step=2*GIB, low=2*GIB)
 
 
 def profile(policy):
     return dict(baseMiB=policy.base//MIB, ceilingMiB=policy.ceiling//MIB,
-                lowMiB=policy.low//MIB, stepMiB=policy.step//MIB, hostReserveMiB=policy.reserve//MIB)
+                lowMiB=policy.low//MIB, stepMiB=policy.step//MIB)
 
 
 def verify_telemetry(data, policy, *, cut):
@@ -62,7 +62,7 @@ def verify_telemetry(data, policy, *, cut):
         need(row['oomKills']==row['swapUsedKiB']==row['heldMiB']==0)
         total=row['totalKiB']*1024
         available=row['availableKiB']*1024
-        need(0<available<=total<=policy.ceiling)
+        need(0<total<=policy.ceiling and available<=total)
         if i==1:
             need(event=='initial' and set(row)==fields and policy.base-256*MIB<=total<=policy.base)
             initial=window_floor=total
@@ -82,15 +82,15 @@ def verify_telemetry(data, policy, *, cut):
             online=target
             pending=None
         else:
-            need(event in ('requested','host-reserve','ceiling') and pending is None)
-            need(set(row)==fields|{'hostAvailableMiB'}|({'addedMiB'} if event=='requested' else set()))
+            need(event in ('requested','ceiling') and pending is None)
+            need(set(row)==fields|({'addedMiB'} if event=='requested' else set()))
             need(max(0,online-256*MIB)<=total-initial<=online)
-            decision,target=policy.next(available,online,online,row['hostAvailableMiB']*MIB)
+            decision,target=policy.next(available,online,online)
             if event=='requested':
                 need(decision=='grow' and row['addedMiB']*MIB==target)
                 pending=target,at
             else:
-                need(decision==event and available>=GIB)
+                need(decision==event)
         previous=event
 
 
@@ -175,8 +175,10 @@ class Controller:
     def stop(self):
         self.done.set()
         if self.worker.ident is None:return
-        # Give the final checked sample time to arrive before closing its wire.
-        self.worker.join(3)
+        # A normal stop must not tear down a valid in-flight sample (15s)
+        # or a requested region still within its 25s online deadline. The
+        # worker enforces both deadlines. A deliberate cut never waits for RAM.
+        self.worker.join(3 if self.cutting.is_set() else 30)
         if not self.worker.is_alive():return
         try:self.wire.shutdown(socket.SHUT_RDWR)
         except OSError:pass
@@ -254,14 +256,12 @@ class Controller:
                                 goal=None
                         elif not self.done.is_set() and sample['availableKiB']*1024 < self.policy.low:
                             stage='growth decision'
-                            decision,target,host=self.trial.consider(sample['availableKiB']*1024)
+                            decision,target=self.trial.consider(sample['availableKiB']*1024)
                             if target is not None:
                                 goal=target;pending_at=time.monotonic()
-                                record('requested',at=pending_at,addedMiB=target//MIB,hostAvailableMiB=host//MIB,**sample)
-                            if decision!=last_decision and decision in ('host-reserve','ceiling'):
-                                record(decision,hostAvailableMiB=host//MIB,**sample)
-                            if decision in ('host-reserve','ceiling') and sample['availableKiB']<1024**2:
-                                stage='guest below emergency reserve';raise RuntimeError('cannot grow safely')
+                                record('requested',at=pending_at,addedMiB=target//MIB,**sample)
+                            elif decision=='ceiling' and decision!=last_decision:
+                                record(decision,**sample)
                             last_decision=decision
                         if time.monotonic()-last_emit>=15:
                             record('window-low',**low);low=sample;last_emit=time.monotonic()
@@ -277,6 +277,8 @@ class Controller:
                     raise
             self.finished.set()
         except Exception:
+            # Keep the bounded failure stage even if stop raced verification.
+            # Never terminate a guest that is already in controlled teardown.
+            self.failure=stage
             if not self.done.is_set():
-                self.failure=stage
                 self.on_failure()

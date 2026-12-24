@@ -1,13 +1,14 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {launch,credential,issuerStep,origin,issuer}=require('../../journey_core/browser.cjs');
+const {launch,credential,issuerStep,returningStep,origin,issuer}=require('../../journey_core/browser.cjs');
 const wiki=origin('wiki');
 const callback='/_api/auth/926366d4-050c-4e44-a945-31589a860e55/callback';
 const direct=process.env.PW_WIKI_MODE==='direct';
 const who='/_api/users/whoami';
-const state={};
+const state={};let grant;
 let step='startup';
+const mark=require('../../full_stack/client-stage.cjs').clientMarker('wikijs');
 const memberNames={'member-a':'handbookalice','member-b':'handbookbob','nonmember':'handbookvisitor'};
 
 async function account(page){
@@ -18,7 +19,7 @@ async function account(page){
  },who);
 }
 async function signIn(browser,role,reuse){
- step='stock login '+role;
+ mark(role);step='stock login '+role;
  const context=reuse||await browser.newContext({viewport:{width:1560,height:1000},serviceWorkers:'block'});
  if(!reuse)await context.route('**/*',r=>[wiki,...(direct?[]:[issuer])].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
  const page=await context.newPage();page.setDefaultTimeout(18000);
@@ -39,7 +40,7 @@ async function signIn(browser,role,reuse){
   });
  }
  await page.goto(wiki+'/login');
- const id=credential(role,direct?'native':'issuer');
+ const id=grant?grant[role]:credential(role,direct?'native':'issuer');
  if(direct){
   await page.locator('input[autocomplete=username]').fill(id.user);
   await page.locator('input[autocomplete=current-password]').fill(id.password);
@@ -48,15 +49,21 @@ async function signIn(browser,role,reuse){
  }else{
   assert.equal(await page.locator('input[autocomplete=current-password]').count(),0);
   await page.getByRole('link',{name:'Member sign-in',exact:true}).click();
-  const enrolled=state[role]??(state[role]={});
+  if(grant)assert.equal(Boolean(reuse),Object.hasOwn(state,role));
+  const enrolled=state[role]??(state[role]=grant?{...id,singleLogin:true}:{});
   for(let i=0;i<120;i++){
    const u=new URL(page.url());
-   if(u.origin===issuer)await issuerStep(page,role,id,enrolled,wiki);
+   if(u.origin===issuer){
+    if(!grant)await issuerStep(page,role,id,enrolled,wiki);
+    else if(reuse)assert(!await page.locator('#password,input[name=otp]').first().isVisible());
+    else await returningStep(page,id.user,enrolled);
+   }
    if(u.origin===wiki&&seen)break;
    await page.waitForTimeout(250);
   }
   assert(pkce);
   if(reuse)assert.equal(posts,0);
+  else if(grant)assert(posts===1&&enrolled.submitted&&enrolled.otpSubmitted);
   if(role==='nonmember'){
    assert([302,303].includes(seen)&&registrationRefused);
    await page.waitForURL(u=>u.origin===wiki&&u.pathname==='/login');
@@ -66,6 +73,7 @@ async function signIn(browser,role,reuse){
   assert([302,303].includes(seen));
  }
  const user=await account(page);assert(user?.authenticated&&user.id);assert.equal(user.name,memberNames[role]);
+ if(grant)assert.equal(user.id,grant.binding.native[role]);
  return {page,context,user,seen,posts};
 }
 const {content,readRevision,pageAddress,verifyAuthors}=require('./readback.cjs');
@@ -137,28 +145,49 @@ async function signOut(actor,site){
  assert(code>=200&&code<300);
  const after=await account(page);assert(!after?.authenticated);assert.notEqual(after?.id,user.id);
 }
-async function main(){
- const browser=await launch(wiki), nonce=randomBytes(6).toString('hex');
+async function commission(){
+ assert(!direct&&!grant&&process.env.PW_CA_FRESH==='1');
+ const browser=await launch(wiki),actors={},native={};
+ try{
+  for(const [role,user] of Object.entries(memberNames)){
+   const actor=await signIn(browser,role);assert.equal(credential(role,'issuer').user,user);
+   if(role!=='nonmember')native[role]=actor.user.id;
+   const {password,secret}=state[role];assert(password&&secret);
+   actors[role]={user,password,secret:secret.replace(/\s/g,'').toUpperCase()};
+   await actor.context.close();
+  }
+  return {...actors,native};
+ }finally{await browser.close();}
+}
+async function main(g=null){
+ if(g){
+  assert(!direct&&!grant&&!process.env.PW_CA_FRESH&&!process.env.PW_MAIL_PORT);
+  assert.equal(g.binding.journey,'wikijs.publish-revision');assert.match(g.tag,/^[a-f0-9]{12}$/);
+  assert.deepEqual(g.binding.subjects,Object.keys(memberNames).map(r=>g[r].subject));
+  for(const [role,name] of Object.entries(memberNames))assert.equal(g[role].user,name);
+  grant=g;
+ }
+ const browser=await launch(wiki), nonce=grant?grant.tag:randomBytes(6).toString('hex');
  const slug=`handbook/field-${nonce}`, title=`Field guide ${nonce}`, original=`Original instructions ${nonce}.`, revised=`Revised instructions ${nonce}.`;
  try{
   const a=await signIn(browser,'member-a');
-  const home=await publish(a.page,'home','Handbook home','Find a handbook page using search.');
-  const saved=await publish(a.page,slug,title,original);
+  const home=grant?null:await publish(a.page,'home','Handbook home','Find a handbook page using search.');
+  mark('publish');const saved=await publish(a.page,slug,title,original);
   const b=await signIn(browser,'member-b');assert.notEqual(a.user.id,b.user.id);
-  step='independent native search';await b.page.goto(home.href);await b.page.goto(`${wiki}/_search?q=${encodeURIComponent(title)}`);
+  mark('search');step='independent native search';if(home)await b.page.goto(home.href);await b.page.goto(`${wiki}/_search?q=${encodeURIComponent(title)}`);
   const hit=b.page.locator('.layout-search-results').getByText(title,{exact:true});await hit.click();
   await content(b.page,original).waitFor();
   const published=pageAddress(b.page.url(),slug);
   const revision={href:published.href,slug,text:revised};
-  step='open native revision editor';
+  mark('edit');step='open native revision editor';
   await b.page.goto(wiki+'/_edit'+published.pathname);
   step='submit native revision';await save(b.page,revised);
   step='observe revised page';await content(b.page,revised).waitFor();
   step='independent readback';await readRevision(a.page,revision);
   await require('../../journey_core/review.cjs')(a.page,wiki);
-  step='native revision authors';await verifyAuthors(a.page,['handbookalice','handbookbob']);
+  mark('authors');step='native revision authors';await verifyAuthors(a.page,['handbookalice','handbookbob']);
   const other=await signIn(browser,'nonmember');
-  step='outsider private resource refusal';const refusal=await denied(other.page,published.href,revised,saved.site,slug);
+  mark('denial');step='outsider private resource refusal';const refusal=await denied(other.page,published.href,revised,saved.site,slug);
   step='outsider search refusal';
   const search=other.page.waitForResponse(r=>{
    const u=new URL(r.url());return r.request().method()==='GET'&&u.origin===wiki&&
@@ -169,7 +198,7 @@ async function main(){
   const {results:hits,totalHits}=await results.json();assert.deepEqual(hits,[]);assert.equal(totalHits,0);
   assert.equal(await other.page.locator('.layout-search-results').getByText(title,{exact:true}).count(),0);
   if(!direct){
-   step='separate issuer and app sign-outs';await signOut(a,saved.site);
+   mark('logout');step='separate issuer and app sign-outs';await signOut(a,saved.site);
    const warm=await signIn(browser,'member-a',a.context);assert.equal(warm.user.id,a.user.id);
    await readRevision(warm.page,revision);
    step='issuer sign-out without ending the Wiki session';
@@ -186,7 +215,8 @@ async function main(){
    await warm.page.locator('#password').waitFor();assert.equal(new URL(warm.page.url()).origin,issuer);
   }
   console.log(JSON.stringify({journey:'wikijs-v3-handbook',mode:direct?'direct':'sso',refusal,independentRevision:true,authors:true}));
+  return saved;
  }finally{await browser.close();}
 }
-module.exports={wiki,signIn,publish,save,denied};
+module.exports={wiki,signIn,publish,save,denied,commission,main};
 if(require.main===module)main().catch(e=>{console.error('Wiki 3 failed:',step,e.name,String(e.stack).match(/web-v3\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

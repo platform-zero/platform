@@ -1,0 +1,14 @@
+set -Ceuo pipefail
+source @TOOLCHAIN_ENV@
+export PATH=/usr/sbin:$PATH
+cd @CA_WORK@
+n=$1; [[ $n =~ ^warm[4-9][0-9]$ ]]
+for i in {1..240};do [[ ! -f office28/fork.rc ]] || break;sleep 2;done
+[[ $(<office28/fork.rc) == 0 && ! -e reuse/$n/rc && ! -e reuse/$n.log && ! -e reuse/$n/observe.sh ]]
+cmp reuse/$n/launcher reuse/$n-app.py
+rc=0
+(cd batch33;exec python3 -IBu ../reuse/$n-app.py "$n") >reuse/$n.log 2>&1 || rc=$?
+echo "$rc" >reuse/$n/rc;date -u;echo "$n rc=$rc"
+[[ -e reuse/$n/diagnostics.json && ($rc == 1 || $rc == 0) ]]
+stopped=0;python3 -Bu reuse/forkstop33.py "$n" >reuse/$n/stopped.log 2>&1 || stopped=$?
+echo "$stopped" >reuse/$n/stopped.rc; [[ $stopped == 0 ]]

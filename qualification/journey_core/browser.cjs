@@ -1,9 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
-const path=require('node:path');
 const routes=require('./routes.cjs');
 // Keep using the single, pinned scoped Playwright installation.
-const {chromium}=require(require.resolve('playwright-core',{paths:[path.join(__dirname,'../journeys/seafile')]}));
+const {chromium}=require('playwright-core');
 function resolverRules(hosts,port){
   assert(Number.isInteger(port)&&port>0&&port<65536);
   assert(hosts.length&&hosts.every(h=>/^[a-z0-9.-]+$/.test(h)));

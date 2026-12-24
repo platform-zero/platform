@@ -15,7 +15,7 @@ This is integrated component engineering, **not completion of the canonical rele
 - `RuntimeDatabaseAccess` records consumer/provider/physical volume/database/principal/credential-input/network relationships. Structural validation does not itself grant SQL privileges. The compiled bootstrap SQL and native denial checks enforce this cohort's actual privileges.
 - Ownership inventory keeps mount writers separate from network writers. A database consumer's logical state and mounted state must share a recovery group. Existing ownership reports still say `centralWiringVerified=false`: a valid declaration is not whole-release connectivity evidence.
 
-The admitted install reservation was **7,808 MiB**, retaining **16,384 MiB memory and 10,240 MiB disk headroom floors**. This removes one duplicate database without reducing any process limit. It is not a measured full-release migration/client/restore peak or proof that all 39 families fit.
+The admitted install reservation was **7,808 MiB**, retaining **10,240 MiB disk headroom**. This removes one duplicate database without reducing any process limit. It is not a measured full-release migration/client/restore peak or proof that all 39 families fit.
 
 ## Recovery
 

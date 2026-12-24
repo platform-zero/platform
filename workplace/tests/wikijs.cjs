@@ -61,4 +61,10 @@ async function main(){
     console.log(JSON.stringify({journey:'wikijs.native-page',history:true,excluded:refusal,revoked:true}));
   }finally{await browser.close();}
 }
-main().catch(e=>{console.error('Wiki native failed:',stage,e.name,String(e.stack).match(/(?:wikijs|web-v3|readback)\.cjs:\d+/g));process.exitCode=1;});
+main().catch(e=>{
+  console.error('Wiki native failed:',stage,e.name,String(e.stack).match(/(?:wikijs|web-v3|readback)\.cjs:\d+/g));
+  const index=['admission','owner SSO','personal API admission','publish one private handbook page',
+    'independent editor','search by title','rendered article','human revision','history','reader replacement',
+    'revocation','excluded account'].indexOf(stage);
+  process.exitCode=process.env.P0_NATIVE_LANE_FD&&index>=0?40+index:1;
+});

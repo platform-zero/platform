@@ -1,4 +1,4 @@
-"""Image assembler hook. Only static, non-secret inputs may enter the squashfs."""
+"""Image assembler hook. Only static, non-secret inputs may enter the OS template."""
 from pathlib import Path
 import shutil
 import sys

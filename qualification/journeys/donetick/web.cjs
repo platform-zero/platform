@@ -14,8 +14,9 @@ function visitorStatus(response){
   assert.equal(status,404);
   return status;
 }
-function journey({site,direct=false,sso=null,stockHost=null,actors=fixture('donetick')}) {
+function journey({site,direct=false,sso=null,stockHost=null,actors=fixture('donetick'),grant=null}) {
 assert(!(sso && direct));
+if(grant)assert(sso&&!direct&&!stockHost&&actors.owner==='tasklead'&&actors.assignee==='taskdoer');
 assert.match(actors.assignee,/^[a-z0-9-]+$/);assert.match(actors.owner,/^[a-z0-9-]+$/);
 const assigneeLabel=new RegExp(`^${actors.assignee}$`,'i');
 const api = '/api/v1';
@@ -35,7 +36,7 @@ async function observe(p,method,path,action) {
 }
 async function actor(browser,role){
   at(`${role} entrance`);
-  if (sso) return sso.actor(browser,role,at);
+  if (sso) return sso.actor(browser,role,at,grant);
   let p;
   if (direct) {
     const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:1500,height:960}});
@@ -121,8 +122,8 @@ async function readerProfile(reader){
   assert(typeof displayName==='string'&&displayName.length>0&&displayName.length<=100);
   return {id,displayName};
 }
-async function assign(owner,reader){
-  at('task name'); const title='Water basil '+randomBytes(5).toString('hex');
+async function assign(owner,reader,title='Water basil '+randomBytes(5).toString('hex')){
+  at('task name');
   await owner.goto(site+'/chores/create');
   await owner.getByPlaceholder('What needs to be done?').fill(title); await next(owner);
   at('daily schedule');
@@ -298,11 +299,33 @@ async function web(phone=false,native=null,createDaily=null){
     at('owner reads next date'); const unchanged=await detail(owner,task);
     assert.equal(unchanged.nextDueDate,after.nextDueDate); assert.equal(unchanged.assignedTo,before.assignedTo);
     at('session boundaries'); const session=sso ? await sso.finish(owner) : {};
+    if((grant||process.env.PW_CA_FRESH==='1')&&!native&&!phone&&!stockHost){
+      // Bind the owner's independent history to the same database witness as
+      // native Workplace. The subsequent restricted reads discard PW_SITE.
+      const pin=completionDigest(task,before,after,rows[0],actors.assignee);
+      require('node:fs').writeFileSync(require('node:path').join(process.env.PW_SITE,'donetick.sha256'),pin,
+        {flag:'wx',mode:0o600,flush:true});
+    }
+    if(process.env.PW_CA_FRESH==='1'&&direct&&!native&&!phone&&!stockHost){
+      // Use the completed task, not a second setup or a second write. Each
+      // restricted reader gets its own context from the original app state.
+      await require('../../journey_core/worker.cjs').directAssignment(b,{page:owner,task,expected:nextAssignment(before)});
+    }
     console.log(JSON.stringify({...session,journey:native?'donetick-native-to-web':phone?'donetick-phone-to-web':direct?'donetick-direct-web':sso?'donetick-sso-web':'donetick-web',role:actors.assignee,task:task.title,previousDue:before.nextDueDate,nextDue:after.nextDueDate,denied,editFormDenied}));
     if(native)return completionDigest(task,before,after,rows[0],actors.assignee);
   }finally{await b.close();}
 }
-return {web,prepareReadback,get stage(){return stage;}};
+async function commissionAssignment(browser,title){
+  assert(direct&&!sso&&!stockHost&&process.env.PW_CA_FRESH==='1');
+  assert.equal(actors.assignee,'cataskreader');assert.match(title,/^P0 CA assignment [a-f0-9]{16}$/);
+  const page=await actor(browser,'reader');
+  const reader=await readerProfile(page);
+  const task=await assign(page,reader,title);
+  const row=await detail(page,task);
+  assert.equal(row.frequencyType,'daily');assert.equal(row.assignedTo,reader.id);
+  return {id:task.id,member:reader.id,dueMs:Date.parse(row.nextDueDate)};
+}
+return {web,prepareReadback,commissionAssignment,get stage(){return stage;}};
 }
 module.exports={journey,visitorStatus};
 if(require.main===module){
@@ -313,6 +336,8 @@ if(require.main===module){
   driver.web(process.argv[2]==='--android').catch(e=>{
     const category=/^response-\d{3}$/.test(e.message)?e.message:e.name;
     console.error('DoneTick failed:',driver.stage,category,String(e.stack).match(/(?:sso|gateway|browser|web)\.cjs:\d+/)?.[0]||'');
-    process.exitCode=sso?require('../../full_stack/failure-step.cjs')('donetick',driver.stage):1;
+    const scoped=direct&&process.env.PW_CA_FRESH==='1';
+    const step=scoped?driver.stage.replace(/ application login$/,' entrance'):driver.stage;
+    process.exitCode=sso||scoped?require('../../full_stack/failure-step.cjs')('donetick',step):1;
   });
 }

@@ -1,6 +1,6 @@
 # Shared-site SSO qualification
 
-This runner executes the catalog's 32 supported Web, Web importer, and stock Android cases serially on one private Debian site without resetting the site. It repeats the sequence on a second fresh site from the same SHA-256-pinned image. The smaller disposable product stacks remain the fast baseline.
+[Services owns private qualification](../../docs/continuous-assurance.md#client-execution). This host launcher is for diagnostics and authorized same-link domain qualification only. Both series require all 32 ordered clients on each of ten consecutive fresh installations. An incomplete site ends the attempt; the next attempt starts at zero. Use the smaller disposable stacks for iteration.
 
 For development, [plan the affected behavior IDs](../journey_core/README.md) first. Use `--targeted-diagnostic --all-cases` for a single clean install with the 32 ordered clients, or `--targeted-diagnostic --case ID` (repeat `--case` as needed) for an explicit subset. Both require `--media-actors --rtc`; use `--elastic-base-gib 8`. Only selected actors get a handoff, and only selected phone clients need APKs. Both modes record `diagnostic-progress.jsonl` during the run and `diagnostic.json` after teardown, never a pair result. Supplying IDs without diagnostic mode, mixing `--case` with `--all-cases`, or selecting two first uses of the same actor is rejected. Keep the registry, release selection, auth catalog and selected `fragment.yaml` inputs together when staging a runner.
 
@@ -12,9 +12,9 @@ For **private** real-name diagnostics, `--private-crl SSO_DER_CRL` additionally 
 
 On a fresh full database profile, `database-bindings-verified` means the [database checks](../../image/databases.md) completed before the first client. This includes the mounted append-log policy, a known corpus result from the running engine and the read-only Recorder return check, not a second boot. On a complete run check `site-disk-clean` and `application-sqlite-inventory` after QEMU exits. Any unreviewed signature fails the stopped-disk check. Historical runs without those observations do not acquire them retroactively.
 
-For the cumulative media/terminal profile use `--elastic-base-gib 8`. There is **no up-front host RAM admission gate** in elastic mode. The guest starts at 8 GiB; below 2 GiB guest `MemAvailable`, the controller adds 2 GiB up to 32 GiB, only if live host `MemAvailable` after the requested growth would retain 8 GiB. Growth is verified in QMP and Debian. Both modes keep 178 GiB scratch admission and run sites serially. The older fixed mode still requires 40 GiB host `MemAvailable` at launch. An observed boot size does not predict peak during journeys. Per-site memory receipts show window lows, growth, swap and OOM checks across boot and client activity.
+The cumulative media/terminal profile with its RTC transport defaults to `--elastic-base-gib 8`. The guest starts at 8 GiB and grows in 2 GiB steps up to 32 GiB in response to guest pressure. Growth is verified in QMP and Debian. Both modes require 178 GiB free scratch and run sites serially. An observed boot size does not predict peak during journeys. Per-site memory receipts show window lows, growth, swap and OOM checks across boot and client activity.
 
-The runner owns lifecycle and handoff custody. Journeys own stock client actions, independent readback and denials. A site is not qualified by a successful compile, render, boot, handoff, or callback. A pass requires 32 observed rows on **each** of two distinct guest-issued UUIDs with clean shutdown, on one pin. Do not pool sites, pins, or scoped results. Neither the full-stack runner nor its receipts change the canonical Debian baseline.
+The runner owns lifecycle and handoff custody. Journeys own stock client actions, independent readback and denials. A site is not qualified by a successful compile, render, boot, handoff, or callback. A pass requires 32 observed rows on **each** of ten distinct guest-issued UUIDs with clean shutdown in one invocation (320/320). Do not pool sites, pins, or scoped results. Neither the full-stack runner nor its receipts change the canonical Debian baseline.
 
 The [disposable domain infrastructure launcher](../../image/domain/README.md) does not dispatch client journeys. `run.py --public-domain BIND_IPV4 PUBLIC_IPV4 ROUTER_PEER --public-crl CRL` is the separate SSO qualification transport. It uses the real names, managed leaf and exact temporary DNS leases; clients remain isolated and the one-use ClientHello relay tests the public IPv4 reflection path. Receipts are explicitly same-link (`offLan: false`), not ordinary off-LAN access. Use only during an authorized test window. A complete TLS/issuer/route preflight is mandatory. Verification mail, operator-only routes and RTC media stay on their separate private transports. qBittorrent runs last, after public ingress and DNS withdrawal, old-forward closure and NIC detach. An independently routed ordinary-client check is required to verify a later Internet deployment; successful discovery cannot fill a missing case. `--boot-only` and `--targeted-diagnostic` never produce qualification receipts.
 
@@ -29,7 +29,7 @@ sudo --preserve-env=ANDROID_HOME,RTC_DRIVER_PYTHON unshare -n -- bash \
 ```
 
 Read `evidence/result.json` alongside each `boot-site-N.jsonl`, `memory-site-N.jsonl`,
-and bounded relay transcript. The public pair also checks the stopped raw `P0SITE`
+and bounded relay transcript. The public series also checks the stopped raw `P0SITE`
 for a clean ext4 envelope after ACPI shutdown and QEMU release. A `guest-ready` or
 `shutdown-clean` observation does not score cases. On a changed image or incompatible commissioning profile, do not
 reuse a result or a site disk. Resolve the reason for failure before another full
@@ -37,7 +37,7 @@ qualification. Do not use this relay for persistent access.
 
 ## PostgreSQL private diagnostics (15 December 2026)
 
-These are individual fresh `--targeted-diagnostic --all-cases` runs using private forwarding and real application names. They do not count toward two-site qualification or establish Internet access.
+These are individual fresh `--targeted-diagnostic --all-cases` runs using private forwarding and real application names. They do not count toward full qualification or establish Internet access.
 
 - `human4`, image `dcd5384bff42e957f3645a59aa7d3dc2b16ab2c7924cba972c43d3069e9c51d3`: 29/32 observed. DoneTick Web, SearXNG Web and LiveKit Android failed. This runner predates the stopped SQLite inventory.
 - `human6`, image `0ceaa7e1895e55b8b560b8e22c92eeaf0ed0a26b37976aa8c235ee2a741bdc1a`: 31/32 observed. The Firefly ledger failed before its checkpoint; the independent importer succeeded. All database readiness probes and the ext4 check succeeded, but two unidentified SQLite headers prevented a clean shutdown receipt. The classifier omitted the dedicated `notelab` home. Only its two exact private paths were added; the rejected disk is no longer available to establish the old paths. **No final diagnostic receipt.**
@@ -157,6 +157,5 @@ site `057f80ed-b3d0-4cd1-b09b-7049426a15b5` observed **30/32** and shut down
 cleanly (ACPI and stopped P0SITE check). The misses were Companion `welcome`
 and Jellyfin Android `phone-server-submit`; both Web journeys, Element X,
 LiveKit Android and terminal NIC-free qBittorrent were observed on this site.
-There was no second site. The 8 GiB base gained one 2 GiB QMP/Debian increment;
-minimum sampled available memory during client dispatch was 2,211,396 KiB, with
-no guest swap or OOM. A repeat needs its own two clean, unpooled case sets.
+There was no second site. The 8 GiB base gained one 2 GiB QMP/Debian increment,
+with no guest swap or OOM. A repeat needs its own two clean, unpooled case sets.

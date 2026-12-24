@@ -1,4 +1,7 @@
 """Stock Android UI via UI Automator's accessibility tree, on the fixture's private ADB server."""
+from contextlib import contextmanager
+import json
+import signal
 import os
 import re
 import shlex
@@ -6,6 +9,49 @@ import subprocess as sp
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from signed_android import BROWSER, LAUNCHER, PERMISSIONS
+
+
+@contextmanager
+def tab_command(d,script,*args):
+    """One isolated ADB forward; never reopen a tab to recover an action."""
+    port=int(d.cmd('forward','tcp:0','localabstract:chrome_devtools_remote'))
+    if not 0<port<65536:raise RuntimeError('invalid Custom Tab port')
+    try:
+        yield [*d.adb[:d.adb.index('env')],'node',script,str(port),*args]
+    finally:
+        d.cmd('forward','--remove','tcp:'+str(port))
+
+
+@contextmanager
+def tab_process(d,env,script,*args):
+    """Drive the tab concurrently with native controls, reaping it before unforwarding."""
+    with tab_command(d,script,*args) as cmd:
+        proc=sp.Popen(cmd,env=env,start_new_session=True)
+        try:
+            yield proc
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid,signal.SIGTERM)
+                try:proc.wait(timeout=5)
+                except sp.TimeoutExpired:
+                    os.killpg(proc.pid,signal.SIGKILL)
+                    proc.wait()
+
+
+def tab_failure(app,code):
+    """Decode only stages registered for this native application's tab."""
+    if type(code) is not int:return None
+    stages=json.loads(Path(__file__).with_name('tab-stages.json').read_bytes())
+    labels=stages['common']+stages['tls']+stages[app]
+    index=code-stages['base']
+    return labels[index] if 0<=index<len(labels) else None
+
+
+def matches(nodes,package,key):
+    return [n for n in nodes if (package is None or n.get('package')==package) and
+            key in (n.get('text'),n.get('content-desc'),n.get('resource-id','').split('/')[-1])]
 
 
 def control_bounds(nodes, package, label):
@@ -29,6 +75,13 @@ def node_bounds(node):
     return x, y, r, b
 
 
+def tap_node(d,node,package):
+    # Do not resolve the same label again in a later tree or a different app.
+    if node.get('package')!=package:raise RuntimeError('unexpected Android control owner')
+    x,y,r,b=node_bounds(node)
+    d.shell('input','tap',(x+r)//2,(y+b)//2)
+
+
 def hide_keyboard(d):
     # Never send Back to the activity when there's no keyboard. A control
     # can appear in the accessibility tree while still behind the IME.
@@ -49,8 +102,114 @@ class ChromeRefusal(RuntimeError):
         self.stage=stage
 
 
-def wait_chrome(d, authorities, *, strict=False, source=None):
-    """Wait out Chrome's first-run activity. The tab driver verifies origin and TLS."""
+def chrome_prompt(nodes):
+    """Classify a stalled, pre-tab surface without exporting its contents."""
+    chrome=[n for n in nodes if n.get('package')==BROWSER]
+    if not chrome:
+        if any(n.get('package')=='android' for n in nodes):return 'chrome-system'
+        return None
+    labels={v for n in chrome for v in (n.get('text'),n.get('content-desc')) if v}
+    if 'Accept & continue' in labels or any('terms of service' in v.casefold() for v in labels):return 'chrome-terms'
+    if 'Welcome to Chrome' in labels:return 'chrome-welcome'
+    if any(n.get('resource-id','').startswith(BROWSER+':id/signin_fre_') for n in chrome):return 'chrome-first-run'
+    return 'chrome-unrecognized'
+
+
+def offline_welcome(nodes):
+    # Without Play Services, the pinned native welcome may offer only a
+    # plain Continue button. Never press a page control, accept terms, opt
+    # into reporting or select an account under that label.
+    if chrome_prompt(nodes)!='chrome-welcome':return None
+    controls=[]
+    for node in nodes:
+        if node.get('package')!=BROWSER:continue
+        resource=node.get('resource-id','')
+        if (node.get('class')=='android.webkit.WebView' or node.get('checkable')=='true' or
+                resource.startswith(BROWSER+':id/signin_fre_selected_account') or
+                node.get('text') in ('Sign in','Use without an account','Continue without an account')):
+            return None
+        if node.get('text')=='Continue':controls.append(node)
+    if len(controls)!=1:return None
+    button=controls[0]
+    if (button.get('resource-id') not in (BROWSER+':id/signin_fre_continue_button',BROWSER+':id/fre_continue_button') or
+            button.get('clickable')!='true' or button.get('enabled')!='true'):return None
+    return button
+
+
+def deny_permission(d,tree):
+    """Decline only the stock controller's ordinary denial, never an app button."""
+    deny=[n for n in tree if n.get('package')==PERMISSIONS and
+          n.get('resource-id')==PERMISSIONS+':id/permission_deny_button' and
+          n.get('text') in ("Don't allow",'Don’t allow')]
+    if len(deny)!=1:return False
+    tap_node(d,deny[0],PERMISSIONS)
+    return True
+
+
+def initialize_chrome(d, *, mark=lambda _:None):
+    """Accept the approved pinned browser's native first run before any login."""
+    mark('chrome-setup')
+    def start():
+        status=d.shell('am','start','-W','-a','android.intent.action.MAIN','-c',
+                       'android.intent.category.LAUNCHER','-p',BROWSER)
+        if not re.search(rb'(?m)^Status: ok\r?$',status):
+            raise RuntimeError('Chromium activity refused')
+    start()
+    dismissed=set()
+    end=time.monotonic()+65
+    accepted=False
+    prefix=BROWSER+':id/'
+    try:
+        while time.monotonic()<end:
+            try:nodes=d.nodes()
+            except RuntimeError as err:
+                if str(err)!='Android accessibility tree unavailable':raise
+                time.sleep(.3);continue
+            chrome=[n for n in nodes if n.get('package')==BROWSER]
+            labels={n.get('text') for n in chrome}
+            ids={n.get('resource-id','') for n in chrome}
+            if accepted:
+                packages={n.get('package') for n in nodes}
+                if PERMISSIONS in packages:
+                    mark('chrome-system')
+                    if 'permission' not in dismissed and deny_permission(d,nodes):
+                        dismissed.add('permission')
+                elif LAUNCHER in packages and not chrome:
+                    mark('chrome-launcher')
+                    if 'launcher' not in dismissed:
+                        dismissed.add('launcher');start()
+                elif 'Welcome to Chrome' in labels:mark('chrome-welcome')
+                elif 'Choose your search engine' in labels:mark('chrome-search')
+                elif labels.intersection({'No thanks','Not now','Skip'}):
+                    mark('chrome-decline')
+                    decline=[n for n in chrome if n.get('text') in ('No thanks','Not now','Skip') and
+                             n.get('resource-id','').startswith(prefix) and n.get('clickable')=='true']
+                    if (len(decline)==1 and 'decline' not in dismissed and
+                            not any(n.get('class')=='android.webkit.WebView' for n in nodes)):
+                        dismissed.add('decline');tap_node(d,decline[0],BROWSER)
+                elif ids.intersection(prefix+x for x in ('url_bar','search_box_text','new_tab_page','tab_switcher_button')):
+                    return
+                else:mark('chrome-unrecognized' if chrome else 'chrome-system')
+            elif 'Welcome to Chrome' in labels and chrome_prompt(nodes)=='chrome-terms':
+                mark('chrome-terms')
+                if (any(n.get('class')=='android.webkit.WebView' or n.get('checkable')=='true' for n in nodes) or
+                        any(i.startswith(prefix+'signin_fre_selected_account') for i in ids) or
+                        labels.intersection({'Sign in','Sync','Turn on sync'})):
+                    raise RuntimeError('unexpected browser enrollment')
+                buttons=[n for n in chrome if n.get('text') in ('Continue','Accept & continue','Use without an account','Continue without an account')]
+                if len(buttons)==1 and buttons[0].get('resource-id') in (
+                        prefix+'signin_fre_continue_button',prefix+'fre_continue_button',prefix+'signin_fre_dismiss_button') and buttons[0].get('clickable')=='true' and buttons[0].get('enabled')=='true':
+                    accepted=True
+                    tap_node(d,buttons[0],BROWSER)
+                    mark('chrome-first-run')
+            time.sleep(.3)
+        raise RuntimeError('Chromium first run not confirmed')
+    finally:
+        d.shell('am','force-stop',BROWSER)
+
+
+def wait_chrome(d, authorities, *, strict=False, source=None, select_server=None):
+    """Wait for the selected Chromium tab. The tab driver verifies origin and TLS."""
     end=time.monotonic()+65
     attempted=set()
     stage='chrome-no-tree'
@@ -60,7 +219,14 @@ def wait_chrome(d, authorities, *, strict=False, source=None):
             if str(err)!='Android accessibility tree unavailable':raise
             stage='chrome-no-tree'
             continue
-        chrome=[n for n in nodes if n.get('package')=='com.android.chrome']
+        chrome=[n for n in nodes if n.get('package')==BROWSER]
+        if chrome:
+            select_server=None  # Never return to native selection after browser handoff.
+        elif select_server is not None:
+            button=select_server([n for n in nodes if n.get('package')==source])
+            if button is not None:
+                select_server=None
+                tap_node(d,button,source)
         labels={v for n in chrome for v in (n.get('text'),n.get('content-desc')) if v}
         if any('connection is not private' in s.casefold() or 'privacy error' in s.casefold() for s in labels):
             raise ChromeRefusal('chrome-trust','Chrome refused HTTPS')
@@ -71,9 +237,16 @@ def wait_chrome(d, authorities, *, strict=False, source=None):
             return
         if (labels.intersection(authorities) or
                 labels.intersection({'Connection is secure','View site information'}) or
-                any(n.get('class')=='android.webkit.WebView' for n in chrome)):
+                any(n.get('class')=='android.webkit.WebView' or n.get('resource-id')==BROWSER+':id/url_bar' for n in chrome)):
             if not strict:return
+            stage='chrome-security'
         else:
+            stage=chrome_prompt(nodes) or stage
+            if stage=='chrome-terms':raise ChromeRefusal(stage,'unexpected browser agreement')
+            button=offline_welcome(chrome)
+            if button is not None and 'account' not in attempted:
+                attempted.add('account')
+                tap_node(d,button,BROWSER)
             choices=('Use without an account','Continue without an account')
             if not strict:choices+=('No thanks','Not now')
             choice=next((s for s in choices if s in labels),None)
@@ -82,7 +255,8 @@ def wait_chrome(d, authorities, *, strict=False, source=None):
                 action='account' if choice.endswith('without an account') else choice
                 if action not in attempted:
                     attempted.add(action)
-                    d.tap(choice)
+                    x,y,r,b=control_bounds(chrome,BROWSER,choice)
+                    d.shell('input','tap',(x+r)//2,(y+b)//2)
         time.sleep(.3)
     raise ChromeRefusal(stage,'stock Chrome did not show the application tab')
 
@@ -138,17 +312,23 @@ class Device:
             # No retries or UI actions. The diagnostic records the missing shot.
             return
 
-    def find(self, key, timeout=16):
+    def find(self, key, timeout=16, *, package=None, actionable=False):
         deadline = time.monotonic()+timeout
         while True:
-            for n in self.nodes():
-                if key in (n.get('text'),n.get('content-desc'),n.get('resource-id','').split('/')[-1]):
-                    return n
+            hits=matches(self.nodes(),package,key)
+            if hits:
+                if (actionable or package is not None) and len(hits)!=1:
+                    raise RuntimeError('ambiguous Android control')
+                if not actionable or hits[0].get('enabled')=='true':return hits[0]
             if time.monotonic() >= deadline:
                 raise RuntimeError('Missing UI control: '+key)
 
-    def tap(self, key, long=False):
-        node = self.find(key); x,y,w,h = map(int,re.findall(r'\d+',node.get('bounds')))
+    def tap(self, key, long=False, *, package=None, nodes=None):
+        if nodes is not None:
+            if not package:raise ValueError('missing control owner')
+            x,y,w,h=control_bounds(nodes,package,key)
+        else:
+            x,y,w,h=node_bounds(self.find(key,package=package,actionable=True))
         xy = [(x+w)//2,(y+h)//2]
         if long: self.shell('input','swipe',*xy,*xy,700)
         else: self.shell('input','tap',*xy)

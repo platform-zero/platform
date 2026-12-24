@@ -91,6 +91,22 @@ function observeEntry(page,filesSso){
   });
   return {status,staticFailures};
 }
+async function nativeLogin(page,native){
+  const url=new URL(page.url()),frame=page.mainFrame();
+  assert(url.origin===files&&url.pathname==='/accounts/login/','unexpected Seahub login route');
+  const form=page.locator('form#login-form');
+  assert(await form.evaluate((el,href)=>el.isConnected&&el.method==='post'&&el.action===href,url.href));
+  await form.locator('input[name=login]').fill(native.user);
+  await form.locator('input[name=password]').fill(native.password);
+  assert.equal(page.url(),url.href);
+  const [reply]=await Promise.all([
+    page.waitForResponse(r=>r.url()===url.href&&r.request().method()==='POST'&&
+      r.request().isNavigationRequest()&&r.request().frame()===frame),
+    form.locator('button[type=submit]').click(),
+  ]);
+  assert([302,303].includes(reply.status()),'native Seahub login refused');
+  await page.waitForURL(u=>u.origin===files&&u.pathname!==url.pathname,{waitUntil:'domcontentloaded'});
+}
 async function session(browser,role,enrolled,app=files,office=false,reuse=null){
   const hosts=hostsFor(app,office);
   assert((app===ntfy?['subscriber','visitor']:['owner','reader','outsider']).includes(role));
@@ -106,7 +122,7 @@ async function session(browser,role,enrolled,app=files,office=false,reuse=null){
   const returning=filesSso&&enrolled.returning===true;
   const id=returning||app===files&&process.env.PW_FILES_MODE==='direct'?null:credential(role,'issuer');
   const native=app===files&&!filesSso?credential(role,'native'):null;
-  const login=page.locator('input[name=login]');let openedLibrary=false;
+  const login=page.locator('input[name=login]');let openedLibrary=false,submitted=false;
   for(let i=0;i<120;i++){
     const origin=new URL(page.url()).origin;
     if(origin===issuer){
@@ -117,14 +133,19 @@ async function session(browser,role,enrolled,app=files,office=false,reuse=null){
     }else if(origin===files&&app===files){
       if(filesSso&&status.callback>=400)throw Error('Seahub callback refused: '+status.callback);
       if(await login.first().isVisible()){
-        assert(native,'SSO exposed a native password prompt');await login.fill(native.user);
-        await page.locator('input[name=password]').fill(native.password);
-        await page.locator('form').filter({has:page.locator('input:visible')}).locator('button[type=submit],input[type=submit]').first().click();
+        assert(native,'SSO exposed a native password prompt');
+        assert(!submitted,'native Seahub login already submitted');submitted=true;
+        await nativeLogin(page,native);
+        continue;
       }
       if(new URL(page.url()).pathname==='/my-libs/'&&await libraryTitle(page).isVisible()){
         const {pkce,callback,passwordPosts}=status;
         if(filesSso){
           assert(pkce&&[302,303].includes(callback));
+          if(returning&&enrolled.singleLogin){
+            assert.equal(passwordPosts,reuse?0:1);
+            if(!reuse)assert(enrolled.submitted&&enrolled.otpSubmitted);
+          }
           if(!returning)enrolled.user=id.user;
           console.error('Seahub OIDC',role,JSON.stringify({pkce,callback,passwordPosts}));
         }
@@ -141,4 +162,4 @@ async function session(browser,role,enrolled,app=files,office=false,reuse=null){
     loginField:await page.locator('input[name=login]:visible').count(),libraryRoute:new URL(page.url()).pathname==='/my-libs/',staticFailures:[...staticFailures]}));
   throw Error(`Login did not reach application (${role})`);
 }
-module.exports={...browserKit,session,openNewLibrary,uploadFiles,downloadFile,openLibraryShare,removeLibraryShare,newFolder,noWriteControls,fileAddress};
+module.exports={...browserKit,nativeLogin,session,openNewLibrary,uploadFiles,downloadFile,openLibraryShare,removeLibraryShare,newFolder,noWriteControls,fileAddress};

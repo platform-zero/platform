@@ -15,9 +15,11 @@
   "qualification/journey_core/test-core.cjs": [
     "a returning owner cannot resubmit a rejected password or OTP",
     "both endpoint adapters use exact reviewed labels and an alternate test zone",
+    "desktop enrollment waits for the original main frame after one submission",
     "fixture roles are scoped, and different capabilities do not share mail identities",
     "issuer forms cannot repeat on stale documents or after an uncertain click",
     "ordinary hairpin uses system resolution only with the explicit disposable domain route",
+    "recipient reply binds the original direct post and consumes exactly one submission",
     "returning login has no initial credential, consent, verification or setup fallback",
     "reviewed endpoint bindings retain direct-only entry, parent access and no DNS fallback",
     "shared Files/Office byte witness is repeatable, checks the exact file and always discards the download"
@@ -25,8 +27,9 @@
   "qualification/journey_core/test-mas.cjs": [
     "a unique S256 navigation and matching state are mandatory on each MAS return"
   ],
-  "qualification/journey_poc/test-pilot.cjs": [
+  "qualification/journey_core/test-pilot.cjs": [
     "SSO task requires BOTH original app storage and gateway, never a refresh cookie or a second login",
+    "private corpus requires displayed title order and exact fixture links",
     "a read needs a same-site handle, issued state and an independent expectation before opening a context",
     "edge callback binds actual Set-Cookie and browser state without retaining a value",
     "expired edge grant blocks before client construction and cannot be replayed",
@@ -45,13 +48,18 @@
     "visitor detail and edit require object absence, not generic denial"
   ],
   "qualification/journeys/element/test-reply.cjs": [
+    "Custom Tab credentials require secure TLS on the unchanged issuer target",
+    "MAS approval needs a main-frame consent POST and never repeats a retiring click",
+    "desktop MAS approval waits for the original navigation without a second action",
     "one decrypted phone reply must match the sole observed encrypted event ID",
     "only a decrypted reply to this proposal in the same room counts"
   ],
   "qualification/journeys/firefly-iii/test-ledger.cjs": [
+    "a fresh ledger context requires a completed previous login and keeps OTP separation",
     "an importer success message cannot mask an ambiguous start or failed poll",
     "an incomplete or mismatched returning enrollment fails before any navigation",
-    "one expense submission only with intact fields, including on ambiguous failure"
+    "one expense submission only with intact fields, including on ambiguous failure",
+    "the onboarding inventory binds the seeded asset, savings account and cash wallet"
   ],
   "qualification/journeys/livekit/test-caller.cjs": [
     "a delayed widget or lost admission never repeats the call controls",
@@ -59,6 +67,12 @@
     "only the new dedicated call member commissions the first browser device once",
     "opening the video menu and choosing Element Call are distinct, non-repeatable actions",
     "wrong subject and previous enrollment cannot authorize a new key"
+  ],
+  "qualification/journeys/livekit/test-peer.cjs": [
+    "Matrix denial rejects a matching prefix and requires the original join response",
+    "leave requires the original remote membership to end and inbound media to stop",
+    "mute requires live silent audio and advancing video on consecutive samples",
+    "phone room denial uses its own authenticated nonmember and exact room"
   ],
   "qualification/journeys/openbao/test-openbao.cjs": [
     "agent: explicit memberships, real CAS numbers and redacted outcomes",
@@ -88,6 +102,9 @@
     "web: explicit memberships, real CAS numbers and redacted outcomes"
   ],
   "qualification/journeys/seafile/test-phone-state.cjs": [
+    "SeaDroid binds its S256 authorization to one matching callback",
+    "Seahub direct login requires the original document POST and a committed redirect",
+    "Seahub grants cannot confuse browser and phone recipients",
     "independent browser waits out the phone code, then submits once",
     "missing, incomplete, public, linked or mismatched handoffs do not authorize a return"
   ],
@@ -121,6 +138,10 @@
   ],
   "workplace/tests/test-completion.cjs": [
     "owner history binds the record and preserves database timestamp precision"
+  ],
+  "workplace/tests/test-issuer.cjs": [
+    "private issuer refuses stale and foreign forms and never repeats an uncertain submit",
+    "private issuer waits before filling an expiring or previously consumed OTP slot"
   ],
   "workplace/tests/test-lane-review.cjs": [
     "reference check, attributed comment, encrypted thread protocol and removal",

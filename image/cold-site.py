@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline age backup/restore for a private, standalone raw P0SITE file on Linux."""
+"""Offline age backup/restore for a standalone P0SITE or explicitly pinned P0WORK disk."""
 
 import argparse
 import ctypes
@@ -172,14 +172,15 @@ def check_cut(fd, expected):
         os.lseek(fd, 0, os.SEEK_SET)
 
 
-def backup(source, recipient, output, *, expected_source=None, zstd=False):
+def backup(source, recipient, output, *, expected_source=None, zstd=False, workplace=False):
     validate_pin(expected_source)
+    require(not workplace or expected_source is not None, 'Workplace backup requires a stopped-source digest')
     require(not zstd or expected_source is not None, 'compressed backup requires a stopped-source digest')
     with opened(source, os.O_RDWR | os.O_NONBLOCK) as raw:
         check_file(raw)
         with new_output(output) as target:
             with cold_lease(raw):
-                check_site(raw)
+                check_site(raw, label=b'P0WORK' if workplace else b'P0SITE')
                 check_cut(raw, expected_source)
                 if zstd:
                     compressed_stream(raw, target, recipient=recipient)
@@ -188,8 +189,10 @@ def backup(source, recipient, output, *, expected_source=None, zstd=False):
                 require(fcntl.fcntl(raw, fcntl.F_GETLEASE) == fcntl.F_WRLCK, "cold lease was broken")
 
 
-def restore(archive, identity, output, *, expected_source=None, expected_site=None, zstd_size=None):
+def restore(archive, identity, output, *, expected_source=None, expected_site=None, zstd_size=None, workplace=False):
     validate_pin(expected_source)
+    require(not workplace or (expected_source is not None and expected_site is not None),
+            'Workplace restore requires a stopped-source digest and original disk UUID')
     require(zstd_size is None or (expected_source is not None and expected_site is not None),
             'compressed restore requires a stopped-source digest and site UUID')
     read_only = os.O_RDONLY | os.O_NONBLOCK
@@ -203,7 +206,7 @@ def restore(archive, identity, output, *, expected_source=None, expected_site=No
                 age(["--decrypt", "--identity", f"/proc/self/fd/{key}"], source=encrypted, target=target, pass_fds=(key,))
             # A different site or an older valid backup can authenticate to
             # the same key. Reject either before linking the unnamed inode.
-            site = check_site(target)
+            site = check_site(target, label=b'P0WORK' if workplace else b'P0SITE')
             require(expected_site is None or (site.int and str(site) == expected_site),
                     'restored filesystem UUID differs from site binding')
             check_cut(target, expected_source)
@@ -225,15 +228,17 @@ def main():
     decrypt.add_argument("--expected-source-sha256", help="verify the stopped disk digest before publishing the restore")
     decrypt.add_argument("--expected-site-uuid", help="require the filesystem UUID of the original recovery binding")
     decrypt.add_argument('--zstd-size', type=int, metavar='BYTES', help='restore compressed archive; require exact original logical length')
+    for command in (encrypt,decrypt):
+        command.add_argument('--workplace', action='store_true', help='require P0WORK instead of P0SITE and independent cut pins')
     args = parser.parse_args()
     os.umask(0o077)
     try:
         if args.mode == "backup":
             backup(args.source, args.recipient, args.output, expected_source=args.expected_source_sha256,
-                   zstd=args.zstd)
+                   zstd=args.zstd, workplace=args.workplace)
         else:
             restore(args.archive, args.identity, args.output, expected_source=args.expected_source_sha256,
-                    expected_site=args.expected_site_uuid, zstd_size=args.zstd_size)
+                    expected_site=args.expected_site_uuid, zstd_size=args.zstd_size, workplace=args.workplace)
     except subprocess.TimeoutExpired:
         print('cold-site: archive pipeline timed out', file=sys.stderr)
         return 1

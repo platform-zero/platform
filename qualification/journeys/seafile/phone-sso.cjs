@@ -1,34 +1,74 @@
 'use strict';
-// Drive the stock browser opened by SeaDroid. The app owns the polling token.
+// Drive the browser opened by SeaDroid. The app owns the polling token.
 const assert=require('node:assert/strict');
-const {connectPhoneTab,returningStep,files}=require('./browser.cjs');
+const {setTimeout:pause}=require('node:timers/promises');
+const {issuer,files}=require('../../journey_core/routes.cjs');
+const {attach,issuerForm,drive}=require('../../journey_core/phone-tab.cjs');
 const handoff=require('./phone-state.cjs');
-const {issuer}=require('../../journey_core/routes.cjs'),complete=/^\/client-sso\/[a-f0-9]{60}\/complete\/$/;
-let stage='connect';
-async function run(){
- const port=Number(process.argv[2]),role=process.argv[3];assert(Number.isInteger(port)&&port>0&&port<65536);
- assert(['owner','reader','outsider'].includes(role));
- const enrolled=handoff.phone(role);
- const c=await connectPhoneTab(port);
- let p;
- for(let n=0;n<60&&!p;n++){p=c.contexts().flatMap(k=>k.pages()).find(p=>[issuer,files].includes(new URL(p.url()).origin));if(!p)await new Promise(r=>setTimeout(r,300));}
- assert(p);p.setDefaultTimeout(12000);
- assert(await p.evaluate(()=>isSecureContext));let pkce=false,callback=0;
- const initial=new URL(p.url());
- if(initial.origin===issuer&&initial.pathname.endsWith('/openid-connect/auth')){const q=initial.searchParams;pkce=q.get('client_id')==='seafile-web'&&q.get('code_challenge_method')==='S256'&&q.get('redirect_uri')===files+'/oauth/callback/'&&!!q.get('nonce');}
- p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;if(u.origin===issuer&&u.pathname.endsWith('/openid-connect/auth'))pkce||=q.get('client_id')==='seafile-web'&&q.get('code_challenge_method')==='S256'&&q.get('redirect_uri')===files+'/oauth/callback/'&&!!q.get('nonce');});
- p.on('response',r=>{const u=new URL(r.url());if(u.origin===files&&u.pathname==='/oauth/callback/'&&u.searchParams.has('code'))callback=r.status();});
- for(let until=Date.now()+155000;Date.now()<until;){
-   const u=new URL(p.url());
-   if(u.origin===issuer){stage='issuer';await returningStep(p,enrolled.user,enrolled,{androidDom:true});}
-   else if(u.origin===files&&complete.test(u.pathname)){
-     stage='native client consent';assert(pkce&&callback===302);const accept=p.getByRole('button',{name:'Yes',exact:true});
-     await accept.waitFor();await accept.evaluate(el=>{if(el.form?.method!=='post'||new URL(el.form.action).origin!==location.origin)throw Error('unexpected confirmation form');el.click();});
-     await p.getByText(/the client has logged in/i).waitFor();
-     handoff.confirmed(role,enrolled);console.log('SeaDroid browser consent and issuer S256 verified');return;
-   }else if(u.origin===files&&callback>=400)throw Error('files callback refused');
-   await new Promise(r=>setTimeout(r,250));
- }
- throw Error('no native client confirmation');
+const complete=/^\/client-sso\/[a-f0-9]{60}\/complete\/$/;
+function exchange(page){
+  // Require the same authorization on the committed issuer page and the
+  // callback, whether the browser was attached before or after the redirect.
+  let state,callback=false;
+  page.on('response',response=>{
+    const u=new URL(response.url()),q=u.searchParams;
+    if(u.origin===files&&u.pathname==='/oauth/callback/'){
+      callback=!!state&&q.getAll('state').length===1&&q.get('state')===state&&
+        q.getAll('code').length===1&&!!q.get('code')&&!q.has('error')&&response.status()===302;
+    }
+  });
+  return {
+    authorize(){
+      const {origin,pathname,searchParams:q}=new URL(page.url());
+      assert.equal(origin,issuer);
+      if(!pathname.endsWith('/openid-connect/auth'))return;
+      for(const key of ['client_id','code_challenge_method','code_challenge','redirect_uri','nonce','state']){
+        assert.equal(q.getAll(key).length,1);assert(q.get(key));
+      }
+      assert(q.get('client_id')==='seafile-web'&&q.get('code_challenge_method')==='S256'&&
+             q.get('redirect_uri')===files+'/oauth/callback/');
+      assert(!state||q.get('state')===state);state=q.get('state');
+    },
+    ready(){return !!state;},
+    returned(){return callback;},
+  };
 }
-run().then(()=>process.exit(0)).catch(e=>{console.error('SeaDroid SSO failed:',stage,e.name,String(e.stack).match(/(?:phone-sso|browser)\.cjs:\d+/)?.[0]||'');process.exit(1);});
+async function run(mark){
+  mark('tab-connect');
+  const role=process.argv[3],enrolled=handoff.phone(role);
+  const p=await attach(Number(process.argv[2]),[issuer,files],mark);
+  const flow=exchange(p);
+  mark('tab-issuer');
+  const end=Date.now()+155000;
+  while(Date.now()<end){
+    const u=new URL(p.url());
+    if(u.origin===issuer){
+      if(!enrolled.submitted){mark('tab-pkce');flow.authorize();assert(flow.ready());}
+      await issuerForm(p,enrolled,mark);
+    }else if(u.origin===files&&complete.test(u.pathname)){
+      mark('tab-callback');
+      assert(flow.returned()&&enrolled.submitted&&enrolled.otpSubmitted);
+      mark('tab-consent');
+      const accept=p.getByRole('button',{name:'Yes',exact:true});
+      await accept.waitFor();
+      mark('tab-submit');
+      await accept.evaluate((el,expected)=>{
+        if(location.href!==expected||!el.isConnected||el.disabled||el.form?.method!=='post'||new URL(el.form.action).origin!==location.origin)
+          throw Error('unexpected confirmation form');
+        el.click();
+      },u.href).catch(error=>{
+        // A committed navigation can retire the JS context before click returns.
+        // Observe the confirmation below, never click again.
+        if(!String(error).includes('Execution context was destroyed'))throw error;
+      });
+      mark('tab-result');
+      await p.getByText(/the client has logged in/i).waitFor();
+      assert.equal(new URL(p.url()).origin,files);
+      mark('tab-handoff');handoff.confirmed(role,enrolled);return;
+    }else if(u.origin!==files)throw Error('files callback refused');
+    await pause(250);
+  }
+  throw Error('no native client confirmation');
+}
+if(require.main===module)drive('seafile',run);
+module.exports={exchange};

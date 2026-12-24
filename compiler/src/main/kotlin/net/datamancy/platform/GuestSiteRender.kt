@@ -31,6 +31,7 @@ internal object GuestSiteRender {
         val outputs = mutableMapOf<String,String>()
         for (producer in listOf(GuestDatabaseInputs::forSelection, GuestCoreSiteInputs::forSelection,
                 { fs -> GuestAppSiteInputs.forSelection(fs, auth?.report?.routeLabels?.get("jupyterhub") == "native", fullStack) }, GuestGrafanaAuth::inputs, { fs -> GuestFederationSiteInputs.forSelection(fs, grafanaRoster, erpRoster, searchRoster, financeRoster, choreRoster, localMail, homeRoster, mediaRoster,
+                    baoRoster = auth?.report?.journeys?.get(GuestOpenBaoAuth.ref) in setOf("private_bao_human", "private_bao_parity"),
                     kopiaOperator = auth?.report?.journeys?.get("v3/kopia/r1") == "scoped_operator_sso", socialRoster = socialRoster, boardRoster = boardRoster, fullStack = fullStack, laneReview = laneReview, workplace = workplace) }, GuestIdentitySiteInputs::forSelection,
                 { fs -> GuestBusinessSiteInputs.forSelection(fs, fullStack) }, { fs -> GuestSocialSiteInputs.forSelection(fs, auth != null, fullStack) }, { fs -> GuestLocalSiteInputs.forSelection(fs, choreRoster, workplace || auth?.mode == GuestAuthGraph.Mode.direct, fullStack) })) {
             for ((name,text) in producer(fragments)) {

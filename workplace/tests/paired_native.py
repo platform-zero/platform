@@ -11,7 +11,7 @@ from native import ClientExit,run_client
 from paired_board import lane_bindings,exercise as board
 from paired_search import exercise as search
 from review import collect
-from workplace_plan import SCOPED
+from workplace_plan import SCOPED,HANDOFFS
 
 
 def mail(access,bindings,site):
@@ -58,6 +58,10 @@ def independent(session,index,suite,name,failures):
 
 def exercise(access,env,broker,session):
     search(access,env,broker)
+    applications(access,session)
+
+
+def applications(access,session,*,observed=lambda name: None):
     bindings=lane_bindings(access)
     lane=access,bindings['research']
     site=SimpleNamespace(review_dir=Path.cwd()/'screenshots',review_image=None)
@@ -65,8 +69,7 @@ def exercise(access,env,broker,session):
     failures=[]
     owner=None
     # Match the observer order, using the original application role directories.
-    for name in ('planka','forgejo','matrix','wikijs','seafile','stalwart','donetick','grafana',
-                 'jupyterhub','firefly-iii','homeassistant','jellyfin','mastodon'):
+    for name in HANDOFFS:
         suite='localmail-direct' if name=='stalwart' else SCOPED[name]
         print('Shared Workplace handoff:',name,flush=True)
         with independent(session,index,suite,name,failures) as current:
@@ -96,6 +99,11 @@ def exercise(access,env,broker,session):
             else:
                 if name=='seafile': current['PW_FILES_MODE']='sso'
                 run_client(name,current,site,index+int(index>6),collect,lane=lane)
+        # Only after the corresponding private FULL-END including any guest
+        # readback. Neither of the mail clients can certify an incomplete pair.
+        if name not in failures:
+            observed(name)
+            if name=='stalwart': observed('sogo')
         index+=1
     access.ensure_time('alice',90)
     if failures: raise RuntimeError('incomplete native witnesses: '+', '.join(failures))

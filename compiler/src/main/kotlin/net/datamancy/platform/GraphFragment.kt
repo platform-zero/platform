@@ -199,7 +199,7 @@ internal class PackagedGraphFragment private constructor(
             require(index.schemaVersion == 2 && index.manifestResource == "canonical/r8/manifest.yaml" &&
                 index.manifestSha256 == ReleaseLocks.sha256(manifestBytes) &&
                 index.recentManifestSha256 == ReleaseLocks.sha256(r7Manifest) &&
-                ReleaseLocks.sha256(r7Index) == "8b490d8b6b525e0bd59363ea197f11dc17ca5654308bb9ce4d8050351dd15345" &&
+                ReleaseLocks.sha256(r7Index) == "fdef8c1a87f8d1ba208614d828b4ef864d2feca4c18fc674088a6ec0ba13a669" &&
                 ReleaseLocks.sha256(resource("$root/index.yaml")) == ReleaseLocks.sha256(r7Index) &&
                 index.provenanceSha256 == ReleaseLocks.sha256(resource("$root/provenance.json")))
             val manifest = FragmentYaml.decode(manifestBytes, CanonicalSharedManifest.serializer())
@@ -321,10 +321,10 @@ internal class PackagedGraphFragment private constructor(
                 val manifestR7 = resource("/fragments/v3/canonical/r7/manifest.yaml")
                 val parentManifest = if (manifestPath == "canonical/r9/manifest.yaml") {
                     require(ReleaseLocks.sha256(resource("/fragments/v3/canonical/r8/index.yaml")) ==
-                        "7c43073ad551d21f7f20913e68195692d810d805cfb1cd04dd2298f44d76b1a3")
+                        "f757774be21b35b6b6550535003c3d3ca01c08982cf261c391b948956feb39da")
                     resource("/fragments/v3/canonical/r8/manifest.yaml")
                 } else manifestR7
-                require(ReleaseLocks.sha256(archive) == "8b490d8b6b525e0bd59363ea197f11dc17ca5654308bb9ce4d8050351dd15345" &&
+                require(ReleaseLocks.sha256(archive) == "fdef8c1a87f8d1ba208614d828b4ef864d2feca4c18fc674088a6ec0ba13a669" &&
                     index.recentManifestSha256 == ReleaseLocks.sha256(parentManifest)) { "Historical V3 parent index changed" }
                 archive to manifestR7
             }
@@ -368,7 +368,7 @@ internal class PackagedGraphFragment private constructor(
                 4 -> "f3be0c686903151aceb8abb2ab26ccaceec5b11a6a9274352c5122942ca546b0"
                 5 -> "c32526e8e31d900fe7972f81ff8d944983107fe9ba44ec146b44248e37b70526"
                 6 -> "03760b5473a8bdf3fdac52de5a720015b2429811e4356b0dccf01265cde196b1"
-                else -> "8b490d8b6b525e0bd59363ea197f11dc17ca5654308bb9ce4d8050351dd15345"
+                else -> "fdef8c1a87f8d1ba208614d828b4ef864d2feca4c18fc674088a6ec0ba13a669"
             }
             require(ReleaseLocks.sha256(archive) == knownIndex)
             val index = FragmentYaml.decode(archive, FragmentIndex.serializer())
@@ -377,7 +377,7 @@ internal class PackagedGraphFragment private constructor(
                     4 -> "fad72915041487cd34c1dcf650d8f924f873a196d3f02305222c15423ae3b0cb"
                     5 -> "01a16971a26a2b30e2e8c395029ef46bee1081c4380c32ad323b4ce9171199a8"
                     6 -> "08bbd8fb06880329deb6fc60de1876d621b049abe177eb65262cf640bd7f5355"
-                    else -> "8cbf33dc09e207b0ce5daaddb12d6b871b61bfb9c7d85db91c0565335fd28ae3"
+                    else -> "fcb1466aa180fc32c245a97418a7c37ced9f4a5a1e7fc9f35c34aaa587a11c8a"
                 } &&
                 index.provenanceSha256 == ReleaseLocks.sha256(resource("/fragments/v3/provenance.json")))
             val manifest = resource("/fragments/v3/canonical/r$revision/manifest.yaml")

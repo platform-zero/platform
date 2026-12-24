@@ -11,7 +11,7 @@ Two independent Chromium contexts use the shipped `websearch.p0.home.arpa` route
 | Reader requests CSV from the same browser session | 403. Supplemental format-policy check, not a replacement for either UI search. |
 | Verified visitor opens the search entry and directly navigates to `/search?q=otter` | Both navigations receive 403; no result renders. Anonymous redirects or a failed login do not count. |
 
-Run from the repository root with local KVM, QEMU/OVMF, Chromium, NSS `certutil` and the [shared Playwright dependency](../seafile/package-lock.json) installed. Choose a not-yet-existing output path for the build and an existing private directory for scratch:
+Run from the repository root with local KVM, QEMU/OVMF, Chromium, NSS `certutil` and the [shared Playwright dependency](../../package-lock.json) installed. Choose a not-yet-existing output path for the build and an existing private directory for scratch:
 
 ```sh
 image/build-profile.sh image release/p0-qual-searxng.json "$OCI_DIR" "$OUTPUT" "$DEBIAN_BASE_TAR" 1780000000

@@ -1,12 +1,12 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {credential,issuer:auth,gateway:gate,origin}=require('../../journey_core/browser.cjs');
-const {login}=require('../../journey_core/gateway.cjs');
+const {login,returningLogin}=require('../../journey_core/gateway.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
 const app=origin('donetick');
 let ownerSession;
-async function enter(p,role){
-  const id=credential(role,'issuer'); let authorize=false,callback=false;
+async function enter(p,id){
+  let authorize=false,callback=false;
   const watch=r=>{const u=new URL(r.url());
     if(u.origin===auth && u.pathname.endsWith('/protocol/openid-connect/auth') && u.searchParams.get('client_id')==='donetick'){
       assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(u.searchParams.get('redirect_uri'),app+'/auth/oauth2');authorize=true;
@@ -26,19 +26,26 @@ async function enter(p,role){
     assert.equal(user.username,id.user);assert(Number.isSafeInteger(user.id)&&user.id>0);return user.id;
   } finally {p.off('request',watch);}
 }
-async function actor(browser,role,at=()=>{}){
+async function actor(browser,role,at=()=>{},grant=null){
   const state={},actors=require('../../journey_core/fixtures.cjs').fixture('donetick');
-  if(actors.email&&role==='owner')assert.equal(credential(role,'issuer').user,actors.owner);
-  const cold=await login(browser,app+'/login',role,false,state);
-  at('native oauth exchange');const id=await enter(cold,role);
+  const principal=grant?grant[role]:credential(role,'issuer');
+  if(actors.email&&role==='owner')assert.equal(principal.user,actors.owner);
+  if(grant){
+    assert.equal(grant.journey,'donetick.complete-task');assert(!process.env.PW_MAIL_PORT&&!process.env.PW_CA_FRESH);
+    assert.equal(principal.user,{owner:'tasklead',reader:'taskdoer',outsider:'taskvisitor'}[role]);
+  }
+  const cold=await (grant?returningLogin(grant):login)(browser,app+'/login',role,false,state);
+  at('native oauth exchange');const id=await enter(cold,principal);
   if(role!=='owner')return cold;
   // A genuine fresh context has no app storage or gateway cookie. Warm the
   // issuer using a different client, then require the same DoneTick account.
   at('owner warm issuer');
   await cold.context().close();const c=await browser.newContext({serviceWorkers:'block',viewport:{width:1500,height:960}});
   await c.route('**/*',r=>[app,auth,gate].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
-  const account=await accountPage(c,credential(role,'issuer'),state,false,
+  const warm=grant?{...state,submitted:false,otpSubmitted:false}:state;
+  const account=await accountPage(c,principal,warm,false,
     actors.email ? {role,email:actors.email} : undefined);
+  if(grant)assert.equal(account.subject,principal.subject);
   assert(!(await c.cookies(app)).some(x=>['_p0v3_edge','refresh_token'].includes(x.name)));
   const p=await c.newPage();p.setDefaultTimeout(20000);let gateReturn=false;
   p.on('response',r=>{const u=new URL(r.url());if(u.origin===gate&&u.pathname==='/oauth2/callback'&&[302,303].includes(r.status()))gateReturn=true;});
@@ -51,7 +58,7 @@ async function actor(browser,role,at=()=>{}){
   at('password denial');
   await passwordDenial(p,at);
   at('owner warm exchange');
-  assert.equal(await enter(p,role),id);
+  assert.equal(await enter(p,principal),id);
   await p.waitForURL(u=>u.origin===app && !['/login','/auth/oauth2'].includes(u.pathname),
     {waitUntil:'domcontentloaded',timeout:15000});
   ownerSession={account,id};return p;

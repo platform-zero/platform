@@ -13,7 +13,7 @@ export PATH="$JAVA_HOME/bin:/usr/sbin:$PATH"
 mkdir -m 700 "$work"
 image/build-profile.sh image qualification/journeys/ntfy/legacy-selection.json "$oci_dir" \
     "$work/release" "$debian_base_tar" "$epoch"
-npm ci --prefix qualification/journeys/seafile --ignore-scripts --no-audit --no-fund
+npm ci --prefix qualification --ignore-scripts --no-audit --no-fund
 export ANDROID_HOME=/path/to/android-sdk
 python3 -B qualification/journeys/ntfy/run.py "$work/release/p0-debian13.qcow2" "$work" --apk "$apk"
 ```

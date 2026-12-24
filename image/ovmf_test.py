@@ -40,6 +40,17 @@ def call(args, *, failure=None, capture=False, timeout=120):
 
 
 def powerdown(path, *, deadline=None):
+    _qmp(path, {'execute':'system_powerdown'}, deadline)
+
+
+def attach_offline_os(path):
+    # Attach only after the helper has booted, never give firmware or the
+    # initramfs two disks with identical partition UUIDs and root labels.
+    _qmp(path, {'execute':'device_add','arguments':{'driver':'scsi-hd','bus':'maintenance.0',
+               'drive':'offline','serial':'p0-offline-os'}},time.monotonic()+5)
+
+
+def _qmp(path, operation, deadline):
     with socket.socket(socket.AF_UNIX) as conn:
         def check_deadline():
             if deadline is not None:
@@ -67,9 +78,10 @@ def powerdown(path, *, deadline=None):
                 return line
 
             receive()
-            for command in ('qmp_capabilities', 'system_powerdown'):
+            for request in ({'execute':'qmp_capabilities'},operation):
                 check_deadline()
-                wire.write(json.dumps({'execute': command}).encode() + b'\n')
+                command=request['execute']
+                wire.write(json.dumps(request).encode() + b'\n')
                 wire.flush()
                 while True:
                     reply = json.loads(receive())
@@ -111,6 +123,22 @@ TimeoutStartSec={seconds}
     values = {'systemd.extra-unit.p0-cold-observe.service': unit.encode(),
               'systemd.unit-dropin.multi-user.target': b'[Unit]\nWants=p0-cold-observe.service\n',
               'p0-cold-script': observer.read_bytes(), **public_credentials}
+    if values.get('p0-ca-journey') in (b'manual-call',b'manual-call-phone'):
+        need(independent and phase=='services' and observer_args==('returning',) and
+             values.get('p0-rtc-lan-v1')==b'v1 02:00:00:52:54:02 172.31.251.2/30\n' and
+             'p0-commission-v1' in values and 'p0-ca-disposable' not in values,
+             'isolated returning media boot required')
+        values['systemd.unit-dropin.p0-rtc-media-prepare.service'] = (
+            b'[Unit]\nAfter=p0-site-prepare.service\n[Service]\nImportCredential=p0-ca-journey\n'
+            b'ImportCredential=p0-commission-v1\nExecStartPre=/bin/bash /opt/ca/qualification/journey_core/ca-lan.sh returning-rtc\n')
+    if 'p0-ca-disposable' in values and 'p0-rtc-lan-v1' in values:
+        need(independent and phase=='services' and values['p0-ca-disposable']==b'fresh-v1',
+             'private client LAN requires disposable Services')
+        # This override belongs to the NIC-free test boot, not the installed
+        # media listener or the ordinary physical-link commissioning path.
+        values['systemd.unit-dropin.p0-rtc-media-prepare.service'] = (
+            b'[Unit]\nAfter=p0-site-prepare.service\n[Service]\nImportCredential=p0-ca-disposable\n'
+            b'ExecStartPre=/bin/bash /opt/ca/qualification/journey_core/ca-lan.sh rtc\n')
     if hold_prepare:
         # Component-only smoke on an empty, uncommissioned disk. Never satisfy
         # the readiness dependency of the regular application graph.
@@ -158,7 +186,7 @@ P0_SHA
 _UNMOUNT = re.compile(r'Unmounted .*var-lib-p0\.mount.* /var/lib/p0\.')
 
 
-def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, project):
+def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, project, memory=None):
     """Drain serial without ever writing unprojected guest console bytes to disk."""
     evidence = None
     unmounted = powered_off = False
@@ -167,6 +195,8 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
     deadline = time.monotonic() + boot_seconds
     with serial.open('x', buffering=1) as log:
         while time.monotonic() < deadline:
+            if memory is not None and memory.failure is not None:
+                memory.check()
             if not select.select([p.stdout], [], [], min(0.25, max(0, deadline - time.monotonic())))[0]:
                 continue
             data = os.read(p.stdout.fileno(), 65536)
@@ -186,6 +216,10 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
                     if projected is not None:
                         log.write(projected + '\n')
                         if evidence is None and projected.startswith(marker):
+                            if memory is not None:
+                                # Finish sampling while the guest and QMP are still live.
+                                memory.stop()
+                                memory.check_finished()
                             evidence = projected
                             powerdown(qmp)
                             deadline = time.monotonic() + shutdown_seconds
@@ -196,7 +230,12 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
                 pending = b''
                 overlong = True
     need(evidence is not None, f'guest exited or timed out before observation: {serial}')
-    need(p.wait(timeout=max(1, deadline - time.monotonic())) == 0, 'unclean QEMU shutdown')
+    try:
+        status = p.wait(timeout=max(1, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        # TimeoutExpired includes the complete QEMU argv and SMBIOS payload.
+        raise RuntimeError(f'QEMU shutdown timed out (unmounted={unmounted}, poweroff={powered_off})') from None
+    need(status == 0, 'unclean QEMU shutdown')
     # If the mount failed, there is nothing to unmount; the caller still rejects
     # the missing mount witness. Do not mistake a failed mount for a dirty disk.
     need(powered_off and (unmounted or evidence.endswith(' mount-error')), f'missing clean shutdown: {serial}')
@@ -225,7 +264,7 @@ class BoundedLines:
 
 
 def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutdown_seconds, project,
-                     unmount=_UNMOUNT):
+                     unmount=_UNMOUNT,memory=None):
     evidence = None
     unmounted = powered_off = False
     budget = 16 * 1024**2  # accommodates even per-unit trace projections for a full plan
@@ -234,6 +273,7 @@ def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutd
         poll.register(wire, selectors.EVENT_READ, BoundedLines())
         poll.register(p.stdout, selectors.EVENT_READ, BoundedLines())
         while poll.get_map():
+            if memory is not None and memory.failure is not None:memory.check()
             need(p.poll() in (None, 0), 'unclean QEMU shutdown')
             remaining = deadline - time.monotonic()
             need(remaining > 0, 'ACPI shutdown timed out' if evidence else 'observer timed out')
@@ -261,6 +301,9 @@ def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutd
                     if projected is not None:
                         records.write(projected + '\n')
                         if evidence is None and projected.startswith(marker):
+                            if memory is not None:
+                                memory.stop()
+                                memory.check_finished()
                             try:
                                 powerdown(qmp, deadline=min(deadline, time.monotonic() + 4))
                             except (OSError, ValueError, RuntimeError):
@@ -277,7 +320,7 @@ def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutd
 
 
 def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_seconds, project,
-                  unmount=_UNMOUNT):
+                  unmount=_UNMOUNT, pass_fds=(),memory=None):
     # An inherited write-only pipe is the second UART's output backend. No FIFO,
     # guest-input endpoint, raw output file or pathname for another peer to open.
     need(not qmp.exists() and not qmp.is_symlink(), 'QMP path already exists')
@@ -287,13 +330,17 @@ def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_sec
             args = [*args, '-chardev', f'file,id=observer,path=/proc/self/fd/{write_fd}',
                     '-serial', 'chardev:observer']
             try:
-                p = subprocess.Popen(args, pass_fds=(write_fd,), stdin=subprocess.DEVNULL,
+                p = subprocess.Popen(args, pass_fds=(write_fd,*pass_fds), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 with p.stdout:
                     try:
                         sender.close()  # host must not keep the write end alive
-                        return collect_observer(p, wire, qmp, records, shutdown, marker,
-                                                boot_seconds, shutdown_seconds, project, unmount)
+                        try:
+                            if memory is not None:memory.start()
+                            return collect_observer(p, wire, qmp, records, shutdown, marker,
+                                                    boot_seconds, shutdown_seconds, project, unmount,memory)
+                        finally:
+                            if memory is not None:memory.stop()
                     finally:
                         if p.poll() is None and qmp.is_socket():
                             # A rejected observation is not license to cut power to
@@ -322,14 +369,94 @@ def boot_observer(args, qmp, serial, console, marker, boot_seconds, shutdown_sec
                 qmp.unlink(missing_ok=True)
 
 
+def os_drive(work, template, phase=None):
+    """Writable disposable root. Persist changes only across a deliberate reboot."""
+    prefix = 'if=virtio,format=qcow2,'
+    if phase is None:
+        return prefix + f'snapshot=on,file={template}'
+    need(phase in ('install','restart'), 'unexpected OS disk phase')
+    work = work.resolve(strict=True)
+    template = template.resolve(strict=True)
+    need(all(c not in str(path) for path in (work,template) for c in ',\n\r'), 'unsafe OS disk path')
+    directory = work/'os-disk'
+    disk = directory/'system.qcow2'
+    if phase == 'install':
+        directory.mkdir(mode=0o700)
+        directory.chmod(0o700)  # Clear inherited setgid on shared scratch volumes.
+        call(['qemu-img','create','-q','-f','qcow2','-F','qcow2','-b',template,disk])
+        disk.chmod(0o600)
+    need(not directory.is_symlink() and directory.is_dir() and directory.stat().st_uid == os.geteuid()
+         and directory.stat().st_mode & 0o7777 == 0o700, 'unsafe OS disk directory')
+    meta = disk.lstat()
+    need(not disk.is_symlink() and disk.is_file() and meta.st_uid == os.geteuid() and meta.st_nlink == 1
+         and meta.st_mode & 0o7777 == 0o600, 'unsafe OS disk')
+    info = json.loads(call(['qemu-img','info','-f','qcow2','--output=json',disk], capture=True))
+    need(info.get('backing-filename') == str(template) and info.get('backing-filename-format') == 'qcow2'
+         and not info.get('format-specific',{}).get('data',{}).get('data-file'), 'changed OS disk backing')
+    return prefix + f'file={disk}'
+
+
+def installed_android_media(path, credentials):
+    # Read-only medium. The manual phone exercise additionally requires the
+    # disjoint lab roster and its own guest-side boot-bound pairing permit.
+    extra={'p0-rtc-lan-v1'} if credentials.get('p0-ca-journey')==b'manual-call-phone' else set()
+    if (set(credentials)!={'p0-commission-v1','p0-ca-journey','p0-ca-android-pin',*extra} or
+            (extra and credentials['p0-rtc-lan-v1']!=b'v1 02:00:00:52:54:02 172.31.251.2/30\n') or
+            credentials['p0-ca-journey'] not in (b'installed-android-media',b'installed-android-template',b'manual-home-phone',b'manual-media-phone',b'manual-social-phone',b'manual-files-phone',b'manual-chat-phone',b'manual-call-phone') or
+            (credentials['p0-ca-journey'] in (b'manual-home-phone',b'manual-media-phone',b'manual-social-phone',b'manual-files-phone',b'manual-chat-phone',b'manual-call-phone') and not credentials['p0-commission-v1'].startswith(
+                b'P0-COMMISSION-FULLSSO13\nowner-login=labowner\n')) or
+            not re.fullmatch(rb'[0-9a-f]{64}',credentials['p0-ca-android-pin'])):
+        return False
+    from android_media import MAX
+    if not path.is_absolute() or path.is_symlink() or not path.is_file():return False
+    st=path.stat()
+    if st.st_mode&0o222 or not 0<st.st_size<=MAX or st.st_size%4096:return False
+    return digest(path).encode()==credentials['p0-ca-android-pin'] and path.stat()==st
+
+
+def development_site(work, disk, backing):
+    """Accept only a private, standalone two-layer development site chain."""
+    for path in (disk, backing):
+        st=path.lstat()
+        need(path.is_absolute() and path.resolve()==path and path.is_file() and
+             st.st_uid==os.getuid() and st.st_nlink==1 and path.parent.stat().st_uid==os.getuid() and
+             not path.parent.stat().st_mode & 0o077 and not any(c in str(path) for c in ',\n\r'),
+             'unsafe development site')
+    need(disk.parent==work and disk.name.endswith('.qcow2') and disk.stat().st_mode & 0o7777==0o600 and
+         not disk.samefile(backing) and backing.name=='site.raw','wrong development site files')
+    info=json.loads(call(['qemu-img','info','-f','qcow2','--output=json',disk],capture=True))
+    need(info.get('format')=='qcow2' and info.get('backing-filename')==str(backing) and
+         info.get('backing-filename-format')=='raw' and info.get('virtual-size')==backing.stat().st_size and
+         not info.get('format-specific',{}).get('data',{}).get('data-file') and not info.get('snapshots'),
+         'wrong development site backing')
+
+
 def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=None, memory_mib=2048,
          boot_seconds=150, observe_mount=False, *, cpus=2, observer_seconds=60, observer_args=(),
          independent=False, public_credentials=None, import_credentials=(), serial_project=None,
          shutdown_seconds=35, site_format='raw', observer_uart=False, hold_prepare=False,
-         check_payload=None):
+         check_payload=None, elastic=None, android_image=None, os_phase=None,
+         sibling=None, maintenance=False, search_port=None, edit_port=None, development_backing=None):
     # Report-only experiments may use a new private qcow2 overlay above an image-only cache.
     # Blank-disk and independent cold-restore witnesses always use standalone raw P0SITE.
     need(site_format in ('raw', 'qcow2'), 'unsupported disposable site format')
+    returning_peer=False
+    if development_backing is not None and sibling is not None:
+        from workplace_plan import RW_MATRIX,sibling_site
+        need(observer_uart and elastic is not None and independent and phase=='services' and os_phase=='restart' and
+             site_format=='qcow2' and marker=='P0-SIBLING ' and check_payload and
+             not any((maintenance,hold_prepare,edit_port,search_port,while_running,android_image)) and
+             observer_args==(digest(check_payload),RW_MATRIX) and sibling_site(RW_MATRIX,public_credentials or {}) and
+             tuple(public_credentials)==import_credentials,'isolated returning Matrix restore required')
+        development_site(w,disk,development_backing)
+        returning_peer=True
+    elif development_backing is not None:
+        need(site_format=='qcow2' and independent and phase=='services' and os_phase=='restart' and
+             observer and observer_args==('returning',) and serial_project and
+             not any((maintenance,hold_prepare,observer_uart,edit_port,search_port,sibling,while_running,check_payload)) and
+             public_credentials and 'p0-ca-disposable' not in public_credentials and marker=='RW43 done',
+             'development site requires isolated returning observer')
+        development_site(w,disk,development_backing)
     if hold_prepare:
         need(phase and observer and site_format == 'raw' and not while_running, 'invalid component smoke')
     if observer_uart:
@@ -338,6 +465,15 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
              all(c not in str(path) for path in (w, root, disk) for c in ',\n\r'), 'unsafe observer boot path')
     qmp = w / (name + '.sock')
     need(len(os.fsencode(qmp)) < 108, 'run path too long for QMP socket')
+    memory = None
+    ram_args = ['-m', str(memory_mib)]
+    pass_fds = ()
+    if elastic is not None:
+        need(serial_project and (not observer_uart or sibling is not None) and not hold_prepare and memory_mib is None,
+             'elastic boot requires filtered serial and no fixed allocation')
+        memory, peer, guest_args = elastic
+        pass_fds = (peer.fileno(),)
+        ram_args = memory.policy.arguments() + guest_args(peer.fileno())
     variables = w / (name + '.vars.fd')
     if observer_uart:
         with variables.open('xb') as dst, (FIRMWARE / 'OVMF_VARS_4M.fd').open('rb') as src:
@@ -346,15 +482,77 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
         shutil.copyfile(FIRMWARE / 'OVMF_VARS_4M.fd', variables)
     serial = w / (name + '.serial.log')
     args = ['qemu-system-x86_64', '-name', 'p0-canonical-' + name, '-nodefaults', '-machine', 'q35,accel=kvm',
-            '-cpu', 'host', '-m', str(memory_mib), '-smp', str(cpus), '-display', 'none', '-monitor', 'none', '-nic', 'none',
+            '-cpu', 'host', *ram_args, '-smp', str(cpus), '-display', 'none', '-monitor', 'none', '-nic', 'none',
             '-qmp', f'unix:{qmp},server=on,wait=off', '-serial', 'stdio' if serial_project else f'file:{serial}',
             '-drive', f'if=pflash,format=raw,readonly=on,file={FIRMWARE / "OVMF_CODE_4M.fd"}',
             '-drive', f'if=pflash,format=raw,file={variables}',
-            '-drive', f'if=virtio,format=qcow2,readonly=on,file={root}', '-drive', f'if=virtio,format={site_format},file={disk}']
+            '-drive', os_drive(w, root, os_phase), '-drive', f'if=virtio,format={site_format},file={disk}']
     unmount = _UNMOUNT
+    if android_image is not None:
+        need(independent and serial_project and phase=='services' and not observer_uart and
+             not check_payload and all(c not in str(android_image) for c in ',\n\r') and
+             ((public_credentials.get('p0-ca-disposable')==b'fresh-v1' and
+               public_credentials.get('p0-ca-journey') in (b'integrated',b'element.phone-reply',b'homeassistant.phone-trigger',
+                 b'jellyfin.phone-play',b'mastodon.phone-mention',b'seafile.phone-transfer',b'livekit.phone-call')) or
+              (os_phase=='restart' and observer_args==('returning',) and not maintenance and not hold_prepare and
+               not any((edit_port,search_port,sibling,while_running)) and (site_format=='raw' or development_backing is not None) and
+               installed_android_media(android_image,public_credentials))), 'invalid disposable Android input')
+        args += ['-drive',f'if=none,id=android,format=raw,readonly=on,file={android_image}',
+                 '-device','virtio-blk-pci,drive=android,serial=p0-ca-android']
+    if edit_port is not None:
+        from development import FINISHED,PORT
+        need(marker==FINISHED and independent and serial_project and phase=='services' and not maintenance and
+             public_credentials.get('p0-ca-disposable')==b'fresh-v1' and not hold_prepare and search_port is None and
+             edit_port.family==socket.AF_UNIX and edit_port.type==socket.SOCK_STREAM and
+             not edit_port.getsockname() and not edit_port.getpeername() and edit_port.fileno() not in pass_fds,
+             'disposable development input only')
+        if sibling is None:
+            need(observer_args==('journey','development') and public_credentials.get('p0-ca-edit') in (b'edit',b'warm')
+                 and elastic is not None and not observer_uart and os_phase is None,'scoped client required')
+        else:
+            from workplace_plan import SIBLING_POLICIES
+            need(len(observer_args)==3 and observer_args[2]=='edit' and observer_args[1] in SIBLING_POLICIES and
+                 elastic is None and edit_port.fileno()!=sibling.fileno(),'single private native client required')
+            args += ['-device','virtio-serial-pci']
+        pass_fds+=(edit_port.fileno(),)
+        args += ['-chardev',f'socket,id=edit,fd={edit_port.fileno()}',
+                 '-device',f'virtserialport,chardev=edit,name={PORT}']
+    sibling_native=False
+    need(search_port is None or sibling is not None,'search requires a separate sibling')
+    if sibling is not None:
+        from workplace_plan import INSPECTION,INTEGRATED_CYCLE,PRIVATE_CYCLE,PRIVATE_NATIVE,SEARCH,sibling_site
+        sibling_native=returning_peer or (not hold_prepare and observer_args[1:2]!=('returning-matrix-restore',) and len(observer_args)==(3 if edit_port is not None else 2) and
+                        os_phase==('restart' if observer_args[1]==INSPECTION[1] else 'install') and
+                        sibling_site(observer_args[1],public_credentials or {}))
+        need(independent and serial_project and phase=='services' and observer_uart and check_payload
+             and observer==Path(__file__).resolve().parent/'tests/sibling-observer.sh'
+             and ((hold_prepare and not public_credentials) or sibling_native)
+             and (elastic is not None)==(returning_peer or sibling_native and observer_args[1] in (INTEGRATED_CYCLE,PRIVATE_CYCLE,PRIVATE_NATIVE,SEARCH,*INSPECTION))
+             and (search_port is not None)==(sibling_native and observer_args[1] in (SEARCH,INTEGRATED_CYCLE))
+             and android_image is None
+             and sibling.family==socket.AF_UNIX and sibling.type==socket.SOCK_STREAM
+             and not sibling.getsockname() and not sibling.getpeername(), 'private sibling pair required')
+        if search_port is not None:
+            from search_link import PORT
+            need(search_port.family==socket.AF_UNIX and search_port.type==socket.SOCK_STREAM and
+                 not search_port.getsockname() and not search_port.getpeername() and
+                 search_port.fileno() not in (*pass_fds,sibling.fileno()),'separate private search port required')
+            pass_fds += (search_port.fileno(),)
+            args += ['-chardev',f'socket,id=search,fd={search_port.fileno()}',
+                     '-device',f'virtserialport,chardev=search,name={PORT}']
+        pass_fds += (sibling.fileno(),)
+        args += ['-netdev',f'socket,id=workplace,fd={sibling.fileno()}',
+                 '-device','virtio-net-pci,netdev=workplace,mac=52:54:00:50:00:03']
+    if maintenance:
+        need(observer_uart and independent and phase=='services' and hold_prepare and check_payload and
+             os_phase is None and sibling is None and android_image is None and
+             observer==Path(__file__).resolve().parent/'tests/component-observer.sh', 'offline update helper required')
+        target=os_drive(w,root,'restart')
+        args += ['-device','virtio-scsi-pci,id=maintenance',
+                 '-drive',target.replace('if=virtio,','if=none,id=offline,',1)]
     if check_payload is not None:
         need(observer_uart and independent and phase in ('services', 'workplace') and
-             hold_prepare == (phase == 'services') and site_format == 'raw' and
+             (hold_prepare == (phase == 'services') or sibling_native) and (returning_peer or site_format == 'raw') and
              all(c not in str(check_payload) for c in ',\n\r'), 'invalid runtime check')
         if phase == 'workplace':
             unmount = re.compile(r'Unmounted .*work\.mount.* /work\.')
@@ -363,6 +561,9 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
         args += diagnostics(phase, observer, observer_seconds, observe_mount, observer_args=observer_args,
                             independent=independent, public_credentials=public_credentials,
                             import_credentials=import_credentials, observer_uart=observer_uart, hold_prepare=hold_prepare)
+    if memory is not None:
+        need(sum(len(v.encode())+1 for v in args if v.startswith('type=11,'))<=65525,
+             'combined observer credentials exceed SMBIOS table capacity')
     need(not (serial_project and while_running), 'filtered boot does not support a live callback')
     recorded = ['='.join(arg.split('=', 3)[:3]) + '=<omitted>'
                 if serial_project and arg.startswith('type=11,value=io.systemd.credential.')
@@ -375,14 +576,24 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
     print(f'boot {name} ({"observer" if phase else "release only"}): {serial}', flush=True)
     if observer_uart:
         evidence = boot_observer(args, qmp, serial, w / (name + '.console.log'), marker,
-                                 boot_seconds, shutdown_seconds, serial_project, unmount)
+                                 boot_seconds, shutdown_seconds, serial_project, unmount, pass_fds,memory)
         print(evidence, flush=True)
         return evidence
     with (w / (name + '.qemu.log')).open('xb') as errors:
-        p = subprocess.Popen(args, stdout=subprocess.PIPE if serial_project else errors, stderr=errors)
+        # -serial stdio otherwise consumes the next reviewed edit as UART
+        # keystrokes before the Services observer has requested it.
+        p = subprocess.Popen(args, stdin=subprocess.DEVNULL if edit_port is not None else None,
+                             stdout=subprocess.PIPE if serial_project else errors, stderr=errors, pass_fds=pass_fds)
         try:
             if serial_project:
-                evidence = filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, serial_project)
+                if memory is not None:
+                    peer.close()
+                    memory.start()
+                try:
+                    evidence = filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, serial_project, memory)
+                finally:
+                    if memory is not None and not memory.done.is_set():
+                        memory.stop()
                 print(evidence, flush=True)
                 return evidence
             deadline = time.monotonic() + boot_seconds

@@ -1,0 +1,169 @@
+{
+  "templates": {
+    "bao64/deploy.py": {
+      "source": "5c2df97f2c845d7930e7b6a5cc83f341b50f658c7ddb5d3986bb686348f25101",
+      "template": "862fe75fac156fce818b786e4f38a16c5c35999c47a77decae33a0fc1b8cfb4b"
+    },
+    "bao64/observe": {
+      "source": "3b08ade350fe2b9bbecd17b22cd35fa3fde8b3f03bfd11bc9adf9855d70a0b92",
+      "template": "3b08ade350fe2b9bbecd17b22cd35fa3fde8b3f03bfd11bc9adf9855d70a0b92"
+    },
+    "bao64/run.py": {
+      "source": "681b31252f7fac0e2330ddb6e1e42583d29a58d516ce904c676f9e2076c04356",
+      "template": "799a0d4355006dd014b85ac6143f04781a65b01f02dd5aa30780738f498172c4"
+    },
+    "book/reconstruct.py": {
+      "source": "4cf18b946ac12fde02488c07d19754a795360f30fd329a5976f82a3f9923e454",
+      "template": "4cf18b946ac12fde02488c07d19754a795360f30fd329a5976f82a3f9923e454"
+    },
+    "devloop/backup.py": {
+      "source": "86ec287a0dba1e7bd4552b6e2af839970527619df10c77c382c8727d69d22edc",
+      "template": "86ec287a0dba1e7bd4552b6e2af839970527619df10c77c382c8727d69d22edc"
+    },
+    "devloop/cow_test.py": {
+      "source": "4a78218b1750d3121b3dbdb33d6e1082ad49786ee743891978312e66ab5e4998",
+      "template": "4a78218b1750d3121b3dbdb33d6e1082ad49786ee743891978312e66ab5e4998"
+    },
+    "devloop/databases.py": {
+      "source": "5e978597bc7ff9049891c5e1a9ab4d2a49f9d26bfa5a6e9ae10d62c293c2c088",
+      "template": "234cff36f009679a22ca57fb821f233260f4a632f9301ff288d9b5d8b754c211"
+    },
+    "devloop/manual-media-phone.sh": {
+      "source": "57f1cd8982682ad8ab3be458d27fc37ddc09b96793e498abc01a06a8780f51ef",
+      "template": "57f1cd8982682ad8ab3be458d27fc37ddc09b96793e498abc01a06a8780f51ef"
+    },
+    "devloop/run.py": {
+      "source": "dd1f178b341cd88b4ce6d63e60e68e9858594a8808ec346f7cab4c502478ca30",
+      "template": "dd1f178b341cd88b4ce6d63e60e68e9858594a8808ec346f7cab4c502478ca30"
+    },
+    "devloop/siblings.py": {
+      "source": "7f6bfd203e6ff992348323135432c2c8b01e7b47027fd2dc9eb2a7626c0d8c17",
+      "template": "ed7a892607af30d438b1af4c3475031e06ebc8c19c814ce83ef7025b0df79f52"
+    },
+    "edge64/edge-only": {
+      "source": "78f6148db6f9bb282c00b7d62df370e437f787edf41c44a8c64c618dfee03490",
+      "template": "78f6148db6f9bb282c00b7d62df370e437f787edf41c44a8c64c618dfee03490"
+    },
+    "edge64/network.py": {
+      "source": "88de68b3d449c4fe32d781fccb22e3b56f701e53f2eeebefa72431e6096155ec",
+      "template": "88de68b3d449c4fe32d781fccb22e3b56f701e53f2eeebefa72431e6096155ec"
+    },
+    "edge64/scope.py": {
+      "source": "8f80296bc7f2c73abdcf086ea2393059bf0f0c9e71d9cee558c31360b7f14fcb",
+      "template": "8f80296bc7f2c73abdcf086ea2393059bf0f0c9e71d9cee558c31360b7f14fcb"
+    },
+    "edge64/scoped.py": {
+      "source": "6bc5dff9927cbabe72eff3f69528db282119436946822d4e0ef10b0e19850858",
+      "template": "c9086bf9a47ac4b7c351e66d8810c905c19c36abba194e293245d740e8c4c688"
+    },
+    "edge64/stage.py": {
+      "source": "b484538ed5fb5ac5ccad876bb54406a41fc1bd3002110eb5f3d1b2d0254ce0ec",
+      "template": "5f19b22f9c4831ca63ffb3d53a4b3220a2e9395d79cc741bb08165afdf919bac"
+    },
+    "edge64/trust.py": {
+      "source": "78fca7087fcb208816fb3fba71faeb092e754c9d636014dda2488cbdc81bca29",
+      "template": "78fca7087fcb208816fb3fba71faeb092e754c9d636014dda2488cbdc81bca29"
+    },
+    "inventory.py": {
+      "source": "668a3f2971bb3d295ffc6d16bee9f6cd13bbeb3729a7b3b7fdc7e157f4980e10",
+      "template": "668a3f2971bb3d295ffc6d16bee9f6cd13bbeb3729a7b3b7fdc7e157f4980e10"
+    },
+    "phone33/one": {
+      "source": "088edaf7b3c3d910bcc761a29b52a143529511233dae7ea2f6082bf411f09d94",
+      "template": "14ae3ae42989d0cd339240685cc28267e1b68c259e44ca7d812b57df30ae77e4"
+    },
+    "playback32/controls.py": {
+      "source": "8dbbd393308916dba26808554d502d10b35169c4f27b2fd6bb62695a6617ecbb",
+      "template": "8dbbd393308916dba26808554d502d10b35169c4f27b2fd6bb62695a6617ecbb"
+    },
+    "regression65all/chain": {
+      "source": "13ec53e1d1ca57ef7504731b07728b1ccc597c6ddcb13242254ec27f58f04a40",
+      "template": "13ec53e1d1ca57ef7504731b07728b1ccc597c6ddcb13242254ec27f58f04a40"
+    },
+    "regression65all/clients.py": {
+      "source": "7abf2916b1f9ee3e1964865069ab9d6108f4467aa77ca4320d9b8488d2faa82d",
+      "template": "7abf2916b1f9ee3e1964865069ab9d6108f4467aa77ca4320d9b8488d2faa82d"
+    },
+    "regression65all/common.py": {
+      "source": "44bf3d4283985dbebfd6d8a1bb062ac5e8c78c71b2eea8e57567beb1a095da50",
+      "template": "3257916a0778e0645ee9b8aeacaddfbddecc7c0c09c5b597d89479b87c82852b"
+    },
+    "regression65all/controls.py": {
+      "source": "671669ad2dbba03179f70216b38633e1e0e39d69e0e105d93de17e357408d844",
+      "template": "671669ad2dbba03179f70216b38633e1e0e39d69e0e105d93de17e357408d844"
+    },
+    "regression65all/deploy.py": {
+      "source": "f80a51e74567c4c31efa3c0d6fba7b266458aa547fcc6f2178991340b18dad68",
+      "template": "a648ab79a12f7944d223cfe2b5e98d8d3ec48a71191dfe3fbaaa32ff293920a9"
+    },
+    "regression65all/edge.py": {
+      "source": "604b40d1d58a045c221a6d47fd9f761dc5f0afa0041ecb2076a820dee6fdd487",
+      "template": "604b40d1d58a045c221a6d47fd9f761dc5f0afa0041ecb2076a820dee6fdd487"
+    },
+    "regression65all/finish.py": {
+      "source": "81f1e18d77803b87eb27df88cea01eeff1a8e06ad8ec8f2e7b9c64ef5dbe12c9",
+      "template": "81f1e18d77803b87eb27df88cea01eeff1a8e06ad8ec8f2e7b9c64ef5dbe12c9"
+    },
+    "regression65all/recovery.py": {
+      "source": "86345cd8a7adf4f89e2592196b80249424d2addf79767cbdc57a29455a22b60c",
+      "template": "e4cded4a339ecdd6660ab9155bf18c5aa8994e027b411312382e9fd9e6adb400"
+    },
+    "regression65all/sibling.py": {
+      "source": "fc8a79ecc1dfc3b54db8007b1d98a5fb41a1c1796cdea45063c11a83a1909715",
+      "template": "fc8a79ecc1dfc3b54db8007b1d98a5fb41a1c1796cdea45063c11a83a1909715"
+    },
+    "reuse/devsite.py": {
+      "source": "b8cc3fb0f4b3dc48ab38ca74a16f6e61a874e8d793cb822e0f3e475dad9f0ab6",
+      "template": "b8cc3fb0f4b3dc48ab38ca74a16f6e61a874e8d793cb822e0f3e475dad9f0ab6"
+    },
+    "reuse/devstop.py": {
+      "source": "b8980bab20b6a5a4c084a98aa04655336f574dfd5d29502d0713488cbe217ddd",
+      "template": "b8980bab20b6a5a4c084a98aa04655336f574dfd5d29502d0713488cbe217ddd"
+    },
+    "reuse/fork28.py": {
+      "source": "778784e02acb6289c264f29bc49af1ce875eea4b919ea0b6c8d889e9614cfc92",
+      "template": "3a12eba25f45923071fb92c8f4a6296fbcc9851b7e39be8a86cfda2e096fa79e"
+    },
+    "reuse/forkstop33.py": {
+      "source": "2b777b820b42ee8fa1f6cce9743be9b61c47d6decb89f2df639b46c836d0b2fd",
+      "template": "2b777b820b42ee8fa1f6cce9743be9b61c47d6decb89f2df639b46c836d0b2fd"
+    },
+    "reuse/public_store.py": {
+      "source": "7b38e9cd9e7032b0d066e8295f9ffaeceb04c2cd61da79901348b32061046860",
+      "template": "db4301728ce49f28c43aaab877ce09d62f31d3e97ecbcfd3ba2819f60785bf5f"
+    },
+    "reuse/update33.py": {
+      "source": "e9c414db07c534f62b9fd07b7abf37a899946e42e9182eeaa4903354a45ccd3a",
+      "template": "e9c414db07c534f62b9fd07b7abf37a899946e42e9182eeaa4903354a45ccd3a"
+    },
+    "reuse/volume.py": {
+      "source": "b39bcd3ceaf15db7cf6265cf525516c6e8bebe58b332f12cb889827f6cfdf594",
+      "template": "01dcc1fb7ed658c15660cf26d9cc38039b48852fe0860ae404d9e8466abf113e"
+    },
+    "reuse/warm73/launcher": {
+      "source": "1bac4a5a41ccc4f7af7ea0c5b513abbb077c1e7b09435fb5b678fb35bd0b0f4d",
+      "template": "29b8e96d7ed20fa49ba891b47f725aab79830a46bcb036487cd4e4d749bec669"
+    },
+    "reuse/warm97/observe": {
+      "source": "93db0f0c96f7bfc6dcb23066fcefe9a9bed9146f7c391f4015386cd14924bbb2",
+      "template": "93db0f0c96f7bfc6dcb23066fcefe9a9bed9146f7c391f4015386cd14924bbb2"
+    },
+    "review120/freeze.py": {
+      "source": "207cae2f982e97d55c0aa64a05f17c72de56c3f79bb8266e22a0d8ac01e57950",
+      "template": "207cae2f982e97d55c0aa64a05f17c72de56c3f79bb8266e22a0d8ac01e57950"
+    },
+    "social31/audit": {
+      "source": "cb98bf63fb4d74427ecd26da94fd39a1e1befe898117d3e47fc3f55c83984fbb",
+      "template": "be7fe03669966b41bcb65ad1e0099f69be854d78f3e942c625a77e46ea20bf4e"
+    },
+    "stage33": {
+      "source": "00d6dcbdc5e7d73578bd44785cb60dcf11a0b96c64812d774e669e5267acc75f",
+      "template": "95c04528a6e3142b5081ad978afd1fe4cc4780df16c40b3a3f02e68fd0bce353"
+    }
+  },
+  "fixture": {
+    "source": "828539af55ac1f3cc92cd4d27eb372f9e4a2341ba078556aef6365b3e0a02928",
+    "base": "c37325627755542bac9ed283e1b94dae7bfdea6996ebb6cdf2e619704eafe07e"
+  },
+  "runner": "f5b3ee05ac2252696a22d0894dfc3abbc1bd827f3b9e8de8458197bb313d7965"
+}

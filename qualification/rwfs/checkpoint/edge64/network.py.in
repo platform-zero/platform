@@ -1,0 +1,25 @@
+from stage import *
+import guest_layout as gl
+guard();safe();assert digest(disk)==(D/'live/stopped.sha').read_text() and (D/'live/signals').read_text()=='[]'
+review=D/'layout';review.mkdir();missing=gl.SYSTEM/'p0v3-vm-net-domain-link-network.service.d/10-site.conf'
+with view() as fs:
+ check('e2fsck','-fn',fs)
+ for entry in [*b.glob('*.tsv'),*b.glob('*.list'),b/'auth-plan.json',b/'domain.json',b/'domain-edge.json']:
+  rel=P('usr/share/p0')/entry.name;dump(fs,'/'+str(rel),review/rel)
+ for entry in [*(b/'units').iterdir(),root/gl.QUAD/'p0-domain-edge.container']:
+  rel=gl.QUAD/entry.name;dump(fs,'/'+str(rel),review/rel)
+ for h in gl.helper_bindings(b,review):
+  rel=P('usr/libexec/p0')/h;assert stat(fs,'/'+str(rel)) in ('0755','0555');dump(fs,'/'+str(rel),review/rel);(review/rel).chmod(0o500)
+ drops=gl.layout(b,review)[2];assert missing in drops
+ for rel,data in drops.items():
+  if rel==missing:assert stat(fs,'/'+str(rel)) is None
+  else:assert check('debugfs','-R','cat /'+str(rel),fs)==data,rel
+ print('verified',len(drops)-1,'existing drop-ins; missing',missing)
+path='/'+str(missing);folder='/'+str(missing.parent);srcfile=review/'10-site.conf';srcfile.open('xb').write(drops[missing]);commands=review/'commands'
+commands.open('x').write(f'mkdir {folder}\nsif {folder} uid 0\nsif {folder} gid 0\nsif {folder} mode 040755\nwrite {srcfile} {path}\nsif {path} uid 0\nsif {path} gid 0\nsif {path} mode 0100644\n')
+assert digest(disk)==(D/'live/stopped.sha').read_text()
+with view(True) as fs:
+ r=sp.run(['debugfs','-w','-f',commands,fs],capture_output=True,check=True);assert len(r.stderr.splitlines())==1
+with view() as fs:
+ assert stat(fs,path)=='0644' and check('debugfs','-R','cat '+path,fs)==drops[missing]
+safe();verify();(D/'network.sha').open('x').write(digest(disk));print('network ordering verified')

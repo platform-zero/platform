@@ -77,7 +77,7 @@ it from the candidate's own manifest.
 The staging **bundle** includes both template sets. The operator **disk** installs
 only the operator render projection, the `operator-only-sso-v1` policy marker,
 empty template mount targets and `qualification.sha256`. `qualification.tar` is a
-separate build output for the two fresh disposable qualification sites only.
+separate build output for the ten fresh disposable qualification sites only.
 Supply `--fixture-archive /path/to/qualification.tar` alongside `--media-actors`
 to `qualification/full_stack/run.py` for that root. The guest preparation override
 checks the exact archive against the root before using it. Neither the ordinary
@@ -163,9 +163,8 @@ Use an owner-only scratch directory and a **new** run directory per invocation.
 The VM requires KVM, OVMF, QEMU, the existing disposable commissioning choices
 (including a version-appropriate saved qBittorrent acknowledgement), and 178 GiB
 free scratch at admission. The cumulative SSO infrastructure boot uses 8 GiB
-initial RAM and the same grow-only policy as the qualification runner, with no
-fixed up-front RAM gate. The legacy fixed-memory direct infrastructure launcher
-retains its 40 GiB host admission gate; the separate stock DoneTick qualification
+initial RAM and the same grow-only policy as the qualification runner.
+The separate stock DoneTick qualification
 uses its own scoped VM. Boot can take tens of minutes. Smoke uses two ephemeral, process-trusted test leaves. It verifies
 SNI, certificate replacement, real Keycloak discovery, advertised OIDC endpoints,
 S256 support, a signing key and admin/master exclusions through the guest edge,

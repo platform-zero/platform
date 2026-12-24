@@ -32,4 +32,11 @@ async function finish(b,viewer,resource,title,uid){assert.notEqual(ids.owner,ids
   await logout(a.page);await identity(p,'reader');await p.goto(app+'/logout');assert(!(await c.cookies(app)).some(v=>v.name==='grafana_session'));
   await p.goto(url);await p.waitForURL(u=>u.origin===app&&u.pathname==='/login');await begin(p);await p.locator('#username').waitFor();assert.equal(new URL(p.url()).origin,issuer);
   return {viewerSubject:a.subject,returningNativeId:ids.reader,excludedDashboard:denial,nativeLogin:native,separateSignouts:true,reprompt:true};}
-module.exports={user,finish};
+function commissioned(){
+  assert.equal(process.env.PW_CA_FRESH,'1');assert.equal(process.env.PW_CASE_ROSTER,'dash-excluded');
+  return Object.fromEntries(Object.entries(states).map(([role,{password,secret}])=>{
+    const user=names[role];assert(password&&secret);
+    return [role,{user,password,secret:secret.replace(/\s/g,'').toUpperCase(),subject:subs[user]}];
+  }));
+}
+module.exports={user,finish,commissioned};

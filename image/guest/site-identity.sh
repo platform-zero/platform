@@ -14,7 +14,7 @@ site_identity_verify() {
 site_identity_status() {
     local root=$1 p evidence
     if site_identity_exists "$root/site-id"; then site_identity_verify "$root" || return 1; printf yes; return; fi
-    for p in .site-id.sha256 pki site-render site-vapid initializers oci-canonical kopia-staging; do
+    for p in .site-id.sha256 pki site-render site-vapid initializers oci-canonical kopia-staging ca-claims ca-history.jsonl ca-history.jsonl.pending .ca-timer-cut .ca-timer-cut.pending; do
         ! site_identity_exists "$root/$p" || die 'missing original site-id; restore the whole site, do not reissue'
     done
     for p in volumes inputs; do

@@ -96,7 +96,7 @@ Distinct fresh sites, plan `c815b5c1a73bcc7efab9c5f412e908f27a402a650b394fe4e710
 
 ## `searxng1` · real General search
 
-Separate scoped SSO image `dfd731644e9bcc9da0440d2b714d2115af679dfffd3ff2587538730e6f7cf981`, same development plan and runner as `wikijs2`. The isolated browser and native client used the catalog connector after the 40 GiB admission check. The approved Debian documentation query produced nine relevant results in each of the JSON and browser searches, witnessed via DuckDuckGo and Mwmbl. The excluded account returned 403 and the reader’s naturally expired access token returned 401, both without additional upstream bytes. Clean exit; 16 memory windows without swap or OOM. Verified 1920×1080 browser PNG `538f5eca6a94593a60c2cb1c3b06d7862f527142fbb1c573b48b8b8ebf8d4dea`. Not a test of every adapter, a paired lane credential or an operator deployment.
+Separate scoped SSO image `dfd731644e9bcc9da0440d2b714d2115af679dfffd3ff2587538730e6f7cf981`, same development plan and runner as `wikijs2`. The isolated browser and native client used the catalog connector. The approved Debian documentation query produced nine relevant results in each of the JSON and browser searches, witnessed via DuckDuckGo and Mwmbl. The excluded account returned 403 and the reader’s naturally expired access token returned 401, both without additional upstream bytes. Clean exit; 16 memory windows without swap or OOM. Verified 1920×1080 browser PNG `538f5eca6a94593a60c2cb1c3b06d7862f527142fbb1c573b48b8b8ebf8d4dea`. Not a test of every adapter, a paired lane credential or an operator deployment.
 
 ## `sogo4` · scoped direct groupware
 

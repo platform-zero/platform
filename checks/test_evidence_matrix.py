@@ -38,6 +38,31 @@ class Matrix(unittest.TestCase):
         self.assertEqual(products['keycloak']['exclusions'][0]['reason'], 'unsupported-direct')
         self.assertEqual(products['postgres']['cases'][0]['status'], 'contract-only')
 
+    def test_pair_requires_distinct_complete_sites_and_current_binding(self):
+        from pair import pair_binding, required_cases, services_record
+        cases = required_cases(True)
+        sites = [dict(number=i, siteId=f'9f4b7958-7e78-42f4-ba68-{i:012x}', lifecycle='clean', cases=[
+            dict(journey=j, client=c, status='observed') for j,c in cases]) for i in range(1,11)]
+        doc = dict(schema=4, status='passed', authMode='sso', imageSha256=self.image, sites=sites,
+                   tier='full-stack', **pair_binding(cases, False, self.image, 'c'*64))
+        for site in sites:
+            site['events']=services_record(site['siteId'],doc['runnerSha256'])
+        profile, outcomes = em.pair_results(doc, self.image)
+        self.assertEqual((profile, len(outcomes)), ('integrated-sso', 32))
+        events=sites[0]['events']
+        self.assertEqual(len(events),74)
+        for wrong in (events[:-1],events[::-1],events+events[-1:],sites[1]['events'],
+                      [e for e in events if not e.startswith('CA Android')],
+                      [e for e in events if 'gateway' not in e]):
+            with self.assertRaises(ValueError):
+                em.pair_results(doc | dict(sites=[sites[0] | dict(events=wrong),*sites[1:]]),self.image)
+        for delta in (dict(sites=sites[:2]), dict(sites=sites[:9]), dict(schema=2), dict(requiredSites=2),
+                      dict(schema=3), dict(executor='host'), dict(androidSha256='d'*64),
+                      dict(pairPlanSha256='a'*64), dict(runnerSha256='b'*64),
+                      dict(sites=sites[:-1]+[dict(sites[-1],siteId=sites[0]['siteId'])])):
+            with self.assertRaises(ValueError):
+                em.pair_results(doc | delta, self.image)
+
     def test_diagnostic_rejects_mixed_attempts_and_stale_inputs(self):
         doc = self.diagnostic()
         for delta in (dict(siteId='00000000-0000-4000-8000-000000000000'), dict(imageSha256='b'*64),

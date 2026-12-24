@@ -2,10 +2,9 @@
 // Disposable SSO fixture only. Browser handles personal authorisation and independent readback;
 // the CLI receives one scoped personal token, never a browser session or password.
 const assert=require('node:assert/strict');
-const {randomBytes}=require('node:crypto');
 const {launch,origin}=require('../../qualification/journey_core/browser.cjs');
 const {suite}=require('../../qualification/journeys/forgejo/sso.cjs');
-const {readComment}=require('../../qualification/journeys/forgejo/readback.cjs');
+const {readComment,runTag}=require('../../qualification/journeys/forgejo/readback.cjs');
 const native=require('./native.cjs')('forgejo');
 const witness=require('./native.cjs')('forgejo',{witness:true});
 const app=origin('forgejo'), settings=app+'/user/settings/applications';
@@ -47,7 +46,7 @@ async function change(p,label,action){
 }
 async function main(){
   assert.equal(process.env.PW_JOURNEY_SITE,'scoped-arpa');assert.equal(app,'https://forgejo.p0.home.arpa');
-  const b=await launch(app),s=suite(),id=randomBytes(6).toString('hex');
+  const id=runTag(),s=suite(),b=await launch(app);
   const repo='handover-'+id,root=`${app}/${s.names.owner}/${repo}`,title='Research '+id,comment='Review complete '+id;
   const resource=[s.names.owner,repo,'1'];
   try{
@@ -98,7 +97,7 @@ async function main(){
     mark('stock Git matches browser commit');assert.equal((await gitRead()).result?.head,oid);
     await change(peer,'git-'+id,'delete');mark('revoked Git read refused');
     assert.equal((await metadata()).status,401);
-    assert.equal((await gitRead()).error,'request-failed');
+    assert.deepEqual(await gitRead(),{error:'git-authentication-required'});
     mark('returning SSO witness');await s.finish(b,peer,issueUrl,comment);
     console.log(JSON.stringify({journey:'forgejo.native-comment',gitHead:true,attributed:true,renewed:true,revoked:401,outsider:404}));
   }finally{await b.close();}

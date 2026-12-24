@@ -1,5 +1,5 @@
 {
-  "uid": "p0-vm-load", "title": "VM and container load", "schemaVersion": 39, "version": 1,
+  "uid": "p0-vm-load", "title": "VM and container load", "schemaVersion": 39, "version": 2,
   "timezone": "browser", "time": {"from": "now-30m", "to": "now"}, "refresh": "15s", "editable": false,
   "panels": [
     {"id":1,"title":"VM CPU busy (%)","type":"timeseries","gridPos":{"x":0,"y":0,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"p0-prometheus"},"targets":[{"refId":"A","expr":"100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[2m])))"}]},
@@ -9,6 +9,8 @@
     {"id":5,"title":"Container CPU (cores)","type":"timeseries","gridPos":{"x":0,"y":16,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"p0-prometheus"},"targets":[{"refId":"A","expr":"sum by (container) (rate(p0_container_cpu_seconds_total[2m]))"}]},
     {"id":6,"title":"Container memory (bytes)","type":"timeseries","gridPos":{"x":12,"y":16,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"p0-prometheus"},"targets":[{"refId":"A","expr":"p0_container_memory_usage_bytes"}]},
     {"id":7,"title":"Guest filesystem space available (bytes)","type":"timeseries","gridPos":{"x":0,"y":24,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"p0-prometheus"},"targets":[{"refId":"A","expr":"p0_vm_filesystem_avail_bytes"}]},
-    {"id":8,"title":"Container snapshot age (seconds)","type":"timeseries","gridPos":{"x":12,"y":24,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"p0-prometheus"},"targets":[{"refId":"A","expr":"time() - p0_vm_snapshot_timestamp_seconds"}]}
+    {"id":8,"title":"Container snapshot age (seconds)","type":"timeseries","gridPos":{"x":12,"y":24,"w":12,"h":8},"datasource":{"type":"prometheus","uid":"p0-prometheus"},"targets":[{"refId":"A","expr":"time() - p0_vm_snapshot_timestamp_seconds"}]},
+    {"id":9,"title":"Continuous assurance: last results","type":"table","gridPos":{"x":0,"y":32,"w":18,"h":9},"datasource":{"type":"prometheus","uid":"p0-prometheus"},"targets":[{"refId":"A","expr":"p0_ca_result","format":"table","instant":true,"range":false}]},
+    {"id":10,"title":"Assurance report age","type":"stat","gridPos":{"x":18,"y":32,"w":6,"h":9},"fieldConfig":{"defaults":{"unit":"s","noValue":"No report","thresholds":{"mode":"absolute","steps":[{"color":"green","value":null},{"color":"red","value":5700}] } } },"datasource":{"type":"prometheus","uid":"p0-prometheus"},"targets":[{"refId":"A","expr":"time() - p0_ca_timestamp_seconds","instant":true,"range":false}]}
   ]
 }

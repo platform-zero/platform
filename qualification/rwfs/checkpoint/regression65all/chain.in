@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+import sys,pathlib
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+from common import *
+
+permits={'clients':'rwfs-regression-with-synthetic-replacements','recovery':'synthetic-cold-cut','sibling':'matrix-device-restore','edge':'private-domain-reload-once'}
+
+def run(name,scope):
+ assert re.fullmatch('run[0-9]{3}',name) and scope in ('--full='+name,'--providers-only='+name)
+ order=list(lanes) if scope=='--full='+name else list(lanes)[1:]
+ d=G/name;d.mkdir(mode=0o700);nonce=secrets.token_hex(32)
+ dump(d/'contract',dict(binding(),name=name,run=nonce,order=order,scripts=pins()))
+ for lane in order+['finish']:
+  assert contract_for(d)==(nonce,order)
+  args=[sys.executable,'-IBu',G/(lane+'.py'),name]
+  if lane!='finish':args.append('--'+permits[lane]+'='+name)
+  print('starting',lane,flush=True)
+  with (d/(lane+'.log')).open('xb') as log:
+   rc=sp.run(args,stdout=log,stderr=sp.STDOUT,stdin=sp.DEVNULL).returncode
+  if lane=='finish':return rc
+  sub=d/lane
+  assert json.loads((sub/'intent').read_bytes())==dict(run=nonce,scope=lane,contract=digest(d/'contract'),launcher=digest(args[2]))
+  if lane=='recovery':
+   assert json.loads((sub/'initial.shutdown').read_bytes())==nonce
+   if (sub/'returning.intent').exists():assert json.loads((sub/'returning.shutdown').read_bytes())==nonce
+  elif lane!='edge':assert json.loads((sub/'shutdown').read_bytes())==nonce
+  pin=stopped(sub);disk=P((sub/'os').read_text())/'os-disk/system.qcow2'
+  assert sp.run(['lsof','-t','--',disk],capture_output=True).returncode==1 and digest(disk)==pin
+  receipt=sub/'complete'
+  if rc==0:
+   done=json.loads(receipt.read_bytes());assert done['run']==nonce and done['passed']==lanes[lane]
+  dump(d/(lane+'.result'),dict(run=nonce,lane=lane,exit=rc,stopped=pin,receipt=None if rc else digest(receipt)))
+  print(lane,'incomplete; continuing independent checks' if rc else 'complete',flush=True)
+ raise AssertionError('missing final assessment')
+
+if __name__=='__main__':raise SystemExit(run(*sys.argv[1:]))

@@ -2,9 +2,8 @@
 const assert=require('node:assert/strict');
 const http=require('node:http');
 const {once}=require('node:events');
-const path=require('node:path');
 const {networkArgs,hostsFor}=require('../../qualification/journey_core/browser.cjs');
-const {chromium}=require(require.resolve('playwright-core',{paths:[path.join(__dirname,'../../qualification/journeys/seafile')]}));
+const {chromium}=require('../../qualification/node_modules/playwright-core');
 
 // Only this authorization browser may reach the exact ephemeral loopback callback.
 module.exports=async function callback(origin,issuer,state){

@@ -36,6 +36,10 @@ function offer(role,state){
   put(role,'enrolled',{user,password,secret,lastCode});
 }
 function phone(role){
+  if(process.env.PW_CA_RETURN_PHONE&&role!=='owner'){
+    assert.equal(process.env.PW_CA_RETURN_PHONE,'seafile.phone-transfer');
+    const state=take(role,'installed');assert(state.user&&state.password&&state.secret&&!state.lastCode);return state;
+  }
   const state=take(role,'enrolled');
   valid(state);assert(typeof state.user==='string'&&state.user);
   return state;
@@ -45,10 +49,14 @@ function confirmed(role,state){
   if(role!=='owner')put(role,'last-code',{user:state.user,lastCode:state.lastCode});
 }
 function browser(role,state){
-  valid(state);
+  if(!process.env.PW_CA_RETURN_PHONE)valid(state);
   const {user,lastCode}=take(role,'last-code');
   assert(user&&user===state.user,'different returning account');
   const latest={...state,lastCode,returning:true};valid(latest);
   return latest;
 }
-module.exports={offer,phone,confirmed,browser};
+function installed(role,state){
+  assert.equal(process.env.PW_CA_RETURN_PHONE,'seafile.phone-transfer');assert(['reader','outsider'].includes(role));
+  const {user,password,secret}=state;assert(user&&password&&secret&&!state.lastCode);put(role,'installed',{user,password,secret});
+}
+module.exports={offer,phone,confirmed,browser,installed};

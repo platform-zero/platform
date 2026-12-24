@@ -25,6 +25,11 @@ printf '\000' >> "$w/invalid"; refuse 'NUL' commission < "$w/invalid"
 # Missing BOTH commissioning files is not permission to claim original identities or volumes.
 mkdir -p "$site/volumes/postgres" "$site/pki"
 refuse 'missing or unsafe' commission < "$w/record"; rmdir "$site/pki"
+for prior in ca-claims ca-history.jsonl ca-history.jsonl.pending .ca-timer-cut .ca-timer-cut.pending; do
+    mkdir "$site/$prior"
+    refuse 'missing or unsafe' commission < "$w/record"
+    rmdir "$site/$prior"
+done
 printf x > "$site/volumes/postgres/prior-data"; refuse 'missing or unsafe' commission < "$w/record"
 rm "$site/volumes/postgres/prior-data"; [[ ! -e $site/commission.policy && ! -e $site/inputs/.commission.sha256 ]]
 commission < "$w/record"; commission < "$w/record"; "$lib/site-commission" verify "$site"

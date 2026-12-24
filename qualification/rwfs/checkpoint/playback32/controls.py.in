@@ -1,0 +1,42 @@
+"""Pure in-memory negative controls for the actual warm launcher assertions. No files, receipts or VM commands."""
+import ast,json,sys,contextlib,io
+from pathlib import Path
+base=Path(__file__).resolve().parents[1]
+name=sys.argv[1];d=base/'reuse'/name
+source=(d/'launcher').read_text();assert (base/'reuse'/(name+'-app.py')).read_text()==source
+request=(d/'request').read_text().strip();ids={v['id'] for v in json.loads((base/'signin/inventory.json').read_bytes())};assert len(ids)==43
+astroot=ast.parse(source);body=astroot.body
+first=next(i for i,node in enumerate(body) if isinstance(node,ast.Try) and 'evidence=boot(' in ast.get_source_segment(source,node))+1
+if request.endswith('-phone'):
+ assert ast.unparse(body[first]).startswith('assert digest(medium)');first+=1
+assert ast.unparse(body[first]).startswith('assert identity(disk)')
+nodes=body[first+1:-2];assert all(isinstance(n,(ast.Assert,ast.Assign,ast.For)) for n in nodes)
+assert ast.unparse(nodes[-1]).startswith("assert evidence == 'RW43 done'")
+code=compile(ast.Module(nodes,type_ignores=[]),'observer-assertions','exec')
+state={};exec(compile(ast.Module([n for n in nodes if isinstance(n,ast.Assign)],type_ignores=[]),'constants','exec'),state)
+key,other=state['key'],state['other'];assert key in ids and key not in other and other<ids
+for condition in ('ok','missing','failure','reordered','no-history','no-commission','no-shutdown','extra','unfenced','timer'):
+ history='phone-receipt' if request.endswith('-phone') else request.split('-')[1]+'-history'
+ checks={history:'ok','commission':'ok'}
+ dashboard=request=='returning-dashboard'
+ seen={phase:dict.fromkeys(ids,'blocked') for phase in (('one','two') if dashboard else ('initial','regular','manual'))}
+ for rows in seen.values():rows.update(dict.fromkeys(other,'unknown'))
+ if dashboard:seen['one'][key]='passed'
+ last='two' if dashboard else 'manual';initial=next(iter(seen));seen[last][key]='passed';evidence='RW43 done'
+ if condition=='missing':seen[initial].pop('provider.valkey')
+ if condition=='failure':seen[last][key]='failed'
+ if condition=='reordered':seen=dict(reversed(seen.items()))
+ if condition=='no-history':checks.pop(history)
+ if condition=='no-commission':checks.pop('commission')
+ if condition=='no-shutdown':evidence=None
+ if condition=='extra':seen[initial]['extra']='blocked'
+ if condition=='unfenced':
+  if other:seen[initial][next(iter(other))]='blocked'
+  else:seen[initial][next(iter(ids-{key}))]='unknown'
+ if condition=='timer':
+  if dashboard:seen['one'][key]='blocked'
+  else:seen['regular'][key]='passed'
+ try:exec(code,dict(seen=seen,checks=checks,request=request,ids=ids,evidence=evidence))
+ except (AssertionError,KeyError):assert condition!='ok'
+ else:assert condition=='ok'
+print('launcher assertions: 1 positive, 9 negative controls; no application evidence')

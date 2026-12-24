@@ -13,7 +13,7 @@ import unittest
 from urllib.parse import urlsplit
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'clients'))
-from repository import head
+from repository import AuthenticationRequired, head
 
 
 class Git(unittest.TestCase):
@@ -38,6 +38,11 @@ class Git(unittest.TestCase):
                 calls.append((self.path,self.headers.get('Authorization')==expected))
                 if self.path.startswith('/owner/redirect.git/'):
                     self.send_response(302);self.send_header('Location','/other');self.send_header('Content-Length','0');self.end_headers();return
+                if self.path.startswith('/owner/revoked.git/'):
+                    self.send_response(401);self.send_header('WWW-Authenticate','Basic realm="disposable"')
+                    self.send_header('Content-Length','0');self.end_headers();return
+                if self.path.startswith('/owner/fault.git/'):
+                    self.send_error(500);return
                 if not calls[-1][1]: self.send_error(401);return
                 line=oid.encode()+b' HEAD\0symref=HEAD:refs/heads/main\n'
                 branch=oid.encode()+b' refs/heads/main\n'
@@ -56,8 +61,13 @@ class Git(unittest.TestCase):
             try:
                 def read(repo): return head(origin,'peer',token,'owner',repo,forward=server.server_port,ca=ca)
                 self.assertEqual(read('repo'),{'head':oid})
-                with self.assertRaises(subprocess.CalledProcessError): read('redirect')
-                self.assertEqual(calls,[(f'/owner/{r}.git/info/refs?service=git-upload-pack',True) for r in ('repo','redirect')])
+                with self.assertRaises(AuthenticationRequired): read('revoked')
+                for name in ('redirect','fault'):
+                    with self.assertRaises(subprocess.CalledProcessError) as caught: read(name)
+                    self.assertIsNone(caught.exception.stderr)
+                    self.assertNotIn(token,str(caught.exception))
+                self.assertEqual(calls,[(f'/owner/{r}.git/info/refs?service=git-upload-pack',True)
+                                        for r in ('repo','revoked','redirect','fault')])
             finally: server.shutdown();thread.join()
 
 

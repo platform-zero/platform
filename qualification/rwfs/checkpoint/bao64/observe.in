@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euEo pipefail
+umask 077
+ulimit -c 0
+trap 'echo "BAOCUT failure $LINENO" >&2' ERR
+[[ $# == 2 && $1 == services && ( $2 == initial || $2 == returning ) && $EUID == 0 && $(systemd-detect-virt --vm) == kvm ]]
+[[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-disruptive") == "provider.openbao:synthetic:$2" ]]
+[[ $(sha256sum </usr/share/p0/assurance.json) == '@PLAN@  -' && $(sha256sum </opt/ca/runner.sha256) == '@RUNNER@  -' ]]
+[[ $(sha256sum <"$CREDENTIALS_DIRECTORY/p0-ca-bao-observer") == '@FIXTURE@  -' ]]
+[[ $(wc -l </proc/swaps) == 1 && $(findmnt -no FSTYPE /run) == tmpfs ]]
+end=$((SECONDS+4700))
+until systemctl is-active --quiet p0v3-vm-bao.service; do
+    (( SECONDS < end ))
+    for u in p0-site-prepare p0v3-vm-bao; do [[ $(systemctl show -p ActiveState --value "$u.service") != failed ]]; done
+    sleep 3
+done
+for u in p0-appliance.service p0-ca.timer p0v3-vm-erp-native-site-install.service p0v3-vm-mariadb.service; do [[ $(systemctl show -p ActiveState --value "$u") == inactive ]]; done
+systemctl start p0-ca.service
+python3 -IB - <<'PY'
+from pathlib import Path
+import json
+r=json.loads(Path('/run/p0-ca.json').read_bytes());assert r['planSha256']=='@PLAN@' and r['checks']['provider.openbao']=='blocked' and r['checks']['availability.p0v3-vm-bao']=='passed'
+PY
+python3 -IB - "$CREDENTIALS_DIRECTORY/p0-ca-bao-observer" "$2" <<'PY'
+import runpy,sys,traceback
+from pathlib import Path
+fixture,attempt=sys.argv[1:];sys.argv=[fixture,attempt]
+try:runpy.run_path(fixture,run_name='__main__')
+except Exception as e:
+ for frame in traceback.extract_tb(e.__traceback__):
+  if frame.filename==fixture:print('BAOCUT fault',frame.lineno,flush=True)
+ raise SystemExit(1)
+PY
+for field in site boot plan; do
+ case $field in site) file=/var/lib/p0/site-id;; boot) file=/proc/sys/kernel/random/boot_id;; plan) file=/usr/share/p0/assurance.json;; esac
+ sum=$(sha256sum <"$file");echo "BAOCUT $field ${sum:0:64}"
+done
+echo 'BAOCUT done'

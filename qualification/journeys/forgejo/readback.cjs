@@ -11,4 +11,11 @@ async function readComment(page,{issue,comment,author}){
   await row.waitFor();assert.equal(await row.count(),1);
   await row.getByRole('link',{name:author,exact:true}).first().waitFor();
 }
-module.exports={commentBody,readComment};
+function runTag(returning=false){
+  if(!returning&&process.env.PW_CA_FRESH!=='1')return require('node:crypto').randomBytes(6).toString('hex');
+  const file=require('node:path').join(process.env.PW_SITE,'forgejo-run');
+  const tag=require('node:fs').readFileSync(file,'utf8');
+  assert.equal(tag.length,12);assert.match(tag,/^[0-9a-f]{12}$/);
+  return tag;
+}
+module.exports={commentBody,readComment,runTag};

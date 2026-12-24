@@ -1,0 +1,23 @@
+"""Large public client archives only; no credentials, overlays or claims."""
+from pathlib import Path
+import os,shutil,stat
+ROOT=Path('@OCI_STORE@')
+
+def path(n,kind='client',*,create=False):
+    s=ROOT.lstat()
+    assert ROOT.resolve(strict=True)==ROOT and (s.st_uid,s.st_mode,s.st_dev,s.st_ino)==(os.getuid(),stat.S_IFDIR|0o700,@STORE_DEV@,@STORE_INO@)
+    assert type(n) is int and 50<=n<=999 and kind in ('client','before')
+    p=ROOT/f'{kind}-{n}.oci'
+    if create:
+        assert not os.path.lexists(p) and shutil.disk_usage(ROOT).free>10*1024**3
+    else:
+        st=p.lstat();assert stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and st.st_size>0
+    return p
+
+def client(stage):
+    n=int(stage.name.removeprefix('patch'))
+    return path(n) if n>=50 else stage/'ca-client.oci'
+
+if __name__=='__main__':
+    import sys
+    print(path(int(sys.argv[1]),create=True))

@@ -1,0 +1,60 @@
+from pathlib import Path as P
+import sys,os,json,subprocess as sp,shutil,runpy,hashlib
+D=P(__file__).resolve().parent;A=D.parent;B=A/'batch64';R=A/'reuse';T=A/'trial64';U=R/'update59';W=D/'fork';disk=W/'os-disk/system.qcow2'
+assert __debug__ and P.cwd()==B and A==P('@CA_WORK@')
+sys.path[:0]=[str(R),str(B/'image')]
+import volume as v,public_store
+from volume import check,digest
+from ovmf_test import os_drive
+launch=runpy.run_path('image/test-assurance-ovmf.py')
+import assurance
+from plan import runner_digest
+base=v.DISK;prior=(R/'warm107/stopped.sha').read_text()
+links=['/etc/systemd/system/multi-user.target.wants/p0-appliance.service','/etc/systemd/system/timers.target.wants/p0-ca.timer']
+plan='/usr/share/p0/assurance.json';old=A/'edge64/oldplan';new=D/'plan'
+def admission():
+ v.guard();assert digest(base)==prior==(U/'prior.sha').read_text()
+ assert (T/'audit.rc').read_text().strip()=='0' and (T/'prepare.rc').read_text().strip()=='0'
+ check('sha256sum','-c',A/'patch1/dev.pin');check('sha256sum','-c',A/'patch64/staged.pin')
+ assert runner_digest()==(A/'patch64/ca/runner.sha256').read_text().strip()
+
+def check_disk():
+ assert disk.resolve()==disk and not disk.samefile(base) and disk.stat().st_nlink==1 and disk.stat().st_mode&0o7777==0o600
+ assert sp.run(['lsof','-t','--',disk,base,v.BASE],capture_output=True).returncode==1
+ os_drive(W,v.BASE,'restart');check('qemu-img','check',disk);v.DISK=disk
+
+def verify():
+ check_disk();assert digest(base)==prior
+ with v.export() as fs:
+  check('e2fsck','-fn',fs)
+  for link in links:assert b'File not found' in sp.run(['debugfs','-R','stat '+link,fs],capture_output=True,check=True).stderr
+  for key,h in json.loads((D/'after').read_bytes()).items():
+   meta=check('debugfs','-R','stat '+key,fs);assert b'Type: regular' in meta and b'Links: 1 ' in meta and b'User:     0' in meta and b'Group:     0' in meta
+   with sp.Popen(['debugfs','-R','cat '+key,fs],stdout=sp.PIPE,stderr=sp.DEVNULL) as proc:
+    assert hashlib.file_digest(proc.stdout,'sha256').hexdigest()==h and proc.wait()==0,key
+ print('scoped OS public paths verified')
+
+def deploy():
+ admission();assert shutil.disk_usage(D).free>22<<30
+ rows=assurance.projection(P('@MEDIA_INPUTS@/build104/full/bundle'));raw=old.read_text();assert raw.count('independent-custody')==1
+ projected=raw.replace('independent-custody','synthetic-share-submission');assert json.loads(projected)==rows and len(rows['functional'])==43
+ new.open('x').write(projected);disk.parent.mkdir(mode=0o700,parents=True);check('cp','--sparse=always','--reflink=auto',base,disk);disk.chmod(0o600);check_disk();assert digest(disk)==prior
+ delta=json.loads((U/'audit.json').read_bytes());assert set(delta)=={'/usr/share/p0/ca-client.id','/usr/share/p0/ca-client.oci','/opt/ca/runner.sha256','/opt/ca/qualification/journey_core/openbao_restore.py','/opt/ca/qualification/journey_core/providers.json'}
+ commands=(U/'commands').read_text();assert commands.count('write ')==len(delta)
+ with v.export() as fs:
+  check('e2fsck','-fn',fs);assert check('debugfs','-R','cat '+plan,fs)==old.read_bytes()
+  for link in links:
+   meta=check('debugfs','-R','stat '+link,fs);assert b'Type: symlink' in meta and ('Fast link dest: "../'+P(link).name+'"').encode() in meta
+   commands+='rm '+link+'\n'
+ commands+=f'rm {plan}\nwrite {new} {plan}\nsif {plan} uid 0\nsif {plan} gid 0\nsif {plan} mode 0100644\n'
+ (D/'commands').open('x').write(commands);(D/'after').open('x').write(json.dumps({plan:digest(new),**{k:v[1] for k,v in delta.items()}}))
+ if sys.argv[1:]==['audit']:print('ready for scoped review');return
+ raise PermissionError()
+if __name__=='__main__':
+ if sys.argv[1:]==['apply']:
+  admission();check_disk();assert digest(disk)==prior and digest(D/'commands')==(D/'reviewed').read_text()
+  (D/'started').touch(exist_ok=False)
+  with v.export(True) as fs:
+   result=sp.run(['debugfs','-w','-f',D/'commands',fs],capture_output=True,check=True);assert len(result.stderr.splitlines())==1
+  verify();(D/'applied').open('x').write(digest(disk))
+ else:deploy()

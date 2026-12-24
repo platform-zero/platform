@@ -1,0 +1,17 @@
+from stage import *
+import ssl
+guard();safe();assert digest(disk)==(D/'live109/stopped.sha').read_text()
+path='/etc/ssl/certs/ca-certificates.crt'
+roots=D/'public-ca.pem';parts=[]
+for n,h in enumerate(('96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6','69729b8e15a86efc177a57afb7171dfc64add28c2fca8cf1507e34453ccb1470'),1):
+ der=ssl.PEM_cert_to_DER_cert(P(f'/etc/ssl/certs/ISRG_Root_X{n}.pem').read_text());assert hashlib.sha256(der).hexdigest()==h;parts.append(ssl.DER_cert_to_PEM_cert(der))
+roots.open('x').write(''.join(parts));assert len(ssl.create_default_context(cafile=str(roots)).get_ca_certs())==2
+with view() as fs:
+ check('e2fsck','-fn',fs);assert stat(fs,path) is None
+ assert b'Type: directory' in check('debugfs','-R','stat /etc/ssl/certs',fs)
+ assert b'/etc/ssl/certs/ca-certificates.crt' in check('debugfs','-R','stat /usr/lib/ssl/cert.pem',fs)
+commands=D/'trust.commands';commands.open('x').write(f'write {roots} {path}\nsif {path} uid 0\nsif {path} gid 0\nsif {path} mode 0100644\n')
+with view(True) as fs:
+ r=sp.run(['debugfs','-w','-f',commands,fs],capture_output=True,check=True);assert len(r.stderr.splitlines())==1
+with view() as fs:assert stat(fs,path)=='0644' and check('debugfs','-R','cat '+path,fs)==roots.read_bytes()
+safe();verify();(D/'trust.sha').open('x').write(digest(disk));print('two pinned public CA roots verified')

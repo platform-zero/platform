@@ -10,7 +10,7 @@ module.exports=(service,{witness=false}={})=>async (token,...args)=>{
   const payload=typeof args.at(-1)==='object'?args.pop():undefined;
   const lane=!witness && process.env.P0_NATIVE_LANE_FD;
   const child=spawn(!lane && ['sogo','jupyterhub','jellyfin','wikijs'].includes(service)?process.env.P0_NATIVE_PYTHON:'/usr/bin/python3',['-IB',path.join(__dirname,'native.py'),lane?'--lane-client':'--client',service,...args],{
-    stdio:['pipe','pipe','ignore','pipe',...(lane?[Number(lane)]:[])],timeout:service==='jupyterhub'?200000:45000});
+    stdio:['pipe','pipe','ignore','pipe',...(lane?[Number(lane)]:[])],timeout:['jupyterhub','matrix'].includes(service)?200000:45000});
   const bytes=[];
   child.stdout.on('data',b=>bytes.push(b));
   const result=new Promise((resolve,reject)=>{

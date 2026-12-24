@@ -8,7 +8,7 @@ import unittest
 import uuid
 
 from actor_guard import OWNER, USED
-from catalog import JOURNEYS
+from catalog import HERE as CORE
 
 
 class AdmissionTests(unittest.TestCase):
@@ -49,7 +49,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(list(self.claims.iterdir()),[])
 
     def test_guest_checks_precede_case_side_effects_and_serial_export(self):
-        script=(JOURNEYS/'seafile/guest.sh').read_text()
+        script=(CORE/'guest.sh').read_text()
         guard=script.index('if python3 -IB "$CREDENTIALS_DIRECTORY/p0-full-actor-check"')
         for action in ('seed_jellyfin_media;;','check_envelope;;','    kt init','printf \'ITEM %s \''):
             self.assertGreater(script.index(action),guard)

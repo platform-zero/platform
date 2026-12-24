@@ -14,7 +14,6 @@ SOURCE_DIRS = (
     'qualification/scripts',
     'qualification/full_stack',
     'qualification/journey_core',
-    'qualification/journey_poc',
     'qualification/journeys',
     'qualification/integrity',
 )

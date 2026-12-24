@@ -1,6 +1,6 @@
 'use strict';
 const a=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {launch,credential,issuerStep,origin:route,issuer:auth}=require('../../journey_core/browser.cjs');
+const {launch,credential,issuerStep,returningStep,origin:route,issuer:auth}=require('../../journey_core/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
 const {clip,sample,seekAndStop,browserResume}=require('./player.cjs');
 const {markClient}=require('../../full_stack/client-stage.cjs');
@@ -10,7 +10,19 @@ const roles={owner:'owner',reader:cast?cast+'-viewer':'viewer',outsider:cast?cas
 const {mailbox}=require('../../journey_core/fixtures.cjs');
 const castEmail=role=>mailbox('media'+(cast||'')+role);
 const states={owner:{},reader:{},outsider:{},nonmember:{}};
-const subs=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'media-subjects'),'utf8'));
+const paired=process.env.PW_CA_RETURN_PHONE==='jellyfin.phone-play';
+if(paired)a(cast==='phone'&&process.argv[1]===path.join(__dirname,'paired-sso.cjs')&&!process.env.PW_CA_FRESH);
+const installed=paired||process.argv[1]===path.join(__dirname,'installed.cjs');
+const grant=paired||installed&&process.argv[2]==='returning'?JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'grant.json'),'utf8')):null;
+const subs=grant?grant.binding.people:JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'media-subjects'),'utf8'));
+const principal=role=>grant?grant[role]:credential(role,'issuer');
+function loginState(role){
+  if(!grant)return states[role];
+  const {user,subject,password,secret}=grant[role];
+  const name={reader:'viewer',outsider:'visitor',nonmember:'excluded'}[role];
+  a.equal(user,'media'+cast+name);a.equal(subject,subs[name]);
+  return states[role]={password,secret,lastCode:states[role].lastCode,singleLogin:true};
+}
 const wait=m=>new Promise(r=>setTimeout(r,m));
 
 async function context(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1480,height:940}});await c.route('**/*',r=>[origin,auth].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c;}
@@ -28,12 +40,12 @@ async function newPage(c){
 }
 async function approve(c,code,role,{warm=false,mark=()=>{}}={}){
   const excluded=role==='nonmember';
-  if(excluded){a(warm);mark('excluded-open');}
+  if(excluded){a(warm||installed&&cast==='phone');mark('excluded-open');}
   const p=await newPage(c);let s256=false,issuerPosts=0,cb=0,start=0,blocked=false,reason,expectedState;
-  let startResponse;
+  let startResponse,denial;
   p.on('console',msg=>{if(msg.type()==='error'&&msg.text().includes('form-action'))blocked=true;});
   try{
-    a.match(code,/^[0-9]{6}$/);const id=credential(role,'issuer');
+    a.match(code,/^[0-9]{6}$/);const id=principal(role),state=warm?null:loginState(role);
     p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;if(u.origin!==auth)return;
       if(r.isNavigationRequest()&&u.pathname==='/realms/p0v3/protocol/openid-connect/auth'){
         s256=q.get('client_id')==='jellyfin-quick-connect'&&q.get('redirect_uri')===origin+callback&&q.get('response_type')==='code'&&q.get('code_challenge_method')==='S256'&&/^[\w-]{43}$/.test(q.get('code_challenge')||'')&&!!q.get('nonce')&&!!q.get('state');
@@ -42,12 +54,17 @@ async function approve(c,code,role,{warm=false,mark=()=>{}}={}){
       if(u.pathname.includes('/login-actions/')&&r.method()==='POST'&&new URLSearchParams(r.postData()||'').has('password'))issuerPosts++;
     });
     p.on('response',r=>{const u=new URL(r.url());if(u.origin!==origin)return;
-      if(u.pathname===callback&&u.searchParams.has('state')&&u.searchParams.has('code'))cb=r.status();
+      if(u.pathname===callback&&u.searchParams.has('state')&&u.searchParams.has('code')){
+        cb=r.status();
+        if(excluded&&!warm&&r.request().isNavigationRequest()&&r.request().frame()===p.mainFrame()){
+          denial=denial===undefined?u:null;
+        }
+      }
       if(u.pathname==='/p0/media/login'&&r.request().method()==='POST'){start=r.status();startResponse=r;}
     });
     await p.goto(origin+'/p0/media/login');await p.locator('#device-code').fill(code);
     const submit=p.getByRole('button',{name:'Continue to site sign-in'});
-    if(excluded){
+    if(excluded&&warm){
       // An empty 403 can end Chromium's navigation as a failed document.
       // Witness the exact return flight, not DOM readiness on an error page.
       mark('excluded-callback');
@@ -70,8 +87,9 @@ async function approve(c,code,role,{warm=false,mark=()=>{}}={}){
     }
     await submit.click();
     for(let i=0;i<320;i++){
+      if(excluded&&denial!==undefined)break;
       const u=new URL(p.url());
-      if(u.origin===auth){if(warm){if(await p.locator('#password').isVisible())throw Error('warm issuer prompted');}else await issuerStep(p,role,id,states[role],origin);}
+      if(u.origin===auth){if(warm){if(await p.locator('#password').isVisible())throw Error('warm issuer prompted');}else if(grant)await returningStep(p,id.user,state);else await issuerStep(p,role,id,state,origin);}
       else if(u.origin===origin){if(cb===403||u.pathname==='/p0/media/confirm'||start>=400||blocked)break;}
       else throw Error('unexpected sign-in origin');
       await wait(250);
@@ -83,6 +101,12 @@ async function approve(c,code,role,{warm=false,mark=()=>{}}={}){
     }
     console.error('Media OIDC',role,JSON.stringify({s256,issuerPosts,callbackStatus:cb,warm,start,blocked,reason}));
     a(s256&&(warm?issuerPosts===0:issuerPosts>0));
+    if(grant&&!warm)a(issuerPosts===1&&state.submitted&&state.otpSubmitted);
+    if(excluded){
+      a(denial&&expectedState&&denial.searchParams.get('code'));
+      a.equal(denial.searchParams.get('state'),expectedState);a.equal(start,302);a.equal(blocked,false);
+      a.equal(cb,403);return {excludedCallback:cb};
+    }
     a.equal(cb,302);a.equal(new URL(p.url()).pathname,'/p0/media/confirm');
     await p.getByText('p0-media-'+roles[role],{exact:true}).waitFor();await p.getByRole('button',{name:'Authorize this device'}).click();
     await p.getByText('Device authorized. Return to the Jellyfin client that showed the code.',{exact:true}).waitFor();
@@ -145,7 +169,7 @@ async function setup(b){
   a.notEqual(members.reader,members.outsider);return members;
 }finally{await c.close();}}
 function observeItem(p){let id;p.on('response',r=>{const u=new URL(r.url());const m=u.pathname.match(/\/Items\/([a-f0-9-]{32,36})\/PlaybackInfo/i);if(u.origin===origin&&r.ok()&&m)id=m[1];});return ()=>{a(id);return id;};}
-async function deny(b,people,id){const c=await context(b);try{const v=await enter(c,'outsider');a.equal(v.id,people.outsider);const code=await api(v.p)('GET','/Videos/'+id+'/stream?static=true',undefined,true);a.equal(code,404);return code;}finally{await c.close();}}
+async function deny(b,people,id){const c=await context(b);try{const v=await enter(c,'outsider');a.equal(v.id,people.outsider);const code=await api(v.p)('GET','/Videos/'+id+'/stream?static=true',undefined,true);a.equal(code,404);if(installed)await signOut(v.p);return code;}finally{await c.close();}}
 async function signOut(p){
   const click=p.getByRole('button',{name:/settings|user menu/i}).filter({visible:true}).first();
   await click.click();await p.getByText('Sign Out',{exact:true}).filter({visible:true}).first().click();
@@ -155,7 +179,7 @@ async function signOut(p){
 async function controls(b,person){
   const c=await context(b);
   try{
-    const sso=await accountPage(c,credential('reader','issuer'),states.reader,false,{role:'reader',email:castEmail('viewer')});
+    const sso=await accountPage(c,principal('reader'),loginState('reader'),false,{role:'reader',email:castEmail('viewer')});
     a.equal(sso.subject,subs.viewer);
     const warm=await enter(c,'reader',{warm:true});a.equal(warm.id,person);
     await logout(sso.page);await warm.p.reload();a.equal(await identity(warm.p,'reader'),person);
@@ -167,9 +191,13 @@ async function controls(b,person){
   }finally{await c.close();}
 }
 async function excluded(b,mark){const c=await context(b);try{
-  mark('excluded-account');const issuer=await accountPage(c,credential('nonmember','issuer'),states.nonmember,true,{role:'nonmember',email:castEmail('excluded')});
-  a.equal(issuer.subject,subs.excluded);mark('excluded-device-challenge');const p=await newPage(c);const code=await quickConnect(p);
-  const {excludedCallback}=await approve(c,code,'nonmember',{warm:true,mark});
+  const warm=!(installed&&cast==='phone');
+  if(warm){
+    mark('excluded-account');const issuer=await accountPage(c,principal('nonmember'),loginState('nonmember'),!grant,{role:'nonmember',email:castEmail('excluded')});
+    a.equal(issuer.subject,subs.excluded);
+  }
+  mark('excluded-device-challenge');const p=await newPage(c);const code=await quickConnect(p);
+  const {excludedCallback}=await approve(c,code,'nonmember',{warm,mark});
   mark('excluded-native-denial');a.equal(await p.evaluate(async()=>{
     return (await fetch('/Users/Me',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)})).status;
   }),401);
@@ -179,13 +207,49 @@ async function excluded(b,mark){const c=await context(b);try{
   });a.equal(native,403);
   mark('excluded-close');return {excludedCallback,excludedNativeLogin:native};
 }finally{await c.close();}}
+async function catalog(p){
+  const read=api(p),views=await read('GET','/UserViews');
+  a.equal(views.TotalRecordCount,1);a.equal(views.Items.length,1);
+  const [folder]=views.Items;a.equal(folder.Name,cast==='phone'?'Phone screening':'Web screening');
+  const list=await read('GET','/Items?ParentId='+encodeURIComponent(folder.Id)+'&Recursive=true&IncludeItemTypes=Video&EnableUserData=true');
+  a.equal(list.TotalRecordCount,1);a.equal(list.Items.length,1);
+  const [film]=list.Items;a.equal(film.Name,'Field Clock');a.equal(film.Type,'Video');
+  for(const id of [folder.Id,film.Id])a.match(id,/^[a-f0-9]{32}$/);
+  const asset={folder:folder.Id,item:film.Id};
+  if(grant)a.deepEqual(asset,grant.binding.asset);
+  const position=film.UserData.PlaybackPositionTicks;
+  a(Number.isSafeInteger(position)&&position>=0);a.equal(film.UserData.Played,false);
+  return {asset,position};
+}
+async function reset(p,v){
+  // Stop inside the unplayed prefix. Never mark an item watched or clear a library.
+  await p.mouse.move(700,500);
+  const slider=p.locator('input.osdPositionSlider:visible');await slider.waitFor();
+  const r=await slider.boundingBox();a(r&&r.width>200&&r.height>0);
+  await p.mouse.click(r.x+r.width*.012,r.y+r.height/2);
+  await p.waitForFunction(()=>{const v=document.querySelector('video');return v&&v.currentTime>0&&v.currentTime<15&&v.readyState>=2;});
+  const start=await sample(v);a(start.rgb[0]>190&&start.rgb[2]<50);
+  await p.goBack();await v.waitFor({state:'hidden'});
+  const end=performance.now()+15000;
+  while((await catalog(p)).position!==0){a(performance.now()<end);await wait(300);}
+  await signOut(p);
+}
 async function web(){let stage;const mark=step=>{stage=step;markClient('jellyfin',step);};mark('setup');const b=await launch(origin);try{
   const people=await setup(b);mark('member-signin');const c=await context(b);const actor=await enter(c,'reader');a.equal(actor.id,people.reader);
-  mark('member-playback');const item=observeItem(actor.p);const stop=await seekAndStop(actor.p,await clip(actor.p));const id=item();await c.close();
+  if(grant){mark('original-position');a.equal((await catalog(actor.p)).position,0);}
+  mark('member-playback');const item=observeItem(actor.p);const stop=await seekAndStop(actor.p,await clip(actor.p));const id=item();
+  if(grant){
+    mark('saved-position');a.equal(id.replaceAll('-',''),grant.binding.asset.item);
+    const deadline=performance.now()+15000;
+    while(Math.abs((await catalog(actor.p)).position/1e7-stop)>=9){a(performance.now()<deadline);await wait(300);}
+    mark('member-signout');await signOut(actor.p);
+  }
+  await c.close();
   mark('resume-signin');const fresh=await context(b);const read=await enter(fresh,'reader');a.equal(read.id,people.reader);const exact=observeItem(read.p);
   mark('resume-playback');const v=await clip(read.p),s=await sample(v);browserResume(s,stop);a.equal(exact(),id);
   console.error('Media readback',JSON.stringify({item:id,stop,resume:s.t,decoded:s.rgb}));
   await require('../../journey_core/review.cjs')(read.p,origin,()=>read.p.mouse.move(640,430));
+  if(grant){mark('reset-position');await reset(read.p,v);}
   await fresh.close();
   mark('visitor-denial');const refusal=await deny(b,people,id);
   mark('issuer-denial');const neg=await excluded(b,mark);
@@ -198,4 +262,4 @@ async function web(){let stage;const mark=step=>{stage=step;markClient('jellyfin
   process.exitCode=process.env.PW_FULL_FAILURE_STEP==='jellyfin'&&at>=0?40+at:1;
 }finally{await b.close();}}
 if(require.main===module)web().catch(e=>{console.error('Jellyfin SSO launch failed:',e.name);process.exitCode=1;});
-module.exports={launch,origin,context,approve,enter,setup,observeItem,deny};
+module.exports={launch,origin,context,approve,enter,setup,observeItem,deny,catalog,states,signOut,excluded,web,paired,reset};

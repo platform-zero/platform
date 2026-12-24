@@ -1,0 +1,8 @@
+{
+  "base": 31,
+  "common": ["tab-transport", "tab-authority", "tab-issuer", "tab-consent", "tab-password", "tab-otp", "tab-redirect"],
+  "tls": ["tls-origin", "tls-attach", "tls-event", "tls-state", "tls-protocol", "tls-certificate", "tls-context"],
+  "element": ["tab-origin", "tab-closed", "tab-refused", "tab-consent-form", "tab-consent-action", "tab-consent-post"],
+  "seafile": ["tab-connect", "tab-pkce", "tab-callback", "tab-submit", "tab-result", "tab-handoff"],
+  "mastodon": ["tab-native", "tab-entrance"]
+}

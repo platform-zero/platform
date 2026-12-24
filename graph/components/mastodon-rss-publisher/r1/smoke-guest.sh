@@ -2,6 +2,28 @@
 # Appended to a disposable, NIC-less OVMF observer. No site commissioning.
 set -Eeuo pipefail
 umask 077
+if [[ ${1:-} == --ca-fixture ]]; then
+    # CA supplies a new private directory, never the deployed volumes or tokens.
+    [[ ( $# == 4 || $# == 5 ) && $2 =~ ^/var/lib/p0/\.ca-rss-[a-z0-9_]{8}$ && $3 =~ ^[a-f0-9]{64}$ && $4 =~ ^[a-f0-9]{64}$ ]]
+    site=$2
+    image=$3
+    pg_image=$4
+    [[ ! -L $site && $(stat -c '%u:%a' "$site") == 0:700 ]]
+    if [[ $# == 4 ]]; then
+        [[ -f /run/p0-ca-first-boot ]]
+    else
+        key=provider.mastodon-rss-publisher
+        claim=/var/lib/p0/ca-claims/$key.inflight
+        hold=/run/p0-ca-grants/$key.inflight
+        [[ $5 =~ ^[a-f0-9]{64}$ && ! -L $claim && ! -L $hold && -f $claim && -f $hold ]]
+        [[ $(stat -c '%u:%a:%h' "$claim") == 0:600:1 && $(stat -c '%u:%a:%h' "$hold") == 0:400:1 ]]
+        [[ $(sha256sum < "$claim") == "$5  -" ]]
+    fi
+    proof=$site/proof
+    mkdir "$site/volumes" "$proof"
+    install -d -m 0700 -o 10000 -g 10000 "$site/volumes/mastodon-rss-state" "$proof/tls" "$proof/rss-inputs"
+    install -m 0400 "${BASH_SOURCE[0]%/*}/smoke.py" "$proof/rss-smoke.py"
+else
 proof=/run/p0-proof
 site=/var/lib/p0
 mountpoint -q "$site"
@@ -23,6 +45,7 @@ for name in kopia postgres-timescale mastodon-rss-publisher; do
     case $name in postgres-timescale) pg_image=$id;; mastodon-rss-publisher) image=$id;; esac
 done
 bash "$proof/kopia-smoke.sh" "$image"
+fi
 # Only loopback is shared. PostgreSQL socket, data, key and bootstrap credential
 # are not mounted in the application. Use the actual compiled provisioning SQL.
 install -d -m 0700 -o 999 -g 999 "$site/volumes/pg-test" "$proof/postgres"
@@ -63,5 +86,11 @@ podman run --rm --network="container:$pg" --pull=never --read-only --cap-drop=al
 grep -q '^PASS: real TLS client / fixture API,' "$proof/rss.log"
 podman stop -t 60 "$pg" >/dev/null
 trap - EXIT
+if [[ ${1:-} == --ca-fixture ]]; then
+    status=0
+    podman container exists "$pg" || status=$?
+    [[ $status == 1 ]]
+    exit 0
+fi
 [[ -z $(podman ps -q) ]]
 printf 'P0-KOPIA-RSS PASS\n'

@@ -86,6 +86,26 @@ class Inventory:
         self.add('site', 'ext4 filesystem identity', 'P0SITE:filesystem UUID and label', 'A',
                  'disk creation before guest boot', 'Check original disk binding; not the guest site-id',
                  'Compare filesystem identity to independent cut record', ['original disk'])
+        self.add('site', 'bounded assurance evidence', SITE + 'ca-history.jsonl{,.pending}', 'A',
+                 'first assessment after successful site preparation', 'Prior evidence unavailable; never infer a pass or replay operations',
+                 'Compare the independently recorded pre-cut report digest and original site; require a new boot and fresh assessment',
+                 ['site identity', 'original release'], 'latest 168 assessments or 4 MiB; no credentials')
+        self.add('site', 'commissioned assurance subjects', SITE + 'ca-claims/*.actors', 'A',
+                 'explicit private site assurance enrollment', 'Never infer the original subjects from a replacement grant',
+                 'Compare case, site, plan, subjects and any assignment, Forgejo repository/issue/tag or sibling host/CA/UID/lane pins to the independent enrollment record',
+                 ['site identity', 'original release'], 'until reviewed decommissioning; no credentials')
+        self.add('site', 'committed assurance reads', SITE + 'ca-claims/*.reads{,.pending}', 'A',
+                 'verified returning authentication and original-resource readback', 'Never infer completion or rearm from absence',
+                 'Match original enrollment, assessment, boot and intent; preserve pending and unresolved records without replay',
+                 ['commissioned assurance subjects'], '168 completed reads per enrollment, 64 KiB plus one publication slot; no credentials')
+        self.add('site', 'unresolved assurance operations', SITE + 'ca-claims/*.inflight', 'A',
+                 'before a returning login or a permitted synthetic write', 'Never use absence after restore as authority to retry',
+                 'Reconcile the site, issuer sessions or native decision IDs and outstanding effects before issuing new grants',
+                 ['site identity', 'original release'], 'until verified completion or independent reconciliation; no credentials')
+        self.add('site', 'synthetic guard permit receipt', SITE + 'ca-claims/crowdsec.native-decisions.{last,pending}', 'A',
+                 'completion of a one-use synthetic guard permit', 'A lost receipt does not imply an unused site',
+                 'Compare the original permit digest, native IDs, expiry and removal; do not replay or promote a pending receipt',
+                 ['site identity', 'original release'], '168 completions in one 96 KiB receipt and one bounded publication slot; no credentials')
         self.add('site', 'Services engine metadata outside image layers', SITE + 'oci-canonical', 'U',
                  'guest container setup', NATIVE, 'Compare realized units, volumes and image identities', ['original release'])
         self.add('site', 'OCI image layers', SITE + 'oci-canonical', 'R', 'guest image load',
@@ -234,6 +254,10 @@ def workplace(state):
     add('static certificate fixture authorization', WORK + 'ssh/initial-homes', 'A', 'disposable static_homes.py fixture only',
         'Absence does not authorize home creation', 'Verify one-time consumption without rearming',
         'accounts.json', lifecycle='single use, test only')
+    add('dedicated assurance SSH subjects', WORK + 'peer/assurance.json', 'A', 'independent assurance commissioning',
+        'No Services SSH access without exact enabled account bindings',
+        'Match both dedicated issuer/subject and UID pins; deny ordinary and suspended principals',
+        'accounts.json', 'ssh/user_ca.pub', 'peer/ca.pem')
     add('SSH host key, trusted user CA and enrollment policy', WORK + 'ssh/{host,user_ca.pub,policy.json}', 'A',
         'privileged provisioning', REFUSE, 'Check pinned host fingerprint and reject unauthorized principals', 'issuer keys')
     add('SSH certificate signing authority', 'external:workplace-ssh-ca (lab only: /work/ssh/disposable_ca)', 'A',

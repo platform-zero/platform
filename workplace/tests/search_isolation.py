@@ -15,13 +15,6 @@ import sys
 HERE=Path(__file__).resolve().parent
 
 
-def admission():
-    available=int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines()
-                       if line.startswith('MemAvailable:')))
-    if available < 40 << 20:
-        raise SystemExit('insufficient host headroom for real search')
-
-
 def isolated(local_link=False):
     names={n for _,n in socket.if_nameindex()}
     if not local_link: return names=={'lo'}
@@ -38,10 +31,10 @@ def isolated(local_link=False):
     return addresses==[('client','192.0.2.6',30)] and not ip('-4','route') and not ip('-6','route')
 
 
-def host(channel,*,integrated=False):
+def host(channel,*,integrated=False,issued_cycle=False):
     sys.path.insert(0,str(HERE.parents[1]/'image'))
     from search_link import diagnostic
-    channel.settimeout(5400 if integrated else 2400)
+    channel.settimeout(13200 if issued_cycle else 5400 if integrated else 2400)
     name,fds,flags,_=socket.recv_fds(channel,128,1)
     if not name and not fds: return  # e.g. VM admission refused
     if flags or len(fds)!=1: raise ValueError('missing private search socket')
@@ -79,7 +72,7 @@ def connector(fd,*,integrated=False):
     return connect
 
 
-def launch(args,*,integrated=False):
+def launch(args,*,integrated=False,issued_cycle=False):
     if not os.getuid(): raise PermissionError('unprivileged search only')
     with contextlib.ExitStack() as stack:
         left,right=map(stack.enter_context,socket.socketpair())
@@ -88,7 +81,7 @@ def launch(args,*,integrated=False):
              os.readlink('/proc/self/ns/net'),str(right.fileno()),*args]
         with subprocess.Popen(cmd,pass_fds=(right.fileno(),)) as proc:
             right.close()
-            try: host(left,integrated=integrated)
+            try: host(left,integrated=integrated,issued_cycle=issued_cycle)
             finally: left.close()
             if proc.wait(timeout=320): raise RuntimeError('isolated search worker failed')
 

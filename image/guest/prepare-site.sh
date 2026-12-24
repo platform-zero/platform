@@ -8,6 +8,7 @@ bundle=/usr/share/p0
 inputs=$site/inputs
 
 die() { echo "p0-site: $*" >&2; exit 1; }
+[[ ! -e $bundle/.updating-component && ! -L $bundle/.updating-component ]] || die 'incomplete component update; offline review required'
 mountpoint -q "$site" || die 'P0SITE is not mounted'
 exec {site_lock}<"$site"
 flock -nx "$site_lock" || die 'site preparation is already running'
@@ -231,3 +232,12 @@ case $ntfy_roster:$initialized in
     enrolled:yes) /usr/libexec/p0/ntfy-original verify "$site" "$bundle";;
     *) die 'invalid ntfy lifecycle';;
 esac
+
+# The CA reporter writes history only on this prepared site. This volatile
+# identity copy authorizes no client, enrollment, or disruptive operation.
+install -m0400 "$site/site-id" /run/p0-ca-site
+
+# Volatile admission for the disposable CA observer, never on an existing disk.
+if [[ $initialized == no && -f /opt/ca/qualification/journey_core/fresh.py ]]; then
+    install -m0400 "$site/site-id" /run/p0-ca-first-boot
+fi

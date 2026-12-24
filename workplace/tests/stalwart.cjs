@@ -11,7 +11,7 @@ async function main(){
   assert.equal(process.env.PW_JOURNEY_SITE,'scoped-arpa');
   const paired=process.env.PW_SOGO_DELIVERY==='paired-native';
   const [sender,recipient]=paired?['postwriter','postreader']:['alice','bob'];
-  if(paired) assert(!process.env.PW_SOGO_MODE);
+  if(paired||process.env.PW_SOGO_DELIVERY==='sibling-direct') assert(!process.env.PW_SOGO_MODE);
   else assert.equal(process.env.PW_SOGO_DELIVERY,'sso');
   const [control,receipt,extra]=fs.readFileSync(path.join(process.env.PW_SITE,'envelope-result'),'utf8').split('\n');
   assert.equal(extra,'');assert.match(control,/^local=250 relay=5\d\d$/);

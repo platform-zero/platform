@@ -5,6 +5,8 @@ After=p0v3-vm-searxng.service
 PartOf=p0v3-vm-searxng.service
 
 [Service]
+ImportCredential=p0-ca-search
+ImportCredential=p0-ca-disposable
 ExecCondition=/usr/bin/grep -Fxq "# P0 search: upstream-web-v2" /var/lib/p0/inputs/searxng-settings.yml
 ExecStart=/usr/libexec/p0/search-link
 Restart=on-failure

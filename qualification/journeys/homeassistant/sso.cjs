@@ -3,7 +3,7 @@
 // screens. Only the public identity witness and bounded outcomes leave the site.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const {launch,home,credential,issuerStep,issuer:auth}=require('../../journey_core/browser.cjs');
+const {launch,home,credential,issuerStep,returningStep,issuer:auth}=require('../../journey_core/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
 const {historyReadback}=require('./history.cjs');
 const {reprompt,selectSiteAccount}=require('./reprompt.cjs');
@@ -14,8 +14,21 @@ const {cast,roles}=fixture('homeassistant');
 const dash=cast?`/${cast}-controls/hall`:'/house-controls/hall';
 const entity=(name)=>`input_boolean.${cast?cast+'_':''}${name}`;
 const hall=entity('hall_switch'),porch=entity('porch_lamp');
-const record=JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'home-ids'),'utf8'));
+const phoneReturn=process.env.PW_CA_RETURN_PHONE==='homeassistant.phone-trigger';
+if(phoneReturn)assert.equal(process.argv[1],path.join(__dirname,'paired-sso.cjs'));
+const returning=phoneReturn||(process.argv[1]===path.join(__dirname,'installed.cjs')&&process.argv[2]==='returning');
+const grant=returning?JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'grant.json'),'utf8')):null;
+const record=grant?grant.binding.people:JSON.parse(fs.readFileSync(path.join(process.env.PW_SITE,'home-ids'),'utf8'));
+function principal(role){return grant?grant[role]:credential(role,'issuer');}
 const states={owner:{},reader:{},outsider:{}};
+if(grant){
+  assert.equal(cast,phoneReturn?'phone':'web');assert(!process.env.PW_CA_FRESH&&!process.env.PW_MAIL_PORT);
+  assert.equal(grant.binding.journey,phoneReturn?'homeassistant.phone-trigger':'homeassistant.toggle-virtual');
+  for(const [role,user] of Object.entries(roles)){
+    const actor=grant[role];assert.equal(actor.user,user);assert.equal(actor.subject,record[role].sub);
+    states[role]={password:actor.password,secret:actor.secret,singleLogin:true};
+  }
+}
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function check(ok,msg){if(!ok)throw Error(msg);}
 async function context(browser){const c=await browser.newContext({serviceWorkers:'block'});
@@ -53,13 +66,13 @@ function observe(p){
   p.on('response',r=>{const u=new URL(r.url());if(r.request().isNavigationRequest()&&u.origin===home&&u.pathname===callback&&u.searchParams.has('code')&&u.searchParams.has('state'))callbackStatus=r.status();});
   return ()=>({s256:oidc,callbackStatus,passwordPosts,nativePassword});
 }
-async function enter(c,role,{warm=false}={}){
-  const p=await c.newPage(),id=credential(role,'issuer');assert.equal(id.user,roles[role]);p.setDefaultTimeout(16000);
+async function enter(c,role,{warm=false,mark=()=>{}}={}){
+  const p=await c.newPage(),id=principal(role);assert.equal(id.user,roles[role]);p.setDefaultTimeout(16000);
   const witness=observe(p);let onboarded=false,selected=false;
   await p.goto(home+(!cast&&role==='owner'?'/':dash),{waitUntil:'domcontentloaded'});
   for(let i=0;i<320;i++){
     const u=new URL(p.url());
-    if(u.origin===auth){if(warm&&await p.locator('#password').isVisible())throw Error('warm destination prompted for a password');if(!warm)await issuerStep(p,role,id,states[role],home);}
+    if(u.origin===auth){if(warm&&await p.locator('#password').isVisible())throw Error('warm destination prompted for a password');if(!warm){if(grant)await returningStep(p,id.user,states[role]);else await issuerStep(p,role,id,states[role],home);}}
     else if(u.origin===home){
       const {callbackStatus}=witness();
       if(role==='outsider'&&callbackStatus===403)break;
@@ -77,7 +90,16 @@ async function enter(c,role,{warm=false}={}){
   const {s256,callbackStatus,passwordPosts,nativePassword}=witness();
   console.log('HA OIDC',role,JSON.stringify({...witness(),warm}));
   check(s256&&!nativePassword&&(warm?passwordPosts===0:passwordPosts>0),'authorization witness');
-  if(role==='outsider') {assert.equal(callbackStatus,403);assert.equal(await member(p),null);return p;}
+  if(grant&&!warm)assert(passwordPosts===1&&states[role].submitted&&states[role].otpSubmitted);
+  if(role==='outsider') {
+    assert.equal(callbackStatus,403);
+    // The response event precedes document commitment. Never probe the
+    // departing authorization page or repeat an ambiguous login.
+    mark('excluded-document');
+    await p.waitForURL(u=>u.origin===home&&u.pathname===callback&&!!u.searchParams.get('code')&&!!u.searchParams.get('state'),{waitUntil:'domcontentloaded'});
+    assert.equal(witness().callbackStatus,403);
+    assert.equal(await member(p),null);return p;
+  }
   assert([302,303,307].includes(callbackStatus));const u=await member(p);
   if(!u){
     const location=new URL(p.url());const routes=['/','/auth/authorize','/auth/callback','/onboarding.html','/lovelace/0',dash];
@@ -129,15 +151,17 @@ async function evidence(p,before,mark=()=>{}){
   mark('native-denial');const code=await p.evaluate(async()=>{const h=document.querySelector('home-assistant').hass;try{await h.callWS({type:'config/auth/list'});return 'allowed';}catch(e){return e.code;}});assert.equal(code,'unauthorized');return {at:after.at,userList:code};}
 async function controls(browser,at,mark=()=>{}){
   const c=await context(browser);try{
-    mark('reader-account');const a=await accountPage(c,credential('reader','issuer'),states.reader,false,{role:'reader',email:mailbox(roles.reader)});assert.equal(a.subject,record.reader.sub);
+    const reader=grant?{...states.reader,submitted:false,otpSubmitted:false}:states.reader;
+    mark('reader-account');const a=await accountPage(c,principal('reader'),reader,false,{role:'reader',email:mailbox(roles.reader)});assert.equal(a.subject,record.reader.sub);
     mark('warm-readback');const p=await enter(c,'reader',{warm:true});
     mark('warm-dashboard');await p.getByText('Hall switch',{exact:true}).first().waitFor();
     mark('warm-state');await p.waitForFunction(ids=>ids.every(id=>document.querySelector('home-assistant')?.hass?.states[id]?.state==='on'),[hall,porch]);
     mark('warm-timestamp');assert.equal((await lamp(p)).at,at);
-    mark('excluded-account');const ex=await context(browser);try{const outsider=await accountPage(ex,credential('outsider','issuer'),states.outsider,true,{role:'outsider',email:mailbox(roles.outsider)});assert.equal(outsider.subject,record.outsider.sub);mark('excluded-callback');const refused=await enter(ex,'outsider',{warm:true});
-      assert.equal(await refused.evaluate(async()=>(await fetch('/api/')).status),401);
-      const providers=await refused.evaluate(async()=>{const r=await fetch('/auth/providers');const v=await r.json();return [r.status,v.providers.map(p=>p.type)];});assert.deepEqual(providers,[200,[]]);
+    mark('excluded-account');const ex=await context(browser);try{const outsider=await accountPage(ex,principal('outsider'),states.outsider,!grant,{role:'outsider',email:mailbox(roles.outsider)});assert.equal(outsider.subject,record.outsider.sub);mark('excluded-callback');const refused=await enter(ex,'outsider',{warm:true,mark});
+      mark('excluded-api');assert.equal(await refused.evaluate(async()=>(await fetch('/api/',{redirect:'error'})).status),401);
+      mark('excluded-providers');const providers=await refused.evaluate(async()=>{const r=await fetch('/auth/providers');const v=await r.json();return [r.status,v.providers.map(p=>p.type)];});assert.deepEqual(providers,[200,[]]);
     }finally{await ex.close();}
+    if(grant)await resetControls(p,at);
     mark('issuer-signout');await logout(a.page);
     mark('native-session-retention');await p.reload();await p.getByText('Hall switch',{exact:true}).first().waitFor();assert.equal((await member(p)).id,record.reader.id);
     mark('open-native-signout');await p.goto(home+'/profile');const sign=p.locator('ha-panel-profile').getByText('Log out',{exact:true});await sign.click();
@@ -161,9 +185,19 @@ async function run(){let stage;const mark=step=>{stage=step;markClient('homeassi
     console.error('HA SSO failed:',stage,e.name,(e.stack||'').match(/(?:sso|browser|web|history)\.cjs:\d+/)?.[0]||'');
     const phases=['setup','resident-signin','initial-dashboard','trigger','observer-signin','live-transition','recorder-readback','native-denial','reader-account','warm-readback','excluded-account','excluded-callback','separate-signouts',
       'issuer-signout','native-session-retention','open-native-signout','confirm-native-signout','native-session-ended','fresh-issuer-prompt',
-      'reopen-dashboard','check-signed-out-dashboard','choose-site-account','warm-dashboard','warm-state','warm-timestamp'];
+      'reopen-dashboard','check-signed-out-dashboard','choose-site-account','warm-dashboard','warm-state','warm-timestamp','excluded-document','excluded-api','excluded-providers'];
     const at=phases.indexOf(stage);
     process.exitCode=process.env.PW_FULL_FAILURE_STEP==='homeassistant'&&at>=0?40+at:1;
   }finally{await browser.close();}}
-module.exports={context,enter,provision,lamp,transition,evidence,record,states,member,observe,roles,cast,hall,porch};
+async function resetControls(p,at){
+  assert(grant&&at);
+  for(const [label,id] of [['Hall switch',hall],['Porch lamp',porch]]){
+    const before=await lamp(p);assert.equal(before.at,at);
+    assert.equal(before.hall,id===hall?'on':'off');assert.equal(before.lamp,'on');
+    await p.locator('hui-toggle-entity-row').filter({hasText:label}).locator('ha-switch').click();
+    await p.waitForFunction(id=>document.querySelector('home-assistant').hass.states[id].state==='off',id);
+  }
+  const reset=await lamp(p);assert.equal(reset.hall,'off');assert.equal(reset.lamp,'off');
+}
+module.exports={context,enter,provision,lamp,transition,evidence,record,states,member,observe,roles,cast,hall,porch,run,principal,phoneReturn,resetControls};
 if(require.main===module)run().catch(e=>{console.error('HA SSO launch failed:',e.name);process.exitCode=1;});

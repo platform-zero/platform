@@ -49,7 +49,7 @@ p0v3-backup-<q>-alert.service
 
 The service runs as the private runtime owner, not root, and calls a pinned distribution under `/mnt/media/p0-v3/runtime-supervision/releases/<tree-sha>/`. The existing guarded rootful Podman transport is unchanged. No shared trust, sudoers, sysctl or networking settings are modified. The installer refuses conflicting root files and records installation/activation intents and outcomes; partial enrollment is retained rather than regenerated.
 
-The timer has `OnCalendar=*-*-* 03:00:00 UTC`, `Persistent=true`, and an initial `OnActiveSec=5s` trigger after enrollment. Jobs use Java 21, a 512 MiB JVM heap ceiling, an eight-hour outer budget, `Restart=no`, and process-only signalling. A timeout is not permission to resume a source or discard an unknown operation. The existing worker limits and **16,384 MiB RAM / 10,240 MiB disk headroom floors** are unchanged.
+The timer has `OnCalendar=*-*-* 03:00:00 UTC`, `Persistent=true`, and an initial `OnActiveSec=5s` trigger after enrollment. Jobs use Java 21, a 512 MiB JVM heap ceiling, an eight-hour outer budget, `Restart=no`, and process-only signalling. A timeout is not permission to resume a source or discard an unknown operation. The existing worker limits and **10,240 MiB disk headroom** are unchanged.
 
 ### Durable due-slot behavior
 

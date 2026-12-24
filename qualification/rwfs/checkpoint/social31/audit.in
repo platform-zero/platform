@@ -1,0 +1,23 @@
+set -Ceuo pipefail
+source @TOOLCHAIN_ENV@
+export PATH=/usr/sbin:$PATH
+cd @CA_WORK@
+trap 'echo $? >social31/audit.rc' EXIT
+[[ $(<social31/fork.rc) == 0 && $(<reuse/warm69/stopped.rc) == 0 && $(<social31/prepare.rc) == 0 ]]
+python3 -Bu reuse/update31.py audit
+cmp reuse/update26/prior.sha reuse/warm69/stopped.sha
+python3 -IB - <<'PY'
+from pathlib import Path as P
+import hashlib,json
+old,new=[json.loads(P(d+'/manifest.json').read_bytes())['runnerInputs'] for d in ['reply30','social31']];assert old.keys()==new.keys() and len(new)==541
+paths={k for k in old if old[k]!=new[k]};assert paths=={'qualification/journeys/mastodon/web.cjs'}
+bridge='/usr/share/p0/release-inputs/mastodon-redis-bridge.py'
+a=P('reuse/update26');delta=json.loads((a/'audit.json').read_bytes());assert set(delta)=={'/opt/ca/'+k for k in paths}|{'/usr/share/p0/ca-client.id','/usr/share/p0/ca-client.oci','/opt/ca/runner.sha256'}
+for k,(before,after) in delta.items():
+ assert before and after and before!=after and hashlib.sha256((a/'prior'/k[1:]).read_bytes()).hexdigest()==before
+ for n,pin in ((30,before),(31,after)):
+  stage=P('patch'+str(n));file=stage/'ca'/k[8:] if k.startswith('/opt/ca/') else stage/P(k).name
+  assert hashlib.sha256(file.read_bytes()).hexdigest()==pin
+  if k[8:] in paths:assert (P('batch'+str(n))/k[8:]).read_bytes()==file.read_bytes()
+print('verified 4 exact paths; stopped digest and public files match')
+PY

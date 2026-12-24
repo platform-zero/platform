@@ -46,6 +46,33 @@ async function logout(p){stage='native account sign out';assert(await issuerSess
  for(let i=0;i<60;i++){if(!await issuerSession(p.context()))return;
    const confirm=p.getByRole('button',{name:/^(log|sign) out$/i});if(await confirm.isVisible())await confirm.click();await p.waitForTimeout(200);}
  throw Error('issuer session remained');}
+async function consumerQuery(q){
+ const expression='process_cpu_seconds_total{job="prometheus",instance="prometheus:9090"}';
+ const url=app+'/api/v1/query?'+new URLSearchParams({query:expression});
+ const r=await q.goto(url);assert.equal(r.status(),200);const {status,data}=await r.json(), [series]=data.result;
+ assert.equal(status,'success');assert.equal(data.resultType,'vector');assert.equal(data.result.length,1);
+ assert.deepEqual(series.metric,{__name__:'process_cpu_seconds_total',job:'prometheus',instance:'prometheus:9090'});assert(Number.isFinite(+series.value[1]));
+ return url;
+}
+// First use is confined to the explicit commissioning client. On later runs
+// the original account subject must match before following the SSO callback.
+async function gatewayRead(browser,id,state,first){
+ const c=await context(browser);
+ const {subject}=await accountPage(c,id,state,first,{email:mailbox(id.user)});
+ if(first)state.subject=subject;
+ else {assert.equal(subject,id.subject);assert(state.submitted&&state.otpSubmitted);}
+ return (await require('./consumer.cjs').returnToConsumer(c)).page;
+}
+async function gatewayRun(signin,witness){
+ const b=await launch(app);
+ try{
+   const owner=await signin(b,entry,'owner');
+   const url=await consumerQuery(owner);
+   const excluded=await signin(b,entry,'outsider',true);
+   await deniedNavigation(excluded,url);
+   await witness(owner,excluded);
+ }finally{await b.close();}
+}
 async function run(){const b=await launch(app);try{
  const id=credential('owner','issuer'),state={};stage='first-use console';const c=await context(b),first=await accountPage(c,id,state,true,operatorProfile('identity',id));
  await logout(first.page);await c.close();stage='fresh password + TOTP';const d=await context(b),second=await accountPage(d,id,state,false,operatorProfile('identity',id));assert.equal(first.subject,second.subject);
@@ -53,11 +80,7 @@ async function run(){const b=await launch(app);try{
  stage='protected app via SSO';
  const {page:q,gatewayCallback,issuerPasswordPosts}=await require('./consumer.cjs').returnToConsumer(d);
  let generated={};if(process.env.PW_ISSUER_GENERATED==='1'){
-   stage='real consumer query';const expression='process_cpu_seconds_total{job="prometheus",instance="prometheus:9090"}';
-   const url=app+'/api/v1/query?'+new URLSearchParams({query:expression});
-   const r=await q.goto(url);assert.equal(r.status(),200);const {status,data}=await r.json(), [series]=data.result;
-   assert.equal(status,'success');assert.equal(data.resultType,'vector');assert.equal(data.result.length,1);
-   assert.deepEqual(series.metric,{__name__:'process_cpu_seconds_total',job:'prometheus',instance:'prometheus:9090'});assert(Number.isFinite(+series.value[1]));
+   stage='real consumer query';const url=await consumerQuery(q);
    stage='independent relying-party denial';const excluded=await login(b,entry,'outsider',true);await deniedNavigation(excluded,url);await excluded.context().close();
    generated={gatewayCallback,issuerPasswordPosts,consumerSelfScrape:true,ungroupedQuery:403};
  }
@@ -69,7 +92,7 @@ async function run(){const b=await launch(app);try{
 // Ordinary application members need no account-console role to end their issuer
 // session. Use the shipped confirmation page, not cookie deletion or an admin API.
 async function clientLogout(context,clientId){
- assert(['sogo-web','seafile-web','qbittorrent-web'].includes(clientId));
+ assert(['sogo-web','seafile-web','qbittorrent-web','p0v3-edge','grafana-web'].includes(clientId));
  const live=()=>issuerSession(context);
  assert(await live());const p=await context.newPage();p.setDefaultTimeout(16000);
  try{
@@ -80,5 +103,5 @@ async function clientLogout(context,clientId){
   assert.equal(await live(),false,'issuer session remained');
  }finally{await p.close();}
 }
-module.exports={accountPage,context,issuerSession,logout,operatorProfile,clientLogout};
+module.exports={accountPage,context,issuerSession,logout,operatorProfile,clientLogout,gatewayRead,gatewayRun};
 if(require.main===module)run().catch(e=>{console.error('Keycloak failed:',stage,e.name,String(e.stack).match(/(?:web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

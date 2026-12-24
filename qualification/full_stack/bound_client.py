@@ -1,4 +1,5 @@
 """Run one shipped phone/media driver against an already commissioned site."""
+from importlib import import_module
 import os
 from pathlib import Path
 import pwd
@@ -43,13 +44,18 @@ def livekit_web(env, mark):
         raise
 
 
-def main(name, client, scratch, apk_dir, *, mark=lambda _:None):
+def main(name, client, scratch, apk_dir, *, mark=lambda _:None, local_auth=None):
     if name not in APKS or not (client=='stock-android' or (name,client)==('livekit','web')):
         raise ValueError('unknown bound client')
     env = os.environ.copy()
     # Child browsers need the case-local NSS, but the emulator lock must use
     # the real operator HOME, shared with the scoped runners.
-    os.environ['HOME'] = pwd.getpwuid(os.getuid()).pw_dir
+    direct = local_auth=='direct'
+    if local_auth is None:
+        os.environ['HOME'] = pwd.getpwuid(os.getuid()).pw_dir
+    elif (local_auth not in ('direct','sso') or Path(env['HOME'])!=Path(env['PW_SITE'])
+          or Path(env['HOME']).parent!=Path('/dev/shm')):
+        raise ValueError('expected private CA home')
     # Scoped run.py normally provides the shared device helpers on sys.path.
     # Import the product-specific driver first, then its Seafile fixture helpers.
     load_paths(name)
@@ -61,28 +67,27 @@ def main(name, client, scratch, apk_dir, *, mark=lambda _:None):
         if client=='web':
             return livekit_web(env, mark)
     if name=='jellyfin': mark('media-inputs')
-    if name=='seafile': mark('apk-admission')
+    mark('apk-admission')
     apk = admitted_apk(name,apk_dir)
-    if name=='seafile':
-        from android_vm import paired
-        paired(env,scratch,apk,'seafile-sso',mark=mark)
+    module={'seafile':'android_vm','livekit':'phone'}.get(name,'android')
+    if os.environ.get('P0_DEV_DRIVER'):
+        if local_auth is None or client!='stock-android':raise PermissionError('not a CA development clone')
+        module='p0_dev_driver'
+    driver=import_module(module)
+    if name in ('seafile','mastodon'):
+        driver.paired(env,scratch,apk,name+('-direct' if direct else '-sso'),mark=mark)
     elif name=='livekit':
-        from phone import run
-        run(env,scratch,apk,mark=mark)
+        driver.run(env,scratch,apk,mark=mark)
     elif name=='element':
-        from android import run
-        run(env,scratch,apk,direct=False,verify_device=True,mark=mark)
+        driver.run(env,scratch,apk,direct=direct,verify_device=True,mark=mark)
     else:
-        from android import paired
-        if name=='mastodon':
-            paired(env,scratch,apk,'mastodon-sso')
-        elif name in ('jellyfin','homeassistant'):
-            paired(env,scratch,apk,mark=mark)
-        else:
-            paired(env,scratch,apk)
+        driver.paired(env,scratch,apk,mark=mark)
 
 
 if __name__=='__main__':
+    local_auth=None
+    if len(sys.argv)==6 and sys.argv[1] in ('--ca-direct','--ca-sso'):
+        local_auth=sys.argv.pop(1).removeprefix('--ca-')
     if len(sys.argv)==4 and sys.argv[1]=='--check-apk':
         name=sys.argv[2]
         if name not in APKS: raise ValueError('unknown Android case')
@@ -96,9 +101,13 @@ if __name__=='__main__':
                 fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_TRUNC|os.O_NOFOLLOW,0o600)
                 with os.fdopen(fd,'w',encoding='ascii') as out:out.write(stage+'\n')
         try:
-            main(*sys.argv[1:],mark=mark)
+            main(*sys.argv[1:],mark=mark,local_auth=local_auth)
         except Exception:
             # No private subprocess text, handoff, response, or exception object.
-            raise SystemExit(step_exit(case,steps[-1] if steps else None)) from None
+            last=steps[-1] if steps else None
+            if case==('seafile','stock-android') and last=='share-fixture':
+                peer=timed_out_step(os.environ,case)
+                if peer and peer.startswith('share-'):last=peer
+            raise SystemExit(step_exit(case,last)) from None
     else:
-        main(*sys.argv[1:])
+        main(*sys.argv[1:],local_auth=local_auth)

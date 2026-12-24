@@ -1,0 +1,84 @@
+#!/bin/bash
+set -euEo pipefail
+umask 077
+trap 'echo "CAEDGE failure $LINENO" >&2' ERR
+[[ $# == 2 && $1 == services && $2 == edge-reload && $EUID == 0 && $(systemd-detect-virt --vm) == kvm ]]
+[[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-disruptive") == 'provider.caddy:reload-once' ]]
+end=$((SECONDS+4800))
+while ! systemctl is-active --quiet p0-domain-link.service; do
+    (( SECONDS<end ))
+    problem=$(systemctl list-units 'p0*.service' --state=failed --no-legend --plain --no-pager | awk 'NR==1 && $1 ~ /^p0[-a-z0-9]+\.service$/ {print $1}')
+    if [[ -n $problem ]]; then
+        systemctl list-units 'p0*.service' --state=failed --no-legend --plain --no-pager | awk '$1 ~ /^p0[-a-z0-9]+\.service$/ {print "CAEDGE unit " $1}' >&2
+        case $problem in
+            p0-site-prepare.service) echo 'CAEDGE stage prepare' >&2;;
+            p0-domain-link.service) echo 'CAEDGE stage link' >&2;;
+            p0-rtc-media-prepare.service) echo 'CAEDGE stage rtc' >&2;;
+            *) echo "CAEDGE unit $problem" >&2;;
+        esac
+        false
+    fi
+    sleep 5
+done
+for unit in p0-site-prepare p0v3-vm-{postgres,keycloak,caddy} p0-domain-link; do systemctl is-active --quiet "$unit.service"; done
+for unit in p0-appliance.service p0-ca.timer p0v3-vm-erp-native-site-install.service p0v3-vm-mariadb.service; do [[ $(systemctl show -p ActiveState --value "$unit") == inactive ]]; done
+[[ -s /run/p0-rtc-edge/root.pem ]]
+cmp -s /run/p0-ca-first-boot /var/lib/p0/site-id
+cmp -s "$CREDENTIALS_DIRECTORY/p0-commission-v1" /var/lib/p0/commission.policy
+[[ $(findmnt -no FSTYPE /run) == tmpfs && $(wc -l </proc/swaps) == 1 ]]
+[[ $(sha256sum </usr/share/p0/assurance.json) == '@PLAN@  -' ]]
+[[ $(sha256sum </opt/ca/runner.sha256) == '@RUNNER@  -' ]]
+[[ $(blockdev --getro /dev/vdc) == 1 && $(blockdev --getsize64 /dev/vdc) == @BYTES@ ]]
+[[ ! -e /run/p0-ca-caddy && ! -L /run/p0-ca-caddy ]]
+mkdir -m0700 /run/p0-ca-caddy
+head -c @SIZE@ /dev/vdc >/run/p0-ca-caddy/issuer.crl
+chmod 0400 /run/p0-ca-caddy/issuer.crl
+[[ $(sha256sum </run/p0-ca-caddy/issuer.crl) == '@CRL@  -' ]]
+python3 -IB - <<'PY'
+from pathlib import Path
+import json,subprocess as sp
+nic,=[p for p in Path('/sys/class/net').iterdir() if (p/'device').exists()]
+assert (nic/'address').read_text().strip()=='52:54:00:70:00:01'
+assert not sp.check_output(['ip','-4','route','show','table','all','default'])
+assert not sp.check_output(['ip','-6','route','show','table','all','default'])
+assert len(json.loads(Path('/usr/share/p0/assurance.json').read_bytes())['functional'])==43
+PY
+echo 'CAEDGE ready'
+end=$((SECONDS+180))
+until systemctl is-active --quiet p0-domain-edge.service && python3 -IB - <<'PY'
+import socket
+with socket.create_connection(('10.0.2.15',8443),timeout=2):pass
+PY
+do (( SECONDS<end ));sleep 2;done
+systemctl start p0-ca.service
+python3 -IB - <<'PY'
+from pathlib import Path
+import json,hashlib,os
+plan=hashlib.sha256(Path('/usr/share/p0/assurance.json').read_bytes()).hexdigest()
+r=json.loads(Path('/run/p0-ca.json').read_bytes());assert r['planSha256']==plan and r['checks']['provider.caddy']=='blocked' and r['checks']['availability.p0-domain-edge']=='passed'
+auth=dict(journey='provider.caddy',planSha256=plan,site=Path('/var/lib/p0/site-id').read_text().strip(),boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),operation='reload-once')
+with os.fdopen(os.open('/run/p0-ca-caddy/authorization.json',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o400),'w') as f:json.dump(auth,f)
+PY
+echo 'CAEDGE authorized'
+python3 -IB - --controlled provider.caddy reload <<'PY'
+import sys,traceback,ssl
+from pathlib import Path
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import fresh
+try:
+    assert len(ssl.create_default_context().get_ca_certs())==2
+    raise SystemExit(fresh.main())
+except Exception as e:
+    for frame in traceback.extract_tb(e.__traceback__):
+        name=Path(frame.filename).stem
+        if name in ('fresh','domain_crl','caddy_case'):print('CAEDGE fault',name,frame.lineno,flush=True)
+    raise SystemExit(1)
+PY
+python3 -IB - <<'PY'
+from pathlib import Path
+import json,os
+claim=Path('/run/p0-ca-caddy/completed')
+assert not os.path.lexists(claim.parent/'inflight') and not os.path.lexists(claim.parent/'authorization.json')
+assert json.loads((claim/'report.json').read_bytes())==dict(mode='controlled',planSha256='@PLAN@',chainSha256='@CHAIN@',checks={'provider.caddy':'passed'})
+PY
+echo 'CAEDGE passed'

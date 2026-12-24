@@ -2,9 +2,11 @@
 
 **The scoped call journey passed twice with two browsers and twice with stock Element X paired with a browser.** The Web runs also measured separate room and active-call admission denials. This is not whole-release qualification. See [generated stacks](GENERATED-STACKS.md) for the separate direct and SSO images and their eight fresh-site receipts.
 
-## Reproduce
+## Scoped development harness
 
-Build the [LiveKit selection](../../../release/p0-qual-livekit.json) using the [VM guide](../../../image/README.md). Use the [Element prerequisites](../element/README.md) for Chromium, Playwright, APK, API 34 Google APIs x86_64 AVD, private mail and KVM. The phone fixture additionally needs OpenSSL and a Python environment with `grpcio` and `grpcio-tools` (both measured at 1.86.0); it generates bindings from the installed emulator SDK's `emulator_controller.proto`. No physical camera or microphone is used.
+The recorded Google APIs runs are historical. For Services CA, use [the approved AOSP runtime and restricted client](../../../docs/continuous-assurance.md); the scoped commands below are not a CA execution path.
+
+Build the [LiveKit selection](../../../release/p0-qual-livekit.json) using the [VM guide](../../../image/README.md). Use the [Element prerequisites](../element/README.md) for Chromium, Playwright, APK, API 34 AOSP x86_64 AVD, private mail and KVM. The phone fixture additionally needs OpenSSL and a Python environment with `grpcio` and `grpcio-tools` (both measured at 1.86.0); it generates bindings from the installed emulator SDK's `emulator_controller.proto`. No physical camera or microphone is used.
 
 From the checkout, run the browser case first. `$image` is the scoped read-only root QCOW2 and `$scratch` is an existing private writable directory. Each invocation commissions and disposes of its own writable site; `--apk` starts a fresh AVD and runs the paired journey instead of the two-browser case.
 

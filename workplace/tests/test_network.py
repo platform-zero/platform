@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'guest'))
 from network import DEFAULT, render
+from accounts import assurance, principal
 
 
 class Egress(unittest.TestCase):
@@ -17,6 +18,25 @@ class Egress(unittest.TestCase):
         self.assertIn('10.77.0.1 tcp dport 443 accept',rules)
         self.assertIn('ip daddr 10.77.0.2 drop',rules)
         self.assertTrue(rules.endswith('meta skuid 10000-19999 drop\n }\n}\n'))
+
+    def test_sibling_ssh_needs_private_interface_and_pinned_subjects(self):
+        rules,_=render(DEFAULT,peer=('enp1s0',False))
+        self.assertNotIn('dport 22 ',rules)
+        self.assertIn('iifname "enp1s0" drop',rules)
+        rules,_=render(DEFAULT,peer=('enp1s0',True))
+        allow='iifname "enp1s0" ip saddr 10.77.0.1 ip daddr 10.77.0.2 tcp dport 22 ct state new accept'
+        self.assertLess(rules.index(allow),rules.index('iifname "enp1s0" drop'))
+        self.assertEqual(rules.count('dport 22 '),1)
+        with self.assertRaises(ValueError): render(DEFAULT,peer=('bad NIC',True))
+        rows=[dict(name=name,issuer='https://issuer.invalid/realm',sub='uid-'+name,uid=10000+i,enabled=True)
+              for i,name in enumerate(('caowner','capeer','realuser'))]
+        pins=rows[:2]
+        self.assertEqual(assurance(rows,pins),{r['name']:principal(r['issuer'],r['sub']) for r in pins})
+        self.assertNotIn('caowner',assurance([dict(rows[0],enabled=False),*rows[1:]],pins))
+        for changed in (dict(uid=10004),dict(sub='new'),dict(issuer='https://foreign.invalid')):
+            with self.assertRaises(PermissionError): assurance([dict(rows[0],**changed),*rows[1:]],pins)
+        for invalid in (rows,rows[1:],pins[:1],[dict(pins[0],enabled=False),pins[1]]):
+            with self.assertRaises(PermissionError): assurance(rows,invalid)
 
     def test_explicit_mail(self):
         self.assertNotIn('2993',render(DEFAULT)[0])
@@ -51,7 +71,7 @@ if __name__=='__main__':
     if sys.argv[1:]==['--check-nft']:
         if os.getuid()==0: raise SystemExit('unprivileged invocation required')
         for wan in (None,dict(resolver='9.9.9.9',infrastructure=['93.184.216.34/32'])):
-            rules,_=render(dict(DEFAULT,internet=wan))
+            rules,_=render(dict(DEFAULT,internet=wan),peer=('enp1s0',wan is None))
             subprocess.run(['unshare','--user','--map-root-user','--net','--','/usr/sbin/nft','-c','-f','-'],
                            input=rules,text=True,check=True)
     else: unittest.main()

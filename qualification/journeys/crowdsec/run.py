@@ -25,7 +25,7 @@ def run(image, scratch):
         (p/'notice').write_text('Disposable operator test site.\n')
         sp.run([IMAGE/'build-profile.sh','policy','--owner-login','labowner','--owner-email','labowner@p0.invalid','--planka-notice',p/'notice','--smbios',p/'policy'],check=True)
         qmp = p/'qmp'; fw = w/'vars.fd'; shutil.copyfile(FIRMWARE/'OVMF_VARS_4M.fd',fw)
-        args=['qemu-system-x86_64','-nodefaults','-machine','q35,accel=kvm','-cpu','host','-smp','6','-m','12288','-nic','none','-display','none','-monitor','none','-serial','stdio','-qmp',f'unix:{qmp},server=on,wait=off','-drive',f'if=pflash,format=raw,readonly=on,file={FIRMWARE}/OVMF_CODE_4M.fd','-drive',f'if=pflash,format=raw,file={fw}','-drive',f'if=virtio,format=qcow2,readonly=on,file={image}','-drive',f'if=virtio,format=raw,file={disk}','-smbios',(p/'policy').read_text().strip()]
+        args=['qemu-system-x86_64','-nodefaults','-machine','q35,accel=kvm','-cpu','host','-smp','6','-m','12288','-nic','none','-display','none','-monitor','none','-serial','stdio','-qmp',f'unix:{qmp},server=on,wait=off','-drive',f'if=pflash,format=raw,readonly=on,file={FIRMWARE}/OVMF_CODE_4M.fd','-drive',f'if=pflash,format=raw,file={fw}','-drive',f'if=virtio,format=qcow2,snapshot=on,file={image}','-drive',f'if=virtio,format=raw,file={disk}','-smbios',(p/'policy').read_text().strip()]
         args+=diagnostics('decisions',HERE/'guest.sh',750,independent=True,observer_uart=True,public_credentials={'p0-crowdsec-journey':(HERE/'guest.py').read_bytes()},import_credentials=('p0-crowdsec-journey',))
         def project(line):
             if re.fullmatch(r'P0-DECISION rejected (startup|initial|create|read|tls|expiry|remove|line [0-9]+)',line):raise RuntimeError(line)

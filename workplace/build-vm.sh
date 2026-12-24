@@ -3,7 +3,14 @@
 set -euo pipefail
 [[ $# == 4 && ! -e $4 && ! -L $4 ]] || { echo 'usage: build-vm.sh BASE.tar LANE_DIR EPOCH NEW.qcow2' >&2; exit 2; }
 if (( EUID != 0 )); then
-    exec fakeroot -- bash "$0" "$@"
+    fakeroot -- bash "$0" "$@"
+    pool=$(dirname -- "$4")
+    if [[ -d $pool/.p0-disposable ]]; then
+        opts=()
+        if [[ ${P0_HOLD_DISK:-0} == 1 ]]; then opts+=(--held); fi
+        python3 -IB "$(dirname -- "$0")/../image/disposable_disks.py" "$pool" record "${opts[@]}" workplace "$(basename -- "$4")"
+    fi
+    exit 0
 fi
 export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 022
@@ -12,7 +19,7 @@ repo=$(dirname "$here")
 work=$(mktemp -d --tmpdir="$(dirname "$4")" .workplace.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 root=$work/root
-mkdir "$root" "$work/live"
+mkdir "$root"
 tar --numeric-owner --same-permissions --xattrs -C "$root" -xf "$1"
 rm -f "$root"/etc/ssh/ssh_host_* "$root/etc/machine-id" "$root/var/lib/dbus/machine-id" "$root/etc/resolv.conf" "$root/var/lib/systemd/random-seed"
 : >"$root/etc/machine-id"
@@ -28,11 +35,14 @@ install -m 644 "$here/guest/projection.py" "$here/guest/replacement.py" "$here/a
 install -m 700 "$here/guest/workload.py" "$here/guest/provider.py" "$here/guest/enroll.py" "$here/guest/network.py" "$here/guest/peer" "$root/usr/local/lib/workplace/"
 install -D -m 755 "$repo/image/guest/memory.py" "$root/usr/local/lib/workplace/memory.py"
 install -m 644 "$here/guest/sshd_config" "$root/etc/ssh/sshd_config"
+# Only re-enable linger after this boot validates the current P0WORK roster.
+install -d -m0755 "$root/var/lib/systemd/linger"
+printf '%s\n' 'tmpfs /var/lib/systemd/linger tmpfs mode=0755,nosuid,nodev,noexec,size=2M 0 0' > "$root/etc/fstab"
 # Run the host tool on offline files. A chroot loses fakeroot's inode
 # bookkeeping when groupadd replaces gshadow, leaking its mode to another file.
 groupadd --prefix "$(realpath -e "$root")" --system workplace
 [[ $(stat -c '%u:%g:%a' "$root/etc/gshadow") == 0:42:640 ]]
-printf 'LABEL=P0WORK /work ext4 defaults,nosuid,nodev,prjquota 0 2\n' >"$root/etc/fstab"
+printf 'LABEL=P0ROOT / ext4 defaults,errors=remount-ro 0 1\nLABEL=P0WORK /work ext4 defaults,nosuid,nodev,prjquota 0 2\n' >>"$root/etc/fstab"
 # No generic public network defaults. These MACs are for the isolated diagnostic links.
 for entry in 'access 52:54:00:50:00:01 10.0.2.15/24' 'services 52:54:00:50:00:02 10.77.0.2/30'; do
     read -r role mac address <<<"$entry"
@@ -47,8 +57,4 @@ printf '[Unit]\nDescription=Restore active Worklanes\nConditionPathExists=/run/w
 ln -s ../worklane.service "$root/etc/systemd/user/default.target.wants/worklane.service"
 printf '[Unit]\nDescription=Workplace virtio memory telemetry\n[Service]\nType=exec\nExecStart=/usr/local/lib/workplace/memory.py\n' >"$root/etc/systemd/system/workplace-memory.service"
 ln -s ../workplace-memory.service "$root/etc/systemd/system/multi-user.target.wants/workplace-memory.service"
-cp "$root"/boot/vmlinuz-* "$work/live/vmlinuz"
-cp "$root"/boot/initrd.img-* "$work/live/initrd.img"
-rm -f "$root"/boot/{vmlinuz,initrd.img}-*
-mksquashfs "$root" "$work/live/filesystem.squashfs" -noappend -no-progress -comp zstd -processors 4 -all-time "$3" -mkfs-time "$3"
-bash "$repo/image/make-uefi-qcow2.sh" "$work/live" "$3" "$4"
+bash "$repo/image/make-uefi-qcow2.sh" "$root" "$3" "$4"

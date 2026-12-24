@@ -1,0 +1,42 @@
+from pathlib import Path as P
+import subprocess as sp,sys,json,shutil,re
+n,tx,warm,fork=map(int,sys.argv[1:5]);changes=set(sys.argv[5:]);assert changes and 34<=n<=99 and tx==n-5
+assert (n,tx,warm)==(65,60,107)
+prior=63;label='trial'+str(n);root=P(label);root.mkdir();r=P('reuse');d=r/f'warm{warm}'
+assert (d/'stopped.rc').read_bytes()==b'0\n' and not (r/f'update{tx}').exists()
+old=P('phone33' if n==34 else 'trial'+str(prior));batch=P('batch'+str(n));assert not batch.exists()
+sp.run(['cp','-a','next',batch],check=True)
+with (root/'manifest.json').open('xb') as out:sp.run(['python3','-IB','qualification/journey_core/plan.py','integrated-sso','--manifest'],cwd=batch,stdout=out,check=True)
+previous,new=[json.loads((p/'manifest.json').read_bytes())['runnerInputs'] for p in (old,root)]
+assert previous.keys()==new.keys() and len(new)==541
+delta={k for k in new if new[k]!=previous[k]};print(sorted(delta),flush=True);assert delta==changes
+for src,dest in [('stage33',f'stage{n}'),('reuse/update33.py',f'reuse/update{n}.py'),('reuse/forkstop33.py',f'reuse/forkstop{n}.py'),('phone33/one',f'{root}/one')]:
+ s=P(src).read_text()
+ for x in ['batch','patch','forkstop','update']:
+  s=s.replace(x+'33',x+str(n)).replace(x+'32',x+str(prior))
+ s=s.replace('update28',f'update{tx}').replace('from fork28',f'from fork{fork}').replace('office28/fork.rc',f'reuse/warm{warm}/stopped.rc')
+ if n>=50 and src=='stage33':
+  s=s.replace('python3 -IB image/ca-client.py',f'oci=$(python3 -IB "$a/reuse/public_store.py" {n})\npython3 -IB image/ca-client.py').replace('"$p/ca-client.oci"','"$oci"').replace('"$p"/{ca-client.oci,ca-client.id,','"$oci" "$p"/{ca-client.id,')
+  assert s.count('"$oci"')==2
+ if n>=50 and src=='reuse/update33.py':
+  s='import public_store\n'+s.replace("p/'ca-client.oci'",'public_store.client(p)').replace("before=run/'prior'/k[1:]",f"before=public_store.path({n},'before',create=not apply) if k=='/usr/share/p0/ca-client.oci' else run/'prior'/k[1:]")
+  assert s.count('public_store.')==2
+ if dest.endswith('.py'):compile(s,dest,'exec')
+ P(dest).open('x').write(s)
+s=P('social31/audit').read_text().replace('social31/fork.rc','reuse/warm'+str(warm)+'/stopped.rc').replace('social31',label).replace('reply30',str(old)).replace('warm69','warm'+str(warm)).replace('update31.py',f'update{n}.py').replace('update26',f'update{tx}').replace('((30,before),(31,after))',f'(({prior},before),({n},after))').replace("{'qualification/journeys/mastodon/web.cjs'}",repr(changes)).replace('verified 4',f'verified {len(changes)+3}')
+host=changes & {'image/tests/sibling-observer.sh','image/tests/assurance-bao.py','image/build-debian13-base.sh'}
+s=s.replace(f'verified {len(changes)+3} exact',f'verified {len(changes)+3-len(host)} exact')
+for k in sorted(host):
+ assert not (P(f'patch{prior}/ca')/k).exists()
+ s=s.replace("bridge='",f"paths.remove('{k}')\nfor n,pins in (({prior},old),({n},new)):\n assert hashlib.sha256((P('batch'+str(n))/'{k}').read_bytes()).hexdigest()==pins['{k}'] and not (P('patch'+str(n))/'ca'/'{k}').exists()\nbridge='")
+if 'image/guest/assurance.go' in changes:
+ s=s.replace("bridge='", "paths.remove('image/guest/assurance.go')\nbridge='").replace("|{'/usr/share/p0/ca-client.id'", "|{'/usr/libexec/p0/assurance','/usr/share/p0/ca-client.id'")
+if n>=50:
+ s=s.replace('import hashlib,json',"import hashlib,json,sys\nsys.path.insert(0,str(P('reuse').resolve()))\nimport public_store").replace("(a/'prior'/k[1:]).read_bytes()",f"(public_store.path({n},'before') if k=='/usr/share/p0/ca-client.oci' else a/'prior'/k[1:]).read_bytes()").replace('else stage/P(k).name',"else public_store.client(stage) if k=='/usr/share/p0/ca-client.oci' else stage/P(k).name")
+ assert s.count('public_store.')==2
+(root/'audit').open('x').write(s)
+with (root/'stage.log').open('xb') as out:
+ sp.run(['bash',f'stage{n}'],stdout=out,stderr=sp.STDOUT,check=True)
+ sp.run(['python3','-IB','book/reconstruct.py',label,str(n)],stdout=out,check=True)
+(root/'prepare.rc').open('x').write('0\n')
+with (root/'audit.log').open('xb') as out:sp.run(['bash',root/'audit'],stdout=out,stderr=sp.STDOUT,check=True)

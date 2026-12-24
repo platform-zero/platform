@@ -25,6 +25,6 @@ printf '%s\n' 'aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee' > "$s/site-id"; chmod 0400 
 rm "$s/site-id" "$s/.site-id.sha256"; touch "$s/volumes/postgres/PG_VERSION"; refuse site_identity_status "$s"
 rm "$s/volumes/postgres/PG_VERSION"; touch "$s/inputs/native.key"; refuse site_identity_status "$s"
 rm "$s/inputs/native.key"; ln -s /nonexistent "$s/site-id"; refuse site_identity_status "$s"; rm "$s/site-id"
-for marker in oci-canonical site-render pki initializers site-vapid; do mkdir "$s/$marker"; refuse site_identity_status "$s"; rmdir "$s/$marker"; done
+for marker in oci-canonical site-render pki initializers site-vapid ca-claims ca-history.jsonl ca-history.jsonl.pending .ca-timer-cut .ca-timer-cut.pending; do mkdir "$s/$marker"; refuse site_identity_status "$s"; rmdir "$s/$marker"; done
 [[ ! -e $s/.site-id.sha256 && ! -e $s/site-id ]]
 echo 'PASS: original UUID, exact restore, protected legacy UUID, changed/lost file or claim, prior custody/volume/store and symlink refusal.'

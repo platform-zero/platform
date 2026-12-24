@@ -7,11 +7,44 @@ import unittest
 from pathlib import Path
 
 from actions import suites
-from catalog import JOURNEYS, case_roster, required_cases
+from catalog import HERE as CORE, JOURNEYS, case_roster, required_cases
 from shared_vm import diagnostics, observer, observer_credentials
 
 
 class CaseRosters(unittest.TestCase):
+    def test_erp_handoff_binds_the_selected_issuer(self):
+        import hashlib
+        import sys
+        import uuid
+        script=(CORE/'guest.sh').read_text().split('"$native_address" "$dir" "$suite" "$variant" <<\'PY\'\n')[1].split('\nPY\n')[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            site=Path(tmp)
+            root=site/'volumes/erp-sites'
+            links=site/'volumes/erp-config/p0-desk-links.json'
+            domain=site/'domain.json'
+            for directory in (root,links.parent,site/'inputs'):
+                directory.mkdir(parents=True)
+            script=script.replace("Path('/usr/share/p0/domain.json')",f'Path({str(domain)!r})')
+            actors=['labowner','deskwriter','deskvisitor']
+            users=[dict(username=name,id=str(uuid.uuid4())) for name in actors]
+            (site/'inputs/identity-realm.json').write_text(json.dumps(dict(users=users)))
+            receipt=json.dumps(dict(ownerUser='labowner',ownerEmail='labowner@p0.home.arpa')).encode()
+            (root/'.erp-native-site-install-receipt.json').write_bytes(receipt)
+            (root/'.erp-maria-cutover-result.json').write_text(json.dumps(dict(nativeSourceReceiptSha256=hashlib.sha256(receipt).hexdigest())))
+            private='https://auth.p0.home.arpa/realms/p0v3'
+            public='https://auth.datamancy.net/realms/p0v3'
+            for deployed in (private,public):
+                if deployed==public:
+                    domain.write_text(json.dumps(dict(profile='datamancy-sso-v1',issuer=public)))
+                for issuer in (private,public):
+                    evidence=site/'erp-owner-name'
+                    evidence.unlink(missing_ok=True)
+                    links.write_text(json.dumps(dict(issuer=issuer,users={u['id']:dict(name=u['username']+'@p0.home.arpa',creation='installed') for u in users})))
+                    result=subprocess.run([sys.executable,'-IB','-',root,'labowner','labowner@p0.invalid','labowner@p0.home.arpa',site,'erpnext-sso','desk-customer-writer'],input=script,text=True,capture_output=True,timeout=5)
+                    self.assertEqual(result.returncode==0,deployed==issuer,result.stderr)
+                    self.assertEqual(evidence.exists(),deployed==issuer)
+                    if evidence.exists(): self.assertEqual(evidence.read_text(),'deskwriter@p0.home.arpa\n')
+
     def test_matrix_casts_are_disjoint_and_non_owner(self):
         actors=json.loads((JOURNEYS/'element/case-actors.json').read_text())
         cases=[(p,c) for p in ('element','livekit') for c in ('web','stock-android')]
@@ -62,8 +95,14 @@ class CaseRosters(unittest.TestCase):
             credentials,imports=observer_credentials(plan,True,True)
             self.assertEqual(len(imports),5)
             self.assertIn('p0-sogo-drafts', imports)
+            draft=Path(__file__).resolve().parents[1]/'journeys/sogo/draft_inventory.py'
+            self.assertEqual(gzip.decompress(credentials['p0-sogo-drafts']),draft.read_bytes())
             self.assertTrue({'p0-qbt-bridge','p0-qbt-native-guest'}<=set(imports))
             self.assertNotIn('p0-sogo-drafts', observer_credentials({},False,False)[0])
+            direct,keys=observer_credentials({('mailserver','web'):'localmail-direct'},False,False)
+            self.assertIn('p0-mail-envelope-test',keys)
+            self.assertEqual(direct['p0-mail-envelope-test'],credentials['p0-mail-envelope-test'])
+            self.assertNotIn('p0-native-delivery',direct)
             encoded=diagnostics('full-sso',path,86400,independent=True,observer_uart=True,
                                 public_credentials=credentials,import_credentials=imports)
             values={item.partition(':')[2].partition('=')[0]:base64.b64decode(item.split('=',3)[-1],validate=True)

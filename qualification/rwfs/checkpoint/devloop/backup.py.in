@@ -1,0 +1,56 @@
+"""Explicit one-boot Kopia arming, fresh private development site only."""
+from pathlib import Path
+import hashlib
+common=Path(__file__).with_name('databases.py').read_bytes()
+if hashlib.sha256(common).hexdigest()!='5e978597bc7ff9049891c5e1a9ab4d2a49f9d26bfa5a6e9ae10d62c293c2c088':raise PermissionError()
+# Same locked fresh disk provisioning and separate custody; no database operations.
+prefix=common.decode().split("keys=['provider.postgres'")[0].replace('--isolated-database-cut-once=','--arm-synthetic-backup-once=')
+exec(compile(prefix,'provision','exec'))
+probe=(R/'warm97/observe').read_text();probe=probe[probe.index('def unused(names):'):probe.index('def run():')].replace("name=='chatalice'","name=='backupoperator'")
+assert 'backupoperator' in probe and 'allroles(rid)' in probe
+pre='''
+        python3 -IB - <<'CHECK'
+from pathlib import Path
+import subprocess as sp,sys,os,json
+from uuid import UUID
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import fresh,ca_custody as c,kopia_case as backup
+'''+probe+'''
+assert Path('/run/p0-ca-first-boot').read_bytes()==(c.SITE/'site-id').read_bytes()
+assert (Path(os.environ['CREDENTIALS_DIRECTORY'])/'p0-ca-disruptive').read_bytes()==b'kopia.verify-repository:synthetic-once'
+assert not os.path.lexists(backup.ARM.parent) and not os.path.lexists(backup.AUDIT)
+assert not any((c.SITE/'volumes/kopia-repository').iterdir())
+assert len(unused(backup.CAST.values()))==2
+CHECK
+'''
+source=Path('image/tests/assurance-observer.sh').read_text();needle='            systemctl stop p0-ca.timer\n            trap '
+assert source.count(needle)==1
+script=d/'observe.sh';script.open('x').write(source.replace(needle,pre+needle));check('bash','-n',script)
+compile(pre.split("<<'CHECK'\n")[1].split('\nCHECK')[0],'preflight','exec')
+public={'p0-commission-v1':(W/'policy').read_bytes(),'p0-ca-disposable':b'fresh-v1','p0-ca-journey':b'returning-backup','p0-ca-mode':b'sso','p0-ca-disruptive':b'kopia.verify-repository:synthetic-once','p0-rtc-lan-v1':b'v1 02:00:00:52:54:02 172.31.251.2/30\n'}
+seen=[]
+def project(line):
+ if re.fullmatch(r'\[ *[0-9]+\.[0-9]+\] p0-cold-observer\[[0-9]+\]: Canonical observer failed at line [0-9]{1,4}',line):
+  print('observer line',line.split()[-1]);return 'P0_CA_VERIFIED failed'
+ if line.endswith(': RWCHECK permissions ok'):seen.append('permissions')
+ value=launcher['project'](line)
+ if value=='P0_CA_VERIFIED passed':seen.append('manual')
+ return value
+host,peer=socket.socketpair();rc=1
+try:
+ with host,peer:
+  mem=Controller(8,d/'backup.mem',W/(name+'.sock'),host,lambda:None)
+  proof=boot(W,BASE,site,name,'P0_CA_VERIFIED ','services',observer=script,observer_args=('journey',),memory_mib=None,cpus=6,elastic=(mem,peer,guest_args),boot_seconds=4250,observer_seconds=4100,shutdown_seconds=300,independent=True,serial_project=project,import_credentials=tuple(public),public_credentials=public,os_phase='restart')
+ assert proof=='P0_CA_VERIFIED passed' and seen==['permissions','manual']
+ fsck(site);assert site_disk_uuid(site)==uuid
+ files={line.split('/')[5] for line in check('debugfs','-R','ls -p /ca-claims',site).decode().splitlines() if line.startswith('/')}-{'','.','..'}
+ assert files=={'kopia.verify-repository.actors','kopia.verify-repository.reads'}
+ print('boot-bound manual verification and shutdown verified');rc=0
+finally:
+ (d/'rc').open('x').write(str(rc)+'\n');(d/'diagnostics.json').open('x').write(json.dumps({'backup':seen}))
+ assert file_identity(SITE)==primary and file_identity(baseline)==identity and sp.run(['lsof','-t','--',DISK,BASE,site],capture_output=True).returncode==1
+ verification=(R/'devstop.py').read_text().split('import public_store\n',1)[1].split("(d/'site.json')",1)[0]
+ import public_store,contextlib
+ with (d/'stopped.log').open('x') as out,contextlib.redirect_stdout(out):exec(compile(verification,'stopped','exec'),dict(globals(),batch=gen))
+ (d/'stopped.rc').open('x').write('0\n');print('stopped overlay verified')
+assert rc==0;(d/'complete').open('x').write('manual kopia verified\n')

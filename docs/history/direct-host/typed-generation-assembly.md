@@ -11,7 +11,7 @@ platform release generation-prepare INVENTORY_JSON PRIVATE_ASSEMBLY_REQUEST_JSON
 
 Planning reads exact inventory bytes and validates their requested SHA-256. It does not generate credentials, invoke Podman, create controller directories or initialize applications. Preparation generates fresh protected synthetic inputs through the registered Kotlin factories, seals the resulting generation, and returns its ID and bundle digest. Existing generation stage/audit/isolation commands then consume that digest.
 
-A request has `schemaVersion:1`, a fresh `q-<12 hex>` ID, candidate-descriptor and inventory SHA-256 values, typed `selections` (`recipe`, optional recipe-name `dependencies`), and capacity policy. It uses the existing private-only purpose and memory/disk floors. The engineering harness automatically creates these inputs; no operator-authored credentials or human approval gate is added.
+A request has `schemaVersion:1`, a fresh `q-<12 hex>` ID, candidate-descriptor and inventory SHA-256 values, typed `selections` (`recipe`, optional recipe-name `dependencies`), and capacity policy. It uses the existing private-only purpose and disk checks. The engineering harness automatically creates these inputs; no operator-authored credentials or human approval gate is added.
 
 ## What is enforced
 

@@ -20,7 +20,7 @@ For a separate, disposable **`datamancy.net` SSO build**, see [domain deployment
 
 ## Build
 
-Run from the product checkout with Java 21, Gradle wrapper dependencies, `skopeo`, and the Debian QCOW2 assembly tools (`fakeroot`, `mksquashfs`, GRUB EFI tools, `sfdisk`, `mkfs.fat`, `mtools`, `qemu-img`). Supply the Debian base tar and local `caddy.oci` and `valkey.oci` archives. The [December 11 lock](../release/upstream-refresh-2026-12-11.json) is the canonical Debian upstream baseline; the compiler reads actual image identifiers from the supplied archives. It does not use the host Podman store. To prepare a base separately in a root-capable Debian build environment, use `image/build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT NEW_BASE_TAR`.
+Run from the product checkout with Java 21, Gradle wrapper dependencies, `skopeo`, and the Debian QCOW2 assembly tools (`fakeroot`, `e2fsprogs`, GRUB EFI tools, `sfdisk`, `mkfs.fat`, `mtools`, `qemu-img`). Supply the Debian base tar and local `caddy.oci` and `valkey.oci` archives. The [December 11 lock](../release/upstream-refresh-2026-12-11.json) is the canonical Debian upstream baseline; the compiler reads actual image identifiers from the supplied archives. It does not use the host Podman store. To prepare a base separately in a root-capable Debian build environment, use `image/build-debian13-base.sh DEBIAN_SNAPSHOT SECURITY_SNAPSHOT NEW_BASE_TAR`.
 
 ```sh
 umask 077
@@ -44,18 +44,54 @@ The VM metrics stack is **node-exporter → Prometheus → Grafana** ([dashboard
 
 An optional `--prometheus-history` check on a new `--reboot --cold-restore` run projects one [Prometheus historical-samples assertion](tests/qualify-observability.md): compare a naturally scraped sample's value and raw timestamp at the original time across all three boots. This is a read-only partial check, not a Prometheus workflow pass. It does not apply retrospectively to a run that did not capture the sample.
 
+### Disposable build disks: keep three per appliance
+
+Use **one shared private scratch directory** across test suites. Enroll it once as the account that builds the images:
+
+```sh
+pool=/path/to/private-build-scratch
+mkdir -m 700 "$pool"
+python3 -IB image/disposable_disks.py "$pool" init
+```
+
+When run as a normal user, `image/build-debian13.sh` and `workplace/build-vm.sh` automatically register new `*.qcow2` outputs directly in that directory after successful publication. Use fresh, simple filenames. Each build keeps the last three unheld Services and last three unheld Workplace templates by registration order. There is no time-based job, per-application allowance or recursive deletion. Unregistered files, release directories, operator/domain builds, site disks, backups, receipts and logs are not rotated. Existing templates are not enrolled merely by `init`.
+
+For queued runs, set `P0_HOLD_DISK=1` **on the build**, or `hold` an already registered template before scheduling. Release only after all consumers have finished. Holds are additional to the three retained templates. Never make a retained overlay or other durable dependency on an unheld scratch image. Copy release inputs to separate storage first. Do not use this directory for installations.
+
+```sh
+python3 -IB image/disposable_disks.py "$pool" hold example.qcow2
+python3 -IB image/disposable_disks.py "$pool" plan     # preview, no deletion
+python3 -IB image/disposable_disks.py "$pool" release example.qcow2  # rotates immediately
+python3 -IB image/disposable_disks.py "$pool" prune    # retry after a busy disk closes
+```
+
+The private `.p0-disposable` inventory is locked during changes. Rotation refuses changed file identity, hard links and symlinks, and requires an exclusive Linux file lease before unlinking. Leave uncertain inventory entries alone for review. Normal release builds outside the enrolled directory do not use this policy.
+
 ### Cold publication and reproducibility
 
-The builders publish new roots only, never replace an existing image. The large-image path also needs `debugfs` and `e2fsck` from e2fsprogs. `mke2fs -d` copies source inode change times despite `touch -d` and `E2FSPROGS_FAKE_TIME`. [boot-media.sh](boot-media.sh) normalizes only the seven fixed boot-media paths in a newly created image and checks their timestamps and filesystem. Run `bash image/tests/test-boot-media.sh` for the small regression. This never operates on a site disk. Pin the tar, OCI archives, source, toolchain and epoch separately; matching boot media does not establish upstream source reproducibility.
+The builders publish new roots only, never replace an existing image. The UEFI disk has a FAT ESP and a journaled ext4 `P0ROOT`, not a live filesystem. `mke2fs -d` copies source inode change times despite `touch -d` and `E2FSPROGS_FAKE_TIME`. [boot-media.sh](boot-media.sh) normalizes inode times on the newly constructed root and checks the filesystem. Run `bash image/tests/test-boot-media.sh` for the small regression. This never operates on a site disk. Pin the tar, OCI archives, source, toolchain and epoch separately; matching boot media does not establish upstream source reproducibility.
 
 On a returning Services site, a missing declared volume root is not an invitation to create an empty database. Preparation now refuses missing or symlinked storage roots. A selection adding volumes needs an explicit offline migration. For **disposable** matched-disk failure and rollback tests, see [cold integrity rehearsal](../qualification/integrity/README.md).
 
 ## Run and verify
 
-Boot the UEFI QCOW2 read-only with OVMF and a separate writable, partitionless ext4 raw disk labelled `P0SITE`. Use a **fresh** disposable disk for this pair, not a previous ABI slice or a production site's disk. No migration from old ABI storage is claimed. Keep the OCI cache, graph-declared volumes and site inputs on the site disk. On first boot the guest provisions private service inputs, including distinct random Valkey health and application credentials. No secrets are part of the root release or compiled bundle. This pair has no published port, credential in QEMU arguments, or public ingress. The HTTP request in the smoke test is made inside Caddy's container.
+Keep the SHA-256-pinned release template offline. Make one private **writable** OS disk per installation (`umask 077; qemu-img convert -f qcow2 -O qcow2 "$template" "$new_os"`, with a new path). Boot that disk with OVMF and a separate writable, partitionless ext4 raw disk labelled `P0SITE`. Keep both across ordinary reboots; do not share installed OS disks or treat their changed bytes as release artifacts. Use a **fresh** disposable disk for this pair, not a previous ABI slice or a production site's disk. No migration from old ABI storage is claimed. Keep the OCI cache, graph-declared volumes and site inputs on the site disk. On first boot the guest provisions private service inputs, including distinct random Valkey health and application credentials. No secrets are part of the root release or compiled bundle. This pair has no published port, credential in QEMU arguments, or public ingress. The HTTP request in the smoke test is made inside Caddy's container.
 
 ```sh
 python3 image/test-canonical-pair-ovmf.py "$out/release/p0-debian13.qcow2" "$out/vm-proof"
 ```
 
-The diagnostic provides fresh firmware variables, a blank site, no NIC, and an in-guest observer. It checks Caddy HTTP, authenticated Valkey operations and anonymous denial, persistence across reboot and [encrypted cold recovery](cold-recovery.md). `image/test-uefi-qcow2.sh "$out/release/bundle"` is a separate offline layout/reproducibility check using a synthetic Debian base. These tests concern this pair, not full-service qualification. To change release content, build a replacement root; there is no legacy slice inbox or sequence-update CLI.
+The diagnostic provides fresh firmware variables, a blank site, no NIC, and an in-guest observer. It checks Caddy HTTP, authenticated Valkey operations and anonymous denial, persistence across reboot and [encrypted cold recovery](cold-recovery.md). `image/test-uefi-qcow2.sh "$out/release/bundle"` is a separate offline layout/reproducibility check using a synthetic Debian base. These tests concern this pair, not full-service qualification. For a targeted OS update, stage authenticated Debian packages offline, review their dependencies and install just the required versions. Record the original release digest and package versions separately from the installed disk. Use the same disk for development iterations; promote changes into the versioned build before fresh qualification. A replacement OS loses unpromoted local changes. A state backup alone cannot reconstruct them. Never edit the OCI cache to change a pinned application. Review the selected graph and state compatibility before changing application versions.
+
+For one independently reviewed, ABI-compatible, private Services container with a single matching archive and Quadlet, use a stopped installation, a verified recovery cut and an isolated maintenance environment. Mount **only** its installed ext4 `P0ROOT` at a new empty directory with `rw,nodev,nosuid,noexec`. Do not mount a running disk or a site disk. Verify the supplied archive and release provenance independently, then run:
+
+```sh
+python3 -IB image/update-component.py "$mount" "$name" "$absolute_oci" \
+  --previous "$old_config_id" --replacement "$new_config_id" --pin "$archive_sha256"
+```
+
+The tool requires `skopeo`, never runs the image, and changes only the named archive, its exact Quadlet `Image=` and the corresponding `images.tsv` row. Keep the printed pins with the release and retain the exact archive for reapplication on replacement. Unmount cleanly. On interruption, a `.updating-component` marker prevents site preparation; inspect offline, do not automatically reapply or clear it. Shared images, changes to configuration or persistent schemas, and separately admitted operator releases are outside this tool. Reboot and verify the selected service and its consumers. This does not stop anything automatically or qualify an updated release.
+
+`python3 -IB image/test-writable-ovmf.py services "$template" "$sha256" "$scratch"` exercises a real offline package upgrade, reboot and replacement with a disposable blank data disk. Use `workplace` for the sibling template. This checks disk boundaries, not commissioned application recovery.
+
+For the private compatibility rehearsal, use `python3 -IB image/test-assurance-ovmf.py "$fixture" "$scratch" --sha256 "$fixture_sha256" --reboot --disruptive --component "$caddy_2_11_9_oci"`. This requires the dedicated Prometheus SSO test template with the historical Caddy 2.11.7 pin and a trusted Debian `skopeo` on the maintenance host. The helper boots without the original site, attaches just the stopped writable OS, and applies the reviewed 2.11.9 replacement. The returning boot must show the new running image and version, original site, unchanged prior history, and fresh CA probes. This never targets an existing installation or a real domain and does not exercise a Caddy reload.

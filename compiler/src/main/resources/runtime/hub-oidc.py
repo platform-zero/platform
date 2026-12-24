@@ -130,7 +130,7 @@ def log_request(handler):
 SEPARATE_NOTEBOOK = False
 
 
-def configure_oidc(c, settings):
+def configure_oidc(c, settings, spawner):
     binding=settings['hubOidc']; people=binding['subjects']
     if set(binding)=={'secret','subjects','profile'} and binding['profile']=='operator-one-notebook-v1' and SEPARATE_NOTEBOOK:
         approved={'p0-notebook-owner'}
@@ -150,7 +150,7 @@ def configure_oidc(c, settings):
            not all(isinstance(v,str) and re.fullmatch('[a-f0-9]{64}',v) for v in entry.values())
            for entry in settings['servers'].values()):
         raise ValueError('invalid commissioned Hub worker binding')
-    FixedContainerSpawner.worker_hosts=worker_hosts
+    spawner.worker_hosts=worker_hosts
     HubOidcAuthenticator.subjects={s:n for n,s in people.items()}
     HubOidcAuthenticator.client_secret=binding['secret']
     c.JupyterHub.authenticator_class=HubOidcAuthenticator

@@ -15,6 +15,12 @@ python3 -IB qualification/journey_core/plan.py integrated-sso --reads
 
 `small-direct` and `small-sso` use the scoped app launchers. `integrated-sso` uses private forwards. `integrated-domain` uses the authorized same-link route for public names; operator services and RTC media stay private. The NIC-free terminal case runs last. `sites.json` supplies approved suffixes to the shared JS and Python endpoint adapters. A different name does not change a server's configured issuer, certificate or callback: use a matching fixture. Substitute sites cannot select release or live routes.
 
+The shared guest handoff lives in `journey_core/guest.sh`. Browser clients share one pinned Playwright dependency; install it from the repository root with `npm ci --prefix qualification --ignore-scripts --no-audit --no-fund`. The VM build uses the same lock offline, not the checkout's `node_modules`.
+
+## Services-local execution
+
+See [Continuous Assurance](../../docs/continuous-assurance.md) for `fresh.py`, installed-service admission and independent observation. `integrated` uses the ordered Services case manifest. The separate [Workplace groups](../../workplace/README.md#native-worklane-integration) use `lane_group.py` and the shared native drivers on one disposable pair. `workplace.private` cannot use a search connector; `workplace.integrated` must use an explicitly authorized one. No driver may convert an unobserved case into a pass.
+
 ## One disposable install, no release receipt
 
 Use the [full-stack prerequisites](../full_stack/README.md), a fresh private SSD scratch directory and a frozen runner. Example for the reviewed read-only managed-leaf image in isolation:
@@ -33,4 +39,4 @@ Keep `--targeted-diagnostic`. For a focused rerun replace only `--all-cases` wit
 
 ## Session checks
 
-The [restricted read worker](../journey_poc/README.md) prepares a disposable resource once, then reopens only its issued state, twice. Only DoneTick assignment and private Prometheus history have this contract. A reusable app readback does not make a whole journey repeat-safe. Keycloak's separate `return-after-idle` diagnostic requires the original realm session, natural expiry, password and OTP, and the same subject without another enrollment. It is not the consumer SSO case. `live-repeat` is plan-only; no live executor exists.
+The [restricted read worker](repeat.md) prepares a disposable resource once, then reopens only its issued state, twice. Only DoneTick assignment and private Prometheus history have this contract. A reusable app readback does not make a whole journey repeat-safe. Keycloak's separate `return-after-idle` diagnostic requires the original realm session, natural expiry, password and OTP, and the same subject without another enrollment. It is not the consumer SSO case. `live-repeat` is plan-only; no live executor exists.

@@ -39,7 +39,7 @@ The canonical **network-only** smoke was exercised on 27 November 2026 with seal
 
 ## Capacity
 
-Memory reservation is the sum of each member's daemon limits plus its largest serial initializer limit. Admission preserves at least **16 GiB currently available memory** and **10 GiB free disk**, in addition to candidate reservations. Disk requests must reserve at least 1 GiB per declared volume. Active/inconclusive generation reservations are included; arithmetic is overflow-checked. Declared policy can increase these floors, not lower them.
+Admission preserves **10 GiB free disk**, in addition to candidate reservations. Disk requests must reserve at least 1 GiB per declared volume. Active/inconclusive generation reservations are included; arithmetic is overflow-checked. Declared policy can increase disk headroom, not lower it.
 
 A previous successful isolation result alone cannot release a reservation: its linked history, exact member set, actual fences and current non-running states are rechecked against the sealed definitions. Stale or corrupt isolation evidence blocks admission. Retained stopped volumes still consume space reported by the filesystem.
 

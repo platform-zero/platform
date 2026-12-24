@@ -1,0 +1,16 @@
+set -eu -o pipefail
+source @TOOLCHAIN_ENV@
+a=@CA_WORK@
+cd "$a/batch33"
+mkdir "$a/patch33"
+p=$a/patch33
+trap 'exit 143' TERM
+trap 'echo $? >"$p/stage.rc"' EXIT
+CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off "$CHECK_GO" build -trimpath -o "$p/assurance" image/guest/assurance.go
+python3 -IB image/pack-ca.py "$p/ca"
+npm --prefix "$p/ca/qualification" ci --offline --ignore-scripts --no-audit --no-fund
+find "$p/ca" -type d -exec chmod 00755 {} +
+find "$p/ca" -type f -exec chmod u=rwX,go=rX {} +
+python3 -IB image/pack-ca.py --verify "$p/ca"
+python3 -IB image/ca-client.py "$w/base2/client.tar" c8d44858e4f5c6cf8099e233bf6a1cdf00530a557fbbf0d1d58e95b62676082f "$p/ca" "$p/ca-client.oci" >"$p/ca-client.id"
+sha256sum "$p"/{ca-client.oci,ca-client.id,assurance,ca/runner.sha256} >"$p/staged.pin"

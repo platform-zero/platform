@@ -103,4 +103,4 @@ def configure(c, settings):
 
 
 if 'get_config' in globals():
-    configure(get_config(), json.loads(Path('/run/secrets/hub-settings.json').read_text()))
+    configure(globals()['get_config'](), json.loads(Path('/run/secrets/hub-settings.json').read_text()))

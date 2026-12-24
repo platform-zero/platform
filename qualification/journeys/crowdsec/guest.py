@@ -1,4 +1,4 @@
-"""Runs inside a disposable Debian VM; no network traffic to either fixture IP."""
+"""Run in Services on a synthetic-only guard; no traffic to either fixture IP."""
 import http.client
 import ipaddress
 import json
@@ -6,6 +6,7 @@ import re
 import socket
 import ssl
 import subprocess
+import sys
 import time
 
 GUARD='p0v3-vm-guard'
@@ -56,9 +57,18 @@ def run():
     cs('decisions','delete','--id',str(b));assert not listed(IP2) and not listed(IP1)
     print(f'P0-DECISION passed {a} {b} {status}',flush=True)
 
-stage='initial'
-try:
-    run()
-except (AssertionError, ValueError, OSError, RuntimeError, subprocess.SubprocessError):
-    print('P0-DECISION rejected '+stage,flush=True)
-    raise SystemExit(1)
+if __name__=='__main__':
+    # A commissioned assessment pins all native operations to the exact
+    # container admitted before the write. The scoped fixture uses its name.
+    if not __debug__:
+        raise SystemExit(2)
+    if len(sys.argv)>1:
+        if len(sys.argv)!=3 or sys.argv[1]!='--pinned' or not re.fullmatch('[0-9a-f]{64}',sys.argv[2]):
+            raise SystemExit(2)
+        GUARD=sys.argv[2]
+    stage='initial'
+    try:
+        run()
+    except (AssertionError, ValueError, OSError, RuntimeError, subprocess.SubprocessError):
+        print('P0-DECISION rejected '+stage,flush=True)
+        raise SystemExit(1)

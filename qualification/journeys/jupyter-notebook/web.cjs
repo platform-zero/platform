@@ -1,46 +1,157 @@
 'use strict';
-const assert = require('node:assert/strict');
-const {randomInt,randomBytes} = require('node:crypto');
-const {launch} = require('../../journey_core/browser.cjs');
-const {origin,home,start,stop,denySpawn,roles} = require('../jupyterhub/web.cjs');
-let stage = 'launch';
+const assert=require('node:assert/strict');
+const {randomBytes,randomInt}=require('node:crypto');
+const {launch}=require('../../journey_core/browser.cjs');
+const {origin,home,start,stop,denySpawn,roles}=require('../jupyterhub/web.cjs');
+const {saving,rendered,reopen}=require('./readback.cjs');
+const failureExit=require('../../full_stack/failure-step.cjs');
 
-async function run(){
-  const browser = await launch(origin);
-  const nonce=randomBytes(5).toString('hex'), a=randomInt(17,94), b=randomInt(17,94);
-  const source=`print("field-${nonce}:", ${a} * ${b})`, expected=`field-${nonce}: ${a*b}`;
-  const worker=roles['member-a'];
-  const name=`field-${nonce}.ipynb`;
-  try {
-    stage='login and start'; const p=await home(browser,'member-a');await start(p,worker);
-    const network=[]; p.on('response',r=>{const kind=/\/api\/(kernelspecs|kernels|sessions|contents)(?:\/|$)/.exec(new URL(r.url()).pathname)?.[1];if(kind)network.push([kind,r.request().method(),r.status()]);});
-    const ws={open:0,recv:0,closed:0,error:0,info:0,execute:0,stream:0}; p.on('websocket',s=>{if(!new URL(s.url()).pathname.endsWith('/channels'))return;ws.open++;s.on('framereceived',({payload})=>{ws.recv++;for(const [type,key] of [['kernel_info_reply','info'],['execute_reply','execute'],['stream','stream']])if(payload.includes(type))ws[key]++;});s.on('close',()=>ws.closed++);s.on('socketerror',()=>ws.error++);});
-    stage='create notebook';const launcher=p.locator('.jp-LauncherCard[data-category="Notebook"]').filter({hasText:/Python/i});
-    await launcher.first().click();
-    const cell=p.locator('.jp-Notebook .jp-CodeCell').first();
-    stage='await kernel';try {await p.waitForFunction(()=>/\bIdle\b/.test(document.body.innerText) || [...document.querySelectorAll('[title],[aria-label]')].some(e=>/\bIdle\b/.test([e.title,e.getAttribute('aria-label')].join(' '))),null,{timeout:75000});}catch(e){console.error('Kernel readiness',JSON.stringify({ws,known:await p.evaluate(()=>[...new Set((document.body.innerText+' '+[...document.querySelectorAll('[title]')].map(e=>e.title).join(' ')).match(/kernel (?:starting|idle|busy|disconnected|restarting|unknown|dead)|no kernel|kernel status: \w+|Python 3 \(ipykernel\)|select kernel|\bIdle\b/ig)||[])] )}));throw e;}
-    const edit=cell.locator('.cm-content');await edit.click();await p.keyboard.insertText(source);assert.equal(await edit.innerText(),source);
-    stage='execute'; await edit.press('Shift+Enter');
-    const output=cell.locator('.jp-OutputArea-output pre'); try{await output.filter({hasText:expected}).first().waitFor({timeout:60000});}catch(e){console.error('Execution diagnostic',JSON.stringify({network:network.slice(-12),ws,cells:await p.locator('.jp-CodeCell').count(),sourceTyped:(await edit.innerText()).includes(source),outputNodes:await cell.locator('.jp-OutputArea-output').count(),dialogs:await p.locator('[role=dialog]:visible').count()}));throw e;}
-    assert.equal((await output.innerText()).trim(),expected);
-    stage='name and save';
-    await p.keyboard.press('Control+s');
-    const dialog=p.locator('.jp-Dialog:visible');await dialog.waitFor();
-    const input=dialog.getByRole('textbox');await input.fill(name);await input.press('Enter');
-    stage='saved name';await dialog.waitFor({state:'hidden'});
-    try {await p.locator('.jp-DirListing-itemText').filter({hasText:name}).waitFor();}
-    catch(e){console.error('Save readback',JSON.stringify({contents:network.filter(n=>n[0]==='contents').slice(-8),notebooks:await p.locator('.jp-DirListing-itemText').allTextContents().then(t=>t.filter(x=>/^(Untitled\d*|field-[a-f0-9]{10})(\.ipynb){1,2}$/.test(x)))}));throw e;}
-    const {fresh,savedCell}=await require('./readback.cjs').reopen(p,{worker,name,source,expected},s=>{stage=s;});
-    let denial;
-    if(['direct','sso'].includes(process.env.PW_HUB_MODE)){
-      stage='unallocated login';const denied=await home(browser,'outsider');
-      stage='unallocated worker denial';denial=await denySpawn(denied);
-      stage='close unallocated browser';await denied.context().close();
-    }
-    // Use the same login in a Hub tab; an editor's unload dialog must not
-    // intercept the stop after the independent saved-output readback.
-    stage='clean stop';await stop(await fresh.context().newPage());
-    console.log(JSON.stringify({journey:'notebook-saved-execution',mode:process.env.PW_HUB_MODE,worker,file:name,output:expected,executionCount:savedCell.execution_count,unallocated:denial}));
-  } finally {await browser.close();}
+function example(nonce=randomBytes(6).toString('hex')){
+  assert.match(nonce,/^[a-f0-9]{12}$/);
+  const label='field-'+nonce;
+  const a=randomInt(10,100),b=randomInt(10,100);
+  return {name:label+'.ipynb',source:`print("${label}:", ${a} * ${b})`,expected:`${label}: ${a*b}`};
 }
-run().catch(e=>{console.error('Notebook failed:',stage,e.name,String(e.stack).match(/(?:web|gateway|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('jupyter-notebook',stage);});
+// Only inspect messages on the assigned worker's kernel channel. The stock
+// v1 binary wire format has little-endian uint64 offsets for the channel,
+// header, parent header, metadata, content and any trailing buffers.
+function message(payload){
+  if(typeof payload==='string')return JSON.parse(payload);
+  assert(Buffer.isBuffer(payload));
+  const offset=i=>Number(payload.readBigUInt64LE(i*8)),count=offset(0);
+  assert(count>=6&&count<=payload.length/8-1&&offset(1)===(count+1)*8&&offset(count)===payload.length);
+  const part=i=>{
+    const begin=offset(i),end=offset(i+1);
+    assert(begin<end&&end<=payload.length);
+    return payload.toString('utf8',begin,end);
+  };
+  return {channel:part(1),header:JSON.parse(part(2)),parent_header:JSON.parse(part(3)),content:JSON.parse(part(5))};
+}
+// JupyterLab initializes its execution indicator to idle even before the
+// kernel answers. Observe the stock client's channel, never send an RPC.
+function watchKernel(page,worker,source){
+  const prefix=`/user/${worker}/api/kernels/`,edge=origin.replace(/^https:/,'wss:');
+  const requests=new Set();
+  let channel,ready=false,uncertain=false,executions=0;
+  function frame(sent){return ({payload})=>{
+    try{
+      const {channel,header,parent_header:parent,content}=message(payload);
+      if(channel!=='shell')return;
+      if(sent&&header.msg_type==='kernel_info_request'){
+        assert(typeof header.msg_id==='string'&&header.msg_id);
+        requests.add(header.msg_id);
+      }else if(!sent&&header.msg_type==='kernel_info_reply'){
+        assert(requests.delete(parent.msg_id)&&content.status==='ok'&&content.language_info.name==='python');
+        ready=true;
+      }else if(sent&&header.msg_type==='execute_request'){
+        assert(ready&&content.code===source&&!content.silent);
+        executions++;
+      }
+    }catch{uncertain=true;}
+  };}
+  function observe(socket){
+    const url=new URL(socket.url());
+    if(url.origin!==edge||!url.pathname.startsWith(prefix)||!/^[-\w]+\/channels$/.test(url.pathname.slice(prefix.length)))return;
+    if(channel){uncertain=true;return;}
+    channel=socket;
+    socket.on('close',()=>{uncertain=true;});
+    socket.on('socketerror',()=>{uncertain=true;});
+    socket.on('framereceived',frame(false));
+    socket.on('framesent',frame(true));
+  }
+  page.on('websocket',observe);
+  return {
+    async wait(){
+      const end=performance.now()+60000;
+      while(!ready&&!uncertain&&performance.now()<end)await page.waitForTimeout(100);
+      assert(ready&&!uncertain&&performance.now()<end,'missing kernel handshake');
+    },
+    check(count){assert(ready&&!uncertain&&executions===count,'unexpected kernel activity');},
+    detach(){page.off('websocket',observe);},
+  };
+}
+async function executeOnce(page,editor,kernel,source,expected,mark){
+  mark('await kernel');
+  await kernel.wait();
+  mark('kernel idle');
+  const indicator=page.locator('.jp-Notebook-ExecutionIndicator:visible');
+  await indicator.and(page.locator('[data-status="idle"]')).waitFor({timeout:60000});
+  mark('editor focus');
+  await editor.click();
+  await page.keyboard.insertText(source);
+  assert.equal(await editor.innerText(),source);
+  assert.equal(await indicator.getAttribute('data-status'),'idle');
+  assert(await editor.evaluate(node=>node.isConnected&&document.activeElement===node&&node.isContentEditable));
+  kernel.check(0);
+  mark('execute');
+  await page.keyboard.press('Control+Enter');
+  mark('execution output');
+  await rendered(page,expected);
+  mark('execution count');
+  kernel.check(1);
+}
+async function author(page,worker,{name,source,expected},mark){
+  const kernel=watchKernel(page,worker,source);
+  mark('create notebook');
+  const python=page.locator('.jp-LauncherCard[data-category="Notebook"]').filter({hasText:/Python 3/});
+  await python.click();
+  const editor=page.locator('.jp-NotebookPanel:visible .jp-Notebook .jp-CodeCell .cm-content');
+  await editor.waitFor({timeout:60000});
+  // Name the empty file before execution. The save witness can then insist
+  // on the final path, excluding any other document or autosave.
+  mark('name and save');
+  await editor.click();
+  await page.keyboard.press('Control+s');
+  const dialog=page.locator('.jp-Dialog:visible').filter({hasText:'Rename file'});
+  const input=dialog.getByRole('textbox');
+  assert.match(await input.inputValue(),/^Untitled\d*\.ipynb$/);
+  await input.fill(name);
+  mark('saved name');
+  const [checkpoint]=await Promise.all([
+    page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).origin===origin&&
+      new URL(r.url()).pathname===`/user/${worker}/api/contents/${name}/checkpoints`),
+    dialog.getByRole('button',{name:'Rename and Save',exact:true}).click(),
+  ]);
+  assert(checkpoint.ok());
+  await page.locator('.lm-TabBar-tabLabel').filter({hasText:name}).first().waitFor();
+  await executeOnce(page,editor,kernel,source,expected,mark);
+  mark('save acknowledgement');
+  await Promise.all([saving(page,origin,worker,name,source,expected),page.keyboard.press('Control+s')]);
+  kernel.check(1);
+  kernel.detach();
+}
+async function run(mark,nonce){
+  const browser=await launch(origin);
+  try{
+    const worker=roles['member-a'],file=example(nonce);
+    mark('login and start');
+    const page=await home(browser,'member-a');
+    await start(page,worker);
+    const installed=nonce!==undefined;
+    if(installed){
+      // Do not inherit a restored tab or select the first of multiple editors.
+      // Only the enrolled, private Notelab layout is reset, never the user's default.
+      assert.equal(worker,'notelab');assert.match(nonce,/^[0-9a-f]{12}$/);
+      const url=`${origin}/user/${worker}/lab/workspaces/p0-ca-author`;
+      const response=await page.goto(url+'?reset',{waitUntil:'domcontentloaded'});
+      assert(response?.ok());await page.locator('.jp-DirListing-content').waitFor({timeout:65000});
+      assert.equal(page.url().split(/[?#]/)[0],url);
+      assert.equal(await page.locator('.jp-NotebookPanel:visible').count(),0);
+    }
+    await author(page,worker,file,mark);
+    const {fresh}=await reopen(page,{worker,...file,installed},mark);
+    mark('clean stop');
+    await stop(fresh);
+    mark('unallocated login');
+    const denied=await home(browser,'outsider');
+    mark('unallocated worker denial');
+    assert.equal(await denySpawn(denied),403);
+    mark('close unallocated browser');
+    await denied.context().close();
+  }finally{await browser.close();}
+}
+module.exports={watchKernel,executeOnce,run};
+if(require.main===module){
+  let stage='launch';
+  run(s=>{stage=s;}).catch(()=>{process.exitCode=failureExit('jupyter-notebook',stage);});
+}

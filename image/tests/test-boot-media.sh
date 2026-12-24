@@ -10,11 +10,12 @@ w=$(mktemp -d); trap 'rm -rf -- "$w"' EXIT
 epoch=1780000000
 build() {
     local root=$w/$1 file
-    mkdir -p "$root/EFI/BOOT" "$root/live"
-    for file in EFI/BOOT/grub.cfg live/vmlinuz live/initrd.img live/filesystem.squashfs; do
+    mkdir -p "$root/boot/grub"
+    for file in boot/grub/grub.cfg vmlinuz initrd.img; do
         printf '%s\n' "$file" > "$root/$file"
     done
-    find "$root" -exec touch -h -d "@$epoch" {} +
+    ln -s vmlinuz "$root/link"
+    ln "$root/initrd.img" "$root/hard link"
     make_boot_ext4 "$root" "$epoch" 32M "$w/$1.raw"
 }
 build a

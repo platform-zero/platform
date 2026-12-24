@@ -17,12 +17,11 @@ sys.path[:0] = [str(ROOT/'image'), str(HERE.parent/'full_stack'), str(HERE.paren
 from disposable_vm import embed_database_probe, stop_vm
 from elastic_memory import Controller, full_policy, guest_args
 from ovmf_test import BoundedLines, FIRMWARE, diagnostics
-from virtio_mem import host_available, GIB
 
 
 def observer(text=None):
     # Use the existing temporary sibling listener, without any case handoffs.
-    src = (HERE.parent/'journeys/seafile/guest.sh').read_text()
+    src = (HERE.parent/'journey_core/guest.sh').read_text()
     start = src.index('    peer=\n',src.index('grep -Fxq link-v1'))
     body = src[start:src.index('    if [[ -c /dev/virtio-ports/net.p0.workplace-cases',start)]
     if body.count('pw-workplace-edge') != 1 or '10.77.0.1:443' not in body:
@@ -139,7 +138,6 @@ def boot(role, phase, script, peer=None, *, chat=None, image_fd=None, expected=N
             (component and (not service or peer is not None or chat is not None or script!=HERE/'component_guest.sh'
                             or not isinstance(expected,bytes) or not re.fullmatch(rb'[a-f0-9]{64}',expected)))):
         raise ValueError('component trial requires an isolated image descriptor and receipt')
-    if host_available()<18*GIB: raise RuntimeError('insufficient headroom')
     run=Path('run'); qmp=run/(role+'.qmp'); firmware=run/(role+'.fd')
     shutil.copyfile(FIRMWARE/'OVMF_VARS_4M.fd',firmware)
     with ExitStack() as stack:
@@ -155,7 +153,7 @@ def boot(role, phase, script, peer=None, *, chat=None, image_fd=None, expected=N
               '-qmp',f'unix:{qmp},server=on,wait=off',
               '-drive',f'if=pflash,format=raw,readonly=on,file={FIRMWARE}/OVMF_CODE_4M.fd',
               '-drive',f'if=pflash,format=raw,file={firmware}',
-              '-drive',f'if=none,id=root,format=qcow2,readonly=on,file={root}',
+              '-drive',f'if=none,id=root,format=qcow2,snapshot=on,file={root}',
               '-device','virtio-blk-pci,drive=root,bootindex=1',
               '-drive',f'if=virtio,format=raw,file={role}.raw','-device','virtio-rng-pci']
         if peer is None: args+=['-nic','none']

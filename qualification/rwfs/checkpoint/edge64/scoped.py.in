@@ -1,0 +1,87 @@
+from pathlib import Path
+import contextlib,os,sys,socket,resource,hashlib,ssl,re,runpy,subprocess as sp,tempfile,json,shutil
+resource.setrlimit(resource.RLIMIT_CORE,(0,0));os.umask(0o077)
+D=Path(__file__).resolve().parent;sys.path.insert(0,str(D))
+from stage import A,src,w,disk,v,guard,check,digest,safe,verify,pin
+from certificates import verified_leaf
+from leaf_link import exchange,provision
+assert not os.getenv('SSLKEYLOGFILE') and not os.geteuid()==0 and __debug__ and sys.argv[1:]==['--private-domain-reload-once']
+launcher=runpy.run_path('image/test-assurance-ovmf.py')
+from elastic_memory import Controller,guest_args
+from shared_vm import admit,DISK
+from site_recovery_test_support import fsck,site_disk_uuid,provision_recovery,recovery_store
+from plan import runner_digest
+assert runner_digest()==(A/'patch63/ca/runner.sha256').read_text().strip()
+guard();safe();check('sha256sum','-c',A/'patch1/dev.pin');check('sha256sum','-c',A/'patch63/staged.pin')
+pool=Path('@ARCHIVE_VOLUME@');assert os.path.ismount(pool) and pool.stat().st_dev!=v.W.stat().st_dev
+import scope
+parent=disk;previous=(D/'live114/stopped.sha').read_text();assert digest(parent)==previous;admit(pool,elastic=True)
+run=D/'live116';run.mkdir(mode=0o700)
+w,disk=scope.fork(run,previous)
+crl=A/'trial63/edge-review/sso/issuer-crl.der';chain=(Path.home()/'.local/state/p0-domain/config/live/p0-datamancy-sso/fullchain.pem').read_bytes()
+runpy.run_path('qualification/journeys/seafile/domain_crl.py')['checked_snapshot'](run,chain,crl,profile='sso')
+canonical=''.join(ssl.DER_cert_to_PEM_cert(ssl.PEM_cert_to_DER_cert(x)) for x in re.findall('-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',chain.decode('ascii'),re.S))
+chain_pin=hashlib.sha256(canonical.encode()).hexdigest();medium=run/'crl.raw';raw=crl.read_bytes();medium.open('xb').write(raw+b'\0'*(-len(raw)%512));medium.chmod(0o400)
+public={'p0-ca-disruptive':b'provider.caddy:reload-once','p0-commission-v1':(v.W/'policy').read_bytes()}
+script=run/'observe.sh';text=(D/'edge-only').read_text()
+for key,val in {'CRL':digest(crl),'SIZE':str(len(raw)),'BYTES':str(medium.stat().st_size),'PLAN':digest(D/'plan'),'RUNNER':digest(A/'patch63/ca/runner.sha256'),'CHAIN':chain_pin}.items():
+ assert '@'+key+'@' in text;text=text.replace('@'+key+'@',val)
+script.open('x').write(text);check('bash','-n',script)
+for part in re.findall(r"<<'PY'\n(.*?)\nPY\n",text,re.S):compile(part,'observer','exec')
+work=Path(tempfile.mkdtemp(dir=pool,prefix='edge-site-'));work.chmod(0o700);site=work/'site.raw'
+if 'system.posix_acl_default' in os.listxattr(work):os.removexattr(work,'system.posix_acl_default')
+assert work.stat().st_uid==os.getuid() and work.stat().st_mode&0o7777==0o700
+store=recovery_store(Path(tempfile.mkdtemp(dir='/var/tmp',prefix='p0-edge-custody.')),work)
+(run/'locations').open('x').write(str(work)+'\n'+str(store)+'\n')
+with site.open('xb') as f:f.truncate(DISK<<20)
+site.chmod(0o600);check('mke2fs','-q','-F','-t','ext4','-L','P0SITE','-E','root_owner=0:0,root_perms=0700,lazy_itable_init=0,lazy_journal_init=0',site);fsck(site)
+uuid=site_disk_uuid(site);provision_recovery(store,work,uuid)
+name='edge116';assert not (w/(name+'.vars.fd')).exists()
+seen=[]
+with contextlib.ExitStack() as stack:
+ host,peer=map(stack.enter_context,socket.socketpair());leaf,link=map(stack.enter_context,socket.socketpair());unused,nic=map(stack.enter_context,socket.socketpair())
+ leaf.settimeout(60)
+ def project(line):
+  m=re.fullmatch(r'\[ *[0-9]+\.[0-9]+\] p0-cold-observer\[[0-9]+\]: (CAEDGE (?:ready|authorized|passed|failure [0-9]{1,4})|CA controlled observation provider.caddy reload)',line)
+  if not m:
+   fault=re.fullmatch(r'\[ *[0-9]+\.[0-9]+\] p0-cold-observer\[[0-9]+\]: CAEDGE fault (fresh|caddy_case|domain_crl) ([0-9]{1,4})',line)
+   if fault:print('controlled fault',fault[1],fault[2]);return None
+   notice=re.fullmatch(r'\[ *[0-9]+\.[0-9]+\] p0-cold-observer\[[0-9]+\]: CAEDGE (?:stage (prepare|link|rtc)|unit ([a-z0-9-]+\.service))',line)
+   if notice:
+    unit=notice[2];print('failed service',notice[1] or (unit if unit in Path('qualification/full_stack/boot-units.list').read_text().splitlines() or unit in {p.stem+'-network.service' for p in (D/'bundle/units').glob('*.network')} or unit in {'p0-ca.service','p0-vm-metrics.service','p0-domain-link.service'} else 'unclassified'))
+    return None
+   return launcher['project'](line)
+  msg=m[1];print(msg,flush=True)
+  if msg.startswith('CAEDGE failure'):return 'DOMAIN END failed'
+  expected=['CAEDGE ready','CAEDGE authorized','CA controlled observation provider.caddy reload','CAEDGE passed']
+  assert msg==expected[len(seen)];seen.append(msg)
+  if msg=='CAEDGE ready':
+   exchange(leaf,b'DOMAIN1');cert,key,_=verified_leaf(profile='sso')
+   try:
+    assert cert==chain;provision(leaf,cert,key)
+   finally:del key,cert
+   print('isolated edge loaded',flush=True)
+  if msg=='CAEDGE passed':return 'DOMAIN END passed'
+  return msg
+ # Preserve standard filtered boot, grow-only telemetry and shutdown. Only the
+ # reviewed leaf channel, isolated unconnected peer and public CRL disk differ.
+ source=(src/'image/ovmf_test.py').read_text();anchor='    unmount = _UNMOUNT\n';assert source.count(anchor)==1
+ stamp='    if hold_prepare:\n        # Component-only smoke';assert source.count(stamp)==1
+ source=source.replace(stamp,"    values['systemd.unit-dropin.p0-site-prepare.service'] = b'[Service]\\nTimeoutStartSec=60min\\n'\n"+stamp)
+ source=source.replace(stamp,"    values['systemd.unit-dropin.p0-domain-link.service'] = b'[Service]\\nExecStartPre=/usr/libexec/p0/rtc-edge-ca\\n'\n"+stamp)
+ extra='''    need(w==work_root and root==template and disk==original and os_phase=='restart' and phase=='services' and independent and serial_project and observer==approved_script and observer_args==('edge-reload',) and elastic and not any((android_image,check_payload,edit_port,search_port,sibling,maintenance,while_running,hold_prepare,observer_uart)), 'private domain only')
+    assert args.count('-nic')==1 and args[args.index('-nic')+1]=='none'
+    del args[args.index('-nic'):args.index('-nic')+2]
+    pass_fds+=(link.fileno(),nic.fileno())
+    args+=['-netdev',f'socket,id=isolated,fd={nic.fileno()}','-device','virtio-net-pci,netdev=isolated,mac=52:54:00:70:00:01','-chardev',f'socket,id=leaf,fd={link.fileno()}','-device','virtserialport,chardev=leaf,name=net.datamancy.leaf','-drive',f'if=virtio,format=raw,readonly=on,file={medium}']
+'''
+ env=dict(__file__=str(src/'image/ovmf_test.py'),__name__='private_edge',work_root=w,template=v.BASE,original=site,approved_script=script,link=link,nic=nic,medium=medium)
+ exec(compile(source.replace(anchor,extra+anchor),'private-boot','exec'),env)
+ mem=Controller(8,run/'memory.jsonl',w/(name+'.sock'),host,lambda:None)
+ print('isolated domain boot',flush=True)
+ result=env['boot'](w,v.BASE,site,name,'DOMAIN END ','services',observer=script,observer_args=('edge-reload',),memory_mib=None,cpus=6,elastic=(mem,peer,guest_args),boot_seconds=5650,observer_seconds=5500,shutdown_seconds=300,independent=True,serial_project=project,import_credentials=tuple(public),public_credentials=public,os_phase='restart')
+(run/'signals').open('x').write(json.dumps(seen));assert sp.run(['lsof','-t','--',site,disk],capture_output=True).returncode==1
+fsck(site);assert site_disk_uuid(site)==uuid;scope.verify();assert digest(v.DISK)==pin and digest(parent)==previous
+(run/'stopped.sha').open('x').write(digest(disk));print('clean shutdown, site and OS verified')
+assert result=='DOMAIN END passed' and len(seen)==4
+(run/'complete').open('x').write(json.dumps(dict(journey='provider.caddy',planSha256=digest(D/'plan'),chainSha256=chain_pin,crlSha256=digest(crl),result='passed')))

@@ -75,8 +75,43 @@ class ClientExit(RuntimeError):
     """A finished client did not establish its witness. Never repeat its actions."""
 
 
+# Browser setup and independent local witnesses cannot stand in for the lane.
+# Check every operation before forwarding, including the single-write boundary.
+# Only the two existing bounded read polls may vary in length.
+LANE_CALLS = {
+    'matrix':'init first-device join subscribe poll reply react attach read',
+    'forgejo':'issue comment issue comments issue repository head repository head',
+    'wikijs':'publish search search search',
+    'seafile':'libraries draft files',
+    'sogo':'calendars event contacts contact',
+    'donetick':'show do show',
+    'grafana':'search query create dashboard',
+    'jupyterhub':'whoami execute whoami whoami whoami',
+    'firefly-iii':'accounts expense accounts transactions accounts',
+    'homeassistant':'state virtual state state state',
+    'jellyfin':'whoami videos play whoami',
+    'mastodon':'whoami notifications direct whoami',
+}
+
+
+def sequences(app):
+    verbs = LANE_CALLS[app].split()
+    limit = {'jellyfin':20,'grafana':13}.get(app,1)
+    return [verbs[:1]+verbs[1:2]*count+verbs[2:] for count in range(1,limit+1)]
+
+
+def advance(options,args):
+    if not isinstance(args,list) or not args:
+        raise PermissionError('missing lane operation')
+    remaining = [seq[1:] for seq in options if seq and seq[0]==args[0]]
+    if not remaining:
+        raise PermissionError('unexpected or repeated lane operation')
+    return remaining
+
+
 def lane_driver(app,env,access,binding,timeout):
     import time
+    options = sequences(app)
     host,child=socket.socketpair()
     with host,child:
         fd=child.fileno()
@@ -95,8 +130,18 @@ def lane_driver(app,env,access,binding,timeout):
                     item=json.loads(line)
                     if set(item)!={'grant','args','body'} or item['grant']['service']!=app:
                         raise PermissionError('wrong service')
+                    options=advance(options,item['args'])
                     tool=app=='mastodon' and count==0 and item['args']==['whoami']
                     chat=getattr(access,'cold_chat',None) if app=='matrix' else None
+                    if app=='matrix' and item['args']==['read'] and env.get('P0_MATRIX_RECOVERY')=='1':
+                        if chat or hasattr(access,'device_recovery'):
+                            raise PermissionError('conflicting recovery witness')
+                        body,grant=item['body'],item['grant']
+                        expected=dict(password=grant['key'],peer=grant['peer'],device=grant['device'],room=body['room'],
+                                      digest=hashlib.sha256(body['expected'].encode()).hexdigest())
+                        payload=dict(expected=expected,event=body.pop('cipher'))
+                        if len(json.dumps(payload))>16384: raise ValueError('oversized device witness')
+                        access.device_recovery=dict(actor=binding['actor'],lane=binding['lane'],payload=payload)
                     if chat: chat.provision(item)
                     reply=access.request('native-test',name='research',actor=binding['actor'],lane=binding['lane'],tool=tool,**item)
                     if chat and 'result' in reply: chat.witness(item,reply,Path.cwd()/'device.age')
@@ -110,8 +155,12 @@ def lane_driver(app,env,access,binding,timeout):
                         print('No CLI output:',app,int(reply['exit']),flush=True)
                     count+=1
                     host.sendall(json.dumps(reply).encode()+b'\n')
-            if proc.wait(timeout=max(.1,deadline-time.monotonic())) or not count:
-                raise ClientExit('missing lane evidence')
+            code=proc.wait(timeout=max(.1,deadline-time.monotonic()))
+            if code or [] not in options:
+                failure=ClientExit('missing lane evidence')
+                if app=='wikijs' and 40<=code<=51:
+                    failure.stage=code-40
+                raise failure
             print(app,'Worklane CLI replies:',count,flush=True)
         finally:
             if proc.poll() is None:
@@ -147,9 +196,8 @@ def exercise(image, app):
     if search:
         if sys.argv[-2]!='--isolated-search' or not (accounts or sys.argv[3:-2]==['--real-search']):
             raise SystemExit('real upstream traffic requires explicit --real-search in isolation')
-        from search_isolation import admission,connector
+        from search_isolation import connector
         search_connector=connector(int(sys.argv[-1]))
-        admission()
     with fixture(image,out,suite,workplace_client=not search,search_web=search,search_connector=search_connector,
                  social_trace=app=='mastodon',search_accounts=accounts,lane_review=joint,workplace_site=workplace) as env:
         if accounts: env['PW_SEARCH_ACCOUNTS']='disposable-v1'

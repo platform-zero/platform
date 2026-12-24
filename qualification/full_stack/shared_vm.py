@@ -18,9 +18,9 @@ import threading
 import time
 import uuid
 
-from catalog import JOURNEYS, case_roster, required_cases
+from catalog import HERE as CORE, JOURNEYS, actor_profile, case_roster, required_cases
 from pair import CaseFailure, FixtureConflict
-from failure_steps import HA_HANDOFF, QBT_GUEST, BOARD_SETUP
+from failure_steps import HA_HANDOFF, QBT_GUEST, BOARD_SETUP, DRAFT_FAILURES
 from terminal_transport import assert_closed, remove_nics, RESTRICTED, RTC
 from boot_progress import DIAG, UNITS, Timeline
 
@@ -31,22 +31,14 @@ from disposable_vm import (FIRMWARE, IMAGE, accept_item, diagnostics, embed_data
                 PRIVATE_SSO_IMAGES, reviewed_leaf_image)
 
 RAM = 32768  # MiB, without modifying any unit's memory limit
-MIN_HOST_AVAILABLE_MIB = RAM + 8 * 1024  # Guest allocation plus host/client overhead.
 DISK = 160 * 1024  # MiB per site, never keep two active site disks
 
 
-def admit(scratch, *, elastic=False):
+def admit(scratch, *, elastic):
     disk = shutil.disk_usage(scratch).free // 1048576
-    if elastic:
-        # This profile does not reserve the maximum up front. The controller
-        # checks live host headroom before each additional request instead.
-        if disk < DISK + 10240 + 8192:
-            raise RuntimeError(f'host cannot admit elastic site (available MiB disk={disk})')
-        return
-    mem = int(next(l.split()[1] for l in Path('/proc/meminfo').read_text().splitlines()
-                   if l.startswith('MemAvailable:'))) // 1024
-    if mem < MIN_HOST_AVAILABLE_MIB or disk < DISK + 10240 + 8192:
-        raise RuntimeError(f'host cannot admit full site (available MiB memory={mem}, disk={disk})')
+    if disk < DISK + 10240 + 8192:
+        profile = 'elastic' if elastic else 'full'
+        raise RuntimeError(f'host cannot admit {profile} site (available MiB disk={disk})')
 
 
 def verify_private_lan():
@@ -66,22 +58,26 @@ def verify_private_lan():
             raise RuntimeError('unexpected uplink route')
 
 
-def observer(path, suites, *, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain_direct=False, owner_empty=False, external_fixtures=False):
-    scoped = (JOURNEYS/'seafile/guest.sh').read_text()
+def observer(path, suites, *, domain_direct=False, owner_empty=False, external_fixtures=False, installed_sso=False, **flags):
+    actors = actor_profile(**flags)
+    media = 'media' in actors
+    scoped = (CORE/'guest.sh').read_text()
     text = (HERE/'observer.sh').read_text()
     if text.count('@FULL_BOOT_UNITS@') != 1 or text.count('@FULL_PROFILE_CHECK@') != 1:
         raise ValueError('missing boot observation vocabulary')
+    if type(installed_sso) is not bool or installed_sso and (domain_direct or owner_empty or external_fixtures):
+        raise ValueError('invalid installed SSO observer')
     if type(owner_empty) is not bool:
         raise ValueError('invalid owner observer choice')
     if owner_empty:
-        if suites or any((domain_direct, disjoint, files, social, importer, operators, board, desk, chore, home, terminal, media)):
+        if suites or domain_direct or actors:
             raise ValueError('owner observer cannot dispatch or select fixtures')
         mode = 'owner-empty'
         policy = ('[[ $(/usr/libexec/p0/site-commission profile "$site" /usr/share/p0/site-policy.list) '
                   '== operator-only-sso-v1 ]] || exit 1')
     elif domain_direct:
         mode = 'direct'
-        if suites: raise ValueError('DoneTick direct boot cannot dispatch SSO suites')
+        if suites or actors: raise ValueError('DoneTick direct boot cannot dispatch SSO suites')
         policy = ('grep -Fxq chore-native-roster /usr/share/p0/site-policy.list\n'
                   '[[ $(/usr/libexec/p0/site-commission value "$site" chore-roster) == enrolled && '
                   '$(/usr/libexec/p0/site-commission value "$site" owner-mail) == off ]]')
@@ -90,6 +86,9 @@ def observer(path, suites, *, disjoint=False, files=False, social=False, importe
         policy = ('grep -Fxq full-stack-sso-roster /usr/share/p0/site-policy.list\n'
                   '[[ $(/usr/libexec/p0/site-commission value "$site" full-stack-sso-roster) == enrolled && '
                   '$(/usr/libexec/p0/site-commission value "$site" qbt-fixture) == off ]]')
+    if installed_sso:
+        mode='installed-sso'
+        policy+='\n[[ ! -e /run/p0-ca-first-boot && ! -L /run/p0-ca-first-boot && ! -e /usr/share/p0/domain.json ]]'
     if external_fixtures:
         if mode != 'sso' or not media:
             raise ValueError('external fixtures require the media roster')
@@ -128,8 +127,8 @@ if refused:
     text += '\nd=$(mktemp -d /run/p0-full-cases.XXXXXXXX)\ntrap \'rm -rf -- "$d"\' EXIT\nobserver=$d/observer\nexport P0_FULL_CLAIMS=$d/claims\nmkdir -m 700 "$P0_FULL_CLAIMS"\n'
     text += f"cat >\"$observer\" <<'{delimiter}'\n" + scoped.rstrip('\n') + f'\n{delimiter}\n'
     from actions import case_suite
-    for i,case in enumerate(required_cases(terminal)):
-        suite = case_suite(case,suites.get(case, '-'),home,media)
+    for i,case in enumerate(required_cases('terminal' in actors)):
+        suite = case_suite(case,suites.get(case, '-'),'home' in actors,media)
         roles = ()
         if suite != '-':
             native, _, _, roles, kinds = fixture_inputs(suite)
@@ -139,7 +138,7 @@ if refused:
         items = sorted(expected_handoff(suite)) if suite != '-' else []
         if not all(re.fullmatch('[a-z0-9.-]+',item) for item in items):
             raise ValueError('invalid handoff filename')
-        variant = case_roster(case,disjoint,files,social,importer,operators,board,desk,chore,home,terminal,media)
+        variant = case_roster(case,**actors)
         text += f"P0_CASE_ROSTER='{variant}' P0_FULL_ROLES='{','.join(roles)}' P0_FULL_ITEMS='{','.join(items)}' next_case {i} {suite}\n"
     path.write_text(text+"printf 'FULL-COMPLETE\\n' >&3\n")
 
@@ -147,8 +146,10 @@ if refused:
 def observer_credentials(suites, terminal, rtc):
     credentials = {'p0-full-actor-check': (HERE/'actor_guard.py').read_bytes()} if suites else {}
     if 'sogo-sso' in suites.values():
-        credentials['p0-sogo-drafts'] = (JOURNEYS/'sogo/draft_inventory.py').read_bytes()
-    if 'localmail-sso' in suites.values():
+        # The public observer and all helper credentials share one SMBIOS table.
+        import gzip
+        credentials['p0-sogo-drafts'] = gzip.compress((JOURNEYS/'sogo/draft_inventory.py').read_bytes(),mtime=0)
+    if {'localmail-sso','localmail-direct'}.intersection(suites.values()):
         credentials['p0-mail-envelope-test'] = (JOURNEYS/'mailserver/envelope.py').read_bytes()
     if terminal and 'qbt-terminal' in suites.values():
         for key,name in [('p0-qbt-bridge','bridge.py'),('p0-qbt-native-guest','native-guest.py')]:
@@ -159,13 +160,14 @@ def observer_credentials(suites, terminal, rtc):
     return credentials, imports
 
 
-def matches_receipt(path, expected):
+def matches_receipt(path, expected, *, uid=None):
     """Compare a short, private browser receipt without following a replacement."""
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
             before = os.fstat(f.fileno())
             return (stat.S_ISREG(before.st_mode) and stat.S_IMODE(before.st_mode) == 0o600 and
-                    before.st_uid == os.getuid() and before.st_nlink == 1 and before.st_size == len(expected) and
+                    before.st_uid == (os.getuid() if uid is None else uid) and
+                    before.st_nlink == 1 and before.st_size == len(expected) and
                     f.read(len(expected)+1) == expected and os.path.samestat(before, path.lstat()) and
                     before.st_ctime_ns == os.fstat(f.fileno()).st_ctime_ns)
     except OSError:
@@ -173,6 +175,9 @@ def matches_receipt(path, expected):
 
 
 class Session:
+    def client_uid(self):
+        return os.getuid()
+
     def __init__(self, sock, private, web, mail, timeline=None):
         self.sock, self.private, self.web, self.mail = sock, private, web, mail
         self.timeline = timeline
@@ -283,7 +288,7 @@ class Session:
             yield
 
     @contextmanager
-    def handoff(self,index,suite,*,workplace=False):
+    def handoff(self,index,suite,*,workplace=False,scoped=False):
         self.advance(index,True)
         # Case-local path is outside evidence, on tmpfs; only exact original
         # human credential files and named public readback inputs are accepted.
@@ -332,7 +337,7 @@ class Session:
                     env['PW_ORDINARY_HAIRPIN']='1'
                 elif suite in ('element-sso','element'):
                     env['PW_DOMAIN_CRL']=str(self.domain_crl)
-            draft = suite == 'sogo-sso' and not workplace
+            draft = suite == 'sogo-sso' and not (workplace or scoped)
             env.pop('PW_DRAFT_WITNESS', None)
             if draft: env['PW_DRAFT_WITNESS'] = '1'
             client_failure = None
@@ -344,11 +349,11 @@ class Session:
                 # Drain and validate the end frame before reporting a result.
                 client_failure = exc
             finally:
-                if suite in ('qbt-terminal','planka-sso') and not workplace: self.ack(b'done\n')
+                if suite in ('qbt-terminal','planka-sso') and not (workplace or scoped): self.ack(b'done\n')
                 if draft: self.ack(b'done\n' if completed else b'skip\n')
                 needs_witness = suite in ('forgejo-sso','element-sso','kopia-sso') or (draft and completed)
                 until=time.monotonic()+660
-                ok=False; witnessed=False; board_step=None; draft_state=None
+                ok=False; witnessed=False; board_step=None; draft_state=None; draft_failure=None
                 while True:
                     line=self.line(until)
                     if line.startswith(b'FULL-END '):
@@ -363,23 +368,29 @@ class Session:
                         board_step = next((s for s in BOARD_SETUP if line == f'BOARD-SETUP {s}'.encode()), None)
                         if board_step is None: raise RuntimeError('unrecognized board diagnostic')
                         continue
-                    if witnessed: raise RuntimeError('duplicate guest witness')
+                    if witnessed or draft_failure: raise RuntimeError('duplicate guest witness')
                     if draft and completed:
+                        if line.startswith(b'SOGO-REFUSED '):
+                            draft_failure=next((s for s in DRAFT_FAILURES if line==b'SOGO-REFUSED '+s.encode()),None)
+                            if not draft_failure:raise RuntimeError('invalid draft diagnostic')
+                            continue
                         match = re.fullmatch(rb'SOGO-DRAFT ([1-9][0-9]{0,9}) (single|deleted-unseen|deleted-seen)', line)
                         if not match or int(match[1]) >= 2**32:
                             raise RuntimeError('invalid draft observation')
                         # A well-framed mismatch still needs its FULL-END. Never
                         # log either UID or let a later case consume this frame.
-                        if matches_receipt(directory/'draft.uid', match[1]):
+                        if matches_receipt(directory/'draft.uid', match[1], uid=self.client_uid()):
                             draft_state = match[2].decode('ascii')
                         witnessed=True
                     elif suite=='forgejo-sso' and re.fullmatch(rb'FORGEJO-RETURNED [1-9][0-9]{0,18}',line): witnessed=True
                     elif suite=='element-sso' and line==b'MAS-LINKED': witnessed=True
                     elif suite=='kopia-sso' and re.fullmatch(rb'KOPIA-VERIFIED [a-f0-9]{32} [a-f0-9]{64}',line):
-                        if not matches_receipt(directory/'kopia-receipt-id', line.split()[1]+b'\n'):
+                        if not matches_receipt(directory/'kopia-receipt-id', line.split()[1]+b'\n', uid=self.client_uid()):
                             raise RuntimeError('missing independent guest readback')
                         witnessed=True
                     else: raise RuntimeError('unrecognized observer result')
+                if draft_failure:
+                    raise CaseFailure('handoff-close',draft_failure)
                 if guest_failed or not ok or (needs_witness and not witnessed):
                     if client_failure is not None:
                         # A failed client is not credited even when we know its pre-witness stage.
@@ -399,18 +410,23 @@ class Session:
 
 
 @contextmanager
-def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjoint=False, files=False, social=False, importer=False, operators=False, board=False, desk=False, chore=False, home=False, terminal=False, media=False, domain=False, gateway=None, crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None, exclusive=False, fixture_archive=None):
+def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, domain=False, gateway=None,
+          crl=None, elastic_base_gib=None, domain_link=None, domain_direct=False, private_pin=None,
+          exclusive=False, fixture_archive=None, **flags):
+    if domain_direct and (domain_link is None or suites or rtc or legacy_boot or flags):
+        raise ValueError('DoneTick direct boot requires a separate native-only domain image')
+    if domain_link is not None and (domain or suites or rtc or flags.get('terminal',False) is not False
+                                    or (not domain_direct and not flags.get('home'))):
+        raise ValueError('infrastructure-only domain link cannot dispatch journeys')
+    # Infrastructure boots commission the media roster but attach no case transport.
+    domain_media_boot = domain_link is not None and flags.get('media') is True
+    actors = actor_profile(**(flags | {'terminal':True} if domain_media_boot else flags))
+    media = 'media' in actors
+    terminal = 'terminal' in actors and not domain_media_boot
     if fixture_archive is not None and (not media or domain_link is not None or domain_direct or legacy_boot):
         raise ValueError('external fixtures require fresh FULLSSO13 qualification')
-    # Infrastructure-only leaf delivery is separate from the scored domain route.
-    if domain_direct and (domain_link is None or suites or rtc or legacy_boot or any(
-            (disjoint, files, social, importer, operators, board, desk, chore, home, terminal, media))):
-        raise ValueError('DoneTick direct boot requires a separate native-only domain image')
-    if domain_link is not None and (domain or suites or rtc or (not domain_direct and not home)):
-        raise ValueError('infrastructure-only domain link cannot dispatch journeys')
-    # Boot the same cumulative commissioning profile for infrastructure-only
-    # smoke without attaching any qualification RTC or terminal transport.
-    domain_media_boot=domain_link is not None and media and not domain_direct
+    if elastic_base_gib is None and media and (rtc or domain_media_boot) and not legacy_boot:
+        elastic_base_gib = 8
     if elastic_base_gib is not None and (not media or (not rtc and not domain_media_boot) or legacy_boot):
         raise ValueError('elastic memory requires the cumulative media profile and its reviewed transport')
     if domain != (crl is not None): raise ValueError('real-domain fixture requires one signed leaf CRL')
@@ -422,18 +438,9 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
         raise ValueError('real-domain suite requires the cumulative RTC and terminal profile')
     if gateway is not None and not domain: raise ValueError('public gateway requires the domain profile')
     if domain and os.environ.get('SSLKEYLOGFILE'): raise ValueError('TLS key logging is not allowed')
-    if media and not (terminal or domain_media_boot): raise ValueError('incompatible media profile')
-    if terminal and (not home or not rtc or not os.access('/dev/vhost-vsock',os.R_OK|os.W_OK)):
+    if terminal and (not rtc or not os.access('/dev/vhost-vsock',os.R_OK|os.W_OK)):
         raise ValueError('terminal transfer requires cumulative profile and private RTC/vsock transport')
-    if home and not chore: raise ValueError('incompatible Home Assistant profile')
-    if chore and not desk: raise ValueError('incompatible DoneTick profile')
-    if desk and not board: raise ValueError('incompatible Desk profile')
-    if board and not operators: raise ValueError('incompatible board profile')
-    if operators and not importer: raise ValueError('incompatible operator profile')
-    if importer and not social: raise ValueError('incompatible importer profile')
-    if social and not files: raise ValueError('incompatible social profile')
-    if files and not disjoint: raise ValueError('incompatible Files profile')
-    if legacy_boot and disjoint: raise ValueError('incompatible fixed site profiles')
+    if legacy_boot and actors: raise ValueError('incompatible fixed site profiles')
     if legacy_boot and suites:
         raise ValueError('draft-only commissioning is for boot diagnostics only')
     with (vm_slot(exclusive=exclusive), tempfile.TemporaryDirectory(dir=scratch,prefix=f'full-{number}-') as work,
@@ -490,11 +497,12 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
         if domain_direct:
             commissioning = ['--donetick-native-roster','taskdoer','taskvisitor']
         else:
-            commissioning = ['--private-owner-mail',
-                             '--full-stack-sso' if legacy_boot else ('--full-stack-sso-media' if media else '--full-stack-sso-transfer' if terminal else '--full-stack-sso-home' if home else '--full-stack-sso-chore' if chore else '--full-stack-sso-desk' if desk else '--full-stack-sso-board' if board else '--full-stack-sso-operators' if operators else '--full-stack-sso-importer' if importer else '--full-stack-sso-social' if social else '--full-stack-sso-files' if files else '--full-stack-sso-cases' if disjoint else '--full-stack-sso-mail')]
+            generation = next(reversed(actors),'mail')
+            suffix = {'disjoint':'cases','terminal':'transfer'}.get(generation,generation)
+            commissioning = ['--private-owner-mail','--full-stack-sso' if legacy_boot else '--full-stack-sso-'+suffix]
         sp.run([IMAGE/'build-profile.sh','policy','--owner-login','labowner','--owner-email','labowner@p0.invalid',
                 '--planka-notice',p/'notice',*commissioning,'--smbios',p/'policy'],check=True)
-        observer(p/'observer',suites,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=media,domain_direct=domain_direct,external_fixtures=fixture_archive is not None)
+        observer(p/'observer',suites,**actors,domain_direct=domain_direct,external_fixtures=fixture_archive is not None)
         web,mail=unused_port(),unused_port()
         while web==mail: mail=unused_port()
         if domain_link is not None:
@@ -538,7 +546,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                   '-qmp',f'unix:{qmp},server=on,wait=off',*network,
                   '-drive',f'if=pflash,format=raw,readonly=on,file={FIRMWARE}/OVMF_CODE_4M.fd',
                   '-drive',f'if=pflash,format=raw,file={vf}',
-                  '-drive',f'if=none,id=root,format=qcow2,readonly=on,file={image}',
+                  '-drive',f'if=none,id=root,format=qcow2,snapshot=on,file={image}',
                   '-device','virtio-blk-pci,drive=root,bootindex=1','-drive',f'if=virtio,format=raw,file={disk}',
                   '-smbios',(p/'policy').read_text().strip(),*lan_args,*leaf_args,*telemetry_args,*diagnostics('full-sso',p/'observer',86400,independent=True,observer_uart=True,public_credentials=credentials,import_credentials=imports)]
             if sum(len(v.encode())+1 for v in args if v.startswith('type=11,'))>65525:
@@ -548,8 +556,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                     try:host.shutdown(socket.SHUT_RDWR)
                     except OSError:pass
                 memory=Controller(elastic_base_gib,scratch/f'memory-site-{number}.jsonl',qmp,telemetry_host,abort_observer)
-            # Recheck after disk/commissioning work. Only the legacy fixed
-            # allocation uses the up-front host memory admission rule.
+            # Recheck scratch space after disk and commissioning work.
             admit(scratch,elastic=elastic_base_gib is not None)
             print(f'Site {number}: live boot timeline {timeline.path}',flush=True)
             proc=sp.Popen(args,pass_fds=(*descriptors,*leaf_fds,*telemetry_fds),stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.DEVNULL)
@@ -570,16 +577,7 @@ def fresh(image, number, scratch, suites, *, rtc=False, legacy_boot=False, disjo
                 except Exception:
                     timeline.event('readiness-not-reached'); raise
                 session.rtc = rtc
-                session.disjoint = disjoint
-                session.files = files
-                session.social = social
-                session.importer = importer
-                session.operators = operators
-                session.board = board
-                session.desk = desk
-                session.chore = chore
-                session.home = home
-                session.media = media
+                session.actors = actors
                 session.terminal, session.qmp, session.cid, session.terminal_open = terminal, qmp, cid, False
                 session.public_edge = public_edge
                 with ExitStack() as routes:

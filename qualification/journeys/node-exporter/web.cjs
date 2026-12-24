@@ -5,11 +5,11 @@ const {login, deniedNavigation} = require('../../journey_core/gateway.cjs');
 const {build,origin,expr,findTarget,execute}=require('./readback.cjs');
 const defaults=['1.12.1','6044da783597cc3b57aef7580ddcdcff58a4ee99'];
 let stage = 'launch';
-async function run() {
+async function run(signIn=login,finish) {
   const [version,revision]=build(process.argv.length>2 ? process.argv.slice(2) : defaults);
   const browser = await launch(origin);
   try {
-    stage='sign in at Targets'; const p=await login(browser,origin+'/targets','owner');
+    stage='sign in at Targets'; const p=await signIn(browser,origin+'/targets','owner');
     stage='find active endpoint'; await findTarget(p);
     stage='read exporter build'; await p.goto(origin+'/query');
     await p.getByRole('tab',{name:'Table',exact:true}).click();
@@ -26,13 +26,14 @@ async function run() {
     } while (Date.now() < deadline);
     assert(next.latest > first.latest && next.latest > first.at, 'no scrape after first observation');
     await require('../../journey_core/review.cjs')(p,origin);
-    stage='signed-in non-operator denied'; const other=await login(browser,origin+'/query','outsider',true);
+    stage='signed-in non-operator denied'; const other=await signIn(browser,origin+'/query','outsider',true);
     await deniedNavigation(other,next.url);
+    if(finish)await finish(p,other);
     console.log(JSON.stringify({journey:'node-exporter-build-and-freshness',instance:'node-exporter:9100',version,revision,
       firstScrape:first.latest,firstEvaluation:first.at,newScrape:next.latest,excluded:403}));
   } finally { await browser.close(); }
 }
-module.exports={build,findTarget,execute,expr,origin};
+module.exports={build,findTarget,execute,expr,origin,run};
 if(require.main===module)run().catch(e=>{
   console.error('node-exporter failed:',stage,e.name,String(e.stack).match(/(?:web|gateway|browser)\.cjs:\d+/)?.[0]||'');
   process.exitCode=1;

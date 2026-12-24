@@ -7,7 +7,17 @@ base=$1 bundle=$2 epoch=$3 output=$4
 
 # Emulate ownership and device nodes while unpacking/repacking the pinned tar. No mounts or chroot.
 if (( EUID != 0 )); then
-    exec fakeroot -- "$0" "$@"
+    fakeroot -- "$0" "$@"
+    # Record only after fakeroot has dropped the staging hardlink. Never
+    # enroll a domain/operator release, even inside a disposable pool.
+    pool=$(dirname -- "$output")
+    if [[ -d $pool/.p0-disposable && ! -e $bundle/domain.json && ! -e $bundle/domain-edge.json ]] &&
+       ! compgen -G "$bundle/site-operator-*" >/dev/null; then
+        opts=()
+        if [[ ${P0_HOLD_DISK:-0} == 1 ]]; then opts+=(--held); fi
+        python3 -IB "$(dirname -- "$0")/disposable_disks.py" "$pool" record "${opts[@]}" services "$(basename -- "$output")"
+    fi
+    exit 0
 fi
 export LC_ALL=C TZ=UTC
 umask 022
@@ -26,9 +36,8 @@ images=("$bundle"/images/*.oci)
 work=$(mktemp -d --tmpdir="$(dirname -- "$output")" .p0-image.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 root=$work/root
-live=$work/live
-mkdir -p -- "$root" "$live"
-# Preserve owners, modes, device nodes and xattrs. POSIX ACLs are not part of the SquashFS root format.
+mkdir -p -- "$root"
+# Preserve owners, modes, device nodes and xattrs.
 tar --extract --file "$base" --numeric-owner --same-permissions --xattrs --xattrs-include='*' --directory "$root"
 # Stock Debian may leave mode-000 password database backups.
 rm -f -- "$root/etc/shadow-" "$root/etc/gshadow-"
@@ -45,6 +54,12 @@ if [[ -e $bundle/domain.json || -e $bundle/domain-edge.json ]]; then
 fi
 python3 -IB "$here/guest_layout.py" --helpers "$bundle" "$root" > "$work/selected-helpers"
 selected() { grep -Fxq -- "$1" "$work/selected-helpers"; }
+if selected rtc-edge-ca || [[ -e $bundle/domain.json || -e $bundle/domain-edge.json ]]; then
+    [[ -x $root/usr/bin/busybox && -x $root/usr/bin/python3 ]] || {
+        echo 'private media and domain links need BusyBox ip and Python in the Services base' >&2
+        exit 2
+    }
+fi
 # The upstream profile keeps both search networks internal. The helper joins
 # only the SearXNG network namespace and uses a dedicated virtio stream.
 search_settings=$bundle/site-templates/searxng-settings.yml
@@ -95,8 +110,6 @@ fi
 if [[ -d $bundle/site-grafana-templates ]]; then
     CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/grafana-people" "$here/guest/grafana-people.go"
     install -D -m 0755 "$work/grafana-people" "$root/usr/libexec/p0/grafana-people"
-    install -D -m 0444 "$here/guest/grafana-handoff.sh" "$root/usr/libexec/p0/grafana-handoff"
-    install -D -m 0444 "$here/tests/qualify-observability.sh" "$root/usr/libexec/p0/grafana-history-source"
 fi
 if grep -Fxq grafana-native-roster "$bundle/site-policy.list"; then
     [[ ! -e $root/usr/libexec/p0/grafana-people ]]
@@ -116,9 +129,9 @@ done
 # The disposable transfer observer is transient; only its interpreter is
 # required in the selected base, not an installed actor or daemon.
 if grep -Fxq qbt-private-peer "$bundle/site-policy.list"; then
-    [[ -x $root/usr/bin/python3 ]] && compgen -G "$root/usr/lib/python3.*/http/client.py" >/dev/null || {
-        echo 'scoped qBittorrent requires the Debian Python observer base' >&2; exit 2;
-    }
+    if [[ ! -x $root/usr/bin/python3 ]] || ! compgen -G "$root/usr/lib/python3.*/http/client.py" >/dev/null; then
+        echo 'scoped qBittorrent requires the Debian Python observer base' >&2; exit 2
+    fi
 fi
 # Only a capable base has the Python stdlib SQLite binding. Other releases
 # still build and refuse NTFY1 at commissioning, not during a later boot.
@@ -173,61 +186,54 @@ ln -sfn /dev/null "$system/podman.socket"
 install -m 0644 "$here/guest/"{p0-appliance,p0-site-prepare}.service "$system/"
 install -d -m 0755 "$system/multi-user.target.wants" "$system/p0-appliance.service.d"
 ln -s ../p0-appliance.service "$system/multi-user.target.wants/p0-appliance.service"
+python3 -IB "$here/../qualification/journey_core/assurance.py" "$bundle" > "$root/usr/share/p0/assurance.json"
+CGO_ENABLED=0 GOARCH=amd64 GOOS=linux GOTOOLCHAIN=local GOPROXY=off go build -trimpath -o "$work/assurance" "$here/guest/assurance.go"
+install -D -m0755 "$work/assurance" "$root/usr/libexec/p0/assurance"
+install -D -m0644 -t "$root/usr/libexec/p0/ca" "$here/guest/ca-database.py" "$here/../qualification/full_stack/database_probe.py" \
+    "$here/../qualification/journey_core/cache_read.py"
+# Bind an optional licensed runtime by digest only. No SDK or APK bytes are
+# acquired or redistributed by the Services build.
+[[ ! -e $root/usr/share/p0/ca-android.sha256 && ! -e $root/opt/p0-android ]]
+if [[ -n ${P0_CA_ANDROID_SHA256:-} ]]; then
+    [[ -f $root/usr/share/p0/ca-capable && $P0_CA_ANDROID_SHA256 =~ ^[0-9a-f]{64}$ ]]
+    install -d -m 0755 "$root/opt/p0-android"
+    printf '%s\n' "$P0_CA_ANDROID_SHA256" > "$root/usr/share/p0/ca-android.sha256"
+fi
+if [[ -e $root/usr/bin/chromium || -e $root/usr/bin/node ]]; then
+    echo 'browser tools belong in the CA client image; rebuild the Debian base' >&2; exit 2
+fi
+if [[ -f $root/usr/share/p0/ca-capable ]]; then
+    [[ $(<"$root/usr/share/p0/ca-capable") == oci-v1 && -f ${P0_CA_CLIENT_TAR:?} && ${P0_CA_CLIENT_SHA256:?} =~ ^[a-f0-9]{64}$ ]]
+    for tool in python3 certutil podman; do [[ -x $root/usr/bin/$tool ]]; done
+    install -d "$root/usr/lib/sysusers.d"
+    echo 'u p0-ca - "Isolated assurance client" /nonexistent /usr/sbin/nologin' > "$root/usr/lib/sysusers.d/p0-ca.conf"
+    python3 -IB "$here/pack-ca.py" "$root/opt/ca"
+    # Use the reviewed browser lock, not a developer's node_modules or network.
+    npm --prefix "$root/opt/ca/qualification" ci --offline --ignore-scripts --no-audit --no-fund
+    # The public, locked package must be readable by p0-ca. A scratch volume's
+    # default ACL can leave npm's files 0660 even under fakeroot with umask 022.
+    # Normalize only the staged public sources, never site data or credentials.
+    find "$root/opt/ca" -type d -exec chmod 00755 {} +
+    find "$root/opt/ca" -type f -exec chmod u=rwX,go=rX {} +
+    python3 -IB "$here/pack-ca.py" --verify "$root/opt/ca"
+    python3 -IB "$here/ca-client.py" "$P0_CA_CLIENT_TAR" "$P0_CA_CLIENT_SHA256" "$root/opt/ca" \
+        "$root/usr/share/p0/ca-client.oci" > "$root/usr/share/p0/ca-client.id"
+    # The coordinator validates the reviewed registry and shares the public
+    # driver contracts, but has neither the Node runtime nor Playwright.
+    rm -rf -- "$root/opt/ca/qualification/node_modules"
+elif [[ -n ${P0_CA_CLIENT_TAR:-}${P0_CA_CLIENT_SHA256:-} ]]; then
+    echo 'CA client requires a coordinator base' >&2; exit 2
+fi
+install -m0644 "$here/guest/p0-ca."{service,timer} "$system/"
+install -d "$system/timers.target.wants"
+ln -s ../p0-ca.timer "$system/timers.target.wants/p0-ca.timer"
 python3 -IB "$here/guest_layout.py" --install "$bundle" "$root"
 
 if (( ${#operator[@]} )); then
     python3 -IB "$root/usr/libexec/p0/check-operator-profile" --installed "$root/usr/share/p0"
 fi
-kernels=("$root/boot/"vmlinuz-*)
-kernel=${kernels[0]##*/vmlinuz-}
-install -m 0644 "${kernels[0]}" "$live/vmlinuz"
-install -m 0644 "$root/boot/initrd.img-$kernel" "$live/initrd.img"
-# Kernel and initrd are on the boot media, not duplicated in the squashfs.
-cpus=${P0_SQUASHFS_CPUS:-1}
-[[ $cpus =~ ^([1-9]|1[0-6])$ ]] || { echo 'P0_SQUASHFS_CPUS must be 1..16' >&2; exit 2; }
-env -u SOURCE_DATE_EPOCH mksquashfs "$root" "$live/filesystem.squashfs" -noappend -comp gzip -processors "$cpus" \
-    -exit-on-error -mkfs-time "$epoch" -all-time "$epoch" -e boot
-rm -r -- "$root"
-# For an operator package the final byte check must precede publication,
-# including when this assembler is called directly rather than via build.sh.
-if (( $(stat -c %s "$live/filesystem.squashfs") < 4294967296 )); then
-    if (( ! ${#operator[@]} )); then
-        "$here/make-uefi-qcow2.sh" "$live" "$epoch" "$output"
-        exit 0
-    fi
-    "$here/make-uefi-qcow2.sh" "$live" "$epoch" "$work/result.qcow2"
-else
-    # Full selections exceed FAT32's individual file size limit. Keep only the
-    # EFI executable on FAT and put the live tree on a labeled ext4 partition.
-    mkdir -p "$work/media/EFI/BOOT" "$work/esp/EFI/BOOT"
-    mv -- "$live" "$work/media/live"
-    install -m 0644 "$here/guest/grub.cfg" "$work/media/EFI/BOOT/grub.cfg"
-    # $root is a GRUB variable.
-    # shellcheck disable=SC2016
-    printf '%s\n' 'search --no-floppy --label P0ROOT --set=root' 'set prefix=($root)/EFI/BOOT' > "$work/early.cfg"
-    SOURCE_DATE_EPOCH=$epoch grub-mkimage -O x86_64-efi -p /EFI/BOOT -c "$work/early.cfg" -o "$work/esp/EFI/BOOT/BOOTX64.EFI" \
-        part_gpt fat ext2 normal search search_label linux boot
-    find "$work/media" "$work/esp" -exec touch -h -d "@$epoch" {} +
-    mib=$((1024 * 1024)); esp_mib=64
-    bytes=$(du -sb -- "$work/media" | cut -f1)
-    media_mib=$(((bytes * 105 / 100 + mib - 1) / mib + 256))
-    truncate -s "$((esp_mib * mib))" "$work/esp.fat"
-    TZ=UTC mkfs.fat --invariant -F 32 -h 2048 -n P0ESP "$work/esp.fat"
-    SOURCE_DATE_EPOCH=$epoch mcopy -i "$work/esp.fat" -sm "$work/esp/EFI" ::/
-    # shellcheck source=image/boot-media.sh
-    source "$here/boot-media.sh"
-    make_boot_ext4 "$work/media" "$epoch" "$((media_mib * mib))" "$work/media.ext4"
-    rm -r -- "${work:?}/media"
-    media_start=$((esp_mib + 1))
-    truncate -s "$(((media_start + media_mib + 1) * mib))" "$work/root.raw"
-    printf 'label: gpt\nlabel-id: 817e8e19-a141-4dbf-b346-c22e997e1171\n\nstart=2048,size=%s,type=U,uuid=8ae96d43-ce70-4f89-90b2-d1de82464653,name="P0ESP"\nstart=%s,size=%s,type=L,uuid=b04321fd-6cc4-4f8b-b500-31bb8e2f36c9,name="P0ROOT"\n' \
-        "$((esp_mib * 2048))" "$((media_start * 2048))" "$((media_mib * 2048))" |
-        sfdisk --no-reread --no-tell-kernel "$work/root.raw"
-    dd if="$work/esp.fat" of="$work/root.raw" bs=1M seek=1 conv=notrunc,sparse status=none
-    dd if="$work/media.ext4" of="$work/root.raw" bs=1M seek="$media_start" conv=notrunc,sparse status=none
-    rm -- "$work/media.ext4" "$work/esp.fat"
-    qemu-img convert -m 1 -f raw -O qcow2 -o compat=1.1,cluster_size=65536,lazy_refcounts=off "$work/root.raw" "$work/result.qcow2"
-fi
+# Publish only after the operator release check, even for direct assembler calls.
+"$here/make-uefi-qcow2.sh" "$root" "$epoch" "$work/result.qcow2" >/dev/null
 if (( ${#operator[@]} )); then
     chmod 0400 "$work/result.qcow2"
     python3 -B "$here/domain/install.py" --check-image "$bundle" "$work/result.qcow2"

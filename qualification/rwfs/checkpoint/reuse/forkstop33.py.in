@@ -1,0 +1,36 @@
+"""Read-only revalidation of the stopped RWFS installation after an actual boot."""
+import re,sys,json,os
+from volume import A,R,W,SITE,DISK,BASE,check,guard,digest,export
+from pathlib import Path
+name,=sys.argv[1:];assert re.fullmatch('warm[4-9][0-9]',name)
+d=R/name;assert (d/'rc').read_bytes() in (b'1\n',b'0\n') and (d/'diagnostics.json').is_file()
+assert (d/'launcher').read_bytes()==(R/(name+'-app.py')).read_bytes() and "A/'batch33'" in (d/'launcher').read_text()
+assert not (d/'stopped.sha').exists();guard();stage=A/'patch33';check('sha256sum','-c',stage/'staged.pin');check('sha256sum','-c',A/'patch1/dev.pin')
+from fork28 import target,disk,identity,inactive,evidence
+inactive();state=json.loads((evidence/'isolated.json').read_bytes());assert identity(SITE)==state['primary'] and identity(disk)==state['source'] and identity(target)[:3]==state['fork'][:3]
+SITE=target;check('e2fsck','-fn',SITE)
+assert b'Filesystem state:         clean' in check('dumpe2fs','-h',SITE)
+claims={line.split('/')[5] for line in check('debugfs','-R','ls -p /ca-claims',SITE).decode().splitlines() if line.startswith('/')}
+assert 'prometheus.query-window.actors' in claims and not any(x.endswith('.pending') for x in claims)
+for key in sorted({x.rsplit('.',1)[0] for x in claims if x.endswith(('.actors','.enrolling'))}):
+ suffixes=sorted(x[len(key)+1:] for x in claims if x.startswith(key+'.'))
+ assert set(suffixes)<={'actors','artifacts','enrolled','enrolling','inflight','reads'};print(key,','.join(suffixes) or 'unused')
+paths={'/usr/libexec/p0/assurance':stage/'assurance','/usr/share/p0/ca-client.id':stage/'ca-client.id','/usr/share/p0/ca-client.oci':stage/'ca-client.oci'}
+for source in (stage/'ca').rglob('*'):
+ rel=source.relative_to(stage/'ca')
+ if 'node_modules' in rel.parts or not source.is_file():continue
+ assert not source.is_symlink() and re.fullmatch('[A-Za-z0-9_./+-]+',str(rel)) and '..' not in rel.parts
+ if rel.name!='runner.sha256':assert digest(source)==digest(A/'batch33'/rel)
+ paths['/opt/ca/'+str(rel)]=source
+paths['/usr/share/p0/release-inputs/mastodon-redis-bridge.py']=A/'batch33'/'compiler/src/main/resources/runtime/mastodon_redis_bridge.py'
+assert digest(paths['/usr/share/p0/release-inputs/mastodon-redis-bridge.py'])=='69d642eeff7ba363045824b30c5da4c79910570e94730cd73ad52c43343ac5a8'
+with export() as fs:
+ check('e2fsck','-fn',fs)
+ for path,original in paths.items():
+  temp=d/'verify-public';assert not os.path.lexists(temp)
+  check('debugfs','-R','dump '+path+' '+str(temp),fs)
+  assert digest(temp)==digest(original),path
+  temp.unlink()
+print('verified public paths',len(paths));(d/'stopped.sha').open('x').write(digest(DISK))
+
+(d/'site.json').open('x').write(json.dumps(dict(identity=identity(target),claims=sorted(claims))))

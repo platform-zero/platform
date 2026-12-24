@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const https=require('node:https');
 const {readFileSync}=require('node:fs');
 const {once}=require('node:events');
-const {chromium}=require(require.resolve('playwright-core',{paths:[__dirname+'/../journeys/seafile']}));
+const {chromium}=require('playwright-core');
 const {origin}=require('./routes.cjs');
 async function main(){
   assert.equal(process.env.PW_JOURNEY_SITE,'isolated-test');

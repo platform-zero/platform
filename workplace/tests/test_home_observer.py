@@ -11,7 +11,7 @@ from uuid import uuid4
 
 class HomeObserver(unittest.TestCase):
     def test_image_selects_one_issuer(self):
-        source=(Path(__file__).resolve().parents[2]/'qualification/journeys/seafile/guest.sh').read_text()
+        source=(Path(__file__).resolve().parents[2]/'qualification/journey_core/guest.sh').read_text()
         code=source.split('> "$dir/home-ids" <<\'PY\' || ha_ids_failed\n',1)[1].split('\nPY\n',1)[0]
         code=code.replace("pathlib.Path('/usr/share/p0/domain.json')","s/'domain.json'")
         scoped='https://auth.p0.home.arpa/realms/p0v3';domain='https://auth.datamancy.net/realms/p0v3'

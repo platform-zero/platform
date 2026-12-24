@@ -49,11 +49,16 @@ class Admission(unittest.TestCase):
         self.assertEqual(json.loads(access.channel.write.call_args.args[0]),
                          ['workload',{'name':'research','operation':'return'}])
 
-    def auth(self, **changes):
+    def auth(self, *, expected_subject=None, **changes):
         token = jwt.encode(self.claims | changes, self.private, algorithm='RS256', headers={'kid':'disposable'})
-        return admission.authenticate(self.policy, token, self.key, self.challenge)
+        return admission.authenticate(self.policy, token, self.key, self.challenge,expected_subject=expected_subject)
 
     def test_grant_denials(self):
+        self.assertEqual(self.auth(expected_subject='a')[1],'a')
+        with self.assertRaises(admission.NotMember):self.auth(expected_subject='a',groups=[])
+        for groups in ([],['/workspace-users']):
+            with self.assertRaisesRegex(PermissionError,'wrong commissioned subject'):
+                self.auth(expected_subject='other',groups=groups)
         for changes in [dict(iss='https://another.invalid'),dict(aud=['ssh','other']),dict(azp='other'),
                         dict(acr='1'),dict(groups=['/agents']),dict(groups='/workspace-users'),dict(exp=1),
                         dict(auth_time=1), dict(nonce=admission.nonce(ssh_key(),self.challenge)),

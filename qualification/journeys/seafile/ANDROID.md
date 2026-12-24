@@ -2,11 +2,15 @@
 
 This opt-in test uses the [scoped Seafile VM](../../../release/p0-qual-seafile.json), three disposable users, real Chromium and the upstream signed Android app. It does not use the native diagnostics runner, a mobile web view, a patched APK or a release-approval receipt.
 
-## Run
+## Continuous assurance
 
-Build the scoped QCOW2 from **this checkout** and install the browser dependencies as in the [web suite](README.md#run). The web-only pilot's original QCOW2 does not contain the native transfer-ticket origin correction. Once built, reuse the immutable root for driver changes.
+Use the [Services CA media and execution procedure](../../../docs/continuous-assurance.md) with independently approved AOSP Android 14 x86-64, Chromium, standalone WebView and the stock AOSP pickers. A Google APIs AVD is not an alternative. The scoped commands below describe the separate development harness, not installed CA or release evidence.
 
-Additional host requirements: Linux with unprivileged user/network namespaces, KVM, `nsenter`, `ip`, `dnsmasq`, Android SDK emulator/platform-tools, build-tools 36.0.0 (`apksigner`) and `system-images;android-34;google_apis;x86_64`. Allow another 3 GiB for the emulator plus disk space for a disposable AVD. Supply [upstream's `seafile_4.0.14.apk`](https://github.com/haiwen/seadroid/releases/tag/v4.0.14); the test verifies the published release digest and APK signature **before booting**. The APK declares min SDK 28 and ships x86_64 libraries; the chosen API 34 system is one compatible device, not a minimum OS requirement or a version matrix.
+## Scoped development harness
+
+Build the scoped QCOW2 from **this checkout** and install the browser dependencies as in the [web suite](README.md#run). The web-only pilot's original QCOW2 does not contain the native transfer-ticket origin correction.
+
+Additional host requirements: Linux with unprivileged user/network namespaces, KVM, `nsenter`, `ip`, `dnsmasq`, Android SDK emulator/platform-tools, build-tools 36.0.0 (`apksigner`) and the reviewed `system-images/android-34/default/x86_64/` runtime. Allow disk space for a disposable AVD. Supply [upstream's `seafile_4.0.14.apk`](https://github.com/haiwen/seadroid/releases/tag/v4.0.14); the test verifies the published release digest and APK signature **before booting**. The APK declares min SDK 28 and ships x86_64 libraries; the chosen API 34 system is one compatible device, not a minimum OS requirement or a version matrix.
 
 ```sh
 export ANDROID_HOME=/absolute/path/to/android-sdk
@@ -21,10 +25,11 @@ Repeat the last command for another blank site and device. Use a non-root KVM us
 
 - A private emulator network resolves the two Files names to the VM's private edge. The relay copies TCP bytes; it does not terminate TLS, issue certificates, rewrite traffic or impersonate a server. Android Settings installs the new site's public CAs via the stock certificate and document pickers. SeaDroid uses its ordinary HTTPS account login. The driver never accepts a certificate exception.
 - The browser writer creates two private libraries and shares them read-only with the reader. The outsider signs in with separate credentials. The browser checks the known file's denial and the owner's unchanged bytes. SeaDroid checks the outsider's library listing and the reader's disabled upload control.
-- The Android reader opens the first shared file in SeaDroid. The test hashes the downloaded bytes from the app's external media cache, not a filename or the sender's fixture. After the writer revokes the share, the reader opens a **different, previously uncached** file from the stale listing. A file-specific native HTTP refusal is required; offline bytes, an empty list, DNS failure or TLS failure do not count.
+- The Android reader opens the first shared file in SeaDroid. The test hashes the downloaded bytes from the app's external media cache, not a filename or the sender's fixture. Cache creation does not prove the preview appeared: wait for the preview, go back once and confirm the original two files in the same listing.
+- The writer re-reads the sole read-only grant, removes it once and observes the matching successful DELETE and an empty share list from a new document. The reader opens a **different, previously uncached** file from the stale listing. Require the original reader process, no prior file response or cached bytes, stable coordinates, one tap, the stock error view, a 403 specific to the original host, library and file, and no downloaded bytes. An unrelated 403, a contradictory success, DNS or TLS failure does not count.
 - The Android writer selects different bytes from **Downloads** in the system file picker and uploads to the second library. A fresh browser reader session downloads the file and must reproduce its SHA-256. UI Automator drives the app; no API calls substitute for either transfer.
 
-## Measured on fresh sites and emulators
+## Historical measurements (Google APIs, not AOSP evidence)
 
 Two standalone invocations exited **0**, reusing the read-only QCOW2 but no writable state. Times in the paired column include emulator setup, OS trust installation, account enrollment and both transfers, not VM commissioning. The hashes below are the independently checked payloads, not image hashes.
 

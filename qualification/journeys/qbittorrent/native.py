@@ -95,3 +95,11 @@ def run(port, path):
     assert writer.request('GET', '/torrents/tags')[0] == 403
     print(json.dumps(dict(journey='qbittorrent-native-tags', tag=tag, independentSession=True,
                           unauthorized=no_auth, missingSession=[no_session, no_delete], removed=True)), flush=True)
+
+
+if __name__ == '__main__':
+    import os
+    from pathlib import Path
+    if os.environ.get('PW_CA_FRESH')!='1' or os.environ['PW_WEB_PORT']!='443' or os.getuid()==0:
+        raise PermissionError('requires isolated CA client')
+    run(443, Path(os.environ['PW_SITE']))

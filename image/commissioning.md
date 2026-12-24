@@ -11,7 +11,7 @@ umask 077
 # Only pass --accept-qbittorrent-notice if the operator has reviewed the native notice and agrees to run it.
 image/build-profile.sh policy --owner-login "$login" --owner-email "$email" \
     --planka-notice "$notice" --accept-qbittorrent-notice --smbios "$private_dir/first-boot.arg"
-# Append this single argument to a private no-NIC QEMU boot of the read-only QCOW2 and blank ext4 P0SITE:
+# Append this single argument to a private no-NIC QEMU boot of a writable installation copy of the pinned QCOW2 and blank ext4 P0SITE:
 #   -smbios "$(<"$private_dir/first-boot.arg")"
 ```
 

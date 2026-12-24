@@ -1,0 +1,32 @@
+import sys, pathlib,runpy,tempfile,json,subprocess
+from unittest.mock import patch
+P=pathlib.Path;G=P(__file__).resolve().parent
+for p in G.glob('*.py'):compile(p.read_bytes(),str(p),'exec')
+ns=runpy.run_path(str(G/'chain'));sys.path.insert(0,str(G));import common as c
+for mode in ['full','providers-only','no-shutdown','changed-disk','changed-contract']:
+ with tempfile.TemporaryDirectory() as t:
+  root=P(t);run=ns['run'];calls=[]
+  def attempt(args,**kw):
+   if args[0]=='lsof':return subprocess.CompletedProcess(args,1)
+   lane=args[2].stem;calls.append(lane);d=root/'run999'
+   if lane=='finish':return subprocess.CompletedProcess(args,1)
+   sub=d/lane;sub.mkdir();nonce=json.loads((d/'contract').read_bytes())['run']
+   c.dump(sub/'intent',dict(run=nonce,scope=lane,contract=c.digest(d/'contract'),launcher=c.digest(args[2])))
+   if mode!='no-shutdown':c.dump(sub/('initial.shutdown' if lane=='recovery' else 'shutdown'),nonce)
+   (sub/'os').write_text(str(sub));disk=sub/'os-disk/system.qcow2';disk.parent.mkdir();disk.write_bytes(b'offline negative control')
+   (sub/('stopped.sha' if lane in ('recovery','edge') else 'stopped')).write_text(c.digest(disk))
+   if mode=='changed-disk':disk.write_bytes(b'changed')
+   if mode=='changed-contract':(d/'contract').write_text('{}')
+   return subprocess.CompletedProcess(args,1)
+  def launch():return run('run999','--'+('providers-only' if mode=='providers-only' else 'full')+'=run999')
+  scripts=c.pins();binding=c.binding()
+  with patch.dict(run.__globals__,G=root),patch.object(c,'pins',return_value=scripts),patch.object(c,'binding',return_value=binding),patch.object(subprocess,'run',side_effect=attempt):
+   for k in [*c.lanes,'finish']:(root/(k+'.py')).write_bytes((G/(k+'.py')).read_bytes())
+   try:rc=launch()
+   except (AssertionError,FileNotFoundError,KeyError):assert mode not in ('full','providers-only') and calls==['clients']
+   else:assert rc==1 and calls==list(c.lanes)[int(mode=='providers-only'):]+['finish']
+   assert not (root/'run999/report.json').exists()
+   try:launch()
+   except FileExistsError:pass
+   else:raise AssertionError('duplicate run')
+print('failure continuation, shutdown fence, disk fence, contract fence and duplicate rejection verified')

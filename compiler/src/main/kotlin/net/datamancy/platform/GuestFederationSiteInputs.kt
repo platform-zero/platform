@@ -28,7 +28,8 @@ internal object GuestFederationSiteInputs {
 
     fun forSelection(fragments: List<GraphFragment>, grafanaRoster: Boolean = false, erpRoster: Boolean = false,
         searchRoster: Boolean = false, financeRoster: Boolean = false, choreRoster: Boolean = false, localMail: Boolean = false, homeRoster: Boolean = false, mediaRoster: Boolean = false,
-        kopiaOperator: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false, fullStack: Boolean = false, laneReview: Boolean = false, workplace: Boolean = false): Map<String, String> {
+        kopiaOperator: Boolean = false, socialRoster: Boolean = false, boardRoster: Boolean = false, fullStack: Boolean = false, laneReview: Boolean = false, workplace: Boolean = false,
+        baoRoster: Boolean = false): Map<String, String> {
         require(fragments.map { it.product }.distinct().size == fragments.size) { "Select one revision per product" }
         val selected = fragments.filter { audited[it.product] == (it.id to it.revision) }
         val owners = selected.map { it.product }.toSet()
@@ -50,7 +51,7 @@ internal object GuestFederationSiteInputs {
                     "mail-bootstrap.env" to MailRuntime.bootstrapEnvironment(hex("mail-recovery-admin")),
                     "mail-bootstrap.py" to MailRuntime.siteBootstrapScript(GuestOwnerMail.available(fragments),
                         GuestOwnerMail.available(fragments) && fragments.any(GuestWiki::selected), GuestSeafileRoster.available(fragments),
-                        ntfyRosterCapable = GuestNtfyRoster.available(fragments),
+                        baoRoster = baoRoster, ntfyRosterCapable = GuestNtfyRoster.available(fragments),
                         alertmanagerRosterCapable = GuestAlertmanagerRoster.available(fragments),
                         sogoRosterCapable = sogoDraftsCapable(fragments),
                         localMailCapable = localMail && sogoDraftsCapable(fragments),

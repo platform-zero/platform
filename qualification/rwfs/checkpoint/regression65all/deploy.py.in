@@ -1,0 +1,25 @@
+from pathlib import Path as P
+import sys,os,json,subprocess as sp,shutil,runpy,hashlib
+D=P(__file__).resolve().parent;A=D.parent;B=A/'batch65';R=A/'reuse';T=A/'trial65';U=R/'update60';W=D/'fork';disk=W/'os-disk/system.qcow2'
+assert __debug__ and P.cwd()==B and A==P('@CA_WORK@')
+sys.path[:0]=[str(R),str(B/'image')]
+import volume as v,public_store
+from volume import check,digest
+from ovmf_test import os_drive
+launch=runpy.run_path('image/test-assurance-ovmf.py')
+import assurance
+from plan import runner_digest
+base=v.DISK;prior=(R/'warm107/stopped.sha').read_text()
+links=['/etc/systemd/system/multi-user.target.wants/p0-appliance.service','/etc/systemd/system/timers.target.wants/p0-ca.timer']
+plan='/usr/share/p0/assurance.json';old=A/'edge64/oldplan';new=D/'plan'
+def admission():
+ v.guard();assert digest(base)==prior==(U/'prior.sha').read_text()
+ assert (T/'audit.rc').read_text().strip()=='0' and (T/'prepare.rc').read_text().strip()=='0'
+ check('sha256sum','-c',A/'patch1/dev.pin');check('sha256sum','-c',A/'patch65/staged.pin')
+ assert runner_digest()==(A/'patch65/ca/runner.sha256').read_text().strip()
+
+def check_disk():
+ assert disk.resolve()==disk and not disk.samefile(base) and disk.stat().st_nlink==1 and disk.stat().st_mode&0o7777==0o600
+ assert sp.run(['lsof','-t','--',disk,base,v.BASE],capture_output=True).returncode==1
+ os_drive(W,v.BASE,'restart');check('qemu-img','check',disk);v.DISK=disk
+

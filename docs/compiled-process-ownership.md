@@ -26,7 +26,7 @@ Artifact provenance remains separate: **24 daemon artifacts** are still not uniq
 
 The inventory exposes `memoryReservationMiB`, using the generation controller's conservative calculation: daemon limits plus the largest initializer limit per member. A regression compares the inventory value with an actually prepared unit bundle.
 
-The full private proof graph reserves **102,528 MiB**, plus **16,384 MiB headroom**. Read-only observation before final execution found **42,889 MiB available**. The full graph was **not prepared or staged**. Canonical consolidation and tested resource sizing are required; protected workloads must not be evicted and limits must not be silently lowered.
+The full graph was **not prepared or staged**. Canonical consolidation and tested resource sizing are required; protected workloads must not be evicted and limits must not be silently lowered.
 
 The smaller native client supports:
 

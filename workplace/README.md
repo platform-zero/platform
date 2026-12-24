@@ -4,7 +4,7 @@ The [plan](../docs/human-agent-interface.md) sets the target. This directory is 
 
 ## What runs where
 
-- The companion boots its own Debian live root (read-only QCOW2 with disposable overlay) and a separate ext4 `P0WORK` data disk. The latter owns Linux account bindings, rootless Podman storage and homes. It must not be a Services disk. Back up and protect it as sensitive data.
+- The companion boots a private writable Debian ext4 `P0ROOT` installed from a pinned QCOW2 template and a separate ext4 `P0WORK` data disk. Keep the installed OS across ordinary reboots; [the upgrade test](../image/README.md#run-and-verify) distinguishes an OS replacement from a reboot. The latter owns Linux account bindings, rootless Podman storage and homes. It must not be a Services disk. Back up and protect it as sensitive data.
 - `guest/accounts.py` reads the same root-owned `0600` `/work/accounts.json` for boot, enrollment, suspension and provider and workload delivery. It rejects links, duplicate fields, ambiguous identities and files over 16 MiB. The serialized writer syncs a new file, replaces the old one and syncs the parent before reporting success. A failure after replacement needs inspection, not another enrollment. This does not make account creation, home provisioning and session termination one transaction.
 - `guest/sshd_config` accepts Ed25519 user certificates only. It forces the Worklane launcher and forbids forwarding. `worklane` manages labeled containers under the signed-in Linux UID. The lane UUID and active marker are independent of the terminal. Detach with **Ctrl+B, d**. A fresh empty TUIOS desktop uses **n** to create a window and **i** to enter the shell. Bare `worklane` offers the fzf menu; explicit SSH commands are `worklane list`, `worklane create NAME [base|dev]`, `worklane open NAME` (with a PTY), `worklane start NAME`, `worklane stop NAME`, `worklane replace NAME base|dev` and `worklane delete NAME --confirm` (replacement and deletion require a stopped lane). Replacement prepares a second container before retiring the previous one. The replacement journal rolls back or completes an interrupted rename when the container IDs and labels match. Ambiguous states require operator reconciliation, not a new identity.
 - `oidc.py` uses a native authorization code, loopback return, PKCE S256, issuer/state checks and a nonce bound to the proposed SSH public key. `guest/enroll.py` is a local privileged helper, **not** a network service. It validates the short-lived ID proof against provisioned keys and requires fresh MFA assurance plus explicit `/workspace-users` membership. It assigns one Linux account per `(issuer, sub)` and produces a short-lived certificate. Signing requires a private `workplace-ssh-ca` systemd credential supplied by the privileged service. Only the disposable admission unit maps `/work/ssh/disposable_ca` to it. The test CA and `tests/admission_link.py` are synthetic test infrastructure, not a production custody or revocation design.
@@ -49,15 +49,27 @@ Use fresh, private directories on the build SSD. `build-rootfs.sh` needs `mmdebs
 # As an unprivileged builder, with reviewed binaries and a stock Pi package directory.
 workplace/build-lane.sh base "$base_tar" "$tuios" "$node" "$pi_package" "$profiles/base.oci"
 workplace/build-lane.sh dev  "$dev_tar"  "$tuios" "$node" "$pi_package" "$profiles/dev.oci"
-# In the dedicated privileged builder, with trusted frozen inputs only.
+# As the build user (fakeroot), with trusted frozen inputs only.
 workplace/build-vm.sh "$vm_tar" "$profiles" "$epoch" "$new_image"
 ```
+
+For disposable templates use the same [three-generation scratch pool](../image/README.md#disposable-build-disks-keep-three-per-appliance) as Services. Set `P0_HOLD_DISK=1` when building a shared template for queued siblings. Release it only after the last consumer finishes. Keep operational and release disks outside the pool.
 
 Do not use a Pi home, provider login directory or model configuration as a build input. The package includes `dist/cli.js`, dependencies and documentation. Both lane profiles are non-root, capability-free and read-only except the persistent home and temporary scratch. There is no host Podman socket, personal dotfile import, nested KVM, GUI or browser terminal. A site without an enrolled peer runs offline. The scoped link profile only permits HTTPS to the private Services NIC, **not** general egress.
 
 `principals.py` records a local, non-secret mapping from verified issuer and subject to an application’s immutable native account ID at one origin. It reserves the operation before a one-time creation, rejects duplicate accounts and refuses to provision on lookup. An interrupted creation leaves a pending record for independent reconciliation. This is not an authorization database. The paired PLANKA fixture uses the controller’s private registry, the owner’s ordinary application setup interface and the lane’s own `whoami`; it is not unattended production provisioning.
 
 ### Native Worklane integration
+
+Use [Continuous Assurance](../docs/continuous-assurance.md) for Services-resident execution. Build a CA-capable Services image from `tests/stack-workplace.json` and use a pinned standalone Workplace **OS**, not a work disk. For the local group:
+
+```sh
+python3 -IB image/test-assurance-ovmf.py "$services" "$ssd" --sha256 "$services_sha" \
+  --journey workplace.private --mode sso --disruptive \
+  --workplace-image "$workplace" --workplace-sha256 "$workplace_sha"
+```
+
+One disposable pair must pass 14 application and five lifecycle checks. The private group rejects an upstream connector and reports the missing search authorization. Only with explicit permission to send the real query, replace `workplace.private` with `workplace.integrated` and add `--real-search` for all 20 checks. Neither mode admits a production peer or substitutes for a stopped-disk recovery rehearsal. The sibling-VM diagnostics below are not Services-local CA evidence.
 
 The development target is one fresh Services site and one Workplace installation for all 15 native application families. The human journeys remain independent evidence. The `workplace_plan.py` manifest lists only the native applications; authentication, isolation, persistence and lifecycle are shared checks. A scoped driver run is useful for diagnosis but cannot fill an integrated result. Credentials are exercised through the applications; collaboration workflows are optional examples, not acceptance tests.
 
@@ -81,7 +93,7 @@ For a [cold integrity rehearsal](../qualification/integrity/README.md), explicit
 
 Run `python3 -IB -m unittest discover -s workplace/tests` with PyJWT, cryptography, the E2E Matrix SDK, vobject, markdown-it-py and PyAV. `python3 -IB workplace/tests/network_probe.py` checks the guest TCP policy using only synthetic endpoints in fresh unprivileged network namespaces; it requires subordinate ID mappings, iproute2 and nftables. Missing optional SDKs cause skips, not proof. Check `workplace/worklane`, `workplace/build*.sh` and `workplace/guest/peer` with ShellCheck. These tests never commission a real account.
 
-VM diagnostics require KVM, OVMF, OpenSSH, tmux, fakeroot, an empty private directory on `/mnt/stack` with 178 GiB free, and an **unprivileged network namespace with no external interfaces or routes**. The default is loopback only. The integrated launcher also creates a local veth pair for the offline-aware DoneTick browser: both ends stay in the same namespace, without a gateway. Search still uses only the catalog connector. Use absolute paths with the test environment's Python. Keep each image, source snapshot and evidence directory separate. Do not rerun inside a used directory or run concurrent VM lifecycles. The shared grow-only controller uses an 8 GiB base, 2 GiB steps, 32 GiB ceiling and 8 GiB live host reserve. Test resources are synthetic, including per-attempt credentials in the private scratch. A review run sets `P0_WORKPLACE_REVIEW=1` with `pyte`, Pillow and DejaVu Sans Mono installed. It renders the current 160×54 terminal grid at a dedicated post-login checkpoint. These are terminal renders, not Playwright screenshots. Never record login screens or raw PTY logs.
+VM diagnostics require KVM, OVMF, OpenSSH, tmux, fakeroot, an empty private directory on `/mnt/stack` with 178 GiB free, and an **unprivileged network namespace with no external interfaces or routes**. The default is loopback only. The integrated launcher also creates a local veth pair for the offline-aware DoneTick browser: both ends stay in the same namespace, without a gateway. Search still uses only the catalog connector. Use absolute paths with the test environment's Python. Keep each image, source snapshot and evidence directory separate. Do not rerun inside a used directory or run concurrent VM lifecycles. The shared grow-only controller uses an 8 GiB base, 2 GiB steps and a 32 GiB ceiling. Test resources are synthetic, including per-attempt credentials in the private scratch. A review run sets `P0_WORKPLACE_REVIEW=1` with `pyte`, Pillow and DejaVu Sans Mono installed. It renders the current 160×54 terminal grid at a dedicated post-login checkpoint. These are terminal renders, not Playwright screenshots. Never record login screens or raw PTY logs.
 
 | Entry point under `workplace/tests/` | Evidence boundary |
 | --- | --- |
@@ -107,7 +119,7 @@ VM diagnostics require KVM, OVMF, OpenSSH, tmux, fakeroot, an empty private dire
 | `native.py searxng SEARCH_LANES_SSO_IMAGE --real-search --workload-accounts` | Adds two separately commissioned service accounts on the [disposable lanes selection](../qualification/journeys/searxng/stack-lanes-sso.json). Only the research account has the reader group. This control runs outside Workplace. |
 | `paired.py SEARCH_LANES_SSO_IMAGE IMAGE KEYCLOAK_HOME --real-search` | Two guest VMs. The controller associates each verified workload with a separate Services account and sends only the short-lived access token to that lane. Checks parked denial, research results, browser witness, expiry and a fresh issuance. The search issuer and test SSH issuer are distinct. |
 
-Both search-account profiles require at least 40 GiB host `MemAvailable` and the catalog-only connector. They use only `Debian documentation`. The Services guest alone holds client secrets. The paired test channel accepts one initial issuance and one renewal, not a caller-selected account or scope. Its receipt checks guard routing; the gateway must still validate the JWT and apply the reader group. These are diagnostic procedures, not evidence of a pass.
+Both search-account profiles require the catalog-only connector. They use only `Debian documentation`. The Services guest alone holds client secrets. The paired test channel accepts one initial issuance and one renewal, not a caller-selected account or scope. Its receipt checks guard routing; the gateway must still validate the JWT and apply the reader group. These are diagnostic procedures, not evidence of a pass.
 
 ## Before deployment
 

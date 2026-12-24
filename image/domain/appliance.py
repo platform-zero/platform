@@ -13,6 +13,7 @@ from verify import require
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'qualification/full_stack'))
 from shared_vm import fresh
+from catalog import CUMULATIVE
 from pair import sha256
 
 
@@ -29,9 +30,7 @@ def boot(image, pin, scratch, *, profile='sso'):
     require(re.fullmatch('[0-9a-f]{64}', pin) and sha256(image) == pin, 'domain image pin mismatch')
     print('Verified domain image', pin, flush=True)
     host, guest = socket.socketpair()
-    commissioning = (dict(disjoint=True, files=True, social=True, importer=True, operators=True,
-                          board=True, desk=True, chore=True, home=True, media=True, elastic_base_gib=8)
-                     if profile == 'sso' else dict(domain_direct=True))
+    commissioning = dict(CUMULATIVE,terminal=False,elastic_base_gib=8) if profile=='sso' else dict(domain_direct=True)
     with host, guest, fresh(image, 1, scratch, {}, domain_link=guest, **commissioning) as vm:
         print(f'{profile.upper()} site ready', vm.site_id, flush=True)
         host.settimeout(120)

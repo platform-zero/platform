@@ -2846,7 +2846,7 @@
         "id": "resource",
         "source": "unbounded old service limits",
         "destination": "single resource-admitted private release",
-        "contract": "16384 MiB available-memory and 10240 MiB free-disk headroom, no partial-release qualification"
+        "contract": "10240 MiB free-disk headroom, no partial-release qualification"
       }
     ],
     "wiring": [

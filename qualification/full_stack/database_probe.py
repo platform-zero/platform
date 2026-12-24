@@ -141,7 +141,7 @@ def valkey(volumes):
                 for p in directory.glob('appendonly.aof.*.incr.aof')))
 
 
-def office(volumes):
+def office(volumes, *, returning=False, commissioning=False):
     old = volumes/'seafile-state/office-callbacks.sqlite3'
     if old.exists() or old.is_symlink():
         return False
@@ -154,9 +154,23 @@ with closing(ledger.connect()) as db, db.cursor() as cur:
     assert cur.fetchone()[1]
     cur.execute("SELECT @@global.innodb_flush_log_at_trx_commit, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='p0_office_callbacks'")
     assert cur.fetchall()==((1,'InnoDB'),)
-    cur.execute('SELECT CURRENT_USER(), DATABASE(), COUNT(*) FROM p0_office_callbacks')
-    user, database, count = cur.fetchone()
-    assert user.split('@')[0]=='seafile_runtime' and database=='seahub_db' and count==0
+    cur.execute('SELECT CURRENT_USER(), DATABASE()')
+    user, database = cur.fetchone()
+    assert user.split('@')[0]=='seafile_runtime' and database=='seahub_db'
+'''
+    if type(returning) is not bool or type(commissioning) is not bool or commissioning and not returning:
+        raise ValueError('invalid Office admission')
+    if commissioning:
+        check += b'''    cur.execute("SELECT COUNT(*), COUNT(CASE WHEN state='done' AND expires>0 AND LENGTH(operation_key)=83 AND operation_key REGEXP BINARY '^office-callback-v2:[0-9a-f]{64}$' THEN 1 END) FROM p0_office_callbacks")
+    total, valid = cur.fetchone()
+    assert 0 <= total == valid <= 100000
+'''
+    check += b'''    from pymysql.err import OperationalError
+    try:cur.execute('SELECT 1 FROM mysql.global_priv LIMIT 0')
+    except OperationalError as error:assert error.args[0]==1142
+    else:raise RuntimeError('unexpected schema access')
+''' if returning else b'''    cur.execute('SELECT COUNT(*) FROM p0_office_callbacks')
+    assert cur.fetchone()==(0,)
 '''
     result = subprocess.run(['podman', 'exec', '-i', 'p0v3-vm-seafile-backend', 'python3', '-IB', '-'],
                             input=check, capture_output=True, timeout=15)
@@ -171,11 +185,14 @@ def probe(mode, volumes):
     applications = {'recorder': recorder_return, 'corpus': lambda: corpus_search(empty=owner)}
     # Integrated Workplace uses upstream search and has no CrowdSec or RSS.
     full = (*DATABASES, *extra)
-    selected = {'direct': ('donetick',), 'sso': full, 'owner-empty': full,
+    selected = {'direct': ('donetick',), 'sso': full, 'installed-sso': full, 'owner-empty': full,
                 'workplace': ('donetick', 'grafana', 'recorder', 'jupyterhub', *extra)}
     for name in selected[mode]:
         try:
-            if name in extra:
+            if name=='office' and mode=='installed-sso':
+                # Existing callbacks are durable. Check isolation, not a fresh ledger.
+                verified = office(volumes,returning=True,commissioning=True)
+            elif name in extra:
                 verified = extra[name](volumes)
             elif owner and name == 'corpus':
                 verified = witness(name, volumes, empty_corpus=True)

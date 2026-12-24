@@ -60,6 +60,8 @@ REFRESHED_VALKEY = b'9.2.2'
 REDIS_COMPAT_VERSION = b'7.2.4'
 LOGIN_ACTIVITY = re.compile(rb'activity:logins:[0-9]{1,12}\Z')
 ACCOUNT_ACTIVITY = re.compile(rb'activity:accounts:local:[0-9]{1,12}\Z')
+# PostStatusService counts replies to another account by UTC day.
+REPLY_ACTIVITY = re.compile(rb'activity:interactions:([1-9][0-9]{9})\Z')
 CONTEXT_REFRESH = re.compile(rb'context:[1-9][0-9]{0,18}:refresh\Z')
 HOME_REFRESH = re.compile(rb'account:[1-9][0-9]{0,18}:regeneration\Z')
 REMOTE_REPAIR = b'remote_collection_repair:last_known_good'
@@ -164,6 +166,7 @@ class Profile:
         # dynamic Lua keys. Keep the existing provider ACL unchanged.
         return ((cmd in ('PFADD', 'PFCOUNT', 'EXPIRE') and LOGIN_ACTIVITY.fullmatch(key)) or
                 (cmd in ('INCRBY', 'GET', 'MGET', 'EXPIRE') and ACCOUNT_ACTIVITY.fullmatch(key)) or
+                (cmd in ('INCRBY', 'EXPIRE') and REPLY_ACTIVITY.fullmatch(key)) or
                 (cmd in ('TYPE', 'DEL', 'EXISTS', 'HGET', 'HSET', 'HINCRBY', 'EXPIRE') and HOME_REFRESH.fullmatch(key)) or
                 (cmd == 'SET' and key == b'process_cleanup') or
                 (cmd in ('GET', 'SET') and key == REMOTE_REPAIR) or
@@ -256,6 +259,10 @@ class Profile:
             if len(argv) < 2: raise ValueError('Missing Redis key')
             self.checked_key(cmd, argv[1])
             key = argv[1]
+            if day := REPLY_ACTIVITY.fullmatch(key):
+                # Stock ActivityTracker.add(1), then ActiveSupport's six months.
+                if int(day[1]) % 86400 or argv[2:] != ([b'1'] if cmd == 'INCRBY' else [b'15778476']):
+                    raise ValueError('Unreviewed interaction counter operation')
             if key in ANTISPAM_TEXTS and len(argv) != 2:
                 raise ValueError('Unreviewed Mastodon antispam query')
             if SECOND_FACTOR_ATTEMPTS.fullmatch(key) and argv[2:] != ([b'3600'] if cmd == 'EXPIRE' else []):

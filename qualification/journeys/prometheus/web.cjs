@@ -1,20 +1,50 @@
 'use strict';
-const {launch}=require('../../journey_core/browser.cjs'),{login,deniedNavigation}=require('../../journey_core/gateway.cjs');
-const {expression,labels,readWindow}=require('./readback.cjs');
-const {origin:route}=require('../../journey_core/routes.cjs');
-let stage='start';
-async function prepareReadback(b,origin,mark=()=>{}){
-  stage='operator sign-in';mark('query-operator');const page=await login(b,origin+'/query','owner');
-  stage='original table';mark('query-window');const end=Math.floor(Date.now()/1000)-1,first=await readWindow(page,origin,end);
+const assert=require('node:assert/strict');
+const {launch,origin}=require('../../journey_core/browser.cjs');
+const {deniedNavigation,login}=require('../../journey_core/gateway.cjs');
+const {expression,readWindow}=require('./readback.cjs');
+
+const site=origin('prometheus');
+const entry=site+'/query';
+
+// The same historical minute must be observable twice. Leave the newest
+// scrape out of the cut so that a scrape still being committed cannot join it.
+async function firstWindow(browser,signIn,mark){
+  const page=await signIn(browser,entry,'owner');
+  const end=Math.floor(Date.now()/1000)-10;
+  const first=await readWindow(page,site,end,undefined,stage=>mark('query-'+stage));
   return {page,end,first};
 }
-async function run(){const origin=route('prometheus'),b=await launch(origin);try{
-  const {page:p,end,first}=await prepareReadback(b,origin);
-  stage='new query page';const repeat=await p.context().newPage();await repeat.goto(origin+'/query');await readWindow(repeat,origin,end,first);
-  await require('../../journey_core/review.cjs')(repeat,origin);
-  stage='excluded operator';const outsider=await login(b,origin+'/query','outsider',true);
-  await deniedNavigation(outsider,origin+'/api/v1/query?'+new URLSearchParams({query:expression(end)}));
-  console.log(JSON.stringify({journey:'prometheus-historical-table',labels,rangeEnd:end,samples:first.length,reopened:first.at(-1),excluded:403}));
-}finally{await b.close();}}
-module.exports={prepareReadback};
-if(require.main===module)run().catch(e=>{console.error('Prometheus failed:',stage,e.name,String(e.stack).match(/(?:web|gateway|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+
+async function prepareReadback(browser,requested,mark){
+  assert.equal(requested,site);
+  return firstWindow(browser,login,mark);
+}
+
+async function run(signIn=login,finish,mark=()=>{}){
+  const browser=await launch(site);
+  try{
+    const {page,end,first}=await firstWindow(browser,signIn,mark);
+    const context=page.context();
+    await page.close();
+    mark('reopen');
+    const revisit=await context.newPage();
+    const navigation=await revisit.goto(entry,{waitUntil:'domcontentloaded'});
+    assert.equal(navigation.status(),200);
+    assert.equal(navigation.url(),entry);
+    await readWindow(revisit,site,end,first,stage=>mark('reopen-'+stage));
+    await require('../../journey_core/review.cjs')(revisit,site);
+
+    // The gateway must deny both the document and this exact PromQL query.
+    // A redirect, a failed login or a different denied API is not a witness.
+    const outsider=await signIn(browser,entry,'outsider',true);
+    assert.notEqual(outsider.context(),context);
+    mark('denial');
+    const query=new URL('/api/v1/query',site);
+    query.searchParams.set('query',expression(end));
+    await deniedNavigation(outsider,query.href);
+    if(finish)await finish(revisit,outsider);
+  }finally{await browser.close();}
+}
+module.exports={prepareReadback,run};
+if(require.main===module)run().catch(()=>{process.exitCode=1;});

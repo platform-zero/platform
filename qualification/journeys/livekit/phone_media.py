@@ -1,5 +1,6 @@
 """Synthetic camera, microphone and speaker readback at the stock emulator's device boundary."""
 from contextlib import contextmanager
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -51,6 +52,23 @@ def energy(data,rate):
     return math.sqrt(total/len(samples))/32768,2*(real**2+imag**2)/(len(samples)*total)
 
 
+def audio_schema(path):
+    # Debian's grpc_tools rejects proto3 optional fields in the unrelated
+    # camera controls. Project only the three unmodified audio declarations
+    # and their original wire package from the independently pinned SDK.
+    raw=path.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!='9a4b0f704b0d4cdda652f89fbd50bb3d54da3d46ec8efe6e8b2a2a135ef10e69':
+        raise ValueError('unexpected emulator controller schema')
+    text=raw.decode('utf-8')
+    lines=text.splitlines()
+    header=[next(line for line in lines if line.startswith(prefix)) for prefix in
+            ('syntax =','package ','import "google/protobuf/empty.proto"','service EmulatorController {')]
+    methods=[next(line for line in lines if line.startswith('    rpc '+name+'('))
+             for name in ('streamAudio','injectAudio','getMicrophoneState')]
+    messages=text[text.index('\nmessage AudioFormat {'):text.index('\nmessage SmsMessage {')]
+    return '\n'.join([*header,*methods,'}',messages])
+
+
 @contextmanager
 def buses(site):
     """Generate bindings from this SDK's controller.proto. Connect after the AVD starts."""
@@ -61,7 +79,9 @@ def buses(site):
     sdk=Path(os.environ['ANDROID_HOME']); proto=sdk/'emulator/lib/emulator_controller.proto'
     with tempfile.TemporaryDirectory(dir=site) as tmp:
         p=Path(tmp);certificates(p);photo=p/'blue.png';blue_png(photo)
-        if protoc.main(['protoc','-I'+str(proto.parent),'-I'+str(Path(grpc_tools.__file__).resolve().parent/'_proto'),'--python_out='+tmp,'--grpc_python_out='+tmp,str(proto)]):raise RuntimeError('SDK emulator audio bindings unavailable')
+        schema=p/proto.name
+        schema.write_text(audio_schema(proto))
+        if protoc.main(['protoc','-I'+tmp,'-I'+str(Path(grpc_tools.__file__).resolve().parent/'_proto'),'--python_out='+tmp,'--grpc_python_out='+tmp,str(schema)]):raise RuntimeError('SDK emulator audio bindings unavailable')
         sys.path.insert(0,tmp)
         try:
             import emulator_controller_pb2 as P

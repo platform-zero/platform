@@ -7,6 +7,24 @@ unset CDPATH ENV BASH_ENV FZF_DEFAULT_OPTS FZF_DEFAULT_COMMAND CONTAINER_HOST DO
 fail() { echo "worklane: $*" >&2; exit 1; }
 (( UID != 0 )) || fail 'rootless account required'
 state=$HOME/.local/share/worklane
+client=''
+# Installed assurance certificates are inspection-only. Do not even create
+# state, recover a replacement or open a terminal on a returning observation.
+if [[ ${1-} == --ssh && ( $(id -un) == caowner || $(id -un) == capeer ) &&
+      ! -e /run/workplace/disposable-sibling ]]; then
+    [[ $(id -un) == caowner && ${SSH_ORIGINAL_COMMAND-} == 'worklane observe assurance' &&
+       ${SSH_CONNECTION-} =~ ^10\.77\.0\.1\ [0-9]+\ 10\.77\.0\.2\ 22$ && ! -t 0 &&
+       -f /run/workplace/assurance/caowner && -f $state/lock ]] || fail 'inspection only'
+    exec 9<"$state/lock"
+    flock -sn 9 || fail busy
+    [[ ! -e $state/replace.json && ! -L $state/replace.json ]] || fail 'replacement pending'
+    info=$(/usr/bin/podman inspect --type container --format '{{index .Config.Labels "net.p0.worklane.owner"}} {{index .Config.Labels "net.p0.worklane.uuid"}} {{.State.Status}}' p0-lane-assurance 9>&-)
+    [[ $info =~ ^$UID\ ([a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})\ running$ ]] || fail 'not running'
+    uuid=${BASH_REMATCH[1]}
+    [[ -f $state/$uuid/active && -d $state/$uuid/home ]] || fail 'not active'
+    printf '%s\n' "$info"
+    exit 0
+fi
 mkdir -p "$state"
 exec 9>"$state/lock"
 flock -w 60 9 || fail busy
@@ -66,6 +84,24 @@ if [[ ${1-} == --ssh ]]; then
     read -ra words <<<"$cmd"
     [[ ! $cmd || ${words[0]-} == worklane ]] || fail 'only worklane commands are allowed'
     set -- "${words[@]:1}"
+    # Optional, root-staged private client. No shell, program, application
+    # arguments or grant on the SSH command line. Not present on normal boots.
+    if [[ ${1-} == client || ${1-} == create-client ]]; then
+        client=/run/workplace/sibling-client.py
+        [[ ( ( $1 == client && $# == 3 ) || ( $1 == create-client && $# == 2 ) ) &&
+           $2 == assurance && ( ( $UID == 10000 && $(id -un) == caowner ) ||
+                                ( $UID == 10001 && $(id -un) == capeer ) ) &&
+           ${SSH_CONNECTION-} =~ ^10\.77\.0\.1\ [0-9]+\ 10\.77\.0\.2\ 22$ &&
+           -f /run/workplace/assurance/$(id -un) && -f $client && ! -L $client &&
+           $(stat -c %u:%a "$client") == 0:444 && ! -t 0 ]] || fail 'client unavailable'
+        if [[ $1 == client ]]; then
+            select_lane "$2"
+            [[ $3 == "$uuid" && -f $dir/active ]] || fail 'inactive or changed lane'
+            podman exec -i "$name" /usr/bin/python3 -IB -c "$(<"$client")"
+            exit 0
+        fi
+        set -- create assurance
+    fi
 fi
 if (( $# == 0 )); then
     choice=$(printf '%s\n' open list create start stop replace delete | fzf --prompt='Worklane > ')
@@ -120,8 +156,15 @@ case $1 in
             for endpoint in "${endpoints[@]}"; do
                 [[ $endpoint =~ ^--add-host=[a-z0-9.-]+:10\.77\.0\.1$ || $endpoint =~ ^--dns=[0-9.]+$ ]] || fail 'invalid peer route'
             done
+            trust=/run/workplace/peer.pem
+            if [[ ${SSH_ORIGINAL_COMMAND-} == 'worklane create-client assurance' && ${client-} == /run/workplace/sibling-client.py ]]; then
+                # Only the root-staged disposable helper can provision this
+                # lane's public CA and fixture identity, never site-wide trust.
+                /usr/bin/python3 -IB "$client" --prepare "$uuid"
+                trust=$grants/peer.pem
+            fi
             link=('--network=slirp4netns:allow_host_loopback=false,enable_ipv6=false'
-                  "${endpoints[@]}" --volume /run/workplace/peer.pem:/etc/workplace-peer.pem:ro)
+                  "${endpoints[@]}" --volume "$trust:/etc/workplace-peer.pem:ro")
         fi
         if [[ $1 == replace ]]; then
             original=$(replacement "$name" "$uuid")

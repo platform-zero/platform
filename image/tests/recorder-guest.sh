@@ -51,7 +51,7 @@ for name in postgres-timescale homeassistant;do
     podman image exists "$id"
     if [[ $name == homeassistant ]];then ha_image=$id;else pg_image=$id;fi
 done
-[[ -z $(podman ps -aq) && $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo) -gt $((3 * 1024 * 1024)) ]]
+[[ -z $(podman ps -aq) ]]
 if [[ $phase == install ]];then
     step provision
     openssl req -x509 -newkey rsa:2048 -nodes -keyout "$root/server/key" -out "$root/server/cert" \

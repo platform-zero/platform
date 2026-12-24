@@ -19,6 +19,7 @@ MANUAL = {
     "image/test-ovmf-boot.sh": "vm",
     "image/tests/test-recorder-ovmf.py": "vm",
     "image/tests/test-base-metadata.sh": "namespace",
+    "image/tests/test-assurance-coverage.sh": "namespace",
     "image/tests/test-owner-access.sh": "namespace",
     "qualification/journeys/openbao/test-commission.sh": "namespace",
     "qualification/proposals/ntfy/check-candidate.sh": "namespace",
@@ -38,7 +39,7 @@ MANUAL = {
     "graph/components/mastodon-rss-publisher/r1/smoke-vm.py": "vm",
     "graph/components/mastodon-rss-publisher/r1/smoke-guest.sh": "vm",
 }
-for name in ("canonical-pair", "kopia-manual", "site-mount", "site-pki"):
+for name in ("assurance", "canonical-pair", "kopia-manual", "sibling", "site-mount", "site-pki", "writable"):
     MANUAL[f"image/test-{name}-ovmf.py"] = "vm"
 
 # Extra requirements are checked before dispatch; never provision or download.
@@ -54,8 +55,10 @@ PROGRAMS = {
         "mcopy",
         "grub-file",
         "grub-mkimage",
-        "mksquashfs",
-        "unsquashfs",
+        "mke2fs",
+        "dumpe2fs",
+        "debugfs",
+        "e2fsck",
         "fixture:PAIR",
     ),
     "image/tests/test-postgres-policy.py": ("python", "initdb", "pg_ctl", "psql"),
@@ -89,6 +92,11 @@ EXTRAS = {
     },
     "test_actor.py": {"": ("py:cryptography", "py:jwt")},
     "test_admission.py": {"": ("py:cryptography", "py:jwt", "ssh-keygen")},
+    "test_fresh.py": {"FreshTests.test_sibling_issuer_cycle_": ("ssh-keygen",),
+                      "FreshTests.test_synthetic_edge_": ("openssl",)},
+    "test_installed.py": {"Returning.test_lane_certificate_is_bound_before_inspection": ("ssh-keygen",),
+                          "Returning.test_lane_inspection_stock_": ("ssh-keygen", "ssh", "sshd"),
+                          "Returning.test_installed_inspection_": ("ssh-keygen",)},
     "test_media.py": {"Media.test_real_mp4": ("py:av",)},
     "test_organizer.py": {"": ("py:vobject",)},
     "test_messaging.py": {"": ("py:nio", "py:olm")},
@@ -96,13 +104,15 @@ EXTRAS = {
         "Clients.test_constrained_documents": ("py:markdown_it",),
         "Clients.test_scoped_publication": ("py:markdown_it",),
     },
-    "test_diagnostic_controls.py": {"Controls.test_private_ext4_seed": ("namespace",)},
+    "test_diagnostic_controls.py": {"Controls.test_private_ext4_seed": ("namespace",),
+                                    "Controls.test_sibling_mfa_seed_has_no_member_certificates_or_guest_signer": ("namespace", "ssh-keygen")},
     "test_repository.py": {"Git.test_private_transport": ("namespace",)},
 }
 TOOLS = {
     "test-cold-site.py": ("age", "age-keygen", "zstd", "mke2fs", "blkid"),
-    "test-site-recovery-provision.py": ("age", "age-keygen", "mke2fs", "blkid"),
+    "test-site-recovery-provision.py": ("age", "age-keygen", "zstd", "mke2fs", "blkid"),
     "test_prepare_storage.py": ("age", "age-keygen", "mke2fs"),
+    "test_shipping.py": ("mksquashfs", "unsquashfs"),
     "test_archive.py": ("age", "age-keygen", "zstd"),
     "test_chat.py": ("age", "age-keygen"),
     "test_domain.py": ("openssl",),

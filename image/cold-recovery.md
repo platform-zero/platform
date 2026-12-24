@@ -42,4 +42,6 @@ The compressed path requires `zstd` and `prlimit`. It caps output at the declare
 
 Boot the restored disk with a compatible read-only root. Do not attach the original site, archive or recovery identity. Keep the original site offline when a restored site with the same identity is running. The standalone tool enforces the filesystem envelope, not application/schema compatibility.
 
+For a standalone Workplace data disk, pass `--workplace` to **both** commands. The tool then requires P0WORK instead of P0SITE, the stopped-source digest on both sides, and the original Workplace filesystem UUID for restore. Use a separate recovery binding. Recovering one disk does not establish consistency with Services. The [Matrix sibling rehearsal](../docs/continuous-assurance.md) tests only the retained device against a still-running Services VM.
+
 For the canonical Caddy/Valkey pair, run `python3 image/test-canonical-pair-ovmf.py RELEASE_QCOW2 NEW_PRIVATE_RUN_DIR`. For standalone cold-tool negative cases run `python3 image/test-cold-site.py -v`. Neither procedure is full-stack qualification.

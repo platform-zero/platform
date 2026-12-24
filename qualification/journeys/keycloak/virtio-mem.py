@@ -2,7 +2,6 @@
 """Prove grow-only virtio-mem on the disposable private Keycloak + Prometheus fixture."""
 import argparse
 from contextlib import contextmanager
-from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -17,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent/'seafile'))
 from vm import fixture
 from ovmf_test import digest
-from virtio_mem import GIB, MIB, GrowOnly, Trial
+from virtio_mem import MIB, GrowOnly, Trial
 
 
 @contextmanager
@@ -80,36 +79,24 @@ def verify(trial, env, record):
             if s['availableKiB']*1024 < policy.low:
                 return s
             s = check(trial.sample(b'P'))
+            if s['action'] == 'guard' and s['availableKiB']*1024 < policy.low:
+                return s
             if s['action'] != 'held':
-                raise RuntimeError('guest guard refused further pressure before low watermark')
+                raise RuntimeError('could not apply controlled guest pressure')
         raise RuntimeError('could not reach the low watermark with bounded pressure')
 
     with browser(env) as ui:
         record('browser-baseline')
         s = check(trial.sample())
-        decision,_,_ = trial.consider(s['availableKiB']*1024)
-        if decision != 'healthy':
-            raise RuntimeError('browser baseline did not leave the planned guest reserve')
         requested = 0
         try:
             while requested < policy.ceiling - policy.base:
                 s = pressure(s)
-                if requested == 0:
-                    # Prove the refusal on the live VM using a stricter test-only
-                    # reserve, never by pressuring or changing the host.
-                    host_total = int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines()
-                                          if line.startswith('MemTotal:'))) * 1024
-                    blocked = Trial(replace(policy, reserve=host_total+GIB))
-                    blocked.attach(trial.qmp, trial.wire)
-                    decision,target,host = blocked.consider(s['availableKiB']*1024)
-                    if (decision,target,trial.sizes()) != ('host-reserve',None,(0,0)):
-                        raise RuntimeError('host reserve did not prevent a QMP growth request')
-                    record('host-reserve-refused', hostAvailableMiB=host//MIB, addedMiB=0)
                 requested_at = time.monotonic()
-                decision,target,host = trial.consider(s['availableKiB']*1024)
+                decision,target = trial.consider(s['availableKiB']*1024)
                 if decision != 'grow' or target is None or target <= requested:
                     raise RuntimeError('actual guest pressure did not admit growth: '+decision)
-                record('growth-request', hostAvailableMiB=host//MIB, requestedMiB=target//MIB, **s)
+                record('growth-request', requestedMiB=target//MIB, **s)
                 deadline = time.monotonic() + 25
                 while time.monotonic() < deadline:
                     online, reported = trial.sizes()
@@ -128,7 +115,7 @@ def verify(trial, env, record):
                 requested = target
                 s = check(trial.sample())
             s = pressure(s)
-            decision,target,_ = trial.consider(s['availableKiB']*1024)
+            decision,target = trial.consider(s['availableKiB']*1024)
             if (decision,target,trial.sizes()) != ('ceiling',None,(requested,requested)):
                 raise RuntimeError('growth exceeded its configured ceiling')
             record('ceiling-refused', addedMiB=requested//MIB, **s)
@@ -169,7 +156,7 @@ def main():
             out.write(json.dumps(row,sort_keys=True)+'\n')
 
         record('profile', imageSha256=args.sha256, baseMiB=policy.base//MIB, ceilingMiB=policy.ceiling//MIB,
-               lowMiB=policy.low//MIB, stepMiB=policy.step//MIB, hostReserveMiB=policy.reserve//MIB)
+               lowMiB=policy.low//MIB, stepMiB=policy.step//MIB)
         trial = Trial(policy)
         with fixture(root,run,'prometheus',memory_trial=trial) as env:
             verify(trial,env,record)

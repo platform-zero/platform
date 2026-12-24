@@ -23,7 +23,7 @@ async function readSearch(page,term,expected){
     await page.getByText(/no results|we didn.t find any results/i).first().waitFor();
     assert.equal(await hits.count(),0);
   }
-  const rows=await hits.evaluateAll(as=>as.map(a=>[a.textContent.trim(),a.getAttribute('href')]).sort((a,b)=>a[0].localeCompare(b[0])));
+  const rows=await hits.evaluateAll(as=>as.map(a=>[a.textContent.trim(),a.getAttribute('href')]));
   assert.deepEqual(rows,expected);return rows;
 }
 module.exports={readSearch};

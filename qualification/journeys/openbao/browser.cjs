@@ -1,5 +1,5 @@
 'use strict';
-const {chromium}=require('../seafile/node_modules/playwright-core');
+const {chromium}=require('playwright-core');
 const {returningStep,resolverRules,issuer}=require('../../journey_core/browser.cjs');
 const c=require('./contract.cjs');
 const {need,origin,realm,human,uiReturn,cliReturn}=c;

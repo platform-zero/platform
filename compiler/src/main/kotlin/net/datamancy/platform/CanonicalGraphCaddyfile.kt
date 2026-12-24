@@ -46,7 +46,7 @@ internal object CanonicalGraphCaddyfile {
         val (manifest, pins) = PackagedGraphFragment.pendingV3R10()
         val base = "canonical/r10"
         require(pins.getValue("$base/index.yaml") ==
-            "a510a872eeecc0d06bd3711203a8cbdaf9079e93d4cfc989ae05db3c092bfdd6") {
+            "11007ec1604c3ad651ab4ad61bff3c7906d90c7482339cb47198d57391a0b01a") {
             "Guest ingress requires the reviewed r10 policy index"
         }
         val path = "$base/generated-caddy.json"

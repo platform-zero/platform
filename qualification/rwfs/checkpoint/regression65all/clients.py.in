@@ -1,0 +1,70 @@
+import sys,pathlib
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+from common import *
+name,permit=sys.argv[1:];assert permit=='--rwfs-regression-with-synthetic-replacements='+name
+sub,nonce=start(name,'clients');w=make_os(sub);site,uuid,store,rec=fresh(sub)
+observer=B/'image/tests/assurance-observer.sh';text=observer.read_text();a=text.index('        cache=p0v3-vm-${case_id#provider.}');b=text.index("            echo 'P0_CA_VERIFIED passed'",a);cache=text[a:b]
+cache=cache.replace('if [[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-mode") == sso ]]; then','[[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-mode") == sso ]]')
+old="assert (auth/'p0-ca-disruptive').read_bytes()==(auth/'p0-ca-journey').read_bytes()==key.encode()";assert cache.count(old)==1
+cache=cache.replace(old,"assert (auth/('p0-ca-replace-'+key.split('.')[1])).read_bytes()==key.encode() and (auth/'p0-ca-journey').read_bytes()==b'integrated'")
+text=text.replace('end=$((SECONDS+limit))','end=$((SECONDS+8100))',1).replace('systemctl is-active --quiet p0-ca.timer\nsleep 24',f'''systemctl is-active --quiet p0-ca.timer
+systemctl stop p0-ca.timer
+[[ $(sha256sum </usr/share/p0/assurance.json) == '{digest(new)}  -' && $(</opt/ca/runner.sha256) == '{runner_digest()}' ]]
+[[ $(<"$CREDENTIALS_DIRECTORY/p0-regression") == '{nonce}' ]]
+cmp -s /run/p0-ca-first-boot /var/lib/p0/site-id
+sleep 24''',1)
+marker="        if (( outcome )); then echo 'P0_CA_RESULT android-unavailable'; else echo 'P0_CA_RESULT complete'; fi\n        exit 0";assert text.count(marker)==1
+text=text.replace(marker,'''        [[ $outcome == 0 ]]
+        echo 'P0_CA_RESULT complete'
+        systemctl start p0-ca.service
+        python3 -IB - <<'RSS'
+import os,sys,time,json,subprocess as sp
+from pathlib import Path
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import ca_custody as c,rss_case as rss
+key=rss.KEY;record=rss.scope();report=Path('/run/p0-ca.json')
+assert json.loads(report.read_bytes())['checks'][key]=='blocked'
+sp.run([sys.executable,'-IB','/opt/ca/qualification/journey_core/installed.py','--enroll',key],check=True,capture_output=True,input=c.encode(record))
+c.GRANTS.mkdir(mode=0o700);path=c.GRANTS/(key+'.json');claims=c.SITE/'ca-claims'
+start=int(time.time());grant=dict(binding=record,until=start+1200);pin=c.publish(path,grant,0o400)
+sp.run(['systemctl','start','p0-ca.service'],check=True,timeout=900)
+r=json.loads(report.read_bytes());assert r['planSha256']==record['planSha256'] and r['checks'][key]=='passed' and r['timestamp']>=start
+assert c.read_grant(path)[0]==c.encode(grant) and os.path.samestat(pin,path.lstat())
+assert c.read_grant(claims/(key+'.actors'))[0]==c.encode(record) and not os.path.lexists(claims/(key+'.inflight'))
+rows,_=c.read_history(claims/(key+'.reads'),record,int(time.time()));row,=rows
+assert row['boot']==c.BOOT.read_text().strip() and start<=row['started']<=row['completed']<grant['until']
+path.unlink();c.GRANTS.rmdir()
+RSS
+        echo 'RWREG provider.mastodon-rss-publisher'
+        for case_id in provider.memcached provider.valkey; do
+'''+cache+'''            echo "RWREG $case_id"
+        done
+        echo 'RWREG done'
+        exit 0''')
+script=sub/'observe';script.open('x').write(text);check('bash','-n',script)
+for block in re.findall(r"<<'PY'\n(.*?)\nPY\n",text,re.S):compile(block,'observe','exec')
+public={'p0-commission-v1':policy.read_bytes(),'p0-ca-disposable':b'fresh-v1','p0-ca-journey':b'integrated','p0-ca-mode':b'sso','p0-rtc-lan-v1':rtc,'p0-regression':nonce.encode(),'p0-ca-replace-memcached':b'provider.memcached','p0-ca-replace-valkey':b'provider.valkey'}
+src,code=bootloader();env=dict(__file__=str(src),__name__='regression');exec(compile(code,str(src),'exec'),env)
+obs=launch['PairObservation'](None);observed=[];result=[]
+def project(line):
+ m=re.fullmatch(r'\[ *[0-9]+\.[0-9]+\] p0-cold-observer\[[0-9]+\]: (RWREG (?:provider\.(?:mastodon-rss-publisher|memcached|valkey)|done)|Canonical observer failed at line [0-9]{1,4})',line)
+ if m:
+  msg=m[1];print(msg,flush=True)
+  if msg.startswith('Canonical'):return 'RWREG done failed'
+  if msg=='RWREG done':return msg
+  observed.append(msg.split()[1]);return None
+ value=obs.filter(line)
+ if value and value.startswith('P0_CA_RESULT '):result.append(value)
+ return value
+host,peer=socket.socketpair();tag=name+'-clients'
+try:
+ with host,peer:
+  mem=Controller(8,sub/'memory',w/(tag+'.sock'),host,lambda:None)
+  evidence=env['boot'](w,v.BASE,site,tag,'RWREG done','services',observer=script,observer_args=('journey',),memory_mib=None,cpus=10,elastic=(mem,peer,guest_args),boot_seconds=97000,observer_seconds=96600,shutdown_seconds=300,independent=True,serial_project=project,import_credentials=tuple(public),public_credentials=public,os_phase='restart',android_image=media)
+ dump(sub/'shutdown',nonce)
+ assert evidence=='RWREG done' and result==['P0_CA_RESULT complete'] and observed==lanes['clients'][-3:];obs.diagnostic(result[0])
+finally:
+ dump(sub/'observed',dict(events=obs.events,report=result,providers=observed))
+ assert sp.run(['lsof','-t','--',site,deploy.disk],capture_output=True).returncode==1
+ fsck(site);assert site_disk_uuid(site)==uuid and digest(media)==android;verify_os(w);(sub/'stopped').open('x').write(digest(deploy.disk))
+dump(sub/'complete',dict(run=nonce,passed=lanes['clients'],site=uuid,observations=digest(sub/'observed')));print('36 integrated client and provider checks verified')

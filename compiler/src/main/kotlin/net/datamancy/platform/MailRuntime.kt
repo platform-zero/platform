@@ -31,7 +31,9 @@ internal object MailRuntime {
         erpRosterCapable: Boolean = false, searchRosterCapable: Boolean = false, financeRosterCapable: Boolean = false,
         choreRosterCapable: Boolean = false, localMailCapable: Boolean = false, financeSsoRoster: Boolean = false, forgeSsoRoster: Boolean = false,
         homeSsoRoster: Boolean = false, mediaSsoRoster: Boolean = false, socialSsoRoster: Boolean = false,
-        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false, fullStack: Boolean = false, laneReview: Boolean = false, workplace: Boolean = false): String {
+        boardSsoRoster: Boolean = false, sogoSsoRoster: Boolean = false, fullStack: Boolean = false, laneReview: Boolean = false, workplace: Boolean = false,
+        baoRoster: Boolean = false): String {
+        require(!baoRoster || (ownerMailCapable && !workplace && !laneReview && !localMailCapable))
         require(!workplace || (!laneReview && !fullStack && localMailCapable && !sogoSsoRoster &&
             forgeSsoRoster && masRosterCapable && searchRosterCapable && boardSsoRoster && mediaSsoRoster && homeSsoRoster && socialSsoRoster))
         require(!laneReview || (forgeSsoRoster && masRosterCapable && !fullStack && !localMailCapable))
@@ -86,6 +88,10 @@ internal object MailRuntime {
                 "backupoperator backupdenied guardoperator guarddenied metricsvisitor searchreader searchexcluded grafanaexcluded seafilewriter officewriter officereader officeoutsider " +
                 "filesphonewriter filesphonereader filesphoneoutsider qbtoperator qbtdenied").split(' ') +
                 listOf("chatphone", "callweb", "callphone").flatMap { case -> listOf("membera", "memberb", "nonmember").map { case + it } }
+            // A commissioned Bao issuer adds both human mailboxes, never the
+            // parity service accounts. An ordinary sealed Bao adds neither.
+            val approvedIds = if (!baoRoster) fullIds else
+                (if (fullStack) fullIds else listOf("mailbox", "sender")) + listOf("baoalice", "baobob")
             val refused = if (workplace) {
                 val ids = ("mailbox sender alice bob outsider boardeditor boardexcluded boardoutsider boardviewer " +
                     "elementmembera elementmemberb elementnonmember fjcollab fjexcluded fjowner fjvisitor " +
@@ -95,9 +101,9 @@ internal object MailRuntime {
             } else if (laneReview) {
                 "set(users) != {'mailbox', 'sender', 'elementmembera', 'elementmemberb', 'elementnonmember', " +
                     "'fjowner', 'fjcollab', 'fjvisitor', 'fjexcluded'} or len(set(users.values())) != len(users)"
-            } else if (fullStack) {
-                require(ownerMailCapable && sogoSsoRoster && !localMailCapable)
-                "set(users) != {${fullIds.joinToString(", ") { "'$it'" }}} or len(set(users.values())) != len(users)"
+            } else if (fullStack || baoRoster) {
+                if (fullStack) require(ownerMailCapable && sogoSsoRoster && !localMailCapable)
+                "set(users) != {${approvedIds.joinToString(", ") { "'$it'" }}} or len(set(users.values())) != len(users)"
             } else "users != {} and (set(users) not in [${allowed.joinToString(", ")}] or len(set(users.values())) != len(users))"
             val guard = if (fullStack) """
                 profile = os.environ.get('P0_MAIL_PROFILE')

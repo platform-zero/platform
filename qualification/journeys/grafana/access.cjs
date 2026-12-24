@@ -57,4 +57,11 @@ async function signIn(c,advance){
   assert(advance?passwords>0:passwords===0);assert.equal(new URL(p.url()).origin,app);
   return p;
 }
-module.exports={api,identity,begin,authorization,signIn};
+async function denyOverwrite(viewer,resource,saved){
+  return viewer.evaluate(async({resource,saved})=>{
+    saved.spec.title+=' modified';
+    const r=await fetch(resource,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(saved)});
+    return r.status;
+  },{resource,saved});
+}
+module.exports={api,identity,begin,authorization,signIn,denyOverwrite};

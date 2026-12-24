@@ -1,7 +1,7 @@
 """Embedded in both cold observers. Only the synthetic DoneTick task is in scope."""
 
 
-def acknowledged(sql):
+def completion_record(sql):
     import hashlib
     import json
     import re
@@ -24,5 +24,10 @@ def acknowledged(sql):
     assert row[6] - row[5] == 86_400_000_000
     # Browser-supplied pin, never learned from the recovered database.
     digest = hashlib.sha256(json.dumps(row, separators=(',', ':')).encode('ascii')).hexdigest()
-    assert digest == '@OWNER_COMPLETION@'
     return hashlib.sha256(row[0].encode('ascii')).hexdigest(), digest
+
+
+def acknowledged(sql):
+    task,digest = completion_record(sql)
+    assert digest == '@OWNER_COMPLETION@'
+    return task,digest

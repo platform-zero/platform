@@ -1,7 +1,6 @@
 """Grow-only virtio-mem policy and fixed QMP operations for disposable qualification."""
 from dataclasses import dataclass
 import json
-from pathlib import Path
 import re
 import socket
 import time
@@ -12,31 +11,34 @@ DEVICE = 'p0-elastic'
 QOM = '/machine/peripheral/' + DEVICE
 
 
-def host_available():
-    return int(next(line.split()[1] for line in Path('/proc/meminfo').read_text().splitlines()
-                    if line.startswith('MemAvailable:'))) * 1024
-
-
 @dataclass(frozen=True)
 class GrowOnly:
     base: int = 6 * GIB
     ceiling: int = 12 * GIB
     step: int = 2 * GIB
     low: int = 2 * GIB
-    reserve: int = 8 * GIB
 
     def __post_init__(self):
-        if not (0 < self.low < self.base < self.ceiling and self.reserve > 0
-                and 0 < self.step <= self.ceiling - self.base
+        if not (0 < self.base < self.ceiling and 0 < self.low < self.ceiling
+                and 0 < self.step <= self.ceiling
                 and all(n % GIB == 0 for n in (self.base, self.ceiling, self.step))):
             raise ValueError('invalid whole-GiB grow-only bounds')
 
-    def arguments(self):
-        return ['-m', f'{self.base // MIB}M,maxmem={self.ceiling // MIB}M',
-                '-object', f'memory-backend-ram,id=p0-elastic-backend,size={self.ceiling - self.base}',
+    def arguments(self, *, nested=False):
+        # A swap-free Services guest starts at the same base as Workplace.
+        # Do not charge both complete address ranges against its initial commit
+        # limit. Only the nested test VM uses demand-backed base RAM. Both
+        # controllers respond to guest pressure.
+        backend = f'memory-backend-ram,id=p0-elastic-backend,size={self.ceiling - self.base}'
+        args = ['-m', f'{self.base // MIB}M,maxmem={self.ceiling // MIB}M',
+                '-object', backend+(',reserve=off' if nested else ''),
                 '-device', f'virtio-mem-pci,id={DEVICE},memdev=p0-elastic-backend,requested-size=0,prealloc=off']
+        if nested:
+            args += ['-object', f'memory-backend-ram,id=p0-base,size={self.base},reserve=off',
+                     '-machine', 'memory-backend=p0-base']
+        return args
 
-    def next(self, available, online, requested, host):
+    def next(self, available, online, requested):
         """Return the target *device* size, not total VM RAM. Never shrink or queue growth."""
         if not 0 <= online <= requested <= self.ceiling - self.base:
             raise ValueError('unexpected virtio-mem size')
@@ -47,8 +49,6 @@ class GrowOnly:
         size = min(requested + self.step, self.ceiling - self.base)
         if size == requested:
             return 'ceiling', None
-        if host - (size - requested) < self.reserve:
-            return 'host-reserve', None
         return 'grow', size
 
 
@@ -109,11 +109,10 @@ class Trial:
 
     def consider(self, available):
         online, requested = self.sizes()
-        host = host_available()
-        decision, target = self.policy.next(available, online, requested, host)
+        decision, target = self.policy.next(available, online, requested)
         if target is not None:
             self._qmp('qom-set', path=QOM, property='requested-size', value=target)
-        return decision, target, host
+        return decision, target
 
     def sample(self, action=b'S'):
         if action not in (b'S', b'P', b'R'):
@@ -136,7 +135,7 @@ class Trial:
         if not m:
             raise RuntimeError('unrecognized guest memory record')
         total, avail, swap_used, oom, held = map(int, m[2].split())
-        if not 0 < avail <= total or total * 1024 > self.policy.ceiling:
+        if not 0 < total * 1024 <= self.policy.ceiling or avail > total:
             raise RuntimeError('guest memory total outside profile')
         return dict(action=m[1].decode(), totalKiB=total, availableKiB=avail,
                     swapUsedKiB=swap_used, oomKills=oom, heldMiB=held)

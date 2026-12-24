@@ -1,18 +1,23 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {credential,issuerStep,origin:route,issuer}=require('../../journey_core/browser.cjs');
+const {credential,issuerStep,returningStep,origin:route,issuer}=require('../../journey_core/browser.cjs');
 const {logout:issuerLogout}=require('../keycloak/web.cjs');
 const origin=route('planka');
 const path='/p0/board/callback',entry='/p0/board/sign-in';
 const notice='Disposable browser test site.';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const states=new Map();
+const states=new Map();let grant;
+function returning(value){
+ assert(!grant&&!states.size&&!process.env.PW_CA_FRESH&&!process.env.PW_MAIL_PORT);
+ assert.equal(value.binding.journey,'planka.move-card');grant=value;
+}
 async function login(browser,role,{context,blocked=false,warm=false,checkpoint=()=>{},firstUse}={}){
  const c=context||await browser.newContext({serviceWorkers:'block',viewport:{width:1500,height:950},locale:'en-US'});
  if(!context)await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
  const p=await c.newPage();p.setDefaultTimeout(14000);p.setDefaultNavigationTimeout(45000);
- if(firstUse)assert(!states.has(role)&&!warm&&!blocked&&!Object.keys(firstUse).length);
- const state=states.get(role)||firstUse||{};states.set(role,state);
+ if(firstUse)assert(!grant&&!states.has(role)&&!warm&&!Object.keys(firstUse).length);
+ if(grant)assert.equal(warm,states.has(role));
+ const state=states.get(role)||firstUse||(grant?{...grant[role],singleLogin:true}:{});states.set(role,state);
  let pkce=false,post=0,callback=0,accepted=false;
  p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;if(u.origin!==issuer)return;
   if(u.pathname.endsWith('/openid-connect/auth'))pkce||=q.get('client_id')==='planka-web'&&q.get('redirect_uri')===origin+path&&q.get('code_challenge_method')==='S256'&&!!q.get('nonce')&&!!q.get('state');
@@ -22,18 +27,25 @@ async function login(browser,role,{context,blocked=false,warm=false,checkpoint=(
  await p.goto(origin);await p.getByRole('link',{name:'Sign in with Keycloak',exact:true}).click();
  for(let i=0;i<160;i++){
   const here=new URL(p.url());
-  if(here.origin===issuer){checkpoint('board issuer login');await issuerStep(p,role,credential(role,'issuer'),state,origin);}
+  if(here.origin===issuer){
+   checkpoint('board issuer login');
+   if(!grant)await issuerStep(p,role,credential(role,'issuer'),state,origin);
+   else if(warm)assert(!await p.locator('#password,input[name=otp]').first().isVisible());
+   else await returningStep(p,grant[role].user,state);
+  }
   if(new URL(p.url()).href!==here.href)continue;
   if(here.origin===origin&&here.pathname===path){
    checkpoint('board callback');
    if(callback===403){
     const visible=await p.getByText('Board sign-in refused',{exact:true}).isVisible();
     if(!blocked)console.error('BOARD-CALLBACK',JSON.stringify({customRefusal:visible,pkce,cookiePresent:(await c.cookies(origin)).some(k=>k.name==='__Host-p0-planka-state')}));
+    if(grant)assert(post===1&&state.submitted&&state.otpSubmitted);
+    if(firstUse)assert(post===1&&state.password&&state.secret);
     assert(blocked&&pkce&&visible);return {p,c,callback};
    }
    if(await p.getByRole('heading',{name:'Board notice',exact:true}).isVisible()){
     checkpoint('accept board notice');
-    assert(!blocked&&!warm&&!accepted&&pkce);
+    assert(!grant&&!blocked&&!warm&&!accepted&&pkce);
     assert.equal((await p.locator('pre').textContent()).trim(),notice);
     const [response]=await Promise.all([p.waitForResponse(r=>new URL(r.url()).pathname==='/api/access-tokens/accept-terms'),p.getByRole('button',{name:'Continue',exact:true}).click()]);
     assert.equal(response.status(),200);accepted=true;await p.waitForURL(origin+'/');
@@ -42,7 +54,10 @@ async function login(browser,role,{context,blocked=false,warm=false,checkpoint=(
   if(here.origin===origin&&here.pathname==='/'&&callback){
    checkpoint('observe board session');
    if(await p.evaluate(()=>document.cookie.split('; ').some(k=>k.startsWith('accessToken=')))){
-    assert(!blocked&&pkce);if(warm){assert.equal(post,0);assert.equal(callback,302);}else{assert(post>0);assert(accepted);}
+    assert(!blocked&&pkce);
+    if(warm){assert.equal(post,0);assert.equal(callback,302);}
+    else if(grant){assert.equal(callback,302);assert(!accepted&&post===1&&state.submitted&&state.otpSubmitted);}
+    else{assert(post===1);assert(accepted);}
     return {p,c,api:(url,body)=>api(p,url,body),callback,post};
    }
   }
@@ -103,4 +118,4 @@ async function controls(b,editor,id,cardId,checkpoint=()=>{}){
  await next.locator('#password').waitFor({state:'visible',timeout:30000});assert.equal(new URL(next.url()).origin,issuer);
  return {pkce:true,unbound:excluded.callback,native:native.status,warm: warm.callback,passwordPosts:warm.post,separateLogout:true};
 }
-module.exports={login,controls};
+module.exports={login,controls,returning};

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a single-site diagnostic or the separate serial SSO qualification pair."""
+"""Host-side diagnostics and public-domain qualification. Private series run in Services."""
 import argparse
 import importlib.util
 import json
@@ -11,7 +11,7 @@ import stat
 
 from actions import action, check_stock_inputs, suites
 from pair import CaseFailure, FixtureConflict, FAILURE_PHASES, run_pair, sha256
-from catalog import required_cases
+from catalog import CAPABILITIES, required_cases
 from failure_steps import known_handoff_step, known_step
 from shared_vm import PRIVATE_SSO_IMAGES, fresh, verify_private_lan
 
@@ -25,8 +25,11 @@ def validate_elastic(parser, args):
         return
     if not args.media_actors or not args.rtc or args.legacy_boot:
         parser.error('elastic memory requires the cumulative media/terminal profile and RTC isolate')
-    if not (args.boot_only or args.targeted_diagnostic) and args.elastic_base_gib != 8:
-        parser.error('elastic qualification requires an 8 GiB base')
+    from elastic_memory import full_policy
+    try:
+        full_policy(args.elastic_base_gib)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 def main():
@@ -50,23 +53,20 @@ def main():
     parser.add_argument('--ordinary-hairpin', action='store_true', help='direct DNS and public IP from an isolated DHCP client; diagnostics only')
     parser.add_argument('--public-crl', type=Path, help='current CA-signed DER CRL for the managed production leaf')
     parser.add_argument('--private-crl', type=Path, help='isolated diagnostic on the reviewed leaf image, no DNS or gateway')
-    parser.add_argument('--elastic-base-gib', type=int, choices=range(6,31), metavar='6..30',
-                        help='grow-only 8 GiB base for qualification (6–30 GiB for diagnostics); disk admission only')
+    parser.add_argument('--elastic-base-gib', type=int, metavar='GIB',
+                        help='initial guest size for grow-only resizing (default: 8 GiB)')
     actors = parser.add_mutually_exclusive_group()
-    actors.add_argument('--media-actors', action='store_true', help='require FULLSSO13 with disjoint Jellyfin casts')
-    actors.add_argument('--terminal-qbt-actors', action='store_true', help='require FULLSSO12 and terminal NIC-free qBittorrent Web transport')
-    actors.add_argument('--home-actors', action='store_true', help='require FULLSSO11: separate Home Assistant casts and a dedicated Notebook allocation')
-    actors.add_argument('--chore-actors', action='store_true', help='require FULLSSO10: separate DoneTick circle lead and all FULLSSO9 actors')
-    actors.add_argument('--desk-actors', action='store_true', help='require FULLSSO9: separate Customer writer and all FULLSSO8 actors')
-    actors.add_argument('--board-actors', action='store_true', help='require FULLSSO8: board project lead and all FULLSSO7 case actors')
-    actors.add_argument('--operator-actors', action='store_true', help='require FULLSSO7 with five independent operator casts and the FULLSSO6 casts')
-    actors.add_argument('--importer-actors', action='store_true', help='require FULLSSO6 with independent finance import actors and all FULLSSO5 casts')
-    actors.add_argument('--social-actors', action='store_true', help='require FULLSSO5: separate Mastodon browser and phone actors as well as all FULLSSO4 casts')
-    actors.add_argument('--files-actors', action='store_true', help='require FULLSSO4: disjoint Files, Office and SeaDroid casts in addition to the FULLSSO3 casts')
-    actors.add_argument('--case-actors', action='store_true', help='require the FULLSSO3 image with separate chat/call actors')
+    aliases = {'disjoint':'case','operators':'operator','terminal':'terminal-qbt'}
+    for level, name in enumerate(CAPABILITIES,1):
+        actors.add_argument('--'+aliases.get(name,name)+'-actors',dest='level',action='store_const',
+                            const=level,default=0,help=f'require cumulative FULLSSO{level+2} roster')
     parser.add_argument('--rtc', action='store_true', help='use the private-lan namespace and tap')
     args = parser.parse_args()
+    roster = dict.fromkeys(CAPABILITIES[:args.level],True)
+    args.media_actors = 'media' in roster
     os.umask(0o077)
+    if not (args.boot_only or args.targeted_diagnostic or args.public_domain):
+        parser.error('private qualification requires image/test-assurance-ovmf.py --series-output')
     selection = None
     origin_profile = os.environ.get('PW_JOURNEY_SITE','disposable')
     if origin_profile!='disposable' and (not args.behaviors or args.public_domain or args.private_crl):
@@ -109,28 +109,20 @@ def main():
     if args.private_crl and (not selection or args.public_domain or args.image.is_symlink() or
             not args.image.is_file() or args.image.stat().st_mode & 0o222 or args.sha256 not in PRIVATE_SSO_IMAGES):
         parser.error('private leaf requires an explicit diagnostic selection and a reviewed read-only image')
-    terminal = args.terminal_qbt_actors or args.media_actors
-    home = args.home_actors or terminal
-    chore = args.chore_actors or home
-    desk = args.desk_actors or chore
-    board = args.board_actors or desk
-    operators = args.operator_actors or board
-    importer = args.importer_actors or operators
-    social = args.social_actors or importer
-    files = args.files_actors or social
-    disjoint = args.case_actors or files
-    if disjoint and args.legacy_boot: parser.error('incompatible profiles')
+    if roster and args.legacy_boot: parser.error('incompatible profiles')
     if args.fixture_archive is not None and not args.media_actors:
         parser.error('external qualification archive requires --media-actors')
     if args.rtc: verify_private_lan()
+    boot = partial(fresh, scratch=scratch, fixture_archive=args.fixture_archive, rtc=args.rtc,
+                   elastic_base_gib=args.elastic_base_gib, **roster)
     if args.boot_only:
         image=args.image.resolve(strict=True)
         print('Boot supervision only; verifying pinned image before launch.', flush=True)
         if sha256(image)!=args.sha256: parser.error('image does not match the required SHA-256')
-        with fresh(image,1,scratch,{},fixture_archive=args.fixture_archive,rtc=args.rtc,legacy_boot=args.legacy_boot,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=args.media_actors,elastic_base_gib=args.elastic_base_gib):
+        with boot(image,1,suites={},legacy_boot=args.legacy_boot):
             print('Guest ready; no journeys scheduled.', flush=True)
         return True
-    planned=suites(terminal)
+    planned=suites('terminal' in roster)
     phones=set()
     if selection:
         selected={(r['service'],r['client']) for r in selection['selected']}
@@ -150,7 +142,8 @@ def main():
             from domain_gateway import gateway
         addresses=tuple(args.public_domain)
         def publication(port,leaf): return gateway(*addresses,port,leaf,scratch)
-    boot = partial(fresh,scratch=scratch,suites=planned,fixture_archive=args.fixture_archive,rtc=args.rtc,disjoint=disjoint,files=files,social=social,importer=importer,operators=operators,board=board,desk=desk,chore=chore,home=home,terminal=terminal,media=args.media_actors,domain=publication is not None or args.private_crl is not None,gateway=publication,crl=args.private_crl or args.public_crl,elastic_base_gib=args.elastic_base_gib,
+    boot = partial(boot,suites=planned,domain=publication is not None or args.private_crl is not None,
+                   gateway=publication,crl=args.private_crl or args.public_crl,
                    private_pin=args.sha256 if args.private_crl else None)
     dispatch = partial(action,scratch=scratch,apk_dir=apk_dir)
     if args.targeted_diagnostic:
@@ -221,7 +214,7 @@ def main():
                     progress.flush(); os.fsync(progress.fileno())
                 if getattr(site,'usable',True) is False:
                     raise RuntimeError('diagnostic case wire lost')
-        # Qualification uses a separate two-site receipt and never reads this file.
+        # Qualification uses a separate ten-site receipt and never reads this file.
         tier='datamancy-sso-same-link-diagnostic' if args.public_domain else 'targeted-diagnostic-only'
         report=dict(tier=tier,authMode='sso',imageSha256=args.sha256,siteId=uid,lifecycle='clean',cases=outcomes)
         if args.all_cases:
@@ -241,7 +234,7 @@ def main():
             json.dump(report,out); out.write('\n')
         return all(row['status']=='observed' and (not args.screenshots or row['screenshot']) for row in outcomes)
     return run_pair(args.image,scratch/'evidence',boot,dispatch,expected_sha256=args.sha256,
-                    terminal=terminal,public_domain=publication is not None)
+                    public_domain=True)
 
 
 if __name__ == '__main__':

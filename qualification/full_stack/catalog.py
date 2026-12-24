@@ -35,12 +35,22 @@ def _rosters():
 ROSTERS = _rosters()
 
 
-def case_roster(case, disjoint, files=False, social=False, importer=False, operators=False,
-                board=False, desk=False, chore=False, home=False, terminal=False, media=False):
-    flags = (disjoint,files,social,importer,operators,board,desk,chore,home,terminal,media)
-    if any(type(value) is not bool for value in flags) or tuple(sorted(flags,reverse=True))!=flags:
+def actor_profile(*values, **flags):
+    """Normalize legacy positional or named capabilities to a reviewed prefix."""
+    if len(values)>len(CAPABILITIES) or flags.keys() & set(CAPABILITIES[:len(values)]):
+        raise ValueError('invalid fixture arguments')
+    flags.update(zip(CAPABILITIES,values))
+    if flags.keys()-CUMULATIVE.keys() or any(type(v) is not bool for v in flags.values()):
+        raise ValueError('unknown fixture capability')
+    enabled = dict.fromkeys(CAPABILITIES[:sum(flags.values())],True)
+    if any(not flags.get(key) for key in enabled):
         raise ValueError('noncumulative fixture profile')
+    return enabled
+
+
+def case_roster(case, *values, **flags):
+    actors = actor_profile(*values, **flags)
     if case not in required_cases():
         raise ValueError('unknown client fixture')
     level,cast = ROSTERS.get(case,(0,'original'))
-    return cast if sum(flags)>=level else 'original'
+    return cast if len(actors)>=level else 'original'

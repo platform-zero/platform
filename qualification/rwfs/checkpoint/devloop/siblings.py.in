@@ -1,0 +1,75 @@
+"""Disposable returning Services plus a newly provisioned, independently recovered Workplace."""
+import os,sys,re,json,subprocess as sp,shutil,socket,runpy,tempfile,contextlib
+from pathlib import Path
+A=Path('@CA_WORK@');R=A/'reuse'
+name,gen,prior,scope=sys.argv[1:]
+if not __debug__ or not re.fullmatch('warm[1-9][0-9]{2}',name) or not re.fullmatch('[6-9][0-9]',gen) or scope!='--returning-matrix-restore-once='+name:raise PermissionError()
+batch=A/('batch'+gen);run=R/name;app=R/(name+'-app.py');trial=A/('trial'+gen)
+if Path.cwd()==A:
+ assert not run.exists() and not app.exists() and all((trial/(k+'.rc')).read_bytes()==b'0\n' for k in ('audit','apply','prepare'))
+ if prior.startswith('update'):assert prior==f'update{int(gen)-5}/new.sha'
+ else:assert re.fullmatch('warm[0-9]+/stopped.sha',prior) and (R/prior).with_suffix('.rc').read_bytes()==b'0\n' and f"A/'batch{gen}'" in ((R/prior).parent/'launcher').read_text()
+ sp.run([sys.executable,'-Bu',R/'devsite.py',name],check=True,env=dict(os.environ,PYTHONPATH=str(batch/'image')))
+ code=Path(__file__).read_bytes()+f"\n# A/'batch{gen}'\n".encode()
+ for target in (app,run/'launcher'):target.open('xb').write(code)
+ with (R/(name+'.log')).open('xb') as out:rc=sp.run([sys.executable,'-IBu',app,*sys.argv[1:]],cwd=batch,stdout=out,stderr=sp.STDOUT).returncode
+ (run/'rc').open('x').write(str(rc)+'\n');assert rc in (0,1)
+ with (run/'stopped.log').open('xb') as out:stop=sp.run([sys.executable,'-Bu',R/'devstop.py',name,gen],stdout=out,stderr=sp.STDOUT).returncode
+ (run/'stopped.rc').open('x').write(str(stop)+'\n');print(name,'siblings',rc,'stopped',stop);assert stop==0
+ if rc==0:
+  assert sorted(json.loads((run/'baseline.json').read_bytes())['claims']+['returning-matrix-restore.verified'])==json.loads((run/'site.json').read_bytes())['claims']
+  (run/'complete').open('x').write('returning-matrix-restore\n')
+ sys.exit(rc)
+assert Path.cwd()==batch and Path(__file__)==app and not (run/'rc').exists()
+sys.path[:0]=[str(R),str(batch/'image')]
+from volume import W,DISK,BASE,SITE,guard,digest,check
+from devsite import target_for,disk,identity,validate,BASELINE
+seen=[]
+@contextlib.contextmanager
+def evidence():
+ try:yield
+ finally:(run/'diagnostics.json').open('x').write(json.dumps(dict(sibling=seen)))
+with evidence():
+ guard();assert digest(DISK)==(R/prior).read_text();target=target_for(name);validate(target)
+ state=json.loads((run/'baseline.json').read_bytes());assert identity(disk)==state['source'] and identity(SITE)==state['primary'] and state['claims']==BASELINE and identity(target)==state['fork'] and digest(target)==state['overlaySha256']
+ runpy.run_path('image/test-assurance-ovmf.py');sib=runpy.run_path('image/test-sibling-ovmf.py')
+ from plan import runner_digest
+ from shared_vm import admit
+ from ovmf_test import boot,FIRMWARE
+ from elastic_memory import Controller,guest_args
+ from workplace_plan import RW_MATRIX,sibling_site
+ from site_recovery_test_support import provision_recovery,recovery_store,site_disk_uuid
+ assert runner_digest()==(A/('patch'+gen)/'ca/runner.sha256').read_text().strip()
+ admit(W,elastic=True);check('sha256sum','-c',A/'patch1/dev.pin')
+ pin=Path('@WORKPLACE_PIN@');wp=Path('@MEDIA_INPUTS@/lane103-wp.qcow2');expected,path=pin.read_text().split();assert str(wp)==path and digest(wp)==expected
+ assert not (W/(name+'.vars.fd')).exists();public={'p0-commission-v1':(W/'policy').read_bytes(),'p0-ca-sibling':b'workplace.matrix:returning-device-restore-once','p0-ca-disruptive':b'workplace.matrix.returning-device-restore'}
+ assert sibling_site(RW_MATRIX,public)
+ for k in public:
+  assert not sibling_site(RW_MATRIX,{**public,k:b''})
+ assert not sibling_site(RW_MATRIX,{**public,'p0-ca-disposable':b'fresh-v1'}) and not sibling_site('matrix-restore',public)
+ work=W/(name+'-workplace');work.mkdir(mode=0o700)
+ if 'system.posix_acl_default' in os.listxattr(work):os.removexattr(work,'system.posix_acl_default')
+ work.chmod(0o700);store=recovery_store(Path(tempfile.mkdtemp(prefix='p0-workplace-custody.',dir='/var/tmp')),work)
+ (run/'store').open('x').write(str(store)+'\n')
+ with contextlib.chdir(work):
+  sp.run(['openssl','req','-new','-x509','-newkey','ed25519','-nodes','-days','1','-subj','/CN=disposable.invalid','-keyout',os.devnull,'-out','peer.pem'],check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+  sib['diagnostic'].seed(peer_ca=Path('peer.pem'),sibling=True,sibling_app='matrix')
+  recovery=store,provision_recovery(store,work,site_disk_uuid(work/'work.raw'))
+  shutil.copyfile(FIRMWARE/'OVMF_VARS_4M.fd','vars.fd');payload=work/'grants.tar';files=['known','caowner','caowner-cert.pub']
+  sp.run(['tar','-cf',payload,*files],check=True)
+  for f in files:Path(f).unlink()
+  left,right=socket.socketpair()
+  with left,right:
+   def services(observe):
+    def project(line):
+     item=observe(line)
+     if item:seen.append(item);print(item)
+     return item
+    host,peer=socket.socketpair()
+    with host,peer:
+     mem=Controller(8,run/'memory.jsonl',W/(name+'.sock'),host,lambda:None)
+     result=boot(W,BASE,target,name,'P0-SIBLING ','services',observer=batch/'image/tests/sibling-observer.sh',observer_args=(digest(payload),RW_MATRIX),memory_mib=None,cpus=6,elastic=(mem,peer,guest_args),boot_seconds=4270,observer_seconds=4200,shutdown_seconds=300,independent=True,observer_uart=True,serial_project=project,import_credentials=tuple(public),public_credentials=public,os_phase='restart',site_format='qcow2',development_backing=disk,sibling=left,check_payload=payload)
+     assert result=='P0-SIBLING passed'
+   sib['returning_device'](wp,right,services,recovery=recovery)
+ assert seen==['P0-RESTORE parked','P0-SIBLING passed'] and digest(wp)==expected and identity(disk)==state['source'] and identity(SITE)==state['primary']
+ print('independent Workplace restore and shutdown verified')

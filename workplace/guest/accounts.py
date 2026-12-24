@@ -69,6 +69,39 @@ def read_roster(path=ROSTER):
     return validate(json.loads(data.decode('utf-8'), object_pairs_hook=_unique_fields))
 
 
+def assurance(rows, pins):
+    # Independent, credential-free commissioning record. A returning login
+    # or a matching display name cannot establish this identity.
+    names = {'caowner','capeer'}
+    if ({p['name'] for p in validate(pins)}!=names or len({p['issuer'] for p in pins})!=1
+            or not all(p['enabled'] for p in pins)):
+        raise PermissionError('invalid assurance enrollment')
+    active = {}
+    for pin in pins:
+        row, = [r for r in validate(rows) if r['name']==pin['name']]
+        if dict(row,enabled=True)!=pin:
+            raise PermissionError('changed assurance account')
+        if row['enabled']:
+            active[row['name']] = principal(row['issuer'],row['sub'])
+    return active
+
+
+def project_assurance(rows):
+    dest = Path('/run/workplace/assurance')
+    dest.mkdir(mode=0o755,exist_ok=True)
+    for name in ('caowner','capeer'):
+        (dest/name).unlink(missing_ok=True)
+    pins = Path('/work/peer/assurance.json')
+    if not os.path.lexists(pins):
+        return
+    if not Path('/run/workplace/peer.pem').is_file():
+        raise PermissionError('missing assurance network')
+    for name, identity in assurance(rows,read_roster(pins)).items():
+        with (dest/name).open('x') as out:
+            out.write('from="10.77.0.1" '+identity+'\n')
+        (dest/name).chmod(0o644)
+
+
 def save_roster(rows, path=ROSTER):
     # Caller holds control.lock. Never publish a roster we cannot read on boot.
     data = json.dumps(validate(rows)).encode('ascii')
@@ -192,5 +225,6 @@ if __name__ == '__main__':
     # home by presenting a marker on the data disk.
     for record in rows:
         require_home(Path('/work/home') / record['name'], False)
+    project_assurance(rows)
     for record in rows:
         provision(record)

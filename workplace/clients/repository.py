@@ -7,6 +7,10 @@ import subprocess
 import tempfile
 
 
+class AuthenticationRequired(PermissionError):
+    """Git received a challenge with no interactive authentication available."""
+
+
 def head(url,username,token,owner,repo,*,forward=None,ca=None):
     # Reject Git config syntax, escapes, relative and remote-helper forms. Do not
     # inherit the caller's Git helpers, URL rewrites, redirects, proxies or traces.
@@ -39,7 +43,16 @@ def head(url,username,token,owner,repo,*,forward=None,ca=None):
             result=subprocess.run(['/usr/bin/git','-c','http.followRedirects=false','-c','http.sslVerify=true',
                 *options,'ls-remote','--exit-code','--quiet','--',remote,'HEAD'],
                 env=env,cwd=root,pass_fds=(fd,),timeout=20,stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=True)
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            if result.returncode:
+                # LANG=C, credential-free remote, no helpers or terminal. Only
+                # Git's own final challenge is positive evidence of refusal.
+                # Never expose diagnostics, including remote-controlled text.
+                challenge=f"fatal: could not read Username for 'https://{address}': terminal prompts disabled\n".encode('ascii')
+                if (result.returncode==128 and not result.stdout and
+                        result.stderr.rsplit(b'\n',2)[-2:]==[challenge[:-1],b'']):
+                    raise AuthenticationRequired('Git authentication required')
+                raise subprocess.CalledProcessError(result.returncode,['git','ls-remote'])
     finally: os.close(fd)
     match=re.fullmatch(rb'([a-f0-9]{40}(?:[a-f0-9]{24})?)\tHEAD\n',result.stdout)
     if not match or not int(match[1],16): raise ValueError('missing or ambiguous repository HEAD')

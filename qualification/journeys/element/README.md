@@ -4,7 +4,7 @@ Run against the [scoped Element selection](../../../release/p0-qual-element.json
 
 ## Run
 
-Use the [VM build tools](../../../image/README.md), [browser host prerequisites](../seafile/README.md#run) and, for the phone leg, the [isolated Android emulator prerequisites](../seafile/ANDROID.md). Set `JAVA_HOME` to Java 21, `ANDROID_HOME` to the local SDK, and `apk` to the [upstream Element X 26.12.0](https://github.com/element-hq/element-x-android/releases/tag/v26.12.0) `app-fdroid-x86_64-release-signed.apk`. The AVD needs Android Chrome for delegated sign-in. Run as a non-root KVM user, from the repository root:
+Use the [VM build tools](../../../image/README.md), [browser host prerequisites](../seafile/README.md#run) and, for the phone leg, the [isolated Android emulator prerequisites](../seafile/ANDROID.md). Set `JAVA_HOME` to Java 21, `ANDROID_HOME` to the local SDK, and `apk` to the [upstream Element X 26.12.0](https://github.com/element-hq/element-x-android/releases/tag/v26.12.0) `app-fdroid-x86_64-release-signed.apk`. The reviewed AOSP AVD needs Chromium (`org.chromium.chrome`) for delegated sign-in. For Services CA use the [pinned phone media procedure](../../../docs/continuous-assurance.md); historical Google APIs results below do not cover AOSP. Run as a non-root KVM user, from the repository root:
 
 ```sh
 umask 077
@@ -12,7 +12,7 @@ export PATH="$JAVA_HOME/bin:/usr/sbin:$PATH"
 mkdir -m 700 "$work"   # new private scratch directory
 image/build-profile.sh image release/p0-qual-element.json "$oci_dir" \
   "$work/release" "$debian_base_tar" "$epoch"
-npm ci --prefix qualification/journeys/seafile --ignore-scripts --no-audit --no-fund
+npm ci --prefix qualification --ignore-scripts --no-audit --no-fund
 python3 -B qualification/journeys/element/run.py \
   "$work/release/p0-debian13.qcow2" "$work" --apk "$apk"
 ```

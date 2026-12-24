@@ -1,8 +1,7 @@
 'use strict';
 // A call-setup diagnostic, not a media test. Do not log URLs with queries, tokens or SDP.
 const assert = require('node:assert/strict');
-const {createRequire} = require('node:module');
-const {chromium} = createRequire(require.resolve('../seafile/package.json'))('playwright-core');
+const {chromium} = require('playwright-core');
 const {hs, login, create, invite, accept, denied, fresh} = require('../element/client.cjs');
 const {host,origin,resolverRules}=require('../../journey_core/browser.cjs');
 const focus = origin('matrix-rtc');

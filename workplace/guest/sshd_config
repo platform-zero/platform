@@ -17,3 +17,11 @@ X11Forwarding no
 ForceCommand /usr/local/bin/worklane --ssh
 MaxAuthTries 3
 LoginGraceTime 30
+
+# Same certificate-only forced entry. No ordinary account on the Services
+# interface, and no assurance principal on the ordinary access interface.
+Match LocalAddress 10.77.0.2
+    AllowUsers caowner@10.77.0.1 capeer@10.77.0.1
+    AuthorizedPrincipalsFile /run/workplace/assurance/%u
+Match LocalAddress *,!10.77.0.2
+    DenyUsers caowner capeer

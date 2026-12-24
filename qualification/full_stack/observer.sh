@@ -5,15 +5,18 @@
 set +ax
 set -euo pipefail
 umask 077
-exec 3<>/dev/ttyS1
-stty -F /dev/ttyS1 raw -echo
+if [[ ${P0_CA_TRANSPORT:-} == local ]]; then
+    [[ -S /proc/self/fd/3 && -f /run/p0-ca-fresh/claimed ]]
+else
+    exec 3<>/dev/ttyS1
+    stty -F /dev/ttyS1 raw -echo
+fi
 site=/var/lib/p0
 trap 'printf "FULL-FAIL observer\n" >&3' ERR
 printf '\nFULL-START\n' >&3
-# Public names supplied by the host from its fixed boot vocabulary. Only a
-# fixed-width state vector crosses the UART; never forward descriptions.
+# Fixed-width state vector only; never forward unit descriptions.
 boot_units='@FULL_BOOT_UNITS@'
-# A short, asynchronous read-only sample never gates systemd or feeds its probe.
+# Asynchronous and independent of readiness.
 probe_dir=$(mktemp -d /run/p0-boot-probe.XXXXXXXX)
 trap 'rm -rf -- "$probe_dir"' EXIT
 next_probe=0
@@ -64,7 +67,7 @@ trap - EXIT
 @FULL_PROFILE_CHECK@
 id=$(<"$site/site-id"); [[ $id =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]
 printf 'FULL-SITE %s\n' "$id" >&3
-# The build-time host adapter appends the immutable observer and calls below.
+# The adapter appends case calls.
 next_case() {
     local id=$1 suite=$2 ack outcome
     printf 'FULL-CASE %s\n' "$id" >&3
@@ -72,7 +75,7 @@ next_case() {
     case $ack in skip) return;; run) [[ $suite != '-' ]] || return 1;; *) return 1;; esac
     # A separate process retains errexit (calling a shell function from an
     # `if` would suppress its assertions). Do not forward its stdout/stderr.
-    if /bin/bash "$observer" "$suite" shared-sso </dev/null >/dev/null 2>&1; then outcome=ok
+    if /bin/bash "${observer:?missing case observer}" "$suite" shared-sso </dev/null >/dev/null 2>&1; then outcome=ok
     else
         case $suite:$? in
             *:80) outcome=blocked-owner;; *:81) outcome=blocked-first-use;;
@@ -122,7 +125,9 @@ next_case() {
         # observation. No address, message or credential comes from the host.
         IFS= read -r -t 640 ack <&3
         case $ack in
-            done) timeout 40 python3 -IB "$CREDENTIALS_DIRECTORY/p0-sogo-drafts" </dev/null >&3 2>/dev/null || outcome=failed ;;
+            done)
+                gzip -dc <"$CREDENTIALS_DIRECTORY/p0-sogo-drafts" >"${d:?missing case directory}/draft_inventory.py" || exit 1
+                timeout 40 python3 -IB "$d/draft_inventory.py" </dev/null >&3 2>/dev/null || outcome=failed ;;
             skip) : ;;
             *) return 1 ;;
         esac

@@ -1,0 +1,97 @@
+from pathlib import Path as P
+import sys,os,json,shutil,re,subprocess as sp,contextlib,time,hashlib
+D=P(__file__).resolve().parent;A=D.parent;src=A/'batch63';b=D/'bundle';old=P('@MEDIA_INPUTS@/build104/full/bundle')
+sys.path[:0]=[str(A/'reuse'),str(src/'image/domain'),str(src/'image')]
+import volume as v,install,policy,project
+from volume import guard,check,digest
+from ovmf_test import os_drive
+assert __debug__ and P.cwd()==src and D==A/'edge64'
+w=D/'fork';disk=w/'os-disk/system.qcow2';root=D/'root';prior=D/'prior';mount=D/'partition'
+pin=(A/'reuse/warm107/stopped.sha').read_text()
+def safe():
+ assert digest(v.DISK)==pin and not disk.is_symlink() and disk.stat().st_nlink==1
+ assert sp.run(['lsof','-t','--',disk,v.DISK,v.BASE],capture_output=True).returncode==1
+ os_drive(w,v.BASE,'restart');check('qemu-img','check',disk)
+@contextlib.contextmanager
+def view(write=False):
+ assert disk.resolve()==disk and disk!=v.DISK and not disk.samefile(v.DISK)
+ tmp=v.DISK;v.DISK=disk
+ try:
+  with v.export(writable=write) as fs:yield fs
+ finally:v.DISK=tmp
+def stat(fs,path):
+ r=sp.run(['debugfs','-R','stat '+path,fs],capture_output=True,check=True);s=r.stdout.decode()
+ if not s:
+  assert b'File not found' in r.stderr,path
+  return None
+ assert 'User:     0' in s and 'Group:     0' in s and 'Links: 1 ' in s and 'Type: regular' in s,path
+ return re.search(r'Mode: +([0-7]{4})',s)[1]
+def dump(fs,path,dest):
+ assert not dest.exists();dest.parent.mkdir(exist_ok=True,parents=True);check('debugfs','-R',f'dump {path} {dest}',fs);assert dest.is_file(),path
+
+def stage():
+ assert not w.exists() and digest(v.DISK)==pin and shutil.disk_usage(D).free>22<<30
+ w.mkdir();disk.parent.mkdir(mode=0o700);check('cp','--sparse=always','--reflink=auto',v.DISK,disk);disk.chmod(0o600);assert digest(disk)==pin;safe()
+ assert policy.verify(b)=='sso' and all(digest(old/k)==h for k,h in project.LOCK.items())
+ with view() as fs:
+  check('e2fsck','-fn',fs)
+  for f in ('usr/bin/python3.13','usr/bin/systemd-socket-activate'):
+   dump(fs,'/'+f,root/f)
+  (root/'usr/bin/python3').symlink_to('python3.13')
+ install.install(b,root,D/'helpers')
+ for name in ['guard-decisions','kopia-verify']:
+  for folder,dest in [(src/'image/guest',D/('old-'+name)),(D/'helpers',root/'usr/libexec/p0'/name)]:
+   sp.run([os.environ['CHECK_GO'],'build','-trimpath','-o',dest,folder/(name+'.go')],env=dict(os.environ,CGO_ENABLED='0',GOARCH='amd64',GOOS='linux',GOTOOLCHAIN='local',GOPROXY='off'),check=True)
+ before=json.loads((D/'oldplan').read_bytes());after=json.loads((D/'plan').read_bytes());assert before['functional']==after['functional'] and len(after['functional'])==43 and after['units'][-1]=={'name':'p0-domain-edge','readiness':[]}
+ paths={'/usr/share/p0/assurance.json':(D/'oldplan',D/'plan','0644')}
+ for f in b.rglob('*'):
+  if not f.is_file():continue
+  k=f.relative_to(b);prev=old/k
+  if k.parts[0]=='images' and f.stem not in project.ADAPTERS:continue
+  if not prev.exists():
+   assert str(k) in ('domain.json','domain-edge.json','units/'+policy.LINK+'.network');continue
+  if digest(f)==digest(prev):continue
+  key='/etc/containers/systemd/'+f.name if k.parts[0]=='units' else '/usr/share/p0/'+str(k)
+  paths[key]=(prev,f,None)
+ for f in root.rglob('*'):
+  if not f.is_file() or f.is_symlink() or f.parent==root/'usr/bin':continue
+  helper=f.name in ('guard-decisions','kopia-verify')
+  paths['/'+str(f.relative_to(root))]=(D/('old-'+f.name) if helper else None,f,'0755' if helper else '0444')
+ network=b/'units'/(policy.LINK+'.network');paths['/etc/containers/systemd/'+network.name]=(None,network,'0644')
+ commands=[];audit={};mismatch=[]
+ with view() as fs:
+  for key,(base,f,mode) in sorted(paths.items()):
+   assert re.fullmatch('/[A-Za-z0-9_./+-]+',key) and '..' not in key and not f.is_symlink()
+   actual=stat(fs,key);prev=prior/key[1:]
+   if base:
+    assert actual in ('0444','0644','0755'),(key,actual)
+    dump(fs,key,prev)
+    if digest(prev)!=digest(base):mismatch.append(key)
+    mode=actual;commands.append('rm '+key)
+   else:assert actual is None,key
+   audit[key]=[digest(prev) if base else None,digest(f),mode]
+   commands.extend([f'write {f} {key}',f'sif {key} uid 0',f'sif {key} gid 0',f'sif {key} mode 010{mode}'])
+  link='/etc/systemd/system/multi-user.target.wants/p0-domain-link.service';assert stat(fs,link) is None
+  commands.append('symlink '+link+' ../p0-domain-link.service')
+ (D/'commands').open('x').write('\n'.join(commands)+'\n');(D/'audit.json').open('x').write(json.dumps(audit,indent=2));print('paths',len(paths),'mismatch',mismatch);assert not mismatch
+
+def verify():
+ with view() as fs:
+  check('e2fsck','-fn',fs)
+  for key,(_,pin2,mode) in json.loads((D/'audit.json').read_bytes()).items():
+   assert stat(fs,key)==mode,key
+   dest=D/'verify';dump(fs,key,dest);assert digest(dest)==pin2,key;dest.unlink()
+  assert b'../p0-domain-link.service' in check('debugfs','-R','stat /etc/systemd/system/multi-user.target.wants/p0-domain-link.service',fs)
+ print('domain public path audit verified')
+if __name__=='__main__':
+ guard();check('sha256sum','-c',A/'patch1/dev.pin')
+ if sys.argv[1:]==['audit']:stage()
+ elif sys.argv[1:]==['apply']:
+  safe();assert digest(disk)==pin and not (D/'started').exists()
+  assert (D/'reviewed').read_text()==digest(D/'commands')+' '+digest(D/'audit.json')
+  for n in ('kopia-verify','guard-decisions'):assert digest(D/('pinned-'+n))==digest(prior/'usr/libexec/p0'/n)
+  (D/'started').touch(exist_ok=False)
+  with view(True) as fs:
+   r=sp.run(['debugfs','-w','-f',D/'commands',fs],capture_output=True,check=True);assert len(r.stderr.splitlines())==1
+  safe();verify();(D/'applied.sha').open('x').write(digest(disk))
+ else:raise ValueError()

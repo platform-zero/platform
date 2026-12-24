@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Prepare an uncommissioned P0SITE disk and OVMF vars. Does not boot or bind anything."""
+"""Install a private OS copy, uncommissioned P0SITE disk and OVMF vars. No boot."""
 import argparse
 import json
 import os
@@ -71,18 +71,30 @@ def prepare(image, receipt, pin, target, custody):
     require(VARS.is_file() and not os.path.lexists(target), 'missing OVMF vars template or target already exists')
     store = recovery_store(custody, target)
     verify_receipt(receipt, pin)
-    # A lab-only root can pass both disposable sites. The lock, not a
+    # A lab-only root can pass all disposable sites. The lock, not a
     # self-declared receipt field, binds this exact image to operator support.
     packages = [package for package, root in install.OPERATOR_RELEASE_LOCK if root == pin]
     require(len(packages) == 1, 'no unique admitted operator package for this image')
     require(sha256(image) == pin, 'image bytes differ from the reviewed pin')
     check_image()
-    # Reserve rather than overcommit a production disk. No part of this check
-    # depends on host RAM, a running VM, or a qualification workspace lease.
+    # Reserve rather than overcommit a production disk.
     space = os.statvfs(parent)
     require(space.f_bavail * space.f_frsize >= MIN_FREE, 'insufficient storage headroom')
+    info = json.loads(subprocess.check_output(['qemu-img','info','-f','qcow2','--output=json',image],
+                                              stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30))
+    require('backing-filename' not in info and 'data-file' not in info['format-specific']['data']
+            and not info.get('snapshots'), 'standalone release template required')
+    require(space.f_bavail * space.f_frsize >= MIN_FREE + max(info['virtual-size'],image_meta.st_size),
+            'insufficient OS and site storage headroom')
     target.mkdir(mode=0o700)  # Exclusive claim. Never adopt a partial directory.
     try:
+        system = target/'system.qcow2'
+        with create_file(system) as out, image.open('rb') as template:
+            shutil.copyfileobj(template,out,1 << 20)
+            out.flush()
+            os.fsync(out.fileno())
+        check_image()
+        require(sha256(system)==pin and not system.samefile(image), 'invalid installed OS copy')
         disk = target/'site.raw'
         with create_file(disk) as handle:
             os.posix_fallocate(handle.fileno(), 0, DISK_BYTES)
@@ -100,7 +112,8 @@ def prepare(image, receipt, pin, target, custody):
         disk_uuid = site_disk_uuid(disk)
         provision_recovery(store, target, disk_uuid)
         # Written last; this is a storage receipt, never permission to boot or expose a site.
-        manifest = dict(schema=1, state='uncommissioned', image=str(image), sha256=pin,
+        manifest = dict(schema=2, state='uncommissioned', image=str(image), sha256=pin,
+                        systemDisk=system.name, systemVirtualBytes=info['virtual-size'],
                         operatorPackageSha256=packages[0],
                         disk='site.raw', diskBytes=DISK_BYTES, diskUuid=disk_uuid,
                         firmwareVars='ovmf-vars.fd', recoveryBinding='recovery-binding.json')

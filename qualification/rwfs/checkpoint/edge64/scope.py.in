@@ -1,0 +1,59 @@
+"""Development-only Services boot selection. No alteration of installed units or dependencies."""
+from pathlib import Path
+import subprocess as sp
+import os,shutil,hashlib,re,ssl
+import stage as s
+
+links={'/etc/systemd/system/multi-user.target.wants/p0-appliance.service':'../p0-appliance.service',
+       '/etc/systemd/system/timers.target.wants/p0-ca.timer':'../p0-ca.timer'}
+selected={'postgres-init','postgres','identity-db-init','identity-realm-init','identity-db-finalize','keycloak','caddy'}
+
+def closure(units):
+    todo=['caddy'];seen=set()
+    while todo:
+        name=todo.pop()
+        if name in seen:continue
+        assert name in selected
+        seen.add(name)
+        for row in (units/f'p0v3-vm-{name}.container').read_text().splitlines():
+            if row.startswith(('Requires=','Wants=','BindsTo=')):
+                target=re.fullmatch(r'(?:Requires|Wants|BindsTo)=p0v3-vm-([a-z0-9-]+)\.service',row)
+                assert target,row
+                todo.append(target[1])
+    assert seen==selected
+    return sorted(seen)
+
+def inspect(fs,original):
+    for path,target in links.items():
+        r=sp.run(['debugfs','-R','stat '+path,fs],capture_output=True,check=True)
+        if original:
+            assert b'Type: symlink' in r.stdout and b'Links: 1 ' in r.stdout and ('Fast link dest: "'+target+'"').encode() in r.stdout
+        else:assert not r.stdout and b'File not found' in r.stderr
+    for path in ('/etc/systemd/system/p0-appliance.service','/etc/systemd/system/p0-ca.timer','/etc/systemd/system/p0-domain-link.service'):
+        domain=path.endswith('/p0-domain-link.service')
+        assert s.stat(fs,path)==('0444' if domain else '0644')
+        assert s.check('debugfs','-R','cat '+path,fs)==(s.src/'image'/('domain' if domain else 'guest')/Path(path).name).read_bytes()
+    assert s.check('debugfs','-R','cat /etc/ssl/certs/ca-certificates.crt',fs)==(s.D/'public-ca.pem').read_bytes()
+    network='/etc/systemd/system/p0v3-vm-net-domain-link-network.service.d/10-site.conf'
+    assert s.check('debugfs','-R','cat '+network,fs)==(s.D/'layout/10-site.conf').read_bytes()
+
+def fork(run,previous):
+    assert shutil.disk_usage(s.D).free>23<<30
+    print('scoped requirements',*closure(s.b/'units'))
+    parent=s.disk;assert s.digest(parent)==previous
+    s.w=run/'scope';s.disk=s.w/'os-disk/system.qcow2';s.disk.parent.mkdir(parents=True,mode=0o700)
+    s.check('cp','--sparse=always','--reflink=auto',parent,s.disk);s.disk.chmod(0o600)
+    assert not parent.samefile(s.disk) and s.digest(s.disk)==previous
+    s.safe()
+    with s.view() as fs:
+        s.check('e2fsck','-fn',fs);inspect(fs,True)
+    commands=run/'disable-autostart';commands.open('x').write(''.join('rm '+key+'\n' for key in links))
+    with s.view(True) as fs:
+        r=sp.run(['debugfs','-w','-f',commands,fs],capture_output=True,check=True);assert len(r.stderr.splitlines())==1
+    verify();assert s.digest(parent)==previous
+    (run/'scoped.sha').open('x').write(s.digest(s.disk))
+    return s.w,s.disk
+
+def verify():
+    s.safe();s.verify()
+    with s.view() as fs:inspect(fs,False)

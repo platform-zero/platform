@@ -3,14 +3,14 @@ import copy
 import unittest
 import uuid
 
-from release_receipt import LOCAL, PUBLIC, check, required_cases, required_hosts, unique_keys
+from release_receipt import LOCAL, PUBLIC, check, pair_binding, required_cases, required_hosts, unique_keys
 
 PIN='a'*64
 
 
-def synthetic_receipt():
+def synthetic_receipt(pin=PIN):
     sites=[]
-    for i in (1,2):
+    for i in range(1,11):
         rows=[]
         for case in required_cases(True):
             hosts=required_hosts(case)
@@ -18,7 +18,7 @@ def synthetic_receipt():
                                                                      privateTlsHosts=sorted(hosts&LOCAL))
             rows.append(dict(journey=case[0],client=case[1],status='observed',**fields))
         sites.append(dict(number=i,siteId=str(uuid.uuid4()),lifecycle='clean',cases=rows))
-    return dict(schema=1,status='passed',tier='datamancy-sso-same-link',imageSha256=PIN,authMode='sso',offLan=False,sites=sites)
+    return dict(schema=3,**pair_binding(required_cases(True), True, pin),status='passed',tier='datamancy-sso-same-link',imageSha256=pin,authMode='sso',offLan=False,sites=sites)
 
 
 class Receipt(unittest.TestCase):
@@ -28,7 +28,9 @@ class Receipt(unittest.TestCase):
     def test_rejects_diagnostics_and_substituted_hash(self):
         doc=synthetic_receipt()
         for delta in (dict(tier='targeted-diagnostic-only'),dict(offLan=True),dict(authMode='direct'),
-                      dict(status='incomplete'),dict(imageSha256='b'*64),dict(schema=True)):
+                      dict(status='incomplete'),dict(imageSha256='b'*64),dict(schema=True),
+                      dict(schema=2),dict(requiredSites=2),dict(requiredSites=10.0),
+                      dict(pairPlanSha256='0'*64),dict(runnerSha256='1'*64)):
             with self.subTest(delta=delta), self.assertRaises(ValueError):check(doc|delta,PIN)
         with self.assertRaises(ValueError):unique_keys([('status','passed'),('status','incomplete')])
 
@@ -48,9 +50,10 @@ class Receipt(unittest.TestCase):
 
     def test_rejects_pooled_or_reused_sites(self):
         doc=synthetic_receipt()
-        first,second=doc['sites']
-        for sites in ([first],[first,second|dict(siteId=first['siteId'])],
-                      [first,second|dict(lifecycle='stopping')],[second,first]):
+        sites=doc['sites']
+        first,last=sites[0],sites[-1]
+        for sites in (sites[:2],sites[:-1],sites+[last],sites[:-1]+[last|dict(siteId=first['siteId'])],
+                      sites[:-1]+[last|dict(lifecycle='stopping')],sites[:-2]+sites[-2:][::-1]):
             with self.assertRaises(ValueError):check(doc|dict(sites=sites),PIN)
 
     def test_rejects_missing_case_weak_transport_and_public_terminal(self):
@@ -58,7 +61,7 @@ class Receipt(unittest.TestCase):
                          (0,dict(journey='diagnostic')),(0,dict(privateTlsHosts=['admin.datamancy.net'])),
                          (31,dict(terminalPrivate=False)),(31,dict(publicTlsHosts=['auth.datamancy.net']))):
             doc=synthetic_receipt()
-            rows=doc['sites'][1]['cases']
+            rows=doc['sites'][-1]['cases']
             rows[i].update(delta)
             with self.assertRaises(ValueError):check(doc,PIN)
         doc=synthetic_receipt(); truncated=copy.deepcopy(doc); truncated['sites'][1]['cases'].pop()

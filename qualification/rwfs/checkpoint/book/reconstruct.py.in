@@ -1,0 +1,10 @@
+from pathlib import Path as P
+import json,subprocess as sp,hashlib,shutil,sys
+base=P(__file__).resolve().parents[1];name,generation=sys.argv[1:];assert name.isascii() and name.isalnum() and generation.isdecimal()
+p=base/name/'manifest.json';m=json.loads(p.read_bytes());t=p.parent/'reconstruction';t.mkdir();stage=base/('patch'+generation)
+assert (stage/'stage.rc').read_text()=='0\n' and (stage/'ca/runner.sha256').read_text().strip()==m['runnerSha256']
+for n,h in m['runnerInputs'].items():
+ assert not P(n).is_absolute() and '..' not in P(n).parts
+ f=base/('batch'+generation)/n;assert not f.is_symlink() and hashlib.sha256(f.read_bytes()).hexdigest()==h
+ (t/n).parent.mkdir(parents=True,exist_ok=True);shutil.copy2(f,t/n)
+assert sp.check_output([sys.executable,'-IB','qualification/journey_core/plan.py','integrated-sso','--manifest'],cwd=t)==p.read_bytes();print(len(m['runnerInputs']))

@@ -1,0 +1,45 @@
+import sys,pathlib,ssl,runpy
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+from common import *
+from pathlib import Path
+from shared_vm import DISK
+assert DISK==MB==160*1024
+name,permit=sys.argv[1:];assert permit=='--private-domain-reload-once='+name
+run,nonce=start(name,'edge');D=A/'edge64';src=B;pin=prior;launcher=launch
+for key,h in {'scope.py':'8f80296bc7f2c73abdcf086ea2393059bf0f0c9e71d9cee558c31360b7f14fcb','stage.py':'b484538ed5fb5ac5ccad876bb54406a41fc1bd3002110eb5f3d1b2d0254ce0ec','audit.json':'a87439886573275daef64cafd5e519e0a1757c3fb211d119834f9418f0f8a13f','scoped.py':'6bc5dff9927cbabe72eff3f69528db282119436946822d4e0ef10b0e19850858','edge-only':'78f6148db6f9bb282c00b7d62df370e437f787edf41c44a8c64c618dfee03490'}.items():assert digest(D/key)==h
+sys.path[:0]=[str(D),str(B/'image/domain')]
+from certificates import verified_leaf
+from leaf_link import exchange,provision
+import policy as domain
+assert domain.verify(D/'bundle')=='sso'
+old=D/'live116';parent=old/'scope/os-disk/system.qcow2';previous=(old/'stopped.sha').read_text();assert digest(parent)==previous and sp.run(['lsof','-t','--',parent],capture_output=True).returncode==1
+admit(pool,elastic=True);assert shutil.disk_usage(stack).free>36<<30
+w=private(stack);disk=w/'os-disk/system.qcow2';disk.parent.mkdir(mode=0o700);(run/'os').open('x').write(str(w));check('cp','--sparse=always','--reflink=auto',parent,disk);disk.chmod(0o600);assert digest(disk)==previous
+raw=(D/'plan').read_bytes();assert raw.count(b'independent-custody')==1
+projection=raw.replace(b'independent-custody',b'synthetic-share-submission');assert json.loads(projection)==assurance.projection(D/'bundle') and json.loads(projection)['functional']==rows
+(run/'plan').open('xb').write(projection)
+commands=(deploy.U/'commands').read_text();assert commands.count('rm ')==commands.count('write ')==10 and (deploy.D/'commands').read_text().startswith(commands)
+commands+=f"rm {deploy.plan}\nwrite {run/'plan'} {deploy.plan}\nsif {deploy.plan} uid 0\nsif {deploy.plan} gid 0\nsif {deploy.plan} mode 0100644\n"
+(run/'commands').open('x').write(commands);select_os(w)
+def inspect(before):
+ audit=json.loads((D/'audit.json').read_bytes());delta=json.loads((deploy.U/'audit.json').read_bytes());assert not set(audit)&set(delta)
+ expected={k:row[1] for k,row in audit.items()};expected.update({k:row[0 if before else 1] for k,row in delta.items()})
+ if not before:expected[deploy.plan]=digest(run/'plan')
+ expected['/etc/ssl/certs/ca-certificates.crt']=digest(D/'public-ca.pem');expected['/etc/systemd/system/p0v3-vm-net-domain-link-network.service.d/10-site.conf']=digest(D/'layout/10-site.conf')
+ with v.export() as fs:
+  check('e2fsck','-fn',fs)
+  for path in deploy.links:assert b'File not found' in sp.run(['debugfs','-R','stat '+path,fs],capture_output=True,check=True).stderr
+  assert b'../p0-domain-link.service' in check('debugfs','-R','stat /etc/systemd/system/multi-user.target.wants/p0-domain-link.service',fs)
+  for path,h in expected.items():
+   meta=check('debugfs','-R','stat '+path,fs);assert b'Type: regular' in meta and b'Links: 1 ' in meta and b'User:     0' in meta and b'Group:     0' in meta
+   if path in audit:assert re.search(rb'Mode: +'+audit[path][2].encode(),meta)
+   with sp.Popen(['debugfs','-R','cat '+path,fs],stdout=sp.PIPE,stderr=sp.DEVNULL) as p:assert hashlib.file_digest(p.stdout,'sha256').hexdigest()==h and p.wait()==0,path
+ assert digest(base)==pin and digest(parent)==previous
+ print('domain projection verified')
+inspect(True)
+with v.export(True) as fs:
+ r=sp.run(['debugfs','-w','-f',run/'commands',fs],capture_output=True,check=True);assert len(r.stderr.splitlines())==1
+select_os(w);inspect(False)
+body=(D/'scoped.py').read_text();body=body[body.index('crl=A/'):body.index("(run/'complete')")].replace("D/'plan'","run/'plan'").replace('patch63/ca','patch65/ca').replace("name='edge116'","name=name+'-edge'").replace('scope.verify();assert digest(v.DISK)==pin','select_os(w);inspect(False);assert digest(base)==pin')
+exec(compile(body,'regression-edge','exec'))
+dump(run/'complete',dict(run=nonce,passed=lanes['edge'],site=uuid,observations=digest(run/'signals'),chain=chain_pin,crl=digest(crl),plan=digest(run/'plan')));print('integrated edge verified')

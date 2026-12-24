@@ -92,6 +92,16 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual([row['id'] for row in original],[row['id'] for row in plan('live-repeat')['selected']])
         self.assertTrue(all(row['effects']==['read'] and row['prepareOnce']['id']!=row['id'] for row in original))
         self.assertEqual(len(plan('small-direct',reads=True)['selected']),1)
+        selection=plan('installed-direct')
+        self.assertEqual(selection['site'],'scoped-arpa')
+        read,=selection['selected']
+        self.assertEqual((read['id'],read['status'],read['route'],read['effects']),
+                         ('donetick.read-assignment','requires-enrollment','private',['read']))
+        self.assertNotIn('prepareOnce',read)
+        self.assertNotIn('fixture',read)
+        for bad in (dict(requested=['donetick.complete-once']),dict(requested=['donetick.complete-task']),
+                    dict(site='disposable'),dict(route='public'),dict(requested=['prometheus.read-window'])):
+            with self.assertRaises(ValueError):plan('installed-direct',**bad)
         with self.assertRaises(ValueError):plan('small-direct',['prometheus.read-window'],reads=True)
         probe='keycloak.return-after-idle'
         for profile in ('integrated-sso','small-sso'):

@@ -1,7 +1,7 @@
 """Offline tests for evidence parsing; these are not client runs."""
 import unittest
 from unittest.mock import Mock
-from android_vm import SERVER, refused_request, transferred
+from android_vm import SERVER, file_status, transferred
 from device_ui import Device
 
 
@@ -13,11 +13,21 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual({'Upload file':'false','Cancel':'true'},labels)
 
     def test_file_specific_denial_not_an_outage_or_another_origin(self):
-        d=Mock();d.shell.return_value=b'123\n';url='https://'+SERVER+'/api2/repos/abc-def/file/detail/?p=%2Ffresh.txt'
-        d.cmd.return_value=f'[<-- 403 {url} (8ms)]'.encode();self.assertEqual(403,refused_request(d,'fresh.txt'))
-        for line in (f'<-- 404 {url}',f'<-- 502 {url}',f'<-- 403 {url.replace("fresh.txt","other.txt")}',f'<-- 403 {url.replace(SERVER,SERVER+":8443")}',f'HTTP FAILED: SSLHandshakeException {url}'):
-            d.cmd.return_value=line.encode()
-            with self.assertRaises(RuntimeError): refused_request(d,'fresh.txt')
+        d=Mock();d.shell.return_value=b'123\n';repo='8902a600-ef48-4fd8-9097-dcc26d6c0534'
+        url=f'https://{SERVER}/api2/repos/{repo}/file/detail/?p=%2Ffresh.txt'
+        def statuses(log):
+            d.cmd.return_value=log.encode()
+            return file_status(d,'123',SERVER,repo,'fresh.txt')
+        good=f'[<-- 403 {url} (8ms)]'
+        self.assertEqual(statuses(good),{403})
+        self.assertEqual(statuses(good.replace('detail/','')),{403})
+        for bad in (url.replace('fresh.txt','other.txt'),url.replace(SERVER,SERVER+':8443'),url.replace(repo,'7'+repo[1:])):
+            self.assertEqual(statuses(f'<-- 403 {bad}'),set())
+        self.assertEqual(statuses(f'HTTP FAILED: SSLHandshakeException {url}'),set())
+        for code in (200,404,502):self.assertEqual(statuses(f'<-- {code} {url}\n'+good),{403,code})
+        with self.assertRaises(RuntimeError):statuses(f'<-- 403 {url}&p=')
+        d.shell.return_value=b'456\n'
+        with self.assertRaises(RuntimeError):statuses(good)
 
     def test_downloaded_bytes_require_one_named_file_and_a_valid_digest(self):
         d=Mock();p='/sdcard/Android/media/com.seafile.seadroid2/reader (files)/proof.txt'

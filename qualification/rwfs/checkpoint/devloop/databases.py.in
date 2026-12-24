@@ -1,0 +1,102 @@
+"""Independent stopped whole-site recovery; no live disk inspection or retry."""
+from pathlib import Path
+import json,os,re,sys,socket,runpy,tempfile,shutil,subprocess as sp,time
+A=Path('@CA_WORK@');R=A/'reuse'
+name,gen,prior,scope=sys.argv[1:]
+if not __debug__ or not re.fullmatch('warm[1-9][0-9]{2}',name) or not re.fullmatch('[6-9][0-9]',gen) or scope!='--isolated-database-cut-once='+name:raise PermissionError()
+batch=A/('batch'+gen);d=R/name;trial=A/('trial'+gen);stage=A/('patch'+gen)
+assert Path.cwd()==batch and not d.exists() and all((trial/(k+'.rc')).read_bytes()==b'0\n' for k in ('audit','apply','prepare'))
+assert prior==f'update{int(gen)-5}/new.sha' or (re.fullmatch('warm[0-9]+/stopped.sha',prior) and (R/prior).with_suffix('.rc').read_bytes()==b'0\n' and f"A/'batch{gen}'" in ((R/prior).parent/'launcher').read_text())
+sys.path[:0]=[str(R),str(batch/'image')]
+from volume import guard,check,BASE,DISK,W,SITE,digest,export
+guard();assert digest(DISK)==(R/prior).read_text();check('sha256sum','-c',A/'patch1/dev.pin');check('sha256sum','-c',stage/'staged.pin')
+launcher=runpy.run_path('image/test-assurance-ovmf.py')
+from ovmf_test import boot
+from shared_vm import admit,DISK as MB
+from plan import runner_digest
+from elastic_memory import Controller,guest_args
+from site_recovery_test_support import recovery_store,site_disk_uuid,provision_recovery,fsck,cold_copy,file_identity
+assert runner_digest()==(stage/'ca/runner.sha256').read_text().strip()
+admit(W,elastic=True);assert MB==160*1024 and shutil.disk_usage('@ARCHIVE_VOLUME@').free>340<<30
+assert W.stat().st_dev!=Path('@ARCHIVE_VOLUME@').stat().st_dev and os.path.ismount('@ARCHIVE_VOLUME@')
+d.mkdir(mode=0o700);(d/'launcher').open('xb').write(Path(__file__).read_bytes()+f"\n# A/'batch{gen}'\n".encode())
+def private(parent):
+ p=Path(tempfile.mkdtemp(dir=parent,prefix='ca-database-'))
+ if 'system.posix_acl_default' in os.listxattr(p):os.removexattr(p,'system.posix_acl_default')
+ p.chmod(0o700);return p
+work=private(W);cold=private('@ARCHIVE_VOLUME@');store=recovery_store(private('/var/tmp'),work,cold)
+(d/'locations').open('x').write('\n'.join(map(str,(work,cold,store)))+'\n')
+site=work/'site.raw';primary=file_identity(SITE);baseline=Path('@BASELINE@/site.raw');identity=file_identity(baseline)
+with site.open('xb') as f:f.truncate(MB<<20)
+check('mke2fs','-q','-F','-t','ext4','-L','P0SITE','-E','root_owner=0:0,root_perms=0700,lazy_itable_init=0,lazy_journal_init=0',site)
+fsck(site);uuid=site_disk_uuid(site);binding=provision_recovery(store,work,uuid)
+(d/'binding.json').open('xb').write((work/'recovery-binding.json').read_bytes());print('fresh recovery binding committed')
+keys=['provider.postgres','provider.mariadb','provider.opensearch'];seen={}
+head=Path('image/tests/assurance-observer.sh').read_text().split('sleep 24\n')[0].replace('limit=600','limit=2200')
+body=r'''sleep 24
+systemctl start p0-ca.service
+python3 -IB - "$2" <<'PY'
+from pathlib import Path
+import sys,json,hashlib,re,os
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import fresh,mariadb_restore
+phase=sys.argv[1];site=Path('/var/lib/p0/site-id').read_bytes();plan=Path('/usr/share/p0/assurance.json').read_bytes();boot=Path('/proc/sys/kernel/random/boot_id').read_bytes()
+assert hashlib.sha256(Path('/opt/ca/runner.sha256').read_bytes()).hexdigest()=='@PIN@'
+r=json.loads(Path('/run/p0-ca.json').read_bytes());assert r['planSha256']==hashlib.sha256(plan).hexdigest()
+ids={row['id'] for row in json.loads(plan)['functional']};assert len(ids)==43
+for key in ('provider.postgres','provider.mariadb','provider.opensearch'):assert r['checks'][key]=='blocked'
+assert r['checks']['mariadb.office-isolation']=='passed'
+try:proof=mariadb_restore.database_cut(phase)
+except Exception as e:
+ import traceback
+ for frame in traceback.extract_tb(e.__traceback__):
+  label=Path(frame.filename).stem
+  if label in ('mariadb_restore','postgres_restore','opensearch_restore'):print('DBCUT fault',label,frame.lineno,flush=True)
+ raise SystemExit(1)
+for key,value in {**proof,'site':hashlib.sha256(site).hexdigest(),'boot':hashlib.sha256(boot).hexdigest(),'plan':hashlib.sha256(plan).hexdigest()}.items():
+ assert re.fullmatch('[a-f0-9]{64}',value);print('DBCUT',key,value,flush=True)
+PY
+echo 'DBCUT done'
+'''
+script=d/'observe.sh';script.open('x').write(head+body.replace('@PIN@',digest(stage/'ca/runner.sha256')));check('bash','-n',script)
+def exercise(phase,source):
+ assert sp.run(['lsof','-t','--',source,DISK],capture_output=True).returncode==1 and site_disk_uuid(source)==uuid
+ pin=phase+':'+':'.join(keys);public={'p0-ca-disruptive':pin.encode()}
+ if phase=='initial':public.update({'p0-ca-disposable':b'fresh-v1','p0-commission-v1':(W/'policy').read_bytes()})
+ values=seen[phase]={}
+ def project(line):
+  m=re.fullmatch(r'\[ *[0-9]+\.[0-9]+\] p0-cold-observer\[[0-9]+\]: (.*)',line)
+  if m:
+   msg=m[1]
+   if msg=='DBCUT done':return msg
+   if re.fullmatch(r'DBCUT fault (mariadb_restore|opensearch_restore|postgres_restore) [0-9]{1,4}',msg):print(msg)
+   if re.fullmatch(r'Canonical observer failed at line [0-9]{1,4}',msg):print(msg);return 'DBCUT done failure'
+   if re.fullmatch(r'DBCUT (provider\.(postgres|mariadb|opensearch)|site|boot|plan) [a-f0-9]{64}',msg):
+    _,k,v=msg.split();assert k not in values;values[k]=v;print(phase,k,'witnessed')
+  return launcher['project'](line)
+ host,peer=socket.socketpair();tag=name+'-'+phase
+ with host,peer:
+  mem=Controller(8,d/(phase+'.mem'),W/(tag+'.sock'),host,lambda:None)
+  proof=boot(W,BASE,source,tag,'DBCUT done','services',observer=script,observer_args=(phase,),memory_mib=None,cpus=6,elastic=(mem,peer,guest_args),boot_seconds=3700,observer_seconds=3600,shutdown_seconds=300,independent=True,serial_project=project,import_credentials=tuple(public),public_credentials=public,os_phase='restart')
+ assert proof=='DBCUT done' and set(values)=={*keys,'site','boot','plan'}
+ fsck(source);print(phase,'shutdown verified')
+rc=1
+try:
+ exercise('initial',site)
+ assert sp.run(['lsof','-t','--',site],capture_output=True).returncode==1
+ cut=file_identity(site),digest(site);(d/'cut').open('x').write(json.dumps(cut));print('stopped source pinned')
+ restored,original,pin=cold_copy(cold,site,5400,expected_cut=cut,recovery=(store,binding),compress=True)
+ assert (original,pin)==cut and restored==cold/'restored.raw' and not restored.samefile(site);print('new disk restore verified')
+ exercise('returning',restored)
+ assert file_identity(site)==original and digest(site)==pin and seen['initial']['boot']!=seen['returning']['boot']
+ assert seen['initial']==dict(seen['returning'],boot=seen['initial']['boot']);rc=0
+finally:
+ (d/'rc').open('x').write(str(rc)+'\n');(d/'diagnostics.json').open('x').write(json.dumps({'database':seen}))
+ assert file_identity(SITE)==primary and file_identity(baseline)==identity and sp.run(['lsof','-t','--',DISK,BASE,site],capture_output=True).returncode==1
+ verification=(R/'devstop.py').read_text().split('import public_store\n',1)[1].split("(d/'site.json')",1)[0]
+ import public_store
+ with (d/'stopped.log').open('x') as out:
+  import contextlib
+  with contextlib.redirect_stdout(out):exec(compile(verification,'stopped','exec'),dict(globals(),batch=gen))
+ (d/'stopped.rc').open('x').write('0\n');print('stopped overlay verified')
+assert rc==0;(d/'complete').open('x').write('independent database recovery\n');print('three matching restored witnesses')

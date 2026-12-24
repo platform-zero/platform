@@ -29,9 +29,7 @@ def project(line):
 def admit(out):
     need(os.geteuid() != 0 and os.access('/dev/kvm', os.W_OK) and
          sp.run(['pgrep', '-x', 'qemu-system-x86'], stdout=sp.DEVNULL).returncode == 1, 'exclusive KVM required')
-    need(shutil.disk_usage(out.parent).free >= 188 << 30 and
-         int(next(row.split()[1] for row in Path('/proc/meminfo').read_text().splitlines()
-                  if row.startswith('MemAvailable:'))) >= 40 << 20, 'insufficient component headroom')
+    need(shutil.disk_usage(out.parent).free >= 188 << 30, 'insufficient scratch disk space')
 
 
 def run(image, pin, profile, out):

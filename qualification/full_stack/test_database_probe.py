@@ -13,14 +13,24 @@ class Bindings(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_wrapped_in_checked_guest_before_case_handoffs(self):
-        for mode in ['sso', 'direct']:
+        for mode in ['sso', 'direct', 'installed-sso']:
             script = self.root/mode
-            observer(script, {}, domain_direct=mode=='direct')
+            observer(script, {}, domain_direct=mode=='direct', installed_sso=mode=='installed-sso')
             subprocess.run(['bash', '-n', script], check=True)
             text = script.read_text()
             self.assertLess(text.index('python3 -IB - '+mode+' >&3'), text.index('FULL-SITE '))
             self.assertIn("'END_PUBLIC_DATABASE_PROBE' || exit 1", text)
             self.assertNotIn('def prelogin(', text)
+            self.assertEqual('! -L /run/p0-ca-first-boot' in text,mode=='installed-sso')
+        for flag in ('owner_empty','domain_direct','external_fixtures'):
+            with self.assertRaises(ValueError):observer(self.root/'bad',{},installed_sso=True,**{flag:True})
+        with patch.object(probe,'witness',return_value=True), patch.object(probe,'recorder_return',return_value=True), \
+             patch.object(probe,'corpus_search',return_value=True), patch.object(probe,'office',return_value=False) as office:
+            self.assertEqual(probe.probe('installed-sso',self.root),'office')
+            office.assert_called_once_with(self.root,returning=True,commissioning=True)
+            office.reset_mock()
+            self.assertEqual(probe.probe('sso',self.root),'office')
+            office.assert_called_once_with(self.root)
 
     def test_empty_operator_corpus_is_explicit_and_does_not_change_grant_checks(self):
         lab = probe.admission_sql('corpus')
@@ -93,7 +103,7 @@ class Bindings(unittest.TestCase):
         from disposable_vm import diagnostics, embed_database_probe, workplace_case_inputs
         from elastic_memory import guest_args
         root = Path(__file__).resolve().parents[2]
-        template = (root/'qualification/journeys/seafile/guest.sh').read_text()
+        template = (root/'qualification/journey_core/guest.sh').read_text()
         script = self.root/'workplace-observer'
         text = embed_database_probe(template)
         script.write_text(text)
@@ -176,6 +186,28 @@ class Bindings(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'inventory changed'):
             stopped_site(disk,timeline,audit=True,direct=True)
         timeline.event.assert_called_once_with('site-disk-clean')
+
+    def test_split_roles_require_disabled_migrator_and_runtime_isolation(self):
+        import runpy
+        installed=runpy.run_path(str(Path(__file__).resolve().parents[2]/'image/guest/ca-database.py'))
+        self.assertEqual(set(installed['SPLIT_ROLES']),{'forgejo','planka','keycloak','mastodon','firefly','wikijs'})
+        with patch.object(probe.subprocess,'run') as run:
+            for name,(runtime,migration,schema) in installed['SPLIT_ROLES'].items():
+                run.return_value.stdout=b't\n'
+                self.assertTrue(installed['check'](name,None))
+                self.assertEqual(run.call_args.args[0][-1],name)
+                sql=run.call_args.kwargs['input'].decode()
+                for text in ('BEGIN READ ONLY;', 'ROLLBACK;', 'NOT m.rolcanlogin', 'r.rolcanlogin',
+                             'pg_stat_ssl', 's.ssl IS NOT TRUE', 'pg_auth_members', 'c.relowner=m.oid',
+                             'NOT has_database_privilege', 'NOT has_schema_privilege', 'has_table_privilege',
+                             f"ns.nspname='{schema}'",f"r.rolname='{runtime}'",f"m.rolname='{migration}'"):
+                    self.assertIn(text,sql)
+                for output in (b'f\n',b'',b't\nt\n'):
+                    run.return_value.stdout=output
+                    self.assertFalse(installed['check'](name,None))
+            run.reset_mock()
+            with self.assertRaises(KeyError):installed['split_role']('other')
+            run.assert_not_called()
 
     def test_postgres_read_only_not_just_an_active_endpoint(self):
         self.assertEqual(len(probe.DATABASES), 7)
@@ -294,5 +326,25 @@ class Bindings(unittest.TestCase):
             self.assertIn(b'START TRANSACTION READ ONLY', sql)
             self.assertIn(b'innodb_flush_log_at_trx_commit', sql)
             self.assertIn(b'InnoDB', sql)
+            self.assertIn(b'assert cur.fetchone()==(0,)',sql)
+            with self.assertRaises(ValueError):probe.office(self.root,commissioning=True)
+            self.assertTrue(probe.office(self.root,returning=True,commissioning=True))
+            returning = run.call_args.kwargs['input']
+            compile(returning,'office','exec')
+            self.assertIn(b'mysql.global_priv',returning)
+            import sqlite3, re, textwrap
+            from contextlib import closing
+            with closing(sqlite3.connect(':memory:')) as db:
+                db.create_function('regexp',2,lambda pattern,key:bool(re.fullmatch(pattern,key)))
+                db.execute('CREATE TABLE p0_office_callbacks(operation_key TEXT, expires INTEGER, state TEXT)')
+                check = textwrap.dedent(returning.decode().split("database=='seahub_db'\n")[1].split('    from pymysql')[0]).replace('REGEXP BINARY','REGEXP')
+                key='office-callback-v2:'+'a'*64
+                exec(check,{'cur':db.cursor()})
+                db.execute('INSERT INTO p0_office_callbacks VALUES(?,?,?)',(key,1,'done'))
+                exec(check,{'cur':db.cursor()})
+                for row in [(key,1,'pending'),(key,0,'done'),(key.upper(),1,'done'),(key[:-1],1,'done')]:
+                    db.execute('INSERT INTO p0_office_callbacks VALUES(?,?,?)',row)
+                    with self.assertRaises(AssertionError):exec(check,{'cur':db.cursor()})
+                    db.execute('DELETE FROM p0_office_callbacks WHERE rowid=2')
             run.return_value.returncode = 1
             self.assertFalse(probe.office(self.root))

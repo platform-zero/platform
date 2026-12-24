@@ -28,7 +28,12 @@ class GuestOpenBaoAuthTest {
             val config = files.getValue("bao.hcl")
             assertContains(config, "ui = true"); assertFalse("seal \"" in config)
             val delivery = GuestOpenBaoAuth.clients(GuestOwnerMail.templates(files), profile)
-            val realm = Json.parseToJsonElement(GuestOpenBaoAuth.roster(delivery).getValue("identity-realm.json")).jsonObject
+            val roster = GuestOpenBaoAuth.roster(delivery)
+            val mail = Json.parseToJsonElement(roster.getValue("mail-users.json")).jsonObject.keys
+            assertEquals(setOf("mailbox", "sender", "baoalice", "baobob"), mail)
+            assertContains(files.getValue("mail-bootstrap.py"), "set(users) != {'mailbox', 'sender', 'baoalice', 'baobob'}")
+            assertFalse("baoalice" in MailRuntime.siteBootstrapScript(ownerMailCapable = true))
+            val realm = Json.parseToJsonElement(roster.getValue("identity-realm.json")).jsonObject
             val users = realm.getValue("users").jsonArray.drop(1).map { it.jsonObject }
             val actors = users.filter { "serviceAccountClientId" !in it }
             val machines = users - actors.toSet()
@@ -52,6 +57,8 @@ class GuestOpenBaoAuthTest {
         val refs = canonical.getValue("fragments").jsonArray.map { it.jsonPrimitive.content }
         val baseline = requireNotNull(GuestAuthGraph.resolve(2,"sso",refs,true,load))
         val plan = requireNotNull(GuestAuthGraph.resolve(2,"sso",refs,true,"human",load))
+        val combined = MailRuntime.siteBootstrapScript(true, sogoSsoRoster = true, fullStack = true, baoRoster = true)
+        assertContains(combined, "'callphonenonmember', 'baoalice', 'baobob'}")
         assertEquals(baseline.report.routeLabels,plan.report.routeLabels)
         assertEquals(baseline.report.journeys,plan.report.journeys - GuestOpenBaoAuth.ref)
         assertEquals(baseline.definitions - GuestOpenBaoAuth.ref,plan.definitions - GuestOpenBaoAuth.ref)

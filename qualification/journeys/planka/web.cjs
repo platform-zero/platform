@@ -6,7 +6,7 @@ const {markClient}=require('../../full_stack/client-stage.cjs');
 const failureSteps=require('../../full_stack/failure-steps.json').planka;
 const {boardList,readCard}=require('./readback.cjs');
 const origin=route('planka'), notice='Disposable browser test site.';
-const suffix=randomUUID().slice(0,8);let stage='startup';
+let stage='startup';
 const sso=process.env.PW_BOARD_MODE==='sso'?require('./sso.cjs'):null;
 async function login(b,user,password){
  const c=await b.newContext({serviceWorkers:'block',viewport:{width:1500,height:950},locale:'en-US'});
@@ -24,7 +24,10 @@ async function login(b,user,password){
  return {p,api:(url,body)=>p.evaluate(async({url,body,token})=>{const r=await fetch('/api'+url,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});const j=await r.json();return {status:r.status,item:r.ok?j.item:null}},{url,body,token})};
 }
 async function item(client,path,body){const r=await client.api(path,body);assert([200,201].includes(r.status),`${path} status ${r.status}`);return r.item;}
-async function main(){const b=await launch(origin);try{
+async function main(grant=null){
+ const suffix=grant?grant.tag:randomUUID().slice(0,8);
+ if(grant){assert.match(suffix,/^[a-f0-9]{12}$/);sso.returning(grant);}
+ const b=await launch(origin);try{
  stage='owner login';let owner;
  if(sso){
    const checkpoint=process.env.PW_CASE_ROSTER==='board-project-lead' ? s=>{stage=s;} : undefined;
@@ -32,6 +35,7 @@ async function main(){const b=await launch(origin);try{
    stage='verify setup actor';const setup=await item(owner,'/users/me');
    if(process.env.PW_CASE_ROSTER==='board-project-lead'){
      assert.equal(setup.username,'boardlead');assert.equal(setup.role,'projectOwner');
+     if(grant)assert.equal(setup.id,grant.binding.native.boardlead);
    }else assert.equal(setup.role,'admin');
  }
  else{const id=credential('owner','native');owner=await login(b,id.user,id.password);}
@@ -44,7 +48,8 @@ async function main(){const b=await launch(origin);try{
  for(const role of ['editor','viewer','outside']){
    let u,username,password;
    if(sso){const [issuerRole,expected]=roster[role];const c=await sso.login(b,issuerRole);u=await item(c,'/users/me');
-     assert.equal(u.role,'boardUser');assert.equal(u.username,expected);people[role]=c;}
+     assert.equal(u.role,'boardUser');assert.equal(u.username,expected);people[role]=c;
+     if(grant)assert.equal(u.id,grant.binding.native[expected]);}
    else{username=role+suffix;password=randomBytes(24).toString('hex');u=await item(owner,'/users',{email:username+'@p0.invalid',name:username,username,password,role:'boardUser'});people[role]={username,password,id:u.id};}
    if(role!=='outside')await item(owner,`/boards/${board.id}/board-memberships`,{userId:u.id,role});
  }
@@ -85,5 +90,7 @@ async function main(){const b=await launch(origin);try{
    if(step)markClient('planka',step[1]);
  }):undefined;
  console.log(JSON.stringify({journey:'planka-board',board:board.id,card:cardId,destination:lists[1].id,memberRead:true,denied,controls}));
+ return [proj.id,board.id,lists[0].id,lists[1].id,cardId];
  }finally{await b.close();}}
-main().catch(e=>{console.error('Planka failed:',stage,e.name,/status \d+/.exec(e.message)?.[0]||'',String(e.stack).match(/(?:web|sso)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('planka',stage)});
+module.exports={main};
+if(require.main===module)main().catch(e=>{console.error('Planka failed:',stage,e.name,/status \d+/.exec(e.message)?.[0]||'',String(e.stack).match(/(?:web|sso)\.cjs:\d+/)?.[0]||'');process.exitCode=require('../../full_stack/failure-step.cjs')('planka',stage)});

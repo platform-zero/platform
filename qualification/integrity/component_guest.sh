@@ -151,17 +151,33 @@ with closing(ledger.connect()) as db, db.cursor() as cur:
     cur.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
     assert cur.fetchone()[1]
     cur.execute("SELECT CURRENT_USER(),DATABASE(),@@global.innodb_flush_log_at_trx_commit,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='p0_office_callbacks'")
-    assert cur.fetchall()==(('seafile_runtime@127.0.0.1','seahub_db',1,'InnoDB'),)
+    deployed=sys.argv[1] in ('ca-seed','ca-verify')
+    account='seafile_runtime@%' if deployed else 'seafile_runtime@127.0.0.1'
+    assert cur.fetchall()==((account,'seahub_db',1,'InnoDB'),)
+    if deployed:
+        from pymysql.err import OperationalError
+        try:cur.execute('SELECT 1 FROM mysql.global_priv LIMIT 0')
+        except OperationalError as error:assert error.args[0]==1142
+        else:raise RuntimeError('cross-schema read admitted')
     cur.execute('SELECT operation_key,expires,state FROM p0_office_callbacks ORDER BY operation_key LIMIT 65')
     actual=list(cur.fetchall())
-if sys.argv[1]=='interrupt':
+if sys.argv[1] in ('interrupt','ca-seed'):
     assert not actual
     digest=pin(sorted(rows))
+    if deployed:
+        with closing(ledger.connect()) as db, db.cursor() as cur:
+            cur.execute('INSERT INTO p0_office_callbacks(operation_key,expires,state) VALUES (%s,%s,%s)',rows[0])
+            cur.execute('SELECT operation_key,expires,state FROM p0_office_callbacks')
+            assert cur.fetchall()==(rows[0],)
+            db.rollback()
+        with closing(ledger.connect()) as db, db.cursor() as cur:
+            cur.execute('SELECT COUNT(*) FROM p0_office_callbacks')
+            assert cur.fetchone()==(0,)
     for key,expires,state in rows:
         assert ledger.reserve(key,expires)=='new'
         if state=='done':ledger.complete(key)
 else:
-    assert sys.argv[1]=='recover' and actual==sorted(rows)
+    assert sys.argv[1] in ('recover','ca-verify') and actual==sorted(rows)
     for key,_,state in rows:
         observed=ledger.observe_readonly(key)
         assert observed==dict(schemaVersion=1,completedCount=32,operationKey=key,state=state,replayAdmission='deny')

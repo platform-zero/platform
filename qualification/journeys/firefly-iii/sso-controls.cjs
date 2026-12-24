@@ -34,9 +34,12 @@ async function returning(b,state,at){
   at('warm ledger');
   const p=await enter(c,ledger,200);return {p,account};
 }
-async function exclusion(b){
+async function exclusion(b,actor=null){
   const c=await context(b);try{
-    const id=credential('nonmember','issuer');const a=await accountPage(c,id,{},true,{role:'nonmember',email:mailbox(id.user)});
+    const id=actor||credential('nonmember','issuer');
+    const state=actor?{...actor,singleLogin:true}:{};
+    const a=await accountPage(c,id,state,!actor,{role:'nonmember',email:mailbox(id.user)});
+    if(actor)assert(a.subject===actor.subject&&state.submitted&&state.otpSubmitted);
     for(const site of [ledger,importer]){const p=await enter(c,site,403);await p.close();}
     return a.subject;
   } finally{await c.close();}

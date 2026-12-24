@@ -4,7 +4,7 @@ This is a source comparison, **not** a capacity admission or native RSS.
 Pinned generator `92aaf2c9bbeea10c6cbe1b91bbc3950dda6548431ffd80fadf35629ee1deb1e6`: missing descriptor limits
 receive a limit only if the active OLD policy supplied `resource_defaults.memory`;
 a supporting OLD Quadlet `--memory` is separately observed, not an RSS sample.
-Current fresh process ceilings: 68736 MiB steady; 2048 MiB largest serial one-shot; observed host MemAvailable at audit: 47901 MiB. No r9 process RSS exists because no full stack has been started.
+Current fresh process ceilings: 68736 MiB steady; 2048 MiB largest serial one-shot. No r9 process RSS exists because no full stack has been started.
 
 # Current selected processes (132 rows)
 
@@ -258,12 +258,8 @@ Current fresh process ceilings: 68736 MiB steady; 2048 MiB largest serial one-sh
 containers with approximately **8,367 MB Podman `MemUsage`** at one instant;
 `retained-canonical-memory-observation-285.tsv` had zero running containers.
 This metric includes cgroup memory/cache and is **not RSS**, a frozen workload
-forecast, or a substitute for per-generation effective admission. At the
-source audit, host `MemAvailable` was 47,907 MiB; preserving 16,384 MiB
-headroom leaves no more than 31,523 MiB for *additional measured/proven*
-resident use at that instant, before backup, CI, managed lanes and transient
-work. This arithmetic is not a permission to start a partial cohort or to
-assume all fresh ceilings simultaneously resident.
+forecast, or permission to start a partial cohort. Do not assume all fresh
+ceilings are simultaneously resident.
 
 ## Split recipe and on-demand findings
 
@@ -287,6 +283,6 @@ The dangerous excess is treating on-demand notebooks as always-on; correct their
 - A container `--memory` is an upper ceiling, not reserved resident memory. Do not infer hardware shortage from a sum of maxima.
 - OLD missing service limits are not evidence that lowering an explicitly bounded fresh process is safe.
 - The r9 `alice`/`bob` notebook agents are currently selected steady even though their *in-container* JupyterHub single-user processes start on login; OLD test runtimes are on-demand. Native container on-demand scheduling, Hub spawning and readback are required before reclassifying their 4096 MiB of hard ceilings as nonconcurrent.
-- Native broker/CI guard, retained generations, backup scratch, workers, image staging and disk must be measured/qualified separately while retaining 16384 MiB available memory and 10240 MiB disk.
+- Native broker/CI guard, retained generations, backup scratch, workers, image staging and disk must be measured/qualified separately while retaining 10240 MiB free disk space.
 - Provider consolidation and serial one-shots avoid multiplying OLD provider caps. No cap is lowered solely to force admission.
 

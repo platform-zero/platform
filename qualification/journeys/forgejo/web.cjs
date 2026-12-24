@@ -1,69 +1,125 @@
 'use strict';
-const assert = require('node:assert/strict');
-const {randomBytes} = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
-const {launch,origin:route} = require('../../journey_core/browser.cjs');
-const origin = route('forgejo');
-const {commentBody,readComment}=require('./readback.cjs');
-const nativeAccounts = {owner:'fjowner', collaborator:'fjcollab', nonmember:'fjvisitor'};
-let stage = 'launch';
+const assert=require('node:assert/strict');
+const {randomBytes}=require('node:crypto');
+const {readFileSync}=require('node:fs');
+const {join}=require('node:path');
+const {launch,origin}=require('../../journey_core/browser.cjs');
+const failureExit=require('../../full_stack/failure-step.cjs');
+const {readComment,runTag}=require('./readback.cjs');
+const app=origin('forgejo');
 
-async function login(browser,role) {
-  stage = `${role} sign-in`;
-  const ctx = await browser.newContext({serviceWorkers:'block'});
-  const page = await ctx.newPage(); page.setDefaultTimeout(12000);
-  await page.goto(origin+'/user/login');
-  const match = /^login=([^\n]+)\ninitial-password=([^\r\n]{64})\n$/.exec(fs.readFileSync(path.join(process.env.PW_SITE,role+'-initial'),'utf8'));
-  if (!match || match[1]!==nativeAccounts[role]) throw Error('invalid original handoff');
-  await page.locator('#user_name').fill(match[1]); await page.locator('#password').fill(match[2]);
-  await page.locator('form').filter({has:page.locator('#user_name')}).getByRole('button',{name:/sign in/i}).click();
-  stage=`${role} required password change`;
-  const password = randomBytes(24).toString('hex')+'Aa!';
-  await page.locator('#retype').waitFor(); await page.locator('#password').fill(password); await page.locator('#retype').fill(password);
-  await page.locator('form').filter({has:page.locator('#retype')}).locator('button.primary').click();
-  stage=`${role} identity`;
-  await page.goto(origin+'/user/settings');
-  assert.equal(await page.locator('input[name=name]').inputValue(),match[1]);
-  return page;
+function native(mark){
+  const names={owner:'fjowner',collaborator:'fjcollab',nonmember:'fjvisitor'};
+  const used=new Set();
+  async function login(browser,role){
+    assert(Object.hasOwn(names,role)&&!used.has(role));
+    used.add(role);
+    const file=join(process.env.PW_SITE,role+'-initial');
+    const match=/^login=([a-z]+)\ninitial-password=([ -~]{64})\n$/.exec(readFileSync(file,'utf8'));
+    assert(match&&match[1]===names[role]);
+    const context=await browser.newContext({serviceWorkers:'block'});
+    await context.route('**/*',route=>new URL(route.request().url()).origin===app?route.continue():route.abort());
+    const page=await context.newPage();
+    mark(role+' sign-in');
+    await page.goto(app+'/user/login');
+    await page.locator('#user_name').fill(names[role]);
+    await page.locator('#password').fill(match[2]);
+    await page.locator('form').filter({has:page.locator('#user_name')}).locator('button[type=submit],button.primary').first().click();
+    mark(role+' required password change');
+    const changed=randomBytes(32).toString('base64url')+'Ab1!';
+    const repeat=page.locator('#retype');
+    await repeat.waitFor();
+    const rotate=page.locator('form').filter({has:repeat});
+    await rotate.locator('#password').fill(changed);
+    await repeat.fill(changed);
+    await rotate.locator('button[type=submit],button.primary').first().click();
+    await repeat.waitFor({state:'detached'});
+    mark(role+' identity');
+    await visit(page,app+'/user/settings');
+    assert.equal(await page.locator('input[name=name]').inputValue(),names[role]);
+    return page;
+  }
+  return {names,login};
 }
-async function run() {
-  const run=randomBytes(6).toString('hex'), repo='handover-'+run, title='Review '+run, comment='Reviewed the handover '+run+'.';
-  const sso=process.env.PW_FORGEJO_MODE==='sso'?require('./sso.cjs').suite():null;
-  const accounts=sso?sso.names:nativeAccounts,signIn=sso?sso.login:login;
-  const root=`${origin}/${accounts.owner}/${repo}`; const browser=await launch(origin);
-  try {
-    stage='owner login'; const owner=await signIn(browser,'owner');
-    stage='collaborator login'; const peer=await signIn(browser,'collaborator');
-    stage='nonmember login'; const outsider=await signIn(browser,'nonmember');
-    stage='private repository'; await owner.goto(origin+'/repo/create');
-    await owner.locator('[name=repo_name]').fill(repo);
-    const privacy=owner.locator('[name=private]'); if (!await privacy.isChecked()) await privacy.check();
-    await owner.getByRole('button',{name:/create repository/i}).click();
-    await owner.waitForURL(root); assert.equal(new URL(owner.url()).origin,origin);
-    stage='grant collaborator'; await owner.goto(root+'/settings/collaboration');
-    await owner.locator('#repo-collab-form [name=collaborator]').fill(accounts.collaborator);
-    await owner.locator('#repo-collab-form button.primary').click();
-    await owner.locator('.flex-item-title').getByRole('link',{name:accounts.collaborator,exact:true}).waitFor();
-    stage='open issue'; await owner.goto(root+'/issues/new'); await owner.locator('#issue_title').fill(title);
-    await owner.locator('#new-issue button.primary').click(); await owner.waitForURL(root+'/issues/1');
-    const issue=owner.url();
-    stage='collaborator finds issue'; await peer.goto(root+'/issues'); await peer.getByRole('link',{name:title,exact:true}).click();
-    assert.equal(peer.url(),issue);
-    stage='compose comment'; await peer.locator('#comment-form textarea:visible').fill(comment);
-    stage='submit comment'; await peer.locator('#comment-form button.primary').click();
-    stage='collaborator reads comment';
-    await commentBody(peer,comment).waitFor();
-    stage='owner reads attributed comment'; await owner.reload();
-    await readComment(owner,{issue,comment,author:accounts.collaborator});
-    await require('../../journey_core/review.cjs')(owner,origin);
-    stage='excluded user'; const denied=[];
-    for(const url of [root,issue]) {
-      const response=await outsider.goto(url); assert.equal(outsider.url(),url); assert([403,404].includes(response.status()));
-      assert.equal(await outsider.getByText(title,{exact:true}).count(),0); assert.equal(await outsider.getByText(comment,{exact:true}).count(),0); denied.push(response.status());
+async function visit(page,url){
+  const reply=await page.goto(url);
+  assert.equal(reply.status(),200);
+  assert.equal(page.url(),url);
+}
+async function create(page,names,repo,root,title,mark){
+  mark('private repository');
+  await visit(page,app+'/repo/create');
+  await page.locator('[name=repo_name]').fill(repo);
+  await page.locator('[name=private]').check();
+  await page.getByRole('button',{name:/create repository/i}).click();
+  await page.waitForURL(root);
+  mark('grant collaborator');
+  await visit(page,root+'/settings/collaboration');
+  const form=page.locator('#repo-collab-form');
+  await form.locator('[name=collaborator]').fill(names.collaborator);
+  await form.locator('button.primary').click();
+  await page.locator('.flex-item-title').getByRole('link',{name:names.collaborator,exact:true}).waitFor();
+  mark('open issue');
+  await visit(page,root+'/issues/new');
+  await page.locator('#issue_title').fill(title);
+  await page.locator('#new-issue button.primary').click();
+  await page.waitForURL(root+'/issues/1');
+}
+async function respond(page,root,title,witness,mark){
+  mark('collaborator finds issue');
+  await visit(page,root+'/issues');
+  await page.getByRole('link',{name:title,exact:true}).click();
+  await page.waitForURL(witness.issue);
+  mark('compose comment');
+  const form=page.locator('#comment-form');
+  const editor=form.locator('textarea:visible, .cm-content[contenteditable=true]:visible');
+  await editor.click();
+  await page.keyboard.insertText(witness.comment);
+  mark('submit comment');
+  const [ack]=await Promise.all([
+    page.waitForResponse(r=>r.request().method()==='POST'&&r.url().split('?')[0]===witness.issue+'/comments'),
+    form.getByRole('button',{name:'Comment',exact:true}).click(),
+  ]);
+  assert([200,201,302,303].includes(ack.status()));
+  mark('collaborator reads comment');
+  await readComment(page,witness);
+}
+async function refuse(page,url,privateText){
+  const reply=await page.goto(url);
+  assert.equal(reply.status(),404);assert.equal(page.url(),url);
+  const body=await page.locator('body').innerText();
+  for(const text of privateText)assert(!body.includes(text));
+}
+async function run(mark,grant=null){
+  const mode=process.env.PW_FORGEJO_MODE;
+  assert(['direct','historical','sso'].includes(mode));
+  if(grant)assert.equal(mode,'sso');
+  const access=mode==='sso'?require('./sso.cjs').suite(grant):native(mark);
+  const id=runTag(Boolean(grant)),repo='handover-'+id;
+  const browser=await launch(app);
+  try{
+    const people={};
+    for(const role of ['owner','collaborator','nonmember']){
+      mark(role+' login');
+      people[role]=await access.login(browser,role);
     }
-    stage='returning member, admission and sign-outs'; const controls=sso?await sso.finish(browser,peer,issue,comment):{};
-    console.log(JSON.stringify({journey:'forgejo-private-issue',mode:process.env.PW_FORGEJO_MODE,...controls,repo,issue:1,commentAuthor:accounts.collaborator,comment,excluded:denied}));
-  } finally { await browser.close(); }
+    const {owner,collaborator,nonmember}=people;
+    assert.equal(new Set(Object.values(people).map(p=>p.context())).size,3);
+    const root=`${app}/${access.names.owner}/${repo}`,title='Research '+id;
+    const witness={issue:root+'/issues/1',author:access.names.collaborator,comment:`Reviewed the handover ${id}.`};
+    await create(owner,access.names,repo,root,title,mark);
+    await respond(collaborator,root,title,witness,mark);
+    mark('owner reads attributed comment');
+    await visit(owner,witness.issue);
+    await readComment(owner,witness);
+    await require('../../journey_core/review.cjs')(owner,app);
+    mark('excluded user');
+    for(const url of [root,witness.issue])await refuse(nonmember,url,[title,witness.comment]);
+    if(access.finish)await access.finish(browser,collaborator,witness.issue,witness.comment,mark);
+  }finally{await browser.close();}
 }
-run().catch(e=>{console.error('Forgejo failed:',stage,e.name,String(e.stack).match(/(?:web|sso|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});
+module.exports={run};
+if(require.main===module){
+  let stage='launch';
+  run(s=>{stage=s;}).catch(()=>{process.exitCode=failureExit('forgejo',stage);});
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule P0 Continuous Assurance
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

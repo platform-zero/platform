@@ -10,7 +10,6 @@ import shutil
 import subprocess as sp
 import sys
 import tempfile
-import time
 from uuid import UUID
 
 HERE = Path(__file__).resolve().parent
@@ -34,27 +33,7 @@ def check_capacity(parent, files):
               f'{VM_RESERVE} required free at boot')
 
 
-def available_kib():
-    value, = (line.split() for line in Path('/proc/meminfo').read_text().splitlines()
-              if line.startswith('MemAvailable:'))
-    g.require(len(value)==3 and value[2]=='kB' and value[1].isdigit(), 'invalid available memory')
-    return int(value[1])
-
-
-def preflight(destination, *, before_boot=False):
-    # Wait only before creating any work/evidence for a new phase. Do not
-    # retry a launch, a guest request, or a rejected non-memory prerequisite.
-    deadline = time.monotonic() + (300 if before_boot else 0)
-    while True:
-        check_destination(destination)
-        if available_kib() >= 40 * 1024**2:
-            return
-        remaining = deadline - time.monotonic()
-        g.require(remaining > 0, 'low host memory')
-        time.sleep(min(10,remaining))
-
-
-def check_destination(destination):
+def preflight(destination):
     g.require(os.getuid()!=0 and sp.run(['pgrep','-x','qemu-system-x86'],stdout=sp.DEVNULL).returncode==1,
               'need unprivileged exclusive VM lifecycle')
     g.require(destination.is_absolute() and destination.resolve()==destination and
@@ -79,12 +58,12 @@ def run(stage, evidence, phase, *, chat=None, completion=None):
     # Restore alone doesn't need the VM driver or any of its dependencies.
     sys.path[:0]=[str(ROOT/'image'),str(HERE.parent/'full_stack')]
     from elastic_memory import full_policy, verify_telemetry
-    preflight(stage, before_boot=True)
+    preflight(stage)
     work=stage/'run'
     work.mkdir(mode=0o700)
     for path in ('image/ovmf_test.py','image/virtio_mem.py','qualification/journey_core/disposable_vm.py',
                  'qualification/full_stack/elastic_memory.py','image/guest/memory.py',
-                 'qualification/full_stack/database_probe.py','qualification/journeys/seafile/guest.sh','qualification/integrity/guest_trial.py',
+                 'qualification/full_stack/database_probe.py','qualification/journey_core/guest.sh','qualification/integrity/guest_trial.py',
                  'qualification/integrity/migration.sh',
                  'qualification/integrity/restore_device.py'):
         (work/path).parent.mkdir(exist_ok=True,parents=True)

@@ -168,10 +168,6 @@ def collect(tree, files, tmp):
           'py313', '--select', RUFF, '--output-format', 'concise', *py], py)
     sh = groups['shell']
     shellcheck = ['shellcheck', '--norc', '-S', 'warning', '-f', 'gcc']
-    fragment = './image/tests/guest-seafile-observe.sh'
-    if fragment in sh:
-        sh.remove(fragment)
-        check('shellcheck:observer', 'shellcheck', [*shellcheck, '-s', 'bash', fragment], [fragment])
     check('shellcheck', 'shellcheck', [*shellcheck, *sh], sh)
     yaml = groups['yaml']
     check('yamllint', 'yamllint', ['yamllint', '-f', 'parsable', '-d', YAML, *yaml], yaml)
@@ -188,7 +184,7 @@ def collect(tree, files, tmp):
         inputs = [p for p in files if p.startswith(path + '/') and p.endswith('.go')]
         check('vet:' + module, 'go>=1.25', [runner.GO, 'vet', '-mod=readonly', './...'], inputs, path)
         check('staticcheck:' + module, 'staticcheck', ['staticcheck', '-checks=SA*', './...'], inputs, path)
-    for name in ('grafana-people', 'guard-decisions', 'kopia-verify', 'vm-metrics'):
+    for name in ('assurance', 'grafana-people', 'guard-decisions', 'kopia-verify', 'vm-metrics'):
         pair = [f'image/guest/{name}{suffix}.go' for suffix in ('', '_test')]
         check('vet:' + name, 'go>=1.25', [runner.GO, 'vet', *pair], pair)
         check('staticcheck:' + name, 'staticcheck', ['staticcheck', '-checks=SA*', *pair], pair)

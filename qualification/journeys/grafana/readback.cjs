@@ -41,4 +41,4 @@ async function readSaved(viewer,{uid,title,ds,expr},mark){
   const saved=original.saved;assert.equal(saved.metadata.name,uid);assert.equal(saved.spec.title,title);assert(saved.metadata.resourceVersion);
   return {saved,resource};
 }
-module.exports={hasSelfScrape,readDashboard,readSaved,ds,expr};
+module.exports={hasSelfScrape,readDashboard,readSaved,resourcePath,ds,expr};

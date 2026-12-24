@@ -7,15 +7,15 @@ import subprocess as sp
 import time
 
 from android_device import device, stop
-from signed_android import verify_apk
+from signed_android import APK_DIGESTS, LAUNCHER, PERMISSIONS, verify_apk
+from android_ui import deny_permission, tap_node
 
 HERE = Path(__file__).resolve().parent
 PKG = 'io.homeassistant.companion.android.minimal'
-LAUNCHERS = {'com.android.launcher3','com.google.android.apps.nexuslauncher'}
 from journey_routes import origin
 URL = origin('home-native')
 SSO_URL = origin('home')
-APK = '0e8b7adc7430d3ff414b711d5ad25881c94df442fbce5952b70e580c7f208783'
+APK = APK_DIGESTS['homeassistant']
 SIGNER = '11194ba809b42ddf0e1a7dec6842a59c7ff1119c5482e95febffd5c6014daa5a'
 
 
@@ -37,8 +37,7 @@ def bounds(n):
 
 
 def tap(d,n):
-    x,y,r,b = bounds(n)
-    d.shell('input','tap',(x+r)//2,(y+b)//2)
+    tap_node(d,n,PKG)
 
 
 def launch(d):
@@ -55,8 +54,8 @@ def welcome_blocker(d,nodes):
     if re.search(rb'\b(?:mShowingLockscreen|mKeyguardShowing|isStatusBarKeyguard|showingAndNotOccluded)=true\b',window):
         return 'welcome-keyguard'
     packages={n.get('package') for n in nodes}
-    if packages & LAUNCHERS: return 'welcome-launcher'
-    if packages & {'com.android.permissioncontroller','com.google.android.permissioncontroller'}: return 'welcome-permission'
+    if LAUNCHER in packages: return 'welcome-launcher'
+    if PERMISSIONS in packages: return 'welcome-permission'
     if 'com.android.systemui' in packages: return 'welcome-system-ui'
     return 'welcome-other-activity'
 
@@ -83,12 +82,12 @@ def onboard(d,member,approve=None,*,mark=lambda _:None):
         if stage=='welcome':
             n=labelled(app,'Connect to my Home Assistant server')
             if n is not None: tap(d,n);stage='discovery'
-            elif not reopened and not app and time.monotonic()-started>=5 and {n.get('package') for n in nodes}&LAUNCHERS:
+            elif not reopened and not app and time.monotonic()-started>=5 and any(n.get('package')==LAUNCHER for n in nodes):
                 # Launcher can regain focus after am reports a successful cold
                 # start. Re-open only the stock activity, before any app input.
                 mark('welcome-foreground-relaunch');reopened=True;launch(d);mark('welcome')
         elif stage=='discovery':
-            n=labelled(nodes,'Enter address manually');
+            n=labelled(app,'Enter address manually')
             if n is not None: tap(d,n);stage='address'
         elif stage=='address' and len(editors)==1:
             tap(d,editors[0]);d.type(SSO_URL if approve else URL);d.shell('input','keyevent',66);stage='connect'
@@ -99,20 +98,23 @@ def onboard(d,member,approve=None,*,mark=lambda _:None):
                 # Focusing the first field opens the IME and moves the second field.
                 # Follow the form's focus order instead of tapping its old bounds.
                 d.shell('input','keyevent',61)
-                if not any(n.get('focused')=='true' and n.get('password')=='true' for n in d.nodes()):
+                if not any(n.get('package')==PKG and n.get('focused')=='true' and n.get('password')=='true' for n in d.nodes()):
                     raise RuntimeError('password field did not receive focus')
                 d.type(member['password']);d.shell('input','keyevent',66);stage='registration'
-            elif approve and any(SSO_URL+'/auth/oidc/device' in labels(n) for n in nodes):
-                codes={s for n in nodes for s in labels(n) if re.fullmatch(r'\d{6}',s)}
+            elif approve and any(SSO_URL+'/auth/oidc/device' in labels(n) for n in app):
+                codes={s for n in app for s in labels(n) if re.fullmatch(r'\d{6}',s)}
                 if len(codes)==1:
                     mark('device-confirmation');approve(codes.pop());stage='registration';end=time.monotonic()+75
             elif stage=='connect':
-                n=labelled(nodes,'Connect')
+                n=labelled(app,'Connect')
                 if n is not None:tap(d,n);stage='authorize'
         elif stage=='registration':
             if labelled(app,'Overview') is not None or sidebar_button(app) is not None: return
-            n=labelled(nodes,'Save','Got it','Do not share my location','Do not allow','Continue','Finish','Next','Done',"Don’t allow","Don't allow")
-            if n is not None: tap(d,n)
+            if any(n.get('package')==PERMISSIONS for n in nodes):
+                if not deny_permission(d,nodes):raise RuntimeError('unexpected registration permission')
+            else:
+                n=labelled(app,'Save','Got it','Do not share my location','Do not allow','Continue','Finish','Next','Done',"Don’t allow","Don't allow")
+                if n is not None: tap(d,n)
         time.sleep(.3)
     if stage=='welcome':
         if not saw_tree: mark('welcome-no-tree')
@@ -126,7 +128,7 @@ def check_resident(d, title='House resident', *, mark=lambda _:None):
     # but only the actual profile contains both the name and Log out.
     started=time.monotonic();end=started+55
     linked=sidebar=selected=False
-    issue='profile-no-tree';previous=None
+    issue='profile-no-tree';previous=None;candidate=None
     while time.monotonic()<end:
         if issue!=previous:
             mark(issue);previous=issue
@@ -134,6 +136,7 @@ def check_resident(d, title='House resident', *, mark=lambda _:None):
             nodes=[n for n in d.nodes() if n.get('package')==PKG]
         except RuntimeError as err:
             if str(err)!='Android accessibility tree unavailable':raise
+            candidate=None
             continue
         member=labelled(nodes,title)
         signed_in=labelled(nodes,'Log out') is not None
@@ -141,18 +144,27 @@ def check_resident(d, title='House resident', *, mark=lambda _:None):
             return
         menu=sidebar_button(nodes)
         dashboard=labelled(nodes,'Overview','Hall switch','Phone house controls','House controls')
+        # The drawer slides over the dashboard. A single tree may expose the
+        # right label at a transient coordinate over a different destination.
+        prior,candidate=candidate,None
         if signed_in:
             issue='profile-unconfirmed-member'
         elif member is not None:
             issue='profile-no-signout'
             if sidebar and not selected:
-                tap(d,member);selected=True
+                candidate=('resident',bounds(member))
+                if prior==candidate:
+                    tap(d,member);selected=True
         elif not nodes:
             issue='profile-not-foreground'
         elif menu is not None or dashboard is not None:
             issue='profile-dashboard-retained'
-            if not sidebar and not linked and menu is not None:
-                tap(d,menu);sidebar=True
+            # Prefer the stock read-only profile route on a recognized dashboard.
+            # Use the drawer only when the sidebar is the sole navigation cue.
+            if not sidebar and not linked and menu is not None and dashboard is None:
+                candidate=('menu',bounds(menu))
+                if prior==candidate:
+                    tap(d,menu);sidebar=True
             elif not linked and not selected and time.monotonic()-started>=10:
                 # One supported navigation fallback, only from a known dashboard.
                 mark('profile-dashboard-retained')
@@ -266,7 +278,7 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
         if not sso:
             f=Path(env['PW_SITE'])/'resident-login.json'; member=json.loads(f.read_text());f.unlink()
         mark('emulator-start')
-        with device(env,scratch,apk,'homeassistant-sso' if sso else 'homeassistant') as d:
+        with device(env,scratch,apk,'homeassistant-sso' if sso else 'homeassistant',mark=mark) as d:
             onboard(d,member,approve if sso else None,mark=mark);del member
             if sso: check_resident(d,'House phone resident' if separate else 'House resident',mark=mark)
             mark('dashboard-navigation')
@@ -276,5 +288,14 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
             mark('browser-readback');out,_=proc.communicate('phone-toggled\n',timeout=75)
             if proc.returncode or json.loads(out).get('journey')!='homeassistant-companion-to-web-history':
                 raise RuntimeError('browser did not observe phone-triggered recorder transition')
-            print(out.strip(),flush=True)
+            if 'PW_CA_RETURN_PHONE' in env:
+                evidence=json.loads(out)
+                if (not separate or evidence.get('deviceS256') is not True or evidence.get('deviceConfirmed') is not True
+                        or evidence.get('trigger')!='input_boolean.phone_hall_switch'
+                        or evidence.get('result')!='input_boolean.phone_porch_lamp'
+                        or evidence.get('webUserList')!='unauthorized' or evidence.get('transition')!='off→on'):
+                    raise RuntimeError('incomplete phone control evidence')
+                with (Path(env['PW_SITE'])/'observed').open('xb') as receipt:
+                    receipt.write(b'homeassistant.phone-trigger\n')
+            else:print(out.strip(),flush=True)
     finally: stop(proc)

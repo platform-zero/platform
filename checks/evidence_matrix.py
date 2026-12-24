@@ -123,7 +123,22 @@ def case_results(doc, image, site):
     return outcomes
 
 
-def matrix(index, controls, outcomes):
+def pair_results(doc, image):
+    sys.path.insert(0, str(ROOT / 'image/domain'))
+    try:
+        from release_receipt import check_pair
+    finally:
+        sys.path.pop(0)
+    domain = doc['tier'] == 'datamancy-sso-same-link'
+    check_pair(doc, image, public_domain=domain)
+    profile = 'integrated-domain' if domain else 'integrated-sso'
+    rows = plan(profile)['selected']
+    require([(r['service'], r['client']) for r in rows] ==
+            [(r['journey'], r['client']) for r in doc['sites'][0]['cases']], 'pair plan mismatch')
+    return profile, {r['id']: 'observed' for r in rows}
+
+
+def matrix(index, controls, outcomes, observed_profile='integrated-sso'):
     review = json.loads((HERE / 'guarantees.json').read_bytes(), object_pairs_hook=unique)
     refs = json.loads((ROOT / 'release/p0-canonical-full.json').read_bytes())['fragments']
     selected = {ref.split('/')[1]: ref for ref in refs}
@@ -155,14 +170,19 @@ def matrix(index, controls, outcomes):
             witnesses.append(dict(id=check, kind=kind, status='disabled' if status == 'disabled' else 'unverified'))
         products[name]['cases'].append(dict(profile=profile, channel=channel, id=case, status=status,
                                             source=source, scope=scope, witnesses=witnesses))
-    for profile in ('integrated-sso', 'small-direct', 'small-sso', 'integrated-domain', 'live-repeat'):
+    for profile in ('integrated-sso', 'small-direct', 'small-sso', 'integrated-domain', 'live-repeat', 'installed-direct'):
         p = plan(profile)
         record(p)
         for row in p['selected']:
             name = row['service']
             status = 'not-supplied'
-            if profile == 'integrated-sso' and outcomes:
+            if profile == observed_profile and outcomes:
                 status = outcomes.get(row['id'], 'not-selected')
+            if profile == 'installed-direct':
+                require(row['id']=='donetick.read-assignment' and row['status']=='requires-enrollment'
+                        and row['effects']==['read'], 'unreviewed installed reader')
+                # Admission only; no running adapter or completion credit.
+                status = 'disabled'
             if profile == 'live-repeat':
                 require(row['status'] == 'disabled', 'reader policy changed')
                 status = 'disabled'
@@ -170,7 +190,7 @@ def matrix(index, controls, outcomes):
                 f'qualification/journeys/{name}/journey.json', status,
                 {k: row[k] for k in ('entry', 'roles', 'roster', 'route', 'fixture', 'driver', 'driverSha256',
                                      'contractSha256') if k in row})
-        if profile != 'live-repeat':
+        if profile not in ('live-repeat','installed-direct'):
             for name, client, reason in p['exclusions']:
                 products[name]['exclusions'].append(dict(profile=profile, client=client, reason=reason))
         if profile == 'integrated-sso':
@@ -191,7 +211,7 @@ def matrix(index, controls, outcomes):
     cases = [c for product in products.values() for c in product['cases']]
     require(all(p['cases'] for p in products.values()) and
             len({(c['profile'], c['channel'], c['id']) for c in cases}) == len(cases) and
-            outcomes.keys() <= {c['id'] for c in cases if c['profile'] == 'integrated-sso'},
+            outcomes.keys() <= {c['id'] for c in cases if c['profile'] == observed_profile},
             'unmapped or duplicate case')
     return dict(schema=1, releaseCredit=False, products=products, plans=plans,
                 matrixSha256=hashlib.sha256(Path(__file__).read_bytes() + (HERE / 'guarantees.json').read_bytes()).hexdigest(),
@@ -259,14 +279,20 @@ def main():
     parser.add_argument('--checks-sha256')
     parser.add_argument('--diagnostic', type=Path, help='single final private integrated-sso diagnostic.json')
     parser.add_argument('--diagnostic-sha256')
+    parser.add_argument('--series', '--pair', dest='pair', type=Path, help='complete, clean ten-site qualification result.json')
+    parser.add_argument('--series-sha256', '--pair-sha256', dest='pair_sha256')
     parser.add_argument('--image-sha256')
     parser.add_argument('--site-id')
     args = parser.parse_args()
     if args.ocr and args.state:
         parser.error('--state requires text or JSON output')
     try:
-        for group in ((args.checks, args.checks_sha256), (args.diagnostic, args.diagnostic_sha256,
-                                                           args.image_sha256, args.site_id)):
+        paired = args.pair is not None or args.pair_sha256 is not None
+        if paired:
+            require(args.diagnostic is args.diagnostic_sha256 is args.site_id is None, 'cannot pool sites')
+        selection = ((args.pair, args.pair_sha256, args.image_sha256) if paired else
+                     (args.diagnostic, args.diagnostic_sha256, args.image_sha256, args.site_id))
+        for group in ((args.checks, args.checks_sha256), selection):
             require(all(x is None for x in group) or all(group), 'incomplete report selection; see ./check matrix -h')
         # Isolate the checks catalog from the full_stack module of the same name.
         index = json.loads(subprocess.check_output([sys.executable, '-IB', ROOT / 'check', 'list', '--json'],
@@ -275,9 +301,15 @@ def main():
                     else inventory_controls(index))
         outcomes = case_results(pinned(args.diagnostic, args.diagnostic_sha256), args.image_sha256,
                                 args.site_id) if args.diagnostic else {}
-        report = matrix(index, controls, outcomes)
+        profile = 'integrated-sso'
+        sites = []
+        if paired:
+            receipt = pinned(args.pair, args.pair_sha256)
+            profile, outcomes = pair_results(receipt, args.image_sha256)
+            sites = [site['siteId'] for site in receipt['sites']]
+        report = matrix(index, controls, outcomes, profile)
         report['inputs'] = dict(checks=args.checks_sha256, diagnostic=args.diagnostic_sha256,
-                                image=args.image_sha256, site=args.site_id)
+                                image=args.image_sha256, site=args.site_id, pair=args.pair_sha256, pairSites=sites)
         if args.state:
             attach(report, args.state)
         if args.product is not None:

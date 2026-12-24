@@ -15,8 +15,8 @@ and the [offline journey prerequisites](README.md), plus Python 3.11+ with Pillo
 Use an unprivileged account, a clean environment without debug, trace, proxy
 or key-log overrides, an unused build path and a new output name under an
 owner-only 0700 directory. VM scratch must be private 0700 under `/mnt/stack`
-(clear inherited setgid and default ACLs). Leave at least 178 GiB disk and
-40 GiB host MemAvailable; schedule apart from other VM work.
+(clear inherited setgid and default ACLs). Leave at least 178 GiB free disk space;
+schedule apart from other VM work.
 
 ```sh
 umask 077

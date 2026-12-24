@@ -7,6 +7,7 @@ const {origin,issuer,login,onboard,visit,createWallet,balance,shownLink,peerDeni
 const importer=route('firefly-importer');
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 let stage='start';
+const mark=require('../../full_stack/client-stage.cjs').clientMarker('firefly-iii');
 async function consent(ledger){
   const c=ledger.context(),p=await c.newPage();p.setDefaultTimeout(24000);
   assert.equal((await c.cookies(importer)).length,0);
@@ -137,35 +138,42 @@ async function freshRead(p,note,merchant,wallet){
   assert.equal(await row.count(),1);const text=await row.innerText();assert(text.includes(merchant)&&/€\s*4\.56/.test(text));
   const tx=await shownLink(row,note,'transactions');const account=await balance(p,wallet,'95.44');return {tx,account};
 }
-async function run(){
-  const b=await launch(origin),tag=randomBytes(6).toString('hex');
+async function run(grant=null){
+  const {principal,nextLogin,starter}=require('./web.cjs');
+  const state=principal(grant,'outsider'),independent=principal(grant,'owner');
+  const b=await launch(origin),tag=grant?grant.tag:randomBytes(6).toString('hex');
   const wallet='Import wallet '+tag,note='CSV groceries '+tag,merchant='Garden market '+tag;
   try {
-    const state={};stage='member ledger';const member=await login(b,'outsider',state,{importer:true});
-    await onboard(member,'Member starter '+tag);await createWallet(member,wallet);
-    stage='independent ledger';const other=await login(b,'owner',{},{importer:true});await onboard(other,'Separate '+tag);
-    stage='member importer consent';const {p,start}=await consent(member);
+    mark('member-login');stage='member ledger';const member=await login(b,'outsider',state,{importer:true});
+    if(grant)await starter(member,'Member starter '+grant.seed,grant.binding.accounts.outsider);
+    else await onboard(member,'Member starter '+tag);
+    await createWallet(member,wallet);
+    mark('other-login');stage='independent ledger';const other=await login(b,'owner',independent,{importer:true});
+    if(grant)await starter(other,'Separate '+grant.seed,grant.binding.accounts.owner);
+    else await onboard(other,'Separate '+tag);
+    mark('member-consent');stage='member importer consent';const {p,start}=await consent(member);
     const csv=Buffer.from(`Date,Description,Amount,Merchant\n${new Date().toISOString().slice(0,10)},${note},-4.56,${merchant}\n`);
     async function upload(){
-    stage='manual file upload';await start.click();
+    mark('upload');stage='manual file upload';await start.click();
     await p.locator('#importable_file').setInputFiles({name:'groceries.csv',mimeType:'text/csv',buffer:csv});
     await p.getByRole('button',{name:/^next/i}).click();await p.locator('#default_account').waitFor();
     const target=new URL(p.url()),[,step,job]=target.pathname.split('/');assert.equal(target.origin,importer);assert.equal(step,'configure-import');assert(uuid.test(job));
     return job;
     }
     const job=await upload();
-    stage='independent importer consent';const {p:visitor}=await consent(other);
-    stage='job denial';const refused=await visitor.goto(importer+'/configure-import/'+job);assert.equal(refused.status(),404);assert.equal(new URL(visitor.url()).pathname,'/configure-import/'+job);
+    mark('independent-consent');stage='independent importer consent';const {p:visitor}=await consent(other);
+    mark('job-denial');stage='job denial';const refused=await visitor.goto(importer+'/configure-import/'+job);assert.equal(refused.status(),404);assert.equal(new URL(visitor.url()).pathname,'/configure-import/'+job);
     async function submit(job,readback){
-    stage='configure CSV';await p.reload();await p.locator('#duplicate_detection_method').selectOption('classic');await p.locator('#default_account').selectOption({label:wallet});await p.locator('#headers').check();await p.locator('#delimiter').selectOption('comma');await p.locator('input[name=date]').fill('Y-m-d');
+    mark('configure');stage='configure CSV';await p.reload();await p.locator('#duplicate_detection_method').selectOption('classic');await p.locator('#default_account').selectOption({label:wallet});await p.locator('#headers').check();await p.locator('#delimiter').selectOption('comma');await p.locator('input[name=date]').fill('Y-m-d');
     for(const id of ['rules','webhooks','map_all_data']){const box=p.locator('#'+id);if(await box.count())await box.uncheck();}
     await p.getByRole('button',{name:/^submit/i}).click();await action(p,'configure-roles',job);
-    stage='column roles';for(const [i,role] of ['date_transaction','description','amount','opposing-name'].entries()){
+    mark('column-roles');stage='column roles';for(const [i,role] of ['date_transaction','description','amount','opposing-name'].entries()){
       await p.locator('#roles_'+i).selectOption(role);const map=p.locator('#do_mapping_'+i);if(await map.isVisible())await map.uncheck();}
     await p.getByRole('button',{name:/^submit/i}).click();await action(p,'data-conversion',job);
-    stage='convert';await convert(p,job);
-    stage='submit';return submitOnce(p,job,readback);
+    mark('conversion');stage='convert';await convert(p,job);
+    mark(job===firstJob?'submission':'duplicate');stage='submit';return submitOnce(p,job,readback);
     }
+    const firstJob=job;
     const first=await submit(job,async()=>{
       const record=await freshRead(member,note,merchant,wallet);
       await require('../../journey_core/review.cjs')(p,importer);
@@ -175,14 +183,14 @@ async function run(){
     await submit(repeatJob,()=>p.getByText(/duplicate/i).filter({visible:true}).first().waitFor());
     let logoutEvidence={};
     if(process.env.PW_FINANCE_CONTROLS==='1'){
-      stage='live importer and ledger logout';logoutEvidence=await require('./sso-controls.cjs').importerExit(p,job,first.account);
+      mark('logout');stage='live importer and ledger logout';logoutEvidence=await require('./sso-controls.cjs').importerExit(p,job,first.account);
     }
-    await member.context().close();stage='fresh ledger read';const fresh=await login(b,'outsider',state);const {tx,account}=await freshRead(fresh,note,merchant,wallet);
+    await member.context().close();mark('ledger-read');stage='fresh ledger read';const fresh=await login(b,'outsider',nextLogin(state));const {tx,account}=await freshRead(fresh,note,merchant,wallet);
     assert.deepEqual({tx,account},first);
-    stage='independent ledger denials';const peerAccount=await peerDenial(other,account),peerExpense=await peerDenial(other,tx);
+    mark('peer-denial');stage='independent ledger denials';const peerAccount=await peerDenial(other,account),peerExpense=await peerDenial(other,tx);
     assert.deepEqual(await freshRead(fresh,note,merchant,wallet),{tx,account});
     console.log(JSON.stringify({journey:'firefly-manual-import',...logoutEvidence,job,repeatJob,identicalFileSubmissions:2,matchingWithdrawals:1,wallet,note,account,tx,amount:'4.56',balance:'95.44',mode:process.env.PW_FINANCE_MODE||'sso',importerOidcS256:process.env.PW_FINANCE_MODE!=='direct',passportConsentS256:true,peerJob:refused.status(),peerAccount,peerExpense}));
   }finally{await b.close();}
 }
-module.exports={submitOnce};
+module.exports={submitOnce,run};
 if(require.main===module)run().catch(e=>{console.error('Importer failed:',stage,e.name,String(e.stack).match(/(?:importer|web|browser)\.cjs:\d+/)?.[0]||'');process.exitCode=1;});

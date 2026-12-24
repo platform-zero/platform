@@ -28,7 +28,7 @@
   },
   "openbao": {
     "process": "bao", "volumes": ["bao-data"],
-    "checks": ["ordinary-boot-sealed", "independent-custody", "threshold-unseal", "recovery-unseal-binding", "scoped-access", "root-retirement"]
+    "checks": ["ordinary-boot-sealed", "synthetic-share-submission", "threshold-unseal", "recovery-unseal-binding", "scoped-access", "root-retirement"]
   },
   "opensearch": {
     "process": "opensearch", "volumes": ["opensearch-config", "opensearch-data"],

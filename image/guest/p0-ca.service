@@ -1,0 +1,13 @@
+[Unit]
+Description=Continuous Assurance for the commissioned P0 deployment
+After=p0-appliance.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/p0/assurance
+# An incomplete result is recorded in evidence, not a failed scheduler.
+SuccessExitStatus=1
+Nice=10
+CPUQuota=50%
+TimeoutStartSec=30min
+UMask=0077

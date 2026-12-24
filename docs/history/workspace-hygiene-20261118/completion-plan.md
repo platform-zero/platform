@@ -6,7 +6,7 @@ This is the current user-selected completion policy. It supersedes the earlier r
 
 ## Current execution scope
 
-Complete the full **39 products / 57 targets / 107 variants** through two fresh consecutive INSTALL/RESTORE cycles on one frozen candidate. Unit tests and bounded development integration support engineering but do not count as cycles. Maintain 16,384 MiB RAM / 10,240 MiB disk headroom and serialize heavy work. The latest development results, exact admission gaps and remaining capabilities are maintained in [rapid completion](rapid-completion.md), not a separate task ledger. [Implementation-only](implementation-only.md) records superseded phases.
+Complete the full **39 products / 57 targets / 107 variants** through two fresh consecutive INSTALL/RESTORE cycles on one frozen candidate. Unit tests and bounded development integration support engineering but do not count as cycles. Maintain 10,240 MiB disk headroom and serialize heavy work. The latest development results, exact admission gaps and remaining capabilities are maintained in [rapid completion](rapid-completion.md), not a separate task ledger. [Implementation-only](implementation-only.md) records superseded phases.
 
 ## Finish line and boundaries
 
@@ -101,7 +101,7 @@ The [site ownership inventory and validator](site-ownership.md) now bind process
 
 [Compiled ownership](compiled-process-ownership.md) now covers all 34 recipe variants and resolves all 144 processes / 253 inputs in the non-conflicting graph. Shared physical inputs have explicit responsible consumers; volume writers agree on ownership. This is not central provider/schema/credential/network wiring. A fresh seven-product/eight-daemon owned cohort passed foundation, Git/issue and board/card workflows and restart/retirement. A separate fresh five-service owned install/capture/restore passed too. A full rebuild exposed different class bytes from incremental compilation; failure evidence and original artifacts were retained, incremental Kotlin compilation was disabled, two unchanged complete builds matched, and all native scopes were repeated fresh on the final artifact. Current evidence: `p0v3-compiled-ownership-9ea3526ff790`. At that checkpoint the protected fleet remained 33/109, with **59 retained fences**. No public activation or RSS publication occurred; qualification remains **0/2**.
 
-The existing full private graph reserves **102,528 MiB plus 16,384 MiB headroom**, versus **42,889 MiB available** at the final read-only observation. It was not prepared or staged. This blocks staging that duplicated proof graph, not further engineering: implement canonical consolidation and validate resource sizing without evicting protected workloads or weakening limits. Five canonical capabilities, central wiring, broader recovery, full transactions, schedules, client journeys and full-stack qualification remain unfinished.
+The duplicated full private proof graph was not prepared or staged. Implement canonical consolidation and validate resource sizing without evicting protected workloads or weakening limits. Five canonical capabilities, central wiring, broader recovery, full transactions, schedules, client journeys and full-stack qualification remain unfinished.
 
 ## Seven-product coordinated recovery increment
 
@@ -147,4 +147,4 @@ Evidence: `p0v3-recovery-chain-engineering-e887bb3339d3`. The protected fleet re
 
 ## Historical capacity observation
 
-Read-only inspection at the earlier checkpoint reported approximately 47 GiB available RAM and 3.1 TiB free on the v3 filesystem, with about 11 GiB swap already used. This is not admission for two complete stacks: measure required reservations and current pressure before allocation, serialize disposable phases, and never evict protected fixtures to make room.
+Read-only inspection at the earlier checkpoint reported approximately 3.1 TiB free on the v3 filesystem. Check disk space before allocation, serialize disposable phases, and never evict protected fixtures to make room.

@@ -2,6 +2,7 @@
 # No provisioning API: read the original site-rendered, controller-only settings.
 import hmac
 import re
+from jupyterhub.auth import Authenticator
 
 
 class RosterAuthenticator(Authenticator):

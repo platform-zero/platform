@@ -41,7 +41,7 @@ Consequently, the newer point has native capture/verification evidence but **not
 
 ## Newly enforced object-lock capacity
 
-Podman 5.4.2 reports `host.freeLocks = 0`. The dedicated store contains **1,227 containers and 821 volumes: 2,048 persistent lock-using objects**, including retained stopped objects. Stopping a container does not free its object lock. RAM and disk admission alone cannot prevent this failure.
+Podman 5.4.2 reports `host.freeLocks = 0`. The dedicated store contains **1,227 containers and 821 volumes: 2,048 persistent lock-using objects**, including retained stopped objects. Stopping a container does not free its object lock. Disk checks alone cannot prevent this failure.
 
 `RuntimeLockBudget.kt` now requires a numeric free-lock observation from the exact dedicated graph/run roots. It accounts for:
 
@@ -49,7 +49,7 @@ Podman 5.4.2 reports `host.freeLocks = 0`. The dedicated store contains **1,227 
 - Two retained native Kopia observe/restore workers for restoration, or conservatively three workers for capture/repository initialization.
 - **Four additional transient helper locks**.
 
-Stage admission rejects insufficient locks before its action intent or native resource creation; restore admission rejects before its target namespace is created. Routine backup checks before claiming/stopping members; capture rechecks before allocating a capture namespace. Missing or foreign capacity observations fail closed. Memory/disk safety floors are unchanged. No store is filled deliberately to test this guard.
+Stage admission rejects insufficient locks before its action intent or native resource creation; restore admission rejects before its target namespace is created. Routine backup checks before claiming/stopping members; capture rechecks before allocating a capture namespace. Missing or foreign capacity observations fail closed. Disk safeguards are unchanged. No store is filled deliberately to test this guard.
 
 The **final controller artifact** passed native refusal-only probe `p0v3-lock-admission-b3870211962d`: the same valid newer snapshot was submitted for a fresh target, the CLI returned typed `InsufficientRuntimeLocks`, and no target generation/runtime namespace was created. Container and volume inventories were unchanged. This is capacity-refusal evidence, not a passing restore.
 

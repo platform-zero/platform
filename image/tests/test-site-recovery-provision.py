@@ -162,6 +162,24 @@ class Recovery(unittest.TestCase):
         self.assertEqual(tr.site_disk_uuid(target),site)
         tr.fsck(target)
 
+    def test_compressed_cold_copy_uses_the_exact_original_cut(self):
+        run,disk,site=self.site('original')
+        scratch=self.directory('cold')
+        binding=tr.provision_recovery(self.store,run,site)
+        expected=tr.file_identity(disk),tr.digest(disk)
+        restored,identity,digest=tr.cold_copy(scratch,disk,30,compress=True,recovery=(self.store,binding))
+        self.assertEqual((identity,digest),expected)
+        self.assertEqual(restored.parent,scratch)
+        self.assertEqual(tr.digest(restored),digest)
+        self.assertFalse(restored.samefile(disk))
+        self.assertEqual(tr.file_identity(disk),identity)
+        for wrong_size in (0,identity[2]-1,identity[2]+1):
+            invalid=scratch/'wrong-size'
+            with self.assertRaises(tr.TransportError):
+                tr.restore_site_archive(self.store,binding,scratch/'site.age',invalid,30,
+                                        expected_source=digest,zstd_size=wrong_size)
+            self.assertFalse(invalid.exists())
+
     def test_missing_binding_and_wrong_site_cannot_create_an_archive(self):
         run,disk,_ = self.site('one')
         other,_,site = self.site('two')

@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import re
 import selectors
-import signal
 import stat
 import subprocess as sp
 import sys
@@ -13,15 +12,15 @@ import time
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[1]/'journey_core'))
 from android_device import device
-from android_ui import control_bounds, hide_keyboard, node_bounds, wait_chrome
-from signed_android import verify_apk
+from android_ui import ChromeRefusal, control_bounds, hide_keyboard, matches as ui_matches, node_bounds, tab_failure, tab_process, wait_chrome
+from signed_android import APK_DIGESTS, BROWSER, LAUNCHER, PERMISSIONS, verify_apk
 
 
 PKG='io.element.android.x'
 from journey_routes import host
 HOST=host('matrix')
 # Element X 26.12.0, F-Droid x86_64. Shared with the LiveKit phone case.
-APK_SHA='e5108e9a64f5746eedab1192f24258daf02cf812c43982bad06c768221babdae'
+APK_SHA=APK_DIGESTS['element']
 SIGNER='6a2fdc3148049ce0d5c6e85010723b83fb207d20c7477f5c22ac53c877e92d47'
 
 def preflight(apk):
@@ -50,9 +49,9 @@ def return_view(nodes):
         if 'Chats' in app:return 'return-chats'
         return 'return-app'
     packages={n.get('package') for n in nodes}
-    if 'com.android.chrome' in packages:return 'return-browser'
-    if packages & {'com.android.launcher3','com.google.android.apps.nexuslauncher'}:return 'return-launcher'
-    if packages & {'com.android.permissioncontroller','com.google.android.permissioncontroller'}:return 'return-permission'
+    if BROWSER in packages:return 'return-browser'
+    if LAUNCHER in packages:return 'return-launcher'
+    if PERMISSIONS in packages:return 'return-permission'
     return 'return-other'
 
 
@@ -79,6 +78,23 @@ def message_nodes(nodes,label):
     return [n for n in hits if id(n) not in wrappers]
 
 
+def wait_for_proposal(d,inv):
+    # A timeline bubble is not a control. Use the same structural identity
+    # here as at swipe and readback, without combining separate observations.
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        nodes=d.nodes()
+        proposals=message_nodes(nodes,inv['hello'])
+        if (len(proposals)>1 or message_nodes(nodes,inv['reply']) or
+                proposals and proposals[0].get('class')=='android.widget.EditText'):
+            raise RuntimeError('unexpected Element proposal')
+        if proposals and {inv['name'],inv['author']}<=labels(nodes,PKG):
+            node_bounds(proposals[0])
+            if time.monotonic()<deadline:return
+            break
+    raise RuntimeError('missing original decrypted Element proposal')
+
+
 def reply_view(d,inv):
     nodes=[n for n in d.nodes() if n.get('package')==PKG]
     if not {inv['name'],inv['hello']}<=labels(nodes,PKG):
@@ -91,6 +107,7 @@ def quote_proposal(d,inv,*,mark=lambda _:None):
     # Element X's horizontal swipe on the incoming row opens its native Reply
     # composer. Bind the gesture to one stable proposal in this room, not a
     # coordinate relative to the bottom of a moving timeline.
+    deadline=time.monotonic()+16
     previous=None
     for _ in range(4):
         nodes,replies=reply_view(d,inv)
@@ -98,7 +115,7 @@ def quote_proposal(d,inv,*,mark=lambda _:None):
             mark('proposal-context')
             raise RuntimeError('unexpected Element proposal view')
         matches=message_nodes(nodes,inv['hello'])
-        if len(matches)!=1:
+        if len(matches)!=1 or matches[0].get('class')=='android.widget.EditText':
             mark('proposal-ambiguous')
             raise RuntimeError('expected one proposal')
         try:bounds=node_bounds(matches[0])
@@ -116,6 +133,7 @@ def quote_proposal(d,inv,*,mark=lambda _:None):
         mark('proposal-geometry')
         raise RuntimeError('no room for Element reply gesture')
     mark('reply-preview')
+    if time.monotonic()>=deadline:raise RuntimeError('stale Element proposal')
     d.shell('input','swipe',start,(y+b)//2,start+210,(y+b)//2,320)
     nodes,replies=reply_view(d,inv)
     if replies:raise RuntimeError('unexpected Element draft')
@@ -140,6 +158,7 @@ def send_once(d,inv,*,mark=lambda _:None):
     hide_keyboard(d)
     # Verify the pending text belongs only to this room's composer. The IME
     # can move Send. Use one settled target, not a fresh label lookup at tap.
+    deadline=time.monotonic()+16
     previous=None
     for _ in range(4):
         nodes,replies=reply_view(d,inv)
@@ -151,6 +170,7 @@ def send_once(d,inv,*,mark=lambda _:None):
         previous=bounds
     else:raise RuntimeError('unsettled Element send control')
     x,y,r,b=bounds
+    if time.monotonic()>=deadline:raise RuntimeError('stale Element draft')
     d.shell('input','tap',(x+r)//2,(y+b)//2)
 
 
@@ -176,29 +196,52 @@ def edit_field(d,nodes=None):
         d.shell('input','tap',(x+r)//2,(y+b)//2)
 
 
+def submit_server(d):
+    # The IME can resize this form after address entry. A settled button is
+    # actionable only on a tree still showing the exact intended homeserver.
+    hide_keyboard(d)
+    deadline=time.monotonic()+16
+    previous=None
+    while time.monotonic()<deadline:
+        nodes=d.nodes()
+        fields=[n for n in nodes if n.get('package')==PKG and n.get('class')=='android.widget.EditText']
+        if len(fields)!=1 or fields[0].get('text')!=HOST:raise RuntimeError('unexpected Element homeserver')
+        node_bounds(fields[0])
+        bounds=control_bounds(nodes,PKG,'Continue')
+        if time.monotonic()>=deadline:break
+        if bounds==previous:
+            d.tap('Continue',package=PKG,nodes=nodes)
+            return
+        previous=bounds
+    raise RuntimeError('unsettled Element homeserver control')
+
+
 def home(d,env,direct=False,device_key=None,*,mark=lambda _:None):
     mark('homeserver-entry')
-    d.shell('am','start','-n',PKG+'/.MainActivity');d.tap('Sign in manually');d.tap('Clear');edit_field(d);d.type(HOST);d.tap('Continue')
+    d.shell('am','start','-n',PKG+'/.MainActivity')
+    d.tap('Sign in manually',package=PKG);d.tap('Clear',package=PKG)
+    edit_field(d);d.type(HOST);submit_server(d)
     mark('secure-custom-tab')
-    wait_chrome(d,{host('matrix-auth' if direct else 'auth')},
-                strict=not (env.get('PW_LIVEKIT_MODE') or env.get('PW_REAL_DOMAIN')=='yes'))
-    mark('issuer-return')
-    port=int(d.cmd('forward','tcp:0','localabstract:chrome_devtools_remote'));proc=None
     try:
-        stages={31:'tab-transport',32:'tab-authority',33:'tab-issuer',34:'tab-consent'}
+        # This only locates the Custom Tab. The driver requires Chromium's
+        # target-specific TLS security state before releasing credentials.
+        wait_chrome(d,{host('matrix-auth' if direct else 'auth')},source=PKG)
+    except ChromeRefusal as exc:
+        if exc.stage!='chrome-no-tab':mark(exc.stage)
+        raise
+    mark('issuer-return')
+    options=('--direct',) if direct else ()
+    with tab_process(d,env,HERE/'custom-tab.cjs',*options) as proc:
         def note_tab_failure():
-            failure=stages.get(proc.poll())
+            failure=tab_failure('element',proc.poll())
             if failure is not None:mark(failure)
-        # Only this test AVD's Custom Tab, over its isolated loopback. No phone
-        # cookies, OAuth codes, access tokens or Matrix keys cross clients.
-        proc=sp.Popen([*d.adb[:d.adb.index('env')],'node',HERE/'custom-tab.cjs',str(port),*(['--direct'] if direct else [])],env=env,start_new_session=True)
         end=time.monotonic()+240; entered=False; reopened=False; launcher_since=None
         view='issuer-return'
         dismissed=set()
         def dismiss_once(prompt,button):
             if prompt not in dismissed:
                 dismissed.add(prompt)
-                d.tap(button)
+                d.tap(button,package=PKG,nodes=nodes)
         while time.monotonic()<end:
             try: nodes=d.nodes()
             except RuntimeError as err:
@@ -210,12 +253,15 @@ def home(d,env,direct=False,device_key=None,*,mark=lambda _:None):
                 view=current;mark(view)
             if view!='return-launcher':launcher_since=None
             if {'Chats','Start chat'}<=texts:
-                if direct and proc.wait(timeout=12)!=0: raise RuntimeError('native MAS authorization not confirmed')
+                if proc.poll()!=0 and proc.wait(timeout=12)!=0:
+                    note_tab_failure()
+                    raise RuntimeError('native MAS authorization not confirmed')
                 return
             if not entered and device_key and 'Confirm your digital identity' in texts and 'Use recovery key' in texts:
                 mark('device-recovery')
-                d.tap('Use recovery key');d.find('Enter your recovery key');edit_field(d);d.type(device_key.replace(' ',''));entered=True
-                hide_keyboard(d);d.tap('Continue')
+                d.tap('Use recovery key',package=PKG,nodes=nodes);d.find('Enter your recovery key',package=PKG)
+                edit_field(d);d.type(device_key.replace(' ',''));entered=True
+                hide_keyboard(d);d.tap('Continue',package=PKG)
             elif entered and 'Done' in texts: dismiss_once('recovery','Done')
             elif 'Not now' in texts:
                 prompts=texts & {'Help improve Element X','Allow notifications and never miss a message','Choose how to receive notifications'}
@@ -236,27 +282,47 @@ def home(d,env,direct=False,device_key=None,*,mark=lambda _:None):
         mark(view)
         note_tab_failure()
         raise RuntimeError('did not return to signed-in Element X Chats')
-    finally:
-        if proc and proc.poll() is None:
-            os.killpg(proc.pid,signal.SIGTERM)
-            try:proc.wait(timeout=5)
-            except sp.TimeoutExpired:os.killpg(proc.pid,signal.SIGKILL);proc.wait()
-        d.cmd('forward','--remove','tcp:'+str(port))
 
 
-def stage(proc,phase,timeout):
+def stage(proc,phase,timeout,*,mark=None):
     # Do not print browser page bodies, exception payloads or auth handoffs.
     end=time.monotonic()+timeout
+    steps={b'STEP '+s.encode('ascii')+b'\n':s for s in json.loads((HERE/'reply-stages.json').read_bytes())} if phase=='received' else {}
     with selectors.DefaultSelector() as sel:
         sel.register(proc.stdout,selectors.EVENT_READ)
         while time.monotonic()<end and sel.select(max(0,end-time.monotonic())):
             line=proc.stdout.readline(4096)
-            if not line or len(line)>=4096:break
+            if not line or len(line)>=4096 or time.monotonic()>=end:break
+            if mark and line in steps:mark(steps[line])
             if line.startswith(b'PAIR '):
                 data=json.loads(line[5:]);
                 if data.get('phase')!=phase:raise RuntimeError('out-of-order browser evidence')
                 return data
     raise RuntimeError('missing browser evidence: '+phase)
+
+
+def accept_invitation(d,name,alice):
+    required={name,f'{alice} (@{alice}:{HOST}) invited you','Accept'}
+    end=time.monotonic()+45;previous=None
+    while time.monotonic()<end:
+        nodes=d.nodes()
+        if not required<=labels(nodes,PKG):
+            previous=None
+            continue
+        position=control_bounds(nodes,PKG,'Accept')
+        if previous==position:
+            if time.monotonic()>=end:break
+            d.tap('Accept',package=PKG,nodes=nodes)
+            deadline=time.monotonic()+16
+            while time.monotonic()<deadline:
+                view=d.nodes()
+                if {name,'Add attachment'}<=labels(view,PKG):
+                    if any(len(ui_matches(view,PKG,key))!=1 for key in (name,'Add attachment')):
+                        raise RuntimeError('ambiguous Element room composer')
+                    if time.monotonic()<deadline:return
+            raise RuntimeError('missing original Element room composer')
+        previous=position
+    raise RuntimeError('missing stable original invitation')
 
 
 def inviter(env):
@@ -292,6 +358,20 @@ def commission_phone(env, *, direct, verify_device):
     return None
 
 
+def retire(env,journey,room,mark,events=()):
+    site=Path(env['PW_SITE'])
+    if env.get('PW_CA_RETURN_PHONE')!=journey:raise PermissionError('wrong device retirement')
+    def receipt(name,body):
+        with os.fdopen(os.open(site/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'wb') as out:out.write(body.encode())
+    mark('chat-paired');receipt('conversation' if events else 'call-room','\n'.join([room,*events,'']))
+    receipt('chat-paired',journey+'\n');until=time.monotonic()+25
+    while os.path.lexists(site/'chat-paired'):
+        if time.monotonic()>=until:raise TimeoutError('no device witness')
+        time.sleep(.2)
+    mark('chat-account');sp.run(['node',HERE/'phone-member.cjs','retire'],env=env,check=True,timeout=200)
+    receipt('observed',journey+'\n')
+
+
 def run(env,scratch,apk,*,direct=False,verify_device=False,mark=lambda _:None):
     alice=inviter(env)
     start=time.monotonic()
@@ -305,21 +385,25 @@ def run(env,scratch,apk,*,direct=False,verify_device=False,mark=lambda _:None):
         mark('encrypted-room-invite')
         p=sp.Popen(['node',HERE/'paired-web.cjs',*(['--direct'] if direct else [])],env=env,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
         try:
-            inv=stage(p,'invited',180);d.find(inv['name'],timeout=45)
-            if not {inv['name'],f'{alice} (@{alice}:{HOST}) invited you','Accept'}<=labels(d.nodes(),PKG):raise RuntimeError('wrong invitation')
-            d.tap('Accept');d.find('Add attachment');d.find(inv['name']);p.stdin.write(b'joined\n');sent=stage(p,'sent',70)
+            inv=stage(p,'invited',180)
+            accept_invitation(d,inv['name'],alice)
+            p.stdin.write(b'joined\n');sent=stage(p,'sent',70)
             mark('message-decryption')
-            d.find(inv['hello'],timeout=45)
-            if not {inv['name'],inv['hello'],alice}<=labels(d.nodes(),PKG):raise RuntimeError('phone did not decrypt the expected message from Alice')
             inv['author']=alice
+            wait_for_proposal(d,inv)
             send_once(d,inv,mark=lambda step:mark(signin_stage(step)))
             mark('reply-and-denial')
-            p.stdin.write(b'replied\n');res=stage(p,'received',80)
+            p.stdin.write(b'replied\n');res=stage(p,'received',80,mark=mark)
+            mark('reply-receipt')
             if res['room']!=inv['room'] or res['webEvent']!=sent['webEvent'] or res['phoneEvent']==sent['webEvent']:raise RuntimeError('room/event acknowledgement mismatch')
             if res.get('outsider')!=403: raise RuntimeError('missing independent phone-room admission denial')
+            mark('reply-close')
             p.stdin.close()  # No further phases: tell the browser peer to release its input pipe.
             if p.wait(timeout=20)!=0:raise RuntimeError('browser readback failed')
             reply_checkpoint(d,inv,mark=mark)
+            if 'PW_CA_RETURN_PHONE' in env:
+                if direct or not verify_device:raise PermissionError('unexpected phone grant')
+                retire(env,'element.phone-reply',res['room'],mark,(sent['webEvent'],res['phoneEvent']))
         finally:
             p.stdin.close();
             if p.poll() is None:p.terminate()

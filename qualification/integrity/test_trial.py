@@ -35,34 +35,26 @@ class TrialTest(unittest.TestCase):
                 rehearse.preflight(stage)
             space.assert_called_once_with(stage.parent)
 
-    def test_memory_wait_only_before_a_new_boot_and_rechecks_exclusivity(self):
+    def test_preflight_rechecks_exclusivity(self):
         stage=Path('/mnt/stack/example/offline')
-        floor=40*1024**2
-        with patch.object(rehearse,'check_destination') as check, \
-             patch.object(rehearse,'available_kib',side_effect=[floor-1,floor-1,floor,floor-1]), \
-             patch.object(rehearse.time,'sleep') as sleep:
-            with self.assertRaisesRegex(ValueError,'low host memory'):
+        with patch.object(sp,'run') as processes, patch.object(shutil,'disk_usage') as space, \
+             patch.object(sp,'check_output',return_value=b'/dev/sdb1 ext4\n'), patch.object(Path,'read_text') as read:
+            processes.return_value.returncode=1
+            space.return_value.free=rehearse.VM_RESERVE
+            rehearse.preflight(stage)
+            processes.return_value.returncode=0
+            with self.assertRaisesRegex(ValueError,'exclusive VM lifecycle'):
                 rehearse.preflight(stage)
-            sleep.assert_not_called()
-            rehearse.preflight(stage,before_boot=True)
-            sleep.assert_called_once_with(10)
-            self.assertEqual(check.call_count,3)
-            check.side_effect=[None,ValueError('competing VM')]
-            with self.assertRaisesRegex(ValueError,'competing VM'):
-                rehearse.preflight(stage,before_boot=True)
+            space.assert_called_once()
+            read.assert_not_called()
 
-    def test_memory_wait_bounded_and_malformed_sample_not_retried(self):
-        stage=Path('/mnt/stack/example/offline')
-        with patch.object(rehearse,'check_destination'), patch.object(rehearse.time,'sleep') as sleep, \
-             patch.object(rehearse.time,'monotonic',side_effect=[0,298,300,301]), \
-             patch.object(Path,'read_text',return_value='MemAvailable: 39000000 kB') as read:
-            with self.assertRaisesRegex(ValueError,'low host memory'):
-                rehearse.preflight(stage,before_boot=True)
-            sleep.assert_called_once_with(2)
-            read.return_value='MemAvailable: 42000000 B'
-            with self.assertRaisesRegex(ValueError,'invalid available memory'):
-                rehearse.preflight(stage,before_boot=True)
-            self.assertEqual(sleep.call_count,1)
+    def test_phase_checks_storage_before_creating_work(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(rehearse,'preflight',side_effect=ValueError('storage')) as check:
+            stage=Path(tmp)
+            with self.assertRaisesRegex(ValueError,'storage'):
+                rehearse.run(stage,stage,'return')
+            check.assert_called_once_with(stage)
+            self.assertFalse((stage/'run').exists())
 
     def test_standalone_clones_need_allocated_bytes_above_boot_reserve(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(shutil, 'disk_usage') as usage:

@@ -1,0 +1,708 @@
+{
+  "browser": "org.chromium.chrome",
+  "files": {
+    "browser/ChromePublic.apk": {
+      "executable": false,
+      "sha256": "70245d7b5b9f905e3dc62691a8889cfbf7ed1b384d41411744f7fa3b15027e81"
+    },
+    "build-tools/36.0.0/apksigner": {
+      "executable": true,
+      "sha256": "b47549e373b895ce6ca620d0c7887e674d9615ffa837a86ac601dcfd04adb0f0"
+    },
+    "build-tools/36.0.0/lib/apksigner.jar": {
+      "executable": false,
+      "sha256": "3716d9311e55d2b0918a2fd9d54ba9e406c5f6abeea700b287f11259bc163dec"
+    },
+    "emulator/LICENSE": {
+      "executable": false,
+      "sha256": "f2afd2180c83fc2b9faad741599dfe2095fd2557df2e479873bf87af62cf111d"
+    },
+    "emulator/NOTICE.txt": {
+      "executable": false,
+      "sha256": "24ff47847555e18da7f8e9f0e33f75a8b6b1c48f3523324a75de84f6fed093ae"
+    },
+    "emulator/bin64/e2fsck": {
+      "executable": true,
+      "sha256": "0373e5bfd914dcca287b40f85d6358d04fa57145321870c2ccddff145501c0f4"
+    },
+    "emulator/bin64/fsck.ext4": {
+      "executable": true,
+      "sha256": "ee265627626a5a7bdebfd697a7db34e39cfc18d99d50c09bcfd84aac29d22257"
+    },
+    "emulator/bin64/mkfs.ext4": {
+      "executable": true,
+      "sha256": "ba14d80078a807d5dcc5074d929f557ae78652c2d17e07b247f014eb9aa35759"
+    },
+    "emulator/bin64/resize2fs": {
+      "executable": true,
+      "sha256": "9165842ef534e740cf6392261082bec99bfc57f40708d9f18d2d8cebfa7925fb"
+    },
+    "emulator/bin64/tune2fs": {
+      "executable": true,
+      "sha256": "54d81d124a1e1833469ebaf000f9a8af90e950f8132c943bc28913d23fa46714"
+    },
+    "emulator/crashpad_handler": {
+      "executable": true,
+      "sha256": "b8525ff3047190f2262d0882aeccc7f4ba991a48bd7c2dad0755deb6b244b623"
+    },
+    "emulator/emulator": {
+      "executable": true,
+      "sha256": "5c48296df39c35bad694a361312e3c9915e47d4061eed475b061c98625599173"
+    },
+    "emulator/emulator-check": {
+      "executable": true,
+      "sha256": "d467e9e17fc307ff108e865bd43f7d0e5c07d7c9c6b8412524f78a5a988e39d0"
+    },
+    "emulator/lib/adb_service.proto": {
+      "executable": false,
+      "sha256": "10d5a120f68f05d094eac6d9b2a6aca9527712b38338858625250508a20f9355"
+    },
+    "emulator/lib/advancedFeatures.ini": {
+      "executable": false,
+      "sha256": "0f4532724ad5d666139607ab64bfb3eb42af140343ffb69c97afe72cb686d5f8"
+    },
+    "emulator/lib/control_socket.proto": {
+      "executable": false,
+      "sha256": "dd9bad5ab22dd5753eaba524034b1d8b3125ab6d8cc6f80f57a1623a350af9b0"
+    },
+    "emulator/lib/emu-original-feature-flags.protobuf": {
+      "executable": false,
+      "sha256": "8f724ff9fd5803637a24711bf7d8bde86fe0e88db6378be9ffd6954be19ff9fe"
+    },
+    "emulator/lib/emulated_bluetooth.proto": {
+      "executable": false,
+      "sha256": "f59389735fc2e74fd4617c14ecef6702ac68354afa6a5eed96b75686a6d17f16"
+    },
+    "emulator/lib/emulated_bluetooth_device.proto": {
+      "executable": false,
+      "sha256": "8fafd7fe1f54d30d105ce71875bd5d50c26e03b20c22b9a47ff78f84417e1fdc"
+    },
+    "emulator/lib/emulator_access.json": {
+      "executable": false,
+      "sha256": "c70a962250289c5840c3fd414a63382048de93a0e97cade9bef3d60257004fc3"
+    },
+    "emulator/lib/emulator_controller.proto": {
+      "executable": false,
+      "sha256": "9a4b0f704b0d4cdda652f89fbd50bb3d54da3d46ec8efe6e8b2a2a135ef10e69"
+    },
+    "emulator/lib/emulator_stats.proto": {
+      "executable": false,
+      "sha256": "5b87475e665984dd15b046e2763429be7010a2f60dc3b9358dd3ef52e15779ad"
+    },
+    "emulator/lib/grpc_endpoint_description.proto": {
+      "executable": false,
+      "sha256": "766cc29cb9683e4e90e825e78769a616d8de024e456bc90c6b87bd97a85d60bf"
+    },
+    "emulator/lib/hardware-properties.ini": {
+      "executable": false,
+      "sha256": "0afb170118a674f4f57dbace36c444ae53840473140a5ca16d4583cb2f481a0f"
+    },
+    "emulator/lib/hostapd.conf": {
+      "executable": false,
+      "sha256": "ec59f9e548f8abac42bfa45f466646e57d4e61231a6f2256d3a9952086a9ffd6"
+    },
+    "emulator/lib/ice_config.proto": {
+      "executable": false,
+      "sha256": "e4358b85754b95a1ded6f571f1fd72188e3f433655314b2465d78c0cd7b209fa"
+    },
+    "emulator/lib/pc-bios/bios-256k.bin": {
+      "executable": false,
+      "sha256": "fae6e5c734757b1ba3424c0d78b39147610b738402b04ddfd6cf9f99a1523c86"
+    },
+    "emulator/lib/pc-bios/bios.bin": {
+      "executable": false,
+      "sha256": "8d9b43b9a1631980487183feee0db866f2587e86cd97623e10e17cfbf314a389"
+    },
+    "emulator/lib/pc-bios/efi-e1000.rom": {
+      "executable": false,
+      "sha256": "db2344767bb7b496f1b8741913b480dad8ce6f826244611aa6e5cdc5579784a3"
+    },
+    "emulator/lib/pc-bios/efi-e1000e.rom": {
+      "executable": false,
+      "sha256": "ccfecb84f8120d1433ebb89188d1aea8310da79a36ca7ea46c0047a9c2ae16b0"
+    },
+    "emulator/lib/pc-bios/efi-virtio.rom": {
+      "executable": false,
+      "sha256": "ba7dac7b2af9bb08e1c1d5bf3123b1f1c59a7aba6ed55a0445d23980d9b7ffb9"
+    },
+    "emulator/lib/pc-bios/keymaps/Makefile": {
+      "executable": false,
+      "sha256": "d56661825a549ad83390aafa11881eeb3d0f8b55febeeeb5c7b5f13c297bb738"
+    },
+    "emulator/lib/pc-bios/keymaps/ar": {
+      "executable": false,
+      "sha256": "0ce160bedfc412d71a5c9f0083c7224296c150439bfd6063ad7dafb962331603"
+    },
+    "emulator/lib/pc-bios/keymaps/bepo": {
+      "executable": false,
+      "sha256": "ee683d00b9758d88cf4f50154188ecf7e5a3f81d5d684a83fb22e69df124f1de"
+    },
+    "emulator/lib/pc-bios/keymaps/common": {
+      "executable": false,
+      "sha256": "a0cc3f3721bb11df45348baa879072ab373ecfe92a7fd1e45541ed902adc7074"
+    },
+    "emulator/lib/pc-bios/keymaps/cz": {
+      "executable": false,
+      "sha256": "d5f6a644729ba9bb5da4d83d699fe433fc8c5e7d7e60218bef8cce09d89627ad"
+    },
+    "emulator/lib/pc-bios/keymaps/da": {
+      "executable": false,
+      "sha256": "f8dd3484dfb5617f96fd87c9564e18f16dc19824e9e1e6f698d4d206378b7c23"
+    },
+    "emulator/lib/pc-bios/keymaps/de": {
+      "executable": false,
+      "sha256": "7c18ff304868a3611874792318f82da2a62aab46521e43897162f9f6d50ada4b"
+    },
+    "emulator/lib/pc-bios/keymaps/de-ch": {
+      "executable": false,
+      "sha256": "bd096e27852d4dab5827e3bfeeca9353554a1bd0538be787b5e1f386eb35bfd3"
+    },
+    "emulator/lib/pc-bios/keymaps/en-gb": {
+      "executable": false,
+      "sha256": "7429d2cc9ce055da9ef5b20144db459285a62b0cd33a8d4eada9ada638f674f7"
+    },
+    "emulator/lib/pc-bios/keymaps/en-us": {
+      "executable": false,
+      "sha256": "b487efae070850c1edc651c5a72c5f31eaf6b0d72640b4f1515acd9bfffd3564"
+    },
+    "emulator/lib/pc-bios/keymaps/es": {
+      "executable": false,
+      "sha256": "63927c650cef2ccd6fdcb7a8f4da53de23126a24c0d3b73b5ad7fa2da9db748d"
+    },
+    "emulator/lib/pc-bios/keymaps/et": {
+      "executable": false,
+      "sha256": "abca485e8b4752f37aa9b315a0c8af7481878d4d9efab1c8940d8876c8670695"
+    },
+    "emulator/lib/pc-bios/keymaps/fi": {
+      "executable": false,
+      "sha256": "905486ffce53aca5bff69821ad14e15fc6d3f9054f67a4fb5dc33834c0721948"
+    },
+    "emulator/lib/pc-bios/keymaps/fo": {
+      "executable": false,
+      "sha256": "9f13f8af355921d91c390f0945902dd5f93f09f72690f47d86cefb6832570ed2"
+    },
+    "emulator/lib/pc-bios/keymaps/fr": {
+      "executable": false,
+      "sha256": "5f656b7504d85be95e51d93161904f40be0c201d23782c135cc6bc7583d9ac6c"
+    },
+    "emulator/lib/pc-bios/keymaps/fr-be": {
+      "executable": false,
+      "sha256": "0f915ed333321390967b3043ca519f3d684b9e715162061e7c8ad61ca8ec93e9"
+    },
+    "emulator/lib/pc-bios/keymaps/fr-ca": {
+      "executable": false,
+      "sha256": "7b946ab38f0bc5d992b71a73793858d688408a2c37601e6de9311dfa39789088"
+    },
+    "emulator/lib/pc-bios/keymaps/fr-ch": {
+      "executable": false,
+      "sha256": "c64dc95002d93a74515d9d7632b5661c7aa89e585962ff147e335fbf92dacc42"
+    },
+    "emulator/lib/pc-bios/keymaps/hr": {
+      "executable": false,
+      "sha256": "05bac1ef2b94794e9d77905f6960f0af190bace7607ebd17705094efe331a047"
+    },
+    "emulator/lib/pc-bios/keymaps/hu": {
+      "executable": false,
+      "sha256": "ef53e3162c420c74c1adcf9eed9e59435ca4258e3806c217ee46d0a06273bff3"
+    },
+    "emulator/lib/pc-bios/keymaps/is": {
+      "executable": false,
+      "sha256": "096e635b078e3f635c6aa5851b70b360fe511a054e2f469f1a664266273624ad"
+    },
+    "emulator/lib/pc-bios/keymaps/it": {
+      "executable": false,
+      "sha256": "1e917ee38a18e93ea3b6234c13615e771451ca833349410409ee3cc4cce18949"
+    },
+    "emulator/lib/pc-bios/keymaps/ja": {
+      "executable": false,
+      "sha256": "076e0bc30c928c0b528fb687623850e829f22f5486bf1d51f693aafcd25f5bfc"
+    },
+    "emulator/lib/pc-bios/keymaps/lt": {
+      "executable": false,
+      "sha256": "2f237f9724fc4a3b9801b391079078aa0f019a54abbec988a881307aee4348f4"
+    },
+    "emulator/lib/pc-bios/keymaps/lv": {
+      "executable": false,
+      "sha256": "391c46335d2d06f503c88fcd468225192f9ac06e59f9983a68638c214c20d8e5"
+    },
+    "emulator/lib/pc-bios/keymaps/mk": {
+      "executable": false,
+      "sha256": "076dd9aa5a9f4468087fc83adb071a6eb4c1ab6b8c12a3d0c6080cb9edc39303"
+    },
+    "emulator/lib/pc-bios/keymaps/modifiers": {
+      "executable": false,
+      "sha256": "7714afcbbc888df1db09ba7e329cc0415bdc0594bf3622b2edd9ca10512f52bd"
+    },
+    "emulator/lib/pc-bios/keymaps/nl": {
+      "executable": false,
+      "sha256": "ed8b82551b1776f7f21eb4ae331c128773969a249c95f427448281778e283683"
+    },
+    "emulator/lib/pc-bios/keymaps/nl-be": {
+      "executable": false,
+      "sha256": "5e9664de1730b593dd2a5096cde16d37a265d16f659231a88c59a0ebe9151e0c"
+    },
+    "emulator/lib/pc-bios/keymaps/no": {
+      "executable": false,
+      "sha256": "ed52d795be968fc2892ea9d3f29caeafbce47d6b5f5f80da2da55e003faea2e6"
+    },
+    "emulator/lib/pc-bios/keymaps/pl": {
+      "executable": false,
+      "sha256": "b7588b8d461ea09aa41ea0942f99902b7eaba89e16184d290fa1654c69f227ea"
+    },
+    "emulator/lib/pc-bios/keymaps/pt": {
+      "executable": false,
+      "sha256": "21ff17368b2e3b15f4b677a115c1d190924f59a0bf52328359704629c68f979b"
+    },
+    "emulator/lib/pc-bios/keymaps/pt-br": {
+      "executable": false,
+      "sha256": "2c199c0b905e51970baf1a13d459a15a12a454653757c024cccac60d107caed8"
+    },
+    "emulator/lib/pc-bios/keymaps/ru": {
+      "executable": false,
+      "sha256": "3283cf206340af4d5f2bfbe304bba4ef721529b530b47f9123c82fc60734499e"
+    },
+    "emulator/lib/pc-bios/keymaps/sl": {
+      "executable": false,
+      "sha256": "260e63359a991493a76589da8d76b143a7415b1f59f9782cba0381f4dfd26541"
+    },
+    "emulator/lib/pc-bios/keymaps/sv": {
+      "executable": false,
+      "sha256": "36f7e8de76d5ad57aca36a07be7f3e6edeec4dbc478538cf33251045837e8ac4"
+    },
+    "emulator/lib/pc-bios/keymaps/th": {
+      "executable": false,
+      "sha256": "de4fdfe7466b06dac19cb130966294bab9f56cc3dc03f6a798184c684f099550"
+    },
+    "emulator/lib/pc-bios/keymaps/tr": {
+      "executable": false,
+      "sha256": "f6de025aa8c4e1d2305fb5c445b74ead4279edeef2753dec1d22b1d11bbd3520"
+    },
+    "emulator/lib/pc-bios/kvmvapic.bin": {
+      "executable": false,
+      "sha256": "cdf057a71b07e3b52b19cbe210bdefa59250d01a9810b960f7fe1f98eed95a27"
+    },
+    "emulator/lib/pc-bios/linuxboot.bin": {
+      "executable": false,
+      "sha256": "72e0d9f4f1c280c8deb0f21a075f2e312ff00a969117c4155fc3a4f6eb20ead4"
+    },
+    "emulator/lib/pc-bios/linuxboot_dma.bin": {
+      "executable": false,
+      "sha256": "9c49e255340c78fc12e54ed043462bca02fb7fca29b7cfab62ff88a5344b6950"
+    },
+    "emulator/lib/pc-bios/multiboot.bin": {
+      "executable": false,
+      "sha256": "502944f1158be61a6315ee5f84588185433cbf5c5cea2f50ef098ac31e529777"
+    },
+    "emulator/lib/pc-bios/vgabios-cirrus.bin": {
+      "executable": false,
+      "sha256": "e890de8e603b518cc3f2e4f094d33eda44915638b2cb33fdd914093b46812cb1"
+    },
+    "emulator/lib/pc-bios/vgabios-stdvga.bin": {
+      "executable": false,
+      "sha256": "6f939e75651ce4fe99ee9326bd9e5561d92e17ade1e75c8f7e8cfa47a4ec197b"
+    },
+    "emulator/lib/pc-bios/vgabios-virtio.bin": {
+      "executable": false,
+      "sha256": "58506fd17a02f7a70fc64f225bb842c9ca53f7262874159f4a58121b8e101569"
+    },
+    "emulator/lib/rtc_service.proto": {
+      "executable": false,
+      "sha256": "9849157c02485da64a999ea071570558b2b7eeff2833dd31788735fbeabb6641"
+    },
+    "emulator/lib/rtc_service_v2.proto": {
+      "executable": false,
+      "sha256": "d90934956562216ea19bf7f921b0e46c5a48e3101a256ffe668abb41af0e8276"
+    },
+    "emulator/lib/snapshot.proto": {
+      "executable": false,
+      "sha256": "7b5c7907ec96d7ab35932466894cb285b4fada2ba276b09b726cbc77b890c14c"
+    },
+    "emulator/lib/snapshot_service.proto": {
+      "executable": false,
+      "sha256": "0aacf854e1e774f6a054e0112a9210ab71bca29906f8db06255b29d6af11b531"
+    },
+    "emulator/lib/ui_controller_service.proto": {
+      "executable": false,
+      "sha256": "cfc3a635cbb5fdfa55090aaab8c6dc0bf61c31938ed3ed2bf0fd9b9853d0945a"
+    },
+    "emulator/lib/waterfall.proto": {
+      "executable": false,
+      "sha256": "efe47c46e7becba6c717df4fac02598ebef166765845b2e2853271e68985a4fc"
+    },
+    "emulator/lib64/gles_angle/libEGL.so": {
+      "executable": false,
+      "sha256": "47c86444df8aa5309e98ecd2946760281bfd1a036be22b8a61fa1a10886e2902"
+    },
+    "emulator/lib64/gles_angle/libGLESv2.so": {
+      "executable": false,
+      "sha256": "8286cae2fec6022fcd6f5c73fbc9e5713291691b1fef87622366541c89da2cc8"
+    },
+    "emulator/lib64/gles_angle/libvk_swiftshader.so": {
+      "executable": false,
+      "sha256": "9490e93f308615aa9fb5731f4c4889439cbec012041eddaead1b956e968301c3"
+    },
+    "emulator/lib64/gles_angle/libvulkan.so": {
+      "executable": false,
+      "sha256": "c137499ef642212970b94f332d1b8a172f815952c2d6cbe227c6811453c5d1d1"
+    },
+    "emulator/lib64/gles_angle/libvulkan.so.1": {
+      "executable": false,
+      "sha256": "27bf47e258e00653eef414882168caf0178031f1bb4ec8325f0477f15dde4994"
+    },
+    "emulator/lib64/gles_angle/vk_swiftshader_icd.json": {
+      "executable": false,
+      "sha256": "c9eef28b6b984fec220ef0abfecc40b502d46946706e47bfe97707027cb818bd"
+    },
+    "emulator/lib64/gles_llvmpipe/dri/kms_swrast_dri.so": {
+      "executable": false,
+      "sha256": "ae7e9e037376da0042f1589e81094c1709397e03f929f184d99bc0c378d08ba4"
+    },
+    "emulator/lib64/gles_llvmpipe/dri/libdril_dri.so": {
+      "executable": false,
+      "sha256": "7fec43f8a0148ea7ae536145c605d68ffcbdba9f5eae8dc12a78512989568bd1"
+    },
+    "emulator/lib64/gles_llvmpipe/dri/swrast_dri.so": {
+      "executable": false,
+      "sha256": "eda8f5827447c9e4e8be16a1014f85d1fe7ced90f23ac1455217b785ddb13688"
+    },
+    "emulator/lib64/gles_llvmpipe/gbm/dri_gbm.so": {
+      "executable": false,
+      "sha256": "4f7e42d9f43db32864b5267603c04bf55f7cf64176d303fa744c256817b399fa"
+    },
+    "emulator/lib64/gles_llvmpipe/libEGL.so": {
+      "executable": false,
+      "sha256": "8f8399fe99282ac1f88eb33be96395235b13613f33c9f87c617bd7ebace48c67"
+    },
+    "emulator/lib64/gles_llvmpipe/libGL.so": {
+      "executable": false,
+      "sha256": "11ab2fa266894dae97f7915edc92255bc13fbc5694812ea11825edc54538df64"
+    },
+    "emulator/lib64/gles_llvmpipe/libGLES_CM.so": {
+      "executable": false,
+      "sha256": "56cd7015744687460bcdde44202cb13470a5fc28c9d2ee6d2bc90b6bd1294adf"
+    },
+    "emulator/lib64/gles_llvmpipe/libGLESv2.so": {
+      "executable": false,
+      "sha256": "748c211be929d13d9ceb3006aee9efb58d88af0b30f0ef1f3c0fb856cd68a0fe"
+    },
+    "emulator/lib64/gles_llvmpipe/libgallium-25.2.4.so": {
+      "executable": false,
+      "sha256": "beabdd03cdb29583929627525188f7de70946e654fd96d375fa423b35012ab83"
+    },
+    "emulator/lib64/gles_llvmpipe/libgbm.so": {
+      "executable": false,
+      "sha256": "e082115dcfe543f8b3227a8c4616f32e93ddebe2d74bf51f0f01f2f1f16fd99f"
+    },
+    "emulator/lib64/gles_swiftshader/libEGL.so": {
+      "executable": false,
+      "sha256": "481c137b6d8fe7480f3e74374d4fd002e33c9250dffd66a05684f5494982e012"
+    },
+    "emulator/lib64/gles_swiftshader/libGLES_CM.so": {
+      "executable": false,
+      "sha256": "f0488371cd5ad063831e6d6572fcd1d49935688ef86150269e545f6c30003c79"
+    },
+    "emulator/lib64/gles_swiftshader/libGLESv2.so": {
+      "executable": false,
+      "sha256": "9471a220fd966c629278b1b6b99227dbe292e57c6374a59132a410370e795b06"
+    },
+    "emulator/lib64/libabseil_dll.so": {
+      "executable": false,
+      "sha256": "14bc6eef5ce5a32a0f7dc24cb2f32d3785fa151ce68ce8b04bf424cc5cb0592f"
+    },
+    "emulator/lib64/libandroid-emu-agents.so": {
+      "executable": false,
+      "sha256": "ff63176e95a8369465b79543b5f6787a4ef2743ad8cc26b68d42d9f829e6fd22"
+    },
+    "emulator/lib64/libandroid-emu-base-logging.so": {
+      "executable": false,
+      "sha256": "427731ba4caa2169a65fe22141240a75eff696ed7ff87b0557ce77d60a629e50"
+    },
+    "emulator/lib64/libandroid-emu-curl.so": {
+      "executable": false,
+      "sha256": "e83f683b6b8009a643aea55c488bb66feac6604cc63edcd39045b824bbf48cb6"
+    },
+    "emulator/lib64/libandroid-emu-metrics.so": {
+      "executable": false,
+      "sha256": "4f2a2734972bda5809815cebfd3023116c5adbc7a60703431daea11b92a81f64"
+    },
+    "emulator/lib64/libandroid-emu-protos.so": {
+      "executable": false,
+      "sha256": "9b1a937dd64cdbdb5e3ba670317990242e7e4a822104071d55c09bed1021288c"
+    },
+    "emulator/lib64/libandroid-emu-shared.so": {
+      "executable": false,
+      "sha256": "b682f9d46e16ecb66b85ec3cc2fa36eb48cc59f3d6e188b99bfba974f062f3e6"
+    },
+    "emulator/lib64/libandroid-emu-tracing.so": {
+      "executable": false,
+      "sha256": "d500e21213460e57be93ec868caa0b3cdeca356018ffb82f1073339b4b538e3e"
+    },
+    "emulator/lib64/libandroid-webrtc.so": {
+      "executable": false,
+      "sha256": "472b9c6c7b6a9dd5214ef3efeedb17b138fa234fa6e893ed5bdcc7ad465bc058"
+    },
+    "emulator/lib64/libc++.so": {
+      "executable": false,
+      "sha256": "bd6e61007f7cb72c4e9e68901d9fff64e3d61fe41d96f38b1fc9c08237f94c93"
+    },
+    "emulator/lib64/libc++.so.1": {
+      "executable": false,
+      "sha256": "a5e5c904291a01d2f0b7a3d04e53a0aa210da3a881ad6d120445ad2d4f16f185"
+    },
+    "emulator/lib64/libemugl_common.so": {
+      "executable": false,
+      "sha256": "50b35048cb81f99241bab1c596f35d2c13fc0d2dd90fc63c7e3716e4b74b77a3"
+    },
+    "emulator/lib64/libgfxstream_backend.so": {
+      "executable": false,
+      "sha256": "65fa3ed2d439fc28ac725eb6bd60f24716d0c2aeef637e0499fcd629b24f4ace"
+    },
+    "emulator/lib64/libglib2_linux-x86_64.so": {
+      "executable": false,
+      "sha256": "291317436a6944a5ca8fce7a4d4af30d7a89353620555bf40e547b0c9b70a4fd"
+    },
+    "emulator/lib64/libimage_converter.so": {
+      "executable": false,
+      "sha256": "9cd353b36c66b84707c7cb5e5c9eb9ff165d8b7c618306d03f929bc3142045a9"
+    },
+    "emulator/lib64/libprotobuf.so": {
+      "executable": false,
+      "sha256": "fa51fc86d3f28c1b94803756aa22550348f05f65ecde841915d038bc360ce551"
+    },
+    "emulator/lib64/libprotobuf.so.28.4.0": {
+      "executable": false,
+      "sha256": "fa51fc86d3f28c1b94803756aa22550348f05f65ecde841915d038bc360ce551"
+    },
+    "emulator/lib64/libshadertranslator.so": {
+      "executable": false,
+      "sha256": "a8832f3f2d8f900b77d2e894b659c71ef5093afd514543bba3b398baa450804e"
+    },
+    "emulator/lib64/libtcmalloc_minimal.so.4": {
+      "executable": false,
+      "sha256": "747aa105754329be0d771999ab4c1ae6d0201b8e9a419e3a80b694f5d9c295b1"
+    },
+    "emulator/lib64/vulkan/glslangValidator": {
+      "executable": false,
+      "sha256": "77e00bf683895f62f8d330690885f00ca308320f6caf47f050ee8ea936b59326"
+    },
+    "emulator/lib64/vulkan/layers/VkLayer_khronos_validation.json": {
+      "executable": false,
+      "sha256": "57000962461c9b1f664a4bd67298cee74daa52bb01b40b6df89bed3dda1185e3"
+    },
+    "emulator/lib64/vulkan/layers/libVkLayer_khronos_validation.so": {
+      "executable": false,
+      "sha256": "ff74c47ef0b86146015c8cbe7f55b27877d5c42c833d3ea479a209a4d67d31e5"
+    },
+    "emulator/lib64/vulkan/libLLVM.so": {
+      "executable": false,
+      "sha256": "97c44845a9d5adba4af74e8660c1f3c696b542cd65ee363a6aebd95634723373"
+    },
+    "emulator/lib64/vulkan/libedit.so.0": {
+      "executable": false,
+      "sha256": "95c14eaf8993897f41a879e746e23bf62fba677b45b872e9666cee8981179ca4"
+    },
+    "emulator/lib64/vulkan/libncurses.so.6": {
+      "executable": false,
+      "sha256": "21250b65af7611f32f2f65121e64e25eed95776435bd4d1c0ca0fe2fdbf3f0ca"
+    },
+    "emulator/lib64/vulkan/libvk_swiftshader.so": {
+      "executable": false,
+      "sha256": "9e2cebc35ffd7f0dd234c219f6b3a1150801b4675ccc26498fcdfce8c79064e7"
+    },
+    "emulator/lib64/vulkan/libvulkan.so": {
+      "executable": false,
+      "sha256": "c137499ef642212970b94f332d1b8a172f815952c2d6cbe227c6811453c5d1d1"
+    },
+    "emulator/lib64/vulkan/libvulkan.so.1": {
+      "executable": false,
+      "sha256": "27bf47e258e00653eef414882168caf0178031f1bb4ec8325f0477f15dde4994"
+    },
+    "emulator/lib64/vulkan/libvulkan_lvp.so": {
+      "executable": false,
+      "sha256": "99f212eb5d048e688d1d6d13fd60a244158f5172095baff7afe6415705fe30a1"
+    },
+    "emulator/lib64/vulkan/libxcb-aemu.so": {
+      "executable": false,
+      "sha256": "b08eb66b993c56ca42bafd13bf33d53c89da9d11e51a76a1d2305724dd7b00e3"
+    },
+    "emulator/lib64/vulkan/libxml2.so.2": {
+      "executable": false,
+      "sha256": "d599429766173dd593d033a6136191fcb410dfa9a59f9e4830063efe79cbd5b4"
+    },
+    "emulator/lib64/vulkan/lvp_icd.json": {
+      "executable": false,
+      "sha256": "671bbcb8be565b1707e25bac7335b353f20c26835c5746c65bda04fb478d71af"
+    },
+    "emulator/lib64/vulkan/vk_swiftshader_icd.json": {
+      "executable": false,
+      "sha256": "c0b871d345fda719a548c208d0265b8675151d640d80edec3c78c4d31c30bbb3"
+    },
+    "emulator/mksdcard": {
+      "executable": true,
+      "sha256": "9cf2b7e4ca4b14fad8e77a86e012f01c572a80abf105334d5d9a72c8375db32b"
+    },
+    "emulator/netsimd": {
+      "executable": true,
+      "sha256": "00a8c0de72057e2d05da41802f87470e5cf13dfbf89308ebf45a538ae4370374"
+    },
+    "emulator/qemu-img": {
+      "executable": true,
+      "sha256": "09140bb945f4c68012e3b2153449e45a65e5261c97a4f0675beafe26f287e383"
+    },
+    "emulator/qemu/linux-x86_64/qemu-system-x86_64-headless": {
+      "executable": true,
+      "sha256": "b7b911bbecea4303624eab82de262550f4d29d389f5f7411de3f586ce0f2f596"
+    },
+    "emulator/resources/Toren1BD.mtl": {
+      "executable": false,
+      "sha256": "e8ac9e5f35aa6cb2d7eacaf407a328324f925587c12e093dcb6efef775bcc438"
+    },
+    "emulator/resources/Toren1BD.obj": {
+      "executable": false,
+      "sha256": "2e1884867d1aa0c332f7e4a353de0feb3b56ce6e0234ce1994c44b6af79f492a"
+    },
+    "emulator/resources/Toren1BD.posters": {
+      "executable": false,
+      "sha256": "76df35d81794eb16636209d9d51759464a4fae51e4a9a454061ab29e4cf3039f"
+    },
+    "emulator/resources/Toren1BD_Decor.png": {
+      "executable": false,
+      "sha256": "12dd7b5496b5f839da200388cb1bb8c3103eb718a1b5cf146a54b2b9f6051376"
+    },
+    "emulator/resources/Toren1BD_Main.png": {
+      "executable": false,
+      "sha256": "3684940df1a01acd0a698550fbfc7f645c4b02597f5444d2286d39414f59a0f4"
+    },
+    "emulator/resources/default.jpg": {
+      "executable": false,
+      "sha256": "e5831817a8c8b4f82583501fdc0b48d9e8d16557ffd8e997a7074d1847c7d810"
+    },
+    "emulator/resources/default.mp4": {
+      "executable": false,
+      "sha256": "2bc1cdd0a57d16d0c995d912e310751c3b44525822c8c1fe130cca463d90debf"
+    },
+    "emulator/resources/default360.jpg": {
+      "executable": false,
+      "sha256": "c97a6afcae7043927476b4ffd7b5b032b0302c4d7f5826aa229c624f5fe5c626"
+    },
+    "emulator/resources/default360.mp4": {
+      "executable": false,
+      "sha256": "4e1b24c71799249fa3d9bb5c1d55a5979507a3694f9f7b975419a6b958bec37d"
+    },
+    "emulator/resources/poster.png": {
+      "executable": false,
+      "sha256": "2d92ce9c1674b01e6409cd0b9e5d905dee4785075abbb976e56afe97606df5e9"
+    },
+    "emulator/source.properties": {
+      "executable": false,
+      "sha256": "399a3ad857aa3ba1d2983745f82d6c438221481c220c3bba0aec577adb313a03"
+    },
+    "platform-tools/NOTICE.txt": {
+      "executable": false,
+      "sha256": "fc4dab4b68150b16d0ccc6864d965c282f88bec6689689d034dc18befbb99826"
+    },
+    "platform-tools/adb": {
+      "executable": true,
+      "sha256": "7c8042370cb04ad0f6ead179174d8cc52f119ffbcafdefe6db9a4db49b731f95"
+    },
+    "platform-tools/source.properties": {
+      "executable": false,
+      "sha256": "360a713f5700c3a1b2d5bbb8ed01c6d1ade768c3f7971df668b7234c057561a9"
+    },
+    "system-images/android-34/default/x86_64/NOTICE.txt": {
+      "executable": false,
+      "sha256": "e4ceb0fe37b7aaec79617be02bcd1a654e1cf3693933a62c60f0413f874eccf7"
+    },
+    "system-images/android-34/default/x86_64/VerifiedBootParams.textproto": {
+      "executable": false,
+      "sha256": "6e30a9dfaa997215826e8f9bedf937bba8142e17a0b228479e1c8f957d5714cd"
+    },
+    "system-images/android-34/default/x86_64/advancedFeatures.ini": {
+      "executable": false,
+      "sha256": "8a5d3f844f527a28d15d1af56ad3e2abdec57c771e81ff7a0322a03d5cf69883"
+    },
+    "system-images/android-34/default/x86_64/build.prop": {
+      "executable": false,
+      "sha256": "56ca44caa8c9bdfd6f624a4ddde2d53b71c9ac8794a1f4e340afbe27abc451fb"
+    },
+    "system-images/android-34/default/x86_64/data/local.prop": {
+      "executable": false,
+      "sha256": "49b05d093a46d35d85df01fb99133f077fcc725cc49efe1a1bedae884d24e20b"
+    },
+    "system-images/android-34/default/x86_64/data/misc/GoldfishSkinConfig": {
+      "executable": false,
+      "sha256": "763b66cad27dc57354f456bb763e27acf8859059890e6515daba90e77c906b75"
+    },
+    "system-images/android-34/default/x86_64/data/misc/apns/apns-conf.xml": {
+      "executable": false,
+      "sha256": "c35b899f2b6296aee4a9742302651cce9eb64622669d4d8fe8d276ca11060eb6"
+    },
+    "system-images/android-34/default/x86_64/data/misc/emulator/config/radioconfig.xml": {
+      "executable": false,
+      "sha256": "534a81b662ad62fc70ec0ea22715670524a05a066afc9fdac8e7c0f5a7789cd7"
+    },
+    "system-images/android-34/default/x86_64/data/misc/emulator/version.txt": {
+      "executable": false,
+      "sha256": "a5ed9f83bcf53d75473ee57c82b658f4d59793e7a00c791132b7c62e4806219b"
+    },
+    "system-images/android-34/default/x86_64/data/misc/gceconfigs/gpu.config": {
+      "executable": false,
+      "sha256": "9d658aeada68a4c7330868e9d44b76f8b8039452954fc4aea8174375adc520b4"
+    },
+    "system-images/android-34/default/x86_64/data/misc/modem_simulator/etc/modem_simulator/files/numeric_operator.xml": {
+      "executable": false,
+      "sha256": "c2557e604beea20b67642cdbb14ae7b792f804e4476b3f6cf47035690234f436"
+    },
+    "system-images/android-34/default/x86_64/data/misc/modem_simulator/iccprofile_for_carrierapitests.xml": {
+      "executable": false,
+      "sha256": "dc4b5f5344f084fc44f89250bbcf2b12e452eb98c104e4ef3ec115366eb6ce32"
+    },
+    "system-images/android-34/default/x86_64/data/misc/modem_simulator/iccprofile_for_sim0.xml": {
+      "executable": false,
+      "sha256": "a2744726a306b18d7547251026201aa5c6a9e120aa1555992eeb8b0a3b4aa6d9"
+    },
+    "system-images/android-34/default/x86_64/data/misc/pixel_fold/devicestate/device_state_configuration.xml": {
+      "executable": false,
+      "sha256": "8bebf4943ed3fc50973ac428ab8c8c0d71700af81419f44fc95a59f52f873838"
+    },
+    "system-images/android-34/default/x86_64/data/misc/pixel_fold/display_settings.xml": {
+      "executable": false,
+      "sha256": "2adca8f98a2c8ee0f780e10ca16587ac92641df5e93ab4437c3c47ad41b0041d"
+    },
+    "system-images/android-34/default/x86_64/data/misc/pixel_fold/displayconfig/display_layout_configuration.xml": {
+      "executable": false,
+      "sha256": "a64e2eca65bc2f9196215fb72a88c9035a584319f8b3da3606fff161be642be8"
+    },
+    "system-images/android-34/default/x86_64/encryptionkey.img": {
+      "executable": false,
+      "sha256": "522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3"
+    },
+    "system-images/android-34/default/x86_64/kernel-ranchu": {
+      "executable": false,
+      "sha256": "b1e5cd842220175a4c07be9a2bcf5beb7b336794b00cf9b7b53abf35557b24df"
+    },
+    "system-images/android-34/default/x86_64/ramdisk.img": {
+      "executable": false,
+      "sha256": "92ed611f439085a204170439c4be2c460dc296270d4d0764ac05ff1d66b9c9a3"
+    },
+    "system-images/android-34/default/x86_64/source.properties": {
+      "executable": false,
+      "sha256": "6190262d3fc559151f9bb28977c4e69166e60ad6f10935b03d7296fc36af5d65"
+    },
+    "system-images/android-34/default/x86_64/system.img": {
+      "executable": false,
+      "sha256": "cebcc7a69782898f6bc28372eb17ada582d5f31cf851180e39a5561917b6b998"
+    },
+    "system-images/android-34/default/x86_64/userdata.img": {
+      "executable": false,
+      "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+    },
+    "system-images/android-34/default/x86_64/vendor.img": {
+      "executable": false,
+      "sha256": "8247f58165ffe421951db001bbf93d3a202a41f1daba856717a8c80d8e9a1961"
+    }
+  },
+  "image": "system-images/android-34/default/x86_64/",
+  "schema": 1,
+  "webview": "com.android.webview"
+}

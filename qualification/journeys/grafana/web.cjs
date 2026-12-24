@@ -46,7 +46,7 @@ async function create(b){
  await editor.getByText('Self-scrape CPU',{exact:true}).first().waitFor();
  return {editor,uid,title};
 }
-async function run(){const b=await launch(origin);
+async function run(enroll){const b=await launch(origin);
 try{
  const {editor,uid,title}=await create(b);
  stage='personal Viewer';const viewer=await user(b,'reader');stage='find saved dashboard';
@@ -56,16 +56,11 @@ try{
  stage='editor confirms original';await editor.reload();await editor.getByText(title,{exact:true}).first().waitFor();
  const check=await editor.evaluate(async path=>(await(await fetch(path,{cache:'no-store'})).json()),resource);assert.equal(check.spec.title,title);assert.equal(check.metadata.resourceVersion,saved.metadata.resourceVersion);
  stage='warm return, admission and sign-outs';const controls=oidc?await oidc.finish(b,viewer,resource,title,uid):{};
+ if(enroll)enroll(uid,oidc.commissioned());
  console.log(JSON.stringify({journey:'grafana-dashboard',mode,...controls,uid,editor:'Editor',viewer:'Viewer',datasource:ds.uid,target:'prometheus:9090',overwrite:denial}));
 }finally{await b.close();}}
-async function denyOverwrite(viewer,resource,saved){
-  return viewer.evaluate(async({resource,saved})=>{
-    saved.spec.title+=' modified';
-    const r=await fetch(resource,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(saved)});
-    return r.status;
-  },{resource,saved});
-}
-module.exports={user,dashboard,origin,ds,expr,denyOverwrite};
+const {denyOverwrite}=require('./access.cjs');
+module.exports={user,dashboard,origin,ds,expr,denyOverwrite,run};
 if(require.main===module)run().catch(e=>{
   const phases=['start','personal Editor','dashboard import','personal Viewer','find saved dashboard',
     'read visible series','viewer opens saved resource','viewer overwrite','editor confirms original','warm return, admission and sign-outs'];
