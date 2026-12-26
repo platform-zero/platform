@@ -59,7 +59,7 @@ until systemctl is-active --quiet p0-appliance.service; do
         fi
         printf 'FULL-FAIL %s\n' "$failed" >&3; exit 1
     fi
-    if ((SECONDS>=end)); then printf 'FULL-FAIL startup-timeout\n' >&3; exit 1; fi
+    if [[ ${P0_LINKED_OBSERVER:-} != 1 ]] && ((SECONDS>=end)); then printf 'FULL-FAIL startup-timeout\n' >&3; exit 1; fi
     sleep 2
 done
 rm -rf -- "$probe_dir"
@@ -71,7 +71,8 @@ printf 'FULL-SITE %s\n' "$id" >&3
 next_case() {
     local id=$1 suite=$2 ack outcome
     printf 'FULL-CASE %s\n' "$id" >&3
-    IFS= read -r -t 1800 ack <&3
+    if [[ ${P0_CA_TRANSPORT:-} == local && ${P0_LINKED_OBSERVER:-} == 1 ]]; then IFS= read -r ack <&3
+    else IFS= read -r -t 1800 ack <&3; fi
     case $ack in skip) return;; run) [[ $suite != '-' ]] || return 1;; *) return 1;; esac
     # A separate process retains errexit (calling a shell function from an
     # `if` would suppress its assertions). Do not forward its stdout/stderr.
@@ -123,11 +124,14 @@ next_case() {
     if [[ $suite == sogo-sso && $outcome == ok ]]; then
         # The browser must finish successfully before one read-only IMAPS
         # observation. No address, message or credential comes from the host.
-        IFS= read -r -t 640 ack <&3
+        if [[ ${P0_CA_TRANSPORT:-} == local && ${P0_LINKED_OBSERVER:-} == 1 ]]; then IFS= read -r ack <&3
+        else IFS= read -r -t 640 ack <&3; fi
         case $ack in
             done)
                 gzip -dc <"$CREDENTIALS_DIRECTORY/p0-sogo-drafts" >"${d:?missing case directory}/draft_inventory.py" || exit 1
-                timeout 40 python3 -IB "$d/draft_inventory.py" </dev/null >&3 2>/dev/null || outcome=failed ;;
+                local -a bound=(timeout 40)
+                if [[ ${P0_CA_TRANSPORT:-} == local && ${P0_LINKED_OBSERVER:-} == 1 ]]; then bound=(); fi
+                "${bound[@]}" python3 -IB "$d/draft_inventory.py" </dev/null >&3 2>/dev/null || outcome=failed ;;
             skip) : ;;
             *) return 1 ;;
         esac

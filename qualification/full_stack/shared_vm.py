@@ -187,13 +187,15 @@ class Session:
 
     def line(self, until, *, boot=False):
         while b'\n' not in self.pending:
-            remaining = until-time.monotonic()
-            if remaining <= 0:
+            # Only Local can delegate to the linked appliance guard. None
+            # must reach select as None, never as an overflowing infinity.
+            remaining = None if until is None else until-time.monotonic()
+            if remaining is not None and remaining <= 0:
                 self.usable=False
                 raise RuntimeError('private observer timeout')
             if boot and self.timeline is not None: self.timeline.waiting()
             try:
-                if not select.select([self.sock],[],[],min(remaining,5) if boot else remaining)[0]:
+                if not select.select([self.sock],[],[],min(remaining,5) if boot and remaining is not None else remaining)[0]:
                     continue
                 data = self.sock.recv(8192)
             except (OSError, ValueError):

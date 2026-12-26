@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const path=require('node:path'),assert=require('node:assert/strict');
 const {chromium}=require('playwright-core');
 const {networkArgs,host,origin,chat}=require('../../journey_core/browser.cjs');
@@ -28,7 +30,7 @@ async function caller(browser,mark=()=>{}){
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function launch(actor){
   const network=networkArgs(['auth','keycloak-auth','matrix','matrix-auth','chat','matrix-rtc'].map(host));
-  return chromium.launch({executablePath:'/usr/bin/chromium',chromiumSandbox:true,args:[...network,'--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--use-file-for-fake-video-capture='+path.join(process.env.PW_SITE,actor+'.y4m'),'--use-file-for-fake-audio-capture='+path.join(process.env.PW_SITE,actor+'.wav')]});}
+  return chromium.launch({timeout:supervision.limit(30000),executablePath:'/usr/bin/chromium',chromiumSandbox:true,args:[...network,'--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required','--use-file-for-fake-video-capture='+path.join(process.env.PW_SITE,actor+'.y4m'),'--use-file-for-fake-audio-capture='+path.join(process.env.PW_SITE,actor+'.wav')]});}
 async function observe(p){await p.context().addInitScript(()=>{const peers=[];Object.defineProperty(window,'rtcEvidence',{value:peers});window.RTCPeerConnection=new Proxy(window.RTCPeerConnection,{construct(target,args,newTarget){const pc=Reflect.construct(target,args,newTarget);peers.push(pc);return pc;}})});}
 const widget=p=>p.frames().find(f=>{const url=f.url();if(!url)return false;const u=new URL(url);return u.origin===chat&&u.pathname.startsWith('/widgets/element-call/')});
 const btn=(f,n)=>f.getByRole('button',{name:n,exact:true});
@@ -50,7 +52,7 @@ async function chooseElementCall(p,trigger,mark){
   mark('caller-choice');
   await choice.click();
 }
-async function join(p,onAdmission=()=>{},{callee=false,mark=()=>{}}={}){const end=performance.now()+50000;let opened=false,requested=false;
+async function join(p,onAdmission=()=>{},{callee=false,mark=()=>{}}={}){const end=supervision.until(performance.now(),50000);let opened=false,requested=false;
   const loads=new Set(),errors=new Set();
   const classify=(url)=>{const u=new URL(url);
     if(u.origin===chat&&u.pathname.startsWith('/widgets/element-call/'))
@@ -174,18 +176,19 @@ async function main(){
   mark('room-accept');await accept(b,roomName,room);
   mark('room-denial');const denial=await denied(v,room,[]);
   mark('observe');await observe(a);await observe(b);
-  mark('caller-lobby');await join(a,()=>mark('caller-admission'),{mark});
-  mark('callee-lobby');await join(b,()=>mark('callee-admission'),{callee:true,mark});
-  mark('bidirectional-media');const received=await Promise.all([media(a,'alice'),media(b,'bob')]);console.log('decoded at both peers',JSON.stringify(received));
+  const op=require('../../journey_core/progress.cjs').journey('livekit.peer-call');
+  mark('caller-lobby');await op('caller',()=>join(a,()=>mark('caller-admission'),{mark}));
+  mark('callee-lobby');await op('callee',()=>join(b,()=>mark('callee-admission'),{callee:true,mark}));
+  mark('bidirectional-media');const received=await op('media',()=>Promise.all([media(a,'alice'),media(b,'bob')]));console.log('decoded at both peers',JSON.stringify(received));
   mark('checkpoint');await require('../../journey_core/review.cjs')(a,chat);
-  mark('sfu-denial');const sfuDenial=await callDenial(v,room);
+  mark('sfu-denial');const sfuDenial=await op('denial',()=>callDenial(v,room));
   mark('remote-mute');const fa=widget(a),muted=silence(received[1]);
-  await fa.getByRole('switch',{name:'Mute microphone',exact:true}).click();
+  await op('mute',()=>fa.getByRole('switch',{name:'Mute microphone',exact:true}).click());
   await until(10000,async()=>muted(await measure(b)));
-  mark('remote-unmute');await fa.getByRole('switch',{name:'Unmute microphone',exact:true}).click();await media(b,'bob');
+  mark('remote-unmute');await op('unmute',()=>fa.getByRole('switch',{name:'Unmute microphone',exact:true}).click());await media(b,'bob');
   mark('remote-leave');const left=await watchLeave(b,room,'member-b');
   await fa.getByRole('button',{name:/end call|hang up|leave call/i}).first().click();
-  await until(18000,left);
+  await op('left',()=>until(18000,left));op.finish();
   console.log(JSON.stringify({journey:'livekit-web',received,roomDenial:denial,sfuDenial,remoteMute:true,remoteLeave:true}));
   if(process.env.PW_CA_RETURN_CALL){
     assert.equal(process.env.PW_CA_RETURN_CALL,'livekit.peer-call');

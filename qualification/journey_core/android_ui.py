@@ -10,6 +10,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import progress
 from signed_android import BROWSER, LAUNCHER, PERMISSIONS
 
 
@@ -90,7 +91,7 @@ def hide_keyboard(d):
         return d.shell('sh','-c',command).strip() == b'shown'
     if shown():
         d.shell('input','keyevent',4)
-        end=time.monotonic()+6
+        end=progress.horizon(6)
         while shown():
             if time.monotonic()>=end:raise RuntimeError('Android keyboard still visible')
             time.sleep(.2)
@@ -156,7 +157,7 @@ def initialize_chrome(d, *, mark=lambda _:None):
             raise RuntimeError('Chromium activity refused')
     start()
     dismissed=set()
-    end=time.monotonic()+65
+    end=progress.horizon(65)
     accepted=False
     prefix=BROWSER+':id/'
     try:
@@ -217,7 +218,7 @@ def initialize_chrome(d, *, mark=lambda _:None):
 
 def wait_chrome(d, authorities, *, strict=False, source=None, select_server=None):
     """Wait for the selected Chromium tab. The tab driver verifies origin and TLS."""
-    end=time.monotonic()+65
+    end=progress.horizon(65)
     attempted=set()
     stage='chrome-no-tree'
     while time.monotonic()<end:
@@ -282,12 +283,30 @@ def wait_chrome(d, authorities, *, strict=False, source=None, select_server=None
     raise ChromeRefusal(stage,'stock Chrome did not show the application tab')
 
 
+TREE_PATH='/data/local/tmp/sea-ui.xml'
+TREE_DUMP=f'rm -f {TREE_PATH} && uiautomator dump {TREE_PATH}'
+TREE_TRANSITIONS=(b'ERROR: null root node returned by UiTestAutomationBridge.',
+                  b'ERROR: could not get idle state.')
+
+
+class PendingTree(RuntimeError):pass
+
+
 class Device:
     def __init__(self, prefix=()):
         self.adb = [*prefix, str(Path(os.environ['ANDROID_HOME'])/'platform-tools/adb'), '-s', 'emulator-5554']
 
     def cmd(self, *args, data=None, timeout=30):
-        p = sp.run([*self.adb, *args], input=data, stdout=sp.PIPE, stderr=sp.PIPE, timeout=timeout)
+        classes=('shell','exec-out','install','emu','forward','get-state')
+        operation=classes.index(args[0])+1 if args and args[0] in classes else 0
+        progress.diagnostic(20,operation)
+        p = sp.run([*self.adb, *args], input=data, stdout=sp.PIPE, stderr=sp.PIPE, timeout=progress.bound(timeout))
+        progress.diagnostic(21,operation,int(bool(p.returncode)))
+        if args==('shell',TREE_DUMP) and p.returncode in (0,1):
+            lines=(p.stdout+b'\n'+p.stderr).strip()
+            if lines in TREE_TRANSITIONS:
+                progress.diagnostic(24,3+TREE_TRANSITIONS.index(lines))
+                raise PendingTree('accessibility transition')
         if p.returncode:
             # Never repeat the full command or raw device logs (both may contain private data).
             reason=next((s for s in ('No such file or directory','Permission denied','device offline','Read-only file system','No space left on device') if s.encode() in p.stderr+p.stdout),'device command refused')
@@ -299,12 +318,12 @@ class Device:
 
     def nodes(self):
         # During activity transitions Android may return exit 0 but no hierarchy. Never reuse a stale tree.
-        for _ in range(5):
+        for _ in (iter(int,1) if progress.supervised() else range(5)):
             try:
                 # A failed dump must not leave an older actor's controls
                 # available to the next read, even if Android exits zero.
-                path='/data/local/tmp/sea-ui.xml'
-                status = self.cmd('shell',f'rm -f {path} && uiautomator dump {path}')
+                path=TREE_PATH
+                status = self.cmd('shell',TREE_DUMP)
                 if b'dumped to' in status:
                     raw = self.cmd('exec-out',f'cat {path} && rm -f {path}')
                     tree = ET.fromstring(raw)
@@ -312,8 +331,15 @@ class Device:
                     for parent in tree.iter('node'):
                         if parent.get('enabled') == 'false':
                             for child in parent: child.set('enabled','false')
-                    return list(tree.iter('node'))
-            except (RuntimeError, ET.ParseError): pass
+                    nodes=list(tree.iter('node'))
+                    progress.diagnostic(22,len(nodes),sum(n.get('enabled')=='true' for n in nodes))
+                    progress.diagnostic(23,sum(n.get('clickable')=='true' for n in nodes),sum(n.get('focused')=='true' for n in nodes))
+                    return nodes
+            except PendingTree:pass  # fresh snapshot only; never replay an input
+            except ET.ParseError:progress.diagnostic(24,1)
+            except RuntimeError:
+                progress.diagnostic(24,2)
+                if progress.supervised():raise
             time.sleep(.4)
         raise RuntimeError('Android accessibility tree unavailable')
 
@@ -337,7 +363,7 @@ class Device:
             return
 
     def find(self, key, timeout=16, *, package=None, actionable=False):
-        deadline = time.monotonic()+timeout
+        deadline = progress.horizon(timeout)
         while True:
             hits=matches(self.nodes(),package,key)
             if time.monotonic() >= deadline:

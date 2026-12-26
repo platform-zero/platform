@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('./progress.cjs');
+
 const assert=require('node:assert/strict');
 const routes=require('./routes.cjs');
 // Keep using the single, pinned scoped Playwright installation.
@@ -17,7 +19,10 @@ function networkArgs(hosts,env=process.env){
   return [...args,'--host-resolver-rules='+resolverRules(hosts,Number(env.PW_WEB_PORT)).join(',')];
 }
 function launchHosts(hosts){
-  return chromium.launch({executablePath:'/usr/bin/chromium',chromiumSandbox:true,args:networkArgs(hosts)});
+  return chromium.launch({timeout:supervision.limit(30000),executablePath:'/usr/bin/chromium',chromiumSandbox:true,args:networkArgs(hosts)}).then(browser=>{
+    if(browser.isConnected())supervision.verified('launched');
+    return browser;
+  });
 }
 function launch(origin=routes.files,office=false){return launchHosts(routes.hostsFor(origin,office));}
 function launchDoneTickStock(host){
@@ -27,10 +32,10 @@ function launchDoneTickStock(host){
 // Retry the private forwarded transport only, never an authentication step.
 async function connectPhoneTab(port){
   assert(Number.isInteger(port)&&port>0&&port<65536);
-  const end=performance.now()+25000;
+  const end=supervision.until(performance.now(),25000);
   while(performance.now()<end){
     try{return await chromium.connectOverCDP('http://127.0.0.1:'+port,
-      {timeout:Math.min(4000,Math.max(1,end-performance.now()))});}
+      {timeout:supervision.limit(Math.min(4000,Math.max(1,end-performance.now())))});}
     catch{await new Promise(resolve=>setTimeout(resolve,350));}
   }
   throw Error('private Custom Tab transport not ready');

@@ -8,6 +8,7 @@ import time
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent/'element'))
 from android import accept_invitation, commission_phone, device, home, inviter, labels, PKG, stage
+import progress
 from android_ui import control_bounds, deny_permission, node_bounds, tap_node
 from signed_android import PERMISSIONS
 from phone_media import buses, stop
@@ -117,7 +118,7 @@ def end_control(tree):
 
 
 def connected(d,mark,*,hangup=False):
-    end=time.monotonic()+(16 if hangup else 45);previous=None;issue='call-no-tree'
+    end=progress.horizon(16 if hangup else 45);previous=None;issue='call-no-tree'
     while time.monotonic()<end:
         try:tree=d.nodes()
         except RuntimeError as err:
@@ -138,7 +139,7 @@ def connected(d,mark,*,hangup=False):
 def answer(d,room,caller,*,mark=lambda _:None):
     # A tap on the room banner, each permission and the lobby admission
     # are distinct actions. A stale permission dialog is not another grant.
-    end=time.monotonic()+55
+    end=progress.horizon(55)
     while time.monotonic()<end:
         try:tree=d.nodes()
         except RuntimeError as e:
@@ -154,7 +155,7 @@ def answer(d,room,caller,*,mark=lambda _:None):
         time.sleep(.3)
     else:raise RuntimeError('missing room call banner')
     mark('call-permissions')
-    handled=set(); permissions=set(); end=time.monotonic()+75
+    handled=set(); permissions=set(); end=progress.horizon(75)
     issue='call-no-tree';joined=False;pending=None
     while time.monotonic()<end:
         previous,pending=pending,None
@@ -203,7 +204,9 @@ def run(env,scratch,apk,*,mark=lambda _:None):
     mark('emulator-media-start')
     with buses(Path(env['PW_SITE'])) as (sound,connect_audio), device(env,scratch,apk,'livekit',sound,mark=mark) as d:
         mark('phone-signin')
-        home(d,env,direct=direct,device_key=key,mark=lambda step:mark(signin_stage(step)))
+        steps=progress.Journey('livekit.phone-call')
+        steps.once('login',home,d,env,direct=direct,device_key=key,mark=lambda step:mark(signin_stage(step)))
+        progress.verified('phone','server')
         del key
         mark('room-invite')
         p=sp.Popen(['node',HERE/'phone-web.cjs'],env=env,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0)
@@ -213,13 +216,14 @@ def run(env,scratch,apk,*,mark=lambda _:None):
             mark('phone-invitation')
             if inv.get('denial')!=403:raise RuntimeError('missing nonmember room denial')
             mark('phone-accept')
-            accept_invitation(d,inv['name'],alice)
+            steps.once('accept',accept_invitation,d,inv['name'],alice)
+            progress.verified('phone','paired')
             mark('peer-lobby');signal('joined')
             if stage(p,'lobby',70)['room']!=inv['room']:raise RuntimeError('wrong lobby room')
             mark('peer-admission')
             if stage(p,'calling',25)['room']!=inv['room']:raise RuntimeError('wrong call room')
             mark('call-lobby')
-            answer(d,inv['name'],alice,mark=mark)
+            steps.once('answer',answer,d,inv['name'],alice,mark=mark)
             mark('bidirectional-media')
             # Set the ongoing call's playback volume with normal volume keys, not a
             # gain multiplier on captured samples. Only this disposable AVD hears it.
@@ -227,20 +231,22 @@ def run(env,scratch,apk,*,mark=lambda _:None):
             with connect_audio() as sample:
                 signal('answered'); received=stage(p,'decoded',70)['received']
                 print('Browser decoded phone:',json.dumps(received),flush=True)
-                end=time.monotonic()+35; good=0; measurements=[]
+                end=progress.horizon(35); good=0; measurements=[]
                 while time.monotonic()<end:
                     red=red_fraction(d);rms,power=sample()
                     measurements.append((round(red,3),round(rms,5),round(power,3)))
                     if red>.16 and rms>.002 and power>.25:good+=1
                     else: good=0
-                    if good>=2:break
+                    if good>=2:
+                        progress.verified('phone','content')
+                        break
                 else:
                     print('Phone readback (red fraction, RMS, 440 Hz power):',measurements[-5:],flush=True)
                     raise RuntimeError('no red image and 440 Hz speaker output at Element X')
             if env.get('PW_REVIEW_KIND')=='android':
                 # The volume panel can cover the local preview without taking
                 # focus. Observe its dismissal; don't tap it or retry a capture.
-                deadline=time.monotonic()+6
+                deadline=progress.horizon(6)
                 try:
                     while time.monotonic()<deadline:
                         visible=d.shell('sh','-c','dumpsys window visible | grep -i VolumeDialog || :')
@@ -254,7 +260,9 @@ def run(env,scratch,apk,*,mark=lambda _:None):
             connected(d,mark,hangup=True);signal('hung-up')
             if stage(p,'ended',45)['room']!=inv['room']: raise RuntimeError('wrong ended call')
             p.stdin.close();d.find('Add attachment',timeout=30,package=PKG)
-            if p.wait(timeout=20):raise RuntimeError('browser peer failed to exit cleanly')
+            with steps.step('peer-exit'):
+                if p.wait(timeout=progress.bound(20)):raise RuntimeError('browser peer failed to exit cleanly')
+            steps.finish()
             mark('client-close')
             if 'PW_CA_RETURN_PHONE' in env:
                 from android import retire

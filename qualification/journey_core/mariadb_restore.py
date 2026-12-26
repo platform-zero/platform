@@ -38,12 +38,17 @@ def fingerprint(plan,report,phase,*,integrated=False):
             (not integrated and not any(r['id']=='onlyoffice.coedit' and r.get('auth')=='direct' for r in rows)) or
             any(report['checks'].get('availability.p0v3-vm-'+unit)!='passed' for unit in ('mariadb','seafile-backend'))):
         raise PermissionError('wrong Office deployment')
+    import provider_guard as guard
     source = ledger_source()
-    for action in (('ca-seed','ca-verify') if phase=='initial' else ('ca-verify',)):
-        result = sp.run(['podman','exec','-i','p0v3-vm-seafile-backend','python3','-IB','-',action],
-                        input=source,capture_output=True,timeout=120,check=True)
-        if result.stdout!=(PIN+'\n').encode():
-            raise RuntimeError('unexpected ledger witness')
+    op=guard.procedure(1,phase)
+    for action in op.names:
+        with op.step(action):
+            result = sp.run(['podman','exec','-i','p0v3-vm-seafile-backend','python3','-IB','-',action],
+                            input=source,capture_output=True,timeout=guard.bound(120),check=True)
+            if result.stdout!=(PIN+'\n').encode():
+                raise RuntimeError('unexpected ledger witness')
+        if integrated:guard.publish(1,1 if action=='ca-seed' or phase=='returning' else 2)
+    op.finish()
     return PIN
 
 
@@ -73,8 +78,13 @@ def database_cut(phase):
                 output.write(body);output.flush();os.fsync(output.fileno())
             os.sync()
         elif intent.is_symlink() or intent.read_text()!=body:raise PermissionError('missing original database cut')
-        return {pg.PROVIDER:pg.fingerprint(plan,report),PROVIDER:fingerprint(plan,report,phase,integrated=True),
-                search.PROVIDER:search.fingerprint(plan,report,phase)}
+        import provider_guard as guard
+        pins={pg.PROVIDER:pg.fingerprint(plan,report)}
+        guard.publish(0,1)
+        pins[PROVIDER]=fingerprint(plan,report,phase,integrated=True)
+        pins[search.PROVIDER]=search.fingerprint(plan,report,phase)
+        guard.publish(2,1)
+        return pins
 
 
 def controlled(phase,provider,observe):

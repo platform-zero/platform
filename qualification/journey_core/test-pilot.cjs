@@ -3,7 +3,131 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {plan,disposablePlans}=require('./profiles.cjs');
 const {admit,appState,bindRead,readPass}=require('./read-pass.cjs');
 const {readTask}=require('../journeys/donetick/readback.cjs');
+
+test('Matrix native subprocess delegates only on the attached lane',async()=>{
+  const source=require('node:fs').readFileSync(require.resolve('../../workplace/tests/native.cjs'),'utf8');
+  for(const [service,fd,attached,witness,expected] of [
+    ['matrix','6',true,false,0],['matrix','6',false,false,200000],['matrix',undefined,true,false,200000],
+    ['matrix','6',true,true,200000],['jupyterhub','6',true,false,200000],['forgejo','6',true,false,45000]]){
+    const mod={},calls=[],stop=Error('spawn captured');
+    const load=id=>{
+      if(id==='node:child_process')return {spawn:(_cmd,_args,options)=>{calls.push(options.timeout);throw stop;}};
+      if(id.endsWith('/browser.cjs'))return {};
+      if(id.endsWith('/progress.cjs'))return {limit:n=>attached?0:n};
+      return require(id);
+    };
+    require('node:vm').compileFunction(source,['module','require','process','__dirname'])(mod,load,
+      {env:{PW_JOURNEY_SITE:'scoped-arpa',P0_NATIVE_LANE_FD:fd}},__dirname);
+    await assert.rejects(mod.exports(service,{witness})({},'read'),err=>err===stop);
+    assert.deepEqual(calls,[expected]);
+  }
+});
+
+test('a live step gate can hold a read after a write without rerunning the write',async()=>{
+  const {journey,withStepGate}=require('./progress.cjs');
+  let writes=0,reads=0,release,entered;
+  const waiting=new Promise(resolve=>{entered=resolve;});
+  const done=withStepGate((n,mode,name)=>{
+    if(name!=='receipt')return true;
+    assert.equal(n,2);assert.equal(mode,'read');entered();return new Promise(resolve=>{release=resolve;});
+  },async()=>{
+    const op=journey('kopia.verify-repository',()=>{});
+    await op('verify',()=>++writes);
+    await op.read('receipt',()=>++reads,n=>n<3,async()=>{});
+    await op('denial',()=>true);await op('logout',()=>true);op.finish();
+  });
+  await waiting;assert.equal(writes,1);assert.equal(reads,0);release(true);await done;
+  assert.equal(writes,1);assert.equal(reads,3);
+  const blocked=journey('kopia.verify-repository',()=>{});
+  await assert.rejects(withStepGate(()=>false,()=>blocked('verify',()=>++writes)));
+  await assert.rejects(blocked('verify',()=>++writes));assert.equal(writes,1);
+});
+
+test('all named journeys reject duplicate, reordered, concurrent and uncertain actions',async()=>{
+  const {journey}=require('./progress.cjs'),plans=require('./journey-steps.json');
+  assert.equal(Object.keys(plans).length,32);
+  for(const [id,names] of Object.entries(plans)){
+    assert.equal(new Set(names).size,names.length);
+    const events=[],op=journey(id,(...row)=>events.push(row));
+    assert.throws(()=>op.finish());let writes=0;
+    const run=async(step,name,fn)=>name.startsWith('?')?step.read(name.slice(1),fn,v=>v===null,async()=>{}):step(name,fn);
+    await assert.rejects(run(op,names.at(-1),()=>{writes++;}));
+    for(const [index,name] of names.entries()){
+      let calls=0;
+      const pending=run(op,name,async()=>{
+        calls++;
+        if(name.startsWith('?')&&calls<=721)return null;
+        return index;
+      });
+      await assert.rejects(run(op,name,()=>{writes++;}));
+      assert.equal(await pending,index);
+      assert.equal(calls,name.startsWith('?')?722:1);
+      await assert.rejects(run(op,name,()=>{writes++;}));
+      const records=events.filter(r=>r[1]===index+1);
+      assert.deepEqual(records.map(r=>r[2]),[0,...Array(calls-1).fill(1),2]);
+      const fail=journey(id,()=>{});
+      for(const prior of names.slice(0,index))await run(fail,prior,()=>true);
+      await assert.rejects(run(fail,name,()=>{throw Error('lost acknowledgement');}));
+      await assert.rejects(run(fail,name,()=>{writes++;}));assert.throws(()=>fail.finish());
+    }
+    op.finish();assert.equal(writes,0);
+  }
+});
+
+test('Companion issuer and confirmation never hand an infinite horizon to Playwright',async()=>{
+  const file=require.resolve('../journeys/homeassistant/paired-sso.cjs');
+  const source=require('node:fs').readFileSync(file,'utf8');
+  const body=source.slice(source.indexOf('async function approve('),source.indexOf('async function main('));
+  for(const active of [true,false]){
+    const home='https://house.invalid',issuer='https://identity.invalid',devicePath='/auth/oidc/device',confirmPath=devicePath+'/confirm';
+    let url,logins=0,confirmations=0;
+    const limits=[];
+    const page={url:()=>url,goto:async v=>{url=v;},setDefaultTimeout:n=>limits.push(n),
+      locator:name=>({fill:async()=>{},innerText:async()=>name==='#device-confirm-code'?'123456':'Android',
+        click:async opts=>{if(name==='#device-code-continue')url=issuer;
+          else{assert.equal(name,'#device-confirm-button');confirmations++;limits.push(opts.timeout);}}}),
+      waitForResponse:async()=>({status:()=>200})};
+    const approve=require('node:vm').compileFunction(`return (${body})`,[],{contextExtensions:[{assert,home,issuer,devicePath,confirmPath,
+      context:async()=>({newPage:async()=>page,close:async()=>{}}),performance:{now:()=>0},setTimeout:f=>f(),
+      principal:()=>({user:'reader'}),roles:{reader:'reader'},states:{},phoneReturn:false,mark:()=>{},URL,
+      issuerStep:async()=>{logins++;url=home+confirmPath;},observe:()=>()=>({s256:true,callbackStatus:302,passwordPosts:1,nativePassword:false}),
+      supervision:{limit:x=>active?0:x,until:(now,ms)=>active?Infinity:now+ms}}]})();
+    const events=[];const steps=require('./progress.cjs').procedure(Array(4).fill('once'),(...args)=>events.push(args));
+    await steps.once(1,async()=>{});
+    await approve({},'123456',steps);steps.finish();
+    assert.deepEqual(events,[1,2,3,4].flatMap(n=>[[12,n,0],[12,n,2]]));
+    await assert.rejects(approve({},'123456',steps),/invalid step transition/);
+    assert.equal(logins,1);assert.equal(confirmations,1);
+    assert.deepEqual(limits,active?[0,0,0,0]:[16000,90000,16000,90000]);
+  }
+});
 const {readWindow,expression}=require('../journeys/prometheus/readback.cjs');
+
+test('Jellyfin handoff never repeats approval or resumes a different phone playback',async()=>{
+  const entry=require.resolve('../journeys/jellyfin/paired-sso.cjs');
+  const source=require('node:fs').readFileSync(entry,'utf8');
+  const body=source.slice(source.indexOf('async function run('),source.indexOf('run().catch('));
+  const {namedProcedure}=require('./progress.cjs');
+  for(const fault of ['none','uncertain','phone-eof','bad-stop','wrong-member','stale','wrong-item','denial']){
+    const trace=[],messages=[];let approvals=0,resets=0,closed=0;
+    const page={waitForTimeout:async n=>assert.equal(n,1800)};
+    const fake={stdin:{destroy(){}},exitCode:0};
+    const fixtures={a:assert,process:fake,origin:'https://example.invalid',paired:true,
+      createInterface:()=>({async *[Symbol.asyncIterator](){yield 'pair 123456';if(fault==='phone-eof')return;yield fault==='bad-stop'?'stopped:300':'stopped:150';},close(){}}),
+      console:{log:s=>messages.push(s),error(){}},namedProcedure:id=>namedProcedure(id,(...event)=>trace.push(event)),
+      launch:async()=>({close:async()=>{closed++;}}),context:async()=>({close:async()=>{}}),setup:async()=>({reader:7}),
+      approve:async()=>{approvals++;if(fault==='uncertain')throw Error();return {s256:true};},
+      enter:async()=>({p:page,id:fault==='wrong-member'?8:7}),catalog:async()=>({position:(fault==='stale'?90:150)*1e7,asset:{item:'ab'}}),
+      clip:async()=>({}),sample:async()=>({t:150,rgb:1}),phoneResume(){},observeItem:()=>()=>fault==='wrong-item'?'cd':'ab',
+      reset:async()=>{resets++;},deny:async()=>404,excluded:async()=>{if(fault==='denial')throw Error();}};
+    const run=require('node:vm').compileFunction(`return (${body})`,[],{contextExtensions:[fixtures]})();
+    await run();assert.equal(approvals,1);assert.equal(resets,Number(['none','denial'].includes(fault)));
+    assert.equal(fake.exitCode===0,fault==='none');assert.equal(messages.length,fault==='none'?3:fault==='uncertain'?1:2);
+    assert.equal(closed,1);
+    const end={none:6,uncertain:2,'phone-eof':3,'bad-stop':3,'wrong-member':4,stale:4,'wrong-item':5,denial:6}[fault];
+    assert.deepEqual(trace,Array.from({length:end},(_,i)=>[[12,i+1,0],[12,i+1,i+1===end&&fault!=='none'?3:2]]).flat());
+  }
+});
 
 test('plan rejects unsupported routes and live effects before client construction',async()=>{
   assert.throws(()=>plan('small-direct','prometheus.read-window'),/unsupported entry/);

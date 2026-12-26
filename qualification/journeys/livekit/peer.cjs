@@ -6,7 +6,7 @@ const {setTimeout:pause}=require('node:timers/promises');
 const {mxid}=require('../element/client.cjs');
 
 async function until(ms,read){
-  const end=performance.now()+ms;
+  const end=require('../../journey_core/progress.cjs').until(performance.now(),ms);
   while(performance.now()<end){
     if(await read()&&performance.now()<end)return;
     await pause(400);

@@ -14,8 +14,27 @@ for unit in p0-ca.timer p0-ca.service; do
 done
 echo "P0_COORD reserved $3 edge"
 end=$((SECONDS+4800))
+declare -A activated=()
+last_import=0
 until systemctl is-active --quiet p0-domain-link.service; do
-    (( SECONDS < end ))
+    if [[ ${P0_ACTIVITY_FD:-} == 1 ]]; then
+        if [[ -f /run/p0-import-count ]]; then
+            imported=$(</run/p0-import-count)
+            [[ $imported =~ ^[1-9][0-9]{0,2}$ ]]
+            if (( imported > last_import )); then
+                last_import=$imported
+                echo "P0_ACTIVITY imported $imported"
+            fi
+        fi
+        for unit in p0-site-prepare p0v3-vm-{postgres,keycloak,caddy}; do
+            if [[ ! ${activated[$unit]+yes} ]] && systemctl is-active --quiet "$unit.service"; then
+                activated[$unit]=1
+                echo "P0_ACTIVITY active $unit.service"
+            fi
+        done
+    else
+        (( SECONDS < end ))
+    fi
     failed=$(systemctl list-units --state=failed --no-legend --plain --no-pager 'p0*.service')
     if [[ -n $failed ]]; then
         case ${failed%% *} in
@@ -52,11 +71,22 @@ assert len(json.loads(Path('/usr/share/p0/assurance.json').read_bytes())['functi
 PY
 echo "P0_COORD start $3 edge"
 end=$((SECONDS+180))
+# DOMAIN1 and LOADED advance the host's provisioning clock independently.
+# A fixed local clock from start would expire even after a late valid LOADED.
+if [[ ${P0_ACTIVITY_FD:-} == 1 ]]; then
+    python3 -IB - <<'PY'
+import sys
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import provider_guard
+if provider_guard.bound(180) is not None:raise RuntimeError('missing edge guard')
+PY
+    end=0
+fi
 until systemctl is-active --quiet p0-domain-edge.service && python3 -IB - <<'PY'
 import socket
 with socket.create_connection(('10.0.2.15',8443),timeout=2):pass
 PY
-do (( SECONDS < end )); sleep 2; done
+do (( end == 0 || SECONDS < end )); sleep 2; done
 systemctl start p0-ca.service
 python3 -IB - <<'PY'
 from pathlib import Path

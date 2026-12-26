@@ -48,7 +48,12 @@ def livekit_web(env, mark):
     # cannot supply a stage, and a lost call receipt never triggers another run.
     mark('launch')
     try:
-        sp.run(['node',JOURNEYS/'livekit/web.cjs'],env=env,check=True,timeout=440)
+        # Only the restricted client has the independent progress supervisor.
+        timeout=440
+        if os.environ.get('P0_CA_SUPERVISED')=='1':
+            from progress import bound
+            timeout=bound(timeout)
+        sp.run(['node',JOURNEYS/'livekit/web.cjs'],env=env,check=True,timeout=timeout)
     except (sp.CalledProcessError, sp.TimeoutExpired):
         mark(timed_out_step(env, ('livekit','web')))
         raise

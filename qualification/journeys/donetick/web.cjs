@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
 const {launch, launchDoneTickStock, credential} = require('../../journey_core/browser.cjs');
@@ -9,6 +11,28 @@ const {origin}=require('../../journey_core/routes.cjs');
 const {fixture}=require('../../journey_core/fixtures.cjs');
 const {readTask,nextAssignment,verifyAssignment,completionDigest}=require('./readback.cjs');
 // The object must appear absent. A gateway or role-level 403 is not this witness.
+// The optional timezone prompt can vanish while Playwright checks actionability.
+// Cancel only that click, and only on observed disappearance; never re-click.
+async function dismissPrompt(later,timeout){
+  if(!await later.isVisible())return false;
+  const action=new AbortController(), observation=new AbortController();
+  const hidden=Symbol('hidden'), done=Symbol('done');
+  const watch=later.waitFor({state:'hidden',timeout,signal:observation.signal}).then(
+    ()=>action.abort(hidden),error=>{if(error.cause!==done)action.abort(error);});
+  try {await later.click({timeout,signal:action.signal});}
+  catch(error){
+    if(error.name!=='AbortError'||error.cause!==hidden)throw error;
+    if(await later.isVisible())throw error;
+  } finally {observation.abort(done);await watch;}
+  return true;
+}
+function pendingCompletion(before,row){
+  assert.equal(row.id,before.id);assert.equal(row.name,before.name);
+  assert.equal(row.assignedTo,before.assignedTo);assert.equal(row.frequencyType,'daily');
+  const expected=nextAssignment(before);
+  if(row.nextDueDate===before.nextDueDate)return true;
+  verifyAssignment(row,expected);return false;
+}
 function visitorStatus(response){
   const status=response.status();
   assert.equal(status,404);
@@ -69,9 +93,9 @@ async function setupCircle(owner,reader){
   const join=btn(reader,/send join request/i);
   try {
     const later=timezoneLater(reader);
-    await join.or(later).first().waitFor({timeout:25000});
+    await join.or(later).first().waitFor({timeout:supervision.limit(25000)});
     await dismissTimezone(reader);
-    await join.waitFor({timeout:25000});
+    await join.waitFor({timeout:supervision.limit(25000)});
   } catch(e) {
     const u=new URL(reader.url());
     console.error('DoneTick invite controls',JSON.stringify({joinRoute:u.origin===site&&u.pathname==='/circle/join',
@@ -104,10 +128,7 @@ async function setupCircle(owner,reader){
 }
 function timezoneLater(p){return btn(p.getByRole('dialog').filter({hasText:/A new timezone\?|Let[’']s get your time right/}),'Not now');}
 async function dismissTimezone(p){
-  const later=timezoneLater(p);if(!await later.isVisible())return false;
-  try {await later.click({timeout:5000});}
-  catch(e){if(e.name!=='TimeoutError'||await later.isVisible())throw e;}
-  return true;
+  return dismissPrompt(timezoneLater(p),supervision.limit(5000));
 }
 async function next(p){
   const b=btn(p,/^next$/i);await dismissTimezone(p);
@@ -210,14 +231,24 @@ async function assign(owner,reader,title='Water basil '+randomBytes(5).toString(
   return {id,title,date};
 }
 const detail=(page,task)=>readTask(page,site,task);
-async function assignment(b,createDaily=null){
-  const owner=await actor(b,'owner'),reader=await actor(b,'reader');await setupCircle(owner,reader);
-  at('verify commissioned assignee profile');const member=await readerProfile(reader);
-  at('create recurring chore');
-  const task=createDaily?await createDaily(member.id):await assign(owner,member);
-  at('assignee reads assignment');const before=await detail(reader,task);
-  assert.equal(before.frequencyType,'daily');assert.equal(before.assignedTo,member.id);
-  return {owner,reader,task,before};
+async function assignment(b,createDaily=null,flow=null){
+  const owner=await actor(b,'owner'),reader=await actor(b,'reader');
+  async function membership(){
+    await setupCircle(owner,reader);
+    at('verify commissioned assignee profile');return readerProfile(reader);
+  }
+  const member=flow?await flow.once(1,membership):await membership();
+  if(flow)supervision.verified('membership');
+  async function create(){
+    at('create recurring chore');
+    const task=createDaily?await createDaily(member.id):await assign(owner,member);
+    at('assignee reads assignment');const before=await detail(reader,task);
+    assert.equal(before.frequencyType,'daily');assert.equal(before.assignedTo,member.id);
+    return {owner,reader,task,before};
+  }
+  const result=flow?await flow.once(2,create):await create();
+  if(flow)supervision.verified('assignment');
+  return result;
 }
 async function completeOnce(reader,task){
   at('assignee completion');await observe(reader,'POST','/chores/'+task.id+'/do',()=>btn(reader,/mark as done/i).click());
@@ -233,7 +264,9 @@ async function web(phone=false,native=null,createDaily=null){
   at('launch');
   const b=await (stockHost ? launchDoneTickStock(stockHost) : launch(site));
   try{
-    const {owner,reader,task,before}=await assignment(b,createDaily);
+    const flow=supervision.active&&sso&&!phone&&!native&&!stockHost&&!createDaily
+      ?supervision.namedProcedure('donetick.complete-task'):null;
+    const {owner,reader,task,before}=await assignment(b,createDaily,flow);
     if (native) {
       await reader.context().close();
       const h=await observe(owner,'GET','/chores/'+task.id+'/history',()=>owner.goto(site+'/chores/'+task.id+'/history'));
@@ -250,15 +283,21 @@ async function web(phone=false,native=null,createDaily=null){
         console.log(JSON.stringify({assigned:task.title}));
         const {value}=await input[Symbol.asyncIterator]().next(); assert.equal(value,'phone-tapped-done');
       } finally { input.close(); }
+    } else if(flow){
+      await flow.once(3,()=>completeOnce(reader,task));
     } else {
       await completeOnce(reader,task);
     }
-    at('owner reads next date'); let after=await detail(owner,task);
+    at('owner reads next date');
+    const afterRead=()=>detail(owner,task);
+    let after=flow?await flow.read(4,afterRead,row=>pendingCompletion(before,row),
+      ()=>owner.waitForTimeout(1000)):await afterRead();
     // A phone tap can return before its write reaches the guest. Retry only the read.
-    if(phone) for(let i=0;i<12 && after.nextDueDate===before.nextDueDate;i++) {
+    if(phone) for(let i=0;i<supervision.polls(12) && after.nextDueDate===before.nextDueDate;i++) {
       await owner.waitForTimeout(1000); after=await detail(owner,task);
     }
     verifyAssignment(after,nextAssignment(before));
+    if(flow){flow.finish();supervision.verified('completion');}
     if(phone){
       stage='owner sees the new due date'; const date=await owner.evaluate(value=>new Date(value).toLocaleDateString('en-US',
         {year:'numeric',month:'2-digit',day:'2-digit'}),after.nextDueDate);
@@ -327,7 +366,7 @@ async function commissionAssignment(browser,title){
 }
 return {web,prepareReadback,commissionAssignment,get stage(){return stage;}};
 }
-module.exports={journey,visitorStatus};
+module.exports={journey,visitorStatus,dismissPrompt,pendingCompletion};
 if(require.main===module){
   const direct=process.argv.includes('--direct'),sso=process.argv.includes('--sso')?require('./sso.cjs'):null;
   const stockHost=process.argv.includes('--stock')?process.argv[process.argv.indexOf('--stock')+1]:null;

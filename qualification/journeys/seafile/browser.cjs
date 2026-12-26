@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Files UI, including the editor parent. Other apps use journey_core directly.
 const assert=require('node:assert/strict');
 const browserKit=require('../../journey_core/browser.cjs');
@@ -115,15 +117,16 @@ async function session(browser,role,enrolled,app=files,office=false,reuse=null){
     const u=new URL(route.request().url());
     return u.protocol==='https:'&&hosts.includes(u.host)?route.continue():route.abort();
   });
-  const page=await context.newPage();page.setDefaultTimeout(12000);page.setDefaultNavigationTimeout(45000);
+  const page=await context.newPage();page.setDefaultTimeout(supervision.limit(12000));page.setDefaultNavigationTimeout(supervision.limit(45000));
   const filesSso=app===files&&process.env.PW_FILES_MODE==='sso';
   const {status,staticFailures}=observeEntry(page,filesSso);
-  await page.goto(filesSso?app+'/oauth/login/':app);
+  const entry=await page.goto(filesSso?app+'/oauth/login/':app);
+  if(!entry||entry.status()>=400)throw Error('application entry refused');
   const returning=filesSso&&enrolled.returning===true;
   const id=returning||app===files&&process.env.PW_FILES_MODE==='direct'?null:credential(role,'issuer');
   const native=app===files&&!filesSso?credential(role,'native'):null;
   const login=page.locator('input[name=login]');let openedLibrary=false,submitted=false;
-  for(let i=0;i<120;i++){
+  for(let i=0;i<supervision.polls(120);i++){
     const origin=new URL(page.url()).origin;
     if(origin===issuer){
       if(returning)await returningStep(page,enrolled.user,enrolled);
@@ -132,6 +135,7 @@ async function session(browser,role,enrolled,app=files,office=false,reuse=null){
       if(await page.getByRole('heading',{name:'Private notifications',exact:true}).isVisible())return {context,page};
     }else if(origin===files&&app===files){
       if(filesSso&&status.callback>=400)throw Error('Seahub callback refused: '+status.callback);
+      if(status.fileNav>=400)throw Error('Seahub navigation refused');
       if(await login.first().isVisible()){
         assert(native,'SSO exposed a native password prompt');
         assert(!submitted,'native Seahub login already submitted');submitted=true;

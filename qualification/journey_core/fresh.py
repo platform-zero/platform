@@ -16,6 +16,8 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent/'full_stack')]
+import progress
+import provider_guard
 from actions import APKS, BOUND, action, client_label, command, exit_step, suites, timed_out_step
 from signed_android import BROWSER_APK, IMAGE
 from pair import CaseFailure, FixtureConflict
@@ -89,10 +91,10 @@ def client_image():
     image = pin.strip()
     quiet = dict(stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
     check = ['podman','image','exists',image]
-    status = sp.run(check,timeout=15,**quiet).returncode
+    status = sp.run(check,timeout=provider_guard.bound(15),**quiet).returncode
     if status==1:
-        sp.run(['podman','pull','--quiet','oci-archive:/usr/share/p0/ca-client.oci'],check=True,timeout=180,**quiet)
-        sp.run(check,check=True,timeout=15,**quiet)
+        sp.run(['podman','pull','--quiet','oci-archive:/usr/share/p0/ca-client.oci'],check=True,timeout=provider_guard.bound(180),**quiet)
+        sp.run(check,check=True,timeout=provider_guard.bound(15),**quiet)
     elif status:
         raise RuntimeError('CA client store unavailable')
     return image
@@ -234,7 +236,7 @@ def launch(cmd, *, env, timeout, returning=False, provision=None, template=None,
     args = ['podman','run','--rm','--pull=never','--name='+name,'--log-driver=none','--http-proxy=false',
             '--image-volume=ignore','--no-hosts',*network,
             '--cap-drop=all','--security-opt=no-new-privileges','--read-only','--umask=0077',
-            '--shm-size=512m','--pids-limit=1024','--ulimit=core=0:0','--timeout='+str(timeout),
+            '--shm-size=512m','--pids-limit=1024','--ulimit=core=0:0',
             f'--user={account.pw_uid}:{account.pw_gid}',f'--volume={home}:{home}:rw,nosuid,nodev,noexec',*flags]
     with ExitStack() as stack:
         if cmd[0]=='node' or phone or (len(cmd)>2 and cmd[2] in (BOUND,HERE/'lane_admission.py',HERE/'sibling_native.py')):
@@ -249,17 +251,55 @@ def launch(cmd, *, env, timeout, returning=False, provision=None, template=None,
             else:
                 scratch=stack.enter_context(template.clone(home,account.pw_uid))
             args.append(f'--volume={scratch}:{TARGET}:rw,nosuid,nodev')
-        args += [image,'/usr/bin/python3','-IB',HERE/'client_entry.py',*cmd]
+        mounts,pipes=stack.enter_context(progress.channels())
+        args += [*mounts,image,'/usr/bin/python3','-IB',HERE/'client_entry.py',*cmd]
         try:
-            return sp.run(args,timeout=timeout+20,**kwargs)
-        except (sp.TimeoutExpired,KeyboardInterrupt):
+            return progress.run(args,pipes,**kwargs)
+        except (sp.TimeoutExpired,KeyboardInterrupt,RuntimeError):
             sp.run(['podman','rm','--force','--ignore',name],check=True,timeout=20,
                    stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
             raise
 
 
+class HandoffSteps:
+    """Single-use case boundary; no proof credit for diagnostic transitions."""
+    def __init__(self,name):
+        self.key=int.from_bytes(hashlib.sha256(name.encode('ascii')).digest()[:7],'big')
+        self.current=0
+
+    def advance(self,number):
+        if self.current<0 or number!=self.current+1 or number>6:
+            raise RuntimeError('invalid handoff transition')
+        self.current=number
+        progress.event(9,self.key,6,number,0,0)
+
+    def fail(self):
+        if self.current>=0:
+            progress.event(9,self.key,7,self.current,0,0)
+            self.current=-1
+
+
 class Local(Session):
     origin_profile = 'scoped-arpa'
+    steps=None
+
+    @contextmanager
+    def handoff(self,*args,**kwargs):
+        flow=self.steps
+        if flow is None:
+            with super().handoff(*args,**kwargs) as env:yield env
+            return
+        try:
+            flow.advance(1)
+            with super().handoff(*args,**kwargs) as env:
+                flow.advance(2)
+                yield env
+                flow.advance(5)
+            flow.advance(6)
+        except BaseException:
+            flow.fail()
+            raise
+        finally:self.steps=None
 
     def provision_phone(self,suite):
         if self.avd.master is not None:return
@@ -275,6 +315,13 @@ class Local(Session):
             raise CaseFailure('client-timeout') from None
 
     def execute_client(self, cmd, *, env, warm=False, **kwargs):
+        flow=self.steps
+        if flow is not None:flow.advance(3)
+        result=self._execute_client(cmd,env=env,warm=warm,**kwargs)
+        if flow is not None:flow.advance(4)
+        return result
+
+    def _execute_client(self, cmd, *, env, warm=False, **kwargs):
         # Both scoped and cumulative handoffs use the same two-actor driver.
         # A successful Node exit alone cannot certify a gateway witness.
         key = next((key for key in METRICS if cmd[:2]==['node',JOURNEYS/key.split('.')[0]/'web.cjs']),None)
@@ -324,7 +371,7 @@ class Local(Session):
         return result
 
     def line(self, until, *, boot=False):
-        frame = super().line(until,boot=boot)
+        frame = super().line(provider_guard.bound(until),boot=boot)
         if match:=re.fullmatch(rb'FAILED line ([1-9][0-9]{0,3})',frame):
             print('CA fixture line:',int(match[1]),flush=True)
         return frame
@@ -369,6 +416,8 @@ def channel(script, credentials, *, terminal_only=False):
         parent, child = socket.socketpair()
         with parent, child:
             env = dict(os.environ, CREDENTIALS_DIRECTORY=private, P0_CA_TRANSPORT='local')
+            env.pop('P0_LINKED_OBSERVER',None)
+            if provider_guard.bound(1) is None:env['P0_LINKED_OBSERVER']='1'
             # A terminal-only selection skipped every earlier handoff. There
             # is no pw-caddy or pw-mail service from a previous browser case.
             env.pop('P0_CA_QBT_SCOPED',None)
@@ -382,7 +431,7 @@ def channel(script, credentials, *, terminal_only=False):
                 with ExitStack() as lifetime:
                     session.avd=Template(lifetime,full=script==RUN/'shared')
                     yield session
-                if session.line(time.monotonic()+30)!=b'FULL-COMPLETE' or proc.wait(10):
+                if session.line(time.monotonic()+30)!=b'FULL-COMPLETE' or proc.wait(provider_guard.bound(10)):
                     raise RuntimeError('observer incomplete')
             finally:
                 if proc.poll() is None:
@@ -501,6 +550,7 @@ def integrated(rows, record, *, gateway):
     cases = [resolve(row, True)[0] for row in rows]
     if tuple(cases)!=tuple(required_cases(True)):
         raise ValueError('not the complete ordered installation')
+    gateway_steps=progress.Sequence(METRICS,lambda *_:None)
     fixtures = suites(True)
     credentials, _ = observer_credentials(fixtures, True, False)
     credentials['p0-qbt-bridge'] = (HERE/'terminal_local.py').read_bytes()
@@ -526,6 +576,7 @@ def integrated(rows, record, *, gateway):
                     record(row,'failed')
                     raise
             try:
+                if isinstance(session,Local):session.steps=HandoffSteps(row['id'])
                 action(session,case,Path('/tmp'),APKS_DIR)
             except FixtureConflict:
                 record(row,'blocked')
@@ -542,7 +593,17 @@ def integrated(rows, record, *, gateway):
                 if row['id'] in METRICS:
                     if row['id'] not in session.gateway_witnesses:
                         raise RuntimeError('missing cumulative gateway receipt')
-                    record(gateway,'passed')
+                    # Emit only after the independent, application-specific
+                    # receipt was accepted. Two identical gateway lines are
+                    # not evidence of two distinct journeys.
+                    def key(name):
+                        return int.from_bytes(hashlib.sha256(name.encode('ascii')).digest()[:7],'big')
+                    # A failed first witness may not be replaced by the second.
+                    # Keep collecting the application result, not a substitute receipt.
+                    if row['id']==gateway_steps.names[gateway_steps.index]:
+                        with gateway_steps.step(row['id']):
+                            progress.event(9,key(GATEWAY),5,key(row['id']),0,0)
+                            record(gateway,'passed')
                 record(row,'passed')
 
 
@@ -652,12 +713,17 @@ def execute(stack):
         report['checks'][row['id']] = status
         publish()
         if request=='integrated':
+            if row['id']!=GATEWAY:
+                # Stable allowlisted contract ID, independent of plan ordering.
+                index=int.from_bytes(hashlib.sha256(row['id'].encode('ascii')).digest()[:7],'big')
+                code=('running','passed','failed','blocked','unavailable').index(status)
+                progress.event(9,index,code,0,0,0)
             print('P0_CA_CASE',row['id'],status,flush=True)
     publish()
     try:
         if not restart and request!=rss and not Path('/run/netns/p0-ca').exists():
             carrier = ['chore'] if request=='donetick.complete-task' and rows[0]['auth']=='direct' else []
-            sp.run(['/bin/bash',HERE/'ca-lan.sh',*carrier],check=True,timeout=30)
+            sp.run(['/bin/bash',HERE/'ca-lan.sh',*carrier],check=True,timeout=provider_guard.bound(30))
         if request==rss:
             from rss_case import exercise
             record(rss_contract,'running')

@@ -3,6 +3,7 @@ import re
 import time
 
 from inspect_transport import PKG, bounds, server_settings, tap
+import progress
 from android_ui import hide_keyboard
 
 
@@ -59,7 +60,7 @@ def open_assigned_card(d, title, *, timeout=40):
     # The optional notifications dialog can replace the dashboard's accessible
     # tree just after the task renders. Decide on the dialog and task using the
     # same fresh snapshot; don't tap through a modal or guess among duplicate rows.
-    end=time.monotonic()+timeout
+    end=progress.horizon(timeout)
     decline_attempts=0
     decline_at=0
     shape=None

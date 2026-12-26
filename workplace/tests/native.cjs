@@ -9,8 +9,13 @@ module.exports=(service,{witness=false}={})=>async (token,...args)=>{
   assert.equal(process.env.PW_JOURNEY_SITE,'scoped-arpa');
   const payload=typeof args.at(-1)==='object'?args.pop():undefined;
   const lane=!witness && process.env.P0_NATIVE_LANE_FD;
+  // Only the attached Matrix lane has a parent owning each native operation.
+  // An inherited fd by itself is not proof of a running supervisor.
+  const timeout=lane&&service==='matrix'
+    ?require('../../qualification/journey_core/progress.cjs').limit(200000)
+    :['jupyterhub','matrix'].includes(service)?200000:45000;
   const child=spawn(!lane && ['sogo','jupyterhub','jellyfin','wikijs'].includes(service)?process.env.P0_NATIVE_PYTHON:'/usr/bin/python3',['-IB',path.join(__dirname,'native.py'),lane?'--lane-client':'--client',service,...args],{
-    stdio:['pipe','pipe','ignore','pipe',...(lane?[Number(lane)]:[])],timeout:['jupyterhub','matrix'].includes(service)?200000:45000});
+    stdio:['pipe','pipe','ignore','pipe',...(lane?[Number(lane)]:[])],timeout});
   const bytes=[];
   child.stdout.on('data',b=>bytes.push(b));
   const result=new Promise((resolve,reject)=>{

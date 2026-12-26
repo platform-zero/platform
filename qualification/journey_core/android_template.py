@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess as sp
 import tempfile
+import provider_guard
 
 TARGET=Path('/run/p0-ca-avd')
 SETUP=Path(__file__).with_name('android_provision.py')
@@ -52,6 +53,21 @@ def check_copy(original,clone,uid):
     if copied.keys()!=source.keys() or any(row[:2] in identities or shape(row)!=shape(source[p])
                                             for p,row in copied.items()):
         raise PermissionError('incomplete or shared Android clone')
+    return copied
+
+
+def drain_copy(clone,copied):
+    # Do not hand gigabytes of deferred writeback to a live login. Flush
+    # only the checked clone, not other guests or the entire site filesystem.
+    for path,row in copied.items():
+        if not stat.S_ISREG(row[2]):continue
+        fd=os.open(clone/'base'/path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        try:
+            st=os.fstat(fd)
+            if (st.st_dev,st.st_ino,st.st_mode,st.st_size,st.st_mtime_ns,st.st_ctime_ns)!=row:
+                raise PermissionError('changed Android clone')
+            os.fdatasync(fd)
+        finally:os.close(fd)
 
 
 class Template:
@@ -131,10 +147,12 @@ class Template:
         with tempfile.TemporaryDirectory(dir=self.master.parent,prefix='clone-') as directory:
             clone=Path(directory)
             sp.run(['cp','-a','--reflink=auto','--sparse=always','--',self.master/'base',clone],
-                   check=True,timeout=180,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+                   check=True,timeout=provider_guard.bound(180),stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
             os.chown(clone,uid,-1)
             unchanged()
-            check_copy(self.inventory,clone,uid)
+            copied=check_copy(self.inventory,clone,uid)
+            drain_copy(clone,copied)
+            if inventory_of(clone/'base',uid)!=copied:raise PermissionError('changed Android clone')
             try:
                 yield clone
             finally:

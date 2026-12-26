@@ -11,6 +11,7 @@ from uuid import UUID
 
 HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE),str(HERE.parents[1]/'workplace/tests')]
+import progress
 from journey_registry import unique
 from lane_peer import ssh
 from sibling_client import matrix_request
@@ -40,15 +41,19 @@ def decode(raw):
     return record
 
 
+@progress.operation('device')
 def return_client(home):
     # No service token or browser, no device provisioning. Never retry on loss
     # of an acknowledgement (including replace, start, stop and delete).
     record=decode((home/'original').read_bytes())
     lane=record['lane'];payload=record['payload']
+    steps=progress.Sequence(progress.STEPS['device'],lambda *_:None)
     def call(phase,command,reply=b'',data=b'',timeout=30):
-        (home/'phase').write_text(phase)
-        result=sp.check_output(ssh(home,'caowner','worklane '+command),input=data,stderr=sp.DEVNULL,timeout=timeout)
-        if not re.fullmatch(reply,result):raise RuntimeError('missing device confirmation')
+        with steps.step(phase):
+            (home/'phase').write_text(phase)
+            result=sp.check_output(ssh(home,'caowner','worklane '+command),input=data,stderr=sp.DEVNULL,timeout=progress.bound(timeout))
+            if not re.fullmatch(reply,result):raise RuntimeError('missing device confirmation')
+            progress.verified('device',phase)
     call('parked','list',rb'assurance\t(exited|stopped)\n')
     call('replace','replace assurance dev',b'assurance '+lane.encode()+b'\n',timeout=600)
     call('start','start assurance')
@@ -56,7 +61,7 @@ def return_client(home):
     call('witness','client assurance '+lane,expected,json.dumps(payload).encode())
     call('stop','stop assurance',b'p0-lane-assurance\n')
     call('delete','delete assurance --confirm',b'p0-lane-assurance\n')
-    call('clean','list')
+    call('clean','list');steps.finish()
     with (home/'verified').open('xb') as out:out.write(expected)
 
 
@@ -78,7 +83,9 @@ def reboot(raw,stage,ready,*,restore=False,ticket=None):
     stage('disconnect')
     if restore and ticket:raise PermissionError('separate device restore required')
     print('P0-RESTORE parked' if restore else 'P0-DEVICE parked',flush=True)
-    wait_transition(ready,time.monotonic()+(900 if restore else 360))
+    # The coordinated Services UART guard owns the restore transition.
+    guarded=os.environ.get('P0_ACTIVITY_FD')=='3' and Path('/proc/self/fd/3').exists()
+    wait_transition(ready,float('inf') if guarded else time.monotonic()+(900 if restore else 360))
     stage('handoff')
     with tempfile.TemporaryDirectory(dir='/dev/shm') as directory:
         home=Path(directory)

@@ -20,8 +20,14 @@ def ssh(home, account, command, *, key=None, terminal=False):
                                         re.fullmatch('worklane client assurance '+LANE.decode(),command))
     if not native and command!='id' and not re.fullmatch(r'worklane (list|(create|start|open|stop) (assurance|parked)|delete (assurance|parked) --confirm|replace assurance dev)',command):
         raise ValueError('not an assurance operation')
+    # Never retry a transport automatically: a missing reply is uncertain.
+    # The restricted client handshake, not the environment, owns the wait.
+    connect=['-o','ConnectTimeout=10']
+    if os.environ.get('P0_CA_SUPERVISED')=='1':
+        import progress
+        if progress.supervised():connect=[]
     return ['ssh','-F','/dev/null','-tt' if terminal else '-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes',
-            '-o','IdentityAgent=none','-o','ConnectionAttempts=1','-o','ConnectTimeout=10','-o','StrictHostKeyChecking=yes',
+            '-o','IdentityAgent=none','-o','ConnectionAttempts=1',*connect,'-o','StrictHostKeyChecking=yes',
             '-o','GlobalKnownHostsFile=/dev/null','-o','UpdateHostKeys=no','-o','UserKnownHostsFile='+str(home/'known'),
             '-o','CertificateFile='+str(home/(key+'-cert.pub')),'-i',str(home/key),account+'@'+HOST,command]
 

@@ -228,7 +228,8 @@ def exercise(phase, peer=False, access=None, *, linked=False):
             raise RuntimeError('retired lane visible')
 
 
-def static_home_args(*, revoke=False, sibling_app=None, agent=False, issued=False,real_search=False,private_cycle=False,upstream=False):
+def static_home_args(*, revoke=False, sibling_app=None, agent=False, issued=False,real_search=False,private_cycle=False,upstream=False,linked_guard=False):
+    if linked_guard and sibling_app!='matrix':raise ValueError('unexpected linked guard')
     if upstream and not private_cycle:raise ValueError('issued integrated installation required')
     if private_cycle and sibling_app!='private-native':raise ValueError('issued native installation required')
     if real_search!=(sibling_app=='searxng'):raise ValueError('separate sibling search authorization required')
@@ -274,6 +275,9 @@ ExecStart=/usr/bin/python3 -IB %d/workplace-static
                 b'LoadCredential=workplace-client\nLoadCredential=cycle-pins\nLoadCredential=cycle-check')
             identities={r['name']:(r['issuer'],r['sub']) for r in rows[:2]}
             source+=f'\nISSUED={identities!r}\nUPSTREAM={upstream!r}\n'.encode()
+        # Root-staged only for the linked Matrix test. It is not a request
+        # field or an option accepted by the installed Worklane client.
+        if linked_guard:source+=b'\nLINKED_GUARD=True\n'
         values['workplace-client']=source+f'\nentry({sibling_app!r})\n'.encode()
     if issued:
         return issued_args(values,False)
@@ -367,7 +371,59 @@ ExecStart=/usr/bin/install -m0444 %d/workplace-retained /run/workplace/sibling-c
             ('-smbios','type=11,value=io.systemd.credential.binary:'+key+'='+base64.b64encode(data).decode())]
 
 
-def boot(image, phase, access=None, peer=None, *, board=None, native=False, sibling=None, revoke=False, sibling_app=None,
+def wait_memory(memory,vm):
+    # A valid guest handshake is one transition. Partial bytes, repeated
+    # reads, host pressure and activity on the Services peer are not.
+    deadline=time.monotonic()+(600 if memory.supervised else 120)
+    attached=False
+    while True:
+        hello=memory.hello_at;now=time.monotonic()
+        if memory.supervised and not attached and hello is not None:
+            if hello>=deadline or hello>now:raise TimeoutError('late Workplace hello')
+            deadline=hello+600;attached=True
+        if now>=deadline:raise TimeoutError('Workplace memory start stalled')
+        if memory.failure is not None:memory.check()
+        if vm.poll() is not None:raise RuntimeError('Workplace exited before memory start')
+        if memory.working.is_set():
+            memory.check();return
+        memory.working.wait(min(1,deadline-now))
+
+
+def flight_args(fd):
+    # Volatile boot-only recorder. No additional disk, guest account, network
+    # listener, application credentials or dependency on the Services guest.
+    import zlib
+    source=(Path(__file__).resolve().parents[2]/'qualification/journey_core/flight_guest.py').read_bytes()
+    code=b'import zlib\nexec(zlib.decompress('+repr(zlib.compress(source,9)).encode()+b'))\n'
+    values={'p0-flight-code':code,
+            'systemd.unit-dropin.multi-user.target':b'[Unit]\nWants=p0-work-flight.service\n',
+            'systemd.extra-unit.p0-work-flight.service':b'''[Unit]
+DefaultDependencies=no
+ConditionPathExists=!/etc/initrd-release
+After=systemd-journald.service local-fs.target
+Before=workplace-peer.service shutdown.target
+Conflicts=shutdown.target
+[Service]
+ImportCredential=p0-flight-code
+CPUAccounting=yes
+MemoryAccounting=yes
+IOAccounting=yes
+ExecStart=/usr/bin/python3 -IB %d/p0-flight-code
+KillMode=mixed
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run
+'''}
+    return ['-chardev',f'socket,id=flight,fd={fd}',
+            '-device','virtserialport,chardev=flight,name=net.p0.flight',
+            *(arg for key,value in values.items() for arg in
+              ('-smbios','type=11,value=io.systemd.credential.binary:'+key+'='+base64.b64encode(value).decode()))]
+
+
+def boot(image, phase, access=None, peer=None, *, flight=None, board=None, native=False, sibling=None, revoke=False, sibling_app=None,
          inspection=False, agent=False, retained=False, issued=False, restored=False,real_search=False,private_cycle=False,upstream=False):
     if upstream and not private_cycle:raise ValueError('issued integrated cycle required')
     if private_cycle and (not sibling or revoke or inspection or agent or restored or real_search or
@@ -411,7 +467,7 @@ def boot(image, phase, access=None, peer=None, *, board=None, native=False, sibl
         args.extend(['-netdev', 'user,id=private,restrict=on,hostfwd=tcp:127.0.0.1:2222-10.0.2.15:22',
                      '-device', 'virtio-net-pci,netdev=private,mac=52:54:00:50:00:01'])
     if access is None and phase == 'install':
-        args.extend(static_home_args(revoke=revoke,sibling_app=sibling_app,agent=agent or issued,issued=issued,real_search=real_search,private_cycle=private_cycle,upstream=upstream))
+        args.extend(static_home_args(revoke=revoke,sibling_app=sibling_app,agent=agent or issued,issued=issued,real_search=real_search,private_cycle=private_cycle,upstream=upstream,linked_guard=flight is not None))
     if issued and phase=='restart':args.extend(issued_args({},True,private_cycle=private_cycle,upstream=upstream))
     if retained:args.extend(retained_args(private_cycle=private_cycle,upstream=upstream))
     if sibling and not inspection:
@@ -420,9 +476,13 @@ def boot(image, phase, access=None, peer=None, *, board=None, native=False, sibl
         unit=b'[Service]\nExecStartPost=/usr/bin/install -m0444 /dev/null /run/workplace/disposable-sibling\n'
         key='type=11,value=io.systemd.credential.binary:systemd.unit-dropin.workplace-peer.service='
         args.extend(['-smbios',key+base64.b64encode(unit).decode()])
+    if flight is not None:
+        if not sibling or not (sibling_app=='matrix' or restored):raise ValueError('invalid recorder scope')
+        args.extend(flight_args(flight.fileno()))
     if sum(len(arg.encode())+1 for arg in args if arg.startswith('type=11,'))>65525:
         raise ValueError('oversized disposable Workplace credentials')
     fds=[guest.fileno()]
+    if flight is not None:fds.append(flight.fileno())
     if peer is not None:
         if peer.family != socket.AF_UNIX or peer.type != socket.SOCK_STREAM or peer.getsockname() or peer.getpeername():
             raise RuntimeError('requires a private socketpair')
@@ -441,11 +501,9 @@ def boot(image, phase, access=None, peer=None, *, board=None, native=False, sibl
     if access: remote.close()
     memory = Controller(8, Path(evidence+'.mem'), qmp, host, vm.terminate)
     try:
+        memory.supervised=flight is not None
         memory.start()
-        for _ in range(120):
-            if memory.working.wait(1) or vm.poll() is not None:
-                break
-        memory.check()
+        wait_memory(memory,vm)
         if sibling:
             sibling()
             memory.check()
@@ -488,7 +546,9 @@ def boot(image, phase, access=None, peer=None, *, board=None, native=False, sibl
             memory.stop()
             if vm.poll() is None:
                 memory.trial._qmp('system_powerdown')
-                vm.wait(140)
+                # ACPI command acknowledged. Only exit completes this final
+                # operation; there is no credit for recorder or peer traffic.
+                vm.wait(600 if flight is not None else 140)
         finally:
             if vm.poll() is None:
                 vm.kill()

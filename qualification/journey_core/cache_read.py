@@ -9,8 +9,9 @@ NETWORK = 'p0v3-vm-net-'
 
 
 def query(*args):
+    import provider_guard
     return subprocess.run(['podman',*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL,check=True,timeout=6).stdout
+                          stderr=subprocess.DEVNULL,check=True,timeout=provider_guard.bound(6)).stdout
 
 
 def private_container(images,artifact,name,expected):

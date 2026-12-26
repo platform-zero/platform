@@ -53,9 +53,33 @@ if [[ ${3:-} == coordinated || ${2:-} == cold-providers ]]; then
     coordinated=yes
     echo "P0_COORD reserved $4 $3"
 fi
+# The isolated campaign has an independent host inactivity guard. Report
+# actual completed activations, never recurring probes or journal traffic.
+declare -A activated=()
+last_import=0
 end=$((SECONDS+limit))
+if [[ ${P0_ACTIVITY_FD:-} == 1 ]]; then end=$((SECONDS+600)); fi
 for ((i=0; SECONDS<end; i++)); do
     if systemctl is-active --quiet p0-appliance.service; then break; fi
+    if [[ ${P0_ACTIVITY_FD:-} == 1 ]] && (( i%5 == 0 )); then
+        if [[ -f /run/p0-import-count ]]; then
+            imported=$(</run/p0-import-count)
+            [[ $imported =~ ^[1-9][0-9]{0,2}$ ]]
+            if (( imported > last_import )); then
+                last_import=$imported
+                echo "P0_ACTIVITY imported $imported"
+                end=$((SECONDS+600))
+            fi
+        fi
+        active=$(systemctl list-units --state=active --plain --no-legend --no-pager 'p0*.service')
+        while read -r unit load state rest; do
+            [[ $unit =~ ^(p0-site-prepare|p0v3-vm-[a-z0-9-]+)\.service$ && $load == loaded && $state == active ]] || continue
+            [[ ! ${activated[$unit]+yes} ]] || continue
+            activated[$unit]=1
+            echo "P0_ACTIVITY active $unit"
+            end=$((SECONDS+600))
+        done <<<"$active"
+    fi
     failed=$(systemctl list-units --state=failed --plain --no-legend --no-pager 'p0*.service' |
         awk '$1 ~ /^p0[-a-z0-9]+\.service$/ && !seen++ {print $1}')
     if [[ -n $failed ]]; then
@@ -621,7 +645,8 @@ sp.run(['systemctl','start','p0-ca.service'],check=True)
 report=Path('/run/p0-ca.json')
 assert json.loads(report.read_bytes())['checks'][key]=='blocked' and restart.current(key)==original
 assert not os.path.lexists(claims/(key+'.reads'))
-result=sp.run(['/usr/libexec/p0/assurance','--disruptive',key],capture_output=True,timeout=600)
+import provider_guard
+result=sp.run(['/usr/libexec/p0/assurance','--disruptive',key],capture_output=True,timeout=provider_guard.bound(600))
 assert result.returncode==1  # other application contracts are deliberately blocked
 r=json.loads(report.read_bytes());assert r['checks'][key]=='passed' and r['timestamp']>=start
 assert r['planSha256']==record['planSha256'] and restart.current(key)!=original
@@ -631,6 +656,8 @@ rows,_=c.read_history(claims/(key+'.reads'),record,int(time.time()));row,=rows
 assert row['boot']==permit['boot'] and start<=row['started']<=row['completed']<permit['until']
 assert not os.path.lexists(claims/(key+'.inflight'))
 path.unlink();c.GRANTS.rmdir()
+if (auth/'p0-ca-journey').read_bytes()==b'integrated':
+    restart.settled_consumers(record['planSha256'])
 PY
             [[ -n $cache_id && $cache_id != "$(podman inspect --type container --format '{{.Id}}' "$cache")" ]]
             systemctl is-active --quiet "$cache.service"
@@ -712,7 +739,8 @@ assert json.loads(report.read_bytes())['checks'][key]=='blocked'
 sp.run([sys.executable,'-IB','/opt/ca/qualification/journey_core/installed.py','--enroll',key],check=True,capture_output=True,input=c.encode(record))
 c.GRANTS.mkdir(mode=0o700);path=c.GRANTS/(key+'.json');claims=c.SITE/'ca-claims'
 start=int(time.time());grant=dict(binding=record,until=start+1200);pin=c.publish(path,grant,0o400)
-sp.run(['systemctl','start','p0-ca.service'],check=True,timeout=900)
+import provider_guard
+sp.run(['systemctl','start','p0-ca.service'],check=True,timeout=provider_guard.bound(900))
 r=json.loads(report.read_bytes());assert r['planSha256']==record['planSha256'] and r['checks'][key]=='passed' and r['timestamp']>=start
 assert c.read_grant(path)[0]==c.encode(grant) and os.path.samestat(pin,path.lstat())
 assert c.read_grant(claims/(key+'.actors'))[0]==c.encode(record) and not os.path.lexists(claims/(key+'.inflight'))

@@ -26,6 +26,14 @@ CASE = ('jellyfin', 'stock-android')
 
 class ServerEntry(unittest.TestCase):
     def test_phone_folder_is_roster_bound_not_return_only(self):
+        controls=[node('Field Clock'),node('Phone screening'),node('Quick Connect')]
+        self.assertEqual(client.library_controls(controls,[]),1+16+32+64)
+        self.assertEqual(client.library_controls(controls+[node('private fixture'),node('123456')],[]),1+16+32+64)
+        self.assertEqual(client.library_controls([], [node('deny')]),2)
+        for code in ('123456','987654'):
+            self.assertEqual(client.login_controls([node(code),node('private fixture')],code),3)
+            self.assertEqual(client.login_controls([node('000001')],code),5)
+            self.assertEqual(client.login_controls([node('Code expired'),node('OK',clickable='true')],code),16+16384)
         class AtLibrary(Exception): pass
         for roster,returning,expected in [('media-phone',False,'phone screening'),
                                           ('media-phone',True,'phone screening'),
@@ -108,6 +116,35 @@ class ServerEntry(unittest.TestCase):
 
     def test_expired_challenge_and_stale_signin_do_not_submit(self):
         quick=node('Use Quick Connect')
+        modal=[quick,node('Quick Connect'),node('654321'),node('Got it'),node('Sign in'),
+               node('OK',clickable='true'),node('',password='true',**{'class':'android.webkit.WebView'})]
+        self.assertEqual(client.library_controls(modal,[]),11285)
+        self.assertEqual(client.login_controls(modal,'654321'),49155)
+        # Reproduce the old selector failure without inferring a unique tap.
+        with self.assertRaisesRegex(RuntimeError,'ambiguous'):client.quick_connect(modal)
+        self.assertTrue(client.pending_login(modal,'654321'))
+        with self.assertRaisesRegex(RuntimeError,'challenge refused'):
+            client.pending_login(modal+[node('Code expired')],'654321')
+        with self.assertRaisesRegex(RuntimeError,'changed device challenge'):
+            client.pending_login(modal,'999999')
+        phone=Mock();phone.shell.return_value=b'Status: ok\n';approve=Mock()
+        film=node('Field Clock')
+        phone.nodes.side_effect=[[FIELD],[ADDRESS,CONNECT],[ADDRESS,CONNECT],[quick],[node('654321')],
+                                 modal,modal,[film],[film],RuntimeError('reached film')]
+        with patch.object(client.time,'sleep'),patch.object(client,'tap_node') as tap, self.assertRaisesRegex(RuntimeError,'reached film'):
+            client.play(phone,None,approve,folder='phone screening')
+        approve.assert_called_once_with('654321')
+        self.assertEqual(tap.call_args_list[-1],call(phone,film,client.PKG))
+        self.assertFalse(any(args.args[1] in modal[1:] for args in tap.call_args_list))
+        proc=Mock();proc.poll.return_value=None;proc.stdout.readline.side_effect=['READY library\n','CONFIRMED device\n']
+        def failed_phone(d,person,approve,**kwargs):
+            approve('654321');raise RuntimeError('failed phone')
+        with patch.object(client.sp,'Popen',return_value=proc),patch.object(client,'device'),patch.object(client,'stop'), \
+             patch.object(client.select,'select',return_value=([proc.stdout],[],[])),patch.object(client,'play',side_effect=failed_phone), \
+             self.assertRaisesRegex(RuntimeError,'failed phone'):
+            client.paired({'PW_JELLYFIN_MODE':'sso'},None,None)
+        proc.stdin.write.assert_called_once_with('pair 654321\n');proc.stdin.close.assert_called_once()
+        proc.wait.assert_called_once();proc.communicate.assert_not_called()
         for late in (False,True):
             clock=[0];phone=Mock();phone.shell.return_value=b'Status: ok\n'
             phone.nodes.side_effect=[[FIELD],[ADDRESS,CONNECT],[ADDRESS,CONNECT],[quick],[node('654321')],

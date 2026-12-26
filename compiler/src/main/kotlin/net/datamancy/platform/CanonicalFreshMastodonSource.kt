@@ -71,6 +71,41 @@ internal object CanonicalFreshMastodonSource {
             tokens << { 'account' => 'rss_observer', 'accountId' => observer.id.to_s,
               'feedId' => 'observer', 'pack' => 'observer', 'token' => observer_token.token }
         """.trimIndent() + "\n"
-        return rss.replace(anchor, observer + anchor)
+        // Only the guest issuer gets the numeric diagnostic projection. No
+        // exception message, inspected arguments, account or token on stderr.
+        val start = """
+            rss_stage = 1
+            rss_ordinal = 0
+            rss_event = lambda do |kind|
+              STDERR.puts("P0_RSS #{rss_stage} #{rss_ordinal} #{kind}")
+            rescue IOError, SystemCallError
+              nil
+            end
+            begin
+              rss_event.call(0)
+        """.trimIndent()
+        val finish = """
+              rss_stage = 7
+              rss_event.call(0)
+            rescue StandardError, SystemExit, LoadError => failure
+              classes = %w[SystemExit LoadError ArgumentError KeyError RuntimeError ActiveRecord::RecordInvalid ActiveRecord::RecordNotUnique ActiveRecord::StatementInvalid PG::ConnectionBad RedisClient::CannotConnectError RedisClient::CommandError Redis::CannotConnectError Redis::CommandError Errno::ENOSPC Errno::EACCES Timeout::Error]
+              # 1 = unknown; 2..17 are the ordered names above.
+              rss_event.call((classes.index(failure.class.name) || -1) + 2)
+              exit 1
+            end
+        """.trimIndent()
+        val instrumented = rss.replace("tokens = feeds.map do |feed|", """
+            rss_stage = 2
+            rss_event.call(0)
+            tokens = feeds.map do |feed|
+              rss_ordinal += 1
+              rss_stage = 3
+              rss_event.call(0)
+        """.trimIndent()).replace("  account = Account.find_local(username)",
+            "  rss_stage = 4\n  account = Account.find_local(username)")
+            .replace(anchor, "rss_stage = 5\nrss_ordinal = 0\nrss_event.call(0)\n" + observer +
+                "rss_stage = 6\nrss_event.call(0)\n" + anchor)
+        require("rss_ordinal += 1" in instrumented && "rss_stage = 4" in instrumented)
+        return start + "\n" + instrumented.prependIndent("  ") + "\n" + finish + "\n"
     }
 }

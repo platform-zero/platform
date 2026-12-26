@@ -1032,12 +1032,14 @@
     "node:test"
   ],
   "qualification/journey_core/test_android_device.py": [
+    "PrivateBoot.test_accessibility_transition_retries_only_exact_read_only_dump",
     "PrivateBoot.test_action_requires_one_enabled_control_in_its_own_package",
     "PrivateBoot.test_aosp_target_before_trust_or_apk",
     "PrivateBoot.test_certificate_picker_binds_settings_pin_and_document_before_input",
     "PrivateBoot.test_chrome_blocks_late_and_foreign_actions_and_uses_one_current_tree",
     "PrivateBoot.test_chromium_first_run_accepts_only_native_terms_once_before_login",
     "PrivateBoot.test_cold_clone_requires_all_site_authorities_in_settings",
+    "PrivateBoot.test_emulator_clean_cut_delegates_without_replaying_stop",
     "PrivateBoot.test_marker_is_private_before_launcher_redirection",
     "PrivateBoot.test_nonregular_public_linked_or_oversized_marker_never_authorizes_adb",
     "PrivateBoot.test_only_publish_after_the_private_server_has_started",
@@ -1055,6 +1057,7 @@
   ],
   "qualification/journey_core/test_cache_case.py": [
     "Cache.test_absence_alone_is_not_success",
+    "Cache.test_cache_inspection_requires_live_supervisor_for_delegation",
     "Cache.test_installed_replacement_pins_boot_container_and_window",
     "Cache.test_isolation",
     "Cache.test_only_named_disruptive_request",
@@ -1064,6 +1067,9 @@
   ],
   "qualification/journey_core/test_campaign_storage.py": [
     "CampaignStorage.test_hold_open_file_and_changed_bytes_block_pruning",
+    "CampaignStorage.test_idle_excludes_other_readers_of_immutable_template",
+    "CampaignStorage.test_image_generation_requires_pinned_inventory_and_table",
+    "CampaignStorage.test_image_store_requires_readonly_clean_pinned_format",
     "CampaignStorage.test_last_three_include_negative_and_interrupted_attempts",
     "CampaignStorage.test_no_import_or_deletion_by_name",
     "CampaignStorage.test_nvme_and_rotating_storage_rejected",
@@ -1216,6 +1222,47 @@
     "Returning.test_timer_cut_single_use",
     "Returning.test_uncertain_login_stays_fenced",
     "Returning.test_worker_retention_requires_exact_completed_files"
+  ],
+  "qualification/journey_core/test_progress.py": [
+    "ProgressTests.test_attached_launcher_requires_explicit_empty_tail",
+    "ProgressTests.test_attachment_requires_reader_response",
+    "ProgressTests.test_boot_replay_requires_ordered_verified_checkpoints",
+    "ProgressTests.test_cold_stream_blocks_never_replace_cut_or_repeat",
+    "ProgressTests.test_combined_memory_and_import_credential",
+    "ProgressTests.test_counter_pipe_cannot_accept_wrong_payload_or_partial_reply",
+    "ProgressTests.test_database_window_tracks_real_session_not_manager_latency",
+    "ProgressTests.test_dead_fifo_cannot_remove_deadline",
+    "ProgressTests.test_disk_sync_cannot_mask_or_delay_acquisition",
+    "ProgressTests.test_edge_partial_input_and_lost_ack_cannot_renew_or_replay",
+    "ProgressTests.test_host_budget_advances_only_once",
+    "ProgressTests.test_host_interboot_boundaries",
+    "ProgressTests.test_host_recovery_progress",
+    "ProgressTests.test_http_observation_requires_actual_context_end",
+    "ProgressTests.test_import_postconditions_bridge_long_graph_activation",
+    "ProgressTests.test_independent_actors_in_one_invocation",
+    "ProgressTests.test_independent_process_stall",
+    "ProgressTests.test_long_and_concurrent_operations",
+    "ProgressTests.test_media_digest_only_new_hashed_bytes_renew",
+    "ProgressTests.test_missing_stream_and_corrupt_archive_never_pass",
+    "ProgressTests.test_no_implicit_credit_for_truncated_session",
+    "ProgressTests.test_no_provider_credit_for_same_boot",
+    "ProgressTests.test_peer_proof_contract",
+    "ProgressTests.test_per_sender_sequence_ownership_and_seal",
+    "ProgressTests.test_private_projection_and_persistent_gap",
+    "ProgressTests.test_provider_monitor_and_unattached_fallback",
+    "ProgressTests.test_readiness_pair_loss_even_with_balanced_probes",
+    "ProgressTests.test_recordings_bound_to_boot_and_candidate",
+    "ProgressTests.test_replay_rejects_foreign_owner_late_and_stale",
+    "ProgressTests.test_restricted_rss_and_db_projection",
+    "ProgressTests.test_sender_seal_counts_attempts_not_only_deliveries",
+    "ProgressTests.test_slow_progress_and_real_exit",
+    "ProgressTests.test_source_seal_and_cadence",
+    "ProgressTests.test_stale_replay_and_late_proof_cannot_extend",
+    "ProgressTests.test_step_inventory_and_loss_controls",
+    "ProgressTests.test_step_replay_never_permits_mutation_retry_or_actor_swap",
+    "ProgressTests.test_supervised_wait_policy",
+    "ProgressTests.test_tail_loss_on_success",
+    "ProgressTests.test_unattached_and_sealed_owners_never_advance"
   ],
   "qualification/journey_core/test_providers.py": [
     "ProviderContracts.test_dependency_closure_does_not_dispatch_parent_clients",
@@ -1574,7 +1621,8 @@
     "Controls.test_private_ext4_seed",
     "Controls.test_sibling_agent_only_projects_fixed_synthetic_owner_and_revokes",
     "Controls.test_sibling_mfa_seed_has_no_member_certificates_or_guest_signer",
-    "Controls.test_static_creation_is_external_to_ordinary_account_restore"
+    "Controls.test_static_creation_is_external_to_ordinary_account_restore",
+    "Controls.test_workplace_first_sample_requires_fresh_verified_handshake"
   ],
   "workplace/tests/test_home_observer.py": [
     "HomeObserver.test_image_selects_one_issuer"
@@ -1595,6 +1643,7 @@
     "Signing.test_cross_signing_never_replays_a_lost_upload",
     "Signing.test_first_device_chain_and_no_reset",
     "Store.test_encrypted_attachment_only_once",
+    "Store.test_linked_matrix_preserves_server_poll_and_rejects_orphan",
     "Store.test_missing_joined_state_is_not_send_permission",
     "Store.test_return_requires_original_device",
     "Store.test_subscription_cursor_and_gap"

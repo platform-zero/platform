@@ -5,6 +5,7 @@ import argparse
 from contextlib import contextmanager, ExitStack, chdir
 import ctypes
 import fcntl
+import signal
 import json
 import mmap
 import os
@@ -107,6 +108,43 @@ def edge_closure(units):
     need(seen == allowed, 'incomplete edge closure')
 
 
+def image_generation(raw, pins, units):
+    """Match reviewed software bytes and release inventory, not a volume label."""
+    meta=json.loads(raw)
+    need(isinstance(meta,dict) and record(meta)==raw and sha(raw)==pins['image_receipt']
+         and set(meta)=={'format','template','guest','table','ids','sha256'}
+         and meta['format']=='pilot-ext4-v1' and meta['sha256']==pins['image_store']
+         and all(isinstance(meta[k],str) and re.fullmatch(HEX,meta[k]) for k in ('template','guest','table','sha256')),
+         'wrong software generation')
+    ids=meta['ids']
+    need(isinstance(ids,list) and ids and all(isinstance(i,str) and re.fullmatch(HEX,i) for i in ids)
+         and len(ids)==len(set(ids)), 'invalid image inventory')
+    required=set()
+    for path in units.glob('*.container'):
+        need(not path.is_symlink() and path.is_file(), 'unsafe software unit')
+        lines=path.read_text().splitlines()
+        images=[line[6:] for line in lines if line.startswith('Image=')]
+        need(len(images)==1 and images[0] in ids and [line for line in lines if line.startswith('Pull=')]==['Pull=never'],
+             'image release does not cover the installed units')
+        required.add(images[0])
+    need(required,'empty software closure')
+    return dict(table=meta['table'],volume=pins['image_store'],receipt=pins['image_receipt'])
+
+
+def image_drive(path):
+    """Whole raw ext4 volume only; never open a host Podman directory or QCOW chain."""
+    storage.approved(path)
+    meta=path.lstat()
+    need(meta.st_mode==stat.S_IFREG|0o400 and meta.st_nlink==1 and meta.st_uid==os.getuid()
+         and not any(x in str(path) for x in ',\n\r') and meta.st_size%512==0, 'unsafe image store')
+    with path.open('rb') as f:
+        f.seek(1024);sb=f.read(1024)
+    need(len(sb)==1024 and sb[56:58]==b'\x53\xef' and sb[58:60]==b'\x01\x00'
+         and sb[120:136]==b'P0IMAGES'.ljust(16,b'\0'), 'expected clean P0IMAGES')
+    return ['-drive',f'if=none,id=p0images,format=raw,readonly=on,file={path}',
+            '-device','virtio-blk-pci,drive=p0images,serial=p0-images']
+
+
 def devices(observer, args, public, medium, edge):
     """Only the two closed provider transports; no caller-supplied QEMU arguments."""
     need((medium is None) != (edge is None), 'one provider transport required')
@@ -125,7 +163,7 @@ def devices(observer, args, public, medium, edge):
             'p0-regression': args[2].encode(),
             'p0-ca-db-cut': ':'.join((phase, *DATABASES)).encode(),
             'p0-ca-disruptive': ('provider.openbao:synthetic:' + phase).encode(),
-            'p0-ca-bao-observer': (TESTS / 'assurance-bao.py').read_bytes(),
+            'p0-ca-bao-observer': (TESTS / 'assurance-bao-coordinated.py').read_bytes(),
         }
         if initial:
             need(sha(public['p0-commission-v1']) == POLICY, 'unexpected commission')
@@ -233,8 +271,21 @@ def quiet(*cmd):
 
 
 def idle(path):
-    result = sp.run(['lsof', '-t', '--', path], capture_output=True, timeout=60)
-    need(result.returncode == 1 and not result.stdout, 'disk still open')
+    # lsof can stat unrelated filesystems and cannot see all other users.
+    # A Linux write lease excludes even other readers of a 0400 template.
+    previous = signal.signal(signal.SIGIO, signal.SIG_IGN)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            need(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid(), 'foreign disk')
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            need(os.path.samestat(info, path.lstat()) and
+                 fcntl.fcntl(fd, fcntl.F_GETLEASE) == fcntl.F_WRLCK, 'disk changed or busy')
+        finally:
+            os.close(fd)
+    finally:
+        signal.signal(signal.SIGIO, previous)
 
 
 def stopped(path):
@@ -260,12 +311,39 @@ def restored(initial, returning):
     )
 
 
+class EdgeChannel:
+    """Only complete, verified protocol messages can refresh the boot deadline."""
+    def __init__(self,link,watch):
+        self.link=link;self.watch=watch;self.stage=0
+
+    def remaining(self):
+        left=self.watch.until-time.monotonic()
+        if left<=0 or self.watch.terminal:raise TimeoutError('edge provisioning stalled')
+        return left
+
+    def recv(self,size):
+        self.link.settimeout(self.remaining())
+        return self.link.recv(size)
+
+    def sendall(self,data):
+        need(self.stage==1,'unexpected leaf submission')
+        self.stage=2  # Commit before I/O: an uncertain write is never retried.
+        self.link.settimeout(self.remaining());self.link.sendall(data)
+
+    def verified(self,stage):
+        need((self.stage,stage) in ((0,1),(2,3)),'wrong edge protocol transition')
+        self.remaining();self.stage=stage
+        self.watch.advance(5,int(sha(b'edge-domain' if stage==1 else b'edge-loaded')[:14],16))
+        self.remaining()
+
+
 class Observation:
     """Only projected, ordered records from this boot. No log replay."""
 
     def __init__(self, phase, nonce, project, provision=None):
         self.phase, self.nonce = phase, nonce
         self.project, self.provision = project, provision
+        self.provision_pending=False
         self.events, self.witness = [], {}
         self.terminal = None
         self.reserved = False
@@ -320,7 +398,8 @@ class Observation:
                 need(not self.events, 'duplicate start')
                 self.events.append('start')
                 if self.provision:
-                    self.provision()
+                    need(self.phase=='edge','unexpected edge provisioning')
+                    self.provision_pending=True
             elif msg in (f'P0_COORD {k}' for k in (*PROVIDERS, 'authorized')) or msg.startswith('CA controlled'):
                 self.events.append(msg)
             elif msg in (f'P0_COORD {outcome} {self.nonce} {self.phase}' for outcome in ('done', 'failed')):
@@ -348,7 +427,13 @@ class Observation:
             self.events.append(event)
         return event
 
+    def after_start(self,watch):
+        if self.provision_pending:
+            self.provision_pending=False
+            self.provision(watch)
+
     def check(self, evidence):
+        need(not self.provision_pending,'missing edge provisioning')
         need(
             self.terminal in ('done', 'failed', 'startup') and evidence == 'COORD END ' + self.terminal,
             'missing or fenced completion',
@@ -455,6 +540,12 @@ class Campaign:
             k: getattr(args, k)
             for k in ('services', 'domain', 'workplace', 'baseline', 'android', 'policy', 'crl', 'chain')
         }
+        if getattr(args,'image_store',None) is not None:
+            image_drive(args.image_store)
+            self.files['image_store']=args.image_store
+            receipt=args.image_store.with_suffix('.json')
+            storage.approved(receipt)
+            self.files['image_receipt']=receipt
         need(
             all(stat.S_ISREG(p.lstat().st_mode) for p in self.files.values())
             and not args.android.stat().st_mode & 0o222
@@ -465,6 +556,9 @@ class Campaign:
             checked_snapshot(Path(tmp), args.chain.read_bytes(), args.crl, profile='sso')
         self.pins = {k: file_identity(p) for k, p in self.files.items()}
         self.inputs = {k: digest(p) for k, p in self.files.items()}
+        self.generation=None
+        if 'image_store' in self.files:
+            self.generation=image_generation(private_read(self.files['image_receipt']),self.inputs,args.bundle/'units')
         need(
             len({v[:2] for v in self.pins.values()}) == len(self.files) and self.inputs['policy'] == POLICY,
             'distinct inputs and disposable commissioning policy required',
@@ -507,6 +601,7 @@ class Campaign:
             ],
             paths={k: str(v) for k, v in vars(args).items() if isinstance(v, Path)},
         )
+        if self.generation is not None:self.contract['software']=self.generation
         self.nonce = secrets.token_hex(32)
 
     def evidence_file(self, path, value):
@@ -518,6 +613,8 @@ class Campaign:
         from qbt_notice import saved
         from policy import verify
 
+        storage.placement(self.args)
+        if 'image_receipt' in self.files:storage.approved(self.files['image_receipt'])
         storage.layout(self.args)
         need(saved() and verify(self.args.domain_bundle) == 'sso', 'commissioning decision changed')
         edge_closure(self.args.domain_bundle / 'units')
@@ -537,8 +634,8 @@ class Campaign:
         need(all(sha(private_read(p)) == pin for p, pin in self.evidence.items()), 'campaign witness changed')
 
     def retain(self, work, ok, pins):
-        # Rotation requires settled stops. Unregistered failures are never
-        # resumed; destruction is a separate, per-lane retention review.
+        # Never enroll a fenced attempt. Unresolved and recovery failures are
+        # holds, not candidates for the ordinary failure retirement path.
         if not ok and work.name != 'clients':
             return
         if not ok:
@@ -613,7 +710,8 @@ class Campaign:
         )
         self.check()
         host, peer = socket.socketpair()
-        with host, peer:
+        from flight import capture
+        with host, peer, capture(work,phase,self.nonce) as diagnostics:
             mem = Controller(8, work / (phase + '.mem'), work / (phase + '.sock'), host, lambda: None)
             proof = boot(
                 work,
@@ -629,14 +727,17 @@ class Campaign:
                 elastic=(mem, peer, guest_args),
                 boot_seconds=seconds + 200,
                 observer_seconds=seconds,
-                shutdown_seconds=300,
+                shutdown_seconds=600,
                 independent=True,
                 serial_project=projection,
+                flight_peer=diagnostics,
                 import_credentials=tuple(public),
                 public_credentials=public,
                 os_phase='restart',
                 android_image=self.args.android if clients else None,
                 cold_fixture=medium,
+                image_store=None if domain or not self.files.get('image_store') else
+                    (self.files['image_store'],self.generation['table']),
                 domain_edge=edge[0] if domain else None,
             )
         os_drive(work, target, 'restart')
@@ -676,8 +777,6 @@ class Campaign:
         if ok:
             self.check()
             need(retention.custody(self.args, work) == uid, 'changed client binding')
-            # The next cold source is on the other device. Do not duplicate
-            # or unlink the client disk to make room for it.
             need(retention.settled(site) and stopped(site) == cut and site_disk_uuid(site) == uid,
                  'changed or unresolved client site')
             self.artifacts[site] = list(cut['identity'])
@@ -690,7 +789,7 @@ class Campaign:
             return {
                 'p0-ca-disruptive': ('provider.openbao:synthetic:' + phase).encode(),
                 'p0-ca-db-cut': ':'.join((phase, *DATABASES)).encode(),
-                'p0-ca-bao-observer': (TESTS / 'assurance-bao.py').read_bytes(),
+                'p0-ca-bao-observer': (TESTS / 'assurance-bao-coordinated.py').read_bytes(),
             }
 
         public = authority('initial') | {
@@ -704,7 +803,8 @@ class Campaign:
             fcntl.fcntl(fd, fcntl.F_ADD_SEALS, FROZEN)
             cut = source['identity'], source['sha256']
             target, identity, pin = cold_copy(
-                work, site, 7200, expected_cut=cut, recovery=(self.args.store, binding), compress=True
+                work, site, None, expected_cut=cut, recovery=(self.args.store, binding), compress=True,
+                advance=lambda step:self.trace(1,3+step)
             )
             need(
                 (identity, pin) == cut
@@ -724,6 +824,7 @@ class Campaign:
                     target=file_identity(target),
                     uuid=uid,
                     archive=digest(work / 'site.age'),
+                    software=self.generation,
                 ),
             )
             ok, second, _ = self.observe(work, target, 'returning', authority('returning'), medium=fd)
@@ -802,12 +903,27 @@ class Campaign:
                     site=site_disk_uuid(baseline),
                     observer=digest(TESTS / 'sibling-observer.sh'),
                     payload=digest(payload),
-                    identities=[retention.owned(p)[:2] for p in (site, work / retention.OS, root / 'work.raw')],
                 ),
             )
             self.check()
             left, right = socket.socketpair()
             with left, right:
+
+                from contextlib import contextmanager
+                @contextmanager
+                def recorder(phase):
+                    from flight import capture
+                    with capture(work,phase,self.nonce) as port:
+                        yield port
+                    # diagnostic.boot requires clean QEMU exit and e2fsck.
+                    self.evidence_file(work/(phase+'.shutdown'),dict(
+                        nonce=self.nonce,phase=phase,terminal='done'))
+
+                import queue
+                cold_proofs=queue.SimpleQueue()
+                def advance(step):
+                    cold_proofs.put((step,time.monotonic()))
+                    self.trace(2,3+step)
 
                 def services(observe):
                     def project(line):
@@ -817,8 +933,10 @@ class Campaign:
                             seen.append(value)
                         return value
 
+                    project.cold_proofs=cold_proofs
                     host, peer = socket.socketpair()
-                    with host, peer:
+                    from flight import capture
+                    with host, peer, capture(work,'peer',self.nonce) as diagnostics:
                         mem = Controller(8, work / 'peer.mem', work / 'peer.sock', host, lambda: None)
                         result = boot(
                             work,
@@ -834,10 +952,11 @@ class Campaign:
                             elastic=(mem, peer, guest_args),
                             boot_seconds=4270,
                             observer_seconds=4200,
-                            shutdown_seconds=300,
+                            shutdown_seconds=600,
                             independent=True,
                             observer_uart=True,
                             serial_project=project,
+                            flight_peer=diagnostics,
                             import_credentials=tuple(public),
                             public_credentials=public,
                             os_phase='restart',
@@ -856,7 +975,7 @@ class Campaign:
 
                 try:
                     self.sib['returning_device'](
-                        args.workplace, right, services, recovery=(args.work_store, binding)
+                        args.workplace, right, services, recovery=(args.work_store, binding), recorder=recorder, advance=advance
                     )
                     ok = True
                 except DeviceFailure:
@@ -929,13 +1048,12 @@ class Campaign:
         leaf, link = socket.socketpair()
         unused, nic = socket.socketpair()
         with leaf, link, unused, nic:
-            leaf.settimeout(60)
-
-            def send():
-                exchange(leaf, b'DOMAIN1')
+            def send(watch):
+                channel=EdgeChannel(leaf,watch)
+                exchange(channel,b'DOMAIN1');channel.verified(1)
                 current, secret, _ = verified_leaf(profile='sso')
                 need(current == chain, 'changed commissioned chain')
-                provision(leaf, current, secret)
+                provision(channel,current,secret);channel.verified(3)
 
             extra = (str(len(raw)), str(medium.stat().st_size), sha(raw), sha(normalized.encode()))
             ok, _, _ = self.observe(work, site, 'edge', public, edge=((link, nic, medium), extra), provision=send)
@@ -954,15 +1072,18 @@ def supervise(campaign, output, approved):
     save(output / 'contract.json', dict(nonce=nonce, contract=contract))
     original = sha(record(dict(nonce=nonce, contract=contract)))
     campaign.evidence[output / 'contract.json'] = original
-    with storage.iteration(campaign, output, original):
-        return execute_lanes(campaign, output, approved, original)
+    from flight import campaign_capture
+    with storage.iteration(campaign, output, original), campaign_capture(output,nonce) as trace:
+        campaign.trace=trace
+        return execute_lanes(campaign,output,approved,original)
 
 
-def execute_lanes(campaign, output, approved, original):
-    contract, nonce = campaign.contract, campaign.nonce
+def execute_lanes(campaign,output,approved,original):
+    contract=campaign.contract;nonce=campaign.nonce
     pins = {}
     results = {}
-    for name in ORDER:
+    for number,name in enumerate(ORDER):
+        campaign.trace(number,0)
         campaign.check()
         need(
             digest(output / 'contract.json') == original and sha(record(contract)) == approved, 'modified contract'
@@ -976,8 +1097,6 @@ def execute_lanes(campaign, output, approved, original):
         try:
             ok = getattr(campaign, name)(work)
         except (TimeoutError, sp.TimeoutExpired):
-            # A timeout is evidence for a later discard review, never a
-            # shutdown witness or permission to continue the campaign.
             save(work / 'timeout.json', intent)
             raise
         campaign.check()
@@ -1003,8 +1122,22 @@ def execute_lanes(campaign, output, approved, original):
                 'foreign or contradictory shutdown',
             )
             pins[path] = sha(data)
+        if name=='recovery' and ok and 'software' in contract:
+            cut=work/'cut.json'
+            need(campaign.evidence[cut]==sha(private_read(cut)), 'software cut changed')
+            pins[cut]=campaign.evidence[cut]
+        # A missing recorder is not a functional failure. Pin available
+        # diagnostics separately, so replay cannot accept a substituted stream.
+        recordings={}
+        for phase in (names+['workplace-install','workplace-restart'] if name=='sibling' else names):
+            for suffix in ('.flight.summary','.flight.jsonl.gz'):
+                path=work/(phase+suffix)
+                try:
+                    if stat.S_ISREG(path.lstat().st_mode):recordings[path.name]=digest(path)
+                except OSError:pass
         results[name] = dict(
             **intent,
+            recordings=recordings,
             passed=campaign.groups[name] if ok else [],
             evidence={p.name: h for p, h in pins.items() if p.parent == work},
         )
@@ -1016,7 +1149,9 @@ def execute_lanes(campaign, output, approved, original):
             digest(output / 'contract.json') == original and all(digest(p) == h for p, h in pins.items()),
             'campaign evidence changed',
         )
+        campaign.trace(number,1 if ok else 2)
         campaign.retain(work, ok, pins)
+        campaign.trace(number,3)
     campaign.check()
     need(
         digest(output / 'contract.json') == original and all(digest(p) == h for p, h in pins.items()),
@@ -1065,6 +1200,7 @@ def main():
         action='store_true',
         help='include verified, settled client failure disk retirement in the reviewed contract',
     )
+    parser.add_argument('--image-store',type=Path,help='immutable P0IMAGES for client and cold-provider boots')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--plan', action='store_true')
     mode.add_argument('--authorize-development', metavar='REVIEWED_PLAN_SHA256')
@@ -1092,7 +1228,6 @@ def main():
         'qemu-system-x86_64',
         'qemu-storage-daemon',
         'mke2fs',
-        'lsof',
         'zstd',
         'age',
         'age-keygen',
@@ -1110,7 +1245,7 @@ def main():
         args.baseline,
         args.bundle,
         args.domain_bundle,
-    )
+    ) + ((args.image_store,) if args.image_store is not None else ())
     need(
         not any(p.is_relative_to(pool) for p in inputs for pool in pools), 'dedicated pools must exclude all inputs'
     )

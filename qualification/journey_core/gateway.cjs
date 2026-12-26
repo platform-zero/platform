@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('./progress.cjs');
+
 // Independent first-use issuer login; never infer group refusal from a redirect.
 const assert=require('node:assert/strict');
 const {credential,issuerStep,returningStep}=require('./identity.cjs');
@@ -24,7 +26,7 @@ async function gatewayLogin(browser,entry,role,excluded,state,grant){
   const origin=new URL(entry).origin,context=await browser.newContext({acceptDownloads:false,serviceWorkers:'block',viewport:{width:1500,height:960}});
   // Disables HTTP cache too: the return journey must reopen real responses.
   await context.route('**/*',r=>[origin,issuer,gateway].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
-  const p=await context.newPage();p.setDefaultTimeout(16000);p.setDefaultNavigationTimeout(45000);
+  const p=await context.newPage();p.setDefaultTimeout(supervision.limit(16000));p.setDefaultNavigationTimeout(supervision.limit(45000));
   let id;
   if(grant){
     assert.equal(entry,readEntry(grant.journey,excluded));
@@ -39,7 +41,7 @@ async function gatewayLogin(browser,entry,role,excluded,state,grant){
     if(u.origin===gateway&&u.pathname==='/oauth2/callback')callback=r.status();
     if(u.origin===origin&&callback&&(origin!==route('websearch')||r.url()===entry))returned=r.status();});
   await p.goto(entry);
-  for(let i=0;i<160;i++){
+  for(let i=0;i<supervision.polls(160);i++){
     if(state.password&&state.secret&&[302,303].includes(callback)){
       if((excluded&&returned===403)||(!excluded&&returned===200&&new URL(p.url()).origin===origin)){
         if(grant)assert(state.submitted&&state.otpSubmitted,'returning authentication incomplete');
@@ -79,7 +81,7 @@ async function finishRead(key,...pages){
     assert((await c.cookies(app)).some(cookie=>cookie.name==='_p0v3_edge'));
     assert(!(await c.cookies(app.replace('https:','http:'))).some(cookie=>cookie.name==='_p0v3_edge'));
     await clientLogout(c,'p0v3-edge');
-    const q=await c.newPage();q.setDefaultTimeout(16000);
+    const q=await c.newPage();q.setDefaultTimeout(supervision.limit(16000));
     try{
       await q.goto(gateway+'/oauth2/sign_out');
       assert.equal((await edge(c)).length,0);

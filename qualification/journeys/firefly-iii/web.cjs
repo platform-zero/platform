@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
 const {launch, credential, issuerStep, returningStep, origin:endpoint, issuer} = require('../../journey_core/browser.cjs');
@@ -16,7 +18,7 @@ async function login(browser, role, enrollment, {importer=false}={}) {
   const direct=process.env.PW_FINANCE_MODE==='direct';
   const allowed=[origin,...(direct?[]:[issuer]),...(importer?[endpoint('firefly-importer')]:[])];
   await context.route('**/*', r => allowed.includes(new URL(r.request().url()).origin) ? r.continue() : r.abort());
-  const p = await context.newPage(); p.setDefaultTimeout(18000);
+  const p = await context.newPage(); p.setDefaultTimeout(supervision.limit(18000));
   const tour = p.locator('button.shepherd-cancel-icon:visible').first();
   await p.addLocatorHandler(tour, () => tour.click());
   if(direct){
@@ -44,7 +46,7 @@ async function login(browser, role, enrollment, {importer=false}={}) {
       callback=['invalid_scope','access_denied','invalid_request','unauthorized_client'].includes(reason)?`${r.status()} ${reason}`:r.status();
     }else doc=r.status();});
   await p.goto(origin+'/');
-  for(let i=0;i<150;i++){
+  for(let i=0;i<supervision.polls(150);i++){
     const u=new URL(p.url());
     if(u.origin===issuer){
       sawIssuer=true;
@@ -178,9 +180,10 @@ async function run(grant=null){
     at('peer sign-in');const peer=await login(b,'outsider',peerState);const peerWallet='Separate '+(grant?grant.seed:tag);
     if(!grant){at('peer first use');await onboard(peer,peerWallet);}
     else await starter(peer,peerWallet,grant.binding.accounts.outsider);
-    at('open wallet');await createWallet(owner,wallet);await enterExpense(owner,wallet,note,merchant);
-    at('original balance');const originalAccount=await balance(owner,wallet,'87.66');
-    at('original register');const originalExpense=await register(owner,note,merchant);
+    const step=require('../../journey_core/progress.cjs').journey('firefly-iii.record-expense');
+    at('open wallet');await step('wallet',()=>createWallet(owner,wallet));await step('expense',()=>enterExpense(owner,wallet,note,merchant));
+    at('original balance');const originalAccount=await step('balance',()=>balance(owner,wallet,'87.66'));
+    at('original register');const originalExpense=await step('register',()=>register(owner,note,merchant));
     await owner.context().close();at('fresh owner login');
     const controls=process.env.PW_FINANCE_CONTROLS==='1'?require('./sso-controls.cjs'):null;
     const returned=controls?await controls.returning(b,nextLogin(ownerState),at):null;
@@ -190,8 +193,8 @@ async function run(grant=null){
     assert.deepEqual([accountPath,expensePath],[originalAccount,originalExpense]);
     at('independent administration');await assets(peer);await accountRow(peer,peerWallet).waitFor();assert.equal(await accountRow(peer,wallet).count(),0);
     await visit(peer,'/transactions/withdrawal/all');assert.equal(await peer.getByRole('link',{name:note,exact:true}).count(),0);
-    at('peer wallet link');const peerAccount=await peerDenial(peer,accountPath);
-    at('peer expense link');const peerExpense=await peerDenial(peer,expensePath);
+    at('peer wallet link');const peerAccount=await step('wallet-denied',()=>peerDenial(peer,accountPath));
+    at('peer expense link');const peerExpense=await step('expense-denied',()=>peerDenial(peer,expensePath));step.finish();
     at('owner recheck');assert.equal(await balance(fresh,wallet,'87.66'),accountPath);assert.equal(await register(fresh,note,merchant),expensePath);
     let controlEvidence={};
     if(controls){at('excluded issuer member');const excludedSubject=await controls.exclusion(b,grant?.nonmember);

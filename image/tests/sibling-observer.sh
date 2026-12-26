@@ -106,7 +106,7 @@ try:
         result=sp.run([*prefix,'python3','-IB','-c',
             'import socket;socket.create_connection(("10.77.0.2",22),2).close()'],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=5)
         return not result.returncode
-    deadline=time.monotonic()+100
+    deadline=time.monotonic()+(600 if os.environ.get('P0_ACTIVITY_FD')=='3' else 100)
     while time.monotonic()<deadline:
         if ready(): break
         time.sleep(1)
@@ -246,7 +246,18 @@ try:
             else: original.unlink()
     stage='teardown'
     ip('netns','delete','p0-ca')
-except Exception:
+except Exception as failure:
+    if stage.startswith('fixture-'):
+        # Only an installed code coordinate, never exception text, source,
+        # local variables, request data, paths or a guest-supplied label.
+        modules=('journey_core/sibling_native','journey_core/fresh','full_stack/shared_vm','full_stack/actions')
+        known={'/opt/ca/qualification/'+name+'.py':i for i,name in enumerate(modules,1)}
+        frame=failure.__traceback__;suffix=''
+        while frame:
+            index=known.get(frame.tb_frame.f_code.co_filename)
+            if index and 0<frame.tb_lineno<=9999:suffix=f'-{index}-{frame.tb_lineno}'
+            frame=frame.tb_next
+        stage+=suffix
     print('P0-SIBLING failed '+stage,flush=True)
     sys.exit(1)
 print('P0-SIBLING passed',flush=True)

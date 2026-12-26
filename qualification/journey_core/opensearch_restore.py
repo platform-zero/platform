@@ -31,16 +31,17 @@ def request(role,method,path,body):
 
 
 def exchange(role,method,path,body):
+    from provider_guard import bound
     # Same CA, DNS identity and three client roles as the compiled private graph.
     addr = subprocess.check_output(['podman','inspect','--type','container','--format',
         '{{(index .NetworkSettings.Networks "p0v3-vm-net-opensearch-data").IPAddress}}',
-        'p0v3-vm-opensearch'],text=True,timeout=10).strip()
+        'p0v3-vm-opensearch'],text=True,timeout=bound(10)).strip()
     if ipaddress.IPv4Address(addr) not in ipaddress.IPv4Network('10.0.0.0/8'):
         raise PermissionError('unexpected search network')
     ctx = ssl.create_default_context(cafile=str(INPUT/'opensearch-ca.pem'))
     ctx.load_cert_chain(INPUT/f'opensearch-{role}.pem',INPUT/f'opensearch-{role}-key.pem')
-    with socket.create_connection((addr,9200),timeout=15) as channel:
-        conn = http.client.HTTPSConnection('opensearch',9200,context=ctx,timeout=15)
+    with socket.create_connection((addr,9200),timeout=bound(15)) as channel:
+        conn = http.client.HTTPSConnection('opensearch',9200,context=ctx,timeout=bound(15))
         try:
             conn.sock = ctx.wrap_socket(channel,server_hostname='opensearch')
             conn.request(method,path,json.dumps(body),{'Content-Type':'application/json'})
@@ -56,26 +57,32 @@ def exercise(phase,site,send):
     if phase not in ('initial','returning'): raise PermissionError('invalid cut')
     index = 'p0-ca-'+hashlib.sha256(site).hexdigest()[:24]
     prefix = '/'+index
+    from provider_guard import procedure
+    op=procedure(2,phase)
     created = None
     if phase=='initial':
         created = secrets.token_hex(32)
-        status,reply = send('admin','PUT',prefix+'/_create/one?refresh=true',{'marker':created})
-        if status!=201 or reply.get('result')!='created' or reply.get('_id')!='one' or reply.get('_index')!=index:
-            raise RuntimeError('unconfirmed index creation')
+        with op.step('create'):
+            status,reply = send('admin','PUT',prefix+'/_create/one?refresh=true',{'marker':created})
+            if status!=201 or reply.get('result')!='created' or reply.get('_id')!='one' or reply.get('_index')!=index:
+                raise RuntimeError('unconfirmed index creation')
     query={'query':{'ids':{'values':['one']}},'track_total_hits':True}
     # A health-only principal must be denied the same read, not just a bad URL.
-    status,reply=send('node','POST',prefix+'/_search',query)
-    if status!=403 or reply.get('error',{}).get('type')!='security_exception':
-        raise RuntimeError('missing index denial')
-    status,reply=send('reader','POST',prefix+'/_search',query)
-    if (status!=200 or reply['timed_out'] is not False or reply['_shards']['failed']!=0 or
-            reply['hits']['total']!={'value':1,'relation':'eq'}):
-        raise RuntimeError('incomplete index query')
-    hit,=reply['hits']['hits']
-    marker=hit['_source']['marker']
-    if (hit['_index']!=index or hit['_id']!='one' or len(marker)!=64 or bytes.fromhex(marker).hex()!=marker or
-            (created is not None and marker!=created)):
-        raise RuntimeError('unexpected index document')
+    with op.step('health-denied'):
+        status,reply=send('node','POST',prefix+'/_search',query)
+        if status!=403 or reply.get('error',{}).get('type')!='security_exception':
+            raise RuntimeError('missing index denial')
+    with op.step('query'):
+        status,reply=send('reader','POST',prefix+'/_search',query)
+        if (status!=200 or reply['timed_out'] is not False or reply['_shards']['failed']!=0 or
+                reply['hits']['total']!={'value':1,'relation':'eq'}):
+            raise RuntimeError('incomplete index query')
+        hit,=reply['hits']['hits']
+        marker=hit['_source']['marker']
+        if (hit['_index']!=index or hit['_id']!='one' or len(marker)!=64 or bytes.fromhex(marker).hex()!=marker or
+                (created is not None and marker!=created)):
+            raise RuntimeError('unexpected index document')
+    op.finish()
     return hashlib.sha256(site+bytes.fromhex(marker)).hexdigest()
 
 

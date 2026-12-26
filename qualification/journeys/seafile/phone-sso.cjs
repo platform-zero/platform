@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Drive the browser opened by SeaDroid. The app owns the polling token.
 const assert=require('node:assert/strict');
 const {setTimeout:pause}=require('node:timers/promises');
@@ -39,7 +41,7 @@ async function run(mark){
   const p=await attach(Number(process.argv[2]),[issuer,files],mark);
   const flow=exchange(p);
   mark('tab-issuer');
-  const end=Date.now()+155000;
+  const end=supervision.until(Date.now(),155000);
   while(Date.now()<end){
     const u=new URL(p.url());
     if(u.origin===issuer){

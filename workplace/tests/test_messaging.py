@@ -57,6 +57,42 @@ class Signing(unittest.IsolatedAsyncioTestCase):
 
 
 class Store(unittest.IsolatedAsyncioTestCase):
+    async def test_linked_matrix_preserves_server_poll_and_rejects_orphan(self):
+        import socket,threading
+        from messaging import linked_parent,LinkedClient
+        import asyncio
+        from types import SimpleNamespace
+        args=('/unused','https://matrix.invalid','@pilot:matrix.invalid','DEVICE','unused','a'*32)
+        left,right=socket.socketpair(type=socket.SOCK_SEQPACKET)
+        with left,right:
+            def attach():right.sendall(right.recv(33))
+            responder=threading.Thread(target=attach);responder.start()
+            with linked_parent(left):
+                responder.join()
+                actor=Device(*args);client=actor.client
+                self.assertIsInstance(client,LinkedClient)
+                self.assertEqual((client.config.request_timeout,client.config.max_timeouts,client.config.max_limit_exceeded),(0,0,0))
+                client.access_token='test'
+                client.client_session=SimpleNamespace(request=AsyncMock())
+                with patch.object(client,'create_matrix_response',new_callable=AsyncMock),patch.object(client,'receive_response',new_callable=AsyncMock):
+                    await client.sync(timeout=5000)
+                call=client.client_session.request.await_args
+                self.assertIn('timeout=5000',call.args[1]);self.assertEqual(call.kwargs['timeout'],0)
+                room='!room:matrix.invalid';peer='@peer:matrix.invalid';attempt=0
+                async def sync(_):
+                    nonlocal attempt
+                    attempt+=1
+                    if attempt==9:client.invited_rooms[room]=SimpleNamespace(inviter=peer)
+                    if attempt==16:client.rooms[room]=SimpleNamespace(encrypted=True)
+                actor.sync=sync
+                with patch.object(client,'join',new_callable=AsyncMock,return_value=nio.JoinResponse(room)) as join,patch.object(asyncio,'sleep',new_callable=AsyncMock):
+                    await actor.accept(room,peer);join.assert_awaited_once_with(room)
+            self.assertEqual(Device(*args).client.config.request_timeout,20)
+        left,right=socket.socketpair(type=socket.SOCK_SEQPACKET)
+        with left,right:
+            right.sendall(b'wrong')
+            with self.assertRaises(RuntimeError),linked_parent(left):self.fail()
+
     async def test_missing_joined_state_is_not_send_permission(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

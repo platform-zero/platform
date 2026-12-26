@@ -24,9 +24,10 @@ CREDENTIALS=Path('/run/p0-ca-caddy')
 
 
 def target():
+    import provider_guard as guard
     fmt='{{.Id}} {{.Image}} {{(index .NetworkSettings.Networks "p0v3-vm-net-domain-link").IPAddress}}'
     cid,image,addr=subprocess.check_output(['podman','inspect','--type','container','--format',fmt,'p0-domain-edge'],
-                                           text=True,timeout=10).split()
+                                           text=True,timeout=guard.bound(10)).split()
     if (len(cid)!=64 or bytes.fromhex(cid).hex()!=cid or image!=policy.CADDY_ID or
             ipaddress.IPv4Address(addr) not in ipaddress.IPv4Network('10.0.0.0/8')):
         raise PermissionError('wrong edge')
@@ -34,7 +35,8 @@ def target():
 
 
 def handshake(ctx,addr,name):
-    with socket.create_connection((addr,8443),timeout=5) as tcp,ctx.wrap_socket(tcp,server_hostname=name) as tls:
+    import provider_guard as guard
+    with socket.create_connection((addr,8443),timeout=guard.bound(5)) as tcp,ctx.wrap_socket(tcp,server_hostname=name) as tls:
         return b''.join(ssl.DER_cert_to_PEM_cert(cert).encode() for cert in tls.get_unverified_chain())
 
 
@@ -64,11 +66,17 @@ def exclusions(addr):
 
 
 def reload_edge(cid,addr,witness):
-    before=witness(addr)
-    subprocess.run(['podman','exec',cid,'/usr/bin/caddy','reload','--force','--config','/etc/p0-edge.json'],
-                   check=True,capture_output=True,timeout=30)
-    if target()!=(cid,addr) or witness(addr)!=before:
-        raise RuntimeError('edge changed on reload')
+    import provider_guard as guard
+    op=guard.procedure(6,'edge')
+    before=op.once('before',witness,addr)
+    guard.publish(6,1)
+    op.once('reload',subprocess.run,['podman','exec',cid,'/usr/bin/caddy','reload','--force','--config','/etc/p0-edge.json'],
+                   check=True,capture_output=True,timeout=guard.bound(30))
+    with op.step('unchanged'):
+        if target()!=(cid,addr) or witness(addr)!=before:
+            raise RuntimeError('edge changed on reload')
+    op.finish()
+    guard.publish(6,2)
     return before
 
 

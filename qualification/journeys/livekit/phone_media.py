@@ -73,6 +73,7 @@ def audio_schema(path):
 def buses(site):
     """Generate bindings from this SDK's controller.proto. Connect after the AVD starts."""
     import grpc
+    import progress
     import grpc_tools
     from grpc_tools import protoc
     from google.protobuf.empty_pb2 import Empty
@@ -92,19 +93,19 @@ def buses(site):
         def audio():
             done=threading.Event()
             with grpc.secure_channel('127.0.0.1:8554',creds) as channel:
-                grpc.channel_ready_future(channel).result(timeout=12);stub=EmulatorControllerStub(channel)
-                if stub.getMicrophoneState(Empty(),timeout=4).realAudioEnabled:raise RuntimeError('physical microphone enabled')
+                grpc.channel_ready_future(channel).result(timeout=progress.bound(12));stub=EmulatorControllerStub(channel)
+                if stub.getMicrophoneState(Empty(),timeout=progress.bound(4)).realAudioEnabled:raise RuntimeError('physical microphone enabled')
                 freq=48000;fmt=P.AudioFormat(samplingRate=freq,format=P.AudioFormat.AUD_FMT_S16,channels=P.AudioFormat.Mono,mode=P.AudioFormat.MODE_REAL_TIME)
                 tone=b''.join(struct.pack('<h',round(8000*math.sin(2*math.pi*880*i/freq))) for i in range(2400))
                 def feed():
                     while not done.is_set():
                         yield P.AudioPacket(format=fmt,audio=tone)
                         done.wait(.05)
-                mic=stub.injectAudio.future(feed(),timeout=300)
+                mic=stub.injectAudio.future(feed(),timeout=progress.bound(300))
                 def sample():
                     if mic.done():raise RuntimeError('emulated microphone stopped: '+mic.code().name)
                     rate=16000; target=rate # half a second of mono s16le
-                    stream=stub.streamAudio(P.AudioFormat(samplingRate=rate,format=P.AudioFormat.AUD_FMT_S16,channels=P.AudioFormat.Mono),timeout=5)
+                    stream=stub.streamAudio(P.AudioFormat(samplingRate=rate,format=P.AudioFormat.AUD_FMT_S16,channels=P.AudioFormat.Mono),timeout=progress.bound(5))
                     try:
                         data=bytearray()
                         for pkt in stream:

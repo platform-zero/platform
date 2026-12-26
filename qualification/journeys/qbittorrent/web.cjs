@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Browser actions on a page already admitted by the real Keycloak gateway.
 // Seed creation, guest-volume digest and gateway enrollment are separate from these actions.
 const assert = require('node:assert/strict');
@@ -49,7 +51,7 @@ async function transfer(page, fixture, native, mark=()=>{}) {
   await peers.locator('#addPeersOk').click();
   // Wait for the selected row's displayed completion, not an API-only percentage.
   mark('wait for visible completion');
-  await row.getByText(/^100(?:\.0+)?%$/).first().waitFor({timeout:120000});
+  await row.getByText(/^100(?:\.0+)?%$/).first().waitFor({timeout:supervision.limit(120000)});
 }
 
 async function gatewayOnly(page, infoHash) {

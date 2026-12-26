@@ -76,8 +76,10 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
     (site / 'p0-rss-config.json').write_text(json.dumps(cfg))
     (site / 'p0-rss-tokens.json').write_text(json.dumps({'schemaVersion': 1, 'publicationEnabled': False, 'accounts': accounts}))
 
+    linked = os.environ.get('P0_LINKED_RSS') == 'yes'
+
     def cli(op):
-        return subprocess.run([sys.executable, '-I', str(P), op], timeout=25, check=True)
+        return subprocess.run([sys.executable, '-I', str(P), op], timeout=None if linked else 25, check=True)
 
     cli('init')
     cli('init')
@@ -124,7 +126,9 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         assert p['one'](reopened, 'SELECT key FROM delivery WHERE remote_id = %s', ('200',)) == (accepted[0],)
     with subprocess.Popen([sys.executable, '-I', str(P), 'serve-disabled']) as process:
         try:
-            for _ in range(30):
+            for _ in (iter(int, 1) if linked else range(30)):
+                if process.poll() is not None:
+                    raise RuntimeError('publisher exited before health observation')
                 if p['HEARTBEAT'].exists():
                     break
                 threading.Event().wait(0.1)

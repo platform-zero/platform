@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert = require('node:assert/strict');
 const {credential,issuerStep,returningStep,origin:route,issuer} = require('../../journey_core/browser.cjs');
 const origin = route('groupware');
@@ -21,7 +23,7 @@ function enrolled(){
 async function ssoLogin(browser,role,{context,warm=false}={}) {
   const c=context||await browser.newContext({serviceWorkers:'block',viewport:{width:1540,height:950}});
   if(!context)await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
-  const p=await c.newPage();p.setDefaultTimeout(15000);p.setDefaultNavigationTimeout(50000);
+  const p=await c.newPage();p.setDefaultTimeout(supervision.limit(15000));p.setDefaultNavigationTimeout(supervision.limit(50000));
   const id=grant?grant[role]:credential(role,'issuer');
   const profile=grant?{password:id.password,secret:id.secret,singleLogin:true,lastCode:profiles[role]?.lastCode}:profiles[role]??={};
   if(grant&&!warm)profiles[role]=profile;
@@ -33,7 +35,7 @@ async function ssoLogin(browser,role,{context,warm=false}={}) {
   await p.goto(origin+'/SOGo/');await p.getByRole('link',{name:'Sign in with Keycloak',exact:true}).click();
   const actor=(process.env.PW_SOGO_DELIVERY?mailActors():fixture('sogo','drafts'))[role];
   assert(role==='nonmember'||actor,'unbound mailbox role');
-  for(let i=0;i<175;i++){
+  for(let i=0;i<supervision.polls(175);i++){
     const u=new URL(p.url());
     if(u.origin===issuer){
       if(warm&&grant)assert(!await p.locator('#password,input[name=otp]').first().isVisible());
@@ -57,7 +59,7 @@ async function login(browser, role,options) {
   if(process.env.PW_SOGO_MODE==='sso')return ssoLogin(browser,role,options);
   const c = await browser.newContext({serviceWorkers:'block', viewport:{width:1540,height:950}});
   await c.route('**/*', r=>new URL(r.request().url()).origin===origin ? r.continue() : r.abort());
-  const p=await c.newPage(); p.setDefaultTimeout(15000);
+  const p=await c.newPage(); p.setDefaultTimeout(supervision.limit(15000));
   const id=credential(role,'native'); assert.equal((await p.goto(origin+'/SOGo/')).status(),200);
   await p.locator('[ng-model="app.creds.username"]:visible').fill(id.user);
   await p.locator('#passwordField:visible').fill(id.password);

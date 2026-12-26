@@ -12,6 +12,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]/'journey_core'))
+import progress
 from android_device import device
 from android_ui import ChromeRefusal, tab_failure, tab_process, tap_node, wait_chrome
 from signed_android import APK_DIGESTS, BROWSER, PERMISSIONS, verify_apk
@@ -39,7 +40,7 @@ def tap(d,n):
 
 
 def wait(d,*names,package=PKG,timeout=40):
-    end=time.monotonic()+timeout
+    end=progress.horizon(timeout)
     while time.monotonic()<end:
         n=ui(d.nodes(),names,package)
         if n is not None:return n
@@ -111,7 +112,7 @@ def sign_in(d,env,*,mark=lambda _:None):
     consent_path=Path(env['PW_SITE'])/'mastodon-consent-ready'
     mark('browser-issuer')
     with tab_process(d,env,HERE/'phone-login.cjs') as proc:
-        end=time.monotonic()+190; approved=False; foregrounded=False; chosen=False; denied=False
+        end=progress.horizon(190); approved=False; foregrounded=False; chosen=False; denied=False
         while time.monotonic()<end:
             try:nodes=d.nodes()
             except RuntimeError as exc:
@@ -135,7 +136,7 @@ def sign_in(d,env,*,mark=lambda _:None):
                     tap_node(d,chooser,chooser.get('package'));chosen=True;continue
             if ui(nodes,('Home','Notifications','Compose','New post','fab','compose_fab','Home timeline','tab_home'),PKG) is not None:
                 mark('native-confirm')
-                if not approved or proc.wait(timeout=12)!=0:
+                if not approved or proc.wait(timeout=progress.bound(12))!=0:
                     mark(tab_failure('mastodon',proc.returncode) or 'native-confirm')
                     raise RuntimeError('native client authorization not confirmed')
                 return
@@ -203,7 +204,7 @@ def prepare(home):
 def paired_token(home,mark):
     mark('social-paired');marker=home/'social-paired'
     private(home,'pair.tmp',(PHONE+'\n').encode());(home/'pair.tmp').rename(marker)
-    end=time.monotonic()+20
+    end=progress.horizon(20)
     while os.path.lexists(marker):
         if time.monotonic()>=end:raise RuntimeError('no mobile token proof')
         time.sleep(.2)
@@ -223,21 +224,26 @@ def paired(env, scratch, apk, suite, *, pilot=False, mark=lambda _:None):
     elif suite == 'mastodon-sso':
         mark('issuer-enrollment')
         # The phone starts its own login, without a browser grant or session.
-        sp.run(['node',HERE/'web.cjs','--phone-enroll'],env=env,check=True,timeout=200)
+        sp.run(['node',HERE/'web.cjs','--phone-enroll'],env=env,check=True,timeout=progress.bound(200))
     mark('emulator-start')
     with device(env,scratch,apk,suite,boot_timeout=250,mark=mark) as d:
         mark('phone-signin')
-        sign_in(d,env,mark=mark)
+        steps=progress.Journey('mastodon.phone-mention') if not pilot else None
+        if steps:steps.once('login',sign_in,d,env,mark=mark)
+        else:sign_in(d,env,mark=mark)
+        progress.verified('phone','server')
         if pilot:
             print('Mastodon login-only pilot; not qualified',flush=True)
         else:
             if not returning:marker='Phone parcel '+secrets.token_hex(6)
             mark('phone-post')
-            post(d,marker,cast)
+            steps.once('post',post,d,marker,cast)
             if returning:paired_token(home,mark)
             mark('web-readback')
-            sp.run(['node',HERE/'web.cjs','--phone-readback',marker],env=env,check=True,timeout=280,
-                   stdout=sp.DEVNULL if returning else None)
+            steps.once('readback',sp.run,['node',HERE/'web.cjs','--phone-readback',marker],env=env,check=True,
+                       timeout=progress.bound(280),stdout=sp.DEVNULL if returning else None)
+            steps.finish()
+            progress.verified('phone','readback')
     if returning:private(home,'observed',(PHONE+'\n').encode())
 
 

@@ -3,7 +3,52 @@ const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const vm=require('node:vm');
 const {passwordDenial}=require('./sso.cjs');
-const {visitorStatus}=require('./web.cjs');
+const {visitorStatus,dismissPrompt,pendingCompletion}=require('./web.cjs');
+const {procedure}=require('../../journey_core/progress.cjs');
+
+test('stale owner reads never repeat completion or authorize a mismatched task',async()=>{
+  const before={id:8,name:'fixture',frequencyType:'daily',assignedTo:7,nextDueDate:'2026-12-20T10:00:00Z'};
+  const after={...before,nextDueDate:'2026-12-21T10:00:00Z'};
+  const events=[];let writes=0,reads=0;
+  const plan=procedure(['once','read'],(...row)=>events.push(row));
+  await plan.once(1,async()=>++writes);
+  await assert.rejects(plan.once(1,async()=>++writes),/invalid step/);
+  assert.throws(()=>plan.finish(),/incomplete/);
+  assert.equal(await plan.read(2,async()=>++reads>720?after:before,
+    row=>pendingCompletion(before,row),async()=>{}),after);
+  plan.finish();assert.equal(writes,1);assert.equal(reads,721);
+  assert.equal(events.filter(([k,s,a])=>k===12&&s===2&&a===1).length,720);
+  for(const patch of [{id:9},{assignedTo:4},{frequencyType:'weekly'},{nextDueDate:'2026-12-22T10:00:00Z'}])
+    assert.throws(()=>pendingCompletion(before,{...before,...patch}));
+});
+
+test('uncertain writes and failed probes are terminal',async()=>{
+  let calls=0;
+  const plan=procedure(['once']);
+  const action=async()=>{calls++;throw Error('ack lost');};
+  await assert.rejects(plan.once(1,action),/ack lost/);
+  await assert.rejects(plan.once(1,action),/invalid step/);assert.equal(calls,1);
+  const read=procedure(['read']);
+  await assert.rejects(read.read(1,action,()=>true,async()=>{}),/ack lost/);
+  await assert.rejects(read.read(1,action,()=>true,async()=>{}),/invalid step/);assert.equal(calls,2);
+});
+
+test('optional timezone dismissal observes disappearance without repeating a click',async()=>{
+  let clicks=0,visible=true;
+  const probe={isVisible:async()=>visible,
+    async waitFor({state,timeout}){assert.equal(state,'hidden');assert.equal(timeout,0);visible=false;},
+    click({signal}){
+      clicks++;
+      return new Promise((_,reject)=>signal.addEventListener('abort',()=>{
+        reject(Object.assign(new Error(),{name:'AbortError',cause:signal.reason}));
+      },{once:true}));
+    }};
+  assert.equal(await dismissPrompt(probe,0),true);
+  assert.equal(await dismissPrompt(probe,0),false);
+  assert.equal(clicks,1);
+  visible=true;
+  await assert.rejects(dismissPrompt({...probe,click:async()=>{throw new Error('genuine failure');}},0),/genuine failure/);
+});
 
 test('visitor detail and edit require object absence, not generic denial',()=>{
   assert.equal(visitorStatus({status:()=>404}),404);
@@ -27,7 +72,9 @@ function fixture({status=403,error=reason,cookies=['_p0v3_edge'],location=new UR
         requests.push(path);
         assert.equal(options.method,'POST');assert.equal(options.redirect,'manual');
         assert.equal(options.body,'{}');assert.equal(options.headers['Content-Type'],'application/json');
-        assert(options.signal instanceof AbortSignal);
+        // A potentially submitted login probe is never retried. Inactivity is
+        // enforced outside the browser, not by an independent fetch clock.
+        assert.equal(options.signal,undefined);
         if(status===null)throw Error('private transport error');
         return {status,json:async()=>({error})};
       }

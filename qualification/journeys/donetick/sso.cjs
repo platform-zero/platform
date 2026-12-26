@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {credential,issuer:auth,gateway:gate,origin}=require('../../journey_core/browser.cjs');
 const {login,returningLogin}=require('../../journey_core/gateway.cjs');
@@ -47,7 +49,7 @@ async function actor(browser,role,at=()=>{},grant=null){
     actors.email ? {role,email:actors.email} : undefined);
   if(grant)assert.equal(account.subject,principal.subject);
   assert(!(await c.cookies(app)).some(x=>['_p0v3_edge','refresh_token'].includes(x.name)));
-  const p=await c.newPage();p.setDefaultTimeout(20000);let gateReturn=false;
+  const p=await c.newPage();p.setDefaultTimeout(supervision.limit(20000));let gateReturn=false;
   p.on('response',r=>{const u=new URL(r.url());if(u.origin===gate&&u.pathname==='/oauth2/callback'&&[302,303].includes(r.status()))gateReturn=true;});
   at('owner warm exchange');
   await p.goto(app+'/login');
@@ -60,8 +62,8 @@ async function actor(browser,role,at=()=>{},grant=null){
   at('owner warm exchange');
   assert.equal(await enter(p,principal),id);
   await p.waitForURL(u=>u.origin===app && !['/login','/auth/oauth2'].includes(u.pathname),
-    {waitUntil:'domcontentloaded',timeout:15000});
-  ownerSession={account,id};return p;
+    {waitUntil:'domcontentloaded',timeout:supervision.limit(15000)});
+  supervision.verified('authenticated');ownerSession={account,id};return p;
 }
 async function passwordDenial(p,at){
   const url=new URL(p.url());
@@ -75,7 +77,7 @@ async function passwordDenial(p,at){
     result=await p.evaluate(async expected=>{
       if(location.origin!==expected || location.pathname!=='/login')throw Error('login document replaced');
       const response=await fetch('/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:'{}',redirect:'manual',signal:AbortSignal.timeout(10000)});
+        body:'{}',redirect:'manual'});
       const status=response.status;
       if(status!==403)return {status,native:false};
       const body=await response.json().catch(()=>null);
@@ -103,6 +105,7 @@ async function finish(owner){
   await logout(account.page);await owner.goto(gate+'/oauth2/sign_out');
   assert(!(await c.cookies(app)).some(x=>x.name==='_p0v3_edge'));
   await owner.goto(app+'/');await owner.locator('#username').waitFor();assert.equal(new URL(owner.url()).origin,auth);
+  supervision.verified('retired');
   return {issuerSubject:account.subject,applicationUser:id,warmCallback:true,passwordRefused:403,reprompt:true};
 }
 module.exports={actor,finish,passwordDenial};

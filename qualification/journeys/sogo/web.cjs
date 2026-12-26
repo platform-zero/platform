@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict'),{execFileSync}=require('node:child_process'),path=require('node:path');
 const {launch,issuer}=require('../../journey_core/browser.cjs');
 const {origin,login,download}=require('./mail-ui.cjs');
@@ -6,19 +8,20 @@ const {saveDraft}=require('./prepare-draft.cjs');
 const {readDraftExport,mailboxRoot,matchesDraft,draftUID}=require('./draft-export.cjs');let stage='start';
 async function run({tag,count=1}={}){const b=await launch(origin);try{
  assert(Number.isInteger(count)&&count>=1&&count<=4);
- const saved=await saveDraft(b,s=>{stage=s;},tag);
+ const step=supervision.journey('sogo.save-draft');
+ const saved=await step('save',()=>saveDraft(b,s=>{stage=s;},tag));
  const {page:p,subject:subj,body,filename:file,recipient:to,sha256}=saved;await p.context().close();
- stage='return to drafts';const fresh=await login(b,'owner');await fresh.getByText('Drafts',{exact:true}).first().click();const item=fresh.locator('md-list-item.sg-message-list-item').filter({hasText:subj});await item.waitFor();
+ stage='return to drafts';const fresh=await step('return',()=>login(b,'owner'));await fresh.getByText('Drafts',{exact:true}).first().click();const item=fresh.locator('md-list-item.sg-message-list-item').filter({hasText:subj});await item.waitFor();
  const [view]=await Promise.all([fresh.waitForResponse(r=>r.ok()&&matchesDraft(new URL(r.url()),origin,'view')),item.click()]);
  const known=view.url();
  stage='read draft';await fresh.getByRole('heading',{name:subj,exact:true}).waitFor();
  const uid=draftUID(known,origin,saved.uid);
  assert.equal(await fresh.locator('md-list-item.sg-message-list-item:visible').count(),count);
  await require('../../journey_core/review.cjs')(fresh,origin);
- stage='download message';const message=await download(fresh,'Download message');
+ stage='download message';const message=await step('download',()=>download(fresh,'Download message'));
  const check=filename=>execFileSync('python3',['-B',path.join(__dirname,'check_message.py'),filename,subj,to,body,file,sha256]);
  check(message);assert(known);
- stage='other mailbox';const outside=await login(b,'outsider');const denied=await outside.evaluate(async url=>(await fetch(url,{cache:'no-store',redirect:'error'})).status,known);assert([403,404].includes(denied));
+ stage='other mailbox';const outside=await step('outsider',()=>login(b,'outsider'));const denied=await outside.evaluate(async url=>(await fetch(url,{cache:'no-store',redirect:'error'})).status,known);assert([403,404].includes(denied));
  let oidc;
  if(process.env.PW_SOGO_MODE==='sso'){
   stage='unbound and password refused';await login(b,'nonmember');
@@ -65,7 +68,7 @@ async function run({tag,count=1}={}){const b=await launch(origin);try{
   const after=await nativeCookies();
   assert(after.length===session.length&&session.every(c=>after.some(a=>a.name===c.name&&a.value===c.value)),
     'issuer logout changed the original native session');
-  stage='mailbox landing after issuer logout';const independent=await oc.newPage();independent.setDefaultTimeout(30000);
+  stage='mailbox landing after issuer logout';const independent=await oc.newPage();independent.setDefaultTimeout(supervision.limit(30000));
   if(shared){
     const response=await independent.goto(landing.href);assert(response?.ok());
     const destination=new URL(independent.url());assert.equal(destination.origin,origin);
@@ -76,7 +79,7 @@ async function run({tag,count=1}={}){const b=await launch(origin);try{
     // Same stock export, different page, original native session; no new OAuth login.
     await readDraftExport(independent,known,exported,origin,process.env.PW_SITE,check,s=>{stage=s;});
   }else await read(independent);
-  stage='native logoff';await logoff(independent);
+  stage='native logoff';await step('logoff',()=>logoff(independent));step.finish();
   stage='fresh issuer challenge';const next=await oc.newPage();await next.goto(origin+'/p0/groupware/sign-in');
   await next.locator('#password').waitFor();assert.equal(new URL(next.url()).origin,issuer);
   oidc={native:password,unbound:403,warmPasswordPosts:0,separateLogout:true};

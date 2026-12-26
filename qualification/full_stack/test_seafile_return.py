@@ -134,6 +134,11 @@ class NativeSSO(unittest.TestCase):
         with patch.object(phone.time,'sleep'):
             self.assertEqual(phone.stable_next(d,'https://files.example'), (360,350))
         self.assertEqual(d.nodes.call_count, 6)
+        # Device.nodes returns ElementTree nodes, not dictionaries.
+        from xml.etree.ElementTree import Element
+        d.nodes.side_effect=[[Element('node',n) for n in form()] for _ in range(2)]
+        with patch.object(phone.time,'sleep'):
+            self.assertEqual(phone.stable_next(d,'https://files.example'), (360,350))
         d.nodes.side_effect=[form(),form()]
         with patch.object(phone.time,'monotonic',side_effect=[0,1,2,25]),patch.object(phone.time,'sleep'),self.assertRaises(RuntimeError):
             phone.stable_next(d,'https://files.example')

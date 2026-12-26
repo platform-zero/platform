@@ -27,6 +27,10 @@ def enter(command):
         raise PermissionError('unconfined CA client')
     if 'P0_DEV_FILE' in os.environ or 'P0_DEV_SHA256' in os.environ:
         check_edit(Path(os.environ.pop('P0_DEV_FILE')),os.environ.pop('P0_DEV_SHA256'))
+    if os.environ.get('P0_CA_SUPERVISED')=='1':
+        if not all((Path('/run/p0-progress')/k).is_fifo() for k in ('events','proof')):
+            raise PermissionError('missing supervisor')
+        os.environ['NODE_OPTIONS']='--require='+str(Path(__file__).with_name('progress.cjs'))
     os.umask(0o077)
     os.execvp(command[0],command)
 

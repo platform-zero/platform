@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {randomBytes,randomInt}=require('node:crypto');
 const {launch}=require('../../journey_core/browser.cjs');
@@ -62,9 +64,10 @@ function watchKernel(page,worker,source){
   page.on('websocket',observe);
   return {
     async wait(){
-      const end=performance.now()+60000;
+      const end=supervision.until(performance.now(),60000);
       while(!ready&&!uncertain&&performance.now()<end)await page.waitForTimeout(100);
       assert(ready&&!uncertain&&performance.now()<end,'missing kernel handshake');
+      supervision.verified('witness');
     },
     check(count){assert(ready&&!uncertain&&executions===count,'unexpected kernel activity');},
     detach(){page.off('websocket',observe);},
@@ -75,7 +78,7 @@ async function executeOnce(page,editor,kernel,source,expected,mark){
   await kernel.wait();
   mark('kernel idle');
   const indicator=page.locator('.jp-Notebook-ExecutionIndicator:visible');
-  await indicator.and(page.locator('[data-status="idle"]')).waitFor({timeout:60000});
+  await indicator.and(page.locator('[data-status="idle"]')).waitFor({timeout:supervision.limit(60000)});
   mark('editor focus');
   await editor.click();
   await page.keyboard.insertText(source);
@@ -96,7 +99,7 @@ async function author(page,worker,{name,source,expected},mark){
   const python=page.locator('.jp-LauncherCard[data-category="Notebook"]').filter({hasText:/Python 3/});
   await python.click();
   const editor=page.locator('.jp-NotebookPanel:visible .jp-Notebook .jp-CodeCell .cm-content');
-  await editor.waitFor({timeout:60000});
+  await editor.waitFor({timeout:supervision.limit(60000)});
   // Name the empty file before execution. The save witness can then insist
   // on the final path, excluding any other document or autosave.
   mark('name and save');
@@ -125,8 +128,9 @@ async function run(mark,nonce){
   try{
     const worker=roles['member-a'],file=example(nonce);
     mark('login and start');
-    const page=await home(browser,'member-a');
-    await start(page,worker);
+    const step=require('../../journey_core/progress.cjs').journey('jupyter-notebook.execute-notebook');
+    const page=await step('member',()=>home(browser,'member-a'));
+    await step('spawn',()=>start(page,worker));
     const installed=nonce!==undefined;
     if(installed){
       // Do not inherit a restored tab or select the first of multiple editors.
@@ -134,18 +138,19 @@ async function run(mark,nonce){
       assert.equal(worker,'notelab');assert.match(nonce,/^[0-9a-f]{12}$/);
       const url=`${origin}/user/${worker}/lab/workspaces/p0-ca-author`;
       const response=await page.goto(url+'?reset',{waitUntil:'domcontentloaded'});
-      assert(response?.ok());await page.locator('.jp-DirListing-content').waitFor({timeout:65000});
+      assert(response?.ok());await page.locator('.jp-DirListing-content').waitFor({timeout:supervision.limit(65000)});
+      supervision.verified('authenticated');
       assert.equal(page.url().split(/[?#]/)[0],url);
       assert.equal(await page.locator('.jp-NotebookPanel:visible').count(),0);
     }
-    await author(page,worker,file,mark);
-    const {fresh}=await reopen(page,{worker,...file,installed},mark);
+    await step('execute-save',()=>author(page,worker,file,mark));
+    const {fresh}=await step('reopen',()=>reopen(page,{worker,...file,installed},mark));
     mark('clean stop');
-    await stop(fresh);
+    await step('stop',()=>stop(fresh));
     mark('unallocated login');
     const denied=await home(browser,'outsider');
     mark('unallocated worker denial');
-    assert.equal(await denySpawn(denied),403);
+    await step('denial',async()=>assert.equal(await denySpawn(denied),403));step.finish();
     mark('close unallocated browser');
     await denied.context().close();
   }finally{await browser.close();}

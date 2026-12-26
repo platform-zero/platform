@@ -15,6 +15,19 @@ import cache_read
 
 
 class Cache(unittest.TestCase):
+    def test_cache_inspection_requires_live_supervisor_for_delegation(self):
+        import provider_guard as guard
+        with patch.object(cache_read.subprocess,'run') as query:
+            with patch.dict(os.environ,P0_PROVIDER_WATCH='0'):
+                cache_read.query('inspect')
+                self.assertEqual(query.call_args.kwargs['timeout'],6)
+            with patch.object(guard,'bound',return_value=None) as attached:
+                cache_read.query('inspect');attached.assert_called_once_with(6)
+                self.assertIsNone(query.call_args.kwargs['timeout'])
+            with patch.object(guard,'bound',side_effect=RuntimeError('lost relay')),self.assertRaises(RuntimeError):
+                cache_read.query('inspect')
+            self.assertEqual(query.call_count,2)
+
     def test_only_named_disruptive_request(self):
         suite = runpy.run_path(str(HERE.parents[1]/'image/test-assurance-ovmf.py'))
         for journey, flag in [('provider.memcached',False),('provider.valkey',False),('integrated',True),(None,True)]:
@@ -69,6 +82,22 @@ class Cache(unittest.TestCase):
         import cache_restart as control
         import fresh
         import valkey_case
+        plan=json.dumps({'units':[dict(name='p0v3-vm-test',readiness=['true'])]}).encode()
+        ready=b'Id=p0v3-vm-test.service\nActiveState=active\nJob=\n'
+        with patch.object(control.c,'PLAN') as source,patch.object(control.sp,'check_output') as status,patch.object(control.time,'sleep') as wait:
+            source.read_bytes.return_value=plan;pin=control.c.digest(plan)
+            status.side_effect=[ready.replace(b'=active',b'=activating')]*701+[ready]
+            control.settled_consumers(pin);self.assertEqual(wait.call_count,701)
+            self.assertTrue(all(c.args[0][:2]==['systemctl','show'] for c in status.call_args_list))
+            queued=ready.replace(b'Job=',b'Job=13');wait.reset_mock()
+            status.side_effect=[queued.replace(b'=active',b'=inactive'),queued,ready]
+            control.settled_consumers(pin);self.assertEqual(wait.call_count,2)
+            for invalid in (b'',ready+b'\n'+ready,ready.replace(b'active',b'failed'),ready.replace(b'test',b'other'),
+                            ready.replace(b'=active',b'=inactive'),queued.replace(b'=active',b'=failed'),
+                            queued.replace(b'13',b'00'),queued.replace(b'13',b'bad')):
+                status.side_effect=[invalid]
+                with self.assertRaises((RuntimeError,ValueError)):control.settled_consumers(pin)
+            with self.assertRaises(PermissionError):control.settled_consumers('0'*64)
         from contextlib import nullcontext
         for key,operation in [('provider.memcached',cache),('provider.valkey',valkey_case)]:
             record={'journey':key};original='b'*64;replacement='c'*64

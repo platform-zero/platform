@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {home,issuer}=require('../../journey_core/routes.cjs');
 
@@ -10,18 +12,18 @@ async function selectSiteAccount(page){
   if(u.pathname!=='/auth/authorize')return false;
   const choice=page.getByText('Site account',{exact:true}).first();
   if(!await choice.isVisible())return false;
-  await choice.click({timeout:4000});return true;
+  await choice.click({timeout:supervision.limit(4000)});return true;
 }
 
 async function reprompt(context,dashboard,observe,mark){
   // The sign-out tab may still be redirecting. A new tab in the SAME context
   // retains all remaining cookies and local storage without interrupting it.
-  const page=await context.newPage();page.setDefaultTimeout(16000);
+  const page=await context.newPage();page.setDefaultTimeout(supervision.limit(16000));
   const witness=observe(page);
   mark('reopen-dashboard');
   await page.goto(home+dashboard,{waitUntil:'domcontentloaded'});
   let selected=false;
-  for(let i=0;i<80;i++){
+  for(let i=0;i<supervision.polls(80);i++){
     const u=new URL(page.url());
     if(u.origin===issuer){
       mark('fresh-issuer-prompt');

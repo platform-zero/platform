@@ -40,7 +40,8 @@ async function run(grantData=null) {
     await dialog.locator('input[type=text]').first().fill(library); await button(dialog,'Submit').click();
     const repo = link(writer,library); await repo.click();
     const picker = await uploadFiles(writer);
-    await picker.setFiles([[filename,payload],[cold,other]].map(([name,buffer])=>({name,mimeType:'text/plain',buffer})));
+    const op=require('../../journey_core/progress.cjs').journey('seafile.share-revoke');
+    await op('upload',()=>picker.setFiles([[filename,payload],[cold,other]].map(([name,buffer])=>({name,mimeType:'text/plain',buffer}))));
     await link(writer,filename).waitFor();await link(writer,cold).waitFor();
     const resource = new URL(await link(writer,filename).getAttribute('href'),files).href;
     assert.equal(new URL(resource).origin,files);
@@ -49,12 +50,12 @@ async function run(grantData=null) {
     assert.equal(new URL(resource).pathname,`/lib/${rid}/file/${filename}`);
     assert.equal(coldPreview.origin,files);assert.equal(coldPreview.pathname,`/lib/${rid}/file/${cold}`);
     step('Writer grants a read-only user share');
-    const grant=await grantReader(writer,library,libraryUrl,step);
+    const grant=await op('grant',()=>grantReader(writer,library,libraryUrl,step));
     step('Reader independently downloads the shared file');
     const {page:reader,context:readerContext} = await session(browser,'reader',accounts.reader);
     if (!(await link(reader,'Shared with me').isVisible())) await reader.getByLabel('Unfold',{exact:true}).first().click();
     await link(reader,'Shared with me').click(); await link(reader,library).click(); await link(reader,filename).waitFor();
-    await verifyFile(reader,filename,hash(payload));
+    await op('download',()=>verifyFile(reader,filename,hash(payload)));
     await noWriteControls(reader);
     await require('../../journey_core/review.cjs')(writer,files);
     step('Read-only permission is enforced on a pending change');
@@ -65,10 +66,10 @@ async function run(grantData=null) {
       await writer.locator('.permission-editor__option').filter({hasText:new RegExp('^'+label)}).click();
       await text(grant,label).waitFor();
     }
-    await permission('Read-Write'); await reader.reload();
+    await op('upgrade',()=>permission('Read-Write')); await reader.reload();
     await newFolder(reader);
     const folder = 'denied-'+id, pending = reader.getByRole('dialog');
-    await pending.getByLabel('Name',{exact:true}).fill(folder); await permission('Read-Only');
+    await pending.getByLabel('Name',{exact:true}).fill(folder); await op('downgrade',()=>permission('Read-Only'));
     const [write] = await Promise.all([reader.waitForResponse(r=>{
       const u=new URL(r.url());
       return r.request().method()==='POST' && r.request().frame()===reader.mainFrame() && u.origin===files &&
@@ -83,10 +84,10 @@ async function run(grantData=null) {
     const {page:outsider} = await session(browser,'outsider',accounts.outsider);
     const outsiderStatus = await denied(outsider,resource,dl.href);
     step('Writer revokes the grant; reader makes a fresh request');
-    await readerContext.close(); await revokeReader(writer,library,libraryUrl,grant);
+    await readerContext.close(); await op('revoke',()=>revokeReader(writer,library,libraryUrl,grant));
     const nextReader={...accounts.reader,submitted:false,otpSubmitted:false};
     const {page:fresh} = await session(browser,'reader',nextReader);
-    const revokedStatus = await denied(fresh,resource,dl.href);
+    const revokedStatus = await op('revoked',()=>denied(fresh,resource,dl.href));op.finish();
     const coldDownload=new URL(dl);coldDownload.pathname=dl.pathname.replace(filename,cold);
     await denied(fresh,coldPreview.href,coldDownload.href);
     await writer.goto(libraryUrl); await verifyFile(writer,filename,payload);await verifyFile(writer,cold,other);

@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {launch,credential,issuerStep,returningStep,origin:route,issuer}=require('../../journey_core/browser.cjs');
@@ -70,16 +72,20 @@ async function reply(reader,sender,post){
    mark('reply-json');assert.equal(await response.text(),text);result=JSON.parse(text);
  }finally{replies.delete(frame);}
  mark('reply-response');verifyReply(result,post,marker);
+ return {result,marker};
+}
+async function delivered(op,sender,post,{result,marker}){
  // A committed status can precede its asynchronous conversation update.
  // Poll only the sender's read-only inbox, never the recipient POST.
- mark('reply-feed');const until=performance.now()+30000;
- for(;;){
+ mark('reply-feed');const until=supervision.until(performance.now(),30000);
+ await op.read('delivery',async()=>{
    const feed=await api(sender,'/api/v1/conversations');assert.equal(feed.status,200);
-   const matches=feed.data.filter(c=>c.last_status?.id===result.id);
    assert(performance.now()<until);
-   if(matches.length){assert.equal(matches.length,1);verifyReply(matches[0].last_status,post,marker);break;}
-   await sender.waitForTimeout(500);
- }
+   return feed.data.filter(c=>c.last_status?.id===result.id);
+ },matches=>{
+   if(!matches.length)return true;
+   assert.equal(matches.length,1);verifyReply(matches[0].last_status,post,marker);return false;
+ },()=>sender.waitForTimeout(500));
  mark('reply-render');await sender.goto(origin+'/conversations');
  await sender.locator('.conversation').filter({hasText:marker}).waitFor();
  mark('reply-reopen');const reopened=await api(sender,'/api/v1/statuses/'+result.id);assert.equal(reopened.status,200);
@@ -88,7 +94,7 @@ async function reply(reader,sender,post){
 }
 async function oidc(ctx,role,{warm=false,excluded=false}={}) {
  if(!phone&&!warm)mark(role+'-oidc');
- const p=await ctx.newPage(), id=actor(role);p.setDefaultTimeout(20000);let pkce=false,status=0,posts=0,authorization=0;const steps=[];
+ const p=await ctx.newPage(), id=actor(role);p.setDefaultTimeout(supervision.limit(20000));let pkce=false,status=0,posts=0,authorization=0;const steps=[];
  p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;
    if(u.origin===issuer&&u.pathname.endsWith('/openid-connect/auth'))pkce||=q.get('client_id')==='mastodon-web'&&q.get('code_challenge_method')==='S256'&&q.get('redirect_uri')===origin+callback&&!!q.get('nonce')&&!!q.get('state');
    if(u.origin===issuer&&u.pathname.includes('/login-actions/')&&r.method()==='POST'&&new URLSearchParams(r.postData()||'').has('password'))posts++;
@@ -100,8 +106,8 @@ async function oidc(ctx,role,{warm=false,excluded=false}={}) {
  if(enrolling)mark('enroll-start');
  const start=p.locator('a[href$="/auth/auth/openid_connect"], form[action$="/auth/auth/openid_connect"] [type=submit]').first();await start.waitFor();await start.click();
  if(enrolling)mark('enroll-issuer');
- const deadline=performance.now()+90000;
- for(let i=0;i<240&&performance.now()<deadline;i++) {const u=new URL(p.url());if(status&&u.origin===origin)break;
+ const deadline=supervision.until(performance.now(),90000);
+ for(let i=0;i<supervision.polls(240)&&performance.now()<deadline;i++) {const u=new URL(p.url());if(status&&u.origin===origin)break;
    if(u.origin===issuer&&!warm){
      if(grant)await returningStep(p,id.user,states[role]);
      else await issuerStep(p,role,id,states[role],origin);
@@ -123,7 +129,7 @@ async function whoami(p,role,handle){
 async function login(b,role,handle,observe){const ctx=await context(b,role);
  if(observe)ctx.on('response',observe);
  if(sso){at(role+' OIDC'); const p=await oidc(ctx,role);await whoami(p,role,handle);return p;}
- const p=await ctx.newPage();p.setDefaultTimeout(16000);const id=credential(role,'native');at(role+' open login');const landing=await p.goto(origin+'/auth/sign_in');console.log('native login HTTP',landing.status());at(role+' fill credentials');await p.locator('#user_email').fill(id.user);await p.locator('#user_password').fill(id.password);at(role+' submit credentials');await Promise.all([p.waitForURL(u=>u.pathname!=='/auth/sign_in'),p.locator('form#new_user [type=submit]').click()]);at(role+' account readback');await whoami(p,role,handle);return p;}
+ const p=await ctx.newPage();p.setDefaultTimeout(supervision.limit(16000));const id=credential(role,'native');at(role+' open login');const landing=await p.goto(origin+'/auth/sign_in');console.log('native login HTTP',landing.status());at(role+' fill credentials');await p.locator('#user_email').fill(id.user);await p.locator('#user_password').fill(id.password);at(role+' submit credentials');await Promise.all([p.waitForURL(u=>u.pathname!=='/auth/sign_in'),p.locator('form#new_user [type=submit]').click()]);at(role+' account readback');await whoami(p,role,handle);return p;}
 async function ssoControls(b,postId){
  at('warm issuer and cold Mastodon');const c=await context(b,'owner'),id=actor('owner');
  const fresh=grant?{...id,lastCode:states.owner.lastCode,singleLogin:true}:states.owner;
@@ -172,17 +178,19 @@ async function main(){const b=await launch(origin);try{
  const confirm=p.getByRole('button',{name:/^(apply|save|done)$/i});
  const dialog=p.getByRole('dialog').filter({has:p.locator('textarea')}).filter({has:confirm}).last();
  await dialog.locator('textarea').fill(alt);await dialog.getByRole('button',{name:/^(apply|save|done)$/i}).click();
- at('publish');const [created]=await Promise.all([p.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/statuses'&&r.request().method()==='POST'),form.getByRole('button',{name:current?'Send':'Post',exact:true}).click()]);console.log('publish HTTP',created.status());assert([200,201].includes(created.status()));const post=await created.json();console.log('publish readback',{id:/^\d+$/.test(post.id),direct:post.visibility==='direct',author:post.account?.acct===principal,recipient:post.mentions?.length===1&&post.mentions[0].acct===partner,media:post.media_attachments?.length===1,image:post.media_attachments?.[0]?.type==='image',description:post.media_attachments?.[0]?.description===alt});assert.match(post.id,/^\d+$/);assert.equal(post.visibility,'direct');assert.equal(post.account.acct,principal);assert.deepEqual(post.mentions.map(a=>a.acct),[partner]);assert.equal(post.media_attachments.length,1);const media=post.media_attachments[0];assert.equal(media.type,'image');assert.equal(media.description,alt);
- const {reader,seen,acceptedRequest}=await receive(b,post,tag);
+ const op=require('../../journey_core/progress.cjs').journey('mastodon.private-mention');
+ at('publish');const [created]=await op('publish',()=>Promise.all([p.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/statuses'&&r.request().method()==='POST'),form.getByRole('button',{name:current?'Send':'Post',exact:true}).click()]));console.log('publish HTTP',created.status());assert([200,201].includes(created.status()));const post=await created.json();console.log('publish readback',{id:/^\d+$/.test(post.id),direct:post.visibility==='direct',author:post.account?.acct===principal,recipient:post.mentions?.length===1&&post.mentions[0].acct===partner,media:post.media_attachments?.length===1,image:post.media_attachments?.[0]?.type==='image',description:post.media_attachments?.[0]?.description===alt});assert.match(post.id,/^\d+$/);assert.equal(post.visibility,'direct');assert.equal(post.account.acct,principal);assert.deepEqual(post.mentions.map(a=>a.acct),[partner]);assert.equal(post.media_attachments.length,1);const media=post.media_attachments[0];assert.equal(media.type,'image');assert.equal(media.description,alt);
+ const {reader,seen,acceptedRequest}=await op('receive',()=>receive(b,post,tag));
  assert.equal(seen.data.media_attachments[0].id,media.id);const image=reader.getByRole('img',{name:alt,exact:true}).first();await image.waitFor();await reader.waitForFunction(alt=>[...document.images].some(i=>i.alt===alt&&i.complete&&i.naturalWidth>0),alt);
  await require('../../journey_core/review.cjs')(reader,origin);
- at('recipient reply');const response=await reply(reader,p,post);
- const denial=await exclude(b,post,tag,undefined,response);const controls=sso?await ssoControls(b,post.id):{};console.log(JSON.stringify({journey:'mastodon-private-mention',mode:process.env.PW_SOCIAL_MODE,status:post.id,author:post.account.acct,recipient:partner,attachment:media.id,acceptedRequest,nonrecipient:denial.status,...controls}));
+ at('recipient reply');const sent=await op('reply',()=>reply(reader,p,post));
+ const response=await delivered(op,p,post,sent);
+ const denial=await op('denial',()=>exclude(b,post,tag,undefined,response));op.finish();const controls=sso?await ssoControls(b,post.id):{};console.log(JSON.stringify({journey:'mastodon-private-mention',mode:process.env.PW_SOCIAL_MODE,status:post.id,author:post.account.acct,recipient:partner,attachment:media.id,acceptedRequest,nonrecipient:denial.status,...controls}));
  }finally{await b.close();}}
 async function receive(b,post,tag,observe,{reverse=false}={}){
  const sender=reverse?partner:principal;
  at('recipient conversations');const reader=await login(b,reverse?'owner':'reader',reverse?principal:partner,observe);at('recipient inbox discovery');await reader.goto(origin+'/conversations');let acceptedRequest=false;
- for(let i=0;i<24;i++){
+ for(let i=0;i<supervision.polls(24);i++){
    const conv=await api(reader,'/api/v1/conversations');assert.equal(conv.status,200);
    if(conv.data.some(c=>c.last_status?.id===post.id))break;
    if(!acceptedRequest){const requests=await api(reader,'/api/v1/notifications/requests');assert.equal(requests.status,200);
@@ -193,7 +201,7 @@ async function receive(b,post,tag,observe,{reverse=false}={}){
        const [accepted]=await Promise.all([reader.waitForResponse(r=>new URL(r.url()).pathname===`/api/v1/notifications/requests/${request.id}/accept`),reader.getByRole('button',{name:'Accept',exact:true}).click()]);assert(accepted.ok());acceptedRequest=true;await reader.goto(origin+'/conversations');}}
    await reader.waitForTimeout(1500);
  }
- at('recipient opens conversation');await reader.reload();const conversation=reader.locator('.conversation').filter({hasText:tag}).first();for(let i=0;i<7&&!await conversation.isVisible();i++){await reader.waitForTimeout(1500);if(i===3)await reader.reload();}await conversation.waitFor();const feed=await api(reader,'/api/v1/conversations');assert.equal(feed.status,200);assert(feed.data.some(c=>c.last_status?.id===post.id));await conversation.locator('.conversation__avatar').click();const seen=await api(reader,'/api/v1/statuses/'+post.id);assert.equal(seen.status,200);assert.equal(seen.data.account.id,post.account.id);assert.equal(seen.data.visibility,'direct');
+ at('recipient opens conversation');await reader.reload();const conversation=reader.locator('.conversation').filter({hasText:tag}).first();for(let i=0;i<supervision.polls(7)&&!await conversation.isVisible();i++){await reader.waitForTimeout(1500);if(i===3)await reader.reload();}await conversation.waitFor();const feed=await api(reader,'/api/v1/conversations');assert.equal(feed.status,200);assert(feed.data.some(c=>c.last_status?.id===post.id));await conversation.locator('.conversation__avatar').click();const seen=await api(reader,'/api/v1/statuses/'+post.id);assert.equal(seen.status,200);assert.equal(seen.data.account.id,post.account.id);assert.equal(seen.data.visibility,'direct');
  return {reader,seen,acceptedRequest};
 }
 async function exclude(b,post,tag,observe,response){
@@ -217,7 +225,7 @@ async function retirePhone(b){
    issued=r;return route.continue();
  });
  p.once('dialog',async d=>{if(d.type()!=='confirm'||d.message()!==prompt)return d.dismiss();accepted=true;await d.accept();});
- mark('social-revoke');const result=p.waitForResponse(r=>r.request()===issued,{timeout:25000});
+ mark('social-revoke');const result=p.waitForResponse(r=>r.request()===issued,{timeout:supervision.limit(25000)});
  await control.click();mark('social-submit');const response=await result;
  assert(accepted&&issued&&[302,303].includes(response.status()));assert.equal(new URL(response.headers().location,target).href,list);
  mark('social-retired');await p.waitForLoadState('domcontentloaded');assert.equal((await p.goto(list)).status(),200);
@@ -237,11 +245,14 @@ async function phoneReadback(marker){
  }
  const b=await launch(origin);try {
    at('phone mention: independent recipient');const p=await login(b,'owner',principal);await p.goto(origin+'/conversations');let status;
-   for(let i=0;i<36;i++){
+   let acceptedPhoneRequest=false;
+   for(let i=0;i<supervision.polls(36);i++){
      const conv=await api(p,'/api/v1/conversations');assert.equal(conv.status,200);
      status=conv.data.map(c=>c.last_status).find(v=>v?.account?.acct===partner&&v.content?.includes(marker));if(status)break;
      const reqs=await api(p,'/api/v1/notifications/requests');assert.equal(reqs.status,200);
      const req=reqs.data.find(v=>v.account?.acct===partner);if(req){
+       if(acceptedPhoneRequest){await p.waitForTimeout(1000);continue;}
+       acceptedPhoneRequest=true;
        await p.goto(origin+'/notifications/requests');await p.locator('.notification-request__link').filter({hasText:'@'+partner}).click();
        await p.waitForURL(origin+'/notifications/requests/'+req.id);const accepted=p.waitForResponse(r=>new URL(r.url()).pathname===`/api/v1/notifications/requests/${req.id}/accept`);
        await p.getByRole('button',{name:'Accept',exact:true}).click();assert((await accepted).ok());await p.goto(origin+'/conversations');

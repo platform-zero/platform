@@ -12,6 +12,23 @@ from limits_probe import witness
 
 
 class Controls(unittest.TestCase):
+    def test_workplace_first_sample_requires_fresh_verified_handshake(self):
+        import diagnostic
+        from unittest.mock import Mock,patch
+        for hello,ready,ok in [(599,1198,True),(599,1199,False),(600,601,False),(None,700,False)]:
+            now=[0];vm=Mock();vm.poll.return_value=None
+            ctl=Mock(supervised=True,hello_at=None,failure=None)
+            ctl.working.is_set.side_effect=lambda: now[0]>=ready
+            def wait(interval):
+                now[0]+=interval
+                if now[0]==hello:ctl.hello_at=hello
+            ctl.working.wait.side_effect=wait
+            with self.subTest(hello=hello,ready=ready),patch.object(diagnostic.time,'monotonic',side_effect=lambda:now[0]):
+                if ok:
+                    diagnostic.wait_memory(ctl,vm);ctl.check.assert_called_once_with()
+                else:
+                    with self.assertRaises(TimeoutError):diagnostic.wait_memory(ctl,vm)
+
     def test_fixed_memory_does_not_enable_hotplug_without_a_controller(self):
         import runpy
         from unittest.mock import patch
@@ -45,12 +62,17 @@ class Controls(unittest.TestCase):
                 self.assertTrue(payload.startswith((HERE/'sibling_client.py').read_bytes()))
                 self.assertTrue(payload.endswith(b"\nentry('matrix')\n"))
                 self.assertIn(b'return commission,verify',payload)
+                self.assertNotIn(b'LINKED_GUARD=True',payload)
+                guarded=static_home_args(sibling_app=app,linked_guard=True)
+                linked=base64.b64decode(guarded[-1].split('=',3)[3])
+                self.assertEqual(linked,payload.replace(b"\nentry('matrix')",b"\nLINKED_GUARD=True\n\nentry('matrix')"))
+                compile(linked,'linked-client','exec')
             else:self.assertEqual(payload,(HERE/'sibling_client.py').read_bytes()+f'\nentry({app!r})\n'.encode())
             compile(payload,'sibling-client','exec')
         search=static_home_args(sibling_app='searxng',real_search=True)
         self.assertLess(sum(map(len,search))+4096,65525)
         self.assertTrue(base64.b64decode(search[-1].split('=',3)[3]).endswith(b"\nentry('searxng')\n"))
-        for kwargs in [dict(sibling_app='searxng'),dict(sibling_app='donetick',real_search=True),dict(sibling_app='donetick',revoke=True)]:
+        for kwargs in [dict(sibling_app='donetick',linked_guard=True),dict(sibling_app='searxng'),dict(sibling_app='donetick',real_search=True),dict(sibling_app='donetick',revoke=True)]:
             with self.assertRaises(ValueError):static_home_args(**kwargs)
         self.assertNotIn('initial-homes', (HERE.parent/'guest/accounts.py').read_text())
         self.assertNotIn('disposable_ca', (HERE.parent/'guest/enroll.py').read_text())

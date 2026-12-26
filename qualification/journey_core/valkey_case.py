@@ -4,6 +4,7 @@ import re
 import secrets
 
 from cache_case import call
+import provider_guard as guard
 from database_probe import valkey
 
 NAME = 'p0v3-vm-valkey'
@@ -49,24 +50,35 @@ def exercise(boundary=None):
         if not exchange(cid,'GET','p0:assurance:permission').startswith(b'NOPERM '):
             raise RuntimeError('missing key boundary')
 
-    authorized()
-    expect('0','EXISTS',queue)
-    expect('OK','SET',key,nonce,'NX','EX','900')
-    expect('2','RPUSH',queue,'first',nonce)
-    expect('1','EXPIRE',queue,'900')
-    expect('first','LPOP',queue)
-    expect('1','LLEN',queue)
-    expect(nonce,'GET',key)
+    op=guard.procedure(5)
+    with op.step('acl'):
+        authorized()
+        expect('0','EXISTS',queue)
+    guard.publish(5,1)
+    op.once('store',expect,'OK','SET',key,nonce,'NX','EX','900')
+    with op.step('queue'):
+        expect('2','RPUSH',queue,'first',nonce)
+        expect('1','EXPIRE',queue,'900')
+    with op.step('pop'):
+        expect('first','LPOP',queue)
+        expect('1','LLEN',queue)
+        expect(nonce,'GET',key)
     if boundary:boundary(cid)
-    call('systemctl','restart',NAME+'.service')
+    guard.publish(5,2)
+    op.once('replace',call,'systemctl','restart',NAME+'.service')
     original,cid = cid,current()
     if original==cid:
         raise RuntimeError('Valkey was not replaced')
-    authorized()
-    expect(nonce,'GET',key)
-    expect('1','LLEN',queue)
-    expect(nonce,'LPOP',queue)
-    expect('0','EXISTS',queue)
-    expect('1','DEL',key)
-    expect('0','EXISTS',key)
+    with op.step('retained'):
+        authorized()
+        expect(nonce,'GET',key)
+        expect('1','LLEN',queue)
+    with op.step('consume'):
+        expect(nonce,'LPOP',queue)
+        expect('0','EXISTS',queue)
+    guard.publish(5,3)
+    with op.step('cleanup'):
+        expect('1','DEL',key)
+        expect('0','EXISTS',key)
+    op.finish()
     return cid

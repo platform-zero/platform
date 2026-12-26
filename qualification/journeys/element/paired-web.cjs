@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Chromium side of the phone handoff. Redacted line protocol carries only disposable room/event evidence.
 const readline=require('node:readline'),assert=require('node:assert/strict');
 const C=require('./client.cjs');
@@ -56,12 +58,12 @@ async function run(){
   a.on('response',sync);
   const webEvent=await C.send(a,room,hello);emit({phase:'sent',webEvent});await wait('replied');
   mark('reply-visible');
-  const msg=a.getByText(reply,{exact:true});await msg.waitFor({timeout:45000});
+  const msg=a.getByText(reply,{exact:true});await msg.waitFor({timeout:supervision.limit(45000)});
   mark('reply-event');
   const phoneEvent=await msg.evaluate(n=>n.closest('[data-event-id]')?.getAttribute('data-event-id'));
   assert.match(phoneEvent,/^\$[\w+/=-]+$/);
   mark('reply-sync');
-  const end=performance.now()+15000;
+  const end=supervision.until(performance.now(),15000);
   while(!seen.has(phoneEvent)&&performance.now()<end)await a.waitForTimeout(200);
   assert.ok(seen.has(phoneEvent),'reply is not the observed encrypted event from Bob');
   const outsider=await denyRoom(b,a,room,direct,[hello,reply],mark);

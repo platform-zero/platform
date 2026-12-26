@@ -12,6 +12,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import time
 
 FIRMWARE = Path('/usr/share/OVMF')
@@ -22,9 +23,53 @@ def need(condition, error):
         raise RuntimeError(error)
 
 
-def digest(path):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+# Large media scans can outlast a boot. Keep them independent of the guest
+# watchdog and never accept EOF, I/O activity or a repeated count as proof.
+_HASH_WORKER = '''import hashlib, os, sys
+h=hashlib.sha256(); total=0; reported=0
+with open(sys.argv[1],'rb',buffering=0) as f:
+    size=os.fstat(f.fileno()).st_size
+    while block:=f.read(4<<20):
+        h.update(block);total+=len(block)
+        if total-reported>=16<<20:
+            print(total,flush=True);reported=total
+    if total!=size or os.fstat(f.fileno()).st_size!=size:sys.exit(1)
+print('done',total,h.hexdigest(),flush=True)
+'''
+
+
+def _scan(proc,stall=600,advance=None):
+    deadline=time.monotonic()+stall;pending=b'';high=0;result=None
+    while True:
+        left=deadline-time.monotonic()
+        if left<=0 or not select.select([proc.stdout],[],[],left)[0]:
+            raise TimeoutError('media digest stalled')
+        chunk=os.read(proc.stdout.fileno(),256);now=time.monotonic()
+        if now>=deadline:raise TimeoutError('late media digest')
+        if not chunk:break
+        *rows,pending=(pending+chunk).split(b'\n')
+        need(len(pending)<=90,'invalid digest frame')
+        for row in rows:
+            need(result is None,'data after media digest')
+            if row.isdigit():
+                total=int(row);need(high+(16<<20)<=total<high+(20<<20),'invalid digest progress')
+                if advance and total>>26>high>>26:advance(total>>26)
+                high=total;deadline=now+stall
+            else:
+                match=re.fullmatch(rb'done ([0-9]{1,19}) ([a-f0-9]{64})',row)
+                need(match and high<=int(match[1])<high+(16<<20),'invalid media digest')
+                result=match[2].decode('ascii')
+    need(not pending and result and proc.wait(timeout=max(0,deadline-time.monotonic()))==0
+         and time.monotonic()<deadline,'incomplete media digest')
+    return result
+
+
+def digest(path,*,advance=None):
+    with subprocess.Popen([sys.executable,'-IB','-c',_HASH_WORKER,path],stdin=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL,stdout=subprocess.PIPE,bufsize=0) as proc:
+        try:return _scan(proc,advance=advance)
+        except BaseException:
+            proc.kill();raise
 
 
 def call(args, *, failure=None, capture=False, timeout=120):
@@ -92,7 +137,7 @@ def _qmp(path, operation, deadline):
 
 def diagnostics(phase, observer, seconds=60, observe_mount=False, *, observer_args=(),
                 independent=False, public_credentials=None, import_credentials=(), observer_uart=False,
-                hold_prepare=False):
+                hold_prepare=False, flight=False):
     arguments = (phase, *map(str, observer_args))
     need(all(re.fullmatch(r'[a-zA-Z0-9_-]+', arg) for arg in arguments), 'invalid observer argument')
     public_credentials = public_credentials or {}
@@ -108,6 +153,10 @@ def diagnostics(phase, observer, seconds=60, observe_mount=False, *, observer_ar
         ordering = 'Requires=p0-appliance.service\nAfter=p0-appliance.service'
     outputs = ('Environment=P0_OBSERVER_UART=1\nStandardOutput=null\nStandardError=null'
                if observer_uart else 'StandardOutput=journal+console\nStandardError=journal+console')
+    if flight:
+        # Only coordinated observers have an independent host inactivity guard.
+        outputs += '\nEnvironment=P0_ACTIVITY_FD=' + ('3' if observer_uart else '1')
+        seconds = 'infinity'
     unit = f'''[Unit]
 Description=Disposable guest observer
 ConditionPathExists=!/etc/initrd-release
@@ -123,6 +172,61 @@ TimeoutStartSec={seconds}
     values = {'systemd.extra-unit.p0-cold-observe.service': unit.encode(),
               'systemd.unit-dropin.multi-user.target': b'[Unit]\nWants=p0-cold-observe.service\n',
               'p0-cold-script': observer.read_bytes(), **public_credentials}
+    if flight:
+        # The elastic memory agent owns the sole site preparation drop-in.
+        values['systemd.extra-unit.p0-flight.service'] = b'''[Unit]
+Description=Private development diagnostics
+DefaultDependencies=no
+ConditionPathExists=!/etc/initrd-release
+After=systemd-journald.service local-fs.target
+Before=p0-site-prepare.service shutdown.target
+Conflicts=shutdown.target
+[Service]
+# The recorder owns journalctl; do not kill the reader before the final drain.
+KillMode=mixed
+CPUAccounting=yes
+MemoryAccounting=yes
+IOAccounting=yes
+ExecStart=/usr/bin/python3 -IB /opt/ca/qualification/journey_core/flight_guest.py
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/run
+'''
+        values['systemd.unit-dropin.multi-user.target'] += b'Wants=p0-flight.service\n'
+        if not observer_uart:
+            values['systemd.extra-unit.p0-provider-guard.service']=b'''[Unit]
+After=p0-flight.service
+[Service]
+Type=notify
+RuntimeDirectory=p0-observe
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -IB /opt/ca/qualification/journey_core/provider_guard.py relay
+StandardOutput=journal+console
+StandardError=null
+SyslogIdentifier=p0-cold-observer
+NoNewPrivileges=true
+'''
+            bind=b'[Unit]\nBindsTo=p0-provider-guard.service\nAfter=p0-provider-guard.service\n[Service]\nEnvironment=P0_PROVIDER_WATCH=1\n'
+            values['systemd.unit-dropin.p0-cold-observe.service']=bind
+            values['systemd.unit-dropin.p0-ca.service']=bind+b'TimeoutStartSec=infinity\n'
+        if observer_args[:2]==('journey','coordinated'):
+            values['systemd.extra-unit.p0-flight-db.service'] = b'''[Unit]
+Description=Disposable read-only database counters
+ConditionPathExists=!/etc/initrd-release
+After=p0-flight.service p0v3-vm-postgres.service p0v3-vm-mariadb.service
+Before=p0-appliance.service
+[Service]
+KillMode=mixed
+TimeoutStopSec=35
+ExecStart=/usr/bin/python3 -IB /opt/ca/qualification/journey_core/flight_database.py
+StandardOutput=null
+StandardError=null
+'''
+            values['systemd.unit-dropin.multi-user.target'] += b'Wants=p0-flight-db.service\n'
     # Select the owner in the *initial* systemd transaction, not after the
     # graph starts. Only these isolated observer boots opt out. A scheduler
     # witness (including an hourly return) always sees the installed timer.
@@ -206,13 +310,124 @@ P0_SHA
 _UNMOUNT = re.compile(r'Unmounted .*var-lib-p0\.mount.* /var/lib/p0\.')
 
 
+def check_flight_credentials(args, *, image_store=False):
+    need(image_store is False or isinstance(image_store,str) and re.fullmatch('[0-9a-f]{64}',image_store),
+         'invalid image table pin')
+    prefix='type=11,value=io.systemd.credential.binary:'
+    records=[item[len(prefix):].split('=',1) for item in args if item.startswith(prefix)]
+    need(len(dict(records))==len(records),'duplicate flight boot credential')
+    data=base64.b64decode(dict(records).get('systemd.unit-dropin.p0-site-prepare.service',''),validate=True)
+    need(data.splitlines()==[b'[Unit]',b'Requires=p0-full-memory-agent.service',b'After=p0-full-memory-agent.service',
+                            b'[Service]',b'Environment=P0_IMPORT_WATCH=1',b'TimeoutStartSec=infinity'] +
+                            ([b'Environment=P0_IMAGE_STORE=block-v1',b'Environment=P0_IMAGE_TABLE_SHA256='+image_store.encode()] if image_store else []),
+         'missing or conflicting memory/import guard')
+
+
+class ActivityGuard:
+    """Separate inactivity control from diagnostic traffic and receipt authority."""
+    def __init__(self, project, uart, decision=None):
+        self.project, self.uart = project, uart
+        self.decision=decision or (lambda *args:None)
+        self.terminal=False
+        self.cold_proofs=getattr(project,'cold_proofs',None) if uart else None
+        self.cut=self.cold_high=0
+        self.units = frozenset((Path(__file__).resolve().parents[1]/'qualification/full_stack/boot-units.list').read_text().splitlines())
+        self.seen = set()
+        self.client = 0
+        self.high = {}
+        self.imports = 0
+        self.provider_steps = [0]*8
+        self.graph = True
+        self.until = None
+
+    def start(self, now):
+        self.until = now + 600
+        self.decision(0,int(self.uart))
+        return self.until
+
+    def __call__(self, line):
+        match = re.fullmatch(r'\[ *[0-9]+\.[0-9]+\] p0-cold-observer\[[0-9]+\]: (.*)', line)
+        msg = line if self.uart else match[1] if match else ''
+        if msg.startswith('P0_ACTIVITY '):
+            provider=re.fullmatch(r'P0_ACTIVITY provider ([0-7]) ([1-7])',msg)
+            if provider and not self.uart:
+                index,step=map(int,provider.groups())
+                if (step!=self.provider_steps[index]+1 or step>(1,2,1,3,3,3,2,7)[index]
+                        or self.until is None or time.monotonic()>=self.until):return None
+                self.provider_steps[index]=step
+                self.advance(3,index,step)
+                return msg
+            imported = re.fullmatch(r'P0_ACTIVITY imported ([1-9][0-9]{0,2})',msg)
+            if (imported and self.graph and 'p0-site-prepare.service' not in self.seen
+                    and int(imported[1]) > self.imports):
+                self.imports = int(imported[1])
+                self.advance(1,self.imports)
+                return msg
+            unit = msg.removeprefix('P0_ACTIVITY active ')
+            if self.graph and unit in self.units and unit not in self.seen:
+                self.seen.add(unit)
+                self.advance(2,sorted(self.units).index(unit))
+                return msg
+            proof = re.fullmatch(r'P0_ACTIVITY proof ([1-9][0-9]{0,17}) ([0-4]) ([0-9]|10)', msg)
+            if proof:
+                client,path,step = map(int,proof.groups())
+                if client < self.client or step >= (5,10,6,11,7)[path]:return None
+                if client > self.client:
+                    self.client = client
+                    self.high.clear()
+                if step > self.high.get(path,-1):
+                    self.graph = False
+                    self.high[path] = step
+                    self.advance(4,path,step,client)
+                    return msg
+            return None
+        row = self.project(line)
+        if row and row not in self.seen and (row=='P0-RESTORE parked' or row.startswith(('P0_COORD start ', 'P0_COORD provider.', 'BAOCUT oracle '))
+                or re.fullmatch(r'P0_CA_CASE [a-z0-9.-]+ passed',row)):
+            if not self.uart:self.graph = False
+            self.seen.add(row)
+            # Only fixed witness categories and stable case/provider IDs.
+            key=(row.split()[1] if row.startswith(('P0_COORD provider.','P0_CA_CASE ')) else row.split()[0])
+            self.advance(5,int.from_bytes(hashlib.sha256(key.encode('ascii')).digest()[:7],'big'))
+            if row.startswith('P0_COORD start ') and getattr(self.project,'provision_pending',False):
+                self.project.after_start(self)
+        return row
+
+    def poll_cold(self):
+        if self.cold_proofs is None:return
+        while not self.cold_proofs.empty():
+            step,stamp=self.cold_proofs.get_nowait()
+            need('P0-RESTORE parked' in self.seen and self.cut<7,'unbound host recovery transition')
+            need(stamp<self.until and stamp<=time.monotonic(),'late recovery transition')
+            if step>=1<<32:
+                stage,blocks=divmod(step,1<<32)
+                need(stage==self.cut+1 and stage in (1,2,4,5,7) and blocks>self.cold_high,'invalid cold progress')
+                self.cold_high=blocks
+            else:
+                need(step==self.cut+1,'wrong cold transition')
+                self.cut=step;self.cold_high=0
+            self.until=max(self.until,stamp+600)
+            self.decision(6,step,0,int(stamp*10**9))
+
+    def advance(self,*reason):
+        now=time.monotonic()
+        if not self.terminal and self.until is not None and now < self.until:
+            self.until=now+600
+            self.decision(*reason)
+
+    def shutdown(self):
+        need(not self.terminal and time.monotonic()<self.until,'late observer terminal')
+        self.terminal=True;self.decision(7)
+
+
 def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, project, memory=None):
     """Drain serial without ever writing unprojected guest console bytes to disk."""
     evidence = None
     unmounted = powered_off = False
     pending = b''
     overlong = False
-    deadline = time.monotonic() + boot_seconds
+    guard = project if isinstance(project,ActivityGuard) else None
+    deadline = guard.start(time.monotonic()) if guard else time.monotonic() + boot_seconds
     with serial.open('x', buffering=1) as log:
         while time.monotonic() < deadline:
             if memory is not None and memory.failure is not None:
@@ -229,10 +444,17 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
                 if not overlong and len(pending) + len(part) <= 16384:
                     line = (pending + part).decode(errors='replace').rstrip('\r')
                     if _UNMOUNT.search(line):
+                        if evidence is not None and not unmounted:
+                            if guard:guard.decision(8)
+                            deadline=time.monotonic()+shutdown_seconds
                         log.write('P0-TRANSPORT site-unmounted\n'); unmounted = True
                     if 'System Power Off' in line:
+                        if evidence is not None and unmounted and not powered_off:
+                            if guard:guard.decision(9)
+                            deadline=time.monotonic()+shutdown_seconds
                         log.write('P0-TRANSPORT system-power-off\n'); powered_off = True
                     projected = project(line)
+                    if guard and evidence is None:deadline=guard.until
                     if projected is not None:
                         log.write(projected + '\n')
                         if evidence is None and projected.startswith(marker):
@@ -240,7 +462,9 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
                                 # Finish sampling while the guest and QMP are still live.
                                 memory.stop()
                                 memory.check_finished()
+                            if guard:guard.shutdown()
                             evidence = projected
+                            p.p0_shutdown_requested = True
                             powerdown(qmp)
                             deadline = time.monotonic() + shutdown_seconds
                 pending = b''
@@ -249,6 +473,7 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
             if len(pending) > 16384:
                 pending = b''
                 overlong = True
+    if guard and evidence is None and time.monotonic()>=deadline:guard.decision(11)
     need(evidence is not None, f'guest exited or timed out before observation: {serial}')
     try:
         status = p.wait(timeout=max(1, deadline - time.monotonic()))
@@ -259,6 +484,7 @@ def filtered_console(p, qmp, serial, marker, boot_seconds, shutdown_seconds, pro
     # If the mount failed, there is nothing to unmount; the caller still rejects
     # the missing mount witness. Do not mistake a failed mount for a dirty disk.
     need(powered_off and (unmounted or evidence.endswith(' mount-error')), f'missing clean shutdown: {serial}')
+    if guard:guard.decision(10)
     return evidence
 
 
@@ -288,14 +514,18 @@ def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutd
     evidence = None
     unmounted = powered_off = False
     budget = 16 * 1024**2  # accommodates even per-unit trace projections for a full plan
-    deadline = time.monotonic() + boot_seconds
+    guard = project if isinstance(project,ActivityGuard) else None
+    deadline = guard.start(time.monotonic()) if guard else time.monotonic() + boot_seconds
     with selectors.DefaultSelector() as poll:
         poll.register(wire, selectors.EVENT_READ, BoundedLines())
         poll.register(p.stdout, selectors.EVENT_READ, BoundedLines())
         while poll.get_map():
             if memory is not None and memory.failure is not None:memory.check()
             need(p.poll() in (None, 0), 'unclean QEMU shutdown')
+            if guard and evidence is None:
+                guard.poll_cold();deadline=guard.until
             remaining = deadline - time.monotonic()
+            if guard and remaining<=0:guard.decision(11)
             need(remaining > 0, 'ACPI shutdown timed out' if evidence else 'observer timed out')
             for key, _ in poll.select(min(remaining, 0.25)):
                 data = os.read(key.fd, 65536)
@@ -312,18 +542,24 @@ def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutd
                     if not observer:
                         if not unmounted and unmount.search(line):
                             console.write('P0-TRANSPORT site-unmounted\n')
+                            if guard and evidence is not None:
+                                guard.decision(8);deadline=time.monotonic()+shutdown_seconds
                             unmounted = True
                         if not powered_off and 'System Power Off' in line:
                             console.write('P0-TRANSPORT system-power-off\n')
+                            if guard and evidence is not None and unmounted:
+                                guard.decision(9);deadline=time.monotonic()+shutdown_seconds
                             powered_off = True
                         continue
                     projected = project(line)
+                    if guard and evidence is None:deadline=guard.until
                     if projected is not None:
                         records.write(projected + '\n')
                         if evidence is None and projected.startswith(marker):
                             if memory is not None:
                                 memory.stop()
                                 memory.check_finished()
+                            if guard:guard.shutdown()
                             try:
                                 powerdown(qmp, deadline=min(deadline, time.monotonic() + 4))
                             except (OSError, ValueError, RuntimeError):
@@ -336,6 +572,7 @@ def collect_observer(p, wire, qmp, records, console, marker, boot_seconds, shutd
             raise RuntimeError('ACPI shutdown timed out' if evidence else 'observer timed out') from None
         need(evidence is not None, 'guest exited before observation')
     need(powered_off and (unmounted or evidence.endswith(' mount-error')), 'missing clean shutdown')
+    if guard:guard.decision(10)
     return evidence
 
 
@@ -457,10 +694,15 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
          shutdown_seconds=35, site_format='raw', observer_uart=False, hold_prepare=False,
          check_payload=None, elastic=None, android_image=None, os_phase=None,
          sibling=None, maintenance=False, search_port=None, edit_port=None, development_backing=None,
-         cold_fixture=None, domain_edge=None):
+         cold_fixture=None, domain_edge=None, flight_peer=None, image_store=None):
     # Report-only experiments may use a new private qcow2 overlay above an image-only cache.
     # Blank-disk and independent cold-restore witnesses always use standalone raw P0SITE.
     need(site_format in ('raw', 'qcow2'), 'unsupported disposable site format')
+    image_table=False
+    if image_store is not None:
+        need(isinstance(image_store,tuple) and len(image_store)==2 and isinstance(image_store[0],Path)
+             and isinstance(image_store[1],str) and re.fullmatch('[0-9a-f]{64}',image_store[1]),'unbound image generation')
+        image_store,image_table=image_store
     returning_peer=False
     if development_backing is not None and sibling is not None:
         from workplace_plan import RW_MATRIX,sibling_site
@@ -495,8 +737,17 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
         need(serial_project and (not observer_uart or sibling is not None) and not hold_prepare and memory_mib is None,
              'elastic boot requires filtered serial and no fixed allocation')
         memory, peer, guest_args = elastic
+        if flight_peer is not None:memory.supervised=True
         pass_fds = (peer.fileno(),)
-        ram_args = memory.policy.arguments() + guest_args(peer.fileno())
+        ram_args = memory.policy.arguments() + (guest_args(peer.fileno(),import_watch=True,image_store=image_table)
+                                                if flight_peer is not None else guest_args(peer.fileno()))
+    if flight_peer is not None:
+        need(memory is not None and independent and (returning_peer or (public_credentials or {}).get('p0-regression')),
+             'diagnostics require independent campaign')
+        serial_project = ActivityGuard(serial_project, observer_uart, flight_peer.decision)
+        pass_fds += (flight_peer.fileno(),)
+        ram_args += ['-chardev',f'socket,id=flight,fd={flight_peer.fileno()}',
+                     '-device','virtserialport,chardev=flight,name=net.p0.flight']
     variables = w / (name + '.vars.fd')
     if observer_uart:
         with variables.open('xb') as dst, (FIRMWARE / 'OVMF_VARS_4M.fd').open('rb') as src:
@@ -511,6 +762,12 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
             '-drive', f'if=pflash,format=raw,file={variables}',
             '-drive', os_drive(w, root, os_phase), '-drive', f'if=virtio,format={site_format},file={disk}']
     unmount = _UNMOUNT
+    if image_store is not None:
+        from assurance_campaign import image_drive
+        need(flight_peer is not None and phase=='services' and site_format=='raw' and
+             not observer_uart and domain_edge is None and (cold_fixture is not None or android_image is not None),
+             'isolated Services image store required')
+        args += image_drive(image_store)
     if cold_fixture is not None or domain_edge is not None:
         from assurance_campaign import devices
         need(phase=='services' and independent and serial_project and elastic and site_format=='raw' and
@@ -592,7 +849,8 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
     if phase:
         args += diagnostics(phase, observer, observer_seconds, observe_mount, observer_args=observer_args,
                             independent=independent, public_credentials=public_credentials,
-                            import_credentials=import_credentials, observer_uart=observer_uart, hold_prepare=hold_prepare)
+                            import_credentials=import_credentials, observer_uart=observer_uart, hold_prepare=hold_prepare, flight=flight_peer is not None)
+    if flight_peer is not None:check_flight_credentials(args,image_store=image_table)
     if memory is not None:
         need(sum(len(v.encode())+1 for v in args if v.startswith('type=11,'))<=65525,
              'combined observer credentials exceed SMBIOS table capacity')
@@ -651,7 +909,7 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
         finally:
             if p.poll() is None:
                 try:
-                    powerdown(qmp)
+                    if not getattr(p,'p0_shutdown_requested',False):powerdown(qmp)
                     if serial_project:
                         # Even on observation failure, drain the console (without
                         # saving it) so ACPI shutdown cannot block on a full pipe.

@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {credential,issuerStep,returningStep,origin:route,issuer}=require('../../journey_core/browser.cjs');
 const {logout:issuerLogout}=require('../keycloak/web.cjs');
@@ -14,7 +16,7 @@ function returning(value){
 async function login(browser,role,{context,blocked=false,warm=false,checkpoint=()=>{},firstUse}={}){
  const c=context||await browser.newContext({serviceWorkers:'block',viewport:{width:1500,height:950},locale:'en-US'});
  if(!context)await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
- const p=await c.newPage();p.setDefaultTimeout(14000);p.setDefaultNavigationTimeout(45000);
+ const p=await c.newPage();p.setDefaultTimeout(supervision.limit(14000));p.setDefaultNavigationTimeout(supervision.limit(45000));
  if(firstUse)assert(!grant&&!states.has(role)&&!warm&&!Object.keys(firstUse).length);
  if(grant)assert.equal(warm,states.has(role));
  const state=states.get(role)||firstUse||(grant?{...grant[role],singleLogin:true}:{});states.set(role,state);
@@ -25,7 +27,7 @@ async function login(browser,role,{context,blocked=false,warm=false,checkpoint=(
  p.on('response',r=>{const u=new URL(r.url());if(u.origin===origin&&u.pathname===path&&u.searchParams.has('code'))callback=r.status();});
  checkpoint('open board sign-in');
  await p.goto(origin);await p.getByRole('link',{name:'Sign in with Keycloak',exact:true}).click();
- for(let i=0;i<160;i++){
+ for(let i=0;i<supervision.polls(160);i++){
   const here=new URL(p.url());
   if(here.origin===issuer){
    checkpoint('board issuer login');
@@ -109,13 +111,13 @@ async function controls(b,editor,id,cardId,checkpoint=()=>{}){
  const warm=await login(b,'member-a',{context:editor.c,warm:true});assert.equal((await api(warm.p,'/users/me')).item.id,id);
  assert.equal((await api(warm.p,'/cards/'+cardId)).item.id,cardId);
  checkpoint('issuer logout retains native card');
- const consolePage=await warm.c.newPage();consolePage.setDefaultTimeout(14000);
+ const consolePage=await warm.c.newPage();consolePage.setDefaultTimeout(supervision.limit(14000));
  await consolePage.goto(issuer+'/realms/p0v3/account/');await issuerLogout(consolePage);
  assert.equal((await api(warm.p,'/cards/'+cardId)).item.id,cardId);
  await appLogout(warm,id,checkpoint);
  checkpoint('end native session and require issuer prompt');
- const next=await warm.c.newPage();await next.goto(origin+entry,{waitUntil:'domcontentloaded',timeout:45000});
- await next.locator('#password').waitFor({state:'visible',timeout:30000});assert.equal(new URL(next.url()).origin,issuer);
+ const next=await warm.c.newPage();await next.goto(origin+entry,{waitUntil:'domcontentloaded',timeout:supervision.limit(45000)});
+ await next.locator('#password').waitFor({state:'visible',timeout:supervision.limit(30000)});assert.equal(new URL(next.url()).origin,issuer);
  return {pkce:true,unbound:excluded.callback,native:native.status,warm: warm.callback,passwordPosts:warm.post,separateLogout:true};
 }
 module.exports={login,controls,returning};

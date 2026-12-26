@@ -46,19 +46,23 @@ async function visit(page,url){
   assert.equal(reply.status(),200);
   assert.equal(page.url(),url);
 }
-async function create(page,names,repo,root,title,mark){
+async function create(page,repo,root,mark){
   mark('private repository');
   await visit(page,app+'/repo/create');
   await page.locator('[name=repo_name]').fill(repo);
   await page.locator('[name=private]').check();
   await page.getByRole('button',{name:/create repository/i}).click();
   await page.waitForURL(root);
+}
+async function collaborate(page,names,root,mark){
   mark('grant collaborator');
   await visit(page,root+'/settings/collaboration');
   const form=page.locator('#repo-collab-form');
   await form.locator('[name=collaborator]').fill(names.collaborator);
   await form.locator('button.primary').click();
   await page.locator('.flex-item-title').getByRole('link',{name:names.collaborator,exact:true}).waitFor();
+}
+async function issue(page,root,title,mark){
   mark('open issue');
   await visit(page,root+'/issues/new');
   await page.locator('#issue_title').fill(title);
@@ -107,14 +111,18 @@ async function run(mark,grant=null){
     assert.equal(new Set(Object.values(people).map(p=>p.context())).size,3);
     const root=`${app}/${access.names.owner}/${repo}`,title='Research '+id;
     const witness={issue:root+'/issues/1',author:access.names.collaborator,comment:`Reviewed the handover ${id}.`};
-    await create(owner,access.names,repo,root,title,mark);
-    await respond(collaborator,root,title,witness,mark);
+    const step=require('../../journey_core/progress.cjs').journey('forgejo.collaborate');
+    await step('repository',()=>create(owner,repo,root,mark));
+    await step('grant',()=>collaborate(owner,access.names,root,mark));
+    await step('issue',()=>issue(owner,root,title,mark));
+    await step('respond',()=>respond(collaborator,root,title,witness,mark));
     mark('owner reads attributed comment');
     await visit(owner,witness.issue);
-    await readComment(owner,witness);
+    await step('read-comment',()=>readComment(owner,witness));
     await require('../../journey_core/review.cjs')(owner,app);
     mark('excluded user');
-    for(const url of [root,witness.issue])await refuse(nonmember,url,[title,witness.comment]);
+    await step('repo-denied',()=>refuse(nonmember,root,[title,witness.comment]));
+    await step('issue-denied',()=>refuse(nonmember,witness.issue,[title,witness.comment]));step.finish();
     if(access.finish)await access.finish(browser,collaborator,witness.issue,witness.comment,mark);
   }finally{await browser.close();}
 }

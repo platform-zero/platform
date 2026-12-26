@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 
 // Accept the two nbformat encodings (string, or an array of lines). No
@@ -28,7 +30,7 @@ function contents(url,origin,worker,name){
   return u.origin===origin&&u.pathname===`/user/${worker}/api/contents/${name}`;
 }
 async function saving(page,origin,worker,name,source,expected){
-  const reply=await page.waitForResponse(r=>r.request().method()==='PUT'&&contents(r.url(),origin,worker,name),{timeout:60000});
+  const reply=await page.waitForResponse(r=>r.request().method()==='PUT'&&contents(r.url(),origin,worker,name),{timeout:supervision.limit(60000)});
   assert(reply.ok());
   assert.equal(await reply.finished(),null);
   verifyCell(reply.request().postDataJSON().content,source,expected);
@@ -50,9 +52,9 @@ async function declineKernel(page,name,notebook){
 async function rendered(page,expected){
   const cell=page.locator('.jp-Notebook .jp-CodeCell').first();
   const output=cell.locator('.jp-OutputArea-output[data-mime-type="application/vnd.jupyter.stdout"] pre');
-  await output.waitFor({timeout:60000});
+  await output.waitFor({timeout:supervision.limit(60000)});
   assert.equal((await output.innerText()).replace(/\n$/,''),expected);
-  await cell.locator('.jp-InputPrompt').filter({hasText:/\[\s*1\s*\]/}).waitFor({timeout:30000});
+  await cell.locator('.jp-InputPrompt').filter({hasText:/\[\s*1\s*\]/}).waitFor({timeout:supervision.limit(30000)});
 }
 async function reopen(previous,{worker,name,source,expected,withoutKernel=false,installed=false},mark){
   const {origin,start,stop}=require('../jupyterhub/web.cjs');
@@ -76,7 +78,7 @@ async function reopen(previous,{worker,name,source,expected,withoutKernel=false,
   const workspace=installed?'p0-ca-review':'review-'+name.split('.')[0];
   const [response]=await Promise.all([
     page.waitForResponse(r=>r.request().method()==='GET'&&contents(r.url(),origin,worker,name)&&
-      new URL(r.url()).searchParams.get('content')!=='0',{timeout:60000}),
+      new URL(r.url()).searchParams.get('content')!=='0',{timeout:supervision.limit(60000)}),
     page.goto(`${origin}/user/${worker}/lab/workspaces/${workspace}/tree/${name}`+(installed?'?reset':''),{waitUntil:'domcontentloaded'}),
   ]);
   mark('verify persisted cell');

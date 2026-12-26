@@ -26,18 +26,24 @@ def fingerprint(plan, report):
                 'availability.p0v3-vm-keycloak','postgres.temp-transaction'))):
         raise RuntimeError('missing PostgreSQL assessment')
     command = ['podman','exec','-i','--user','999','p0v3-vm-postgres','psql','-XqAtw','-v','ON_ERROR_STOP=1']
-    read = subprocess.run([*command,'-U','postgres','-d','keycloak'],input=SQL,capture_output=True,timeout=15,check=True)
-    uuid = rb'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
-    if not re.fullmatch(uuid+rb'\|'+uuid+b'\n',read.stdout):
-        raise RuntimeError('missing or ambiguous identity records')
+    from provider_guard import bound,procedure
+    # Both boots run the identical read-only identity and denial contract.
+    op=procedure(0,'initial')
+    with op.step('identity'):
+        read = subprocess.run([*command,'-U','postgres','-d','keycloak'],input=SQL,capture_output=True,timeout=bound(15),check=True)
+        uuid = rb'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+        if not re.fullmatch(uuid+rb'\|'+uuid+b'\n',read.stdout):
+            raise RuntimeError('missing or ambiguous identity records')
     # The graph allows the application role only on its own database. HBA
     # must reject this TLS connection *before* any password is requested.
-    denied = subprocess.run([*command,'-U','keycloak','-d',
-        'host=127.0.0.1 dbname=postgres sslmode=require connect_timeout=4','-c','SELECT 1'],
-        input=b'',capture_output=True,timeout=12)
-    expected = b'FATAL:  no pg_hba.conf entry for host "127.0.0.1", user "keycloak", database "postgres", SSL encryption'
-    if denied.returncode!=2 or denied.stdout or not denied.stderr.rstrip().endswith(expected):
-        raise RuntimeError('missing cross-database denial')
+    with op.step('cross-database-denial'):
+        denied = subprocess.run([*command,'-U','keycloak','-d',
+            'host=127.0.0.1 dbname=postgres sslmode=require connect_timeout=4','-c','SELECT 1'],
+            input=b'',capture_output=True,timeout=bound(12))
+        expected = b'FATAL:  no pg_hba.conf entry for host "127.0.0.1", user "keycloak", database "postgres", SSL encryption'
+        if denied.returncode!=2 or denied.stdout or not denied.stderr.rstrip().endswith(expected):
+            raise RuntimeError('missing cross-database denial')
+    op.finish()
     return hashlib.sha256(read.stdout).hexdigest()
 
 

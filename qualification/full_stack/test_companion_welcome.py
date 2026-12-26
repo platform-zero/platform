@@ -142,6 +142,18 @@ class Welcome(unittest.TestCase):
             code=step_exit(case,step);self.assertIn(code,range(40,72));self.assertEqual(client_step(case,code),step)
 
     def test_sso_lost_phone_response_requests_only_readback_and_never_passes(self):
+        for confirmed in (False,True):
+            proc=Mock();proc.poll.return_value=None
+            proc.stdout.readline.side_effect=['READY resident\n','CONFIRMED device\n']
+            def fail(d,member,approve,**kwargs):
+                if confirmed:approve('123456')
+                raise RuntimeError('no hierarchy')
+            with patch.object(client.sp,'Popen',return_value=proc),patch.object(client.select,'select',return_value=([1],[],[])), \
+                 patch.object(client,'onboard',side_effect=fail),patch.object(client,'stop'),patch.object(client,'device'), \
+                 self.assertRaisesRegex(RuntimeError,'no hierarchy'):
+                client.paired({'PW_HA_MODE':'sso','PW_CASE_ROSTER':'home-phone'},None,None)
+            self.assertEqual(proc.stdin.write.call_count,int(confirmed))
+            proc.stdin.close.assert_called_once();proc.wait.assert_called_once();proc.communicate.assert_not_called()
         def failed_trigger(*_,uncertain,**kwargs):
             uncertain()
             raise RuntimeError('uncertain switch')

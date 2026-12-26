@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');const {page,client}=require('./site.cjs');
 async function login(b,user){
   const p=await page(b), tile=p.getByText(user.Username,{exact:true}).filter({visible:true});
@@ -7,10 +9,9 @@ async function login(b,user){
   // Jellyfin replaces the initial form asynchronously when public account tiles arrive.
   // Commit only once the form accepts input; do not assume a tile is still attached after a visibility check.
   await pass.or(tile).or(manual).first().waitFor();
-  const deadline=Date.now()+25000;
-  while(!await pass.isVisible() && Date.now()<deadline){
+  if(!await pass.isVisible()){
     const choice=await tile.isVisible()?tile:manual;
-    try{await choice.click({timeout:750});}catch(e){if(e.name!=='TimeoutError')throw e;}
+    await choice.click();
   }
   await pass.waitFor();const name=p.locator('#txtManualName:visible');if(await name.isVisible())await name.fill(user.Username);
   await pass.fill(user.Pw);

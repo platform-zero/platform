@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Follow the actual Element client. Keep codes, state and cookies inside the fresh browser.
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {credential,issuer:auth,origin}=require('../../journey_core/browser.cjs');
@@ -36,9 +38,10 @@ async function finish({page:p,account}){
   // The MAS SPA reloads as soon as this mutation succeeds, so its old CDP
   // response body may no longer exist. Verify the consequential loss of access.
   assert(end.ok());await m.waitForTimeout(300);await m.goto(mas+'/account/');
-  for(let i=0;i<100;i++){
+  let continued=false;
+  for(let i=0;i<supervision.polls(100);i++){
     const u=new URL(m.url());if(u.origin===auth&&await m.locator('#username').isVisible())break;
-    if(u.origin===mas){const go=m.getByRole('button',{name:/^(Continue|Sign in)$/}).first();if(await go.isVisible())await go.click();}
+    if(u.origin===mas){const go=m.getByRole('button',{name:/^(Continue|Sign in)$/}).first();if(!continued&&await go.isVisible()){continued=true;await go.click();}}
     await m.waitForTimeout(200);
   }
   assert.equal(new URL(m.url()).origin,auth);assert(await m.locator('#username').isVisible());
@@ -50,11 +53,12 @@ async function finish({page:p,account}){
   await p.getByText('Remove this device',{exact:true}).last().click();
   // No cookie deletion or storage clearing. Follow the now signed-out client again.
   const entry=p.getByText('Sign in',{exact:true}).last();
-  await entry.waitFor({state:'visible',timeout:30000});assert(!(await p.getByRole('button',{name:'User menu',exact:true}).isVisible()));
-  await entry.click();for(let i=0;i<90;i++){
+  await entry.waitFor({state:'visible',timeout:supervision.limit(30000)});assert(!(await p.getByRole('button',{name:'User menu',exact:true}).isVisible()));
+  await entry.click();let prompted=false;
+  for(let i=0;i<supervision.polls(90);i++){
     const origin=new URL(p.url()).origin;
     if(origin===auth&&await p.locator('#username').isVisible())return {issuerLogout:true,masLogout:true,elementLogout:true,reprompt:true};
-    const go=p.getByRole('button',{name:'Continue',exact:true});if(origin===chat&&await go.isVisible())await go.click();await p.waitForTimeout(200);
+    const go=p.getByRole('button',{name:'Continue',exact:true});if(!prompted&&origin===chat&&await go.isVisible()){prompted=true;await go.click();}await p.waitForTimeout(200);
   }throw Error('signed-out Element did not require a fresh issuer login');
 }
 module.exports={returning,finish,who};

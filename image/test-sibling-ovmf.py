@@ -31,6 +31,7 @@ def project(line):
                   'withdraw|disconnect|revoked|unaffected|parked|limits|separation|site|fixture|before|write|after|witness|receipt|'
                   'issue|models|renew|clear|cleared|confinement|search-(budget|budget-client|broker)|ssh-(host|denied|busy|state|entry|link|command|reply|timeout)|'
                   'enroll|issuer|discovery|password|otp|callback|browser|subject|membership|sign|line-[1-9][0-9]{0,2}')
+    categories+='|fixture-(?:render|inputs|channel|ready|skip|offer|home|clean|done)(?:-[1-4]-[1-9][0-9]{0,3})?'
     categories+='|(?:handoff|launch|witness|owner|create|start|browser|before|write|after|checkpoint|stop|delete|clean)-(?:'+'|'.join(map(re.escape,INTEGRATED_HANDOFFS))+')'
     if re.fullmatch('P0-SIBLING (passed|failed ('+categories+'))',line):
         return line
@@ -80,7 +81,12 @@ def commission(app,work):
     return public
 
 
-def returning_device(workplace,peer,services_boot,*,issued=False,recovery=None):
+def returning_device(workplace,peer,services_boot,*,issued=False,recovery=None,recorder=None,advance=None):
+    def boot(phase,observer,options):
+        if recorder is None:
+            return diagnostic.boot(workplace,phase,peer=peer,sibling=observer,**options)
+        with recorder('workplace-'+phase) as port:
+            diagnostic.boot(workplace,phase,peer=peer,sibling=observer,flight=port,**options)
     # Keep the original Services VM, disk and socket alive. Only a fixed
     # parked signal crosses the observer boundary, never the device or issuer payload.
     from concurrent.futures import ThreadPoolExecutor
@@ -110,7 +116,7 @@ def returning_device(workplace,peer,services_boot,*,issued=False,recovery=None):
             session.result()
         session=None
         first,last=({'issued':True},{'issued':True}) if issued else ({'sibling_app':'matrix'},{'retained':True})
-        diagnostic.boot(workplace,'install',peer=peer,sibling=install,**first)
+        boot('install',install,first)
         if recovery is not None:
             # The first VM is shut down and fsck has succeeded. Services
             # remains live; neither that VM nor its tmpfs is backed up here.
@@ -118,12 +124,12 @@ def returning_device(workplace,peer,services_boot,*,issued=False,recovery=None):
             root=Path.cwd();source=root/'work.raw'
             cut=file_identity(source),digest(source)
             restored,original,pin=cold_copy(root,source,420,expected_cut=cut,recovery=recovery,
-                                            compress=True,workplace=True)
+                                            compress=True,workplace=True,advance=advance)
             need((original,pin)==cut and restored==root/'restored.raw' and not session.done(),
                  'unverified cold Workplace transition')
             shutil.copyfile(FIRMWARE/'OVMF_VARS_4M.fd','restored-vars.fd')
             last['restored']=True
-        diagnostic.boot(workplace,'restart',peer=peer,sibling=restart,**last)
+        boot('restart',restart,last)
         if recovery is not None:
             need(file_identity(source)==original and digest(source)==pin,'original Workplace disk changed')
 

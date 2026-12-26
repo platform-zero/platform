@@ -45,7 +45,9 @@ class Registry(unittest.TestCase):
         self.assertEqual({s.path for s in selected}, catalog.RUNTIMES.keys())
         self.assertEqual(len(selected), len(catalog.RUNTIMES))
         self.assertEqual(sum(len(s.cases) for s in selected if runtime.role(s) == "services"), 4)
-        self.assertEqual(sum(len(s.cases) for s in selected if runtime.role(s) == "workplace"), 10)
+        workplace = [case for s in selected if runtime.role(s) == "workplace" for case in s.cases]
+        self.assertEqual(len(workplace), 11)
+        self.assertIn('Store.test_linked_matrix_preserves_server_poll_and_rejects_orphan', workplace)
         for s in selected:
             self.assertFalse(runner.select(s, "offline"))
             self.assertTrue(runner.select(s, "all-offline"))

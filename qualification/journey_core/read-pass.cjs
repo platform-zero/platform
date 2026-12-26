@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('./progress.cjs');
+
 const assert=require('node:assert/strict');
 const {performance}=require('node:perf_hooks');
 const {plan,cases,cookiePolicy}=require('./profiles.cjs');
@@ -119,7 +121,7 @@ async function readPass(browser,profile,id,handle,mark=()=>{}){
   try{
     const fence=new AbortController();
     await c.routeWebSocket('**/*',ws=>ws.close());
-    const p=await c.newPage();p.setDefaultTimeout(18000);p.setDefaultNavigationTimeout(30000);
+    const p=await c.newPage();p.setDefaultTimeout(supervision.limit(18000));p.setDefaultNavigationTimeout(supervision.limit(30000));
     await c.route('**/*',route=>{
       const r=route.request();
       try{

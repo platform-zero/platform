@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const https=require('node:https');
 const callback=require('./oauth-return.cjs');
+const supervision=require('../../qualification/journey_core/progress.cjs');
 const path=require('node:path');
 const fs=require('node:fs');
 const {spawn}=require('node:child_process');
@@ -33,7 +34,7 @@ function request(target,data,form=false){
         try{resolve(raw?JSON.parse(raw):{});}catch{reject(Error('unexpected response'));}
       });
     });
-    req.on('error',reject);req.setTimeout(15000,()=>req.destroy());req.end(body);
+    req.on('error',reject);if(!supervision.active)req.setTimeout(15000,()=>req.destroy());req.end(body);
   });
 }
 async function whoamiStatus(token){
@@ -41,7 +42,7 @@ async function whoamiStatus(token){
     const req=https.get({hostname:'127.0.0.1',port:Number(process.env.PW_WEB_PORT),servername:hs,
       ca:fs.readFileSync(path.join(process.env.PW_SITE,'edge-ca.pem')),path:'/_matrix/client/v3/account/whoami',
       headers:{Host:hs,Authorization:'Bearer '+token},agent:false},res=>{res.resume();resolve(res.statusCode);});
-    req.on('error',reject);req.setTimeout(10000,()=>req.destroy());
+    req.on('error',reject);if(!supervision.active)req.setTimeout(10000,()=>req.destroy());
   });
   return status;
 }
@@ -83,7 +84,7 @@ async function authorize(){
       scope:`urn:matrix:org.matrix.msc2967.client:api:* urn:matrix:org.matrix.msc2967.client:device:${device}`});
     mark('member PKCE login');
     const p=await context.newPage(),role='member-b',id=credential(role,'issuer'),enrolled={};
-    await p.goto(url.href);const end=Date.now()+120000;const seen=new Set();let keycloak=false;
+    await p.goto(url.href);const end=supervision.until(Date.now(),120000);const seen=new Set();let keycloak=false;
     while(!receiver.code&&Date.now()<end){
       const here=new URL(p.url());
       if(here.origin===issuer){
@@ -121,7 +122,7 @@ async function native(g,action,fields={}){
     assert(answer.result,'missing encrypted lane response');
     return action==='restore'?{restored:answer.result.text===body.expected}:answer.result;
   }
-  const child=spawn(process.env.P0_NATIVE_PYTHON,['-IB',path.join(__dirname,'matrix.py'),'--client'],{stdio:['pipe','pipe','ignore','pipe'],timeout:90000});
+  const child=spawn(process.env.P0_NATIVE_PYTHON,['-IB',path.join(__dirname,'matrix.py'),'--client'],{stdio:['pipe','pipe','ignore','pipe'],timeout:supervision.limit(90000)});
   const chunks=[];child.stdout.on('data',x=>chunks.push(x));
   const closed=once(child,'close');
   // A reaction's key is public metadata, not the private device-store key.
@@ -152,7 +153,7 @@ async function checkEncryption(page,room,ids,identity){
   }
 }
 async function inspectFile(page,room,id,filename,expected){
-  await page.waitForFunction(({room,id})=>window.mxMatrixClientPeg.get().getRoom(room).findEventById(id)?.getContent()?.file,{room,id},{timeout:45000});
+  await page.waitForFunction(({room,id})=>window.mxMatrixClientPeg.get().getRoom(room).findEventById(id)?.getContent()?.file,{room,id},{timeout:supervision.limit(45000)});
   const witness=await page.evaluate(async({room,id,hs})=>{
     const c=window.mxMatrixClientPeg.get(),event=c.getRoom(room).findEventById(id);
     const {file,body,msgtype,url}=event.getContent();
@@ -183,7 +184,7 @@ async function main(){
     const grant=await authorize(),device=await native(grant,'init');assert(device.ready);
     assert.equal((await native(grant,'first-device')).signed,true);
     mark('human login and invitation');
-    const alice=await login(b,'member-a',{observe:p=>p.setDefaultTimeout(45000)});
+    const alice=await login(b,'member-a',{observe:p=>p.setDefaultTimeout(supervision.limit(45000))});
     const peer=await alice.evaluate(async()=>{
       const c=window.mxMatrixClientPeg.get(),keys=await c.getCrypto().getOwnDeviceKeys();
       return {id:c.getDeviceId(),signing:keys.ed25519,curve:keys.curve25519,user:c.getUserId()};
@@ -209,7 +210,7 @@ async function main(){
     await alice.waitForFunction(({room,id,event,user})=>{
       const e=window.mxMatrixClientPeg.get().getRoom(room).findEventById(id),r=e?.getContent()?.['m.relates_to'];
       return e?.getType()==='m.reaction'&&e.getSender()===user&&r?.event_id===event&&r.rel_type==='m.annotation'&&r.key==='👍';
-    },{room,id:reaction.event,event,user:mxid('member-b')},{timeout:45000});
+    },{room,id:reaction.event,event,user:mxid('member-b')},{timeout:supervision.limit(45000)});
     mark('encrypted attachment');const bytes=crypto.randomBytes(256),filename='review-'+crypto.randomBytes(4).toString('hex')+'.bin';
     const attachment=await native(grant,'attach',{room,filename,base64:bytes.toString('base64'),peer});
     await inspectFile(alice,room,attachment.event,filename,bytes);
@@ -235,7 +236,7 @@ async function main(){
     }
     assert((await native({...grant,token:next.access_token},'restore',fields)).restored);
     mark('independent exclusion');
-    const visitor=await login(b,'nonmember',{observe:p=>p.setDefaultTimeout(45000)});assert.equal(await denied(visitor,room,[text,expected]),403);
+    const visitor=await login(b,'nonmember',{observe:p=>p.setDefaultTimeout(supervision.limit(45000))});assert.equal(await denied(visitor,room,[text,expected]),403);
     mark('revoke access');
     assert(Number.isSafeInteger(next.expires_in));
     const expires=issued+next.expires_in*1000;

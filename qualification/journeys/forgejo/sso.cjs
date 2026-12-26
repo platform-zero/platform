@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
@@ -28,8 +30,8 @@ function bindings(grant){
 async function context(browser){
   const c=await browser.newContext({serviceWorkers:'block',viewport:{width:1480,height:960}});
   await c.route('**/*',r=>[app,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
-  c.setDefaultTimeout(30000);
-  c.setDefaultNavigationTimeout(60000);
+  c.setDefaultTimeout(supervision.limit(30000));
+  c.setDefaultNavigationTimeout(supervision.limit(60000));
   return c;
 }
 async function start(page){
@@ -96,7 +98,7 @@ function suite(grant=null){
     const page=await c.newPage(),proof=exchange(page);
     await page.goto(entry);
     await start(page);
-    const deadline=Date.now()+120000;
+    const deadline=supervision.until(Date.now(),120000);
     while(!proof.callbacks.length){
       assert(Date.now()<deadline,'issuer callback absent');
       if(!warm&&new URL(page.url()).origin===issuer){

@@ -184,7 +184,8 @@ class Development(unittest.TestCase):
             stack.enter_context(patch.object(fresh.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=99,pw_gid=99)))
             stack.enter_context(patch.object(fresh,'client_image',return_value='c'*64))
             stack.enter_context(patch.object(fresh,'browser_filter',return_value='--security-opt=seccomp=/test'))
-            run=stack.enter_context(patch.object(fresh.sp,'run'))
+            stack.enter_context(patch.object(fresh.progress,'channels',return_value=nullcontext(([],[3,4]))))
+            run=stack.enter_context(patch.object(fresh.progress,'run'))
             cmd=['node',HERE/'gateway-client.cjs','returning',QUERY]
             fresh.launch(cmd,env={},edit=edit,timeout=60)
             args=run.call_args.args[0]

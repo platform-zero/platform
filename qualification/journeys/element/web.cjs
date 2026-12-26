@@ -41,12 +41,13 @@ async function run(){
       if(grant){flow.check();assert.equal(await require('./sso.cjs').who(page),mxid(role));}return page;
     }
     note('sign in three separate accounts');const a=sso?.page||await login(browser,'member-a',{direct}),b=await member('member-b'),v=await member('nonmember');
-    mark('create');const name=grant?'Private project '+grant.tag:fresh('Private project'), room=await create(a,name);
-    mark('invite');await invite(a,room,'member-b');mark('accept');await accept(b,name,room);
-    note('exchange');const hello=fresh('Agenda'),reply=fresh('Confirmed');mark('send');const e1=await send(a,room,hello);await received(b,hello,e1);
-    mark('reply');const e2=await send(b,room,reply);await received(a,reply,e2);
+    const step=require('../../journey_core/progress.cjs').journey('element.encrypted-reply');
+    mark('create');const name=grant?'Private project '+grant.tag:fresh('Private project'), room=await step('create-room',()=>create(a,name));
+    mark('invite');await step('invite',()=>invite(a,room,'member-b'));mark('accept');await step('accept',()=>accept(b,name,room));
+    note('exchange');const hello=fresh('Agenda'),reply=fresh('Confirmed');mark('send');const e1=await step('send',()=>send(a,room,hello));await step('delivered',()=>received(b,hello,e1));
+    mark('reply');const e2=await step('reply',()=>send(b,room,reply));await step('read-reply',()=>received(a,reply,e2));
     await require('../../journey_core/review.cjs')(a,chat);
-    mark('denial');const status=await denied(v,room,[hello,reply]);mark('finish');const ended=sso?await require('./sso.cjs').finish(sso):null;
+    mark('denial');const status=await step('denial',()=>denied(v,room,[hello,reply]));step.finish();mark('finish');const ended=sso?await require('./sso.cjs').finish(sso):null;
     if(grant){mark('receipt');save('conversation',[room,e1,e2,''].join('\n'));save('observed',key+'\n');return;}
     console.log(JSON.stringify({journey:sso?'element-mas-return':direct?'element-direct':'element-web',...sso?.receipt,...ended,room,events:[e1,e2],outsider:status,seconds:+((performance.now()-started)/1000).toFixed(1),result:'pass'}));
   } finally { await browser.close(); }

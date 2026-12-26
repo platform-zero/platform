@@ -706,6 +706,22 @@ func (g guest) returning(id string) string {
 		limitTime = 11 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limitTime)
+	if g.root == "/" && (id == rssID || id == memID || id == valID) && os.Getenv("P0_PROVIDER_WATCH") == "1" {
+		// Only the coordinated observer binds this service to its live proof
+		// relay. Never remove the installed timer's ordinary fallback.
+		cancel()
+		fd, err := syscall.Open("/run/p0-observe/proofs", syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return "unknown"
+		}
+		var st syscall.Stat_t
+		err = syscall.Fstat(fd, &st)
+		syscall.Close(fd)
+		if err != nil || st.Uid != 0 || st.Mode != syscall.S_IFIFO|0600 {
+			return "unknown"
+		}
+		ctx, cancel = context.WithCancel(context.Background())
+	}
 	defer cancel()
 	cmd := g.command(ctx, "/usr/bin/python3", args...)
 	out, err := cmd.Output()

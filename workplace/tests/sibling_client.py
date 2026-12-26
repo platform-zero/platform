@@ -247,6 +247,32 @@ console.log(JSON.stringify({result:JSON.parse(r.content[0].text)}));
 
 
 GRANTS=Path('/run/p0-grants')
+LINKED_GUARD=False
+
+
+def linked_matrix(command,data):
+    import socket
+    launch='''import runpy,socket,sys
+sys.path.insert(0,"/opt/p0")
+from messaging import linked_parent
+fd=int(sys.argv.pop(1));sys.argv.pop(0)
+with socket.socket(fileno=fd) as control,linked_parent(control):
+    runpy.run_path(sys.argv[0],run_name="__main__")
+'''
+    if command[:3]!=['/usr/local/bin/p0','--lane','matrix']:raise PermissionError()
+    parent,child=socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with parent,child:
+        argv=['/usr/bin/python3','-IB','-c',launch,str(child.fileno()),*command]
+        with sp.Popen(argv,pass_fds=(child.fileno(),),stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL) as proc:
+            child.close()
+            try:
+                challenge=parent.recv(33)
+                if len(challenge)!=32:raise RuntimeError('missing Matrix helper')
+                parent.sendall(challenge)
+                stdout,_=proc.communicate(data)
+                return sp.CompletedProcess(command,proc.returncode,stdout)
+            except BaseException:
+                proc.kill();raise
 
 
 def invoke(actor,grant,args,body=None,tool=False):
@@ -266,7 +292,8 @@ def invoke(actor,grant,args,body=None,tool=False):
             data=b'' if body is None else json.dumps(body).encode('ascii')
             command=(['/usr/local/bin/node','--experimental-strip-types','--input-type=module','-e',TOOL]
                      if tool else ['/usr/local/bin/p0','--lane',app,*argv])
-            out=sp.run(command,input=data,stdout=sp.PIPE,stderr=sp.DEVNULL,timeout=175 if app=='jupyterhub' else 145 if app=='matrix' else 32)
+            if LINKED_GUARD and app=='matrix':out=linked_matrix(command,data)
+            else:out=sp.run(command,input=data,stdout=sp.PIPE,stderr=sp.DEVNULL,timeout=175 if app=='jupyterhub' else 145 if app=='matrix' else 32)
         finally:
             os.unlink(name,dir_fd=directory)
     finally:
@@ -306,7 +333,7 @@ def matrix(actor,grant,args,body):
     if args==['first-device']:
         with tempfile.TemporaryDirectory(prefix='p0-pw-',dir='/run') as site:
             ctx=ssl.create_default_context(cafile='/etc/workplace-peer.pem')
-            return {'result':asyncio.run(commission(Path(site),grant,ctx,lane=True))}
+            return {'result':asyncio.run(commission(Path(site),grant,ctx,lane=True,linked_guard=LINKED_GUARD))}
     if args==['read']:
         # Check retained local keys and the original incoming ciphertext before
         # the CLI has a chance to sync, upload keys or request another session.

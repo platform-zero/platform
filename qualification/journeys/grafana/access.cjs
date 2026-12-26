@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {origin,issuer}=require('../../journey_core/browser.cjs');
 const app=origin('grafana'),callback='/login/generic_oauth';
@@ -35,7 +37,7 @@ async function signIn(c,advance){
   assert.equal((await c.cookies(app)).filter(x=>x.name==='grafana_session').length,0);
   const p=await c.newPage(),states=[],callbacks=[];
   let passwords=0;
-  p.setDefaultTimeout(16000);
+  p.setDefaultTimeout(supervision.limit(16000));
   p.on('request',r=>{
     if(new URL(r.url()).origin===issuer&&r.method()==='POST'&&new URLSearchParams(r.postData()||'').has('password'))passwords++;
     if(authorization(r))states.push(new URL(r.url()).searchParams.get('state'));
@@ -46,7 +48,7 @@ async function signIn(c,advance){
       callbacks.push({state:u.searchParams.get('state'),status:r.status()});
   });
   await begin(p);
-  for(let i=0;i<160;i++){
+  for(let i=0;i<supervision.polls(160);i++){
     const u=new URL(p.url());
     if(u.origin===issuer&&advance)await advance(p);
     if(callbacks.length&&u.origin===app&&u.pathname!==callback)break;

@@ -49,6 +49,7 @@ def writer(verify,mark=lambda _:None):
 
 
 def synthetic_mailbox(role,verify,mark=lambda _:None):
+    linked=(os.environ.get('P0_CA_TRANSPORT')=='local' and os.environ.get('P0_LINKED_OBSERVER')=='1')
     # Only fixed synthetic bindings; the client never supplies a username.
     user={'writer':'groupwriter','sender':'postwriter','receiver':'postreader'}[role]
     inputs = Path('/var/lib/p0/inputs')
@@ -59,7 +60,7 @@ def synthetic_mailbox(role,verify,mark=lambda _:None):
     mark('draft-endpoint')
     address = subprocess.check_output(['podman','inspect','--format',
         '{{with index .NetworkSettings.Networks "p0v3-vm-net-mail-data"}}{{.IPAddress}}{{end}}',
-        'p0v3-vm-mail'], timeout=12).decode('ascii').strip()
+        'p0v3-vm-mail'], timeout=None if linked else 12).decode('ascii').strip()
     require(ipaddress.IPv4Address(address).is_private)
     require(not os.environ.get('SSLKEYLOGFILE'))
     mark('draft-tls')
@@ -76,7 +77,7 @@ def synthetic_mailbox(role,verify,mark=lambda _:None):
         def _create_socket(self, timeout):
             return context.wrap_socket(socket.create_connection((address, 2993), timeout), server_hostname='mail')
 
-    with Mail('mail', ssl_context=context, timeout=8) as box:
+    with Mail('mail', ssl_context=context, timeout=None if linked else 8) as box:
         mark('draft-login')
         require(box.login(user+'@p0.home.arpa', secret)[0] == 'OK')
         del secret, lines

@@ -94,7 +94,7 @@ def verify_telemetry(data, policy, *, cut):
         previous=event
 
 
-def guest_args(fd, *, maintenance=False, external_fixtures=False):
+def guest_args(fd, *, maintenance=False, external_fixtures=False, import_watch=False, image_store=False):
     # The two optional hooks must share one systemd drop-in credential.
     values={
         'p0-full-memory-agent': (HERE.parents[1]/'image/guest/memory.py').read_bytes(),
@@ -114,6 +114,18 @@ StandardError=null
 ''',
         'systemd.unit-dropin.p0-site-prepare.service': b'[Unit]\nRequires=p0-full-memory-agent.service\nAfter=p0-full-memory-agent.service\n',
     }
+    if import_watch:
+        # systemd credentials are keyed by name, not composable snippets.
+        # Keep the memory agent requirement and import watch in one drop-in.
+        if fd is None or maintenance or external_fixtures:raise ValueError('isolated import monitoring required')
+        values['systemd.unit-dropin.p0-site-prepare.service'] += (
+            b'[Service]\nEnvironment=P0_IMPORT_WATCH=1\nTimeoutStartSec=infinity\n')
+    if image_store is not False:
+        if not import_watch:raise ValueError('image store requires supervised preparation')
+        if not isinstance(image_store,str) or len(image_store)!=64 or set(image_store)-set('0123456789abcdef'):
+            raise ValueError('invalid image table pin')
+        values['systemd.unit-dropin.p0-site-prepare.service'] += (
+            b'Environment=P0_IMAGE_STORE=block-v1\nEnvironment=P0_IMAGE_TABLE_SHA256='+image_store.encode()+b'\n')
     if maintenance:
         # Disposable migration diagnostics only. Keep the mandatory oneshot
         # pending for longer than its timeout. Never run the real preparation
@@ -153,6 +165,7 @@ class Controller:
         self.done=threading.Event();self.working=threading.Event();self.finished=threading.Event()
         self.cutting=threading.Event()
         self.failure=None;self.started=time.monotonic()
+        self.supervised=False;self.hello_at=None
         self.worker=threading.Thread(target=self._run,daemon=True)
 
     def start(self):
@@ -195,7 +208,7 @@ class Controller:
             raise RuntimeError('changed workload memory evidence')
 
     def _hello(self):
-        data=b'';end=time.monotonic()+180
+        data=b'';end=time.monotonic()+(600 if self.supervised else 180)
         while len(data)<len(START) and not self.done.is_set():
             left=end-time.monotonic()
             if left<=0: raise RuntimeError('handshake deadline')
@@ -204,6 +217,9 @@ class Controller:
             if not block:raise RuntimeError('handshake EOF')
             data+=block
         if data!=START:raise RuntimeError('unknown handshake')
+        now=time.monotonic()
+        if now>=end:raise RuntimeError('late handshake')
+        self.hello_at=now
 
     def _run(self):
         stage='telemetry open'

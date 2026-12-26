@@ -48,12 +48,13 @@ async function create(b){
 }
 async function run(enroll){const b=await launch(origin);
 try{
- const {editor,uid,title}=await create(b);
- stage='personal Viewer';const viewer=await user(b,'reader');stage='find saved dashboard';
+ const step=require('../../journey_core/progress.cjs').journey('grafana.save-dashboard');
+ const {editor,uid,title}=await step('save',()=>create(b));
+ stage='personal Viewer';const viewer=await step('viewer',()=>user(b,'reader'));stage='find saved dashboard';
  const {saved,resource}=await require('./readback.cjs').readDashboard(viewer,{uid,title,ds,expr},label=>{stage=label;});
  await require('../../journey_core/review.cjs')(viewer,origin);
- stage='viewer overwrite';const denial=await denyOverwrite(viewer,resource,saved);stage+=' ('+denial+')';assert.equal(denial,403);
- stage='editor confirms original';await editor.reload();await editor.getByText(title,{exact:true}).first().waitFor();
+ stage='viewer overwrite';const denial=await step('attempt-overwrite',()=>denyOverwrite(viewer,resource,saved));stage+=' ('+denial+')';assert.equal(denial,403);
+ stage='editor confirms original';await step('original',async()=>{await editor.reload();await editor.getByText(title,{exact:true}).first().waitFor();});step.finish();
  const check=await editor.evaluate(async path=>(await(await fetch(path,{cache:'no-store'})).json()),resource);assert.equal(check.spec.title,title);assert.equal(check.metadata.resourceVersion,saved.metadata.resourceVersion);
  stage='warm return, admission and sign-outs';const controls=oidc?await oidc.finish(b,viewer,resource,title,uid):{};
  if(enroll)enroll(uid,oidc.commissioned());

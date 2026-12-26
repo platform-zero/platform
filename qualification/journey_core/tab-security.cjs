@@ -23,7 +23,7 @@ async function secureTab(page,expected,mark=()=>{}){
     mark('tls-context');
     const status=await page.evaluate(async probe=>{
       if(!window.isSecureContext||location.origin!==new URL(probe).origin||navigator.serviceWorker?.controller)return 0;
-      const reply=await fetch(probe,{method:'HEAD',mode:'same-origin',credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
+      const reply=await fetch(probe,{method:'HEAD',mode:'same-origin',credentials:'omit',redirect:'error',cache:'no-store'});
       return reply.url===probe&&!reply.redirected?reply.status:0;
     },url.href);
     assert(Number.isInteger(status)&&status>=200&&status<500);

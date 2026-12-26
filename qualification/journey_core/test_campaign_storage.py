@@ -25,6 +25,69 @@ class CampaignStorage(unittest.TestCase):
             path.mkdir(mode=0o700)
         self.archive = self.args.archive
 
+    def test_idle_excludes_other_readers_of_immutable_template(self):
+        disk = self.base / 'immutable'
+        disk.write_bytes(b'template')
+        disk.chmod(0o400)
+        campaign.idle(disk)
+        with disk.open('rb'), self.assertRaises(BlockingIOError):
+            campaign.idle(disk)
+        campaign.idle(disk)
+        link = self.base / 'link'
+        link.symlink_to(disk)
+        with self.assertRaises(OSError):
+            campaign.idle(link)
+
+    def test_image_generation_requires_pinned_inventory_and_table(self):
+        import subprocess
+        table=b'sample.oci\t'+b'a'*64+b'\n';pin=campaign.sha(table)
+        meta=dict(format='pilot-ext4-v1',template='b'*64,guest='c'*64,ids=['a'*64],table=pin,sha256='d'*64)
+        unit=self.base/'sample.container';text='[Container]\nImage='+'a'*64+'\nPull=never\n';unit.write_text(text)
+        def check(value,volume='d'*64,receipt=None):
+            raw=campaign.record(value)
+            return campaign.image_generation(raw,dict(image_store=volume,image_receipt=receipt or campaign.sha(raw)),self.base)
+        expected=check(meta);self.assertEqual(expected['table'],pin)
+        for change in (dict(ids=[]),dict(ids=['a'*64]*2),dict(ids=['e'*64]),dict(table=''),dict(format='other'),dict(extra=True)):
+            with self.assertRaises(RuntimeError):check(dict(meta,**change))
+        with self.assertRaises(RuntimeError):check(meta,volume='e'*64)
+        with self.assertRaises(RuntimeError):check(dict(meta,table='f'*64),receipt=expected['receipt'])
+        for bad in (text+'Pull=always\n',text.replace('never','newer'),text+'Image='+'a'*64+'\n'):
+            unit.write_text(bad)
+            with self.assertRaises(RuntimeError):check(meta)
+        unit.unlink()
+        with self.assertRaises(RuntimeError):check(meta)
+        # Run the installed selector up to (but not including) device access.
+        source=(Path(__file__).parents[2]/'image/guest/prepare-site.sh').read_text()
+        block=source[source.index('image_store=${'):source.index('        device=/dev/disk/by-id/')]
+        script='set -eu; die(){ exit 8; }; bundle=$PWD\n'+block+'        : ;; *) exit 9 ;; esac'
+        def select(mode,**env):
+            return subprocess.run(['bash','-c',script],cwd=self.base,env=dict(PATH='/usr/bin',P0_IMAGE_STORE=mode,**env)).returncode
+        (self.base/'images.tsv').write_bytes(table)
+        self.assertEqual(select('embedded'),0)
+        self.assertEqual(select('embedded',P0_IMAGE_TABLE_SHA256=pin),8)
+        self.assertEqual(select('block-v1'),8)
+        self.assertEqual(select('block-v1',P0_IMAGE_TABLE_SHA256=pin),0)
+        (self.base/'images.tsv').write_bytes(table+b'\n')
+        self.assertEqual(select('block-v1',P0_IMAGE_TABLE_SHA256=pin),8)
+
+    def test_image_store_requires_readonly_clean_pinned_format(self):
+        disk = self.base / 'images.raw'
+        data = bytearray(2048)
+        data[1080:1084] = b'\x53\xef\x01\x00'
+        data[1144:1152] = b'P0IMAGES'
+        disk.write_bytes(data)
+        with patch.object(storage, 'approved') as place:
+            with self.assertRaises(RuntimeError):campaign.image_drive(disk)
+            disk.chmod(0o400)
+            args = campaign.image_drive(disk)
+            self.assertIn('format=raw,readonly=on', args[1])
+            self.assertIn('serial=p0-images', args[3])
+            for index in (1080,1082,1144):
+                invalid = data.copy();invalid[index]=0
+                disk.chmod(0o600);disk.write_bytes(invalid);disk.chmod(0o400)
+                with self.assertRaises(RuntimeError):campaign.image_drive(disk)
+            place.assert_called_with(disk)
+
     def test_physical_separation_and_phase_space(self):
         args = self.args
         devices = {args.workplace_ssd: 'sda', args.recovery_ssd: 'sda'}

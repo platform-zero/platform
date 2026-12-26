@@ -26,6 +26,18 @@ function otpPage(input,clicks){
     }};
 }
 
+test('Seahub entry refusal terminates before credentials, polling or retry',async()=>{
+  const {session}=require('./browser.cjs');
+  for(const code of [403,500,503,null]){
+    let calls=0;
+    const page={on(){},setDefaultTimeout(){},setDefaultNavigationTimeout(){},
+      goto:async()=>{calls++;return code&&{status:()=>code};}};
+    const context={route:async()=>{},newPage:async()=>page};
+    await assert.rejects(session({newContext:async()=>context},'owner',{}),/application entry refused/);
+    assert.equal(calls,1);
+  }
+});
+
 test('Seahub direct login requires the original document POST and a committed redirect',async()=>{
   const {nativeLogin,files}=require('./browser.cjs');
   const url=files+'/accounts/login/?next=%2F',frame={};

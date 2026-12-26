@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const a=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {launch,credential,issuerStep,returningStep,origin:route,issuer:auth}=require('../../journey_core/browser.cjs');
 const {accountPage,logout}=require('../keycloak/web.cjs');
@@ -28,7 +30,7 @@ const wait=m=>new Promise(r=>setTimeout(r,m));
 async function context(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1480,height:940}});await c.route('**/*',r=>[origin,auth].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c;}
 const stockHeaders=new WeakMap();
 async function newPage(c){
-  const p=await c.newPage();p.setDefaultTimeout(18000);
+  const p=await c.newPage();p.setDefaultTimeout(supervision.limit(18000));
   p.on('request',r=>{
     const u=new URL(r.url());if(u.origin!==origin||!/^\/users\/(?:me|[a-f0-9-]{32,36})(?:\/|$)/i.test(u.pathname))return;
     void r.allHeaders().then(h=>{
@@ -74,7 +76,7 @@ async function approve(c,code,role,{warm=false,mark=()=>{}}={}){
           if(!r.request().isNavigationRequest())return false;
           if(url.origin===auth)return ![302,303].includes(r.status()); // reject a fresh prompt
           return url.origin===origin&&url.pathname===callback;
-        },{timeout:24000}),
+        },{timeout:supervision.limit(24000)}),
         submit.click({noWaitAfter:true}),
       ]);
       const returned=new URL(response.url());
@@ -86,7 +88,7 @@ async function approve(c,code,role,{warm=false,mark=()=>{}}={}){
       return {excludedCallback:cb};
     }
     await submit.click();
-    for(let i=0;i<320;i++){
+    for(let i=0;i<supervision.polls(320);i++){
       if(excluded&&denial!==undefined)break;
       const u=new URL(p.url());
       if(u.origin===auth){if(warm){if(await p.locator('#password').isVisible())throw Error('warm issuer prompted');}else if(grant)await returningStep(p,id.user,state);else await issuerStep(p,role,id,state,origin);}
@@ -120,14 +122,14 @@ async function approve(c,code,role,{warm=false,mark=()=>{}}={}){
 async function quickConnect(p){
   await p.goto(origin+'/web/');
   const dialog=p.getByRole('button',{name:/quick connect/i}).filter({visible:true}).first();
-  const response=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.toLowerCase()==='/quickconnect/initiate',{timeout:24000});
+  const response=p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.toLowerCase()==='/quickconnect/initiate',{timeout:supervision.limit(24000)});
   await dialog.click();
   const r=await response;a.equal(r.status(),200);
   // Accept only the challenge also shown by the stock client; never read its secret for handoff.
   const code=(await r.json()).Code;a.match(code,/^[0-9]{6}$/);await p.getByText(code,{exact:false}).filter({visible:true}).first().waitFor();return code;
 }
 function api(p){return async(method,url,data,statusOnly=false)=>{
-  for(let i=0;i<80&&!stockHeaders.has(p);i++)await wait(100);
+  for(let i=0;i<supervision.polls(80)&&!stockHeaders.has(p);i++)await wait(100);
   const headers=stockHeaders.get(p);if(!headers)throw Error('no stock authentication observation');
   // Readback and fixture setup reuse only this page's own stock session.
   return p.evaluate(async ({method,url,data,statusOnly,headers})=>{
@@ -198,13 +200,13 @@ async function excluded(b,mark){const c=await context(b);try{
   }
   mark('excluded-device-challenge');const p=await newPage(c);const code=await quickConnect(p);
   const {excludedCallback}=await approve(c,code,'nonmember',{warm,mark});
-  mark('excluded-native-denial');a.equal(await p.evaluate(async()=>{
-    return (await fetch('/Users/Me',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)})).status;
-  }),401);
-  const native=await p.evaluate(async()=>{
+  mark('excluded-native-denial');a.equal(await p.evaluate(async supervised=>{
+    return (await fetch('/Users/Me',{cache:'no-store',redirect:'error',signal:supervised?undefined:AbortSignal.timeout(15000)})).status;
+  },supervision.active),401);
+  const native=await p.evaluate(async supervised=>{
     return (await fetch('/Users/AuthenticateByName',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',
-      redirect:'error',signal:AbortSignal.timeout(15000)})).status;
-  });a.equal(native,403);
+      redirect:'error',signal:supervised?undefined:AbortSignal.timeout(15000)})).status;
+  },supervision.active);a.equal(native,403);
   mark('excluded-close');return {excludedCallback,excludedNativeLogin:native};
 }finally{await c.close();}}
 async function catalog(p){
@@ -230,29 +232,30 @@ async function reset(p,v){
   await p.waitForFunction(()=>{const v=document.querySelector('video');return v&&v.currentTime>0&&v.currentTime<15&&v.readyState>=2;});
   const start=await sample(v);a(start.rgb[0]>190&&start.rgb[2]<50);
   await p.goBack();await v.waitFor({state:'hidden'});
-  const end=performance.now()+15000;
+  const end=supervision.until(performance.now(),15000);
   while((await catalog(p)).position!==0){a(performance.now()<end);await wait(300);}
   await signOut(p);
 }
 async function web(){let stage;const mark=step=>{stage=step;markClient('jellyfin',step);};mark('setup');const b=await launch(origin);try{
-  const people=await setup(b);mark('member-signin');const c=await context(b);const actor=await enter(c,'reader');a.equal(actor.id,people.reader);
+  const step=require('../../journey_core/progress.cjs').journey('jellyfin.play-resume');
+  const people=await step('roster',()=>setup(b));mark('member-signin');const c=await context(b);const actor=await enter(c,'reader');a.equal(actor.id,people.reader);
   if(grant){mark('original-position');a.equal((await catalog(actor.p)).position,0);}
-  mark('member-playback');const item=observeItem(actor.p);const stop=await seekAndStop(actor.p,await clip(actor.p));const id=item();
+  mark('member-playback');const item=observeItem(actor.p);const stop=await step('play',async()=>seekAndStop(actor.p,await clip(actor.p)));const id=item();
   if(grant){
     mark('saved-position');a.equal(id.replaceAll('-',''),grant.binding.asset.item);
-    const deadline=performance.now()+15000;
+    const deadline=supervision.until(performance.now(),15000);
     while(Math.abs((await catalog(actor.p)).position/1e7-stop)>=9){a(performance.now()<deadline);await wait(300);}
     mark('member-signout');await signOut(actor.p);
   }
   await c.close();
-  mark('resume-signin');const fresh=await context(b);const read=await enter(fresh,'reader');a.equal(read.id,people.reader);const exact=observeItem(read.p);
+  mark('resume-signin');const fresh=await context(b);const read=await step('return',()=>enter(fresh,'reader'));a.equal(read.id,people.reader);const exact=observeItem(read.p);
   mark('resume-playback');const v=await clip(read.p),s=await sample(v);browserResume(s,stop);a.equal(exact(),id);
   console.error('Media readback',JSON.stringify({item:id,stop,resume:s.t,decoded:s.rgb}));
   await require('../../journey_core/review.cjs')(read.p,origin,()=>read.p.mouse.move(640,430));
   if(grant){mark('reset-position');await reset(read.p,v);}
   await fresh.close();
-  mark('visitor-denial');const refusal=await deny(b,people,id);
-  mark('issuer-denial');const neg=await excluded(b,mark);
+  mark('visitor-denial');const refusal=await step('visitor-denial',()=>deny(b,people,id));
+  mark('issuer-denial');const neg=await step('issuer-denial',()=>excluded(b,mark));step.finish();
   mark('warm-and-signouts');const ctl=await controls(b,people.reader);
   console.log(JSON.stringify({journey:'jellyfin-browser-resume',mode:'sso',item:id,stop,resume:s.t,decoded:s.rgb,visitor:refusal,...neg,...ctl}));
 }catch(e){

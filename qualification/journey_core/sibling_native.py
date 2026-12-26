@@ -15,6 +15,7 @@ import time
 
 HERE=Path(__file__).resolve().parent
 sys.path[:0]=[str(HERE),str(HERE.parents[1]/'workplace/tests')]
+import progress
 from journey_registry import unique
 from lane_peer import LANE, ssh
 from native import advance, lane_driver, sequences
@@ -104,8 +105,24 @@ def wait_for_site(app):
             (cred/'p0-ca-sibling').read_bytes()!=sibling_authority(app)):
         raise PermissionError('missing private pairing authority')
     if app in (PRIVATE_CYCLE,INTEGRATED_CYCLE):app=PRIVATE_NATIVE
+    guarded=os.environ.get('P0_ACTIVITY_FD')=='3'
     deadline=time.monotonic()+(2200 if app==PRIVATE_NATIVE else 1050)
-    while time.monotonic()<deadline:
+    activated=set()
+    imported=0
+    while guarded or time.monotonic()<deadline:
+        if guarded:
+            marker=Path('/run/p0-import-count')
+            if marker.exists():
+                count=int(marker.read_text())
+                if imported<count<1000:
+                    os.write(3,f'P0_ACTIVITY imported {count}\n'.encode());imported=count
+            rows=sp.check_output(['systemctl','list-units','--state=active','--plain','--no-legend','--no-pager','p0*.service'],timeout=10)
+            for row in rows.splitlines():
+                fields=row.split()
+                if fields[1:3]!=[b'loaded',b'active']:continue
+                unit=fields[0]
+                if unit not in activated and re.fullmatch(rb'(p0-site-prepare|p0v3-vm-[a-z0-9-]+)\.service',unit):
+                    os.write(3,b'P0_ACTIVITY active '+unit+b'\n');activated.add(unit)
         if not sp.run(['systemctl','is-active','--quiet','p0-appliance.service'],timeout=5).returncode:break
         if not sp.run(['systemctl','is-failed','--quiet','p0-site-prepare.service'],timeout=5).returncode:
             raise RuntimeError('site preparation failed')
@@ -153,21 +170,30 @@ def wait_for_site(app):
 
 
 @contextmanager
-def returning_matrix():
+def returning_matrix(stage=lambda _:None):
     from fresh import RUN,channel,CUMULATIVE,observer,suites,required_cases,observer_credentials
     from actions import case_suite
+    stage('fixture-render')
     fixtures=suites(True)
     script=RUN/'operators'
     observer(script,fixtures,installed_sso=True,**CUMULATIVE)
+    stage('fixture-inputs')
     credentials,_=observer_credentials(fixtures,True,False)
+    stage('fixture-channel')
     with channel(script,credentials) as session:
+        stage('fixture-ready')
         session.ready()
         for index,case in enumerate(required_cases(True)):
             if case!=('element','web'):
+                stage('fixture-skip')
                 session.advance(index,False)
                 continue
+            stage('fixture-offer')
             with session.handoff(index,case_suite(case,'element-sso',True,True)) as env:
+                stage('fixture-home')
                 yield session,env
+                stage('fixture-clean')
+        stage('fixture-done')
 
 
 @contextmanager
@@ -221,7 +247,7 @@ def exercise(app,stage,*,editing=False):
             raise PermissionError('unrecognized dashboard policy')
         credentials['p0-dashboard-grants']=workplace_case_inputs()['p0-dashboard-grants']
     stage('fixture')
-    with (returning_matrix() if returning else scoped_native(spec,credentials,app)) as (session,env):
+    with (returning_matrix(stage) if returning else scoped_native(spec,credentials,app)) as (session,env):
         if not env.get('PW_SITE'):raise PermissionError('missing native handoff')
         with context_for_home(env) as home:
             stage('handoff')
@@ -275,7 +301,7 @@ def send(home,account,item):
     if len(payload)>32768:raise ValueError('request too large')
     app=item['grant']['service']
     result=sp.run(ssh(home,account,'worklane client assurance '+item['lane']),input=payload,
-                  stdout=sp.PIPE,stderr=sp.DEVNULL,check=True,timeout=160 if app=='matrix' else 190 if app=='jupyterhub' else 40)
+                  stdout=sp.PIPE,stderr=sp.DEVNULL,check=True,timeout=progress.bound(160) if app=='matrix' else 190 if app=='jupyterhub' else 40)
     if len(result.stdout)>1000000:raise ValueError('oversized response')
     reply=json.loads(result.stdout,object_pairs_hook=unique)
     if not isinstance(reply,dict):raise ValueError('invalid lane reply')
@@ -325,6 +351,7 @@ class NativeLane:
         if app not in SIBLING_POLICIES or not re.fullmatch(LANE,lane.encode('ascii')):
             raise ValueError('bad application or Worklane UUID')
         self.home,self.lane,self.app=home,lane,app
+        self.matrix_steps=None
         self.mixed=mixed
         self.options=sequences(app)
         self.tokens={}
@@ -383,7 +410,9 @@ class NativeLane:
         if match!=[identifier]:raise PermissionError('unbound native write target')
 
     def observe(self,verb,result):
-        if self.app=='matrix':self.chat.observe(verb,result)
+        if self.app=='matrix':
+            self.chat.observe(verb,result)
+            progress.verified('matrix',verb)
         if self.app=='seafile' and verb=='libraries':
             self.resources['libraries']=[(row['name'],row['id']) for row in result]
         if self.app=='firefly-iii' and verb=='accounts':
@@ -394,6 +423,13 @@ class NativeLane:
         if self.app=='grafana' and verb=='create':self.resources['dashboard']=result['uid']
 
     def request(self,op,*,name,actor,lane,tool,args,grant,body):
+        if self.matrix_steps is not None:
+            if not isinstance(args,list) or len(args)!=1:raise PermissionError('unexpected Matrix operation')
+            with self.matrix_steps.step(args[0]):
+                return self._request(op,name=name,actor=actor,lane=lane,tool=tool,args=args,grant=grant,body=body)
+        return self._request(op,name=name,actor=actor,lane=lane,tool=tool,args=args,grant=grant,body=body)
+
+    def _request(self,op,*,name,actor,lane,tool,args,grant,body):
         if (op!='native-test' or name!='research' or actor!='caowner' or lane!=self.lane or
                 tool is not (self.app=='mastodon' and self.count==0)):
             raise PermissionError('unexpected lane request')
@@ -418,7 +454,7 @@ class NativeLane:
             for command,expected in [('stop',b'p0-lane-assurance\n'),('start',b'')]:
                 (self.home/'phase').write_text(command)
                 if sp.check_output(ssh(self.home,actor,'worklane '+command+' assurance'),stdin=sp.DEVNULL,
-                                   stderr=sp.DEVNULL,timeout=15)!=expected:
+                                   stderr=sp.DEVNULL,timeout=progress.bound(15))!=expected:
                     raise RuntimeError('incomplete device transition')
         (self.home/'phase').write_text('write' if write else 'after' if self.written else 'before')
         reply=send(self.home,'caowner',item)
@@ -434,7 +470,13 @@ class NativeLane:
         return reply
 
 
-def client(home,app,*,mixed=False,retained=False,cycle=False,upstream=False):
+def client(home,app,**options):
+    if app=='matrix':
+        with progress.operation('matrix'):return _client(home,app,**options)
+    return _client(home,app,**options)
+
+
+def _client(home,app,*,mixed=False,retained=False,cycle=False,upstream=False):
     if upstream and not cycle:raise PermissionError('issued search required')
     ordered=INTEGRATED_HANDOFFS if upstream else HANDOFFS
     if app==LANE_SETUP and not upstream:raise PermissionError('unauthorized lane setup')
@@ -459,9 +501,11 @@ def client(home,app,*,mixed=False,retained=False,cycle=False,upstream=False):
     def call(account,stage,command,match=b'',data=b''):
         if budget:budget(INITIAL)
         (home/'phase').write_text(stage)
-        out=sp.check_output(ssh(home,account,'worklane '+command),input=data,stderr=sp.DEVNULL,timeout=200)
+        out=sp.check_output(ssh(home,account,'worklane '+command),input=data,stderr=sp.DEVNULL,
+                            timeout=progress.bound(200) if app=='matrix' else 200)
         if not re.fullmatch(match,out):raise RuntimeError('unexpected Worklane response')
         return out
+    matrix=progress.Sequence(progress.STEPS['matrix'],lambda *_:None) if retained else None
     trust=None if app==LANE_SETUP else root_ca(home,app)
     lanes={}
     if mixed and app!=ordered[0]:
@@ -471,10 +515,15 @@ def client(home,app,*,mixed=False,retained=False,cycle=False,upstream=False):
         roots=(home/'anchors.pem').read_text('ascii') if mixed else trust
         for account in (('caowner','capeer') if app==LANE_SETUP or app in PAIRED else ('caowner',)):
             call(account,'owner','list')
-            lane=call(account,'create','create-client assurance',rb'assurance '+LANE+rb'\n',roots.encode('ascii')).split()[1].decode('ascii')
+            def create_lane():
+                return call(account,'create','create-client assurance',rb'assurance '+LANE+rb'\n',roots.encode('ascii')).split()[1].decode('ascii')
+            lane=matrix.once('created',create_lane) if matrix else create_lane()
             if lane in lanes.values():raise PermissionError('shared native lane')
             lanes[account]=lane
-            call(account,'start','start assurance')
+            if app=='matrix':progress.verified('matrix','created')
+            if matrix:matrix.once('active',call,account,'start','start assurance')
+            else:call(account,'start','start assurance')
+            if app=='matrix':progress.verified('matrix','active')
         if mixed:
             with (home/'bindings.json').open('x') as output:json.dump(lanes,output)
         if app==LANE_SETUP:
@@ -496,14 +545,16 @@ def client(home,app,*,mixed=False,retained=False,cycle=False,upstream=False):
         # Only the mixed local-mail handoff authorizes both submission and DAV.
         name='sogo' if app=='stalwart' else app
         access=NativeLane(home,lanes['caowner'],name,mixed=mixed)
+        access.matrix_steps=matrix
         if name=='matrix':env['P0_MATRIX_RECOVERY']='1'
         binding=dict(actor='caowner',lane=access.lane)
         if mixed:
             from sibling_group import reviewed
             reviewed(name,env,lane=(access,binding))
         else:
-            lane_driver(name,env,access,binding,600)
+            lane_driver(name,env,access,binding,progress.bound(600) if name=='matrix' else 600)
         if not access.written or [] not in access.options:raise RuntimeError('incomplete native sequence')
+        if matrix:matrix.finish()
     if retained or (cycle and app=='matrix'):
         from sibling_device import decode
         raw=json.dumps(access.device_recovery).encode()

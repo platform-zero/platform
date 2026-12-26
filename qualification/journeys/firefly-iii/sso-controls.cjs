@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Browser observations only. Never log redirects, issuer form data or cookie values.
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -13,7 +15,7 @@ async function context(b){
 }
 async function enter(c,site,status,entry='/'){
   assert.equal((await c.cookies(site)).length,0);
-  const p=await c.newPage();p.setDefaultTimeout(24000);
+  const p=await c.newPage();p.setDefaultTimeout(supervision.limit(24000));
   const tour=p.locator('button.shepherd-cancel-icon:visible').first();await p.addLocatorHandler(tour,()=>tour.click());
   let auth=false,returned=false,passwordPosts=0;
   p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;

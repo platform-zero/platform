@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 // Observe the History panel's own recorder subscription. Ignore all other
 // frames (including authentication), and retain only this helper's state/time.
@@ -19,8 +21,8 @@ function historyReadback(page,result='input_boolean.porch_lamp'){
   });
   return async function verify(origin,at){
     await page.goto(origin+'/history?entity_id='+result,{waitUntil:'domcontentloaded'});
-    await page.locator('ha-panel-history').waitFor({timeout:25000});
-    const end=Date.now()+20000;
+    await page.locator('ha-panel-history').waitFor({timeout:supervision.limit(25000)});
+    const end=supervision.until(Date.now(),20000);
     while(Date.now()<end){
       if(rows.some((v,i)=>v.state==='off'&&rows.slice(i+1).some(n=>n.state==='on'&&n.time>v.time&&Math.abs(n.time*1000-Date.parse(at))<2)))return;
       await new Promise(r=>setTimeout(r,150));

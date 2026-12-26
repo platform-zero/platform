@@ -4,6 +4,7 @@ import secrets
 from journey_routes import host
 from signed_android import DOCUMENTS, PERMISSIONS
 from android_ui import tap_node
+import progress
 
 PKG = 'com.seafile.seadroid2'
 SERVER = host('files-native')
@@ -37,7 +38,7 @@ def login(d, site, role, server=SERVER):
     d.type(password);d.shell('input','keyevent',4);d.tap('login_button',package=PKG)
     # Do not accept SeaDroid's certificate-exception dialog.
     dismissed=False
-    for _ in range(8):
+    for _ in (iter(int,1) if progress.supervised() else range(8)):
         ready,dismissed=libraries(d,d.nodes(),dismissed)
         if ready:return
     raise RuntimeError('stock login did not reach Libraries')

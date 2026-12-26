@@ -118,7 +118,18 @@ def compressed_stream(source, target, *, recipient=None, identity=None, size=Non
                                   stderr=subprocess.DEVNULL) as consumer:
                 try:
                     producer.stdout.close()
-                    require(consumer.wait(timeout=5400) == 0 and producer.wait(timeout=60) == 0,
+                    if _PROGRESS is not None:
+                        # Observe only this pipeline's descriptors. zstd reads
+                        # the pinned source sequentially; restoration must
+                        # actually extend its unnamed, size-limited target.
+                        high=0
+                        while consumer.poll() is None:
+                            try:consumer.wait(timeout=1)
+                            except subprocess.TimeoutExpired:
+                                offset=os.lseek(source,0,os.SEEK_CUR) if recipient is not None else os.fstat(target).st_size
+                                high=completed(offset,high)
+                    require(consumer.wait(timeout=None if _PROGRESS is not None else 5400) == 0 and
+                            producer.wait(timeout=None if _PROGRESS is not None else 60) == 0,
                             'authenticated archive pipeline failed')
                 except BaseException:
                     consumer.kill()
@@ -161,13 +172,36 @@ def validate_pin(expected):
         require(re.fullmatch(r'[0-9a-f]{64}', expected), 'invalid stopped-source digest')
 
 
+# Only a dedicated inherited pipe in a supervised cold copy carries these
+# fixed postconditions. Never expose stream offsets, key material or paths.
+_PROGRESS = None
+
+
+def checkpoint(step):
+    if _PROGRESS is not None:
+        require(os.write(_PROGRESS,bytes([step]))==1,'lost backup supervision')
+
+
+def completed(offset,high):
+    # Coarse high-water marks only. They do not authenticate the archive,
+    # replace cut verification, or permit publication of a partial result.
+    blocks=offset>>26
+    if _PROGRESS is not None and blocks>high:
+        require(os.write(_PROGRESS,b'\x03'+struct.pack('>I',blocks))==5,'lost backup supervision')
+        return blocks
+    return high
+
+
 def check_cut(fd, expected):
     # Hash this descriptor, not a path that may have been exchanged. Age
     # consumes the backup source at offset zero and leaves a restore at EOF.
     if expected is not None:
         os.lseek(fd, 0, os.SEEK_SET)
         with os.fdopen(os.dup(fd), 'rb') as stream:
-            observed = hashlib.file_digest(stream, 'sha256').hexdigest()
+            h=hashlib.sha256();total=high=0
+            while block:=stream.read(4<<20):
+                h.update(block);total+=len(block);high=completed(total,high)
+            observed=h.hexdigest()
         require(observed == expected, 'site differs from the pinned cut')
         os.lseek(fd, 0, os.SEEK_SET)
 
@@ -182,11 +216,13 @@ def backup(source, recipient, output, *, expected_source=None, zstd=False, workp
             with cold_lease(raw):
                 check_site(raw, label=b'P0WORK' if workplace else b'P0SITE')
                 check_cut(raw, expected_source)
+                if expected_source is not None:checkpoint(1)
                 if zstd:
                     compressed_stream(raw, target, recipient=recipient)
                 else:
                     age(["--encrypt", "--recipient", recipient], source=raw, target=target)
                 require(fcntl.fcntl(raw, fcntl.F_GETLEASE) == fcntl.F_WRLCK, "cold lease was broken")
+                checkpoint(2)
 
 
 def restore(archive, identity, output, *, expected_source=None, expected_site=None, zstd_size=None, workplace=False):
@@ -209,10 +245,17 @@ def restore(archive, identity, output, *, expected_source=None, expected_site=No
             site = check_site(target, label=b'P0WORK' if workplace else b'P0SITE')
             require(expected_site is None or (site.int and str(site) == expected_site),
                     'restored filesystem UUID differs from site binding')
+            if expected_site is not None:checkpoint(1)
             check_cut(target, expected_source)
+            if expected_source is not None:checkpoint(2)
 
 
 def main():
+    global _PROGRESS
+    if 'P0_COLD_PROOF_FD' in os.environ:
+        _PROGRESS=int(os.environ.pop('P0_COLD_PROOF_FD'))
+        require(_PROGRESS>2 and stat.S_ISFIFO(os.fstat(_PROGRESS).st_mode),'invalid cold supervisor')
+        os.set_inheritable(_PROGRESS,False)
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
     encrypt = modes.add_parser("backup", help="encrypt a clean, exclusively held raw P0SITE")

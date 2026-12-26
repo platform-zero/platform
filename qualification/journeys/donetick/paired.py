@@ -12,13 +12,14 @@ import subprocess as sp
 import uuid
 
 import stock
+import progress
 from inspect_transport import (HERE, PINS, PKG, bounds, check_android_origin, device,
                                fixture, inspect, tap, verify)
 from stock import hide_keyboard
 
 
 def receive(web, seconds):
-    if not select.select([web.stdout], [], [], seconds)[0]:
+    if not select.select([web.stdout], [], [], progress.bound(seconds))[0]:
         raise RuntimeError('timed out waiting for DoneTick browser')
     line = web.stdout.readline(4096)
     if not line.endswith('\n'):
@@ -110,7 +111,7 @@ def paired(env, scratch, apk, direct=False, stock_host=None):
             complete(d,Path(env['PW_SITE']),title,stock_host)
             web.stdin.write('phone-tapped-done\n'); web.stdin.flush(); web.stdin.close()
             result = receive(web,180)
-            if result['task'] != title or result['journey'] != 'donetick-phone-to-web' or web.wait(timeout=30) != 0:
+            if result['task'] != title or result['journey'] != 'donetick-phone-to-web' or web.wait(timeout=progress.bound(30)) != 0:
                 raise RuntimeError('missing owner readback or visitor denial')
             if stock_host: return result
             print(json.dumps({**result, 'client':'1.2.16-local','stockQualified':False}),flush=True)

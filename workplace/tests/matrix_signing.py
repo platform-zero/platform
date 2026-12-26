@@ -71,7 +71,8 @@ async def enroll(post,account,user,device,private):
     return {'signed':True}
 
 
-async def commission(site,actor,ctx,*,lane=False):
+async def commission(site,actor,ctx,*,lane=False,linked_guard=False):
+    if linked_guard and not lane:raise ValueError('linked lane required')
     from pathlib import Path
     from messaging import Device
     require(actor['origin']=='https://matrix.p0.home.arpa' and actor['username']=='@chatbob:matrix.p0.home.arpa')
@@ -82,7 +83,7 @@ async def commission(site,actor,ctx,*,lane=False):
         require(not site.is_symlink() and site.stat().st_uid==os.getuid() and not site.stat().st_mode & 0o077)
     store=Path.home()/'.local/share/p0/matrix' if lane else site/'device'
     async with Device(store,actor['origin'],actor['username'],actor['device'],actor['token'],actor['key'],ssl=ctx) as d:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20),trust_env=False) as session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None if linked_guard else 20),trust_env=False) as session:
             async def post(path,body):
                 async with session.post(actor['origin']+'/_matrix/client/v3/'+path,json=body,ssl=ctx,
                         allow_redirects=False,headers={'Authorization':'Bearer '+actor['token']}) as response:

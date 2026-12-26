@@ -1,11 +1,13 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict'),{randomBytes}=require('node:crypto');
 const {launch,origin:route}=require('../../journey_core/browser.cjs');
 const origin=route('jellyfin');
-async function page(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1480,height:940}});await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());const p=await c.newPage();p.setDefaultTimeout(17000);await p.goto(origin+'/web/');return p;}
+async function page(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1480,height:940}});await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());const p=await c.newPage();p.setDefaultTimeout(supervision.limit(17000));await p.goto(origin+'/web/');return p;}
 // First-use setup only. Each native login is minted for its own actor and stays in this client.
 function client(p){const id=randomBytes(12).toString('hex');let token;return async(method,url,data,allow=[200,204],statusOnly=false)=>{
- const result=await p.evaluate(async({method,url,data,id,token,statusOnly})=>{let h={Authorization:`MediaBrowser Client="Private library setup", Device="Chromium", DeviceId="${id}", Version="1"`+(token?`, Token="${token}"`:'')};if(data!==undefined)h['Content-Type']='application/json';const r=await fetch(url,{method,headers:h,body:data!==undefined?JSON.stringify(data):undefined,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(60000)});return {code:r.status,json:!statusOnly&&r.headers.get('content-type')?.includes('json')?await r.json():null};},{method,url,data,id,token,statusOnly});if(!allow.includes(result.code))throw Error('Jellyfin '+method+' returned '+result.code);
+ const result=await p.evaluate(async({method,url,data,id,token,statusOnly})=>{let h={Authorization:`MediaBrowser Client="Private library setup", Device="Chromium", DeviceId="${id}", Version="1"`+(token?`, Token="${token}"`:'')};if(data!==undefined)h['Content-Type']='application/json';const r=await fetch(url,{method,headers:h,body:data!==undefined?JSON.stringify(data):undefined,redirect:'error',cache:'no-store'});return {code:r.status,json:!statusOnly&&r.headers.get('content-type')?.includes('json')?await r.json():null};},{method,url,data,id,token,statusOnly});if(!allow.includes(result.code))throw Error('Jellyfin '+method+' returned '+result.code);
  if(statusOnly)return result.code;
  if(url==='/Users/AuthenticateByName'){assert.equal(result.json.User.Name,data.Username);token=result.json.AccessToken;assert(token);return result.json.User.Id;}return result.json;};}
 async function setup(b){const p=await page(b),api=client(p),admin={Username:'siteoperator',Pw:randomBytes(22).toString('hex')};const people={member:{Username:'viewer',Pw:randomBytes(22).toString('hex')},outsider:{Username:'visitor',Pw:randomBytes(22).toString('hex')}};
@@ -21,7 +23,7 @@ async function setup(b){const p=await page(b),api=client(p),admin={Username:'sit
   const list=await api('GET','/Items/Latest?Limit=16');
   return Array.isArray(list)&&list.some(x=>x.Name==='Field Clock'&&x.Type==='Video');
  };
- for(let i=0;i<60;i++){
+ for(let i=0;i<supervision.polls(60);i++){
   if(await indexed()){await p.context().close();return people;}
   // This fresh site has exactly one library. If the add-library scan has
   // not made the clip visible, request the normal admin refresh once and

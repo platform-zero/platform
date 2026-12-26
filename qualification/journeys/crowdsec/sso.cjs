@@ -6,7 +6,7 @@ const fs=require('node:fs'),path=require('node:path');
 const key='crowdsec.decide-address',local=name=>path.join(process.env.PW_SITE,name);
 function save(name,data){fs.writeFileSync(local(name),data,{flag:'wx',mode:0o600});}
 async function witness(label,short,long){
-  const name='guard-'+label;save(name,short+'\n'+long+'\n');const end=performance.now()+9000;
+  const name='guard-'+label;save(name,short+'\n'+long+'\n');const end=require('../../journey_core/progress.cjs').until(performance.now(),9000);
   while(fs.existsSync(local(name))){if(performance.now()>=end)throw Error('missing guard witness');await new Promise(r=>setTimeout(r,100));}
 }
 async function submit(p,action,fields,name){
@@ -67,16 +67,17 @@ async function run(){
   p.on('request',r=>{const u=new URL(r.url());if(u.origin===auth&&u.pathname.endsWith('/protocol/openid-connect/auth')&&u.searchParams.get('client_id')==='p0v3-edge')code=true;});
   p.on('response',r=>{const u=new URL(r.url());if(code&&u.origin===gateway&&u.pathname==='/oauth2/callback'&&[302,303].includes(r.status()))callback=true;});
   await p.goto(app+'/');assert.equal(await p.locator('#subject').innerText(),subject);assert(code&&callback);
-  stage='check initial state';await inspect(p,ip1,null);await inspect(p,ip2,null);
-  stage='create bans';const long=await add(p,ip2,'30m'),short=await add(p,ip1,'18s');assert.notEqual(short,long);await inspect(p,ip1,short);await inspect(p,ip2,long);
+  const step=require('../../journey_core/progress.cjs').journey('crowdsec.decide-address');
+  stage='check initial state';await step('absent',async()=>{await inspect(p,ip1,null);await inspect(p,ip2,null);});
+  stage='create bans';const long=await step('long-ban',()=>add(p,ip2,'30m')),short=await step('short-ban',()=>add(p,ip1,'18s'));assert.notEqual(short,long);await inspect(p,ip1,short);await inspect(p,ip2,long);
   if(grant)await witness('active',short,long);
   await require('../../journey_core/review.cjs')(p,app);
-  stage='nonoperator denied same decision';const denied=await signin(b,app+'/?ip='+ip2,'outsider',true);
+  stage='nonoperator denied same decision';const denied=await step('outsider',()=>signin(b,app+'/?ip='+ip2,'outsider',true));
   await denied.getByText('CrowdSec operator membership required.',{exact:true}).waitFor();assert.equal(new URL(denied.url()).origin,app);
   const blocked=await denied.evaluate(async ([ip,id])=>{const r=await fetch('/remove',{method:'POST',body:new URLSearchParams({ip,id}),redirect:'error'});return [r.status,(await r.text()).trim()];},[ip2,long]);
   assert.deepEqual(blocked,[403,'CrowdSec operator membership required.']);await denied.context().close();
-  stage='expiry and explicit removal';for(let i=0;i<35;i++){await p.goto(app+'/?ip='+ip1);if(await p.getByText('No active ban',{exact:true}).isVisible())break;await p.waitForTimeout(1000);}
-  await inspect(p,ip1,null);await inspect(p,ip2,long);if(grant)await witness('expired',short,long);await submit(p,'/remove',{ip:ip2,id:long},'Remove');await inspect(p,ip2,null);
+  stage='expiry and explicit removal';const limit=require('../../journey_core/progress.cjs').polls(35);for(let i=0;i<limit;i++){await p.goto(app+'/?ip='+ip1);if(await p.getByText('No active ban',{exact:true}).isVisible())break;await p.waitForTimeout(1000);}
+  await inspect(p,ip1,null);await inspect(p,ip2,long);if(grant)await witness('expired',short,long);await step('remove',()=>submit(p,'/remove',{ip:ip2,id:long},'Remove'));await step('removed',()=>inspect(p,ip2,null));step.finish();
   stage='separate issuer and gateway sign-out';await logout(owner.page);await p.goto(gateway+'/oauth2/sign_out');assert(!(await c.cookies(app)).some(x=>x.name==='_p0v3_edge'));await p.goto(app+'/?ip='+ip2);await p.locator('#username').waitFor();assert.equal(new URL(p.url()).origin,auth);
   if(grant){save('observed',key+'\n');return;}
   console.log(JSON.stringify({journey:'crowdsec-sso',subject,short,long,warmCallback:true,deniedRead:403,deniedRemove:403,expired:true,removed:true,reprompt:true}));

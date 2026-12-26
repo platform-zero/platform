@@ -228,7 +228,7 @@ systemctl() {
             with self.assertRaises(OSError):os.pwrite(fd,b'x',0)
             public={'p0-regression':nonce.encode(),'p0-ca-disruptive':b'provider.openbao:synthetic:returning',
                     'p0-ca-db-cut':':'.join(('returning',*campaign.DATABASES)).encode(),
-                    'p0-ca-bao-observer':(campaign.TESTS/'assurance-bao.py').read_bytes()}
+                    'p0-ca-bao-observer':(campaign.TESTS/'assurance-bao-coordinated.py').read_bytes()}
             args=('cold-providers','returning',nonce,'b'*64,'c'*64)
             call=lambda data:campaign.devices(campaign.TESTS/'assurance-observer.sh',args,data,fd,None)
             self.assertIn('readonly=on',call(public)[0][1])
@@ -443,8 +443,9 @@ systemctl() {
              patch.object(fresh,'browser_filter',return_value='--security-opt=seccomp=/test'), \
              patch('grp.getgrnam',return_value=SimpleNamespace(gr_gid=44)), \
              patch.object(shutil,'disk_usage',return_value=SimpleNamespace(free=60<<30)), \
-             patch.object(os,'chown'),patch.object(subprocess,'run') as run, \
-             patch.object(tempfile,'TemporaryDirectory') as scratch:
+             patch.object(os,'chown'),patch.object(fresh.progress,'run') as run, \
+             patch.object(fresh.progress,'channels') as channels,patch.object(tempfile,'TemporaryDirectory') as scratch:
+            channels.return_value.__enter__.return_value=(['--env=P0_CA_SUPERVISED=1'],[3,4])
             from android_template import SETUP
             from unittest.mock import MagicMock
             template=MagicMock()
@@ -563,6 +564,9 @@ systemctl() {
                     self.assertFalse(clone.exists())
                 build.assert_called_once()
                 self.assertEqual(template.retired,2)
+                with patch.object(avd.os,'fdatasync',side_effect=OSError('writeback')),self.assertRaisesRegex(OSError,'writeback'):
+                    with template.clone(home,os.getuid()):self.fail('released unsynced clone')
+                self.assertEqual(template.retired,2)
                 master=template.master
                 self.assertEqual((master/disk).read_bytes(),b'clean')
                 cp=avd.sp.run
@@ -594,19 +598,23 @@ systemctl() {
         with patch.object(fresh,'client_home',return_value=Path(home)), \
              patch.object(fresh.pwd,'getpwnam',return_value=SimpleNamespace(pw_uid=99,pw_gid=99)), \
              patch.object(fresh,'browser_filter',return_value='--security-opt=seccomp=/test'), \
-             patch.object(Path,'read_text',return_value='f'*64+'\n'),patch.object(subprocess,'run') as run:
-            run.side_effect=[SimpleNamespace(returncode=1),None,None,None]
+             patch.object(Path,'read_text',return_value='f'*64+'\n'),patch.object(subprocess,'run') as run, \
+             patch.object(fresh.progress,'channels') as channels,patch.object(fresh.progress,'run') as monitor:
+            channels.return_value.__enter__.return_value=(['--env=P0_CA_SUPERVISED=1','--volume=/run/test:/run/p0-progress:ro,nosuid,nodev,noexec'],[3,4])
+            run.side_effect=[SimpleNamespace(returncode=1),None,None]
             fresh.launch(['node','case.cjs'],env=env,timeout=120,returning=True)
             commands=[call.args[0] for call in run.call_args_list]
             self.assertEqual(commands[0],commands[2])
             self.assertEqual(commands[1],['podman','pull','--quiet','oci-archive:/usr/share/p0/ca-client.oci'])
-            cmd=commands[-1]
+            cmd,pipes=monitor.call_args.args
+            self.assertEqual(pipes,[3,4])
+            self.assertFalse(any(str(arg).startswith('--timeout') for arg in cmd))
             for arg in ['--rm','--pull=never','--network=ns:/run/netns/p0-ca-read','--user=99:99',
                         '--http-proxy=false','--log-driver=none','--cap-drop=all','--read-only',
-                        '--security-opt=no-new-privileges','--security-opt=seccomp=/test','f'*64,'--timeout=120']:
+                        '--security-opt=no-new-privileges','--security-opt=seccomp=/test','f'*64,'--env=P0_CA_SUPERVISED=1']:
                 self.assertIn(arg,cmd)
             self.assertEqual([arg for arg in cmd if str(arg).startswith('--volume=')],
-                             [f'--volume={home}:{home}:rw,nosuid,nodev,noexec'])
+                             [f'--volume={home}:{home}:rw,nosuid,nodev,noexec','--volume=/run/test:/run/p0-progress:ro,nosuid,nodev,noexec'])
             for bad in ['must-not-pass','--privileged','kvm','podman.sock','/var/lib/p0','--network=host']:
                 self.assertNotIn(bad,str(cmd))
             with patch.object(Path,'read_text',return_value='localhost/test:latest\n'), self.assertRaises(PermissionError):
@@ -1615,6 +1623,11 @@ for verb in sys.argv[1:]:
         project=runpy.run_path(str(ROOT/'image/test-sibling-ovmf.py'))['project']
         self.assertIsNone(project('P0-SIBLING passed extra'))
         self.assertIsNone(project('P0-SIBLING failed otp extra'))
+        marker='P0-SIBLING failed fixture-offer-3-321'
+        self.assertEqual(project(marker),marker)
+        for suffix in (' extra','0x','-1','\nsecret'):
+            self.assertIsNone(project(marker+suffix))
+        self.assertIsNone(project('P0-SIBLING failed fixture-private-1-50'))
         self.assertEqual(project('P0-SIBLING failed membership'),'P0-SIBLING failed membership')
 
     def test_sibling_search_requires_separate_authority_and_original_accounts(self):
@@ -2216,7 +2229,8 @@ for verb in sys.argv[1:]:
                     import contextlib,site_recovery_test_support as support
                     with tempfile.TemporaryDirectory() as tmp,contextlib.chdir(tmp):
                         source=Path.cwd()/'work.raw';source.write_bytes(b'original')
-                        def copy(root,path,timeout,*,expected_cut,recovery,compress,workplace):
+                        def copy(root,path,timeout,*,expected_cut,recovery,compress,workplace,advance):
+                            self.assertIsNone(advance)  # Standalone, no campaign relay.
                             self.assertEqual(phases,['install','stopped'])
                             self.assertEqual(path,source);self.assertTrue(compress and workplace)
                             self.assertEqual(recovery,'original binding')

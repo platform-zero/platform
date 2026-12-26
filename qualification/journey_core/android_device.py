@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import re
+import progress
 from signed_android import DOCUMENTS, IMAGE, install_browser, verify_runtime
 from android_ui import Device, initialize_chrome, matches, tap_node
 from journey_routes import DEVICE
@@ -56,7 +57,7 @@ def install_ca(d, site, pin, name, *, mark=lambda _:None):
     fields={'com.android.settings:id/password_entry':settings,
             'com.android.systemui:id/lockPassword':'com.android.systemui'}
     def prompt():
-        deadline=time.monotonic()+16
+        deadline=progress.horizon(16)
         while True:
             nodes=d.nodes()
             candidates=[n for n in nodes if n.get('resource-id') in fields]
@@ -78,7 +79,7 @@ def install_ca(d, site, pin, name, *, mark=lambda _:None):
         raise RuntimeError('unexpected certificate PIN prompt')
     d.type(pin); d.shell('input','keyevent',66)
     mark('trust-documents')
-    end=time.monotonic()+16
+    end=progress.horizon(16)
     while time.monotonic()<end:
         tree=d.nodes()
         roots=matches(tree,DOCUMENTS,'Show roots')
@@ -110,13 +111,46 @@ def trusted(d,site,names):
     app='com.android.settings'
     status=d.shell('am','start','-W','-a',app+'.TRUSTED_CREDENTIALS_USER','-p',app)
     if b'Status: ok' not in status.splitlines():raise RuntimeError('user trust unavailable')
-    deadline=time.monotonic()+20
+    deadline=progress.horizon(20)
     while True:
         labels={n.get('text') for n in d.nodes() if n.get('package')==app and
                 n.get('resource-id') in (app+':id/trusted_credential_subject_primary',app+':id/trusted_credential_subject_secondary')}
         if subjects<=labels:break
         if time.monotonic()>=deadline:raise RuntimeError('missing installed site authority')
     d.shell('am','force-stop',app)
+
+
+class EmulatorShutdown:
+    """One ADB stop request; never retry on an uncertain acknowledgement."""
+    def __init__(self, launcher):
+        self.launcher=launcher
+        self.sent=False
+
+    def clean(self, device):
+        if self.sent:raise RuntimeError('duplicate template stop')
+        self.sent=True
+        device.cmd('emu','kill',timeout=10)
+        if self.launcher.wait(timeout=progress.bound(45))!=0:
+            raise RuntimeError('unclean template stop')
+
+    def cleanup(self, device):
+        ns=self.launcher
+        if ns.poll() is not None:return
+        if device is not None and not self.sent:
+            self.sent=True
+            try:
+                device.cmd('emu','kill',timeout=4)
+                ns.wait(timeout=15);return
+            except (RuntimeError,sp.TimeoutExpired,OSError):pass
+        # Emergency disposal of our private session is not a clean cut.
+        if ns.poll() is None:
+            try:os.killpg(ns.pid,signal.SIGTERM)
+            except ProcessLookupError:pass
+            try:ns.wait(timeout=15)
+            except sp.TimeoutExpired:
+                try:os.killpg(ns.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+                ns.wait()
 
 
 def stop(p):
@@ -137,7 +171,7 @@ def emulator_slot():
         info=os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_nlink!=1 or stat.S_IMODE(info.st_mode)!=0o600:
             raise RuntimeError('invalid private emulator lock')
-        deadline=time.monotonic()+900
+        deadline=progress.horizon(900)
         while True:
             try:
                 fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
@@ -184,7 +218,15 @@ def wait_adb(home, launcher, deadline):
 
 
 @contextmanager
-def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=150, stock_host=None, mark=lambda _:None, provision=()):
+def device(*args,**kwargs):
+    with _device(*args,**kwargs) as value:
+        if value is None:yield None
+        else:
+            with progress.operation('phone'):yield value
+
+
+@contextmanager
+def _device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=150, stock_host=None, mark=lambda _:None, provision=()):
     if (stock_host is not None) != (suite=='donetick-stock') or (stock_host is not None and not re.fullmatch(r'donetick-native\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}',stock_host)):
         raise ValueError('invalid stock fixture hostname')
     if suite not in DEVICE and suite!='donetick-stock': raise ValueError('unknown device fixture')
@@ -256,16 +298,12 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
         prepare_adb_marker(home)
         ns=sp.Popen(cmd,env=childenv,stdout=startup,stderr=startup,start_new_session=True)
         d=None
-        def shutdown():
-            if ns.poll() is None:
-                if d is not None:
-                    try: d.cmd('emu','kill',timeout=4);ns.wait(timeout=15);return
-                    except (RuntimeError,sp.TimeoutExpired): pass
-                if ns.poll() is None:
-                    os.killpg(ns.pid,signal.SIGTERM);ns.wait(timeout=15)
-        stack.callback(shutdown)
-        end=time.monotonic()+boot_timeout
+        shutdown=EmulatorShutdown(ns)
+        stack.callback(lambda:shutdown.cleanup(d))
+        progress.signal_operation('emulator','begin')
+        end=progress.horizon(boot_timeout)
         pid=wait_adb(home,ns,end)
+        progress.verified('emulator','adb')
         mark('emulator-boot')
         prefix=[] if ordinary or suite=='livekit' else ['nsenter','--preserve-credentials','-t',pid,'-U','-n']
         d=Device([*prefix,'env','-i','PATH='+os.environ['PATH'],'HOME='+s])
@@ -291,9 +329,11 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
                             category += ': ' + component
                             break
             raise RuntimeError('emulator failed to boot in isolated namespace: '+category)
+        progress.verified('emulator','boot')
         mark('emulator-browser')
         if clone:verify_runtime(d)
         else:install_browser(d,sdk,mark=mark)
+        progress.verified('emulator','packages')
         mark('emulator-settings')
         d.shell('input','keyevent',82);d.shell('settings','put','system','screen_off_timeout',1800000)
         if not ordinary:d.shell('settings','put','global','private_dns_mode','off')
@@ -319,14 +359,14 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
                 trusted(d,site,provision)
                 mark('template-stop')
                 d.shell('sync')
-                d.cmd('emu','kill',timeout=10)
-                if ns.wait(timeout=45)!=0:raise RuntimeError('unclean template stop')
+                shutdown.clean(d)
                 mark('template-clean')
                 for child in home.iterdir():
                     if child.name!='.android':
                         import shutil
                         if child.is_dir() and not child.is_symlink():shutil.rmtree(child)
                         else:child.unlink()
+                progress.signal_operation('emulator','end')
                 yield None
                 return
         else:
@@ -337,4 +377,6 @@ def device(env, scratch, apk, suite='seafile', media_env=None, *, boot_timeout=1
             d.shell('wm','dismiss-keyguard')
         mark('emulator-install')
         if b'Success' not in d.cmd('install',str(apk)): raise RuntimeError('stock APK installation failed')
+        progress.verified('emulator','installed')
+        progress.signal_operation('emulator','end')
         yield d

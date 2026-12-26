@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Drive the native HA authorization flow and the issuer's visible first-use
 // screens. Only the public identity witness and bounded outcomes leave the site.
 const assert=require('node:assert/strict');
@@ -67,10 +69,10 @@ function observe(p){
   return ()=>({s256:oidc,callbackStatus,passwordPosts,nativePassword});
 }
 async function enter(c,role,{warm=false,mark=()=>{}}={}){
-  const p=await c.newPage(),id=principal(role);assert.equal(id.user,roles[role]);p.setDefaultTimeout(16000);
+  const p=await c.newPage(),id=principal(role);assert.equal(id.user,roles[role]);p.setDefaultTimeout(supervision.limit(16000));
   const witness=observe(p);let onboarded=false,selected=false;
   await p.goto(home+(!cast&&role==='owner'?'/':dash),{waitUntil:'domcontentloaded'});
-  for(let i=0;i<320;i++){
+  for(let i=0;i<supervision.polls(320);i++){
     const u=new URL(p.url());
     if(u.origin===auth){if(warm&&await p.locator('#password').isVisible())throw Error('warm destination prompted for a password');if(!warm){if(grant)await returningStep(p,id.user,states[role]);else await issuerStep(p,role,id,states[role],home);}}
     else if(u.origin===home){
@@ -172,14 +174,15 @@ async function controls(browser,at,mark=()=>{}){
   }finally{await c.close();}
 }
 async function run(){let stage;const mark=step=>{stage=step;markClient('homeassistant',step);};mark('setup');const browser=await launch(home);
-  try{if(!cast)await provision(browser);mark('resident-signin');const c=await context(browser);const p=await enter(c,'reader');const before=await trigger(p,mark);
+  try{if(!cast)await provision(browser);mark('resident-signin');const c=await context(browser);const step=require('../../journey_core/progress.cjs').journey('homeassistant.toggle-virtual');
+    const p=await step('reader',()=>enter(c,'reader'));const before=await step('trigger',()=>trigger(p,mark));
     let e;
     if(cast){
-      mark('observer-signin');const independent=await context(browser);try{assert.notEqual(record.owner.id,record.reader.id);e=await evidence(await enter(independent,'owner'),before,mark);}
+      mark('observer-signin');const independent=await context(browser);try{assert.notEqual(record.owner.id,record.reader.id);e=await step('automation',async()=>evidence(await enter(independent,'owner'),before,mark));}
       finally{await independent.close();}
-    }else e=await evidence(p,before,mark);
+    }else e=await step('automation',()=>evidence(p,before,mark));
     await require('../../journey_core/review.cjs')(p,home);
-    await c.close();const checks=await controls(browser,e.at,mark);
+    await c.close();const checks=await step('controls',()=>controls(browser,e.at,mark));step.finish();
     console.log(JSON.stringify({journey:'homeassistant-web',mode:'sso',trigger:hall,result:porch,...e,...checks}));
   }catch(e){
     console.error('HA SSO failed:',stage,e.name,(e.stack||'').match(/(?:sso|browser|web|history)\.cjs:\d+/)?.[0]||'');

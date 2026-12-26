@@ -1,7 +1,10 @@
 """One Matrix device per persistent private state directory. No plaintext send fallback."""
 import asyncio
 import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 import fcntl
+import itertools
 import json
 import os
 from pathlib import Path
@@ -12,7 +15,44 @@ from uuid import uuid4
 import nio
 
 
+_linked=ContextVar('matrix_parent',default=False)
+
+
+@contextmanager
+def linked_parent(channel):
+    """Only the staged helper launches this one-shot interpreter. No CLI or grant flag."""
+    import threading
+    challenge=os.urandom(32)
+    channel.sendall(challenge)
+    if channel.recv(33)!=challenge:raise RuntimeError('Matrix observer not attached')
+    done=threading.Event()
+    def monitor():
+        try:channel.recv(1)
+        finally:
+            if not done.is_set():os._exit(125)
+    reader=threading.Thread(target=monitor,daemon=True);reader.start()
+    token=_linked.set(True)
+    try:yield
+    finally:
+        _linked.reset(token);done.set()
+        import socket
+        channel.shutdown(socket.SHUT_RDWR);reader.join()
+
+
+class PendingKey(nio.EncryptionError):
+    pass
+
+
+class LinkedClient(nio.AsyncClient):
+    async def send(self,method,path,data=None,headers=None,trace_context=None,timeout=None):
+        # nio adds 15 seconds to the server's long-poll interval. Keep the
+        # server query unchanged but do not use it as a transport deadline.
+        return await super().send(method,path,data,headers,trace_context,timeout=0)
+
+
 class Device:
+    linked=False
+
     def __init__(self, directory, origin, user, device, access, pickle_key, *, ssl=None, initialize=False):
         uri = urlsplit(origin)
         if (uri.scheme != 'https' or not uri.hostname or uri.username is not None or uri.path
@@ -23,9 +63,11 @@ class Device:
         self.binding={'origin':origin,'user':user,'device':device}
         self.initialize=initialize
         self.token=access
+        self.linked=_linked.get()
         config=nio.AsyncClientConfig(encryption_enabled=True,pickle_key=pickle_key,
-                                     max_limit_exceeded=0,max_timeouts=0,request_timeout=20)
-        self.client=nio.AsyncClient(origin,user,device,str(self.path),ssl=ssl,config=config)
+                                     max_limit_exceeded=0,max_timeouts=0,request_timeout=0 if self.linked else 20)
+        client=LinkedClient if self.linked else nio.AsyncClient
+        self.client=client(origin,user,device,str(self.path),ssl=ssl,config=config)
 
     async def __aenter__(self):
         if self.initialize:
@@ -85,7 +127,7 @@ class Device:
     async def accept(self,room,inviter):
         # An invite acknowledgement can precede this device's sync stream. Only
         # poll for the expected room. Never repeat a join or accept a different inviter.
-        for attempt in range(6):
+        for attempt in itertools.count() if self.linked else range(6):
             invitation=self.client.invited_rooms.get(room)
             if invitation is not None:
                 if invitation.inviter is None:
@@ -93,7 +135,7 @@ class Device:
                 if invitation.inviter!=inviter:
                     raise PermissionError('not invited by expected sender')
                 break
-            if attempt<5:
+            if self.linked or attempt<5:
                 await asyncio.sleep(.25)
                 await self.sync(2000)
         else:
@@ -101,7 +143,7 @@ class Device:
         joined=await self.client.join(room)
         if not isinstance(joined,nio.JoinResponse) or joined.room_id!=room:
             raise RuntimeError('join not confirmed')
-        for _ in range(5):
+        for _ in itertools.count() if self.linked else range(5):
             await self.sync(2000)
             if room in self.client.rooms and self.client.rooms[room].encrypted:
                 return
@@ -114,7 +156,7 @@ class Device:
             # lacks usable joined state. Request only this room's state, not another
             # invitation, join, acknowledgement or message. Never infer encryption.
             state=await asyncio.wait_for(c.sync(full_state=True,
-                sync_filter={'room':{'rooms':[room],'timeline':{'limit':0}}}),25)
+                sync_filter={'room':{'rooms':[room],'timeline':{'limit':0}}}),None if self.linked else 25)
             if not isinstance(state,nio.SyncResponse) or room not in state.rooms.join:
                 raise PermissionError('joined state unavailable')
             if room not in c.rooms or not c.rooms[room].encrypted:
@@ -163,7 +205,7 @@ class Device:
                 raise RuntimeError('no repeat uploads')
             sent=True
             return iter([ciphertext])
-        async with asyncio.timeout(35):
+        async with asyncio.timeout(None if self.linked else 35):
             upload,_=await self.client.upload(source,filesize=len(ciphertext))
         if not isinstance(upload,nio.UploadResponse):
             raise RuntimeError('attachment upload not confirmed')
@@ -214,6 +256,12 @@ class Device:
             raise PermissionError('event unavailable')
         message=event.event
         if isinstance(message,nio.MegolmEvent):
+            if self.linked:
+                if (message.room_id!=room or message.event_id!=event_id or message.sender!=peer['user']
+                        or message.sender_key!=peer['curve'] or not message.session_id):
+                    raise PermissionError('unexpected Matrix envelope')
+                if not self.client.olm.inbound_group_store.get(room,message.sender_key,message.session_id):
+                    raise PendingKey('waiting for device sync')
             message=self.client.decrypt_event(message)
         return self.checked_text(message,event_id,peer)
 
@@ -242,12 +290,16 @@ async def command(directory,grant,action,fields,*,ssl=None):
             event=fields['event']
             if not re.fullmatch(r'\$[^/\s?#]{1,254}',event):
                 raise ValueError('invalid event')
-            for attempt in range(8):
+            for attempt in itertools.count() if device.linked else range(8):
                 try:
                     inbound=await device.read(room,event,peer)
                     break
-                except (PermissionError,nio.EncryptionError):
-                    if attempt==7: raise
+                except (PermissionError,nio.EncryptionError) as exc:
+                    # Only missing device keys can converge. A mismatched
+                    # sender, device or event is never a reason to poll.
+                    if device.linked:
+                        if not isinstance(exc,PendingKey):raise
+                    elif attempt==7: raise
                     await device.sync(1500)
             if action=='read': return {'text':inbound}
             if inbound!=fields['expected']:

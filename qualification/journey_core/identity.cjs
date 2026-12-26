@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('./progress.cjs');
+
 const assert=require('node:assert/strict');
 const {createHmac,randomBytes}=require('node:crypto');
 const {execFileSync}=require('node:child_process');
@@ -14,6 +16,9 @@ function claim(page,action){
   const seen=attempts.get(page)??new Set();
   if(seen.has(action))throw Error('issuer action already submitted');
   seen.add(action);attempts.set(page,seen);
+  supervision.event(11,1+['login','rotate','otp','manual','enroll','verify','continue','profile'].indexOf(action));
+  // This is reached only after matching the issuer origin and a visible form.
+  if(['login','rotate','otp'].includes(action))supervision.verified('issuer-'+action);
 }
 function credential(role,kind){
   assert(['owner','reader','outsider','subscriber','visitor','member-a','member-b','nonmember'].includes(role));
@@ -155,7 +160,7 @@ async function advance(page,role,id,enrolled,app,{androidDom=false}={}){
     await submit();
   }else if(await page.getByText(/verify your email|email verification/i).first().isVisible()){
     claim(page,'verify');
-    const link=execFileSync('python3',[path.join(__dirname,'mail.py'),role],{encoding:'utf8',timeout:60000}).trim();
+    const link=execFileSync('python3',[path.join(__dirname,'mail.py'),role],{encoding:'utf8',timeout:supervision.limit(60000)}).trim();
     assert.equal(new URL(link).origin,issuer);await page.goto(link);
   }else if(await page.getByRole('link',{name:/back to application|click here to proceed/i}).first().isVisible()){
     claim(page,'continue');

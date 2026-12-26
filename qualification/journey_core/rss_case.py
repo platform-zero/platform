@@ -19,17 +19,18 @@ NAME = 'p0v3-vm-mastodon-rss-publisher'
 
 
 def disabled(image):
+    import provider_guard as guard
     config = json.loads(Path('/var/lib/p0/inputs/mastodon-rss-config.json').read_bytes())
     if config.get('mode')!='disabled' or config.get('feeds')!=[]:
         raise PermissionError('expected disabled RSS deployment')
     description = subprocess.check_output(['podman','inspect','--type','container','--format',
-        '{{.Id}} {{.Image}} {{.State.Running}} {{json .Config.Cmd}}',NAME],text=True,timeout=15)
+        '{{.Id}} {{.Image}} {{.State.Running}} {{json .Config.Cmd}}',NAME],text=True,timeout=guard.bound(15))
     cid,actual,state,cmd = description.split(' ',3)
     if (not re.fullmatch('[a-f0-9]{64}',cid) or actual!=image or state!='true' or
             json.loads(cmd)!=['-I','/usr/local/libexec/p0-rss/publisher.py','serve-disabled']):
         raise PermissionError('wrong RSS process')
     subprocess.run(['podman','exec',cid,'/usr/local/bin/python3','-I','/usr/local/libexec/p0-rss/publisher.py','health'],
-                   capture_output=True,timeout=20,check=True)
+                   capture_output=True,timeout=guard.bound(20),check=True)
     return cid
 
 
@@ -88,16 +89,22 @@ def exercise(binding=None,fence=None):
     image,pg = images()
     if binding is not None and (binding!=scope() or not fence):
         raise PermissionError('changed RSS inputs')
-    before = disabled(image)
+    import provider_guard as guard
+    op=guard.procedure(3)
+    before=op.once('disabled',disabled,image)
+    guard.publish(3,1)
     # Failed/uncertain installed operations retain the private directory and
     # fence for inspection. Never delete an older generation by prefix.
     site=Path(tempfile.mkdtemp(dir=custody.SITE,prefix='.ca-rss-'))
     original=site.lstat()
     command=['/bin/bash',SOURCE/'smoke-guest.sh','--ca-fixture',site,image,pg]
     if binding is not None:command.append(fence)
-    subprocess.run(command,capture_output=True,timeout=420,check=True)
-    proof=(site/'proof/rss.log').read_bytes().splitlines()
-    expected=b'PASS: real TLS client / fixture API, 48-identity readback, closed gate, durable intent, direct-only, lost-ACK fence'
-    if (proof.count(expected)!=1 or disabled(image)!=before or not os.path.samestat(original,site.lstat())):
-        raise RuntimeError('publisher exercise not witnessed')
-    shutil.rmtree(site)
+    op.once('fixture',subprocess.run,command,capture_output=True,timeout=guard.bound(420),check=True)
+    with op.step('readback'):
+        proof=(site/'proof/rss.log').read_bytes().splitlines()
+        expected=b'PASS: real TLS client / fixture API, 48-identity readback, closed gate, durable intent, direct-only, lost-ACK fence'
+        if (proof.count(expected)!=1 or disabled(image)!=before or not os.path.samestat(original,site.lstat())):
+            raise RuntimeError('publisher exercise not witnessed')
+    guard.publish(3,3)
+    op.once('cleanup',shutil.rmtree,site)
+    op.finish()

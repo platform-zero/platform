@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict'),{randomBytes}=require('node:crypto');
 const {launch,credential,origin:route}=require('../../journey_core/browser.cjs'),{login}=require('../../journey_core/gateway.cjs');
 const {customer,verifyCustomer}=require('./readback.cjs');
@@ -11,7 +13,7 @@ async function desk(b,role,grant){if(sso)return sso.actor(b,role,grant);let p;
  }else p=await login(b,origin+'/login',role);
  const id=credential(role,'native');
  await p.locator('#login_email').fill(id.user);await p.locator('#login_password').fill(id.password);await p.locator('.form-login button[type=submit]').click();
- await p.waitForFunction(user=>window.frappe?.session?.user===user,id.user,{timeout:35000});return p;}
+ await p.waitForFunction(user=>window.frappe?.session?.user===user,id.user,{timeout:supervision.limit(35000)});return p;}
 async function find(p,path){const result=await p.goto(origin+path);assert.equal(result.status(),200);return p;}
 async function run(grant=null){
  if(grant){assert(sso);assert.match(grant.tag,/^[a-f0-9]{12}$/);}
@@ -42,18 +44,19 @@ async function run(grant=null){
  stage='search Customer link';await filters.locator('.filter-field input:visible').fill(name);
  stage='create from Customer lookup';
  const create=(redesignedFilters?p:filters).getByText('Create a new Customer',{exact:true}).filter({visible:true});
- await create.click();await modal.waitFor();
+ const step=require('../../journey_core/progress.cjs').journey('erpnext.create-customer');
+ await step('open-entry',async()=>{await create.click();await modal.waitFor();});
  assert.equal(await p.evaluate(()=>frappe.quick_entry.doc.customer_name),name);
  stage='save customer';
- const [reply]=await Promise.all([p.waitForResponse(r=>new URL(r.url()).origin===origin&&new URL(r.url()).pathname==='/api/method/frappe.client.save'&&r.request().method()==='POST'),modal.getByRole('button',{name:'Save',exact:true}).click()]);
+ const [reply]=await step('save',()=>Promise.all([p.waitForResponse(r=>new URL(r.url()).origin===origin&&new URL(r.url()).pathname==='/api/method/frappe.client.save'&&r.request().method()==='POST'),modal.getByRole('button',{name:'Save',exact:true}).click()]));
  stage='save response';assert.equal(reply.status(),200);
  const saved=(await reply.json()).message;assert.equal(saved?.customer_name,name);
- stage='find saved customer';await find(p,'/app/customer');
+ stage='find saved customer';await step('list',()=>find(p,'/app/customer'));
  const hit=p.locator('.list-row-container').filter({hasText:name}).first();await hit.waitFor();await hit.locator('a').filter({hasText:name}).first().click();
  stage='saved record';await p.waitForFunction(n=>window.cur_frm?.doc?.customer_name===n&&!window.cur_frm.doc.__islocal,name);const doc=await p.evaluate(()=>{const d=cur_frm.doc;return {name:d.name,label:d.customer_name,type:d.customer_type,owner:d.owner};});
  assert.equal(doc.name,saved.name);assert.equal(doc.label,name);assert.equal(doc.type,'Company');assert.equal(doc.owner,sso?sso.localUser('owner'):credential('owner','native').user);const path=new URL(p.url()).pathname;
  await require('../../journey_core/review.cjs')(p,origin);
- stage='restricted login';const v=await desk(b,'outsider',grant);stage='direct customer refusal';await find(v,path);
+ stage='restricted login';const v=await step('outsider',()=>desk(b,'outsider',grant));stage='direct customer refusal';await find(v,path);
  if(!redesignedFilters)await v.getByText(/not permitted|not have permission|not allowed|permission error/i).first().waitFor();
  const visitor=sso?sso.localUser('outsider'):credential('outsider','native').user;
  await v.waitForFunction(user=>window.frappe?.session?.user===user,visitor);
@@ -63,7 +66,7 @@ async function run(grant=null){
  assert.equal(restricted.status,403);assert.equal(restricted.recordInDesk,false);
  assert.equal(await v.locator('input[data-fieldname=customer_name]:visible').count(),0);
  const denied=restricted.status;
- stage='unchanged owner readback';await verifyCustomer(p,doc);
+ stage='unchanged owner readback';await step('unchanged',()=>verifyCustomer(p,doc));step.finish();
  stage='sign out';const auth=sso?await sso.finish(p):undefined;
  console.log(JSON.stringify({auth,journey:'erpnext-desk-customer',suite:process.env.ERP_SUITE,customer:doc.name,label:doc.label,author:doc.owner,restricted:denied}));
 }finally{await b.close();}}

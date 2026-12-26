@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {launch,home,issuerStep,credential,issuer}=require('../../journey_core/browser.cjs');
 const {native,provision}=require('./setup.cjs');
@@ -12,13 +14,15 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function resident(page,account){
   const id=mode==='historical'?credential('owner','issuer'):null, enrolled={};
   await page.goto(base);
-  for(let i=0;i<160;i++){
+  let entered=false;
+  for(let i=0;i<supervision.polls(160);i++){
     const current=new URL(page.url()).origin;
     if(id && current===issuer) await issuerStep(page,'owner',id,enrolled,home);
     else if(current===origin){
       if(await page.getByText('Hall switch',{exact:true}).first().isVisible()) return;
       const user=page.locator('input[name=username],input[autocomplete=username]').first();
-      if(await user.isVisible()){
+      if(!entered&&await user.isVisible()){
+        entered=true;
         await user.fill(account.username); await page.locator('input[type=password]').fill(account.password);
         await page.locator('input[type=password]').press('Enter');
       }
@@ -45,9 +49,9 @@ async function state(page){
 async function run(){
   let admin,browser,stage='provision';
   try{
-    admin=await launch(native); const operator=await admin.newPage(); operator.setDefaultTimeout(18000);
+    admin=await launch(native); const operator=await admin.newPage(); operator.setDefaultTimeout(supervision.limit(18000));
     const member=await provision(operator); await admin.close(); admin=null;
-    stage='resident login'; browser=await launch(origin); const context=await browser.newContext(); const page=await context.newPage(); page.setDefaultTimeout(18000); await resident(page,member);
+    stage='resident login'; browser=await launch(origin); const context=await browser.newContext(); const page=await context.newPage(); page.setDefaultTimeout(supervision.limit(18000)); await resident(page,member);
     stage='initial dashboard'; const initial=await state(page);
     assert.equal(initial.name,'House resident'); assert.equal(initial.admin,false); assert.equal(initial.owner,false);
     assert.deepEqual(initial.states.map(v=>v.state),['off','off']);

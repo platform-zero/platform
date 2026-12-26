@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {launch,credential,issuerStep,returningStep,origin:route,issuer}=require('../../journey_core/browser.cjs');
@@ -11,13 +13,13 @@ let stage='browser',grant;
 const principal=role=>grant?grant[role]:credential(role,'issuer');
 async function context(b){const c=await b.newContext({serviceWorkers:'block',viewport:{width:1500,height:900}});await c.route('**/*',r=>[origin,issuer].includes(new URL(r.request().url()).origin)?r.continue():r.abort());return c;}
 async function login(c,role,profile,{denied=false,warm=false}={}){
- const p=await c.newPage();p.setDefaultTimeout(13000);p.setDefaultNavigationTimeout(45000);let status=0,pkce=false,posts=0;
+ const p=await c.newPage();p.setDefaultTimeout(supervision.limit(13000));p.setDefaultNavigationTimeout(supervision.limit(45000));let status=0,pkce=false,posts=0;
  p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;if(u.origin!==issuer)return;
   if(u.pathname.endsWith('/openid-connect/auth'))pkce||=q.get('client_id')==='qbittorrent-web'&&q.get('redirect_uri')===origin+callback&&q.get('code_challenge_method')==='S256'&&!!q.get('state')&&!!q.get('nonce');
   if(r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password'))posts++;});
  p.on('response',r=>{const u=new URL(r.url());if(u.origin===origin&&u.pathname===callback&&u.searchParams.has('code'))status=r.status();});
  await p.goto(origin);await p.getByRole('link',{name:'Sign in with Keycloak',exact:true}).click();
- for(let i=0;i<175;i++){
+ for(let i=0;i<supervision.polls(175);i++){
   const at=new URL(p.url());
   if(at.origin===issuer){
    if(warm&&grant)assert(!await p.locator('#password,input[name=otp]').first().isVisible());
@@ -57,26 +59,27 @@ async function run(actors=null,{privateFixture=false}={}){
  const state=role=>grant?{password:grant[role].password,secret:grant[role].secret,singleLogin:true}:{};
  const c=await context(b),profile=state('owner'),denied=state('outsider');stage='operator sign-in';const p=await login(c,'owner',profile);
  stage='native tag action';const tag='handoff-'+randomBytes(8).toString('hex');const before=await api(p,'torrents/tags');assert.equal(before.status,200);if(grant||privateFixture){assert.deepEqual(before.tags,[]);await requireEmpty(p);}assert(!before.tags.includes(tag));
- assert([200,204].includes((await api(p,'torrents/createTags',{tags:tag})).status));
+ const op=supervision.journey('qbittorrent.manage-tags');
+ await op('create',async()=>assert([200,204].includes((await api(p,'torrents/createTags',{tags:tag})).status)));
  assert((await api(p,'torrents/tags')).tags.includes(tag));
  stage='unbound issuer and native route denial';const o=await context(b);const out=await login(o,'outsider',denied, {denied:true});
  assert.equal((await api(out,'torrents/tags')).status,403);
- assert.equal((await api(out,'torrents/deleteTags',{tags:tag})).status,403);
+ await op('deny-remove',async()=>assert.equal((await api(out,'torrents/deleteTags',{tags:tag})).status,403));
  assert.equal((await api(out,'auth/login',{username:identity.owner,password:'not-available'})).status,403);
  stage='fresh native session with warm issuer';await logout(p);assert((await c.cookies(account)).some(k=>k.name==='KEYCLOAK_SESSION'));
- const q=await login(c,'owner',profile,{warm:true});const readback=await api(q,'torrents/tags');assert.deepEqual(new Set(readback.tags),new Set([...before.tags,tag]));
+ const q=await login(c,'owner',profile,{warm:true});const readback=await op('retained',()=>api(q,'torrents/tags'));assert.deepEqual(new Set(readback.tags),new Set([...before.tags,tag]));
  stage='issuer logout keeps app session';
  if(terminal)await clientLogout(c,'qbittorrent-web');
- else{const a=await c.newPage();a.setDefaultTimeout(13000);await a.goto(account);await issuerLogout(a);}
+ else{const a=await c.newPage();a.setDefaultTimeout(supervision.limit(13000));await a.goto(account);await issuerLogout(a);}
  assert((await api(q,'torrents/tags')).tags.includes(tag));
  await require('../../journey_core/review.cjs')(q,origin,async()=>{
-   await q.getByText(tag,{exact:false}).first().waitFor({state:'visible',timeout:4000}).catch(()=>{});
+   await q.getByText(tag,{exact:false}).first().waitFor({state:'visible',timeout:supervision.limit(4000)}).catch(()=>{});
  });
- stage='remove tag, native logout, issuer challenge';assert([200,204].includes((await api(q,'torrents/deleteTags',{tags:tag})).status));
- assert.deepEqual(new Set((await api(q,'torrents/tags')).tags),new Set(before.tags));
+ stage='remove tag, native logout, issuer challenge';await op('remove',async()=>assert([200,204].includes((await api(q,'torrents/deleteTags',{tags:tag})).status)));
+ await op('restored',async()=>assert.deepEqual(new Set((await api(q,'torrents/tags')).tags),new Set(before.tags)));op.finish();
  if(grant||privateFixture)await requireEmpty(q);
  await logout(q);
- const next=await c.newPage();await next.goto(origin+start);await next.locator('#password').waitFor({timeout:15000});assert.equal(new URL(next.url()).origin,issuer);
+ const next=await c.newPage();await next.goto(origin+start);await next.locator('#password').waitFor({timeout:supervision.limit(15000)});assert.equal(new URL(next.url()).origin,issuer);
  console.log(JSON.stringify({journey:'qbittorrent-sso-tags',tag,pkce:true,callback:303,excluded:[403,403,403,403],warmPasswordPosts:0,removed:true,separateLogout:true}));
  return {owner:profile,outsider:denied};
  }finally{await b.close();}}

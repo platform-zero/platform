@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('./progress.cjs');
+
 // Only the native app opens the tab. No browser launch, navigation or credential retry.
 const assert=require('node:assert/strict');
 const {setTimeout:pause}=require('node:timers/promises');
@@ -6,19 +8,21 @@ const {connectPhoneTab,returningStep,issuer}=require('./browser.cjs');
 const {secureTab}=require('./tab-security.cjs');
 const stages=require('./tab-stages.json');
 const verifiedIssuer=new WeakSet();
+const connections=new Set();
 
 async function attach(port,origins,mark){
   mark('tab-transport');
   const browser=await connectPhoneTab(port);
+  connections.add(browser);
   mark('tab-authority');
-  const deadline=performance.now()+18000;
+  const deadline=supervision.until(performance.now(),18000);
   while(performance.now()<deadline){
     const tabs=browser.contexts().flatMap(c=>c.pages()).filter(p=>origins.includes(new URL(p.url()).origin));
     if(!tabs.length){await pause(250);continue;}
     assert.equal(tabs.length,1);
     const [page]=tabs,origin=new URL(page.url()).origin;
     assert(origins.includes(origin));
-    page.setDefaultTimeout(12000);
+    page.setDefaultTimeout(supervision.limit(12000));
     await secureTab(page,origin,mark);
     if(origin===issuer)verifiedIssuer.add(page);
     mark('tab-authority');
@@ -51,9 +55,17 @@ function drive(app,run){
   const allowed=[...stages.common,...stages.tls,...stages[app]];
   let phase;
   const mark=label=>{assert(allowed.includes(label));phase=label;};
-  run(mark).then(()=>process.exit(0),()=>{
+  // For connectOverCDP the pinned driver closes its transport, not the
+  // native browser. Drain context events before sealing the process.
+  async function finish(code){
+    for(const browser of connections){
+      try{await browser.close();}catch{code=code||1;}
+    }
+    process.exit(code);
+  }
+  run(mark).then(()=>finish(0),()=>{
     const index=allowed.indexOf(phase);
-    process.exit(index<0?1:stages.base+index);
+    return finish(index<0?1:stages.base+index);
   });
 }
 module.exports={attach,issuerForm,drive};

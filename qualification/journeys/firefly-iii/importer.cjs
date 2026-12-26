@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Shipped importer, manual CSV only. Do not print request URLs or OAuth state.
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
@@ -9,7 +11,7 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 let stage='start';
 const mark=require('../../full_stack/client-stage.cjs').clientMarker('firefly-iii');
 async function consent(ledger){
-  const c=ledger.context(),p=await c.newPage();p.setDefaultTimeout(24000);
+  const c=ledger.context(),p=await c.newPage();p.setDefaultTimeout(supervision.limit(24000));
   assert.equal((await c.cookies(importer)).length,0);
   const flow={oidc:false,passport:false,oidcReturn:false,passportReturn:false,passwordPosts:0};
   p.on('request',r=>{const u=new URL(r.url()),q=u.searchParams;
@@ -120,7 +122,7 @@ async function submitOnce(p,job,readback){
     // The stock UI schedules the next poll 1 s *before* processing the
     // current response. Observe the trailing polls without issuing our own.
     let quiet=false;
-    for(let i=0;i<8&&!failed&&!quiet;i++){
+    for(let i=0;i<supervision.polls(8)&&!failed&&!quiet;i++){
       const previous=activity;
       await p.waitForTimeout(1250);
       quiet=previous===activity&&!pending.size;
@@ -151,7 +153,8 @@ async function run(grant=null){
     mark('other-login');stage='independent ledger';const other=await login(b,'owner',independent,{importer:true});
     if(grant)await starter(other,'Separate '+grant.seed,grant.binding.accounts.owner);
     else await onboard(other,'Separate '+tag);
-    mark('member-consent');stage='member importer consent';const {p,start}=await consent(member);
+    const op=require('../../journey_core/progress.cjs').journey('firefly-iii.import-once');
+    mark('member-consent');stage='member importer consent';const {p,start}=await op('consent',()=>consent(member));
     const csv=Buffer.from(`Date,Description,Amount,Merchant\n${new Date().toISOString().slice(0,10)},${note},-4.56,${merchant}\n`);
     async function upload(){
     mark('upload');stage='manual file upload';await start.click();
@@ -160,7 +163,7 @@ async function run(grant=null){
     const target=new URL(p.url()),[,step,job]=target.pathname.split('/');assert.equal(target.origin,importer);assert.equal(step,'configure-import');assert(uuid.test(job));
     return job;
     }
-    const job=await upload();
+    const job=await op('first-upload',()=>upload());
     mark('independent-consent');stage='independent importer consent';const {p:visitor}=await consent(other);
     mark('job-denial');stage='job denial';const refused=await visitor.goto(importer+'/configure-import/'+job);assert.equal(refused.status(),404);assert.equal(new URL(visitor.url()).pathname,'/configure-import/'+job);
     async function submit(job,readback){
@@ -174,21 +177,22 @@ async function run(grant=null){
     mark(job===firstJob?'submission':'duplicate');stage='submit';return submitOnce(p,job,readback);
     }
     const firstJob=job;
-    const first=await submit(job,async()=>{
+    const first=await op('submit',()=>submit(job,async()=>{
       const record=await freshRead(member,note,merchant,wallet);
       await require('../../journey_core/review.cjs')(p,importer);
       return record;
-    });
-    stage='repeat file';await p.goto(importer+'/');const repeatJob=await upload();assert.notEqual(job,repeatJob);
-    await submit(repeatJob,()=>p.getByText(/duplicate/i).filter({visible:true}).first().waitFor());
+    }));
+    stage='repeat file';await p.goto(importer+'/');const repeatJob=await op('second-upload',()=>upload());assert.notEqual(job,repeatJob);
+    await op('duplicate-witness',()=>submit(repeatJob,()=>p.getByText(/duplicate/i).filter({visible:true}).first().waitFor()));
     let logoutEvidence={};
     if(process.env.PW_FINANCE_CONTROLS==='1'){
       mark('logout');stage='live importer and ledger logout';logoutEvidence=await require('./sso-controls.cjs').importerExit(p,job,first.account);
     }
     await member.context().close();mark('ledger-read');stage='fresh ledger read';const fresh=await login(b,'outsider',nextLogin(state));const {tx,account}=await freshRead(fresh,note,merchant,wallet);
     assert.deepEqual({tx,account},first);
-    mark('peer-denial');stage='independent ledger denials';const peerAccount=await peerDenial(other,account),peerExpense=await peerDenial(other,tx);
+    mark('peer-denial');stage='independent ledger denials';const peerAccount=await op('peer-denial',()=>peerDenial(other,account)),peerExpense=await peerDenial(other,tx);
     assert.deepEqual(await freshRead(fresh,note,merchant,wallet),{tx,account});
+    op.finish();
     console.log(JSON.stringify({journey:'firefly-manual-import',...logoutEvidence,job,repeatJob,identicalFileSubmissions:2,matchingWithdrawals:1,wallet,note,account,tx,amount:'4.56',balance:'95.44',mode:process.env.PW_FINANCE_MODE||'sso',importerOidcS256:process.env.PW_FINANCE_MODE!=='direct',passportConsentS256:true,peerJob:refused.status(),peerAccount,peerExpense}));
   }finally{await b.close();}
 }

@@ -72,6 +72,18 @@ test('MAS approval needs a main-frame consent POST and never repeats a retiring 
   }
 });
 
+test('Element pending home observation only projects fixed visible controls and session predicates',()=>{
+  const {homeFlags}=require('./client.cjs');
+  const origin='https://example.invalid';
+  const node=(text,visible=true)=>({textContent:text,getAttribute:()=>null,getClientRects:()=>visible?[{}]:[]});
+  const globals={location:{origin},window:{mxMatrixClientPeg:{get:()=>({getUserId:()=>'expected',getSyncState:()=>'SYNCING'})}},
+    getComputedStyle:()=>({visibility:'visible'}),document:{querySelectorAll:s=>s.startsWith('button')?[node('Done'),node('private'),node('Try again',false)]:[node('')]}};
+  const flags=require('node:vm').compileFunction(`return (${homeFlags})`,[],{contextExtensions:[globals]})();
+  assert.equal(flags({expected:'expected',origin}),15+(1<<12));
+  assert.equal(flags({expected:'different',origin}),13+(1<<12));
+  assert.equal(flags({expected:'expected',origin:origin+'x'}),null);
+});
+
 test('desktop MAS approval waits for the original navigation without a second action',async t=>{
   const {login,users,chat}=require('./client.cjs');
   const mas=require('../../journey_core/routes.cjs').origin('matrix-auth');
@@ -92,7 +104,7 @@ test('desktop MAS approval waits for the original navigation without a second ac
     };
     const button={first(){return this;},isVisible:async()=>true,isEnabled:async()=>true,click,
       elementHandle:async()=>button,dispose:async()=>{},evaluate:async()=>true};
-    const hidden={first(){return this;},isVisible:async()=>false};
+    const hidden={first(){return this;},isVisible:async()=>false,elementHandles:async()=>[]};
     Object.assign(page,{mainFrame:()=>frame,setDefaultTimeout(){},goto:async()=>{},url:()=>here,
       getByRole:(_,options)=>options.name===(here===grant?'Allow':'New room')?button:hidden,getByText:()=>hidden});
     const original=global.setTimeout;

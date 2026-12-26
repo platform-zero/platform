@@ -17,6 +17,42 @@ source /usr/libexec/p0/site-identity
 initialized=$(site_identity_status "$site")
 if [[ $initialized == yes ]]; then site_require_storage "$site" "$bundle/volumes.tsv"; fi
 
+# The host verifies the complete raw volume against the reviewed plan before
+# boot. Never interpret a missing store as permission to import local archives.
+image_store=${P0_IMAGE_STORE:-embedded}
+case $image_store in
+    embedded) [[ ! ${P0_IMAGE_TABLE_SHA256+x} ]] || die 'unexpected external image generation' ;;
+    block-v1)
+        [[ ${P0_IMAGE_TABLE_SHA256:-} =~ ^[0-9a-f]{64}$ && -s $bundle/images.tsv &&
+           -f $bundle/images.tsv && ! -L $bundle/images.tsv &&
+           $(sha256sum <"$bundle/images.tsv") == "$P0_IMAGE_TABLE_SHA256  -" ]] || die 'wrong image table generation'
+        device=/dev/disk/by-id/virtio-p0-images
+        mountdir=/run/p0-images
+        conf=/etc/containers/storage.conf
+        [[ -b $device && $(blockdev --getro "$device") == 1 &&
+           $(blkid -s LABEL -o value "$device") == P0IMAGES ]] || die 'missing or writable P0IMAGES'
+        mkdir -m 0700 "$mountdir"
+        mount -t ext4 -o ro,noload,nodev,nosuid "$device" "$mountdir"
+        [[ -d $mountdir/store && ! -L $mountdir/store && -f $conf && ! -L $conf ]] || die 'invalid image store'
+        # All Quadlets must see the same additional store. Only override the
+        # stock config for this boot, not a persistent file on a restored site.
+        ( set -C; { cat "$conf"; printf '\n[storage.options]\nadditionalimagestores=["/run/p0-images/store"]\n'; } >/run/p0-images.conf )
+        mount --bind /run/p0-images.conf "$conf"
+        mount -o remount,bind,ro /run/p0-images.conf "$conf"
+        # Reject incomplete releases before creating site credentials. An empty
+        # probe graph prevents local images on a restored site masking a gap.
+        probe=/run/p0-image-check
+        mkdir -m 0700 "$probe"
+        sed -e 's|^graphroot = .*|graphroot = "/run/p0-image-check/graph"|' \
+            -e 's|^runroot = .*|runroot = "/run/p0-image-check/run"|' "$conf" >"$probe/storage.conf"
+        while IFS=$'\t' read -r archive image; do
+            [[ $archive =~ ^[a-z][a-z0-9-]{0,39}\.oci$ && $image =~ ^[a-f0-9]{64}$ ]] || die 'invalid image table'
+            [[ $(CONTAINERS_STORAGE_CONF="$probe/storage.conf" podman image inspect --format '{{.Id}}' "$image" </dev/null) == "$image" ]] || die 'incomplete image release'
+        done <"$bundle/images.tsv"
+        ;;
+    *) die 'unknown image store mode' ;;
+esac
+
 private_dir() {
     [[ ! -L $1 ]] || die "unexpected symlink: $1"
     install -d -m 0700 -o "$2" -g "$3" -- "$1"
@@ -215,12 +251,22 @@ fi
 
 # Quadlet uses exact config IDs; do not re-import an image already present
 # at the recorded ID on reboot or a whole-site restore.
+imported=0
 while IFS=$'\t' read -r archive image; do
     [[ $archive =~ ^[a-z][a-z0-9-]{0,39}\.oci$ && $image =~ ^[a-f0-9]{64}$ &&
-        -f $bundle/images/$archive ]] || die 'invalid image row in canonical bundle'
-    if ! podman image exists "$image"; then
+        ( $image_store == block-v1 || -f $bundle/images/$archive ) ]] || die 'invalid image row in canonical bundle'
+    if [[ $image_store == block-v1 ]]; then
+        [[ $(podman image inspect --format '{{.Id}}' "$image" </dev/null) == "$image" ]] || die 'required image missing from P0IMAGES'
+    elif ! podman image exists "$image"; then
         podman pull --quiet "oci-archive:$bundle/images/$archive"
         podman image exists "$image" || die "expected config is not present for $archive"
+        # Only disposable observers need this volatile postcondition. Never
+        # count the start of a pull, its byte traffic, or a cache hit.
+        if [[ ${P0_IMPORT_WATCH:-} == 1 ]]; then
+            (( ++imported ))
+            printf '%s\n' "$imported" >/run/p0-import-count.new
+            mv -T /run/p0-import-count.new /run/p0-import-count
+        fi
     fi
 done < "$bundle/images.tsv"
 

@@ -193,7 +193,7 @@ until systemctl is-active --quiet p0-appliance.service; do
         failed=${failed//$'\n'/ }
         printf 'FAILED %s\n' "${failed//_/-}" >&3; exit 1
     fi
-    if ((SECONDS>=check_deadline)); then
+    if [[ ${P0_LINKED_OBSERVER:-} != 1 ]] && ((SECONDS>=check_deadline)); then
         pending=$(systemctl list-jobs --no-legend --plain | awk '$2 ~ /^p0[-a-z0-9.]+$/ {print $2}' | head -20 | paste -sd ' ' -)
         failed="p0-startup ${pending:-no-jobs}"
         if [[ $1 != seafile* && $1 != onlyoffice* ]]; then
@@ -1170,7 +1170,8 @@ fi
 ha_handoff=
 if [[ $suite == planka-sso && $shared == yes ]]; then
     # Local FD 3 is duplex; the UART needs a separate read descriptor.
-    if [[ ${P0_CA_TRANSPORT:-} == local ]]; then IFS= read -r -t 640 finished <&3
+    if [[ ${P0_CA_TRANSPORT:-} == local && ${P0_LINKED_OBSERVER:-} == 1 ]]; then IFS= read -r finished <&3
+    elif [[ ${P0_CA_TRANSPORT:-} == local ]]; then IFS= read -r -t 640 finished <&3
     else IFS= read -r -t 640 finished </dev/ttyS1; fi
     [[ $finished == 'done' ]]
     # Only the first fixed refusal category can cross the wire. No log line,

@@ -8,6 +8,7 @@ import struct
 import subprocess as sp
 import time
 
+import progress
 from android_device import device, stop
 from android_ui import node_bounds, tap_node, deny_permission
 from signed_android import APK_DIGESTS, PERMISSIONS, verify_apk
@@ -43,7 +44,7 @@ def app_editors(nodes):
 
 def submit_server(d, field, mark, *, deadline=None):
     mark('phone-server-field')
-    end=min(time.monotonic()+20,deadline if deadline is not None else float('inf'))
+    end=min(progress.horizon(20),deadline if deadline is not None else float('inf'))
     if field not in app_editors([field]):raise RuntimeError('wrong server field')
     focused=False
     while True:
@@ -119,7 +120,7 @@ def control(nodes, name):
 
 
 def controls(d):
-    end=time.monotonic()+25
+    end=progress.horizon(25)
     while time.monotonic()<end:
         nodes=d.nodes()
         if control(nodes,'exo_progress') is not None: return nodes
@@ -142,6 +143,49 @@ def button(nodes, action):
     n=control(nodes,'exo_play_pause')
     if n is None or action not in label(n): raise RuntimeError('unexpected player state; expected '+action)
     return n
+
+
+def library_controls(app,prompts):
+    # Diagnostic allowlist only. Never emit a device code, user-supplied
+    # title, server address, hierarchy, error text or arbitrary string hash.
+    labels=set().union(*(label(n) for n in app))
+    flags=(bool(app),bool(prompts),any(n.get('class')=='android.webkit.WebView' for n in app),
+           any(n.get('class')=='android.app.AlertDialog' for n in app),
+           any(re.fullmatch(r'(?:(?:sign|log) in with |use )?quick connect',s) for s in labels),
+           'field clock' in labels,'phone screening' in labels,'my media' in labels,
+           'home' in labels,'continue' in labels,'got it' in labels,'ok' in labels,
+           'play' in labels,'sign in' in labels,'retry' in labels,'close' in labels)
+    return sum(1<<i for i,present in enumerate(flags) if present)
+
+
+def login_controls(app,challenge):
+    # Compare in memory only. Do not emit challenge values or derive IDs
+    # from them. A dialog is not authority to dismiss or resubmit anything.
+    labels=set().union(*(label(n) for n in app))
+    codes={m[1] for s in labels if (m:=re.fullmatch(r'(?:enter code )?([0-9]{6})(?: to (?:login|sign in))?[.!]?',s))}
+    flags=(bool(codes),challenge in codes,bool(codes-{challenge}),
+           any('quick connect' in s and 'code' in s for s in labels),
+           any('expired' in s for s in labels),any('invalid' in s for s in labels),
+           any('unable to connect' in s for s in labels),any('incorrect' in s for s in labels),
+           any('error' in s for s in labels),any('failed' in s for s in labels),
+           any('denied' in s for s in labels),any('not authorized' in s for s in labels),
+           any('try again' in s for s in labels),'cancel' in labels,
+           any(n.get('clickable')=='true' and 'ok' in label(n) for n in app),
+           any(n.get('password')=='true' for n in app))
+    return sum(1<<i for i,present in enumerate(flags) if present)
+
+
+def pending_login(app,challenge):
+    # Observation, not selection. The original button can remain behind a
+    # modal with the same title. Never resolve its geometry or touch either.
+    flags=login_controls(app,challenge)
+    if flags & 4:raise RuntimeError('changed device challenge after approval')
+    if flags & 2:
+        if any(s in ('code expired','invalid code','quick connect expired','quick connect denied')
+               for n in app for s in label(n)):
+            raise RuntimeError('device challenge refused after approval')
+        return True
+    return bool(library_controls(app,[]) & 16)
 
 
 def library_action(app,phase,folder,mark=lambda _:None):
@@ -191,8 +235,8 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
     mark('phone-connect')
     launched=d.shell('am','start','-W','-n',PKG+'/.MainActivity')
     if not re.search(rb'(?m)^Status: ok\r?$',launched):raise RuntimeError('Jellyfin launcher activity refused')
-    phase='connect'; end=time.monotonic()+150
-    manual=False; nodes=[]; app=[]; prompts=[]; dismissed=set();candidate=None
+    phase='connect'; end=progress.horizon(150)
+    manual=False; nodes=[]; app=[]; prompts=[]; dismissed=set();candidate=None;challenge=None
     while time.monotonic()<end:
         if phase=='player' and colors(d)[0]>.65: break
         try: nodes=d.nodes()
@@ -204,6 +248,10 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
         app=[n for n in nodes if n.get('package')==PKG]
         edits=app_editors(app)
         prompts=[n for n in nodes if n.get('package')==PERMISSIONS]
+        if phase in ('library','collection','detail','player'):
+            progress.diagnostic(25,1+('library','collection','detail','player').index(phase),library_controls(app,prompts))
+            if phase=='library' and challenge is not None:
+                progress.diagnostic(25,5,login_controls(app,challenge))
         if prompts:
             candidate=None;mark('permission-denial')
             kinds={kind for kind in ('notifications','nearby devices') if any(kind in s for n in prompts for s in label(n))}
@@ -225,7 +273,8 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
             if codes:
                 mark('issuer-approval')
                 if time.monotonic()>=end:raise RuntimeError('late device approval')
-                approve(codes[0]);mark('phone-library');phase='library';end=time.monotonic()+120
+                progress.verified('phone','challenge')
+                challenge=codes[0];approve(challenge);mark('phone-library');phase='library';end=progress.horizon(120)
         elif phase=='sign in' and approve is None and any(n.get('password')=='true' for n in edits):
             username=next((n for n in edits if n.get('password')!='true'), None)
             if username is not None:
@@ -236,7 +285,7 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
             d.type(person['Pw']);d.shell('input','keyevent',66);phase='library'
         elif phase=='sign in' and approve is None and not manual and (choice:=find(app,person['Username'].casefold(),'manual login')) is not None:
             tap(d,choice);manual=True
-        elif phase=='library' and approve is not None and quick_connect(app) is not None:
+        elif phase=='library' and approve is not None and pending_login(app,challenge):
             # A stale sign-in form can outlive the browser confirmation. Its
             # Continue button is not a welcome dismissal or a second grant.
             candidate=None
@@ -266,7 +315,7 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
             if phase=='library':
                 if prompts:mark('permission-denial')
                 elif not app:mark('library-no-app')
-                elif quick_connect(app) is not None:mark('library-not-signed-in')
+                elif pending_login(app,challenge):mark('library-not-signed-in')
                 elif any(n.get('class')=='android.webkit.WebView' for n in app):mark('library-webview')
                 else:mark('library-native')
             if phase=='sign in':
@@ -274,6 +323,7 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
                 elif any(n.get('package')==PKG for n in nodes):mark('phone-server-no-signin-controls')
             print('Phone navigation:',json.dumps({'phase':phase,'controls':witnessed,'manual':manual,'editors':sum(n.get('class')=='android.widget.EditText' for n in nodes)}),flush=True)
         raise RuntimeError('Jellyfin did not reach decoded red: '+phase)
+    progress.verified('phone','content')
     mark('player-pause')
     nodes=controls(d)
     if position(nodes,'exo_duration')!=420 or position(nodes)>=60: raise RuntimeError('unexpected phone clip or start')
@@ -289,7 +339,7 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
     tap(d,button(paused,'play'))
     # The controller darkens the video while paused. Judge decoded color on the playing
     # surface after it clears, not on the overlay or solely from the timeline clock.
-    deadline=time.monotonic()+17
+    deadline=progress.horizon(17)
     while colors(d)[1]<=.65:
         if time.monotonic()>=deadline: raise RuntimeError(f'no decoded blue while playing after seek to {after}s')
         time.sleep(.4)
@@ -297,9 +347,10 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
     if position(running)<after+2: raise RuntimeError('phone did not resume advancing')
     tap(d,button(running,'pause')); final=controls(d);button(final,'play');stopped=position(final)
     d.review(PKG)
+    progress.verified('phone','readback')
     mark('player-stop')
     d.shell('input','keyevent',4)
-    for _ in range(12):
+    for _ in (iter(int,1) if progress.supervised() else range(12)):
         if colors(d)[1]<.1:break
         time.sleep(.5)
     else: raise RuntimeError('phone did not exit playback')
@@ -326,13 +377,13 @@ def retire(d,home,mark):
     with temp.open('xb') as f:
         os.fchmod(f.fileno(),0o600);f.write(b'jellyfin.phone-play\n')
     temp.rename(marker)
-    end=time.monotonic()+15
+    end=progress.horizon(15)
     while os.path.lexists(marker):
         if time.monotonic()>=end:raise RuntimeError('server pairing not witnessed')
         time.sleep(.2)
     for stage,names in (('phone-user-menu',{'settings','user menu','p0-media-phone-viewer'}),
                         ('phone-sign-out',{'sign out'}),('phone-signed-out',set())):
-        mark(stage);end=time.monotonic()+35
+        mark(stage);end=progress.horizon(35)
         while True:
             app=[n for n in d.nodes() if n.get('package')==PKG and n.get('enabled')=='true']
             matches=[n for n in app if label(n)&names]
@@ -341,7 +392,9 @@ def retire(d,home,mark):
                 tap_node(d,matches[0],PKG)
                 break
             if stage=='phone-signed-out':
-                if signed_out(app):break
+                if signed_out(app):
+                    progress.verified('phone','retired')
+                    break
                 if find(app,'sign out') is not None:mark('logout-still-menu')
                 elif find(app,'manual login','sign in','log in') is not None:mark('logout-login')
                 elif find(app,'select server','add server','choose server','select a server') is not None:mark('logout-selector')
@@ -357,13 +410,16 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
     if returning and (not sso or env['PW_CA_RETURN_PHONE']!='jellyfin.phone-play' or env.get('PW_CASE_ROSTER')!='media-phone'):
         raise PermissionError('wrong playback enrollment')
     proc=sp.Popen(['node',HERE/('paired-sso.cjs' if sso else 'paired.cjs')],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
+    awaiting_stop=False
     def approve(code):
+        nonlocal awaiting_stop
         proc.stdin.write(f'pair {code}\n');proc.stdin.flush()
-        if not select.select([proc.stdout],[],[],110)[0] or proc.stdout.readline().strip()!='CONFIRMED device':
+        if not select.select([proc.stdout],[],[],progress.bound(110))[0] or proc.stdout.readline().strip()!='CONFIRMED device':
             raise RuntimeError('phone challenge not confirmed')
+        awaiting_stop=True
     try:
         setup_timeout = 145 if sso else 210
-        if not select.select([proc.stdout],[],[],setup_timeout)[0] or proc.stdout.readline().strip()!='READY library': raise RuntimeError('private library setup failed')
+        if not select.select([proc.stdout],[],[],progress.bound(setup_timeout))[0] or proc.stdout.readline().strip()!='READY library': raise RuntimeError('private library setup failed')
         person=None
         if not sso:
             f=Path(env['PW_SITE'])/'mobile-member'; person=json.loads(f.read_text());f.unlink()
@@ -374,7 +430,8 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
             stopped=play(d,person,approve if sso else None,mark=mark,folder=folder);del person
             if returning:retire(d,Path(env['PW_SITE']),mark)
             mark('web-resume')
-            out,_=proc.communicate(f'stopped:{stopped}\n',timeout=90)
+            awaiting_stop=False
+            out,_=proc.communicate(f'stopped:{stopped}\n',timeout=progress.bound(90))
             if proc.returncode:
                 mark({71:'web-resume-identity',72:'web-resume-control',73:'web-resume-clock',
                       74:'web-resume-decode',75:'web-resume-denial'}.get(proc.returncode,'web-resume'))
@@ -387,4 +444,14 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
                 with (Path(env['PW_SITE'])/'observed').open('xb') as f:
                     os.fchmod(f.fileno(),0o600);f.write(b'jellyfin.phone-play\n')
             else:print(out.strip(),flush=True)
-    finally:stop(proc)
+    finally:
+        try:
+            # A phone failure after CONFIRMED must not look like a playback
+            # receipt. EOF rejects the pending read and lets the paired browser
+            # close contexts and seal its own events before emergency cleanup.
+            if awaiting_stop and proc.poll() is None:
+                try:
+                    proc.stdin.close()
+                    proc.wait(timeout=progress.bound(15))
+                except (OSError,sp.TimeoutExpired):pass
+        finally:stop(proc)

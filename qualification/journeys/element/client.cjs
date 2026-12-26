@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // All mutations are normal Element UI actions. Observe the client's own HTTPS responses for room/event identity.
 const {launch,chat,credential,issuerStep,returningStep,host,origin:route,issuer}=require('../../journey_core/browser.cjs');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
@@ -18,7 +20,7 @@ function statePath(role){assert.ok(Object.hasOwn(users,role));return path.join(p
 async function grantPost(p,href,click,{timeout=3000,deadline=Infinity,mark=()=>{}}={}){
   const page=new URL(href),frame=p.mainFrame();
   assert(page.origin===mas&&/^\/consent\/[^/]+$/.test(page.pathname)&&p.url()===href,'unexpected MAS grant');
-  const stop=Math.min(performance.now()+timeout,deadline);
+  const stop=Math.min(supervision.until(performance.now(),timeout),deadline);
   assert(performance.now()<stop,'expired MAS consent window');
   let settle;
   const submission=new Promise(resolve=>{settle=resolve;});
@@ -27,7 +29,7 @@ async function grantPost(p,href,click,{timeout=3000,deadline=Infinity,mark=()=>{
     settle(performance.now()<stop&&r.method()==='POST'&&r.url()===href);
   }
   p.on('request',observe);
-  const timer=setTimeout(()=>settle(false),stop-performance.now());
+  const timer=Number.isFinite(stop)?setTimeout(()=>settle(false),stop-performance.now()):undefined;
   try{
     try{await click();}
     catch(err){
@@ -45,7 +47,7 @@ async function approve(p,href,end){
   try{
     assert(await button.evaluate((el,url)=>location.href===url&&el.isConnected&&!el.disabled&&el.getClientRects().length>0&&
       el.form?.method==='post'&&el.form.action===url,href),'unexpected MAS consent form');
-    await grantPost(p,href,()=>button.click({timeout:Math.min(15000,Math.max(1,end-performance.now()))}),{deadline:end});
+    await grantPost(p,href,()=>button.click({timeout:Number.isFinite(end)?Math.max(1,end-performance.now()):0}),{deadline:end});
   }finally{await button.dispose();}
 }
 function phoneGrant(){
@@ -61,9 +63,30 @@ function phoneGrant(){
   for(const [role,user] of Object.entries(users))assert.equal(g[role].user,user);
   return g;
 }
+// Run inside the Element page. Return only fixed UI predicates, never DOM
+// text, identity, room names, URLs, session data or arbitrary fingerprints.
+function homeFlags({expected,origin}){
+  if(location.origin!==origin)return null;
+  const client=window.mxMatrixClientPeg?.get?.();
+  const visible=el=>el.getClientRects().length>0&&getComputedStyle(el).visibility==='visible';
+  const controls=[...document.querySelectorAll('button,[role="button"],a')].filter(visible);
+  const match=name=>controls.some(el=>el.getAttribute('aria-label')===name||el.textContent.trim()===name);
+  const flags=[!!client,!!client&&client.getUserId()===expected,client?.getSyncState?.()==='SYNCING',
+    [...document.querySelectorAll('[role="dialog"],dialog')].some(visible),
+    ...['Sign in','Continue','Dismiss','Not now','Ok','New room','Verify this session','Use recovery key','Done','Set up recovery','Skip','Try again'].map(match)];
+  return flags.reduce((bits,on,i)=>bits|(Number(on)<<i),0);
+}
 async function login(browser,role,{context=null,observe=null,warm=false,direct=false,recoveryKey=null,progress=()=>{},grant=phoneGrant(),commission=false,warmActor=null,accountOnly=false}={}){
-  context ??= await browser.newContext();const p=await context.newPage();p.setDefaultTimeout(15000);
+  context ??= await browser.newContext();const p=await context.newPage();p.setDefaultTimeout(supervision.limit(15000));
   if(observe)observe(p);
+  let lastHome=null;
+  async function observeHome(blocked){
+    if(!supervision.active)return;
+    const flags=await p.evaluate(homeFlags,{expected:mxid(role),origin:chat}).catch(()=>null);
+    const state=flags===null?3:blocked?2:1;
+    const signature=(flags??0)*3+state;
+    if(lastHome!==signature){supervision.event(26,state,flags??0);lastHome=signature;}
+  }
   if(grant||commission)assert(!direct&&!(grant&&commission)&&!warm);
   const state=statePath(role), enrolled=grant?{...grant[role],singleLogin:true}:fs.existsSync(state)?JSON.parse(fs.readFileSync(state)):{};
   if(warmActor)assert(warm&&!grant&&!commission&&!direct);
@@ -71,7 +94,7 @@ async function login(browser,role,{context=null,observe=null,warm=false,direct=f
   if(direct)await context.route('**/*',r=>[chat,mas,'https://'+hs,...(process.env.PW_LIVEKIT_MODE==='direct'?[route('matrix-rtc')]:[])].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
   // Commission through MAS itself, without authorizing an Element device.
   if(accountOnly)assert(grant&&role==='member-b'&&['chat-phone','call-phone'].includes(profile));
-  await p.goto(commission||accountOnly?mas+'/account/':chat);const end=performance.now()+120000;while(performance.now()<end){
+  await p.goto(commission||accountOnly?mas+'/account/':chat);const end=supervision.until(performance.now(),120000);while(performance.now()<end){
     const href=p.url(),origin=new URL(href).origin;
     if(origin===issuer){
       progress('issuer');
@@ -111,12 +134,32 @@ async function login(browser,role,{context=null,observe=null,warm=false,direct=f
       progress('home');assert(!commission&&!accountOnly,'unexpected Element navigation');
       // Independent onboarding tips can cover one another or disappear between
       // isVisible and click. Never force through a modal; re-read the current UI.
-      let dismissed=false;
       const tips=await shown(p.getByText('Introducing Sections',{exact:true}))?['Ok','Not now','Dismiss']:['Not now','Dismiss'];
-      for(const name of tips){const tip=btn(p,name).first();if(await tip.isVisible()){
-        try{await tip.click({timeout:800});dismissed=true;break;}catch(e){if(e.name!=='TimeoutError')throw e;}
-      }}
-      if(dismissed){await pause(150);continue;}
+      let blocked=false,dismissed=false;
+      for(const name of tips){
+        const controls=await btn(p,name).elementHandles();
+        try{
+          const ready=[];
+          for(const control of controls){
+            if(!await control.isVisible())continue;
+            blocked=true;
+            if(await control.isEnabled()&&await control.evaluate(el=>{
+              const r=el.getBoundingClientRect();
+              return el.isConnected&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }))ready.push(control);
+          }
+          assert(ready.length<=1,'ambiguous onboarding controls');
+          if(ready.length){
+            assert.equal(new URL(p.url()).origin,chat);
+            const control=ready[0];
+            await control.click();
+            await control.waitForElementState('hidden');
+            dismissed=true;break;
+          }
+        }finally{await Promise.all(controls.map(c=>c.dispose()));}
+      }
+      if(dismissed)continue;
+      if(blocked){await observeHome(true);await pause(150);continue;}
       if(warm&&recoveryKey&&await shown(btn(p,'Use recovery key'))){
         await require('./device-key.cjs').verify(p,recoveryKey);recoveryKey=null;
       }else if(warm&&await shown(btn(p,'Done')))await btn(p,'Done').click();
@@ -128,6 +171,7 @@ async function login(browser,role,{context=null,observe=null,warm=false,direct=f
       }
       else if(await shown(p.getByRole('link',{name:'Sign in',exact:true})))await p.getByRole('link',{name:'Sign in',exact:true}).click();
       else if(await shown(btn(p,'Continue')))await btn(p,'Continue').click();
+      else await observeHome(false);
     }
     await pause(200);
   }
@@ -150,7 +194,7 @@ async function create(p,name){
   note('open private room dialog');await btn(p,'New room').click();await p.getByRole('heading',{name:'Create a private room'}).waitFor();
   await p.getByPlaceholder('Name',{exact:true}).fill(name);
   note('submit private room');
-  const [r]=await Promise.all([p.waitForResponse(r=>matrixResponse(r,'POST')&&new URL(r.url()).pathname.endsWith('/createRoom'),{timeout:45000}),btn(p,'Create room').click()]);
+  const [r]=await Promise.all([p.waitForResponse(r=>matrixResponse(r,'POST')&&new URL(r.url()).pathname.endsWith('/createRoom'),{timeout:supervision.limit(45000)}),btn(p,'Create room').click()]);
   assert.equal(r.status(),200);const body=r.request().postDataJSON();assert.ok(['private_chat','trusted_private_chat'].includes(body.preset)||body.visibility==='private');
   assert.ok(body.initial_state.some(s=>s.type==='m.room.encryption'&&s.content.algorithm==='m.megolm.v1.aes-sha2'));
   const {room_id:room}=await r.json();assert.match(room,/^![^/\s]+$/);return room;
@@ -176,11 +220,11 @@ async function accept(p,name,room){
 }
 async function send(p,room,text){
   const input=p.locator('[contenteditable=true]:visible').last();await input.fill(text);
-  const [r]=await Promise.all([p.waitForResponse(r=>matrixResponse(r,'PUT') && decodeURIComponent(new URL(r.url()).pathname).includes('/rooms/'+room+'/send/m.room.encrypted/'),{timeout:45000}),input.press('Enter')]);
+  const [r]=await Promise.all([p.waitForResponse(r=>matrixResponse(r,'PUT') && decodeURIComponent(new URL(r.url()).pathname).includes('/rooms/'+room+'/send/m.room.encrypted/'),{timeout:supervision.limit(45000)}),input.press('Enter')]);
   assert.equal(r.status(),200);const b=r.request().postDataJSON();assert.equal(b.algorithm,'m.megolm.v1.aes-sha2');assert.ok(typeof b.ciphertext==='string'&&b.ciphertext.length>0);assert.ok(!JSON.stringify(b).includes(text));
   const {event_id:id}=await r.json();assert.match(id,/^\$[\w+/=-]+$/);return id;
 }
-async function received(p,text,id){const tile=p.locator(`[data-event-id="${id}"]`);await tile.getByText(text,{exact:true}).first().waitFor({timeout:45000});}
+async function received(p,text,id){const tile=p.locator(`[data-event-id="${id}"]`);await tile.getByText(text,{exact:true}).first().waitFor({timeout:supervision.limit(45000)});}
 async function denied(p,room,secrets){
   note('nonmember follows room link');await p.goto(chat+'/#/room/'+encodeURIComponent(room));
   const join=p.getByRole('button',{name:/^Join( room| the (room|discussion))?$/i}).first();
@@ -188,7 +232,7 @@ async function denied(p,room,secrets){
     if(!matrixResponse(r,'POST'))return false;
     const route=decodeURIComponent(new URL(r.url()).pathname).replace(/^\/_matrix\/client\/(?:v3|r0)\//,'');
     return route==='join/'+room||route==='rooms/'+room+'/join';
-  },{timeout:25000}),join.click()]);
+  },{timeout:supervision.limit(25000)}),join.click()]);
   assert.equal(r.status(),403);assert.equal((await r.json()).errcode,'M_FORBIDDEN');for(const text of secrets)assert.equal(await p.getByText(text,{exact:true}).count(),0);return r.status();
 }
-module.exports={launch,chat,hs,users,statePath,login,grantPost,create,invite,accept,send,received,denied,mxid,fresh,note};
+module.exports={launch,chat,hs,users,statePath,homeFlags,login,grantPost,create,invite,accept,send,received,denied,mxid,fresh,note};

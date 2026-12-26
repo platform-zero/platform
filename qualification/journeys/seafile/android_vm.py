@@ -17,6 +17,7 @@ sys.path.insert(0,str(HERE.parents[1]/'journey_core'))
 from disposable_vm import fixture
 from scoped import auth_mode, suite_for
 from journey_routes import host, origin
+import progress
 from signed_android import APK_DIGESTS, BROWSER, IMAGE as IMAGE, verify_apk
 from android_device import device, stop
 from android_ui import ChromeRefusal, hide_keyboard, initialize_chrome, matches, node_bounds, tab_command, tab_failure, wait_chrome
@@ -75,7 +76,7 @@ def rendered_preview(nodes,digest):
 def reader_view(d,data,view):
     # Cache writes can finish before the preview replaces the old listing.
     # Never send Back just because a tree was empty or still in transition.
-    end=time.monotonic()+25
+    end=progress.horizon(25)
     previous=None
     while time.monotonic()<end:
         try:nodes=d.nodes()
@@ -125,7 +126,7 @@ def revoke(d,data,server,ask,mark):
 def stable_next(d, expected):
     """Confirm the final form and coordinates together after the IME closes."""
     previous=None
-    end=time.monotonic()+25
+    end=progress.horizon(25)
     while time.monotonic()<end:
         try: nodes=d.nodes()
         except RuntimeError as err:
@@ -134,7 +135,7 @@ def stable_next(d, expected):
             continue
         def controls(name):
             hits=[n for n in nodes if n.get('package')==PKG and n.get('resource-id','').endswith('/'+name)]
-            if any(n['resource-id']!=PKG+':id/'+name for n in hits):raise RuntimeError('foreign SeaDroid form')
+            if any(n.get('resource-id')!=PKG+':id/'+name for n in hits):raise RuntimeError('foreign SeaDroid form')
             return hits
         fields,buttons=controls('server_edit_text'),controls('next_btn')
         if len(fields)>1 or len(buttons)>1:raise RuntimeError('ambiguous SeaDroid form')
@@ -156,7 +157,7 @@ def account_form(d, *, mark=lambda _:None):
     # Changing users destroys both activities. Wait for fresh, enabled stock
     # controls, not a stale tree from the task that Android is closing.
     def control(key, *, tap=False, expected=None, focused=False):
-        end=time.monotonic()+35
+        end=progress.horizon(35)
         while time.monotonic()<end:
             try: nodes=d.nodes()
             except RuntimeError as err:
@@ -210,7 +211,7 @@ def sso_login(d, env, role, *, mark=lambda _:None):
     mark('issuer')
     try:
         with tab_command(d,HERE/'phone-sso.cjs',role) as cmd:
-            sp.run(cmd,env=env,check=True,timeout=175)
+            sp.run(cmd,env=env,check=True,timeout=progress.bound(175))
     except sp.CalledProcessError as exc:
         failure=tab_failure('seafile',exc.returncode)
         if failure:mark(failure)
@@ -221,7 +222,7 @@ def sso_login(d, env, role, *, mark=lambda _:None):
     d.shell('input','keyevent','KEYCODE_APP_SWITCH')
     time.sleep(.35)
     d.shell('input','keyevent','KEYCODE_APP_SWITCH')
-    until=time.monotonic()+90
+    until=progress.horizon(90)
     dismissed=False
     nodes=[]
     while time.monotonic()<until:
@@ -252,7 +253,7 @@ def sso_login(d, env, role, *, mark=lambda _:None):
 
 def outsider_listing(d, data):
     # Observe only. Never relaunch or refresh the account if this times out.
-    until=time.monotonic()+30
+    until=progress.horizon(30)
     while time.monotonic()<until:
         try: nodes=d.nodes()
         except RuntimeError as err:
@@ -288,37 +289,46 @@ def paired(env,scratch,apk,suite='seafile',*,mark=lambda _:None):
         web=sp.Popen(['node',HERE/'paired-web.cjs'],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
         def ask(action):
             web.stdin.write(json.dumps({'action':action})+'\n');web.stdin.flush()
-            if not select.select([web.stdout],[],[],150)[0]: raise RuntimeError('browser timed out at '+action)
+            if not select.select([web.stdout],[],[],progress.bound(150))[0]: raise RuntimeError('browser timed out at '+action)
             line=web.stdout.readline()
             if not line: raise RuntimeError('browser failed at '+action)
             return json.loads(line)
         try:
-            mark('share-fixture');data=ask('prepare'); print('Web writer shared two private libraries',flush=True)
-            enter('outsider');mark('outsider-listing');outsider_listing(d,data)
+            steps=progress.Journey('seafile.phone-transfer')
+            mark('share-fixture');data=steps.once('prepare',ask,'prepare'); print('Web writer shared two private libraries',flush=True)
+            steps.once('outsider',enter,'outsider');mark('outsider-listing');outsider_listing(d,data)
+            progress.verified('phone','server')
             mark('outsider-denial')
             if ask('outsider')!={'denied':True,'unchanged':True}:raise RuntimeError('missing independent outsider denial')
-            enter('reader');mark('phone-download');d.tap(data['down'],package=PKG)
+            steps.once('reader',enter,'reader');mark('phone-download');d.tap(data['down'],package=PKG)
             d.find(data['file'],package=PKG);d.tap('More options',package=PKG)
             if d.find('Upload file',package=PKG).get('enabled')!='false': raise RuntimeError('reader has upload control')
             d.shell('input','keyevent',4);d.tap(data['file'],package=PKG)
-            for _ in range(25):
+            progress.verified('phone','challenge')
+            end=progress.horizon(25)
+            def downloaded():
+                if time.monotonic()>=end:raise TimeoutError('download unavailable')
                 digest=transferred(d,data['file'])
-                if digest: break
-                time.sleep(1)
-            if digest!=data['sha256']: raise RuntimeError('web to Android: downloaded bytes missing or changed')
+                if digest is not None and digest!=data['sha256']:raise RuntimeError('downloaded bytes changed')
+                return digest
+            digest=steps.read('download',downloaded,lambda value:value is None,lambda:time.sleep(1))
+            progress.verified('phone','content')
             print('Web → Android SHA-256 matched',flush=True)
-            code=revoke(d,data,server,ask,mark)
-            enter('owner');mark('phone-upload');digest2=upload(d,site,data);d.find(data['upload'],timeout=40,package=PKG)
+            code=steps.once('revoke',revoke,d,data,server,ask,mark)
+            steps.once('owner',enter,'owner');mark('phone-upload');digest2=steps.once('upload',upload,d,site,data);d.find(data['upload'],timeout=40,package=PKG)
             d.review(PKG)
             if returning:
-                mark('files-paired');publish('files-paired');end=time.monotonic()+35
+                mark('files-paired');publish('files-paired');end=progress.horizon(35)
                 while os.path.lexists(site/'files-paired'):
                     if time.monotonic()>=end:raise RuntimeError('missing Files device witness')
                     time.sleep(.2)
             mark('browser-digest')
-            if ask('verify')['sha256']!=digest2: raise RuntimeError('Android to web: bytes changed')
+            with steps.step('verify'):
+                if ask('verify')['sha256']!=digest2: raise RuntimeError('Android to web: bytes changed')
+            steps.finish()
+            progress.verified('phone','readback')
             web.stdin.close()
-            if web.wait(timeout=10): raise RuntimeError('browser shutdown failed')
+            if web.wait(timeout=progress.bound(10)): raise RuntimeError('browser shutdown failed')
             if returning:publish('observed')
             else:print(json.dumps({'journey':'seafile-stock-android-handoffs','result':'pass','version':'4.0.14','android':d.shell('getprop','ro.build.fingerprint').decode().strip(),'webToAndroid':digest,'androidToWeb':digest2,'revokedStatus':code,'seconds':round(time.monotonic()-started,1)}),flush=True)
         finally: stop(web)

@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
@@ -11,11 +13,11 @@ const mark=require('../../full_stack/client-stage.cjs').clientMarker('mailserver
 
 async function openMessage(p,user,folder,subject) {
   const row=p.locator('md-list-item.sg-message-list-item').filter({hasText:subject});
-  const until=performance.now()+45000;
+  const until=supervision.until(performance.now(),45000);
   do {
     await p.getByText(folder,{exact:true}).first().click();
     if(await row.isVisible())break;
-    try{await row.waitFor({timeout:2500});break;}catch(e){if(e.name!=='TimeoutError')throw e;}
+    try{await row.waitFor({timeout:supervision.limit(2500)});break;}catch(e){if(e.name!=='TimeoutError')throw e;}
     await p.reload();
   } while(performance.now()<until);
   const prefix=`/SOGo/so/${user}/Mail/0/folder${folder==='Inbox'?'INBOX':folder}/`;
@@ -47,15 +49,16 @@ async function submit(b,tag,bytes){
 async function run(tag=randomBytes(8).toString('hex')){
   const b=await launch(origin);
   try{
-    const {subject,body,file,bytes,sha,smtp,shared,sender,recipient}=await submit(b,tag,randomBytes(2053));
+    const op=require('../../journey_core/progress.cjs').journey('mailserver.local-delivery');
+    const {subject,body,file,bytes,sha,smtp,shared,sender,recipient}=await op('send',()=>submit(b,tag,randomBytes(2053)));
     mark('sent-reopen');const sent=await login(b,'owner');const saved=await openMessage(sent,sender,'Sent',subject);
-    const original=await download(sent,'Download message');
+    const original=await op('sent',()=>download(sent,'Download message'));
     mark('inbox');stage='Bob opens Inbox';const bob=await login(b,'reader');const known=await openMessage(bob,recipient,'Inbox',subject);
     await require('../../journey_core/review.cjs')(bob,origin);
-    stage='Bob downloads received mail and attachment';const delivered=await download(bob,'Download message');
-    const archive=await download(bob,'Download all attachments');
+    stage='Bob downloads received mail and attachment';const delivered=await op('received',()=>download(bob,'Download message'));
+    const archive=await op('attachments',()=>download(bob,'Download all attachments'));
     mark('mime');const messageId=execFileSync('python3',['-B',path.join(__dirname,'check_delivery.py'),...(shared?['--disjoint']:[]),original,delivered,subject,body,file,sha,archive],{encoding:'utf8'}).trim();
-    mark('outsider');stage='outsider opens own mailbox';const other=await login(b,'outsider');
+    mark('outsider');stage='outsider opens own mailbox';const other=await op('outsider',()=>login(b,'outsider'));op.finish();
     stage='known recipient message denied';const denied=await other.evaluate(async url=>(await fetch(url,{redirect:'error',cache:'no-store'})).status,known);assert.equal(denied,403);
     const sso=shared||process.env.PW_SOGO_DELIVERY==='sso';
     if(sso){

@@ -6,6 +6,7 @@ import select
 import subprocess as sp
 import time
 
+import progress
 from android_device import device, stop
 from signed_android import APK_DIGESTS, LAUNCHER, PERMISSIONS, verify_apk
 from android_ui import deny_permission, node_bounds, tap_node
@@ -68,7 +69,7 @@ def sidebar_button(nodes):
 
 def onboard(d,member,approve=None,*,mark=lambda _:None):
     mark('welcome-launch');launch(d)
-    mark('welcome'); stage = previous = 'welcome'; started=time.monotonic(); end=started+130
+    mark('welcome'); stage = previous = 'welcome'; started=time.monotonic(); end=progress.horizon(130)
     nodes=[]; saw_tree=False; reopened=False
     while time.monotonic()<end:
         if stage!=previous: mark(stage);previous=stage
@@ -122,7 +123,8 @@ def onboard(d,member,approve=None,*,mark=lambda _:None):
                 if len(codes)==1:
                     mark('device-confirmation')
                     if time.monotonic()>=end:break
-                    approve(codes.pop());stage='registration';end=time.monotonic()+75
+                    progress.verified('phone','challenge')
+                    approve(codes.pop());stage='registration';end=progress.horizon(75)
             elif stage=='connect':
                 n=labelled(app,'Connect')
                 if n is not None:tap(d,n);stage='authorize'
@@ -144,7 +146,7 @@ def onboard(d,member,approve=None,*,mark=lambda _:None):
 def check_resident(d, title='House resident', *, mark=lambda _:None):
     # Keep the just-authorized WebView. The sidebar displays the resident too,
     # but only the actual profile contains both the name and Log out.
-    started=time.monotonic();end=started+55
+    started=time.monotonic();end=progress.horizon(55)
     linked=sidebar=selected=False
     issue='profile-no-tree';previous=None;candidate=None
     while time.monotonic()<end:
@@ -222,7 +224,7 @@ def trigger(d, dashboard_path='house-controls', dashboard_title='House controls'
             uncertain=lambda:None):
     # Choose the exact dashboard: the Web and phone fixtures deliberately
     # share their row labels. Never tap a switch on the default Overview.
-    start=time.monotonic(); end=start+60
+    start=time.monotonic(); end=progress.horizon(60)
     opened_sidebar=selected_dashboard=linked=False; previous=None
     def foreground():
         try:return [n for n in d.nodes() if n.get('package')==PKG]
@@ -261,7 +263,7 @@ def trigger(d, dashboard_path='house-controls', dashboard_title='House controls'
             mark(stage)
             if stage=='phone-resume':
                 d.shell('input','keyevent',3);launch(d)
-            end=time.monotonic()+30
+            end=progress.horizon(30)
             while time.monotonic()<end:
                 current=controls(foreground())
                 if current and all(s.get('checked')=='true' for s in current):break
@@ -278,34 +280,45 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
     sso=env.get('PW_HA_MODE')=='sso'
     separate=sso and env.get('PW_CASE_ROSTER')=='home-phone'
     proc=sp.Popen(['node',HERE/('paired-sso.cjs' if sso else 'paired.cjs')],env=env,stdin=sp.PIPE,stdout=sp.PIPE,text=True)
+    waiting=False
     def expect(line):
-        if not select.select([proc.stdout],[],[],150)[0] or proc.stdout.readline().strip()!=line:
+        if not select.select([proc.stdout],[],[],progress.bound(150))[0] or proc.stdout.readline().strip()!=line:
             raise RuntimeError('unexpected paired browser state')
     def approve(code):
         # This is the visible pairing challenge, not an OIDC/HA authorization code.
+        nonlocal waiting
+        waiting=False
         proc.stdin.write('pair '+code+'\n');proc.stdin.flush();expect('CONFIRMED device')
+        waiting=True
     def uncertain():
+        nonlocal waiting
         if not sso:return
+        waiting=False
         try:
-            out,_=proc.communicate('phone-uncertain\n',timeout=75)
+            out,_=proc.communicate('phone-uncertain\n',timeout=progress.bound(75))
             if proc.returncode==0 and out=='RECORDED transition\n':mark('phone-recorded')
         except (OSError,sp.TimeoutExpired):pass
     try:
         expect('READY resident')
+        waiting=sso
         member=None
         if not sso:
             f=Path(env['PW_SITE'])/'resident-login.json'; member=json.loads(f.read_text());f.unlink()
         mark('emulator-start')
         with device(env,scratch,apk,'homeassistant-sso' if sso else 'homeassistant',mark=mark) as d:
             onboard(d,member,approve if sso else None,mark=mark);del member
-            if sso: check_resident(d,'House phone resident' if separate else 'House resident',mark=mark)
+            if sso:
+                check_resident(d,'House phone resident' if separate else 'House resident',mark=mark)
+                progress.verified('phone','paired')
             mark('dashboard-navigation')
             if separate: trigger(d,'phone-controls','Phone house controls',mark=mark,uncertain=uncertain)
             else: trigger(d,mark=mark,uncertain=uncertain)
             d.review(PKG)
-            mark('browser-readback');out,_=proc.communicate('phone-toggled\n',timeout=75)
+            waiting=False
+            mark('browser-readback');out,_=proc.communicate('phone-toggled\n',timeout=progress.bound(75))
             if proc.returncode or json.loads(out).get('journey')!='homeassistant-companion-to-web-history':
                 raise RuntimeError('browser did not observe phone-triggered recorder transition')
+            progress.verified('phone','readback')
             if 'PW_CA_RETURN_PHONE' in env:
                 evidence=json.loads(out)
                 if (not separate or evidence.get('deviceS256') is not True or evidence.get('deviceConfirmed') is not True
@@ -316,4 +329,13 @@ def paired(env,scratch,apk,*,mark=lambda _:None):
                 with (Path(env['PW_SITE'])/'observed').open('xb') as receipt:
                     receipt.write(b'homeassistant.phone-trigger\n')
             else:print(out.strip(),flush=True)
-    finally: stop(proc)
+    finally:
+        try:
+            if waiting and proc.poll() is None:
+                # EOF while awaiting a challenge or switch is a refusal, not
+                # a submission. Let the browser close and seal before stop.
+                try:
+                    proc.stdin.close()
+                    proc.wait(timeout=progress.bound(15))
+                except (OSError,sp.TimeoutExpired):pass
+        finally:stop(proc)

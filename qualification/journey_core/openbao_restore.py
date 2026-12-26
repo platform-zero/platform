@@ -31,13 +31,14 @@ def require(ok):
 
 
 def api(path,token=None):
+    from provider_guard import bound
     address=subprocess.check_output(['podman','inspect','--type','container','--format',
         '{{(index .NetworkSettings.Networks "p0v3-vm-net-bao-private").IPAddress}}','p0v3-vm-bao'],
-        text=True,timeout=10).strip()
+        text=True,timeout=bound(10)).strip()
     require(ipaddress.IPv4Address(address) in ipaddress.IPv4Network('10.0.0.0/8'))
     ctx=ssl.create_default_context(cafile='/var/lib/p0/inputs/bao-ca.pem')
-    with socket.create_connection((address,8200),timeout=10) as sock:
-        client=http.client.HTTPSConnection('bao',8200,context=ctx,timeout=10)
+    with socket.create_connection((address,8200),timeout=bound(10)) as sock:
+        client=http.client.HTTPSConnection('bao',8200,context=ctx,timeout=bound(10))
         try:
             client.sock=ctx.wrap_socket(sock,server_hostname='bao')
             client.request('GET','/v1/'+path,headers={'X-Vault-Token':token} if token else {})
@@ -136,7 +137,8 @@ def run(phase,peer):
             peer.family==socket.AF_UNIX and peer.type==socket.SOCK_SEQPACKET and not peer.getsockname() and not peer.getpeername())
     pid,uid,_=struct.unpack('3i',peer.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
     require(pid!=os.getpid() and uid==0)
-    peer.settimeout(900)
+    from provider_guard import bound
+    peer.settimeout(bound(900))
     def owner(action,fields):
         out=json.dumps(dict(action=action,**fields)).encode()
         require(peer.send(out)==len(out))

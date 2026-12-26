@@ -1,5 +1,7 @@
 """Host-side disposable site recovery helpers for the native VM tests."""
-from contextlib import suppress
+from contextlib import ExitStack, suppress
+import select
+import time
 import fcntl
 import hashlib
 import json
@@ -111,14 +113,47 @@ def file_identity(path):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def cold_command(arguments, error, timeout):
+def wait_cold(proc,reader,advance,stall=600):
+    deadline=time.monotonic()+stall;step=high=0
+    while step<2:
+        remaining=deadline-time.monotonic()
+        if remaining<=0 or not select.select([reader],[],[],remaining)[0]:
+            raise TimeoutError('cold operation stalled')
+        proof=os.read(reader,1);now=time.monotonic()
+        if now>=deadline:raise TimeoutError('late cold proof')
+        if not proof:
+            require(proc.wait(timeout=deadline-now)!=0,'missing cold proof')
+            return proc.returncode
+        if proof==b'\x03':
+            # The child writes each frame atomically (smaller than PIPE_BUF).
+            data=os.read(reader,4);blocks=int.from_bytes(data,'big')
+            require(len(data)==4 and high<blocks,'invalid cold high-water mark')
+            high=blocks;deadline=now+stall;advance(((step+1)<<32)|blocks)
+            continue
+        require(proof==bytes([step+1]),'wrong cold transition')
+        high=0;step+=1;deadline=now+stall;advance(step)
+    status=proc.wait(timeout=max(0,deadline-time.monotonic()))
+    require(time.monotonic()<deadline and not os.read(reader,1),'unexpected cold proof')
+    return status
+
+
+def cold_command(arguments, error, timeout, advance=None):
     # The helper forks age. Do not leave it holding a disk or unnamed output
     # inode on timeout/interruption. All subprocess output stays discarded.
-    with subprocess.Popen([sys.executable, '-IB', str(COLD_TOOL), *map(str, arguments)],
+    with ExitStack() as stack:
+        knobs={}
+        if advance is not None:
+            reader,writer=os.pipe2(os.O_CLOEXEC|os.O_NONBLOCK)
+            stack.callback(os.close,reader)
+            sink=stack.enter_context(os.fdopen(writer,'wb'))
+            knobs=dict(pass_fds=(writer,),env=dict(os.environ,P0_COLD_PROOF_FD=str(writer)))
+        proc=stack.enter_context(subprocess.Popen([sys.executable, '-IB', str(COLD_TOOL), *map(str, arguments)],
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                          start_new_session=True) as proc:
+                          start_new_session=True,**knobs))
         try:
-            rc = proc.wait(timeout=timeout)
+            if advance is not None:
+                sink.close();rc=wait_cold(proc,reader,advance)
+            else:rc = proc.wait(timeout=timeout)
         except BaseException:
             with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -218,7 +253,7 @@ def provision_recovery(store, work, site):
         os.close(fd)
 
 
-def restore_site_archive(store, binding, archive, restored, timeout, *, expected_source, zstd_size=None, workplace=False):
+def restore_site_archive(store, binding, archive, restored, timeout, *, expected_source, zstd_size=None, workplace=False, advance=None):
     require(isinstance(expected_source, str) and re.fullmatch('[0-9a-f]{64}',expected_source),
             'need an independent stopped-source digest')
     site, recipient=binding['siteUuid'],binding['recipient']
@@ -237,10 +272,10 @@ def restore_site_archive(store, binding, archive, restored, timeout, *, expected
     if zstd_size is not None:
         require(type(zstd_size) is int and 0 < zstd_size < 2**63, 'invalid compressed restore length')
         args.extend(['--zstd-size',zstd_size])
-    cold_command(args, 'authenticated no-clobber cold restore failed',timeout)
+    cold_command(args, 'authenticated no-clobber cold restore failed',timeout,advance)
 
 
-def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None, compress=False, workplace=False):
+def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None, compress=False, workplace=False, advance=None):
     source_id = file_identity(source)
     if expected_cut is not None:
         expected_id, expected_sha = expected_cut
@@ -264,15 +299,21 @@ def cold_copy(work, source, timeout, *, expected_cut=None, recovery=None, compre
         backup.append('--workplace')
     if compress:
         backup.append('--zstd')
-    cold_command(backup, 'encrypted cold backup failed', timeout)
+    cold_command(backup, 'encrypted cold backup failed', timeout,advance)
+    if advance:advance(3)
     restore_site_archive(store,binding,archive,restored,timeout,expected_source=source_hash,
-                         zstd_size=size if compress else None,workplace=workplace)
+                         zstd_size=size if compress else None,workplace=workplace,
+                         advance=(lambda i:advance((3<<32)+i if i>=1<<32 else 3+i)) if advance else None)
+    if advance:advance(6)
     st = restored.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid() and
             stat.S_IMODE(st.st_mode) == 0o600 and not source.samefile(restored) and
-            st.st_size == source_id[2] and digest(restored) == source_hash and file_identity(source) == source_id,
+            st.st_size == source_id[2] and
+            (digest(restored,advance=lambda blocks:advance((7<<32)|blocks)) if advance else digest(restored)) == source_hash
+            and file_identity(source) == source_id,
             'restored disk is not an independent byte-exact copy')
     fsck(restored)
+    if advance:advance(7)
     return restored, source_id, source_hash
 
 

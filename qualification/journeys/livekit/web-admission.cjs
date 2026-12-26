@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // A call-setup diagnostic, not a media test. Do not log URLs with queries, tokens or SDP.
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright-core');
@@ -16,7 +18,7 @@ async function main() {
   assert(Number.isInteger(port) && port > 0 && port < 65536);
   const hosts = ['chat', 'matrix', 'matrix-rtc', 'matrix-auth', 'keycloak-auth', 'auth'];
   const rules = resolverRules(hosts.map(host),port);
-  const browser = await chromium.launch({executablePath: '/usr/bin/chromium', chromiumSandbox: true,
+  const browser = await chromium.launch({timeout:supervision.limit(30000),executablePath: '/usr/bin/chromium', chromiumSandbox: true,
     args: ['--no-proxy-server', '--disable-quic', '--use-fake-device-for-media-stream',
       '--use-fake-ui-for-media-stream', '--host-resolver-rules=' + rules.join(',')]});
   try {
@@ -37,7 +39,7 @@ async function main() {
     await alice.getByText('Element Call', {exact: true}).last().click();
     const widget = alice.frameLocator(`iframe[src*="/widgets/element-call/"]`);
     const [admission] = await Promise.all([
-      alice.waitForResponse(response => match(response, focus, '/livekit/jwt/sfu/get'), {timeout: 60000}),
+      alice.waitForResponse(response => match(response, focus, '/livekit/jwt/sfu/get'), {timeout:supervision.limit(60000)}),
       widget.getByRole('button', {name: 'Join call', exact: true}).click(),
     ]);
     const status = admission.status();

@@ -26,17 +26,19 @@ async function main(){
   };
   mark('launch');
   const driver=drivers[id](),home=process.env.PW_SITE;
-  const witness=async(...pages)=>{mark('logout');await finishRead(id,...pages);completed++;mark('close');};
+  const op=mode==='fresh'&&['prometheus.query-window','node-exporter.scrape-exporter'].includes(id)
+    ?require('./progress.cjs').journey(id):(_,fn)=>fn();
+  const witness=async(...pages)=>{mark('logout');await op(pass+'-logout',()=>finishRead(id,...pages));completed++;mark('close');};
   // Keep the original SearXNG reader handoff. Only the grant role is
   // normalized, never the login name or the mailbox used at enrollment.
   const run=signin=>id===identity?driver.gatewayRun(signin,witness):driver.run(id===corpus?(browser,role)=>{
     assert(['reader','outsider'].includes(role));
     return signin(browser,readEntry(id),role==='reader'?'owner':'outsider',role==='outsider');
-  }:signin,witness,mark);
+  }:signin,witness,mark,op.finish?{op,pass}:null);
   const observe=signin=>async(...args)=>{
     const owner=args[2]==='owner';
     mark(owner?'operator':'outsider');
-    const page=await signin(...args);
+    const page=await op(pass+(owner?'-operator':'-outsider'),()=>signin(...args));
     mark(owner?'read':'denial');
     return page;
   };
@@ -95,7 +97,7 @@ async function main(){
     return driver.gatewayRead(browser,grant.owner,{password,secret,singleLogin:true},false);
   }));
   mark('receipt');
-  assert.equal(completed,mode==='returning'?1:2);
+  assert.equal(completed,mode==='returning'?1:2);op.finish?.();
   if(mode==='development'){
     // Only the disposable handoff directory, after both logouts. Never
     // install this grant, re-open the mailbox, or continue after failure.

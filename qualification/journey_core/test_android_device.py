@@ -25,6 +25,25 @@ class PrivateBoot(unittest.TestCase):
             with self.assertRaises(RuntimeError):d.tap('Accept',package='owned')
             d.shell.assert_not_called()
 
+    def test_accessibility_transition_retries_only_exact_read_only_dump(self):
+        import android_ui as ui
+        d=ui.Device.__new__(ui.Device);d.adb=['adb']
+        def response(out=b'',err=b'',code=0):return Mock(stdout=out,stderr=err,returncode=code)
+        with patch.object(ui.progress,'supervised',return_value=True),patch.object(ui.progress,'diagnostic') as log, \
+                patch.object(ui.time,'sleep'),patch.object(ui.sp,'run') as run:
+            run.side_effect=[response(err=ui.TREE_TRANSITIONS[i%2],code=1) for i in range(7)]+[
+                response(b'dumped to'),response(b'<hierarchy><node enabled="true"/></hierarchy>')]
+            self.assertEqual(len(d.nodes()),1)
+            self.assertEqual([c.args[0][1:] for c in run.call_args_list[:-1]],[['shell',ui.TREE_DUMP]]*8)
+            log.assert_any_call(24,3);log.assert_any_call(24,4)
+            for err in (b'device offline',ui.TREE_TRANSITIONS[0]+b' private'):
+                run.reset_mock();run.side_effect=[response(err=err,code=1)]
+                with self.assertRaises(RuntimeError):d.nodes()
+                run.assert_called_once()
+            run.reset_mock();run.side_effect=[response(err=ui.TREE_TRANSITIONS[0],code=1)]
+            with self.assertRaisesRegex(RuntimeError,'device command refused'):d.shell('input','tap',10,20)
+            run.assert_called_once();self.assertNotIn('private',str(log.call_args_list))
+
     def test_aosp_target_before_trust_or_apk(self):
         self.assertEqual(device.IMAGE,'system-images/android-34/default/x86_64/')
         expected={'ro.build.version.sdk':'34','ro.product.cpu.abi':'x86_64','ro.kernel.qemu':'1',
@@ -194,6 +213,25 @@ class PrivateBoot(unittest.TestCase):
                     else:
                         device.trusted(d,Path('/test'),('edge','identity'))
                         d.shell.assert_called_with('am','force-stop','com.android.settings')
+
+    def test_emulator_clean_cut_delegates_without_replaying_stop(self):
+        for supervised in (True,False):
+            ns=Mock();ns.wait.return_value=0;ns.poll.return_value=0;d=Mock()
+            shutdown=device.EmulatorShutdown(ns)
+            with patch.object(device.progress,'supervised',return_value=supervised):shutdown.clean(d)
+            ns.wait.assert_called_once_with(timeout=None if supervised else 45)
+            shutdown.cleanup(d)
+            with self.assertRaises(RuntimeError):shutdown.clean(d)
+            d.cmd.assert_called_once_with('emu','kill',timeout=10)
+        for failure in ('lost','exit','timeout'):
+            ns=Mock(pid=123);ns.poll.return_value=None;d=Mock()
+            if failure=='lost':d.cmd.side_effect=RuntimeError()
+            ns.wait.side_effect=[device.sp.TimeoutExpired('launcher',45) if failure=='timeout' else 1,0]
+            shutdown=device.EmulatorShutdown(ns)
+            with self.assertRaises((RuntimeError,device.sp.TimeoutExpired)):shutdown.clean(d)
+            with patch.object(device.os,'killpg') as kill:
+                shutdown.cleanup(d);kill.assert_called_once_with(123,device.signal.SIGTERM)
+            d.cmd.assert_called_once_with('emu','kill',timeout=10)
 
     def test_marker_is_private_before_launcher_redirection(self):
         with tempfile.TemporaryDirectory() as name:

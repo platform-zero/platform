@@ -13,6 +13,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]/'journey_core'))
+import progress
 from android_device import device
 from disposable_vm import fixture
 from signed_android import verify_apk
@@ -69,7 +70,7 @@ def tap(d,n):
 
 
 def server_settings(d, client):
-    d.shell('am','start','-W','-n',PKG+'/.MainActivity'); end=time.monotonic()+160
+    d.shell('am','start','-W','-n',PKG+'/.MainActivity'); end=progress.horizon(160)
     prior=None
     while time.monotonic()<end:
         ns=d.nodes(); app=[n for n in ns if n.get('package')==PKG]
@@ -110,7 +111,7 @@ def inspect(d, client='stock'):
         # This build persists the new URL only after its own cross-origin HTTPS
         # resource fetch resolves (status < 500). Don't infer success from silence.
         d.tap('Save & Connect')
-        end = time.monotonic()+40
+        end = progress.horizon(40)
         while time.monotonic() < end:
             nodes = [n for n in d.nodes() if n.get('package') == PKG]
             if any(n.get('resource-id','').split('/')[-1] == 'email' for n in nodes): break
@@ -130,7 +131,7 @@ def inspect(d, client='stock'):
     d.shell('am','force-stop',PKG); d.cmd('logcat','-c'); d.shell('am','start','-W','-n',PKG+'/.MainActivity')
     pid=d.shell('pidof',PKG).decode().strip()
     if not re.fullmatch('[0-9]+',pid): raise RuntimeError('no stock app process')
-    deadline=time.monotonic()+45
+    deadline=progress.horizon(45)
     while time.monotonic()<deadline:
         events=d.cmd('logcat','-d','--pid='+pid).decode(errors='replace')
         if ('net_error -202' in events or 'ERR_CERT_AUTHORITY_INVALID' in events) and 'Trust anchor for certification path not found' in events:

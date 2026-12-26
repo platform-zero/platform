@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert = require('node:assert/strict');
 const {randomBytes} = require('node:crypto');
 const {launch, credential, issuerStep, origin, issuer} = require('../../journey_core/browser.cjs');
@@ -9,7 +11,7 @@ const native=process.env.PW_WIKI_MODE==='direct';
 async function signIn(browser,role,reuse=null){
   stage='member sign-in: '+role;
   const context=reuse || await browser.newContext({viewport:{width:1560,height:1000},serviceWorkers:'block'});
-  const page=await context.newPage(); page.setDefaultTimeout(15000);
+  const page=await context.newPage(); page.setDefaultTimeout(supervision.limit(15000));
   if(native){
     const id=credential(role,'native');await page.goto(wiki+'/login');
     await page.locator('input[type=email],input[autocomplete=username],input[type=text]').filter({visible:true}).first().fill(id.user);
@@ -24,7 +26,7 @@ async function signIn(browser,role,reuse=null){
     if(r.method()==='POST'&&u.pathname.includes('/login-actions/')&&new URLSearchParams(r.postData()||'').has('password'))posts++;});
   page.on('response',r=>{const u=new URL(r.url()); if(u.origin===wiki && u.pathname==='/login/keycloak/callback' && r.request().isNavigationRequest()) callback=r.status();});
   await page.goto(wiki+'/login/keycloak');
-  for(let i=0;i<120;i++){
+  for(let i=0;i<supervision.polls(120);i++){
     const origin=new URL(page.url()).origin;
     if(origin===issuer) await issuerStep(page,role,id,enrollment,wiki);
     else if(origin===wiki && callback!==undefined){
@@ -42,7 +44,7 @@ async function fillEditor(page,text){
   await page.locator('.ck-editor__editable[contenteditable=true]').fill(text);
   // CKEditor's change:data handler debounces the model used by Save. Observe
   // readiness without writing the model or sending a replacement mutation.
-  await page.waitForFunction(t=>window.WIKI?.$store?.state.editor.content?.includes(t),text,{timeout:6000});
+  await page.waitForFunction(t=>window.WIKI?.$store?.state.editor.content?.includes(t),text,{timeout:supervision.limit(6000)});
 }
 async function livePage(page,slug,text){
   await page.waitForURL(u=>u.origin===wiki && [`/en/${slug}`,`/${slug}`].includes(u.pathname));
@@ -104,7 +106,7 @@ async function run(){
       stage='issuer logout';const control=await c.newPage();await control.goto(issuer+'/realms/p0v3/protocol/openid-connect/logout?client_id=wikijs');
       const confirm=control.locator('#kc-logout').or(control.getByRole('button',{name:/log\s*out|sign\s*out/i})).first();
       if((await c.cookies(account)).some(k=>k.name==='KEYCLOAK_SESSION'))await confirm.click();
-      for(let i=0;i<30&&(await c.cookies(account)).some(k=>k.name==='KEYCLOAK_SESSION');i++)await control.waitForTimeout(250);
+      for(let i=0;i<supervision.polls(30)&&(await c.cookies(account)).some(k=>k.name==='KEYCLOAK_SESSION');i++)await control.waitForTimeout(250);
       assert(!(await c.cookies(account)).some(k=>k.name==='KEYCLOAK_SESSION'));
       stage='after issuer logout';await read();await warm.page.goto(wiki+'/logout');assert(!(await c.cookies(wiki)).some(k=>k.name==='jwt'));
       const challenge=await c.newPage();await challenge.goto(wiki+'/login/keycloak');await challenge.locator('#password').waitFor();assert.equal(new URL(challenge.url()).origin,issuer);

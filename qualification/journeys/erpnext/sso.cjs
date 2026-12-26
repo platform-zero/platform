@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {credential,origin,issuer,gateway:gate}=require('../../journey_core/browser.cjs');
 const {login,returningLogin}=require('../../journey_core/gateway.cjs');
@@ -19,7 +21,7 @@ async function enter(page,role){
  const params=new URL(authorization.url()).searchParams;
  assert.equal(params.get('code_challenge_method'),'S256');assert(params.has('code_challenge')&&params.has('state')&&params.has('nonce'));assert.equal(params.get('redirect_uri'),desk+callback);
  if(![302,303].includes(reply.status()))throw Error('Desk callback refused: '+reply.status());
- await page.waitForFunction(user=>window.frappe?.session?.user===user,localUser(role),{timeout:35000});
+ await page.waitForFunction(user=>window.frappe?.session?.user===user,localUser(role),{timeout:supervision.limit(35000)});
  return page.evaluate(async()=>{const r=await fetch('/api/method/frappe.auth.get_logged_user',{cache:'no-store'});return r.ok?(await r.json()).message:null;});
 }
 async function actor(b,role,grant=null,state={}){
@@ -31,7 +33,7 @@ async function actor(b,role,grant=null,state={}){
  const returning=grant?{password:state.password,secret:state.secret,lastCode:state.lastCode,singleLogin:true}:state;
  account=await accountPage(c,id,returning,false,separate?{role,email:ownerName}:undefined);
  if(grant)assert(returning.submitted&&returning.otpSubmitted&&account.subject===id.subject);assert(!(await c.cookies(desk)).some(v=>['sid','_p0v3_edge'].includes(v.name)));
- const p=await c.newPage();p.setDefaultTimeout(25000);let passwords=0;const watch=r=>{if(new URL(r.url()).origin===issuer&&r.method()==='POST'&&new URLSearchParams(r.postData()||'').has('password'))passwords++;};p.on('request',watch);
+ const p=await c.newPage();p.setDefaultTimeout(supervision.limit(25000));let passwords=0;const watch=r=>{if(new URL(r.url()).origin===issuer&&r.method()==='POST'&&new URLSearchParams(r.postData()||'').has('password'))passwords++;};p.on('request',watch);
  const [edge]=await Promise.all([p.waitForResponse(r=>{const u=new URL(r.url());return u.origin===gate&&u.pathname==='/oauth2/callback';}),p.goto(desk+'/login')]);assert([302,303].includes(edge.status()));assert.equal(await enter(p,role),localUser(role));p.off('request',watch);assert.equal(passwords,0);
  return p;
 }

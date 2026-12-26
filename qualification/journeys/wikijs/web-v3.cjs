@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {launch,credential,issuerStep,returningStep,origin,issuer}=require('../../journey_core/browser.cjs');
@@ -22,7 +24,7 @@ async function signIn(browser,role,reuse){
  mark(role);step='stock login '+role;
  const context=reuse||await browser.newContext({viewport:{width:1560,height:1000},serviceWorkers:'block'});
  if(!reuse)await context.route('**/*',r=>[wiki,...(direct?[]:[issuer])].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
- const page=await context.newPage();page.setDefaultTimeout(18000);
+ const page=await context.newPage();page.setDefaultTimeout(supervision.limit(18000));
  let seen=0,pkce=false,posts=0,registrationRefused=false;
  if(!direct){
   page.on('request',r=>{const u=new URL(r.url()), q=u.searchParams;
@@ -51,7 +53,7 @@ async function signIn(browser,role,reuse){
   await page.getByRole('link',{name:'Member sign-in',exact:true}).click();
   if(grant)assert.equal(Boolean(reuse),Object.hasOwn(state,role));
   const enrolled=state[role]??(state[role]=grant?{...id,singleLogin:true}:{});
-  for(let i=0;i<120;i++){
+  for(let i=0;i<supervision.polls(120);i++){
    const u=new URL(page.url());
    if(u.origin===issuer){
     if(!grant)await issuerStep(page,role,id,enrolled,wiki);
@@ -172,8 +174,9 @@ async function main(g=null){
  try{
   const a=await signIn(browser,'member-a');
   const home=grant?null:await publish(a.page,'home','Handbook home','Find a handbook page using search.');
-  mark('publish');const saved=await publish(a.page,slug,title,original);
-  const b=await signIn(browser,'member-b');assert.notEqual(a.user.id,b.user.id);
+  const op=supervision.journey('wikijs.publish-revision');
+  mark('publish');const saved=await op('publish',()=>publish(a.page,slug,title,original));
+  const b=await op('editor',()=>signIn(browser,'member-b'));assert.notEqual(a.user.id,b.user.id);
   mark('search');step='independent native search';if(home)await b.page.goto(home.href);await b.page.goto(`${wiki}/_search?q=${encodeURIComponent(title)}`);
   const hit=b.page.locator('.layout-search-results').getByText(title,{exact:true});await hit.click();
   await content(b.page,original).waitFor();
@@ -181,13 +184,13 @@ async function main(g=null){
   const revision={href:published.href,slug,text:revised};
   mark('edit');step='open native revision editor';
   await b.page.goto(wiki+'/_edit'+published.pathname);
-  step='submit native revision';await save(b.page,revised);
+  step='submit native revision';await op('edit',()=>save(b.page,revised));
   step='observe revised page';await content(b.page,revised).waitFor();
-  step='independent readback';await readRevision(a.page,revision);
+  step='independent readback';await op('readback',()=>readRevision(a.page,revision));
   await require('../../journey_core/review.cjs')(a.page,wiki);
   mark('authors');step='native revision authors';await verifyAuthors(a.page,['handbookalice','handbookbob']);
   const other=await signIn(browser,'nonmember');
-  mark('denial');step='outsider private resource refusal';const refusal=await denied(other.page,published.href,revised,saved.site,slug);
+  mark('denial');step='outsider private resource refusal';const refusal=await op('denied',()=>denied(other.page,published.href,revised,saved.site,slug));op.finish();
   step='outsider search refusal';
   const search=other.page.waitForResponse(r=>{
    const u=new URL(r.url());return r.request().method()==='GET'&&u.origin===wiki&&
@@ -208,7 +211,7 @@ async function main(g=null){
    assert(await issuerSession());
    await issuerPage.goto(issuer+'/realms/p0v3/protocol/openid-connect/logout?client_id=wikijs');
    if(await issuerSession())await issuerPage.locator('#kc-logout').click();
-   for(let i=0;i<40&&await issuerSession();i++)await issuerPage.waitForTimeout(250);
+   for(let i=0;i<supervision.polls(40)&&await issuerSession();i++)await issuerPage.waitForTimeout(250);
    assert(!await issuerSession());
    await warm.page.reload();await content(warm.page,revised).waitFor();await signOut(warm,saved.site);
    await warm.page.goto(wiki+'/login');await warm.page.getByRole('link',{name:'Member sign-in',exact:true}).click();

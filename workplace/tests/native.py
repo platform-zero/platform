@@ -118,12 +118,16 @@ def lane_driver(app,env,access,binding,timeout):
         proc=subprocess.Popen(['node',HERE/(app+'.cjs')],pass_fds=(fd,),stdin=subprocess.DEVNULL,
                               env=dict(env,P0_NATIVE_LANE_FD=str(fd)))
         child.close()
-        deadline=time.monotonic()+timeout
+        # The restricted CA caller may delegate wall time to its independent
+        # inactivity supervisor. Standalone native probes keep their bound.
+        deadline=None if timeout is None else time.monotonic()+timeout
+        def remaining():
+            return None if deadline is None else max(.1,deadline-time.monotonic())
         count=0
         try:
             with host.makefile('rb') as stream:
                 while True:
-                    host.settimeout(max(.1,deadline-time.monotonic()))
+                    host.settimeout(remaining())
                     line=stream.readline(60001)
                     if not line: break
                     if not line.endswith(b'\n') or count>=24: raise ValueError('invalid lane request')
@@ -155,7 +159,7 @@ def lane_driver(app,env,access,binding,timeout):
                         print('No CLI output:',app,int(reply['exit']),flush=True)
                     count+=1
                     host.sendall(json.dumps(reply).encode()+b'\n')
-            code=proc.wait(timeout=max(.1,deadline-time.monotonic()))
+            code=proc.wait(timeout=remaining())
             if code or [] not in options:
                 failure=ClientExit('missing lane evidence')
                 if app=='wikijs' and 40<=code<=51:

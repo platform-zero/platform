@@ -1,4 +1,5 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
 // Drive only the visible IdP/MAS forms in the stock app's own Android Chrome Custom Tab.
 // Element X retains its OAuth session, redirect and device keys; no tokens are read or copied.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
@@ -49,7 +50,7 @@ function consent(p,{timeout=3000,deadline=Infinity,mark=()=>{}}={}){
 async function run(mark){
   const direct=process.argv.includes('--direct');
   const p=await attach(Number(process.argv[2]),[direct?mas:issuer],mark);
-  const end=performance.now()+(direct?115000:90000);
+  const end=supervision.until(performance.now(),direct?115000:90000);
   const approval=consent(p,{deadline:end,mark});
   if(direct){
     const id=credential('member-b','native');assert.equal(id.user,'chatbob');

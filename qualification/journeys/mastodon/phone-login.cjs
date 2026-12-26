@@ -1,4 +1,6 @@
 'use strict';
+const supervision=require('../../journey_core/progress.cjs');
+
 // Use only the installed app's own Custom Tab and supported consent. Nothing
 // from its OAuth redirect or token store is passed to the Web witnessing client.
 const assert=require('node:assert/strict');
@@ -27,7 +29,7 @@ async function run(mark){
    const loc=r.headers().location;if(loc){const u=new URL(loc,app);if(u.protocol==='org.joinmastodon.android-auth:'&&u.hostname==='callback'&&u.searchParams.has('code'))clientGrant=true;}
    if(consent)console.log('Mastodon stock consent reply',JSON.stringify({status:r.status(),clientGrant}));
  });
- for(let end=Date.now()+155000;Date.now()<end&&!p.isClosed()&&!clientGrant&&!handoff;){
+ for(let end=supervision.until(Date.now(),155000);Date.now()<end&&!p.isClosed()&&!clientGrant&&!handoff;){
    const u=new URL(p.url());
    if(u.origin===issuer){assert(sso);await issuerForm(p,state,mark);}
    else if(u.origin===app){
