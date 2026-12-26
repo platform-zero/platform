@@ -36,6 +36,22 @@ def require(ok, stage):
         raise TransportError(stage)
 
 
+def _block_device(directory):
+    device = directory.stat().st_dev
+    block = Path('/sys/dev/block', f'{os.major(device)}:{os.minor(device)}').resolve(strict=True)
+    return block.parent if (block/'partition').exists() else block
+
+
+def require_ssd(directory, *, separate_from=None):
+    """Opt-in RWFS development placement. Never fall back to shared scratch."""
+    require(directory.resolve(strict=True) == directory and directory.is_dir() and
+            os.access(directory, os.W_OK | os.X_OK), 'need canonical writable SSD scratch')
+    block = _block_device(directory)
+    require((block/'queue/rotational').read_text().strip() == '0', 'need nonrotational scratch')
+    if separate_from is not None:
+        require(_block_device(separate_from) != block, 'need independent scratch devices')
+
+
 def quiet(argv, stage, *, capture=False, timeout=60, env=None):
     result = subprocess.run(list(map(str, argv)), stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE if capture else subprocess.DEVNULL,

@@ -7,6 +7,7 @@ Type=oneshot
 RemainAfterExit=yes
 ImportCredential=p0-commission-v1
 ExecStart=/usr/libexec/p0/prepare-site
-TimeoutStartSec=30min
+# First import writes the complete OCI store to a blank site.
+TimeoutStartSec=60min
 StandardError=journal+console
 UMask=0077

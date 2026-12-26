@@ -2,8 +2,11 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const C=require('./client.cjs'),K=require('./device-key.cjs');
 async function prepare(){const b=await C.launch(C.chat),role='member-b',direct=process.argv.includes('--direct');try{
- const p=await C.login(b,role,{direct});assert.equal(await p.evaluate(async()=>(await window.mxMatrixClientPeg.get().whoami()).user_id),C.mxid(role));
- const key=await K.create(p);fs.writeFileSync(path.join(process.env.PW_SITE,'phone-device-key'),key,{mode:0o600,flag:'wx'});
+ const mark=require('../../full_stack/client-stage.cjs').clientMarker(process.env.PW_CASE_ROSTER==='call-phone'?'livekit':'element');
+ const progress=stage=>{if(['issuer','mas','consent','home'].includes(stage))mark('enroll-'+stage);};
+ const p=await C.login(b,role,{direct,progress});mark('enroll-subject');
+ assert.equal(await p.evaluate(async()=>(await window.mxMatrixClientPeg.get().whoami()).user_id),C.mxid(role));
+ mark('enroll-device-key');const key=await K.create(p);fs.writeFileSync(path.join(process.env.PW_SITE,'phone-device-key'),key,{mode:0o600,flag:'wx'});
  if(!direct){const state=JSON.parse(fs.readFileSync(C.statePath(role),'utf8'));
    fs.writeFileSync(path.join(process.env.PW_SITE,'phone-issuer'),JSON.stringify({user:C.users[role],password:state.password,secret:state.secret,last:state.lastCode}),{mode:0o600,flag:'wx'});}
 }finally{await b.close();}}

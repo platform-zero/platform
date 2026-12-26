@@ -43,6 +43,9 @@ def sha256(path):
 # Fixed acceptance policy, not a CLI override. Keep the existing pair entry
 # points so there is no alternate, shorter qualification path.
 QUALIFICATION_SITES = 10
+# Resource contract is part of the reviewed Services plan, never a CLI override.
+SERVICES_CPUS = 10
+COMMISSION_SECONDS = 8100
 
 
 def services_events(*, missing_phones=False):
@@ -79,7 +82,8 @@ def pair_binding(cases, public_domain, pin, android_pin=None):
     if not public_domain:
         if not isinstance(android_pin,str) or not re.fullmatch('[a-f0-9]{64}',android_pin):
             raise ValueError('private series requires pinned Android media')
-        fields = dict(executor='services', androidSha256=android_pin)
+        fields = dict(executor='services', androidSha256=android_pin, vcpus=SERVICES_CPUS,
+                      commissioningSeconds=COMMISSION_SECONDS, siteStorage='nonrotational')
         inputs.append(fields)
     elif android_pin is not None:
         raise ValueError('unexpected Services media for domain transport')

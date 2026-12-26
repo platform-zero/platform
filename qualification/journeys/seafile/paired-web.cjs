@@ -53,7 +53,7 @@ async function main(){
     }
     const grant=await grantReader(writer,name,urls[name],step=>mark('share-'+steps.get(step)));
     await btn(writer,'Close').click();
-    grants[name]=()=>revokeReader(writer,name,urls[name],grant);
+    grants[name]=()=>revokeReader(writer,name,urls[name],grant,mark);
   }
   const remaining=['prepare','outsider','revoke','verify'];
   try{for await(const line of readline.createInterface({input:process.stdin})){

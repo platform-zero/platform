@@ -58,6 +58,8 @@ class Matrix(unittest.TestCase):
                 em.pair_results(doc | dict(sites=[sites[0] | dict(events=wrong),*sites[1:]]),self.image)
         for delta in (dict(sites=sites[:2]), dict(sites=sites[:9]), dict(schema=2), dict(requiredSites=2),
                       dict(schema=3), dict(executor='host'), dict(androidSha256='d'*64),
+                      dict(vcpus=6), dict(vcpus=10.0), dict(commissioningSeconds=8100.0),
+                      dict(commissioningSeconds=1900), dict(siteStorage='rotational'),
                       dict(pairPlanSha256='a'*64), dict(runnerSha256='b'*64),
                       dict(sites=sites[:-1]+[dict(sites[-1],siteId=sites[0]['siteId'])])):
             with self.assertRaises(ValueError):

@@ -17,6 +17,19 @@ trap 'printf "P0-SIBLING failed line-%s\n" "$LINENO" >&3' ERR
 [[ $(blockdev --getro /dev/vdc) == 1 && $(blockdev --getsize64 /dev/vdc) -le 32768 ]]
 [[ $(sha256sum </dev/vdc) == "$2  -" ]]
 mountpoint -q /var/lib/p0
+if [[ $3 == matrix-restore || $3 == returning-matrix-restore ]]; then
+    [[ $(systemctl show -P LoadState p0-ca.timer) == loaded ]]
+    [[ $(systemctl show -P LoadState p0-ca.service) == loaded ]]
+    [[ $(systemctl show -P ActiveState p0-ca.timer) == inactive ]]
+    [[ $(systemctl show -P ActiveState p0-ca.service) == inactive ]]
+    jobs=$(systemctl list-jobs --no-legend --no-pager p0-ca.timer p0-ca.service)
+    [[ -z $jobs && ! -e /run/p0-ca.json && ! -L /run/p0-ca.json ]]
+    if [[ $# != 3 ]]; then
+        [[ $# == 6 && $3 == returning-matrix-restore && $4 =~ ^[a-f0-9]{64}$ ]]
+        [[ $(</opt/ca/runner.sha256) == "$5" && $(sha256sum </usr/share/p0/assurance.json) == "$6  -" ]]
+        echo "P0_COORD start $4 sibling" >&3
+    fi
+fi
 if [[ $native == yes || $installed == yes ]]; then
     [[ -s $CREDENTIALS_DIRECTORY/p0-ca-sibling ]]
 else

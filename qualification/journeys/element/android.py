@@ -187,6 +187,29 @@ def reply_checkpoint(d,inv,*,mark=lambda _:None):
     d.review(PKG)
 
 
+def focus_empty_field(d, deadline, *, recovery=False):
+    """Only type into the current, focused native editor, never the old activity."""
+    tapped=False
+    while time.monotonic()<deadline:
+        try:nodes=d.nodes()
+        except RuntimeError as exc:
+            if str(exc)!='Android accessibility tree unavailable':raise
+            continue
+        fields=[n for n in nodes if n.get('package')==PKG and n.get('class')=='android.widget.EditText']
+        if len(fields)>1:raise RuntimeError('ambiguous Element editor')
+        if fields and fields[0].get('enabled')=='true':
+            field=fields[0]
+            if field.get('text')!='' or (recovery and 'Enter your recovery key' not in labels(nodes,PKG)):
+                raise RuntimeError('unexpected Element input state')
+            node_bounds(field)
+            if time.monotonic()>=deadline:break
+            if field.get('focused')=='true':return
+            if not tapped:
+                edit_field(d,nodes);tapped=True
+        time.sleep(.2)
+    raise RuntimeError('Element editor did not receive focus')
+
+
 def edit_field(d,nodes=None):
     if nodes is None:nodes=d.nodes()
     fields=[n for n in nodes if n.get('package')==PKG and n.get('class')=='android.widget.EditText']
@@ -203,7 +226,11 @@ def submit_server(d):
     deadline=time.monotonic()+16
     previous=None
     while time.monotonic()<deadline:
-        nodes=d.nodes()
+        try:nodes=d.nodes()
+        except RuntimeError as exc:
+            if str(exc)!='Android accessibility tree unavailable':raise
+            previous=None
+            continue
         fields=[n for n in nodes if n.get('package')==PKG and n.get('class')=='android.widget.EditText']
         if len(fields)!=1 or fields[0].get('text')!=HOST:raise RuntimeError('unexpected Element homeserver')
         node_bounds(fields[0])
@@ -220,7 +247,7 @@ def home(d,env,direct=False,device_key=None,*,mark=lambda _:None):
     mark('homeserver-entry')
     d.shell('am','start','-n',PKG+'/.MainActivity')
     d.tap('Sign in manually',package=PKG);d.tap('Clear',package=PKG)
-    edit_field(d);d.type(HOST);submit_server(d)
+    focus_empty_field(d,time.monotonic()+16);d.type(HOST);submit_server(d)
     mark('secure-custom-tab')
     try:
         # This only locates the Custom Tab. The driver requires Chromium's
@@ -247,6 +274,7 @@ def home(d,env,direct=False,device_key=None,*,mark=lambda _:None):
             except RuntimeError as err:
                 if str(err)!='Android accessibility tree unavailable':raise
                 view='return-no-tree';mark(view);continue
+            if time.monotonic()>=end:break
             texts=labels(nodes,PKG)
             current=return_view(nodes)
             if current!=view:
@@ -260,7 +288,8 @@ def home(d,env,direct=False,device_key=None,*,mark=lambda _:None):
             if not entered and device_key and 'Confirm your digital identity' in texts and 'Use recovery key' in texts:
                 mark('device-recovery')
                 d.tap('Use recovery key',package=PKG,nodes=nodes);d.find('Enter your recovery key',package=PKG)
-                edit_field(d);d.type(device_key.replace(' ',''));entered=True
+                focus_empty_field(d,min(end,time.monotonic()+16),recovery=True)
+                d.type(device_key.replace(' ',''));entered=True
                 hide_keyboard(d);d.tap('Continue',package=PKG)
             elif entered and 'Done' in texts: dismiss_once('recovery','Done')
             elif 'Not now' in texts:

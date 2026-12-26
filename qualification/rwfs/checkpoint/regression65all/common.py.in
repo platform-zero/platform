@@ -27,7 +27,7 @@ def dump(path,value):
 def binding():
  assert runner_digest()==runner.read_text().strip() and digest(policy)=='1984777c280b75665f8063d5d7f7675de87ef3450b25105e07d0087f55d4593c'
  assert assurance.projection(pool/'@MEDIA_SUBDIR@/build104/full/bundle')==json.loads(new.read_bytes())
- return dict(clientCPUs=10,coldFixture=digest(G/'cold-fixture.py'),recoverySource='lab-ssd',runner=runner_digest(),android=android,plan=digest(new),policy=digest(policy),lanes=lanes,source=prior,update=digest(deploy.U/'commands'),common=digest(G/'common.py'),deployment=digest(G/'deploy.py'))
+ return dict(clientCPUs=10,recoveryCPUs=10,workplaceVolume='stack-ssd',coldFixture=digest(G/'cold-fixture.py'),recoverySource='lab-ssd',runner=runner_digest(),android=android,plan=digest(new),policy=digest(policy),lanes=lanes,source=prior,update=digest(deploy.U/'commands'),common=digest(G/'common.py'),deployment=digest(G/'deploy.py'))
 
 def client_volume():
  p=P('@SITE_SSD@');dev=p.stat().st_dev

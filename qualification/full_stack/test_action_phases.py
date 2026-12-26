@@ -139,6 +139,26 @@ class ActionPhases(unittest.TestCase):
                             self.attempt(child=CalledProcessError(code,['private']),case=case)
                         self.assertEqual(caught.exception.args,('client-exit',step) if step else ('client-exit',))
 
+    def test_phone_browser_substage_only_refines_the_current_action(self):
+        from actions import exit_step
+        from bound_client import failure_label
+        from failure_steps import step_exit
+        with tempfile.TemporaryDirectory() as directory:
+            env={'PW_SITE':directory}
+            for app,parent,label in [('element','issuer-enrollment','enroll-consent'),
+                                     ('livekit','issuer-enrollment','enroll-mas'),
+                                     ('mastodon','issuer-enrollment','enroll-callback'),
+                                     ('homeassistant','device-confirmation','device-issuer'),
+                                     ('seafile','revoke-grant','withdraw-receipt')]:
+                case=(app,'stock-android')
+                marker=Path(directory)/'client-phase'
+                marker.write_text(label+'\n')
+                self.assertEqual(failure_label(env,case,parent),label)
+                self.assertEqual(exit_step(env,case,step_exit(case,label)),label)
+                self.assertEqual(failure_label(env,case,'emulator-start'),'emulator-start')
+                marker.write_text(label+'\nextra\n')
+                self.assertEqual(failure_label(env,case,parent),parent)
+
     def test_android_boot_diagnostics_are_fixed_and_phone_only(self):
         from actions import exit_step
         import failure_steps as steps

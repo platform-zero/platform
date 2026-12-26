@@ -155,6 +155,13 @@ def phone_stages(app):
         yield 'revoked-request'
         yield from ('files-paired','share-withdraw-upload','files-authority','files-counts','files-binding','files-age',
                     'files-logout','files-body','files-unauthorized','files-denied','files-route','files-server','files-status')
+    # Keep new milestones at the end so existing exit assignments stay fixed.
+    if app=='homeassistant':
+        yield from ('address-focus','address-confirm','device-code','device-issuer','device-callback','device-submit')
+    if app in ('element','livekit'):
+        yield from ('enroll-issuer','enroll-mas','enroll-consent','enroll-home','enroll-subject','enroll-device-key')
+    if app=='mastodon':yield from ('enroll-start','enroll-issuer','enroll-callback','enroll-subject')
+    if app=='seafile':yield from ('withdraw-before','withdraw-row','withdraw-submit','withdraw-receipt','withdraw-readback')
 
 
 def codec(case,labels):

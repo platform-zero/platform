@@ -22,16 +22,26 @@ async function persistedShares(writer,library,matches){
 
 const revokeReader=(...args)=>withdraw(soleReadOnlyShare,...args);
 const revokeEditor=(...args)=>withdraw(soleEditorShare,...args);
-async function withdraw(check,writer,library,libraryUrl,grant){
+async function withdraw(check,writer,library,libraryUrl,grant,mark=()=>{}){
   // A disappearing row alone does not prove the server committed withdrawal.
   const matches=rootShares(files,libraryUrl);
+  mark('withdraw-before');
   const before=await persistedShares(writer,library,matches);
-  check(before,fileAddress('reader'));
+  const nickname=check(before,fileAddress('reader'));
+  // The GET can complete before Seahub renders its replacement document.
+  // Wait for this exact row, not a generic Delete icon from another panel.
+  mark('withdraw-row');
+  await text(grant,nickname).waitFor();
+  await text(grant,check===soleReadOnlyShare?'Read-Only':'Read-Write').waitFor();
   const recipient=before[0].user_info.name;
+  mark('withdraw-submit');
   const [withdrawn]=await Promise.all([
     writer.waitForResponse(r=>r.request().method()==='DELETE'&&matches(r,recipient)),removeLibraryShare(grant),
   ]);
+  mark('withdraw-receipt');
   assert(withdrawn.ok(),'native withdrawal refused');
+  assert.equal(await withdrawn.finished(),null);
+  mark('withdraw-readback');
   assert.deepEqual(await persistedShares(writer,library,matches),[],'native grant still present');
 }
 

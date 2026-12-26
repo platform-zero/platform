@@ -8,7 +8,7 @@ import time
 
 from android_device import device, stop
 from signed_android import APK_DIGESTS, LAUNCHER, PERMISSIONS, verify_apk
-from android_ui import deny_permission, tap_node
+from android_ui import deny_permission, node_bounds, tap_node
 
 HERE = Path(__file__).resolve().parent
 PKG = 'io.homeassistant.companion.android.minimal'
@@ -76,6 +76,7 @@ def onboard(d,member,approve=None,*,mark=lambda _:None):
         except RuntimeError as err:
             if str(err)!='Android accessibility tree unavailable': raise
             continue  # Wait for a fresh tree through stock activity transitions.
+        if time.monotonic()>=end:break
         saw_tree=True
         app=[n for n in nodes if n.get('package')==PKG]
         editors=[n for n in app if n.get('class')=='android.widget.EditText' and n.get('enabled')=='true']
@@ -89,8 +90,22 @@ def onboard(d,member,approve=None,*,mark=lambda _:None):
         elif stage=='discovery':
             n=labelled(app,'Enter address manually')
             if n is not None: tap(d,n);stage='address'
-        elif stage=='address' and len(editors)==1:
-            tap(d,editors[0]);d.type(SSO_URL if approve else URL);d.shell('input','keyevent',66);stage='connect'
+        elif stage in ('address','address-focus','address-confirm'):
+            if not editors:continue
+            if len(editors)!=1 or editors[0].get('password')=='true':
+                raise RuntimeError('unexpected Companion address editor')
+            field=editors[0];node_bounds(field)
+            if stage=='address':
+                address_id=field.get('resource-id')
+                tap(d,field);stage='address-focus'
+            elif field.get('resource-id')!=address_id:
+                raise RuntimeError('changed Companion address editor')
+            elif field.get('focused')=='true':
+                address=SSO_URL if approve else URL
+                if stage=='address-focus':
+                    d.type(address);stage='address-confirm'
+                elif field.get('text')==address:
+                    d.shell('input','keyevent',66);stage='connect'
         elif stage in ('connect','authorize'):
             if len(editors)>=2 and any(n.get('password')=='true' for n in editors):
                 if approve: raise RuntimeError('unexpected Companion password fallback')
@@ -103,8 +118,11 @@ def onboard(d,member,approve=None,*,mark=lambda _:None):
                 d.type(member['password']);d.shell('input','keyevent',66);stage='registration'
             elif approve and any(SSO_URL+'/auth/oidc/device' in labels(n) for n in app):
                 codes={s for n in app for s in labels(n) if re.fullmatch(r'\d{6}',s)}
+                if len(codes)>1:raise RuntimeError('ambiguous Companion device challenge')
                 if len(codes)==1:
-                    mark('device-confirmation');approve(codes.pop());stage='registration';end=time.monotonic()+75
+                    mark('device-confirmation')
+                    if time.monotonic()>=end:break
+                    approve(codes.pop());stage='registration';end=time.monotonic()+75
             elif stage=='connect':
                 n=labelled(app,'Connect')
                 if n is not None:tap(d,n);stage='authorize'

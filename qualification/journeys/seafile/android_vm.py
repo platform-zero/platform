@@ -133,7 +133,9 @@ def stable_next(d, expected):
             previous=None
             continue
         def controls(name):
-            return [n for n in nodes if n.get('package')==PKG and n.get('resource-id','').endswith('/'+name)]
+            hits=[n for n in nodes if n.get('package')==PKG and n.get('resource-id','').endswith('/'+name)]
+            if any(n['resource-id']!=PKG+':id/'+name for n in hits):raise RuntimeError('foreign SeaDroid form')
+            return hits
         fields,buttons=controls('server_edit_text'),controls('next_btn')
         if len(fields)>1 or len(buttons)>1:raise RuntimeError('ambiguous SeaDroid form')
         if fields and fields[0].get('text')!=expected:raise RuntimeError('SeaDroid address changed')
@@ -142,6 +144,7 @@ def stable_next(d, expected):
             try:bounds=node_bounds(buttons[0])
             except RuntimeError:pass  # In transition: observe again without acting.
         if bounds and previous==bounds:
+            if time.monotonic()>=end:break
             x,y,r,b=bounds
             return (x+r)//2,(y+b)//2
         previous=bounds
@@ -152,16 +155,20 @@ def stable_next(d, expected):
 def account_form(d, *, mark=lambda _:None):
     # Changing users destroys both activities. Wait for fresh, enabled stock
     # controls, not a stale tree from the task that Android is closing.
-    def control(key, *, tap=False, expected=None):
+    def control(key, *, tap=False, expected=None, focused=False):
         end=time.monotonic()+35
         while time.monotonic()<end:
             try: nodes=d.nodes()
             except RuntimeError as err:
                 if str(err)!='Android accessibility tree unavailable':raise
                 continue
+            if time.monotonic()>=end:break
             hits=matches(nodes,PKG,key)
             if len(hits)>1:raise RuntimeError('ambiguous SeaDroid account control')
-            if hits and hits[0].get('enabled')=='true' and (expected is None or hits[0].get('text')==expected):
+            if key=='server_edit_text' and hits and hits[0].get('resource-id')!=PKG+':id/'+key:
+                raise RuntimeError('foreign SeaDroid editor')
+            if (hits and hits[0].get('enabled')=='true' and (expected is None or hits[0].get('text')==expected)
+                    and (not focused or hits[0].get('focused')=='true')):
                 x,y,r,b=node_bounds(hits[0])
                 if tap:d.shell('input','tap',(x+r)//2,(y+b)//2)
                 return hits[0]
@@ -185,6 +192,7 @@ def account_form(d, *, mark=lambda _:None):
     control('Single Sign-On',tap=True)
     node=control('server_edit_text',tap=True)
     if node.get('text') not in ('','https://'):raise RuntimeError('unexpected SeaDroid server preset')
+    control('server_edit_text',expected=node.get('text'),focused=True)
     d.shell('input','keyevent','KEYCODE_MOVE_END')
     d.type(host('files') if node.get('text')=='https://' else origin('files'))
     control('server_edit_text',expected=origin('files'))

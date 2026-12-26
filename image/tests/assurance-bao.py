@@ -73,6 +73,8 @@ def request(method,path,body,token=None,expected=(200,204)):
         try:
             client.sock=ctx.wrap_socket(raw,server_hostname='bao')
             client.request(method,'/v1/'+path,json.dumps(body).encode() if body is not None else None,headers)
+            # One request only. Allow durable initialization to finish under disk pressure.
+            if method=='PUT' and path=='sys/init':client.sock.settimeout(90)
             reply=client.getresponse();data=reply.read(65537)
             need(reply.status in expected and len(data)<=65536)
             return json.loads(data,object_pairs_hook=unique) if data else {}

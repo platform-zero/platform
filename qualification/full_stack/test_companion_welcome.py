@@ -54,6 +54,27 @@ class Welcome(unittest.TestCase):
         self.assertIn('android.intent.action.MAIN',d.calls[0]);self.assertIn('android.intent.category.LAUNCHER',d.calls[0])
         self.assertEqual(d.calls[2:], [('input','tap',40,30)])
 
+    def test_address_and_device_challenge_need_current_unambiguous_controls(self):
+        app=client.PKG
+        intro=[[widget(app,label)] for label in ('Connect to my Home Assistant server','Enter address manually')]
+        field=widget(app,'')|{'class':'android.widget.EditText','resource-id':app+':id/address'}
+        focused=field|{'focused':'true'}
+        url=client.SSO_URL
+        challenge=[widget(app,url+'/auth/oidc/device'),widget(app,'123456')]
+        for trees,typed,submitted,authorized in [
+            ([[focused|{'resource-id':'foreign'}]],False,False,False),
+            ([[focused],[focused|{'text':url+'.invalid'}]],True,False,False),
+            ([[focused],[focused|{'text':url}],challenge+[widget(app,'654321')]],True,True,False),
+            ([[field],[focused],[focused|{'text':url}],challenge,challenge],True,True,True)]:
+            d=Phone(intro+[[field]]+trees);d.type=Mock();approve=Mock(side_effect=RuntimeError('uncertain'))
+            with patch.object(client.time,'monotonic',side_effect=range(300)),patch.object(client.time,'sleep'):
+                with self.assertRaises(RuntimeError):client.onboard(d,None,approve)
+            self.assertEqual(d.type.call_count,int(typed))
+            if typed:d.type.assert_called_with(url)
+            self.assertEqual(d.calls.count(('input','keyevent',66)),int(submitted))
+            self.assertEqual(approve.call_count,int(authorized))
+            if authorized:approve.assert_called_with('123456')
+
     def test_profile_uses_shipped_sidebar_and_requires_both_labels(self):
         home=[widget(client.PKG,'Sidebar toggle')]
         member=widget(client.PKG,'House phone resident')

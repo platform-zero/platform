@@ -11,6 +11,16 @@ from catalog import JOURNEYS
 from failure_steps import known_step, step_case, step_exit
 
 
+def failure_label(env,case,last):
+    # A child may refine its enclosing stage, never a later, unrelated action.
+    if case[1]!='stock-android':return last
+    prefix={'share-fixture':'share-','issuer-enrollment':'enroll-',
+            'device-confirmation':'device-','revoke-grant':'withdraw-','browser-digest':'withdraw-'}.get(last)
+    if not prefix:return last
+    peer=timed_out_step(env,case)
+    return peer if peer and peer.startswith(prefix) else last
+
+
 def load_paths(name):
     # 'android' and 'run' are scoped module names. Execute each check/driver
     # in its own process, never cache them across products. LiveKit uses Element X.
@@ -105,9 +115,6 @@ if __name__=='__main__':
         except Exception:
             # No private subprocess text, handoff, response, or exception object.
             last=steps[-1] if steps else None
-            if case==('seafile','stock-android') and last=='share-fixture':
-                peer=timed_out_step(os.environ,case)
-                if peer and peer.startswith('share-'):last=peer
-            raise SystemExit(step_exit(case,last)) from None
+            raise SystemExit(step_exit(case,failure_label(os.environ,case,last))) from None
     else:
         main(*sys.argv[1:],local_auth=local_auth)

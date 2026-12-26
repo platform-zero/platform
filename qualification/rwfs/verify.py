@@ -19,8 +19,11 @@ def verify(data, expected, label):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--with-runner', action='store_true',
-                        help='also compare this checkout with the original runner and cold fixture')
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument('--with-runner', action='store_true',
+                            help='require the exact original runner and cold fixture base')
+    comparison.add_argument('--with-port', action='store_true',
+                            help='check the reviewed source delta, not a runtime result')
     args = parser.parse_args()
     index = json.loads((SNAPSHOT / 'index.json').read_bytes())
     templates = index['templates']
@@ -37,14 +40,33 @@ def main():
         else:
             subprocess.run(['bash', '-n'], input=data, check=True)
     print(f'{len(templates)} host source templates: digests and syntax verified')
-    if not args.with_runner:
+    if not (args.with_runner or args.with_port):
         return
     manifest = json.loads(subprocess.check_output([
         sys.executable, '-IB', 'qualification/journey_core/plan.py', 'integrated-sso', '--manifest'
     ], cwd=ROOT))
+    fixture = ROOT / 'image/tests/assurance-bao.py'
+    if args.with_port:
+        port = json.loads((HERE / 'port.json').read_bytes())
+        if manifest['runnerSha256'] != port['runner']:
+            raise ValueError('checkout differs from reviewed source port')
+        inputs = manifest['runnerInputs']
+        verify(json.dumps(inputs, sort_keys=True, separators=(',', ':')).encode(), port['runner'], 'current inputs')
+        added = port['addedInputs']
+        if added != sorted(set(added)) or not set(added) <= inputs.keys() or set(added) & port['originalInputs'].keys():
+            raise ValueError('invalid port additions')
+        for name, original in port['originalInputs'].items():
+            if inputs[name] == original:
+                raise ValueError(f'missing port change: {name}')
+        original_inputs = {name: pin for name, pin in inputs.items() if name not in added} | port['originalInputs']
+        verify(json.dumps(original_inputs, sort_keys=True, separators=(',', ':')).encode(),
+               index['runner'], 'original runner inputs outside reviewed delta')
+        verify(fixture.read_bytes(), index['fixture']['source'], 'ported cold fixture')
+        print(f"{len(inputs)} inputs, {len(port['originalInputs'])} changed, {len(added)} added; "
+              f"{len(original_inputs)} original inputs reconstructed; source port only")
+        return
     if manifest['runnerSha256'] != index['runner']:
         raise ValueError('checkout differs from checkpoint runner')
-    fixture = ROOT / 'image/tests/assurance-bao.py'
     verify(fixture.read_bytes(), index['fixture']['base'], 'base fixture')
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp) / 'base.py'

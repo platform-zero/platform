@@ -15,6 +15,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE),str(HERE.parent/'qualification/full_stack'),str(HERE.parent/'qualification/journey_core')]
 from ovmf_test import boot, digest, need
+from pair import COMMISSION_SECONDS, SERVICES_CPUS
 
 
 def sibling_only(journey):
@@ -257,8 +258,14 @@ class PairObservation:
 
 def android_digest(path):
     from android_media import MAX
-    need(path.is_file() and 0<path.stat().st_size<=MAX and path.stat().st_size%4096==0,'invalid Android payload')
-    return digest(path)
+    before=path.stat()
+    need(path.is_file() and not before.st_mode & 0o222 and 0<before.st_size<=MAX and before.st_size%4096==0,
+         'invalid or writable Android payload')
+    pin=digest(path)
+    after=path.stat()
+    need(os.path.samestat(before,after) and before.st_size==after.st_size and before.st_ctime_ns==after.st_ctime_ns,
+         'Android payload changed while hashing')
+    return pin
 
 
 def paired(image,pin,scratch,output,*,android,expected_plan):
@@ -286,7 +293,14 @@ def paired(image,pin,scratch,output,*,android,expected_plan):
 def run(image, pin, scratch, *, browser=False, journey=None, mode='sso', disruptive=False, component=None,
         workplace=None, workplace_pin=None, static=False, linked=False, reboot=False, restore_store=None, cold_scratch=None,
         pair=None, android=None, scheduled=False, hourly=False, real_search=False, probe_fence=False, dev_driver=None,
-        develop=None,warm=False):
+        develop=None,warm=False,rwfs_profile=False):
+    # A placement and CPU choice, not authority for a journey or a series.
+    if rwfs_profile:
+        need(pair is None and mode=='sso' and journey in ('integrated','provider.opensearch') and
+             not (develop or dev_driver or browser or scheduled or reboot or warm),
+             'RWFS profile requires standalone integrated clients or OpenSearch recovery')
+        need(journey!='provider.opensearch' or cold_scratch is not None,
+             'RWFS recovery needs separate archive and restore scratch')
     need(not warm or develop is not None,'warm reads require a development input')
     editor=None
     if develop is not None:
@@ -310,6 +324,9 @@ def run(image, pin, scratch, *, browser=False, journey=None, mode='sso', disrupt
     need(journey not in first_only or not reboot,'this rehearsal is first-install only')
     need(not hourly or (scheduled and reboot),'hourly proof requires --scheduled --reboot')
     need(pair is None or journey=='integrated','pair requires integrated clients')
+    if rwfs_profile or pair is not None:
+        from site_recovery_test_support import require_ssd
+        require_ssd(scratch, separate_from=cold_scratch)
     timer_cut = reboot and scheduled
     cycling = (reboot and not timer_cut) or restore_store is not None
     need(not (reboot and restore_store is not None),'select reboot or restore')
@@ -413,9 +430,7 @@ def run(image, pin, scratch, *, browser=False, journey=None, mode='sso', disrupt
             credentials['p0-ca-mode'] = mode.encode('ascii')
         if (full and not index) or (journey and journey.startswith('livekit.')):
             credentials['p0-rtc-lan-v1'] = b'v1 02:00:00:52:54:02 172.31.251.2/30\n'
-        seconds = 2200+budget if journey else 1240 if browser else 840
-        if hourly:
-            seconds=7200  # 20 min to first tick + 65 to second + bounded service runtime.
+        seconds = (COMMISSION_SECONDS if full else 2200)+budget if journey else 1240 if browser else 840
         subprocess.run([HERE/'build-profile.sh','policy','--owner-login','labowner',
                         '--owner-email','labowner@p0.invalid','--planka-notice',notice,
                         *roster,policy], check=True)
@@ -428,17 +443,21 @@ def run(image, pin, scratch, *, browser=False, journey=None, mode='sso', disrupt
                 memory = Controller(8,log,work/(name+'.sock'),host,lambda: None)
                 print(f'CA elastic memory: 8 GiB base, 32 GiB ceiling; telemetry: {log}',flush=True)
                 port,projector=editor.connect(cleanup,project) if editor else (None,observation.filter if observation else project)
+                # Only the return boot measures the two real ticks. Staging a
+                # fresh site must not spend the hourly witness's time budget.
+                timeout = 7200 if hourly and name=='returning' else seconds
                 evidence = boot(work, image, site, name, marker, 'services',
-                     observer=HERE/'tests/assurance-observer.sh', memory_mib=None, cpus=6,
+                     observer=HERE/'tests/assurance-observer.sh', memory_mib=None,
+                     cpus=SERVICES_CPUS if (journey=='integrated' or index) else 6,
                      os_phase=('restart' if name=='returning' else 'install') if reboot else None,
                      elastic=(memory,peer,guest_args),android_image=android,
-                     boot_seconds=seconds+60, observer_seconds=seconds,
+                     boot_seconds=timeout+60, observer_seconds=timeout,
                      independent=True, shutdown_seconds=300 if full else 100,
                      serial_project=projector,edit_port=port,
                      observer_args=args, import_credentials=tuple(k for k in credentials if k in public), public_credentials=public)
             need(digest(image) == pin, 'image changed during observation')
             if android is not None:
-                need(digest(android)==android_pin,'Android payload changed during observation')
+                need(android_digest(android)==android_pin,'Android payload changed during observation')
             return evidence
         public = {'p0-commission-v1':policy.read_bytes(),**credentials}
         if editor or dev_driver is not None:
@@ -531,6 +550,8 @@ if __name__ == '__main__':
     parser.add_argument('--series-plan-sha256',help='independently reviewed pairPlanSha256 for --series-output')
     operation.add_argument('--series-output','--pair-output',dest='pair_output',type=Path,
                            help='ten consecutive clean integrated Services sites, new receipt directory')
+    parser.add_argument('--rwfs-profile',action='store_true',
+                        help='development only: require SSD scratch for standalone integrated clients or OpenSearch recovery')
     parser.add_argument('--cold-scratch',type=Path,help='separate private volume for full OpenSearch cold archive and restore')
     parser.add_argument('--restore-store',type=Path,help='verify probes after encrypted restore; separate private directory for disposable custody')
     parser.add_argument('--reboot',action='store_true',help='two boots of the same Prometheus site, or stage synthetic grants before --scheduled')
@@ -551,11 +572,12 @@ if __name__ == '__main__':
     resource.setrlimit(resource.RLIMIT_CORE, (0,0))
     need((args.pair_output is not None)==(args.series_plan_sha256 is not None),'--series-output requires --series-plan-sha256')
     if args.series_plan or args.pair_output is not None:
-        need(args.develop is None and not args.warm and args.dev_phone_driver is None and args.mode=='sso' and not (args.reboot or args.hourly or args.scheduled or args.probe_fence or args.cold_scratch or args.restore_store or args.disruptive),
+        need(not args.rwfs_profile and args.develop is None and not args.warm and args.dev_phone_driver is None and args.mode=='sso' and not (args.reboot or args.hourly or args.scheduled or args.probe_fence or args.cold_scratch or args.restore_store or args.disruptive),
              'private SSO qualification only')
         need(args.android_image is not None,'full qualification requires the pinned Android image')
         sys.exit(0 if paired(args.image,args.sha256,args.scratch.resolve(strict=True),args.pair_output,
                              android=args.android_image,expected_plan=args.series_plan_sha256) else 1)
     run(args.image.resolve(strict=True), args.sha256, args.scratch.resolve(strict=True),
-        browser=args.browser,journey=args.journey,mode=args.mode,disruptive=args.disruptive,reboot=args.reboot,restore_store=args.restore_store,cold_scratch=args.cold_scratch,component=args.component,
+        rwfs_profile=args.rwfs_profile,browser=args.browser,journey=args.journey,mode=args.mode,disruptive=args.disruptive,
+        reboot=args.reboot,restore_store=args.restore_store,cold_scratch=args.cold_scratch,component=args.component,
         android=args.android_image,scheduled=args.scheduled,hourly=args.hourly,probe_fence=args.probe_fence,dev_driver=args.dev_phone_driver,develop=args.develop,warm=args.warm)

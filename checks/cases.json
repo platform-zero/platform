@@ -686,6 +686,7 @@
     "ActionPhases.test_firefly_ledger_never_attributes_its_failures_to_the_importer",
     "ActionPhases.test_measured_boundary_not_free_form_exception",
     "ActionPhases.test_office_checkpoint_does_not_imply_saved_document_or_revocation",
+    "ActionPhases.test_phone_browser_substage_only_refines_the_current_action",
     "ActionPhases.test_planka_preserves_legacy_stage_and_tags_independent_signouts",
     "ActionPhases.test_timeout_only_accepts_a_single_case_specific_marker"
   ],
@@ -717,6 +718,7 @@
     "CaseRosters.test_transfer_case_is_last_and_has_exact_scoped_handoff"
   ],
   "qualification/full_stack/test_companion_welcome.py": [
+    "Welcome.test_address_and_device_challenge_need_current_unambiguous_controls",
     "Welcome.test_ambiguous_or_unsettled_rows_never_authorize_a_switch",
     "Welcome.test_missing_transition_or_uncertain_tap_never_replays_the_switch",
     "Welcome.test_phone_dashboard_selected_before_any_switch_and_only_one_tap",
@@ -805,6 +807,7 @@
     "ReturnFromBrowser.test_composer_focus_uses_the_quoted_tree_and_rejects_an_unusable_target",
     "ReturnFromBrowser.test_disposable_call_member_uses_one_private_first_device_handoff",
     "ReturnFromBrowser.test_failed_consent_never_reopens_or_replays_signin",
+    "ReturnFromBrowser.test_focus_has_to_return_before_typing_and_never_replays_tap",
     "ReturnFromBrowser.test_foreign_labels_cannot_supply_app_state_or_leak_text",
     "ReturnFromBrowser.test_invitation_requires_the_original_room_and_stable_unique_target",
     "ReturnFromBrowser.test_no_device_creation_after_uncertain_issuer_or_existing_state",
@@ -836,6 +839,7 @@
     "HomeBaseline.test_only_one_owner_four_non_admins_and_no_excluded_bindings"
   ],
   "qualification/full_stack/test_jellyfin_phone.py": [
+    "ServerEntry.test_expired_challenge_and_stale_signin_do_not_submit",
     "ServerEntry.test_no_retry_and_only_fixed_error_codes_on_server_refusal",
     "ServerEntry.test_only_app_challenge_and_one_approval_even_on_error",
     "ServerEntry.test_phone_folder_is_roster_bound_not_return_only",
@@ -1031,6 +1035,7 @@
     "PrivateBoot.test_action_requires_one_enabled_control_in_its_own_package",
     "PrivateBoot.test_aosp_target_before_trust_or_apk",
     "PrivateBoot.test_certificate_picker_binds_settings_pin_and_document_before_input",
+    "PrivateBoot.test_chrome_blocks_late_and_foreign_actions_and_uses_one_current_tree",
     "PrivateBoot.test_chromium_first_run_accepts_only_native_terms_once_before_login",
     "PrivateBoot.test_cold_clone_requires_all_site_authorities_in_settings",
     "PrivateBoot.test_marker_is_private_before_launcher_redirection",
@@ -1056,6 +1061,16 @@
     "Cache.test_restart_requires_second_credential_and_exact_contract",
     "Cache.test_restore_requires_actual_records_and_cross_database_rejection",
     "Cache.test_valkey_restart_requires_acl_fifo_and_durable_data"
+  ],
+  "qualification/journey_core/test_campaign_storage.py": [
+    "CampaignStorage.test_hold_open_file_and_changed_bytes_block_pruning",
+    "CampaignStorage.test_last_three_include_negative_and_interrupted_attempts",
+    "CampaignStorage.test_no_import_or_deletion_by_name",
+    "CampaignStorage.test_nvme_and_rotating_storage_rejected",
+    "CampaignStorage.test_physical_separation_and_phase_space",
+    "CampaignStorage.test_preview_and_interrupted_rotation",
+    "CampaignStorage.test_reject_foreign_paths_before_lookup",
+    "CampaignStorage.test_successful_client_stays_on_primary_and_legacy_paths_survive"
   ],
   "qualification/journey_core/test_development.py": [
     "Development.test_development_report_is_not_complete_or_passing",
@@ -1090,6 +1105,12 @@
     "FreshTests.test_browser_profile_preserves_other_kernel_filters",
     "FreshTests.test_browser_receipts_are_bound_to_the_actual_client_uid",
     "FreshTests.test_ca_pair_requires_bound_ordered_events_and_clean_teardown",
+    "FreshTests.test_campaign_bound_providers_and_cold_authority",
+    "FreshTests.test_campaign_continues_only_after_verified_shutdown",
+    "FreshTests.test_campaign_failure_discard_never_requires_replay_or_releases_an_unreviewed_hold",
+    "FreshTests.test_campaign_owner_precedes_boot_and_leaves_scheduled_ticks_real",
+    "FreshTests.test_campaign_peer_discard_requires_unambiguous_failure",
+    "FreshTests.test_campaign_retention_is_role_specific_and_holds_uncertainty",
     "FreshTests.test_controlled_contracts_and_missing_permissions",
     "FreshTests.test_dashboard_requires_original_commissioning_input",
     "FreshTests.test_database_admission_never_replays_initial_conditions",
@@ -1117,6 +1138,7 @@
     "FreshTests.test_native_socket_rejects_incomplete_or_duplicate_effects",
     "FreshTests.test_openbao_custody_progress_and_recovery",
     "FreshTests.test_openbao_functional_authorization",
+    "FreshTests.test_openbao_init_response_wait_is_one_shot",
     "FreshTests.test_openbao_synthetic_custodians_only_submit_their_original_share",
     "FreshTests.test_opensearch_cut_and_index_denial",
     "FreshTests.test_pack_rejects_inherited_private_playwright_modes",
@@ -1129,6 +1151,8 @@
     "FreshTests.test_returning_matrix_restore_is_not_first_boot_authority",
     "FreshTests.test_returning_probe_rejects_stale_grants_and_torn_publications",
     "FreshTests.test_rss_proof_requires_disabled_deployed_image",
+    "FreshTests.test_rwfs_profile_does_not_grant_authority_or_change_series",
+    "FreshTests.test_rwfs_workplace_scratch_is_independent_and_private",
     "FreshTests.test_scope_admission",
     "FreshTests.test_search_budget_cannot_borrow_from_expiry_or_renewal",
     "FreshTests.test_search_guest_counts_only_after_client_followup",

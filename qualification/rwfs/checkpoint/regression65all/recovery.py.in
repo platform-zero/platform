@@ -11,6 +11,15 @@ text=(D/'observe').read_text();text=text[:text.index('end=$((')]+f'''[[ $(<"$CRE
 '''+(B/'image/tests/assurance-observer.sh').read_text().split('sleep 24\n')[0].replace('limit=600','limit=8100')+'''sleep 24
 systemctl stop p0-ca.timer
 '''+text[text.index('systemctl start p0-ca.service'):]
+# Project only fixed state labels, never job descriptions or unit arguments.
+mark='        # Bounded boot diagnostics only.'
+assert text.count(mark)==1
+text=text.replace(mark,'''        for unit in p0-site-prepare p0-appliance p0v3-vm-postgres p0v3-vm-bao; do
+            state=$(systemctl show -p ActiveState --value "$unit.service") || state=other
+            case $state in active|inactive|activating|failed) ;; *) state=other;; esac
+            echo "BAOCUT wait $unit $state"
+        done
+'''+mark)
 anchor='python3 -IB - "$CREDENTIALS_DIRECTORY/p0-ca-bao-observer"';assert text.count(anchor)==1
 text=text.replace(anchor,'''mkdir -m0700 /run/p0-reg-db
 install -m0400 "$CREDENTIALS_DIRECTORY/p0-ca-db-cut" /run/p0-reg-db/p0-ca-disruptive
@@ -35,6 +44,8 @@ original_code=(D/'run.py').read_text();source_code=bootloader()[1];anchor='    u
 seen={};body=original_code[original_code.index('extra='):original_code.index("assert rc==0;(d/'complete')")]
 body=body.replace("public={'p0-ca-disruptive':", "public={'p0-regression':nonce.encode(),'p0-ca-db-cut':(':'.join([attempt,*keys])).encode(),'p0-ca-disruptive':").replace('(oracle|site|boot|plan)',r'(oracle|site|boot|plan|provider\.(postgres|mariadb|opensearch))').replace("{'oracle','site','boot','plan'}","{'oracle','site','boot','plan',*keys}").replace('verify();(d/', 'verify_os(W);(d/').replace("return launch['project'](line)","if re.fullmatch(r'Canonical observer failed at line [0-9]{1,4}',msg):print(msg);return 'BAOCUT done failure'\n  return launch['project'](line)".replace('if re.fullmatch','if m and re.fullmatch'))
 body=body.replace('boot_seconds=5550,observer_seconds=5400','boot_seconds=9500,observer_seconds=9300')
+assert body.count('cpus=6,')==body.count("   if msg=='BAOCUT done':")==1
+body=body.replace('cpus=6,','cpus=10,').replace("   if msg=='BAOCUT done':", "   if re.fullmatch('BAOCUT wait (p0-site-prepare|p0-appliance|p0v3-vm-postgres|p0v3-vm-bao) (active|inactive|activating|failed|other)',msg):print(msg);return None\n   if msg=='BAOCUT done':")
 assert body.count(" assert proof=='BAOCUT done'")==1
 body=body.replace(" assert proof=='BAOCUT done'", " fsck(source);dump(d/(attempt+'.shutdown'),nonce)\n assert proof=='BAOCUT done'")
 body=body.replace("  exercise('returning',restored,medium)","  dump(d/'returning.intent',nonce)\n  exercise('returning',restored,medium)")

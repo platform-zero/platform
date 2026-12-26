@@ -85,8 +85,8 @@
       "template": "7abf2916b1f9ee3e1964865069ab9d6108f4467aa77ca4320d9b8488d2faa82d"
     },
     "regression65all/common.py": {
-      "source": "44bf3d4283985dbebfd6d8a1bb062ac5e8c78c71b2eea8e57567beb1a095da50",
-      "template": "3257916a0778e0645ee9b8aeacaddfbddecc7c0c09c5b597d89479b87c82852b"
+      "source": "ec5defb505e8d56b1e1a254cb54124fe8b720dff298e9bee2c8fcc732bfbc894",
+      "template": "af9ef43e8f7dd9f42b1064a768e8db1e3e8ded67fef45be2d8af02ff3b9bf544"
     },
     "regression65all/controls.py": {
       "source": "671669ad2dbba03179f70216b38633e1e0e39d69e0e105d93de17e357408d844",
@@ -105,12 +105,12 @@
       "template": "81f1e18d77803b87eb27df88cea01eeff1a8e06ad8ec8f2e7b9c64ef5dbe12c9"
     },
     "regression65all/recovery.py": {
-      "source": "86345cd8a7adf4f89e2592196b80249424d2addf79767cbdc57a29455a22b60c",
-      "template": "e4cded4a339ecdd6660ab9155bf18c5aa8994e027b411312382e9fd9e6adb400"
+      "source": "afc12cb75cdae94eb71b9537a623475bbf71e1c75a2754b6ccb846d40f2cfe69",
+      "template": "3d158ed699064dca67cb3ce3c85ab638b8df9f0152e3cbf50a76061c38229ae7"
     },
     "regression65all/sibling.py": {
-      "source": "fc8a79ecc1dfc3b54db8007b1d98a5fb41a1c1796cdea45063c11a83a1909715",
-      "template": "fc8a79ecc1dfc3b54db8007b1d98a5fb41a1c1796cdea45063c11a83a1909715"
+      "source": "3a0997d409aad590ce1a4e290823156e7476484fd342d693c6a7b4b8907ea7db",
+      "template": "3a0997d409aad590ce1a4e290823156e7476484fd342d693c6a7b4b8907ea7db"
     },
     "reuse/devsite.py": {
       "source": "b8cc3fb0f4b3dc48ab38ca74a16f6e61a874e8d793cb822e0f3e475dad9f0ab6",

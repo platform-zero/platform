@@ -123,6 +123,26 @@ TimeoutStartSec={seconds}
     values = {'systemd.extra-unit.p0-cold-observe.service': unit.encode(),
               'systemd.unit-dropin.multi-user.target': b'[Unit]\nWants=p0-cold-observe.service\n',
               'p0-cold-script': observer.read_bytes(), **public_credentials}
+    # Select the owner in the *initial* systemd transaction, not after the
+    # graph starts. Only these isolated observer boots opt out. A scheduler
+    # witness (including an hourly return) always sees the installed timer.
+    tests = Path(__file__).resolve().parent/'tests'
+    manual = (observer == tests/'assurance-observer.sh' and
+              (observer_args[:1] == ('cold-providers',) or observer_args[1:2] == ('opensearch',) or
+               (observer_args[:1] == ('journey',) and observer_args[1:2] not in (('scheduled',), ('hourly',))
+                and values.get('p0-ca-journey') not in (b'returning-assignment',b'returning-issue',b'returning-decisions'))))
+    matrix = (observer == tests/'sibling-observer.sh' and
+              observer_args[1:2] in (('matrix-restore',),('returning-matrix-restore',)))
+    edge = observer == tests/'assurance-edge.sh' and observer_args[:1] == ('edge-reload',)
+    if manual or matrix or edge:
+        need(independent and phase=='services' and not hold_prepare, 'exclusive disposable observer required')
+        values['systemd.unit-dropin.p0-ca.timer'] = b'[Unit]\nConditionPathExists=!/\n'
+    if edge:
+        # Drop the weak multi-user Wants job, not the graph's Requires edges.
+        # The real domain link still pulls the complete Caddy dependency set.
+        values['systemd.unit-dropin.multi-user.target'] += b'Conflicts=p0-appliance.service\n'
+        values['systemd.unit-dropin.p0-domain-link.service'] = (
+            b'[Service]\nExecStartPre=/usr/libexec/p0/rtc-edge-ca\n')
     if values.get('p0-ca-journey') in (b'manual-call',b'manual-call-phone'):
         need(independent and phase=='services' and observer_args==('returning',) and
              values.get('p0-rtc-lan-v1')==b'v1 02:00:00:52:54:02 172.31.251.2/30\n' and
@@ -436,7 +456,8 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
          independent=False, public_credentials=None, import_credentials=(), serial_project=None,
          shutdown_seconds=35, site_format='raw', observer_uart=False, hold_prepare=False,
          check_payload=None, elastic=None, android_image=None, os_phase=None,
-         sibling=None, maintenance=False, search_port=None, edit_port=None, development_backing=None):
+         sibling=None, maintenance=False, search_port=None, edit_port=None, development_backing=None,
+         cold_fixture=None, domain_edge=None):
     # Report-only experiments may use a new private qcow2 overlay above an image-only cache.
     # Blank-disk and independent cold-restore witnesses always use standalone raw P0SITE.
     need(site_format in ('raw', 'qcow2'), 'unsupported disposable site format')
@@ -446,7 +467,9 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
         need(observer_uart and elastic is not None and independent and phase=='services' and os_phase=='restart' and
              site_format=='qcow2' and marker=='P0-SIBLING ' and check_payload and
              not any((maintenance,hold_prepare,edit_port,search_port,while_running,android_image)) and
-             observer_args==(digest(check_payload),RW_MATRIX) and sibling_site(RW_MATRIX,public_credentials or {}) and
+             observer_args[:2]==(digest(check_payload),RW_MATRIX) and
+             (len(observer_args)==2 or (len(observer_args)==5 and all(re.fullmatch('[a-f0-9]{64}',v) for v in observer_args[2:]))) and
+             sibling_site(RW_MATRIX,public_credentials or {}) and
              tuple(public_credentials)==import_credentials,'isolated returning Matrix restore required')
         development_site(w,disk,development_backing)
         returning_peer=True
@@ -488,6 +511,15 @@ def boot(w, root, disk, name, marker, phase=None, while_running=None, observer=N
             '-drive', f'if=pflash,format=raw,file={variables}',
             '-drive', os_drive(w, root, os_phase), '-drive', f'if=virtio,format={site_format},file={disk}']
     unmount = _UNMOUNT
+    if cold_fixture is not None or domain_edge is not None:
+        from assurance_campaign import devices
+        need(phase=='services' and independent and serial_project and elastic and site_format=='raw' and
+             not any((maintenance, hold_prepare, observer_uart, edit_port, search_port, sibling, while_running,
+                      android_image, check_payload, development_backing)), 'isolated provider boot required')
+        more, descriptors = devices(observer, observer_args, public_credentials, cold_fixture, domain_edge)
+        need(len(set(pass_fds+descriptors))==len(pass_fds+descriptors), 'reused transport')
+        pass_fds += descriptors
+        args += more
     if android_image is not None:
         need(independent and serial_project and phase=='services' and not observer_uart and
              not check_payload and all(c not in str(android_image) for c in ',\n\r') and

@@ -165,6 +165,7 @@ def initialize_chrome(d, *, mark=lambda _:None):
             except RuntimeError as err:
                 if str(err)!='Android accessibility tree unavailable':raise
                 time.sleep(.3);continue
+            if time.monotonic()>=end:break
             chrome=[n for n in nodes if n.get('package')==BROWSER]
             labels={n.get('text') for n in chrome}
             ids={n.get('resource-id','') for n in chrome}
@@ -184,12 +185,18 @@ def initialize_chrome(d, *, mark=lambda _:None):
                     mark('chrome-decline')
                     decline=[n for n in chrome if n.get('text') in ('No thanks','Not now','Skip') and
                              n.get('resource-id','').startswith(prefix) and n.get('clickable')=='true']
-                    if (len(decline)==1 and 'decline' not in dismissed and
+                    if (len(decline)==1 and decline[0].get('enabled')=='true' and 'decline' not in dismissed and
                             not any(n.get('class')=='android.webkit.WebView' for n in nodes)):
                         dismissed.add('decline');tap_node(d,decline[0],BROWSER)
                 elif ids.intersection(prefix+x for x in ('url_bar','search_box_text','new_tab_page','tab_switcher_button')):
                     return
                 else:mark('chrome-unrecognized' if chrome else 'chrome-system')
+            elif (button:=offline_welcome(chrome)) is not None:
+                # The pinned offline build can omit the terms sheet after a
+                # package clear. Only its exact account-free button is safe.
+                mark('chrome-welcome')
+                accepted=True
+                tap_node(d,button,BROWSER)
             elif 'Welcome to Chrome' in labels and chrome_prompt(nodes)=='chrome-terms':
                 mark('chrome-terms')
                 if (any(n.get('class')=='android.webkit.WebView' or n.get('checkable')=='true' for n in nodes) or
@@ -225,8 +232,10 @@ def wait_chrome(d, authorities, *, strict=False, source=None, select_server=None
         elif select_server is not None:
             button=select_server([n for n in nodes if n.get('package')==source])
             if button is not None:
+                if time.monotonic()>=end:break
                 select_server=None
                 tap_node(d,button,source)
+                continue  # discard this tree immediately after a gesture
         labels={v for n in chrome for v in (n.get('text'),n.get('content-desc')) if v}
         if any('connection is not private' in s.casefold() or 'privacy error' in s.casefold() for s in labels):
             raise ChromeRefusal('chrome-trust','Chrome refused HTTPS')
@@ -234,29 +243,41 @@ def wait_chrome(d, authorities, *, strict=False, source=None, select_server=None
         # Do not treat page content as a Chrome first-run prompt. Once a
         # tab is visible, only the origin-checking driver may act on it.
         if labels.intersection(authorities) and 'Connection is secure' in labels:
+            if time.monotonic()>=end:break
             return
         if (labels.intersection(authorities) or
                 labels.intersection({'Connection is secure','View site information'}) or
                 any(n.get('class')=='android.webkit.WebView' or n.get('resource-id')==BROWSER+':id/url_bar' for n in chrome)):
-            if not strict:return
+            if not strict:
+                if time.monotonic()>=end:break
+                return
             stage='chrome-security'
         else:
             stage=chrome_prompt(nodes) or stage
             if stage=='chrome-terms':raise ChromeRefusal(stage,'unexpected browser agreement')
             button=offline_welcome(chrome)
             if button is not None and 'account' not in attempted:
+                if time.monotonic()>=end:break
                 attempted.add('account')
                 tap_node(d,button,BROWSER)
+                continue
             choices=('Use without an account','Continue without an account')
             if not strict:choices+=('No thanks','Not now')
-            choice=next((s for s in choices if s in labels),None)
-            if choice:
+            prompts=[n for n in chrome if n.get('text') in choices]
+            if prompts:
                 stage='chrome-setup'
-                action='account' if choice.endswith('without an account') else choice
-                if action not in attempted:
+                if len(prompts)!=1:raise ChromeRefusal(stage,'ambiguous first-run choice')
+                button=prompts[0]
+                account=button.get('text').endswith('without an account')
+                action='account' if account else 'decline'
+                ids=('signin_fre_dismiss_button','signin_fre_continue_button','fre_continue_button') if account else ('negative_button','signin_fre_dismiss_button')
+                if (button.get('resource-id') not in {BROWSER+':id/'+key for key in ids} or
+                        any(n.get('checkable')=='true' or n.get('resource-id','').startswith(BROWSER+':id/signin_fre_selected_account') for n in chrome)):
+                    raise ChromeRefusal(stage,'unrecognized native first-run choice')
+                if action not in attempted and button.get('enabled')=='true' and button.get('clickable')=='true':
+                    if time.monotonic()>=end:break
                     attempted.add(action)
-                    x,y,r,b=control_bounds(chrome,BROWSER,choice)
-                    d.shell('input','tap',(x+r)//2,(y+b)//2)
+                    tap_node(d,button,BROWSER)
         time.sleep(.3)
     raise ChromeRefusal(stage,'stock Chrome did not show the application tab')
 
@@ -280,9 +301,12 @@ class Device:
         # During activity transitions Android may return exit 0 but no hierarchy. Never reuse a stale tree.
         for _ in range(5):
             try:
-                status = self.cmd('shell','uiautomator','dump','/data/local/tmp/sea-ui.xml')
+                # A failed dump must not leave an older actor's controls
+                # available to the next read, even if Android exits zero.
+                path='/data/local/tmp/sea-ui.xml'
+                status = self.cmd('shell',f'rm -f {path} && uiautomator dump {path}')
                 if b'dumped to' in status:
-                    raw = self.cmd('exec-out','cat','/data/local/tmp/sea-ui.xml')
+                    raw = self.cmd('exec-out',f'cat {path} && rm -f {path}')
                     tree = ET.fromstring(raw)
                     # TextView inherits the disabled menu row even when its own enabled flag is true.
                     for parent in tree.iter('node'):
@@ -316,12 +340,13 @@ class Device:
         deadline = time.monotonic()+timeout
         while True:
             hits=matches(self.nodes(),package,key)
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Android control deadline expired')
             if hits:
                 if (actionable or package is not None) and len(hits)!=1:
                     raise RuntimeError('ambiguous Android control')
                 if not actionable or hits[0].get('enabled')=='true':return hits[0]
-            if time.monotonic() >= deadline:
-                raise RuntimeError('Missing UI control: '+key)
+
 
     def tap(self, key, long=False, *, package=None, nodes=None):
         if nodes is not None:

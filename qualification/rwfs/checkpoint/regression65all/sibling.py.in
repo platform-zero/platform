@@ -20,6 +20,15 @@ batch=B;gen='65';seen=[]
 body=helper.read_text();body='if True:\n'+body[body.index(" runpy.run_path('image/test-assurance-ovmf.py');sib="):]
 assert body.count("     assert result=='P0-SIBLING passed'")==1
 body=body.replace("     assert result=='P0-SIBLING passed'","     dump(run/'shutdown',nonce)\n     assert result=='P0-SIBLING passed'")
+# Keep the independent Workplace disk and its cold archive on SSD. Reserve
+# three full 32 GiB disks plus 14 GiB, separate from Services admission.
+assert shutil.disk_usage(stack).free >= 110<<30
+block=P('/sys/dev/block',f'{os.major(stack.stat().st_dev)}:{os.minor(stack.stat().st_dev)}').resolve(strict=True)
+if (block/'partition').exists():block=block.parent
+assert (block/'queue/rotational').read_text().strip()=='0'
+wp_root=private(stack);dump(run/'workplace-volume',str(wp_root))
+assert body.count("work=W/(name+'-workplace')")==1
+body=body.replace("work=W/(name+'-workplace')","work=wp_root/(name+'-workplace')")
 try:exec(compile(body,'regression-sibling','exec'))
 finally:
  dump(run/'observed',seen);verify_os(W);(run/'stopped').open('x').write(digest(osfile));assert digest(base)==prior

@@ -22,6 +22,393 @@ def rows(mode='sso'):
 
 
 class FreshTests(unittest.TestCase):
+    def test_campaign_failure_discard_never_requires_replay_or_releases_an_unreviewed_hold(self):
+        import os
+        with patch.object(sys, 'path', [str(ROOT/'image'), *sys.path]):
+            import assurance_retention as r
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            pools = {name: base/name for name in ('archive','ssd','workplace_ssd','store','work_store')}
+            for p in pools.values():
+                p.mkdir(mode=0o700)
+            lock = base/'lock'
+            r.private_file(lock, b'')
+            archive = pools['archive']
+            work = archive/'run'/'clients'
+            site = pools['ssd']/'ca43-abcdefgh'/'site.raw'
+            system = work/r.OS
+            for p in (work.parent, work, site.parent, system.parent):
+                p.mkdir(mode=0o700)
+            for p in (site, system):
+                r.private_file(p, b'test')
+            nonce, uid = 'a'*64, 'a'*36
+            paths = dict(pools, output=work.parent, lock=lock, services=base/'template')
+            contract = dict(acceptance=False, mode='coordinated-development', paths={k:str(v) for k,v in paths.items()},
+                            volumes={str(p):list(r.file_identity(p)[:2]) for p in [*pools.values(),lock]})
+            data = r.record(dict(nonce=nonce,contract=contract))
+            r.private_file(work.parent/'contract.json',data)
+            intent = dict(nonce=nonce,lane='clients',contract=r.sha(data))
+            def save(name, obj):
+                r.private_file(work/name,r.record(obj))
+            save('intent.json',intent)
+            save('site.json',dict(path=str(site),uuid=uid))
+            save('coordinated.intent',dict(phase='coordinated',nonce=nonce,site=uid,
+                                           identities=[r.owned(p)[:2] for p in (site,system)]))
+            save('coordinated.command.json',['-nic','none','test:p0-ca-disposable=<omitted>',
+                                              'os,file='+str(system),'site,file='+str(site)])
+            serial = work/'coordinated.serial.log'
+            r.private_file(serial,b'COORD END done\n')
+            info = r.record({'backing-filename':str(paths['services']),'format-specific':{'data':{}}})
+            cli = ['retention',str(archive),'--lock',str(lock),'--failure',str(work)]
+            def apply(pin,*flags):
+                with patch.object(sys,'argv',cli+['--prune',pin,*flags]), \
+                        patch.object(r,'LOCK',lock), patch.object(r,'approved'):
+                    r.main()
+            previous = os.umask(0o077)
+            self.addCleanup(os.umask, previous)
+            with patch.object(r,'site_disk_uuid',return_value=uid), patch.object(r,'custody',return_value=uid), \
+                    patch.object(r,'checked',return_value=info), patch.object(r,'settled',side_effect=AssertionError):
+                def plan():
+                    return r.failure_plan(archive,lock,work)
+                with self.assertRaisesRegex(RuntimeError,'contradictory client'):
+                    plan()
+                serial.write_bytes(b'incomplete\n')
+                with self.assertRaisesRegex(RuntimeError,'missing'):
+                    plan()
+                save('timeout.json',intent)
+                self.assertEqual(plan()['terminal'],'timeout')
+                (work/'timeout.json').unlink()
+                serial.write_bytes(b'COORD END startup\n')
+                with self.assertRaisesRegex(RuntimeError,'not a disposable failure lane'):
+                    r.failure_plan(archive,lock,work.parent/'recovery')
+                with patch.object(r,'custody',return_value='other'), self.assertRaisesRegex(RuntimeError,'wrong synthetic'):
+                    plan()
+                launch = work/'coordinated.command.json'
+                original = launch.read_bytes()
+                launch.write_bytes(original.replace(b'"none"',b'"user"'))
+                with self.assertRaisesRegex(RuntimeError,'isolation'):
+                    plan()
+                launch.write_bytes(original)
+                before = r.sha(r.record(plan()))
+                with self.assertRaisesRegex(RuntimeError,'incomplete diagnostic'):
+                    r.diagnostic_hold(work,('why',' ','inspect'))
+                r.diagnostic_hold(work,('why','no counters','inspect database'))
+                hold = json.loads(r.private_read(work/'hold'))
+                self.assertEqual(hold['reviewBy']-hold['created'],72*3600)
+                row = plan()
+                pin = r.sha(r.record(row))
+                release = ['--release-hold',row['hold']]
+                for digest, flags in [(before,['--confirm-isolated',*release]),(pin,release),(pin,['--confirm-isolated'])]:
+                    with self.assertRaisesRegex(RuntimeError,'review isolation'):
+                        apply(digest,*flags)
+                with site.open('rb'),self.assertRaises(OSError):
+                    apply(pin,'--confirm-isolated',*release)
+                self.assertTrue(system.exists() and (work/'hold').exists())
+                apply(pin,'--confirm-isolated',*release)
+                self.assertFalse(site.exists() or system.exists() or (work/'hold').exists())
+                self.assertIsNone(r.hold_pin(work))
+                self.assertEqual(r.sha(r.private_read(work/'hold.released')),row['hold'])
+                self.assertEqual(json.loads(r.private_read(work/'discarded.json')),row)
+                self.assertTrue(serial.exists())
+                with self.assertRaisesRegex(RuntimeError,'completed disposition'):
+                    plan()
+
+    def test_campaign_owner_precedes_boot_and_leaves_scheduled_ticks_real(self):
+        import base64,fcntl,os
+        with patch.object(sys,'path',[str(ROOT/'image'),*sys.path]):
+            import ovmf_test as vm
+        observer=ROOT/'image/tests/assurance-observer.sh'
+        def drops(args,journey=b'integrated',script=observer):
+            options=vm.diagnostics('services',script,independent=True,observer_args=args,
+                                   public_credentials={'p0-ca-journey':journey})
+            return {row.split(':',1)[1].split('=',1)[0]:base64.b64decode(row.split(':',1)[1].split('=',1)[1])
+                    for row in options if row.startswith('type=11,value=')}
+        timer='systemd.unit-dropin.p0-ca.timer'
+        for args in [('journey',),('journey','pair','a'*64),('journey','stage-timer'),
+                     ('initial','opensearch'),('cold-providers','returning')]:
+            self.assertEqual(drops(args)[timer],b'[Unit]\nConditionPathExists=!/\n')
+        for args in [('journey','scheduled'),('journey','hourly'),('browser',),()]:
+            self.assertNotIn(timer,drops(args,b'returning-services'))
+        self.assertNotIn(timer,drops(('journey',),b'returning-assignment'))
+        edge=drops(('edge-reload',),script=ROOT/'image/tests/assurance-edge.sh')
+        self.assertIn(b'Conflicts=p0-appliance.service',edge['systemd.unit-dropin.multi-user.target'])
+        self.assertNotIn('systemd.unit-dropin.p0-ca.service',edge)
+        # Exercise the actual guard, including the race where the timer is
+        # already inactive but a service start is still queued.
+        guard='check_owner() {'+observer.read_text().split('check_owner() {',1)[1].split('\n}',1)[0]+'\n}'
+        with tempfile.TemporaryDirectory() as tmp:
+            guard=guard.replace('/run/p0-ca.json',tmp+'/report')
+            script='''set -eu
+systemctl() {
+    case "$*" in
+      'show -P LoadState p0-ca.timer'|'show -P LoadState p0-ca.service') echo loaded;;
+      'show -P ActiveState p0-ca.timer') echo inactive;;
+      'show -P ActiveState p0-ca.service') echo "$state";;
+      list-jobs*) [[ $queued != error ]] || return 1; printf '%s' "$queued";;
+      *) return 1;;
+    esac
+}
+'''+guard+'\ncheck_owner\n'
+            for state,jobs,accepted in [('inactive','',True),('active','',False),('inactive','queued',False),('inactive','error',False)]:
+                self.assertEqual(subprocess.run(['bash','-c',script],env=dict(state=state,queued=jobs)).returncode==0,accepted)
+            path=Path(tmp)/'assessment.lock'
+            report=Path(tmp)/'report';report.write_bytes(b'original')
+            self.assertNotEqual(subprocess.run(['bash','-c',script],env=dict(state='inactive',queued='')).returncode,0)
+            original=os.open
+            with path.open('xb') as owner,patch.object(fresh,'run') as run,patch.object(sys,'argv',['fresh','integrated']), \
+                 patch.object(fresh.os,'open',side_effect=lambda _,flags,mode:original(path,flags,mode)),patch.object(fresh.os,'umask'):
+                fcntl.flock(owner,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                with self.assertRaises(BlockingIOError):fresh.main()
+                run.assert_not_called()
+                self.assertEqual(report.read_bytes(),b'original')
+
+    def test_campaign_bound_providers_and_cold_authority(self):
+        import fcntl,os
+        from pair import pair_binding,required_cases,SERVICES_CPUS,COMMISSION_SECONDS
+        with patch.object(sys,'path',[str(ROOT/'image'),*sys.path]):
+            import assurance_campaign as campaign
+        binding=pair_binding(required_cases(True),False,'a'*64,'b'*64)
+        self.assertEqual((binding['vcpus'],binding['commissioningSeconds'],binding['siteStorage']),(10,8100,'nonrotational'))
+        self.assertEqual((SERVICES_CPUS,COMMISSION_SECONDS),(10,8100))
+        self.assertIn('limit=8100',(ROOT/'image/tests/assurance-observer.sh').read_text())
+        self.assertIn('TimeoutStartSec=60min',(ROOT/'image/guest/p0-site-prepare.service').read_text())
+        self.assertIn("'TimeoutStartSec=65min'",(ROOT/'image/guest_layout.py').read_text())
+        nonce='1'*64
+        prefix='[ 1.50] p0-cold-observer[9]: '
+        module=runpy.run_path(str(ROOT/'image/test-assurance-ovmf.py'))
+        initial=dict.fromkeys(['site','oracle',*campaign.DATABASES],'a'*64)|{'boot':'b'*64}
+        second=dict(initial,boot='c'*64)
+        campaign.restored(initial,second)
+        for field in initial:
+            changed=dict(second);changed[field]=initial[field] if field=='boot' else 'd'*64
+            with self.assertRaises(RuntimeError):campaign.restored(initial,changed)
+        wire=campaign.Observation('initial',nonce,module['project'])
+        self.assertIsNone(wire(prefix+'arbitrary console text'))
+        with self.assertRaises(RuntimeError):wire(prefix+'P0_COORD start '+nonce+' initial')
+        wire(prefix+'P0_COORD reserved '+nonce+' initial')
+        wire(prefix+'P0_COORD start '+nonce+' initial')
+        wire(prefix+'P0_COORD site '+'a'*64)
+        for bad in ['P0_COORD site '+'a'*64,'P0_COORD done '+'2'*64+' initial','BAOCUT oracle raw']:
+            with self.assertRaises(RuntimeError):wire(prefix+bad)
+        with self.assertRaises(RuntimeError):wire.check(wire(prefix+'P0_COORD done '+nonce+' initial'))
+        with self.assertRaises(RuntimeError):wire(prefix+'P0_COORD done '+nonce+' initial')
+        for phase in ('initial','returning','edge','coordinated'):
+            for startup in (True,False):
+                wire=campaign.Observation(phase,nonce,module['project'])
+                emit=lambda value:wire(prefix+value)
+                emit(f'P0_COORD reserved {nonce} {phase}')
+                if startup:
+                    self.assertFalse(wire.check(emit('P0_CA_BOOT failed p0v3-vm-caddy.service')))
+                    continue
+                emit(f'P0_COORD start {nonce} {phase}')
+                if phase in ('initial','returning'):
+                    for key in ('site','boot',*campaign.DATABASES,'oracle'):
+                        emit(('BAOCUT ' if key=='oracle' else 'P0_COORD ')+key+' '+initial[key])
+                elif phase=='edge':
+                    emit('P0_COORD authorized');emit('CA controlled observation provider.caddy reload')
+                else:
+                    with patch('builtins.print'):
+                        for event in campaign.services_events():emit(event)
+                    emit('P0_CA_RESULT complete')
+                    for key in campaign.PROVIDERS:emit('P0_COORD '+key)
+                self.assertTrue(wire.check(emit(f'P0_COORD done {nonce} {phase}')))
+        wire=campaign.Observation('coordinated',nonce,module['project'])
+        emit(f'P0_COORD reserved {nonce} coordinated');emit(f'P0_COORD start {nonce} coordinated')
+        with patch('builtins.print'):
+            events=list(campaign.services_events());idx=events.index('P0_CA_CASE element.phone-reply passed')
+            events[idx-1:idx+1]=['P0_CA_CASE element.phone-reply failed']
+            for event in events:emit(event)
+        failed=emit(f'P0_COORD failed {nonce} coordinated')
+        self.assertFalse(wire.check(failed))
+        wire.events.pop()
+        with self.assertRaises(RuntimeError):wire.check(failed)
+        with campaign.volatile_disk() as fd:
+            self.assertEqual(os.pread(fd,campaign.SIZE,0),bytes(campaign.SIZE))
+            fcntl.fcntl(fd,fcntl.F_ADD_SEALS,campaign.FROZEN)
+            with self.assertRaises(OSError):os.pwrite(fd,b'x',0)
+            public={'p0-regression':nonce.encode(),'p0-ca-disruptive':b'provider.openbao:synthetic:returning',
+                    'p0-ca-db-cut':':'.join(('returning',*campaign.DATABASES)).encode(),
+                    'p0-ca-bao-observer':(campaign.TESTS/'assurance-bao.py').read_bytes()}
+            args=('cold-providers','returning',nonce,'b'*64,'c'*64)
+            call=lambda data:campaign.devices(campaign.TESTS/'assurance-observer.sh',args,data,fd,None)
+            self.assertIn('readonly=on',call(public)[0][1])
+            for bad in [public|{'p0-ca-disposable':b'fresh-v1'},public|{'p0-ca-db-cut':b'initial'},
+                        public|{'p0-ca-bao-observer':b'other'}]:
+                with self.assertRaises(RuntimeError):call(bad)
+        with self.assertRaises(OSError):os.fstat(fd)
+
+    def test_campaign_continues_only_after_verified_shutdown(self):
+        from types import SimpleNamespace
+        with patch.object(sys,'path',[str(ROOT/'image'),*sys.path]):
+            import assurance_campaign as campaign
+        for fault in ('functional','missing','foreign','contract','intent','none'):
+            with self.subTest(fault),tempfile.TemporaryDirectory() as tmp,patch.object(campaign.storage,'admit'):
+                out=Path(tmp)/'evidence';calls=[]
+                contract={'acceptance':False,'mode':'coordinated-development',
+                          'storage':{'rotation':'sealed-iterations-v1','diagnosticsKeep':3},
+                          'paths':{'archive':tmp,'output':str(out)},'lanes':{'clients':list(range(36)),'recovery':list(range(36,40)),'sibling':[40,41],'edge':[42]}}
+                job=SimpleNamespace(args=SimpleNamespace(archive=Path(tmp)),contract=contract,groups=contract['lanes'],nonce='a'*64,check=lambda:None,evidence={},
+                                    retain=lambda *args:None)
+                def lane(work):
+                    calls.append(work.name)
+                    first=work.name=='clients'
+                    if first and fault=='contract':(out/'contract.json').write_bytes(b'changed')
+                    if first and fault=='intent':(work/'intent.json').write_bytes(b'{}')
+                    if first and fault=='missing':return False
+                    names={'clients':['coordinated'],'recovery':['initial','returning'],'sibling':['peer'],'edge':['edge']}
+                    for phase in names[work.name]:
+                        campaign.save(work/(phase+'.shutdown'),dict(nonce='b'*64 if first and fault=='foreign' else job.nonce,
+                                      phase=phase,terminal='failed' if first and fault=='functional' else 'done'))
+                    return not (first and fault=='functional')
+                for name in campaign.ORDER:setattr(job,name,lane)
+                pin=campaign.sha(campaign.record(contract))
+                if fault in ('none','functional'):
+                    self.assertEqual(campaign.supervise(job,out,pin),fault=='none')
+                    self.assertEqual(calls,list(campaign.ORDER))
+                    self.assertEqual((out/'report.json').exists(),fault=='none')
+                    self.assertEqual((out/'partial.json').exists(),fault=='functional')
+                    with self.assertRaises(FileExistsError):campaign.supervise(job,out,pin)
+                else:
+                    with self.assertRaises((RuntimeError,FileNotFoundError)):campaign.supervise(job,out,pin)
+                    self.assertEqual(calls,['clients'])
+                    self.assertFalse((out/'report.json').exists())
+
+    def test_campaign_peer_discard_requires_unambiguous_failure(self):
+        with patch.object(sys, 'path', [str(ROOT/'image'), *sys.path]):
+            import assurance_retention as r
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            serial = work/'peer.serial.log'
+            nonce = 'b'*64
+            start = f'P0_COORD start {nonce} sibling\n'.encode()
+            failure = b'P0-SIBLING failed write\n'
+            r.private_file(serial,start+failure)
+            self.assertEqual(r.failure_evidence(work,'peer',nonce),'failed')
+            for invalid in (start, failure, start+failure+b'P0-SIBLING passed\n', start+b'COORD END done\n'):
+                serial.write_bytes(invalid)
+                with self.assertRaises(RuntimeError):
+                    r.failure_evidence(work,'peer',nonce)
+            serial.write_bytes(start+failure)
+            r.private_file(work/'peer.shutdown',r.record(dict(phase='peer',nonce=nonce,terminal='done')))
+            with self.assertRaisesRegex(RuntimeError,'contradictory shutdown'):
+                r.failure_evidence(work,'peer',nonce)
+
+    def test_campaign_retention_is_role_specific_and_holds_uncertainty(self):
+        import os
+        from types import SimpleNamespace
+        with patch.object(sys,'path',[str(ROOT/'image'),*sys.path]):
+            import assurance_retention as retention
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            args=SimpleNamespace(archive=root,ssd=root,services=root/'base',domain=root/'domain')
+            runs=[]
+            for i in range(7):
+                work=root/str(i)/('clients' if i!=3 else 'edge');work.mkdir(mode=0o700,parents=True)
+                work.parent.chmod(0o700);work.chmod(0o700)
+                runs.append(work)
+                ok=i!=4
+                raw=work/'client.raw' if ok and i!=3 else work.parent/'site.raw'
+                system=work/retention.OS;system.parent.mkdir(mode=0o700)
+                for p in (raw,system):retention.private_file(p,b'fixture')
+                disk=lambda p:dict(identity=retention.owned(p),sha256=retention.digest(p))
+                nonce=f'{i:064x}'
+                def save(name,data):retention.private_file(work/name,retention.record(data))
+                save('intent.json',dict(nonce=nonce))
+                save('site.json',dict(path=str(raw)))
+                phase='edge' if i==3 else 'coordinated'
+                save(phase+'.shutdown',dict(nonce=nonce,phase=phase,terminal='done' if ok else 'failed',
+                                           disks=dict(os=disk(system),site=disk(raw))))
+                if ok and i!=3:save('relocation.json',dict(source=disk(raw),target=disk(raw)))
+                retention.register(args,work,ok,{work/'intent.json':retention.digest(work/'intent.json')},
+                                   {raw:disk(raw),system:disk(system)})
+            def candidates():return [Path(row['work']) for row in retention.eligible(list(retention.enrolled(root)))]
+            self.assertEqual(candidates(),[runs[4],runs[1],runs[0]])
+            (runs[6]/'hold').touch();(runs[4]/'retirement.pending').touch()
+            self.assertEqual(candidates(),[runs[0]])
+            old=runs[0]/'client.raw'
+            with old.open('rb'),self.assertRaises(OSError):retention.retire(next(retention.enrolled(root)))
+            self.assertTrue(old.exists());self.assertFalse((runs[0]/'retirement.pending').exists())
+            reference=os.fsencode(old);dependent=root/'other.qcow2'
+            dependent.write_bytes(b'QFI\xfb'+(3).to_bytes(4)+(20).to_bytes(8)+len(reference).to_bytes(4)+reference)
+            with self.assertRaisesRegex(RuntimeError,'backing dependency'):retention.dependencies([root],{old})
+            (runs[2]/'intent.json').write_bytes(b'changed')
+            with self.assertRaisesRegex(RuntimeError,'enrollment proof'):candidates()
+            (runs[2]/'hold').touch();old.write_bytes(b'changed')
+            with self.assertRaisesRegex(RuntimeError,'changed generation'):candidates()
+            def listing(*args):
+                names={b'.',b'..',b'ca-claims',b'initializers',b'site-id',b'commission.policy',b'a.started',b'a.completed'}
+                if args[-2].endswith('/ca-claims'):names.add(suffix)
+                return b''.join(b'/1/0/0/0/'+name+b'/1/\n' for name in names)+b'\n'  # debugfs blank terminator
+            with patch.object(retention,'checked',side_effect=listing):
+                for suffix in (b'x.pending',b'x.reads.pending',b'x.enrolling',b'x.inflight',b'x.artifacts.pending'):
+                    self.assertFalse(retention.settled(old))
+                suffix=b'x.actors';self.assertTrue(retention.settled(old))
+            with patch.object(retention,'checked',return_value=b''),self.assertRaises(RuntimeError):
+                retention.settled(old)
+
+    def test_rwfs_profile_does_not_grant_authority_or_change_series(self):
+        run=runpy.run_path(str(ROOT/'image/test-assurance-ovmf.py'))['run']
+        for options in (dict(pair=object(),journey='integrated'),dict(journey='provider.opensearch'),
+                        dict(journey='rehearsal.openbao'),dict(journey='integrated',mode='direct')):
+            with self.assertRaisesRegex(RuntimeError,'RWFS'):
+                run(None,None,None,rwfs_profile=True,**options)
+        exercise=runpy.run_path(str(ROOT/'image/test-sibling-ovmf.py'))['exercise']
+        with self.assertRaisesRegex(RuntimeError,'Matrix restore'):
+            exercise(None,None,None,None,None,workplace_ssd=ROOT)
+        with self.assertRaisesRegex(RuntimeError,'disruptive'):
+            exercise(None,None,None,None,None,workplace_ssd=ROOT,matrix_restore=ROOT)
+
+    def test_rwfs_workplace_scratch_is_independent_and_private(self):
+        import shutil
+        from types import SimpleNamespace
+        spaces=runpy.run_path(str(ROOT/'image/test-sibling-ovmf.py'))['sibling_workspaces']
+        import site_recovery_test_support as recovery
+        cwd=Path.cwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            services,ssd,store,block=(Path(tmp)/name for name in ('services','ssd','store','block'))
+            for directory in services,ssd,store,block:directory.mkdir(mode=0o700)
+            (block/'queue').mkdir()
+            flag=block/'queue/rotational'
+            capacity=SimpleNamespace(free=110<<30)
+            with patch.object(recovery,'_block_device',side_effect=lambda p:block if p==ssd else services), \
+                 patch.object(shutil,'disk_usage',return_value=capacity):
+                flag.write_text('1')
+                with self.assertRaisesRegex(RuntimeError,'nonrotational'):
+                    with spaces(services,ssd,store):self.fail()
+                flag.write_text('0')
+                with self.assertRaisesRegex(RuntimeError,'independent'):
+                    with spaces(ssd,ssd,store):self.fail()
+                with self.assertRaisesRegex(RuntimeError,'separate'):
+                    with spaces(services,ssd,ssd):self.fail()
+                with spaces(services,ssd,store) as (left,right):
+                    self.assertEqual((left.parent,right.parent,Path.cwd()),(services,ssd,right))
+                    for directory in left,right:self.assertEqual(directory.stat().st_mode & 0o777,0o700)
+                self.assertEqual(Path.cwd(),cwd)
+                self.assertFalse(left.exists() or right.exists())
+                capacity.free-=1
+                with self.assertRaisesRegex(RuntimeError,'110 GiB'):
+                    with spaces(services,ssd,store):self.fail()
+                with spaces(services,None,None) as (left,right):self.assertEqual(left,right)
+
+    def test_openbao_init_response_wait_is_one_shot(self):
+        from unittest.mock import Mock,call
+        request=runpy.run_path(str(ROOT/'image/tests/assurance-bao.py'))['request']
+        for method,path in [('PUT','sys/init'),('GET','sys/init'),('PUT','sys/unseal')]:
+            connection=Mock()
+            client=connection.return_value
+            client.getresponse.side_effect=TimeoutError
+            with patch.dict(request.__globals__,target=lambda:(None,'127.0.0.1')), \
+                 patch('ssl.create_default_context') as context,patch('socket.create_connection'), \
+                 patch('http.client.HTTPSConnection',connection):
+                sock=context.return_value.wrap_socket.return_value
+                with self.assertRaises(TimeoutError):request(method,path,None)
+                self.assertEqual(connection.call_count,1)
+                self.assertEqual(connection.call_args.kwargs['timeout'],12)
+                self.assertEqual(client.request.call_count,1)
+                client.getresponse.assert_called_once_with()
+                client.close.assert_called_once_with()
+                self.assertEqual(sock.settimeout.call_args_list,[call(90)] if (method,path)==('PUT','sys/init') else [])
+
     def test_returning_matrix_restore_is_not_first_boot_authority(self):
         import sibling_native
         from workplace_plan import RW_MATRIX,MATRIX_REBOOT,MATRIX_RESTORE,sibling_site
@@ -348,6 +735,9 @@ class FreshTests(unittest.TestCase):
             android=scratch/'mock.android'
             android.write_bytes(bytes(4096))
             pin=hashlib.sha256(image.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(RuntimeError,'writable Android'):
+                runner(image,pin,scratch,None,android=android,expected_plan=None)
+            android.chmod(0o400)
             from pair import pair_binding, required_cases
             plan=pair_binding(required_cases(True),False,pin,hashlib.sha256(android.read_bytes()).hexdigest())
             foreign={'development':'P0_CA_DEVELOPMENT finished','diagnostic':'P0_CA_RESULT complete',

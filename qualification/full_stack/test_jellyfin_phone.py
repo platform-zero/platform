@@ -106,6 +106,21 @@ class ServerEntry(unittest.TestCase):
             else:approve.assert_not_called()
             self.assertEqual(phone.shell.call_args_list[1:],[call('input','tap',190,560),call('input','tap',120,430)])
 
+    def test_expired_challenge_and_stale_signin_do_not_submit(self):
+        quick=node('Use Quick Connect')
+        for late in (False,True):
+            clock=[0];phone=Mock();phone.shell.return_value=b'Status: ok\n'
+            phone.nodes.side_effect=[[FIELD],[ADDRESS,CONNECT],[ADDRESS,CONNECT],[quick],[node('654321')],
+                                     [quick,node('Continue')],RuntimeError('end')]
+            def mark(step):
+                if late and step=='issuer-approval':clock[0]=151
+            approve=Mock()
+            with patch.object(client.time,'sleep'),patch.object(client.time,'monotonic',side_effect=lambda:clock[0]), \
+                    self.assertRaisesRegex(RuntimeError,'late device approval' if late else '^end$'):
+                client.play(phone,None,approve,mark=mark)
+            self.assertEqual(approve.call_count,0 if late else 1)
+            self.assertEqual(phone.shell.call_args_list[1:],[call('input','tap',190,560),call('input','tap',120,430)])
+
     def test_no_retry_and_only_fixed_error_codes_on_server_refusal(self):
         for text,kind in [('Unable to resolve host','dns'),('Certificate error','tls'),
                           ('Connect timed out','timeout'),('Unable to reach server','unreachable')]:

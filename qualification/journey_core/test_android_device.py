@@ -119,6 +119,28 @@ class PrivateBoot(unittest.TestCase):
                     self.assertEqual(d.shell.call_args.args,('rm','/sdcard/Download/edge-ca.crt'))
                 d.tap.assert_not_called()
 
+    def test_chrome_blocks_late_and_foreign_actions_and_uses_one_current_tree(self):
+        import android_ui as ui
+        chrome=signed.BROWSER
+        button=dict(package=chrome,text='Use without an account',clickable='true',enabled='true',
+                    bounds='[0,30][40,60]',**{'resource-id':chrome+':id/signin_fre_dismiss_button'})
+        ready=dict(package=chrome,text='View site information')
+        for tree in ([button,button],[dict(button,**{'resource-id':'other:id/fake'})],[button,dict(button,checkable='true',text='')]):
+            phone=Mock();phone.nodes.return_value=tree
+            with self.assertRaises(ui.ChromeRefusal):ui.wait_chrome(phone,{'files.example'})
+            phone.shell.assert_not_called()
+        phone=Mock();phone.nodes.side_effect=[[dict(button,enabled='false')],[button],[button],[ready]]
+        with patch.object(ui.time,'sleep'):ui.wait_chrome(phone,{'files.example'})
+        phone.shell.assert_called_once_with('input','tap',20,45)
+        phone.reset_mock();phone.nodes.side_effect=[[button]]
+        with patch.object(ui.time,'monotonic',side_effect=[0,1,65]),self.assertRaises(ui.ChromeRefusal):
+            ui.wait_chrome(phone,{'files.example'})
+        phone.shell.assert_not_called()
+        d=ui.Device.__new__(ui.Device);d.nodes=Mock(return_value=[button]);d.shell=Mock()
+        with patch.object(ui.time,'monotonic',side_effect=[0,16]),self.assertRaises(RuntimeError):
+            d.tap(button['text'],package=chrome)
+        d.shell.assert_not_called()
+
     def test_chromium_first_run_accepts_only_native_terms_once_before_login(self):
         from xml.etree.ElementTree import Element
         from unittest.mock import call
@@ -149,7 +171,7 @@ class PrivateBoot(unittest.TestCase):
                     welcome+[node('Continue','other')],welcome+[node('Continue','fre_continue_button',package='other')],
                     welcome+[node('Continue','fre_continue_button',enabled='false')],welcome,[button]]:
             d.reset_mock();d.nodes.side_effect=[bad]
-            with patch.object(android_ui.time,'monotonic',side_effect=[0,1,66]),patch.object(android_ui.time,'sleep'), \
+            with patch.object(android_ui.time,'monotonic',side_effect=[0,1,2,66]),patch.object(android_ui.time,'sleep'), \
                     self.assertRaises(RuntimeError):device.initialize_chrome(d)
             self.assertEqual(d.shell.call_count,2)
             d.shell.assert_called_with('am','force-stop',package)

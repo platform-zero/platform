@@ -163,10 +163,36 @@ def private_boots(workplace,peer,services_boot,*,upstream=False):
         diagnostic.boot(workplace,'restart',peer=peer,sibling=lambda:step(2),issued=True,private_cycle=True,**opts)
 
 
+@contextlib.contextmanager
+def sibling_workspaces(scratch, workplace_ssd, matrix_restore):
+    """Separate the two writable trees without moving custody or the Services site."""
+    if workplace_ssd is not None:
+        from site_recovery_test_support import require_ssd, recovery_store
+        require_ssd(workplace_ssd, separate_from=scratch)
+        # Original, encrypted archive, independent restored P0WORK and margin.
+        need(shutil.disk_usage(workplace_ssd).free >= (3*32+14)<<30,'need 110 GiB for Workplace recovery')
+        recovery_store(matrix_restore,scratch,workplace_ssd)
+    with contextlib.ExitStack() as cleanup:
+        def private_work(parent):
+            directory=Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=parent,prefix='siblings-')))
+            # Do not inherit ACLs into keys, restored disks or mke2fs input.
+            if 'system.posix_acl_default' in os.listxattr(directory):
+                os.removexattr(directory,'system.posix_acl_default')
+            directory.chmod(0o700)
+            return directory
+
+        services=private_work(scratch)
+        workplace=services if workplace_ssd is None else private_work(workplace_ssd)
+        with contextlib.chdir(workplace):
+            yield services,workplace
+
+
 def exercise(services, workplace, scratch, service_pin, workplace_pin, lifecycle=False, mfa=False, revoke=False,
              native=None, inspect=False, agent=False, private_native=False, matrix_reboot=False, installed_inspect=False,
-             disruptive=False,cycle=False,matrix_restore=None,real_search=False,isolated_search=None,private_cycle=False,integrated_real_search=False,develop=None):
+             disruptive=False,cycle=False,matrix_restore=None,real_search=False,isolated_search=None,private_cycle=False,integrated_real_search=False,develop=None,
+             workplace_ssd=None):
     restoring=matrix_restore is not None
+    need(workplace_ssd is None or restoring,'separate Workplace SSD requires Matrix restore')
     device_cut=matrix_reboot or restoring
     need(sum((lifecycle,mfa,revoke,native is not None,inspect,agent,private_native,matrix_reboot,restoring,installed_inspect,cycle,real_search,private_cycle,integrated_real_search))<=1,
          'independent disposable rehearsals required')
@@ -196,13 +222,7 @@ def exercise(services, workplace, scratch, service_pin, workplace_pin, lifecycle
     def check():
         need(digest(services)==service_pin and digest(workplace)==workplace_pin,'reviewed template pair required')
     check()
-    with tempfile.TemporaryDirectory(dir=scratch,prefix='siblings-') as new,contextlib.chdir(new):
-        work=Path.cwd()
-        # Do not let a shared build volume's default ACL propagate into
-        # OpenSSH keys or the root-only records imported by mke2fs -d.
-        if 'system.posix_acl_default' in os.listxattr(work):
-            os.removexattr(work,'system.posix_acl_default')
-        os.chmod(work,0o700)
+    with sibling_workspaces(scratch,workplace_ssd,matrix_restore) as (services_work,work):
         # Placeholder for idle lanes. A native task uses only the fresh edge
         # CA sent through the pinned SSH connection, not this certificate.
         sp.run(['openssl','req','-new','-x509','-newkey','ed25519','-nodes','-days','1','-subj','/CN=disposable.invalid',
@@ -240,10 +260,10 @@ def exercise(services, workplace, scratch, service_pin, workplace_pin, lifecycle
             public=commission(native,work)
         sp.run(['tar','-cf',payload,*files,*(['read-pin.json'] if inspect else [])],check=True)
         for name in files: Path(name).unlink()
-        site=work/'site.raw'
+        site=services_work/'site.raw'
         with site.open('xb') as f: f.truncate((128 if combined or private_native or installed_inspect else 32)<<30)
         sp.run(['/usr/sbin/mke2fs','-q','-t','ext4','-L','P0SITE','-E','root_owner=0:0,root_perms=0700',site],check=True)
-        service_root=work/'services'
+        service_root=services_work/'services'
         service_root.mkdir(mode=0o700)
         for phase in (('install','restart') if lifecycle or revoke or inspect or agent else ('install',)):
             operation=phase if lifecycle else 'mfa' if mfa else 'disposable'
@@ -322,6 +342,8 @@ if __name__=='__main__':
     mode.add_argument('--private-cycle',action='store_true',help='14 local applications and five lifecycle groups on one pair, two Workplace restarts')
     mode.add_argument('--private-native',action='store_true',help='14 local applications on one mixed installation, no upstream or lifecycle credit')
     mode.add_argument('--matrix-reboot',action='store_true',help='verify the retained device after a sibling reboot and lane replacement')
+    parser.add_argument('--workplace-ssd',type=Path,metavar='DIRECTORY',
+                        help='Matrix restore only: independent SSD for Workplace, archive and restored P0WORK')
     mode.add_argument('--matrix-restore',type=Path,metavar='PRIVATE_STORE',help='restore encrypted P0WORK onto a fresh Workplace OS and verify retained-device decryption')
     mode.add_argument('--cycle',action='store_true',help='one disposable issuer for MFA, lease, isolation, reboot, replacement and withdrawal')
     mode.add_argument('--installed-inspect',action='store_true',help='enroll an inspection lane and require the installed service after both VMs reboot')

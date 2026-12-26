@@ -198,7 +198,9 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
         try: nodes=d.nodes()
         except RuntimeError as err:
             if str(err)!='Android accessibility tree unavailable':raise
+            candidate=None
             continue  # The newly launched/transitioning activity may be between trees.
+        if time.monotonic()>=end:raise RuntimeError('late Jellyfin activity')
         app=[n for n in nodes if n.get('package')==PKG]
         edits=app_editors(app)
         prompts=[n for n in nodes if n.get('package')==PERMISSIONS]
@@ -221,7 +223,9 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
             codes=[m[1] for n in app for s in label(n) if (m:=re.fullmatch(r'(?:enter code )?([0-9]{6})(?: to (?:login|sign in))?[.!]?',s))]
             if len(codes)>1:raise RuntimeError('ambiguous device challenge')
             if codes:
-                mark('issuer-approval');approve(codes[0]);mark('phone-library');phase='library';end=time.monotonic()+120
+                mark('issuer-approval')
+                if time.monotonic()>=end:raise RuntimeError('late device approval')
+                approve(codes[0]);mark('phone-library');phase='library';end=time.monotonic()+120
         elif phase=='sign in' and approve is None and any(n.get('password')=='true' for n in edits):
             username=next((n for n in edits if n.get('password')!='true'), None)
             if username is not None:
@@ -232,6 +236,10 @@ def play(d,person,approve=None,*,mark=lambda _:None,folder=None):
             d.type(person['Pw']);d.shell('input','keyevent',66);phase='library'
         elif phase=='sign in' and approve is None and not manual and (choice:=find(app,person['Username'].casefold(),'manual login')) is not None:
             tap(d,choice);manual=True
+        elif phase=='library' and approve is not None and quick_connect(app) is not None:
+            # A stale sign-in form can outlive the browser confirmation. Its
+            # Continue button is not a welcome dismissal or a second grant.
+            candidate=None
         elif phase in ('library','collection','detail') and (action:=library_action(app,phase,folder,mark)):
             dest,target=action
             current=(phase,dest,node_bounds(target),label(target))

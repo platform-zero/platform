@@ -96,8 +96,12 @@ async function oidc(ctx,role,{warm=false,excluded=false}={}) {
  p.on('response',r=>{const u=new URL(r.url());if(u.origin===origin&&u.pathname===callback&&u.searchParams.has('code'))status=r.status();
    if(u.origin===origin&&u.pathname==='/auth/auth/openid_connect')authorization=r.status();if(r.request().isNavigationRequest())steps.push(r.status());});
  await p.goto(origin+'/auth/sign_in');
+ const enrolling=process.argv[2]==='--phone-enroll';
+ if(enrolling)mark('enroll-start');
  const start=p.locator('a[href$="/auth/auth/openid_connect"], form[action$="/auth/auth/openid_connect"] [type=submit]').first();await start.waitFor();await start.click();
- for(let i=0;i<240;i++) {const u=new URL(p.url());if(status&&u.origin===origin)break;
+ if(enrolling)mark('enroll-issuer');
+ const deadline=performance.now()+90000;
+ for(let i=0;i<240&&performance.now()<deadline;i++) {const u=new URL(p.url());if(status&&u.origin===origin)break;
    if(u.origin===issuer&&!warm){
      if(grant)await returningStep(p,id.user,states[role]);
      else await issuerStep(p,role,id,states[role],origin);
@@ -105,11 +109,13 @@ async function oidc(ctx,role,{warm=false,excluded=false}={}) {
    if(steps.at(-1)>=400&&u.origin===origin)break;await p.waitForTimeout(250);
  }
  console.log('Social OIDC',role,JSON.stringify({pkce,status,posts,warm,authorization,steps:steps.slice(-6)}));
+ if(enrolling)mark('enroll-callback');
  if(grant&&!warm)assert(posts===1&&states[role].submitted&&states[role].otpSubmitted);
  assert(pkce&&(warm?posts===0:posts>0));assert.equal(new URL(p.url()).origin,origin);
  if(excluded)assert.equal(status,403);else assert([302,303].includes(status));return p;
 }
 async function whoami(p,role,handle){
+ if(process.argv[2]==='--phone-enroll')mark('enroll-subject');
  const home=await p.goto(origin+'/home');const path=new URL(p.url()).pathname;
  console.log('Social home',role,JSON.stringify({status:home.status(),path:['/home','/auth/sign_in','/auth/setup','/','/explore'].includes(path)?path:'other',initial:await p.locator('#initial-state').count()}));
  await p.locator('#initial-state').waitFor({state:'attached'});const r=await api(p,'/api/v1/accounts/verify_credentials');assert.equal(r.status,200);assert.equal(r.data.acct,handle);assert.equal(r.data.bot,false);if(sso)assert.equal(r.data.id,binds[handle].id);return r.data.id;

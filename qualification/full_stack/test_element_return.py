@@ -22,7 +22,28 @@ def server(x=0,host=client.HOST):
             dict(package=client.PKG,text='Continue',enabled='true',bounds=f'[{x},80][200,110]')]
 
 
+def focused():
+    return [dict(server()[0],text='',focused='true')]
+
+
 class ReturnFromBrowser(unittest.TestCase):
+    def test_focus_has_to_return_before_typing_and_never_replays_tap(self):
+        phone=Mock()
+        idle=[dict(focused()[0],focused='false')]
+        phone.nodes.side_effect=[idle,idle,focused()]
+        with patch.object(client.time,'sleep'):
+            client.focus_empty_field(phone,client.time.monotonic()+16)
+        phone.shell.assert_called_once_with('input','tap',80,50)
+        phone.reset_mock();phone.nodes.side_effect=[focused()]
+        with patch.object(client.time,'monotonic',side_effect=[2,17]),self.assertRaises(RuntimeError):
+            client.focus_empty_field(phone,16)
+        phone.shell.assert_not_called()
+        for tree,recovery in [(focused(),True),(server(),False),(focused()*2,False)]:
+            phone.nodes.side_effect=[tree]
+            with self.assertRaises(RuntimeError):client.focus_empty_field(phone,client.time.monotonic()+16,recovery=recovery)
+        phone.shell.assert_not_called()
+        phone.type.assert_not_called()
+
     def test_server_submission_requires_a_stable_control_on_the_original_host_form(self):
         phone=Mock();final=server(20)[::-1]
         phone.nodes.side_effect=[server(),server(20),final]
@@ -41,7 +62,8 @@ class ReturnFromBrowser(unittest.TestCase):
     def test_chrome_splash_is_not_a_tab_and_certificate_error_is_terminal(self):
         phone=Mock()
         phone.nodes.side_effect=[ui('com.android.chrome','View site information'),
-                                 [dict(package='org.chromium.chrome',text='Use without an account',enabled='true',bounds='[10,20][80,160]')],
+                                 [dict(package='org.chromium.chrome',text='Use without an account',enabled='true',clickable='true',
+                                       bounds='[10,20][80,160]',**{'resource-id':'org.chromium.chrome:id/signin_fre_dismiss_button'})],
                                  ui('org.chromium.chrome','View site information')]
         with patch.object(client.time,'sleep'):
             client.wait_chrome(phone,{client.host('auth')})
@@ -69,7 +91,7 @@ class ReturnFromBrowser(unittest.TestCase):
         phone.cmd.return_value = b'12345'
         launcher = ui('com.android.launcher3', 'Home')
         chrome = ui('org.chromium.chrome', 'Connection is secure', client.host('auth'))
-        phone.nodes.side_effect = [server(),server(),chrome, launcher, launcher, launcher,
+        phone.nodes.side_effect = [focused(),server(),server(),chrome, launcher, launcher, launcher,
                                    ui(client.PKG, 'Choose how to receive notifications', 'Not now'),
                                    ui(client.PKG, 'Choose how to receive notifications', 'Not now'),
                                    ui(client.PKG, 'Chats', 'Start chat')]
@@ -90,7 +112,7 @@ class ReturnFromBrowser(unittest.TestCase):
     def test_failed_consent_never_reopens_or_replays_signin(self):
         phone = Mock(adb=['env'])
         phone.cmd.return_value = b'12345'
-        phone.nodes.side_effect = [server(),server(),ui('org.chromium.chrome', 'Connection is secure', client.host('auth')),
+        phone.nodes.side_effect = [focused(),server(),server(),ui('org.chromium.chrome', 'Connection is secure', client.host('auth')),
                                    ui('com.android.launcher3', 'Home')]
         process = Mock()
         process.poll.return_value = 34
@@ -104,7 +126,7 @@ class ReturnFromBrowser(unittest.TestCase):
         phone.cmd.assert_called_with('forward','--remove','tcp:12345')
         # A native screen must not mask a refused consent or failed TLS witness.
         process.wait.return_value=34
-        phone.nodes.side_effect=[server(),server(),ui('org.chromium.chrome','View site information'),ui(client.PKG,'Chats','Start chat')]
+        phone.nodes.side_effect=[focused(),server(),server(),ui('org.chromium.chrome','View site information'),ui(client.PKG,'Chats','Start chat')]
         with patch.object(client.sp,'Popen',return_value=process),patch.object(client,'edit_field'), \
              self.assertRaisesRegex(RuntimeError,'authorization not confirmed'):
             client.home(phone,{},mark=steps.append)
@@ -132,8 +154,8 @@ class ReturnFromBrowser(unittest.TestCase):
 
     def test_recovery_never_sends_back_to_the_activity_without_an_ime(self):
         phone=Mock(adb=['env']);phone.cmd.return_value=b'12345';phone.shell.return_value=b''
-        phone.nodes.side_effect=[server(),server(),ui('org.chromium.chrome','Connection is secure',client.host('auth')),
-                                 ui(client.PKG,'Confirm your digital identity','Use recovery key'),
+        phone.nodes.side_effect=[focused(),server(),server(),ui('org.chromium.chrome','Connection is secure',client.host('auth')),
+                                 ui(client.PKG,'Confirm your digital identity','Use recovery key'),focused()+ui(client.PKG,'Enter your recovery key'),
                                  ui(client.PKG,'Chats','Start chat')]
         process=Mock();process.poll.return_value=0
         with patch.object(client.sp,'Popen',return_value=process),patch.object(client,'edit_field'),patch.object(client.time,'sleep'):

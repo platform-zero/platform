@@ -36,7 +36,7 @@ def check(receipt, pin):
 
 def check_pair(receipt, pin, *, public_domain):
     fields = {'schema','status','imageSha256','authMode','tier','sites','requiredSites','runnerSha256','pairPlanSha256'}
-    fields.update({'offLan'} if public_domain else {'executor','androidSha256'})
+    fields.update({'offLan'} if public_domain else {'executor','androidSha256','vcpus','commissioningSeconds','siteStorage'})
     require(re.fullmatch('[a-f0-9]{64}',pin), 'independent image SHA-256 required')
     # Match only the success shape emitted by full_stack/pair.py. In particular,
     # changing a status must not hide a failed phase or diagnostic transport.
@@ -54,7 +54,7 @@ def check_pair(receipt, pin, *, public_domain):
             f'expected {QUALIFICATION_SITES} consecutive fresh sites, not pooled evidence')
     wanted=required_cases(True)
     binding=pair_binding(wanted,public_domain,pin,receipt.get('androidSha256'))
-    require(all(receipt[k]==v for k,v in binding.items()), 'runner or pair plan changed')
+    require(all(type(receipt[k]) is type(v) and receipt[k]==v for k,v in binding.items()), 'runner or pair plan changed')
     require(len(wanted)==32 and wanted[-1]==('qbittorrent','web'), 'unexpected reviewed case inventory')
     seen=set()
     site_fields={'number','siteId','lifecycle','cases'}

@@ -1,0 +1,43 @@
+{
+  "runner": "c94cd0fe866ef301b7883e585e79d5beefd056a6991eb9bf8b321618504e2a6d",
+  "originalInputs": {
+    "image/domain/release_receipt.py": "8034f85c6d92e000394f07ee4db278a8d10f9274682f3415b601c0d82d368690",
+    "image/guest_layout.py": "6c43d037a1bd8a60dccf43437888d3058d5c09fb5ae69ccb880e760ce589fa87",
+    "image/ovmf_test.py": "72055525e945c0ddaa05f625e61805d89cdf13e62c1167dccabe0a9fae816759",
+    "image/site_recovery_test_support.py": "8ee4df7d87efe9ca2dd34635f8f73e7dd01fc7a9d6769cd6ef9dbe6a420fbd15",
+    "image/test-assurance-ovmf.py": "0740c7612cc6fda72d1abc1dbf2a34eee88273c819335161109bf1a0bba510f9",
+    "image/test-sibling-ovmf.py": "a3cff652a38b7ba0e4af0c1f43e0ec7c56b2903e3241d876e3cc79d7e6e679c2",
+    "image/tests/assurance-bao.py": "c37325627755542bac9ed283e1b94dae7bfdea6996ebb6cdf2e619704eafe07e",
+    "image/tests/assurance-observer.sh": "33c0f6188a347e0a76fb89ce29f90f1b2ad316f23b89c76866947dc3302e5404",
+    "image/tests/sibling-observer.sh": "97e2e90a73170a759be967203cd85de6e6b0ce6b13c9379c94a510a8b56f920a",
+    "qualification/full_stack/bound_client.py": "20fcc75154bd3ebf250448a3b62f22512cdbd09de583dbdecf43ddee27dd6864",
+    "qualification/full_stack/failure_steps.py": "c431ecc29d745bf8d0dd077b06b07b298d20a48ef0c71429b177c52c6e3de11b",
+    "qualification/full_stack/pair.py": "e6d0dde866fd5ff24f917adf0b40b0e3eee7b666f289af33db337404941331da",
+    "qualification/journey_core/android_ui.py": "0056dac1ca28a3aeedd3cf9a90dfb25444c1894316f177d22ae57cc62881ec9c",
+    "qualification/journey_core/plan.py": "82a5dc69404a91997ae9d60c945b1076a8e91665dc0f9afd4bcb0def07325687",
+    "qualification/journeys/element/android.py": "08f88bc60b8d7f14242622cbc3742ffb95c3c48b82e0327e39a0c808fc853015",
+    "qualification/journeys/element/phone-member.cjs": "0cc0ef53b318817293d823a55283f65f0ae204df238bfb8e4771a55c27dc750e",
+    "qualification/journeys/homeassistant/android.py": "a12e99b23c42b1c8827baf7cd0ba2f322d9ffa59f4d00089e264f458ac139ee7",
+    "qualification/journeys/homeassistant/paired-sso.cjs": "2721520e1f250ce1e77131d1bd183469ea73e53d2ec113bb287e595a2b73881d",
+    "qualification/journeys/jellyfin/android.py": "6d6aef73f3007df895c3888aec433b869c40360593be2cc06246a6b7de3a5ce0",
+    "qualification/journeys/mastodon/web.cjs": "63f2cea1904f1a04ad81c15f70455adaa8a878acd905e5aba3f77a1f6e141834",
+    "qualification/journeys/seafile/android_vm.py": "1e184b6d26e289ea8055266aa3eade9d47a90b453266063ddf44b641f4719101",
+    "qualification/journeys/seafile/grant.cjs": "afea1aee5cef16eb11700b6164f6eb9f8ad260e50b057bbbf8163241ad45fe82",
+    "qualification/journeys/seafile/paired-web.cjs": "66775002e49898f8842181f7dbc9299a80fada02c8e3d5255654bcc908e91cda"
+  },
+  "addedInputs": [
+    "image/assurance_campaign.py",
+    "image/assurance_retention.py",
+    "image/assurance_storage.py",
+    "image/domain/certificates.py",
+    "image/domain/cloud.py",
+    "image/domain/guest.py",
+    "image/domain/install.py",
+    "image/domain/leaf_link.py",
+    "image/domain/p0-domain-edge.container",
+    "image/domain/p0-domain-link.service",
+    "image/guest/p0-site-prepare.service",
+    "image/guest/rtc-edge-ca.py",
+    "image/tests/assurance-edge.sh"
+  ]
+}

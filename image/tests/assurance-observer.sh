@@ -6,11 +6,52 @@ trap 'echo "Canonical observer failed at line $LINENO" >&2' ERR
 for nic in /sys/class/net/*; do [[ ! -e $nic/device ]] || exit 1; done
 [[ $(systemd-detect-virt --vm) == kvm ]]
 # No Requires=p0-appliance: stopping a required unit would kill this observer.
+# The full graph has serial site import and ERP bootstrap phases. Count
+# readiness separately from the application budget on the host.
 limit=600
-if [[ ${3:-} == opensearch ]]; then limit=2200; fi
+if [[ ${3:-} == opensearch || ${2:-} == cold-providers ]]; then limit=8100; fi
 if [[ ${2:-} == journey ]]; then
     limit=1900
-    case $(<"$CREDENTIALS_DIRECTORY/p0-ca-journey") in integrated|returning-metrics|returning-services|returning-dashboard|returning-workers|returning-editors|returning-home|returning-playback|returning-household|returning-backup|returning-terminal|returning-draft|provider.memcached|provider.valkey|provider.mastodon-rss-publisher) limit=2200;; esac
+    case $(<"$CREDENTIALS_DIRECTORY/p0-ca-journey") in integrated|returning-metrics|returning-services|returning-dashboard|returning-workers|returning-editors|returning-home|returning-playback|returning-household|returning-backup|returning-terminal|returning-draft|provider.memcached|provider.valkey|provider.mastodon-rss-publisher) limit=8100;; esac
+fi
+# The host selected this boot's owner before systemd queued any jobs.
+# Reject a missing timer, previous run or queued start; never kill a worker.
+exclusive=no
+if [[ ${2:-} == journey && ${3:-} != scheduled && ${3:-} != hourly ]]; then
+    case $(<"$CREDENTIALS_DIRECTORY/p0-ca-journey") in
+        returning-assignment|returning-issue|returning-decisions) ;;
+        *) exclusive=yes;;
+    esac
+fi
+if [[ ${3:-} == opensearch || ${2:-} == cold-providers ]]; then exclusive=yes; fi
+check_owner() {
+    local jobs
+    [[ $(systemctl show -P LoadState p0-ca.timer) == loaded ]]
+    [[ $(systemctl show -P LoadState p0-ca.service) == loaded ]]
+    [[ $(systemctl show -P ActiveState p0-ca.timer) == inactive ]]
+    [[ $(systemctl show -P ActiveState p0-ca.service) == inactive ]]
+    jobs=$(systemctl list-jobs --no-legend --no-pager p0-ca.timer p0-ca.service)
+    [[ -z $jobs && ! -e /run/p0-ca.json && ! -L /run/p0-ca.json ]]
+}
+if [[ $exclusive == yes ]]; then check_owner; fi
+coordinated=no
+if [[ ${3:-} == coordinated || ${2:-} == cold-providers ]]; then
+    [[ $# == 6 && $4 =~ ^[0-9a-f]{64}$ && $5 =~ ^[0-9a-f]{64}$ && $6 =~ ^[0-9a-f]{64}$ ]]
+    [[ $(<"$CREDENTIALS_DIRECTORY/p0-regression") == "$4" && $(</opt/ca/runner.sha256) == "$5" ]]
+    [[ $(sha256sum </usr/share/p0/assurance.json) == "$6  -" && $exclusive == yes ]]
+    [[ $(wc -l </proc/swaps) == 1 && $(findmnt -no FSTYPE /run) == tmpfs ]]
+    if [[ $2 == journey ]]; then
+        [[ $3 == coordinated && $(<"$CREDENTIALS_DIRECTORY/p0-ca-journey") == integrated ]]
+        for cache in memcached valkey; do
+            [[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-replace-$cache") == "provider.$cache" ]]
+        done
+    else
+        [[ $2 == cold-providers && ( $3 == initial || $3 == returning ) ]]
+        [[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-disruptive") == "provider.openbao:synthetic:$3" ]]
+        [[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-db-cut") == "$3:provider.postgres:provider.mariadb:provider.opensearch" ]]
+    fi
+    coordinated=yes
+    echo "P0_COORD reserved $4 $3"
 fi
 end=$((SECONDS+limit))
 for ((i=0; SECONDS<end; i++)); do
@@ -45,15 +86,70 @@ for ((i=0; SECONDS<end; i++)); do
             esac
             echo "P0_CA_EDGE $stage"
         fi
+        if [[ $coordinated == yes ]]; then
+            for unit in p0-site-prepare p0-appliance p0v3-vm-postgres p0v3-vm-bao; do
+                state=$(systemctl show -P ActiveState "$unit.service")
+                case $state in active|inactive|activating|failed) ;; *) state=other;; esac
+                echo "P0_CA_WAIT $unit $state"
+            done
+        fi
         # Bounded boot diagnostics only. No descriptions, job output or logs.
         systemctl list-jobs --plain --no-legend --no-pager |
             awk '$2 ~ /^p0[-a-z0-9]+\.service$/ && $4 == "running" && ++n <= 4 {print "P0_CA_BOOT waiting " $2}'
     fi
     sleep 2
 done
+if [[ $coordinated == yes ]] && ! systemctl is-active --quiet p0-appliance.service; then
+    # Only a known, commissioned, still-activating graph can time out as
+    # an ordinary startup failure. Unknown state is an integrity fence.
+    systemctl is-active --quiet p0-site-prepare.service
+    [[ $(systemctl show -P ActiveState p0-appliance.service) == activating ]]
+    check_owner
+    echo "P0_COORD timeout $4 $3"
+    exit 1
+fi
 systemctl is-active --quiet p0-appliance.service
-systemctl is-active --quiet p0-ca.timer
+if [[ $exclusive == yes ]]; then
+    check_owner
+else
+    systemctl is-active --quiet p0-ca.timer
+fi
 sleep 24
+if [[ $coordinated == yes ]]; then
+    check_owner
+    if [[ $3 != returning ]]; then
+        cmp -s /run/p0-ca-first-boot /var/lib/p0/site-id
+        cmp -s "$CREDENTIALS_DIRECTORY/p0-commission-v1" /var/lib/p0/commission.policy
+    fi
+    echo "P0_COORD start $4 $3"
+    if [[ $2 == cold-providers ]]; then
+        umask 077
+        ulimit -c 0
+        systemctl start p0-ca.service
+        mkdir -m0700 /run/p0-reg-db
+        install -m0400 "$CREDENTIALS_DIRECTORY/p0-ca-db-cut" /run/p0-reg-db/p0-ca-disruptive
+        if [[ $3 == initial ]]; then
+            install -m0400 "$CREDENTIALS_DIRECTORY/p0-ca-disposable" "$CREDENTIALS_DIRECTORY/p0-commission-v1" /run/p0-reg-db/
+        fi
+        CREDENTIALS_DIRECTORY=/run/p0-reg-db python3 -IB - "$3" <<'PY'
+import hashlib,json,re,sys
+from pathlib import Path
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import fresh,mariadb_restore
+checks=json.loads(Path('/run/p0-ca.json').read_bytes())['checks']
+assert checks['mariadb.office-isolation']==checks['availability.p0v3-vm-bao']=='passed'
+assert all(checks['provider.'+k]=='blocked' for k in ('postgres','mariadb','opensearch','openbao'))
+for key,path in [('site','/var/lib/p0/site-id'),('boot','/proc/sys/kernel/random/boot_id')]:
+    print('P0_COORD',key,hashlib.sha256(Path(path).read_bytes()).hexdigest(),flush=True)
+for key,value in mariadb_restore.database_cut(sys.argv[1]).items():
+    assert re.fullmatch('[a-f0-9]{64}',value)
+    print('P0_COORD',key,value,flush=True)
+PY
+        python3 -IB "$CREDENTIALS_DIRECTORY/p0-ca-bao-observer" "$3" 2>/dev/null
+        echo "P0_COORD done $4 $3"
+        exit 0
+    fi
+fi
 case_id=prometheus.query-window
 if [[ ${2:-} == journey ]]; then
     case_id=$(<"$CREDENTIALS_DIRECTORY/p0-ca-journey")
@@ -133,12 +229,10 @@ PY
         schedule=${3:-manual}
         [[ $schedule != hourly || $# == 5 ]]
         if [[ $case_id == returning-terminal ]]; then
-            [[ $schedule == manual && $# == 2 ]]
-            systemctl stop p0-ca.timer
+            [[ $schedule == manual && $# == 2 && $exclusive == yes ]]
         fi
         if [[ $case_id == returning-backup ]]; then
-            [[ $schedule == manual && ! -e /run/p0-kopia-custody && ! -L /run/p0-kopia-custody ]]
-            systemctl stop p0-ca.timer
+            [[ $schedule == manual && $exclusive == yes && ! -e /run/p0-kopia-custody && ! -L /run/p0-kopia-custody ]]
             trap 'if [[ -d /run/p0-kopia-custody && ! -L /run/p0-kopia-custody ]]; then rm -f -- /run/p0-kopia-custody/password; rmdir /run/p0-kopia-custody; fi' EXIT
         fi
         [[ $case_id != returning-corpus || ( $# -le 3 && ( $schedule == manual || $schedule == scheduled ) ) ]]
@@ -485,8 +579,9 @@ PY
 fi
 # Fault injection stops the target; run clients first.
 if [[ ${2:-} == browser || ${2:-} == journey ]]; then
-    if [[ $case_id == provider.memcached || $case_id == provider.valkey ]]; then
-        cache=p0v3-vm-${case_id#provider.}
+    exercise_cache() {
+        local case_id=$1 cache=p0v3-vm-${1#provider.}
+        # Keep cache_id available for the direct fixture's postcondition.
         cache_id=$(podman inspect --type container --format '{{.Id}}' "$cache")
         systemctl start p0-ca.service
         python3 -IB - "$case_id" <<'PY'
@@ -500,7 +595,7 @@ assert checks[sys.argv[1]]=='blocked'
 PY
         [[ $cache_id == "$(podman inspect --type container --format '{{.Id}}' "$cache")" ]]
         if [[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-mode") == sso ]]; then
-            systemctl stop p0-ca.timer
+            [[ $exclusive == yes ]]
             python3 -IB - "$case_id" "$cache_id" <<'PY'
 import json,os,sys,time,subprocess as sp
 from pathlib import Path
@@ -509,7 +604,10 @@ import cache_restart as restart,ca_custody as c
 key,original=sys.argv[1:]
 auth=Path(os.environ['CREDENTIALS_DIRECTORY'])
 assert (auth/'p0-ca-disposable').read_bytes()==b'fresh-v1'
-assert (auth/'p0-ca-disruptive').read_bytes()==(auth/'p0-ca-journey').read_bytes()==key.encode()
+if (auth/'p0-ca-journey').read_bytes()==b'integrated':
+    assert (auth/('p0-ca-replace-'+key.split('.')[1])).read_bytes()==key.encode()
+else:
+    assert (auth/'p0-ca-disruptive').read_bytes()==(auth/'p0-ca-journey').read_bytes()==key.encode()
 assert Path('/run/p0-ca-first-boot').read_bytes()==(c.SITE/'site-id').read_bytes()
 record=restart.scope(key);assert restart.current(key)==original
 sp.run([sys.executable,'-IB','/opt/ca/qualification/journey_core/installed.py','--enroll',key],
@@ -536,6 +634,12 @@ path.unlink();c.GRANTS.rmdir()
 PY
             [[ -n $cache_id && $cache_id != "$(podman inspect --type container --format '{{.Id}}' "$cache")" ]]
             systemctl is-active --quiet "$cache.service"
+        fi
+    }
+    if [[ $case_id == provider.memcached || $case_id == provider.valkey ]]; then
+        cache=p0v3-vm-${case_id#provider.}
+        exercise_cache "$case_id"
+        if [[ $(<"$CREDENTIALS_DIRECTORY/p0-ca-mode") == sso ]]; then
             echo 'P0_CA_VERIFIED passed'
             exit 0
         fi
@@ -545,6 +649,21 @@ PY
     # Only a standalone diagnostic may finish with all phones unavailable.
     # It still fails on the host, after checking the report and clean shutdown.
     if (( outcome )); then
+        if [[ $coordinated == yes && $outcome == 1 ]]; then
+            # A partial execution, missing authority or unknown handoff is
+            # not an ordinary negative application result.
+            python3 -IB - "$6" <<'PY'
+import json,sys
+from pathlib import Path
+report=json.loads(Path('/run/p0-ca-fresh/report.json').read_bytes())
+ids={row['id'] for row in json.loads(Path('/usr/share/p0/assurance.json').read_bytes())['functional'] if 'auth' in row}
+ids.add('provider.keycloak-auth-gateway')
+assert len(ids)==33 and set(report['checks'])==ids and set(report['checks'].values())=={'passed','failed'}
+assert report==dict(mode='fresh',planSha256=sys.argv[1],complete=False,checks=report['checks'])
+PY
+            echo "P0_COORD failed $4 $3"
+            exit 1
+        fi
         [[ $outcome == 1 && $case_id == integrated && $# == 2 && $2 == journey ]]
     fi
     if [[ $case_id == provider.memcached || $case_id == provider.valkey ]]; then
@@ -579,6 +698,35 @@ PY
     if [[ ${3:-} == development ]]; then
         [[ $# == 3 && ( ( $case_id == *.phone-* && -f $CREDENTIALS_DIRECTORY/p0-ca-dev-driver ) || -f $CREDENTIALS_DIRECTORY/p0-ca-edit ) ]]
         echo 'P0_CA_DEVELOPMENT finished'; exit 0
+    fi
+    if [[ $coordinated == yes ]]; then
+        echo 'P0_CA_RESULT complete'
+        systemctl start p0-ca.service
+        python3 -IB - <<'PY'
+import json,os,subprocess as sp,sys,time
+from pathlib import Path
+sys.path.insert(0,'/opt/ca/qualification/journey_core')
+import ca_custody as c,rss_case as rss
+key=rss.KEY;record=rss.scope();report=Path('/run/p0-ca.json')
+assert json.loads(report.read_bytes())['checks'][key]=='blocked'
+sp.run([sys.executable,'-IB','/opt/ca/qualification/journey_core/installed.py','--enroll',key],check=True,capture_output=True,input=c.encode(record))
+c.GRANTS.mkdir(mode=0o700);path=c.GRANTS/(key+'.json');claims=c.SITE/'ca-claims'
+start=int(time.time());grant=dict(binding=record,until=start+1200);pin=c.publish(path,grant,0o400)
+sp.run(['systemctl','start','p0-ca.service'],check=True,timeout=900)
+r=json.loads(report.read_bytes());assert r['planSha256']==record['planSha256'] and r['checks'][key]=='passed' and r['timestamp']>=start
+assert c.read_grant(path)[0]==c.encode(grant) and os.path.samestat(pin,path.lstat())
+assert c.read_grant(claims/(key+'.actors'))[0]==c.encode(record) and not os.path.lexists(claims/(key+'.inflight'))
+rows,_=c.read_history(claims/(key+'.reads'),record,int(time.time()));row,=rows
+assert row['boot']==c.BOOT.read_text().strip() and start<=row['started']<=row['completed']<grant['until']
+path.unlink();c.GRANTS.rmdir()
+PY
+        echo 'P0_COORD provider.mastodon-rss-publisher'
+        for provider in provider.memcached provider.valkey; do
+            exercise_cache "$provider"
+            echo "P0_COORD $provider"
+        done
+        echo "P0_COORD done $4 $3"
+        exit 0
     fi
     if [[ $case_id == integrated && $# == 2 ]]; then
         if (( outcome )); then echo 'P0_CA_RESULT android-unavailable'; else echo 'P0_CA_RESULT complete'; fi

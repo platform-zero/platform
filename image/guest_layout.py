@@ -94,6 +94,12 @@ def layout(bundle, root):
     for service in services + network_services:
         add(service, '10-site', '[Unit]', 'Requires=p0-site-prepare.service', 'After=p0-site-prepare.service')
 
+    # Only the one-time ERP site installer needs the cold bootstrap budget.
+    # Do not extend the ordinary Quadlet readiness timeout for other services.
+    installer = PREFIX+'erp-native-site-install.service'
+    if installer in services:
+        add(installer, '20-commission', '[Service]', 'TimeoutStartSec=65min')
+
     helpers = helper_bindings(bundle, root)
     for name in helpers:
         target = root/'usr/libexec/p0'/name

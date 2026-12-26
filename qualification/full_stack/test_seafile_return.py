@@ -16,8 +16,8 @@ with patch.object(sys, 'path', [str(HERE), *sys.path]):
 
 def form(bounds='[20,300][700,400]', address='https://files.example'):
     base = {'package':phone.PKG, 'enabled':'true'}
-    return [dict(base, **{'resource-id':'app:id/server_edit_text', 'text':address}),
-            dict(base, **{'resource-id':'app:id/next_btn', 'bounds':bounds})]
+    return [dict(base, **{'resource-id':phone.PKG+':id/server_edit_text', 'text':address}),
+            dict(base, **{'resource-id':phone.PKG+':id/next_btn', 'bounds':bounds})]
 
 
 class NativeSSO(unittest.TestCase):
@@ -134,7 +134,11 @@ class NativeSSO(unittest.TestCase):
         with patch.object(phone.time,'sleep'):
             self.assertEqual(phone.stable_next(d,'https://files.example'), (360,350))
         self.assertEqual(d.nodes.call_count, 6)
-        for tree in (form(address='https://another.example'), form()+form(), form()+[dict(form()[1],enabled='false')]):
+        d.nodes.side_effect=[form(),form()]
+        with patch.object(phone.time,'monotonic',side_effect=[0,1,2,25]),patch.object(phone.time,'sleep'),self.assertRaises(RuntimeError):
+            phone.stable_next(d,'https://files.example')
+        for tree in (form(address='https://another.example'), form()+form(), form()+[dict(form()[1],enabled='false')],
+                     [form()[0],form()[1]|{'resource-id':'other:id/next_btn'}]):
             d.nodes.side_effect=[form(), tree]
             with patch.object(phone.time,'sleep'), self.assertRaises(RuntimeError):
                 phone.stable_next(d,'https://files.example')
@@ -158,7 +162,8 @@ class NativeSSO(unittest.TestCase):
 
     def test_first_run_lag_and_web_content_do_not_authorize_another_tap(self):
         d=Mock()
-        def tree(label):return [dict(package='org.chromium.chrome',text=label,enabled='true',bounds='[10,20][80,160]')]
+        def tree(label):return [dict(package='org.chromium.chrome',text=label,enabled='true',clickable='true',
+                                    bounds='[10,20][80,160]',**{'resource-id':'org.chromium.chrome:id/signin_fre_dismiss_button'})]
         d.nodes.side_effect=[tree('Use without an account'), tree('Continue without an account'),
                              tree('View site information')+tree('No thanks')]
         with patch.object(phone.time,'sleep'):
@@ -190,7 +195,8 @@ class NativeSSO(unittest.TestCase):
         chrome='org.chromium.chrome'
         for stage,tree in [('chrome-native',form()),
                            ('chrome-trust',[dict(package=chrome,text='Privacy error')]),
-                           ('chrome-setup',[dict(package=chrome,text='Use without an account',enabled='true',bounds='[10,20][80,160]')]),
+                           ('chrome-setup',[dict(package=chrome,text='Use without an account',enabled='true',clickable='true',
+                                                 bounds='[10,20][80,160]',**{'resource-id':chrome+':id/signin_fre_dismiss_button'})]),
                            ('chrome-no-tree',RuntimeError('Android accessibility tree unavailable'))]:
             d=Mock()
             d.nodes.side_effect=[tree,tree]
